@@ -54,14 +54,17 @@ export class ProxmoxStateRepository {
     );
   }
 
-  /** One entry per saved connection. One the worker has not reported on yet reads as collecting. */
+  /**
+   * One entry per saved connection. One the worker has not reported on yet reads as collecting, and so does a
+   * state recorded for the address a connection had before an edit.
+   */
   async list(): Promise<ProxmoxCollectorState[]> {
     const result = await this.pool.query<ProxmoxCollectorStateQueryRow>(
       `SELECT c.id::text AS connection_id, c.address AS host, c.port,
               COALESCE(s.state, 'collecting') AS state, s.reason, s.last_success_at,
               COALESCE(s.updated_at, c.updated_at) AS updated_at
        FROM proxmox_connections c
-       LEFT JOIN proxmox_collector_state s ON s.connection_id = c.id::text
+       LEFT JOIN proxmox_collector_state s ON s.connection_id = c.id::text AND s.host = c.address AND s.port = c.port
        ORDER BY c.id`,
     );
     return result.rows.flatMap((row) => {

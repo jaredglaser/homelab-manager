@@ -233,7 +233,7 @@ The agent image does not ship ZFS tooling; the ZFS capability requires bind-moun
 
 ### Proxmox VE Monitoring
 
-Proxmox clusters are added in **Settings, under Proxmox** (admins only). Enter the address, port, token ID (`user@realm!token`) and token secret, use **Test connection** to check them, and save. The worker starts collecting within a few seconds, with no restart. Add one entry per cluster. The token secret is stored encrypted with `MASTER_KEY` and is never shown again: to change it, edit the cluster and enter the new one, or leave the field blank to keep it.
+Proxmox clusters are added in **Settings, under Proxmox** (admins only). Enter the address, port, token ID (`user@realm!token`) and token secret, use **Test connection** to check them, and save. The worker starts collecting within a few seconds, with no restart. One cluster can be added for now. The token secret is stored encrypted with `MASTER_KEY` and is never shown again: to change it, edit the cluster and enter the new one, or leave the field blank to keep it. A changed address, port or token ID needs the secret entered again.
 
 Test connection runs from the web server. The worker connects on its own, and the Proxmox page and the cluster's row in Settings show what the worker sees, so a worker on another network than the web server shows up there as unreachable.
 
@@ -241,7 +241,7 @@ Removing a cluster stops its collection within a few seconds. The stats already 
 
 > **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data.
 
-> **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster in Settings, under Proxmox, then remove those lines from your `.env`.
+> **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster in Settings, under Proxmox, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
 
 ### Docker Stack Management
 
@@ -402,7 +402,7 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 # (includes the required zpool/zfs/dev mounts) and register the host with
 # the ZFS capability in Settings → Managed Hosts.
 
-# Proxmox VE: no env vars needed; add each cluster in Settings, under Proxmox.
+# Proxmox VE: no env vars needed; add the cluster in Settings, under Proxmox.
 
 # Worker
 # WORKER_DOCKER_ENABLED=true
@@ -456,6 +456,7 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 **Proxmox page shows no data**
 - "Proxmox isn't set up" means no cluster is saved: add it in Settings, under Proxmox.
+- "Can't read the saved token secret" means the worker lacks the master key the secret was saved with: give the worker the same `MASTER_KEY` (and any `MASTER_KEY_<KID>`) as the web server and restart it.
 - Any other notice is the worker's own view of the cluster. When Test connection passes in Settings but the page says the worker can't reach Proxmox, the worker container cannot reach the address the web server can: check its network with the commands under **Dashboard shows no data**.
 
 **Managed hosts aren't reachable / Stacks page shows no hosts**

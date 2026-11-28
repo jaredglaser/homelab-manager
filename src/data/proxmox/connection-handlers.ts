@@ -4,17 +4,19 @@ import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { ProxmoxClient, type ProxmoxProbe, type ProxmoxFailureKind } from '@/lib/clients/proxmox-client';
 import {
   ProxmoxAddressTakenError,
+  ProxmoxConnectionLimitError,
   ProxmoxConnectionRepository,
   type ProxmoxConnectionInput,
 } from '@/lib/database/repositories/proxmox-connection-repository';
 import type { ProxmoxConnectionSummary } from '@/types/proxmox';
-import type { SaveProxmoxConnectionInput, TestProxmoxConnectionInput } from '@/data/proxmox/schemas';
+import { storedSecretStillApplies, type SaveProxmoxConnectionInput, type TestProxmoxConnectionInput } from '@/data/proxmox/schemas';
 
 export interface ProxmoxConnectionDeps {
   repo: Pick<ProxmoxConnectionRepository, 'list' | 'create' | 'update' | 'remove' | 'getConnection'>;
   /** Throws a ProxmoxRequestError-shaped error (`kind`) when Proxmox cannot be read. */
   probe: (config: ProxmoxConfig) => Promise<ProxmoxProbe>;
   isAddressTaken: (err: unknown) => boolean;
+  isLimitReached: (err: unknown) => boolean;
 }
 
 export function createProxmoxConnectionDeps(pool: Pool, keyring: MasterKeyring): ProxmoxConnectionDeps {
@@ -22,16 +24,17 @@ export function createProxmoxConnectionDeps(pool: Pool, keyring: MasterKeyring):
     repo: new ProxmoxConnectionRepository(pool, keyring),
     probe: (config) => new ProxmoxClient(config).probe(),
     isAddressTaken: (err) => err instanceof ProxmoxAddressTakenError,
+    isLimitReached: (err) => err instanceof ProxmoxConnectionLimitError,
   };
 }
 
 export type SaveProxmoxConnectionResult =
   | { ok: true; connection: ProxmoxConnectionSummary }
-  | { ok: false; code: 'address_taken' | 'not_found' };
+  | { ok: false; code: 'address_taken' | 'limit_reached' | 'not_found' | 'secret_required' };
 
 export type TestProxmoxConnectionResult =
   | ({ ok: true } & ProxmoxProbe)
-  | { ok: false; code: ProxmoxFailureKind | 'not_found' };
+  | { ok: false; code: ProxmoxFailureKind | 'not_found' | 'secret_required' };
 
 const FAILURE_KINDS: readonly ProxmoxFailureKind[] = ['unreachable', 'token_rejected', 'certificate_refused'];
 
@@ -56,7 +59,7 @@ export async function handleListProxmoxConnections(deps: Pick<ProxmoxConnectionD
 
 /** Saves without contacting Proxmox: a wrong secret is reported by the worker's state on the Proxmox page. */
 export async function handleSaveProxmoxConnection(
-  deps: Pick<ProxmoxConnectionDeps, 'repo' | 'isAddressTaken'>,
+  deps: Pick<ProxmoxConnectionDeps, 'repo' | 'isAddressTaken' | 'isLimitReached'>,
   data: SaveProxmoxConnectionInput,
 ): Promise<SaveProxmoxConnectionResult> {
   const input = toInput(data);
@@ -65,8 +68,9 @@ export async function handleSaveProxmoxConnection(
       return { ok: true, connection: await deps.repo.create(input, data.tokenSecret) };
     }
     const updated = await deps.repo.update(data.id, input, data.tokenSecret === '' ? null : data.tokenSecret);
-    return updated ? { ok: true, connection: updated } : { ok: false, code: 'not_found' };
+    return updated.status === 'updated' ? { ok: true, connection: updated.connection } : { ok: false, code: updated.status };
   } catch (err) {
+    if (deps.isLimitReached(err)) return { ok: false, code: 'limit_reached' };
     if (deps.isAddressTaken(err)) return { ok: false, code: 'address_taken' };
     throw err;
   }
@@ -81,6 +85,9 @@ export async function handleTestProxmoxConnection(
   if (tokenSecret === '' && data.id !== undefined) {
     const stored = await deps.repo.getConnection(data.id);
     if (!stored) return { ok: false, code: 'not_found' };
+    if (!storedSecretStillApplies({ address: stored.host, port: stored.port, tokenId: stored.tokenId }, data)) {
+      return { ok: false, code: 'secret_required' };
+    }
     tokenSecret = stored.tokenSecret;
   }
   const config: ProxmoxConfig = {

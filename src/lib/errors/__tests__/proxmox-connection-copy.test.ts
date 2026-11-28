@@ -8,17 +8,23 @@ import {
   PROXMOX_INVALID_ADDRESS,
   PROXMOX_INVALID_PORT,
   PROXMOX_INVALID_TOKEN,
+  PROXMOX_INVALID_TOKEN_ID,
+  PROXMOX_IPV6_NEEDS_BRACKETS,
+  PROXMOX_LIMIT_REACHED,
+  PROXMOX_SECRET_REQUIRED,
   PROXMOX_NO_CONNECTIONS,
   PROXMOX_SAVED_TOAST,
   PROXMOX_SAVE_FAILED,
   PROXMOX_SECRET_KEPT_HINT,
   PROXMOX_TEST_FAILED,
   PROXMOX_TOKEN_REJECTED_TEST,
+  proxmoxAddressError,
   proxmoxAddressTaken,
   proxmoxRemoveFailed,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
+  proxmoxTokenIdError,
   proxmoxUnreachable,
 } from '../proxmox-connection-copy'
 
@@ -61,5 +67,42 @@ describe('Proxmox connection copy', () => {
     expect(PROXMOX_SAVE_FAILED).toBe("Couldn't save the Proxmox connection. Try again.")
     expect(PROXMOX_TEST_FAILED).toBe("Couldn't run the test. Try again.")
     expect(proxmoxRemoveFailed('homelab')).toBe("Couldn't remove homelab. Try again.")
+  })
+
+  it('pins the copy added for one cluster, the secret rule, the token ID format and IPv6', () => {
+    expect(PROXMOX_LIMIT_REACHED).toBe(
+      'A Proxmox cluster is already set up, maybe from another tab. Close this form and edit that one instead.',
+    )
+    expect(proxmoxSaveFailure({ ok: false, code: 'limit_reached' }, 'pve.lan')).toBe(PROXMOX_LIMIT_REACHED)
+    expect(PROXMOX_SECRET_REQUIRED).toBe('Enter the token secret again, because the address, port or token ID changed.')
+    expect(proxmoxSaveFailure({ ok: false, code: 'secret_required' }, 'pve.lan')).toBe(PROXMOX_SECRET_REQUIRED)
+    expect(proxmoxTestMessage({ ok: false, code: 'secret_required' }, 'pve.lan', 8006)).toBe(PROXMOX_SECRET_REQUIRED)
+    expect(PROXMOX_INVALID_TOKEN_ID).toBe('Enter the token ID as user@realm!token, for example root@pam!homelab-manager.')
+    expect(PROXMOX_IPV6_NEEDS_BRACKETS).toBe('Put an IPv6 address in square brackets, for example [fd00::10].')
+  })
+
+  it.each([
+    ['', null],
+    ['pve.lan', null],
+    ['[fd00::10]', null],
+    ['fd00::10', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
+    ['::ffff:10.0.0.5', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
+    ['pve.lan:8006', 'Enter a host name or IP address, without https:// or a port.'],
+    ['https://pve.lan', 'Enter a host name or IP address, without https:// or a port.'],
+  ])('words the address %p as %p', (address, error) => {
+    expect(proxmoxAddressError(address)).toBe(error)
+  })
+
+  it.each([
+    ['', null],
+    ['root@pam!homelab-manager', null],
+    ['svc.mon@pve!t_1', null],
+    ['root@pam', PROXMOX_INVALID_TOKEN_ID],
+    ['root!homelab', PROXMOX_INVALID_TOKEN_ID],
+    ['root@pam!', PROXMOX_INVALID_TOKEN_ID],
+    ['root@pam!1token', PROXMOX_INVALID_TOKEN_ID],
+    ['ro ot@pam!t', PROXMOX_INVALID_TOKEN_ID],
+  ])('checks the token ID %p', (tokenId, error) => {
+    expect(proxmoxTokenIdError(tokenId)).toBe(error)
   })
 })

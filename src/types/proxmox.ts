@@ -204,6 +204,7 @@ export const PROXMOX_COLLECTOR_STATES = [
   'unreachable',
   'token_rejected',
   'certificate_refused',
+  'key_unreadable',
 ] as const;
 
 export type ProxmoxCollectorStateKind = (typeof PROXMOX_COLLECTOR_STATES)[number];

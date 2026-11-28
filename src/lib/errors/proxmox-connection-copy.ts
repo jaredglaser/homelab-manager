@@ -1,4 +1,5 @@
 import type { SaveProxmoxConnectionResult, TestProxmoxConnectionResult } from '@/data/proxmox/connection-handlers';
+import { isBareIpv6Address, isValidProxmoxAddress, isValidProxmoxTokenId } from '@/data/proxmox/schemas';
 
 export const PROXMOX_FIELD_LABELS = {
   address: 'Address',
@@ -20,9 +21,23 @@ export const PROXMOX_COLLECTING = 'Collecting';
 export const PROXMOX_INVALID_ADDRESS = 'Enter a host name or IP address, without https:// or a port.';
 export const PROXMOX_INVALID_PORT = 'Enter a port from 1 to 65535.';
 export const PROXMOX_INVALID_TOKEN = 'Use only letters, digits and symbols, with no spaces.';
+export const PROXMOX_INVALID_TOKEN_ID = 'Enter the token ID as user@realm!token, for example root@pam!homelab-manager.';
+export const PROXMOX_IPV6_NEEDS_BRACKETS = 'Put an IPv6 address in square brackets, for example [fd00::10].';
+export const PROXMOX_SECRET_REQUIRED = 'Enter the token secret again, because the address, port or token ID changed.';
+export const PROXMOX_LIMIT_REACHED =
+  'A Proxmox cluster is already set up, maybe from another tab. Close this form and edit that one instead.';
 export const PROXMOX_CONNECTION_GONE = 'This Proxmox connection was removed, maybe from another tab. Close this form and add it again.';
 export const PROXMOX_SAVE_FAILED = "Couldn't save the Proxmox connection. Try again.";
 export const PROXMOX_TEST_FAILED = "Couldn't run the test. Try again.";
+
+export function proxmoxAddressError(address: string): string | null {
+  if (address === '' || isValidProxmoxAddress(address)) return null;
+  return isBareIpv6Address(address) ? PROXMOX_IPV6_NEEDS_BRACKETS : PROXMOX_INVALID_ADDRESS;
+}
+
+export function proxmoxTokenIdError(tokenId: string): string | null {
+  return tokenId === '' || isValidProxmoxTokenId(tokenId) ? null : PROXMOX_INVALID_TOKEN_ID;
+}
 
 export function proxmoxTestSucceeded(clusterName: string, release: string, nodeCount: number): string {
   return `Connected to ${clusterName} (Proxmox VE ${release}), ${nodeCount} ${nodeCount === 1 ? 'node' : 'nodes'}.`;
@@ -55,9 +70,20 @@ export function proxmoxTestMessage(result: TestProxmoxConnectionResult, address:
       return PROXMOX_CERTIFICATE_REFUSED_TEST;
     case 'not_found':
       return PROXMOX_CONNECTION_GONE;
+    case 'secret_required':
+      return PROXMOX_SECRET_REQUIRED;
   }
 }
 
 export function proxmoxSaveFailure(result: Extract<SaveProxmoxConnectionResult, { ok: false }>, address: string): string {
-  return result.code === 'address_taken' ? proxmoxAddressTaken(address) : PROXMOX_CONNECTION_GONE;
+  switch (result.code) {
+    case 'address_taken':
+      return proxmoxAddressTaken(address);
+    case 'limit_reached':
+      return PROXMOX_LIMIT_REACHED;
+    case 'secret_required':
+      return PROXMOX_SECRET_REQUIRED;
+    case 'not_found':
+      return PROXMOX_CONNECTION_GONE;
+  }
 }

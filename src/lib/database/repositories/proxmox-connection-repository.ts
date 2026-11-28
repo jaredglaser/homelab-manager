@@ -14,12 +14,19 @@ export interface ProxmoxConnectionInput {
   allowSelfSignedCerts: boolean;
 }
 
+export type ProxmoxConnectionSettings = Omit<ProxmoxConnection, 'tokenSecret'>;
+
 /** A saved connection for the worker. `connection` is null when its secret cannot be decrypted with the loaded keys. */
 export interface ProxmoxConnectionForWorker {
-  id: number;
-  name: string;
+  saved: ProxmoxConnectionSettings;
   connection: ProxmoxConnection | null;
 }
+
+export type ProxmoxConnectionUpdate =
+  | { status: 'updated'; connection: ProxmoxConnectionSummary }
+  | { status: 'not_found' }
+  | { status: 'secret_required' };
+
 
 interface ConnectionRow {
   id: number;
@@ -33,6 +40,13 @@ interface ConnectionRow {
 interface ConnectionSecretRow extends ConnectionRow {
   token_secret_jwe: string;
 }
+
+interface UpdatedConnectionRow extends ConnectionRow {
+  previous_address: string;
+  previous_port: number;
+}
+
+const SINGLE_CONNECTION_INDEX = 'proxmox_connections_single_key';
 
 export class ProxmoxAddressTakenError extends Error {
   constructor(readonly address: string) {
@@ -52,8 +66,18 @@ function toSummary(row: ConnectionRow): ProxmoxConnectionSummary {
   };
 }
 
-function rethrowAddressTaken(err: unknown, address: string): never {
-  if ((err as { code?: string }).code === '23505') throw new ProxmoxAddressTakenError(address);
+export class ProxmoxConnectionLimitError extends Error {
+  constructor() {
+    super('A Proxmox connection already exists, and only one is supported');
+    this.name = 'ProxmoxConnectionLimitError';
+  }
+}
+
+function rethrowUniqueViolation(err: unknown, address: string): never {
+  const { code, constraint } = err as { code?: string; constraint?: string };
+  if (code === '23505') {
+    throw constraint === SINGLE_CONNECTION_INDEX ? new ProxmoxConnectionLimitError() : new ProxmoxAddressTakenError(address);
+  }
   throw err;
 }
 
@@ -63,7 +87,7 @@ export class ProxmoxConnectionRepository {
     private readonly keyring: MasterKeyring,
   ) {}
 
-  /** Tells the worker to reconcile its collectors and the page to reload its state. A missed notify only delays pickup. */
+  /** Tells the worker to reconcile its collectors and the page to reload its state. The worker's periodic reconcile catches a missed one. */
   private async notifyChange(id: number): Promise<void> {
     try {
       await this.pool.query('SELECT pg_notify($1, $2)', [PROXMOX_CONNECTIONS_NOTIFY_CHANNEL, String(id)]);
@@ -89,34 +113,47 @@ export class ProxmoxConnectionRepository {
       );
       row = result.rows.at(0);
     } catch (err) {
-      rethrowAddressTaken(err, input.address);
+      rethrowUniqueViolation(err, input.address);
     }
     if (!row) throw new Error(`proxmox_connections insert for ${input.address} returned no row`);
     await this.notifyChange(row.id);
     return toSummary(row);
   }
 
-  /** A null `tokenSecret` keeps the stored one. Returns null when no connection has this id. */
-  async update(id: number, input: ProxmoxConnectionInput, tokenSecret: string | null): Promise<ProxmoxConnectionSummary | null> {
+  /**
+   * A null `tokenSecret` keeps the stored one, but only while the address, port and token ID stay as saved.
+   * The check is part of the UPDATE, so an edit from another tab cannot slip in between.
+   */
+  async update(id: number, input: ProxmoxConnectionInput, tokenSecret: string | null): Promise<ProxmoxConnectionUpdate> {
     const secretJwe = tokenSecret === null ? null : await encryptValue(tokenSecret, this.keyring);
-    let row: ConnectionRow | undefined;
+    let row: UpdatedConnectionRow | undefined;
     try {
-      const result = await this.pool.query<ConnectionRow>(
-        `UPDATE proxmox_connections
+      const result = await this.pool.query<UpdatedConnectionRow>(
+        `UPDATE proxmox_connections c
             SET name = $2, address = $3, port = $4, token_id = $5,
-                token_secret_jwe = COALESCE($6, token_secret_jwe),
+                token_secret_jwe = COALESCE($6, c.token_secret_jwe),
                 allow_self_signed = $7, updated_at = now()
-          WHERE id = $1
-          RETURNING id, name, address, port, token_id, allow_self_signed`,
+           FROM (SELECT id, address, port FROM proxmox_connections WHERE id = $1) previous
+          WHERE c.id = previous.id
+            AND ($6::text IS NOT NULL OR (c.address = $3 AND c.port = $4 AND c.token_id = $5))
+          RETURNING c.id, c.name, c.address, c.port, c.token_id, c.allow_self_signed,
+                    previous.address AS previous_address, previous.port AS previous_port`,
         [id, input.name, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
       );
       row = result.rows.at(0);
     } catch (err) {
-      rethrowAddressTaken(err, input.address);
+      rethrowUniqueViolation(err, input.address);
     }
-    if (!row) return null;
+    if (!row) {
+      if (secretJwe !== null) return { status: 'not_found' };
+      const exists = await this.pool.query<{ id: number }>('SELECT id FROM proxmox_connections WHERE id = $1', [id]);
+      return exists.rows.length === 0 ? { status: 'not_found' } : { status: 'secret_required' };
+    }
+    if (row.previous_address !== row.address || row.previous_port !== row.port) {
+      await this.pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+    }
     await this.notifyChange(id);
-    return toSummary(row);
+    return { status: 'updated', connection: toSummary(row) };
   }
 
   /** Removes the connection and its recorded state. Its stats rows stay. */
@@ -140,16 +177,19 @@ export class ProxmoxConnectionRepository {
     }
   }
 
-  private toConnection(row: ConnectionSecretRow, tokenSecret: string): ProxmoxConnection {
+  private toSettings(row: ConnectionRow): ProxmoxConnectionSettings {
     return {
       id: row.id,
       name: row.name,
       host: row.address,
       port: row.port,
       tokenId: row.token_id,
-      tokenSecret,
       allowSelfSignedCerts: row.allow_self_signed,
     };
+  }
+
+  private toConnection(row: ConnectionSecretRow, tokenSecret: string): ProxmoxConnection {
+    return { ...this.toSettings(row), tokenSecret };
   }
 
   async getConnection(id: number): Promise<ProxmoxConnection | null> {
@@ -166,11 +206,12 @@ export class ProxmoxConnectionRepository {
       `SELECT id, name, address, port, token_id, allow_self_signed, token_secret_jwe FROM proxmox_connections ORDER BY id`,
     );
     return await Promise.all(result.rows.map(async (row): Promise<ProxmoxConnectionForWorker> => {
+      const saved = this.toSettings(row);
       try {
-        return { id: row.id, name: row.name, connection: this.toConnection(row, await this.decryptSecret(row)) };
+        return { saved, connection: this.toConnection(row, await this.decryptSecret(row)) };
       } catch (err) {
         console.error('[ProxmoxConnectionRepository]', err instanceof Error ? err.message : err);
-        return { id: row.id, name: row.name, connection: null };
+        return { saved, connection: null };
       }
     }));
   }

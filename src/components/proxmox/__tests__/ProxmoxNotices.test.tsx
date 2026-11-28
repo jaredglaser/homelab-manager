@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'bun:test';
 import { render, screen } from '@testing-library/react';
-import {
+import { mockModule } from '@/lib/test/mock-module';
+
+mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({
+  ...real,
+  Link: ({ children, to, hash, ...rest }: { children: React.ReactNode; to: string; hash?: string; [key: string]: unknown }) => (
+    <a href={hash ? `${to}#${hash}` : to} {...rest}>{children}</a>
+  ),
+}));
+
+const {
   PROXMOX_CERTIFICATE_REFUSED,
   PROXMOX_LIVE_CONNECTION_LOST,
   PROXMOX_NOT_SET_UP,
@@ -9,8 +18,9 @@ import {
   formatClockTime,
   proxmoxDataExpected,
   proxmoxStateNotices,
+  proxmoxKeyUnreadable,
   unreachableMessage,
-} from '../ProxmoxNotices';
+} = await import('../ProxmoxNotices');
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
 
 const at1042 = new Date(2026, 10, 27, 10, 42).getTime();
@@ -42,6 +52,12 @@ describe('Proxmox notice copy', () => {
     expect(PROXMOX_LIVE_CONNECTION_LOST).toBe('Lost the live connection. Reconnecting…');
   });
 
+  it('pins the key_unreadable notice, which is not on the plan page', () => {
+    expect(proxmoxKeyUnreadable({ host: 'pve.lan', port: 8006 })).toBe(
+      "Homelab Manager can't read the saved token secret for pve.lan:8006, so collection stopped. Check that the worker has the master key the secret was saved with.",
+    );
+  });
+
   it('fills in the address, port and time of w3, and leaves the time out when nothing ever arrived', () => {
     expect(unreachableMessage(connection({ host: '10.0.0.5', port: 8443 }), true, true)).toBe(
       "Can't reach Proxmox at 10.0.0.5:8443. Showing the last data, from 10:42 AM.",
@@ -62,7 +78,9 @@ describe('proxmoxStateNotices', () => {
   });
 
   it('reads no connection at all as not set up', () => {
-    expect(proxmoxStateNotices({ connections: [] }, true, false)).toEqual([{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP }]);
+    expect(proxmoxStateNotices({ connections: [] }, true, false)).toEqual([
+      { key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Settings', hash: 'proxmox' } },
+    ]);
   });
 
   it.each([
@@ -70,6 +88,7 @@ describe('proxmoxStateNotices', () => {
     ['unreachable', ["Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42 AM."]],
     ['token_rejected', [PROXMOX_TOKEN_REJECTED]],
     ['certificate_refused', [PROXMOX_CERTIFICATE_REFUSED]],
+    ['key_unreadable', [proxmoxKeyUnreadable(connection({}))]],
   ] as const)('maps %s to its message', (state, texts) => {
     expect(proxmoxStateNotices({ connections: [connection({ state })] }, true, true).map((n) => n.text)).toEqual([...texts]);
   });
@@ -106,6 +125,7 @@ describe('proxmoxDataExpected', () => {
     expect(proxmoxDataExpected({ connections: [connection({})] })).toBe(true);
     expect(proxmoxDataExpected({ connections: [] })).toBe(false);
     expect(proxmoxDataExpected({ connections: [connection({ state: 'token_rejected' })] })).toBe(false);
+    expect(proxmoxDataExpected({ connections: [connection({ state: 'key_unreadable' })] })).toBe(false);
   });
 });
 
@@ -115,5 +135,11 @@ describe('ProxmoxNoticeList', () => {
     expect(container.innerHTML).toBe('');
     rerender(<ProxmoxNoticeList notices={[{ key: 'x', text: PROXMOX_NOT_SET_UP }]} />);
     expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
+  });
+
+  it('renders a notice link inside the unchanged text', () => {
+    render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
+    expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
+    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#proxmox');
   });
 });

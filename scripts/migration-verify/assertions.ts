@@ -4,6 +4,7 @@ import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/error
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
+import { ProxmoxConnectionLimitError, ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import {
   ACTIVE_CONTAINER,
   TLS_HOST,
@@ -1826,39 +1827,103 @@ export async function assertProxmoxConnections(pool: Pool, checks: Checks): Prom
   const repo = new ProxmoxStateRepository(pool);
   const ids: number[] = [];
   try {
-    for (const address of ['ci-a.lan', 'ci-b.lan']) {
-      const { rows } = await pool.query<{ id: number }>(
-        `INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe)
-         VALUES ($1, $1, 'root@pam!ci', 'not-a-real-jwe') RETURNING id`,
-        [address]
-      );
-      ids.push(rows[0].id);
-    }
-    const [reported, unreported] = ids.map(String);
-    await repo.record({ connectionId: reported, host: 'ci-a.lan', port: 8006, state: 'token_rejected', reason: 'HTTP 401', lastSuccessAt: null });
+    const { rows } = await pool.query<{ id: number }>(
+      `INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe)
+       VALUES ('ci-a.lan', 'ci-a.lan', 'root@pam!ci', 'not-a-real-jwe') RETURNING id`
+    );
+    ids.push(rows[0].id);
+    const id = String(rows[0].id);
+
+    const unreported = (await repo.list()).find((c) => c.connectionId === id);
+    checks.equal('an unreported connection lists as collecting', unreported?.state, 'collecting');
+    checks.equal('an unreported connection lists its saved address', unreported?.host, 'ci-a.lan');
+
+    await repo.record({ connectionId: id, host: 'ci-a.lan', port: 8006, state: 'token_rejected', reason: 'HTTP 401', lastSuccessAt: null });
     await repo.record({ connectionId: 'ci-removed', host: 'gone.lan', port: 8006, state: 'unreachable', reason: null, lastSuccessAt: null });
 
     const listed = new Map((await repo.list()).map((c) => [c.connectionId, c]));
-    checks.equal('a reported connection lists its recorded state', listed.get(reported)?.state, 'token_rejected');
-    checks.equal('an unreported connection lists as collecting', listed.get(unreported)?.state, 'collecting');
-    checks.equal('an unreported connection lists its saved address', listed.get(unreported)?.host, 'ci-b.lan');
+    checks.equal('a reported connection lists its recorded state', listed.get(id)?.state, 'token_rejected');
     checks.equal('a state row without a saved connection is not listed', listed.has('ci-removed'), false);
 
     await repo.removeOrphans();
     const { rows: left } = await pool.query<{ connection_id: string }>('SELECT connection_id FROM proxmox_collector_state');
-    checks.sameSet('removeOrphans keeps only the rows of saved connections', left.map((r) => r.connection_id), [reported]);
+    checks.sameSet('removeOrphans keeps only the rows of saved connections', left.map((r) => r.connection_id), [id]);
 
     const refused = await pool.query(
       "INSERT INTO proxmox_collector_state (connection_id, host, port, state) VALUES ('ci-off', 'x.lan', 8006, 'collector_off')"
     ).then(() => false, (err: { code?: string }) => err.code === FAILURE_CHECK_VIOLATION);
     checks.equal('proxmox_collector_state refuses the removed collector_off state', refused, true);
 
-    const duplicate = await pool.query(
-      "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('dup', 'CI-A.lan', 'root@pam!ci', 'x')"
-    ).then(() => false, (err: { code?: string }) => err.code === '23505');
-    checks.equal('proxmox_connections refuses a second connection to one address, in any case', duplicate, true);
+    const second = await pool.query(
+      "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('second', 'ci-b.lan', 'root@pam!ci', 'x')"
+    ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
+    checks.equal('proxmox_connections refuses a second connection', second, 'proxmox_connections_single_key');
+
+    await pool.query('DROP INDEX proxmox_connections_single_key');
+    try {
+      const duplicate = await pool.query(
+        "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('dup', 'CI-A.lan', 'root@pam!ci', 'x')"
+      ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
+      checks.equal('without the limit, a second connection to one address is still refused, in any case', duplicate, 'proxmox_connections_address_key');
+    } finally {
+      await pool.query("DELETE FROM proxmox_connections WHERE name = 'dup'");
+      await pool.query('CREATE UNIQUE INDEX proxmox_connections_single_key ON proxmox_connections ((true))');
+    }
   } finally {
     await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = ANY($1::text[])', [[...ids.map(String), 'ci-removed']]);
     await pool.query('DELETE FROM proxmox_connections WHERE id = ANY($1::int[])', [ids]);
+  }
+}
+
+/** The repository's own SQL against the real schema: the kept secret, the re-entry rule, the one-connection limit and the state cleared by an address change. */
+export async function assertProxmoxConnectionWrites(pool: Pool, checks: Checks): Promise<void> {
+  const key = await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const keyring = { activeKid: 'v1', keys: new Map([['v1', key]]) };
+  const repo = new ProxmoxConnectionRepository(pool, keyring);
+  const states = new ProxmoxStateRepository(pool);
+  const input = { name: 'ci', address: 'ci-writes.lan', port: 8006, tokenId: 'root@pam!ci', allowSelfSignedCerts: true };
+  const storedJwe = async (id: number) =>
+    (await pool.query<{ token_secret_jwe: string }>('SELECT token_secret_jwe FROM proxmox_connections WHERE id = $1', [id])).rows[0]?.token_secret_jwe;
+  let id: number | null = null;
+  try {
+    const raced = await Promise.allSettled([repo.create(input, 'secret-a'), repo.create({ ...input, address: 'ci-other.lan' }, 'secret-b')]);
+    const created = raced.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const refused = raced.flatMap((r): unknown[] => (r.status === 'rejected' ? [r.reason] : []));
+    checks.equal('two concurrent creates store exactly one connection', created.length, 1);
+    checks.equal('the second create is refused by the one-connection limit', refused[0] instanceof ProxmoxConnectionLimitError, true);
+    const saved = created.at(0);
+    if (!saved) return;
+    id = saved.id;
+    const first = await storedJwe(id);
+
+    const kept = await repo.update(id, { ...input, address: saved.address, name: 'renamed', allowSelfSignedCerts: false }, null);
+    checks.equal('an edit with a blank secret and the same address, port and token ID saves', kept.status, 'updated');
+    checks.equal('that edit keeps the stored secret', await storedJwe(id), first);
+    checks.equal('the kept secret still decrypts to the saved one', (await repo.getConnection(id))?.tokenSecret, saved.address === input.address ? 'secret-a' : 'secret-b');
+
+    for (const [field, change] of [['address', { address: 'ci-moved.lan' }], ['port', { port: 8007 }], ['token ID', { tokenId: 'Root@pam!ci' }]] as const) {
+      const refusedEdit = await repo.update(id, { ...input, address: saved.address, ...change }, null);
+      checks.equal(`a blank secret with a changed ${field} is refused`, refusedEdit.status, 'secret_required');
+    }
+    checks.equal('the refused edits change nothing', (await repo.list())[0]?.port, 8006);
+
+    await states.record({ connectionId: String(id), host: saved.address, port: 8006, state: 'token_rejected', reason: null, lastSuccessAt: null });
+    const moved = await repo.update(id, { ...input, address: 'ci-moved.lan' }, 'secret-c');
+    checks.equal('a changed address with a new secret saves', moved.status, 'updated');
+    checks.equal('the new secret replaces the stored one', (await repo.getConnection(id))?.tokenSecret, 'secret-c');
+    const after = await pool.query('SELECT 1 FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+    checks.equal('an address change clears the state recorded for the old address', after.rows.length, 0);
+
+    await states.record({ connectionId: String(id), host: 'ci-old.lan', port: 8006, state: 'unreachable', reason: null, lastSuccessAt: null });
+    checks.equal('a late state write for an old address lists as collecting', (await states.list()).find((s) => s.connectionId === String(id))?.state, 'collecting');
+    await states.record({ connectionId: String(id), host: 'ci-moved.lan', port: 8006, state: 'key_unreadable', reason: null, lastSuccessAt: null });
+    checks.equal('proxmox_collector_state takes key_unreadable', (await states.list()).find((s) => s.connectionId === String(id))?.state, 'key_unreadable');
+
+    checks.equal('an edit of a missing connection answers not_found', (await repo.update(id + 1000, input, null)).status, 'not_found');
+  } finally {
+    if (id !== null) {
+      await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+      await pool.query('DELETE FROM proxmox_connections WHERE id = $1', [id]);
+    }
   }
 }

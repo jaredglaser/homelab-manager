@@ -69,7 +69,7 @@ class FakeDatabase {
     }
     if (sql.includes('INSERT INTO proxmox_connections')) {
       const [name, address, port, tokenId, jwe, allow] = params as [string, string, number, string, string, boolean];
-      if (this.takenBy(address, null)) throw Object.assign(new Error('duplicate key'), { code: '23505' });
+      if (this.rows.size > 0) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_single_key' });
       const row = { id: this.nextId++, name, address, port, token_id: tokenId, token_secret_jwe: jwe, allow_self_signed: allow };
       this.rows.set(row.id, row);
       return [this.summary(row)];
@@ -78,11 +78,16 @@ class FakeDatabase {
       const [id, name, address, port, tokenId, jwe, allow] = params as [number, string, string, number, string, string | null, boolean];
       const row = this.rows.get(id);
       if (!row) return [];
-      if (this.takenBy(address, id)) throw Object.assign(new Error('duplicate key'), { code: '23505' });
+      if (jwe === null && (row.address !== address || row.port !== port || row.token_id !== tokenId)) return [];
+      if (this.takenBy(address, id)) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
+      const previous = { previous_address: row.address, previous_port: row.port };
       Object.assign(row, { name, address, port, token_id: tokenId, token_secret_jwe: jwe ?? row.token_secret_jwe, allow_self_signed: allow });
-      return [this.summary(row)];
+      return [{ ...this.summary(row), ...previous }];
     }
     if (sql.startsWith('DELETE FROM proxmox_collector_state')) return [];
+    if (sql.startsWith('SELECT id FROM proxmox_connections WHERE id = $1')) {
+      return this.rows.has(params[0] as number) ? [{ id: params[0] }] : [];
+    }
     if (sql.includes('DELETE FROM proxmox_connections')) {
       const row = this.rows.get(params[0] as number);
       if (!row) return [];
@@ -186,16 +191,52 @@ describe('saveProxmoxConnection', () => {
     expect(await decryptValue(db.rows.get(1)!.token_secret_jwe, keyring)).toBe(ASCII_SECRET);
   });
 
-  it('keeps the stored secret when an edit leaves it blank', async () => {
+  it('keeps the stored secret when an edit leaves it blank and keeps the address, port and token ID', async () => {
     await save(form);
     const storedJwe = db.rows.get(1)!.token_secret_jwe;
 
-    const result = await save({ ...form, id: 1, address: 'pve2.lan', tokenSecret: '' });
+    const result = await save({ ...form, id: 1, name: 'renamed', allowSelfSignedCerts: false, tokenSecret: '' });
+
+    expect(result.ok).toBe(true);
+    expect(db.rows.get(1)!.name).toBe('renamed');
+    expect(db.rows.get(1)!.allow_self_signed).toBe(false);
+    expect(db.rows.get(1)!.token_secret_jwe).toBe(storedJwe);
+    expect(await decryptValue(db.rows.get(1)!.token_secret_jwe, keyring)).toBe(ASCII_SECRET);
+  });
+
+  it.each([
+    ['address', { address: 'pve2.lan' }],
+    ['port', { port: 8007 }],
+    ['token ID', { tokenId: 'root@pam!other' }],
+    ['token ID case', { tokenId: 'Root@pam!hlm' }],
+  ])('answers secret_required for a blank secret once the %s changed, and changes nothing', async (_field, change) => {
+    await save(form);
+    const before = { ...db.rows.get(1)! };
+    db.notifies.length = 0;
+
+    expect(await save({ ...form, ...change, id: 1, tokenSecret: '' })).toEqual({ ok: false, code: 'secret_required' });
+    expect(db.rows.get(1)).toEqual(before);
+    expect(db.notifies).toEqual([]);
+  });
+
+  it('saves a changed address with a new secret, and clears the state recorded for the old address', async () => {
+    await save(form);
+    db.statements.length = 0;
+
+    const result = await save({ ...form, id: 1, address: 'pve2.lan', tokenSecret: 'new-secret' });
 
     expect(result.ok).toBe(true);
     expect(db.rows.get(1)!.address).toBe('pve2.lan');
-    expect(db.rows.get(1)!.token_secret_jwe).toBe(storedJwe);
-    expect(await decryptValue(db.rows.get(1)!.token_secret_jwe, keyring)).toBe(ASCII_SECRET);
+    expect(db.statements.filter((sql) => sql.startsWith('DELETE FROM proxmox_collector_state'))).toHaveLength(1);
+  });
+
+  it('keeps the recorded state when an edit keeps the address and port', async () => {
+    await save(form);
+    db.statements.length = 0;
+
+    await save({ ...form, id: 1, name: 'renamed', tokenSecret: '' });
+
+    expect(db.statements.filter((sql) => sql.startsWith('DELETE FROM proxmox_collector_state'))).toEqual([]);
   });
 
   it('replaces the stored secret when an edit gives a new one', async () => {
@@ -211,11 +252,21 @@ describe('saveProxmoxConnection', () => {
     expect(result.ok && result.connection.name).toBe('pve.lan');
   });
 
-  it('answers address_taken for a second connection to the same address, in any case', async () => {
+  it('answers limit_reached for a second connection, whatever its address, and stores nothing', async () => {
     await save(form);
+    db.notifies.length = 0;
 
-    expect(await save({ ...form, address: 'PVE.lan' }))
-      .toEqual({ ok: false, code: 'address_taken' });
+    expect(await save({ ...form, address: 'pve2.lan' })).toEqual({ ok: false, code: 'limit_reached' });
+    expect(await save({ ...form, address: 'PVE.lan' })).toEqual({ ok: false, code: 'limit_reached' });
+    expect(db.rows.size).toBe(1);
+    expect(db.notifies).toEqual([]);
+  });
+
+  it('answers address_taken when the address index refuses the write', async () => {
+    const taken = Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
+    db.pool.query = () => Promise.reject(taken);
+
+    expect(await save(form)).toEqual({ ok: false, code: 'address_taken' });
   });
 
   it('answers not_found for an edit of a connection removed meanwhile', async () => {
@@ -232,6 +283,11 @@ describe('saveProxmoxConnection', () => {
     expect(saveProxmoxConnectionSchema.parse({ ...form, address: ' 192.168.1.10 ' }).address).toBe('192.168.1.10');
     expect(saveProxmoxConnectionSchema.parse({ ...form, address: '[fd00::10]' }).address).toBe('[fd00::10]');
     expect(saveProxmoxConnectionSchema.parse({ ...form, id: 1, tokenSecret: '' }).tokenSecret).toBe('');
+  });
+
+  it.each(['root@pam', 'root!hlm', 'root@pam!', 'pam!hlm@root'])('refuses the token ID %p, which is not user@realm!token', (tokenId) => {
+    expect(() => saveProxmoxConnectionSchema.parse({ ...form, tokenId })).toThrow();
+    expect(() => testProxmoxConnectionSchema.parse({ ...form, tokenId })).toThrow();
   });
 });
 
@@ -345,6 +401,21 @@ describe('testProxmoxConnection', () => {
     }
   });
 
+  it.each([
+    ['address', { address: 'pve2.lan' }],
+    ['port', { port: 8007 }],
+    ['token ID case', { tokenId: 'Root@pam!hlm' }],
+  ])('answers secret_required, without contacting Proxmox, for a blank secret once the %s changed', async (_field, change) => {
+    await save(form);
+    const fetchSpy = answerProxmox(200, null);
+    try {
+      expect(await test({ ...form, ...change, id: 1, tokenSecret: '' })).toEqual({ ok: false, code: 'secret_required' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('answers not_found when testing a removed connection with its stored secret', async () => {
     expect(await test({ ...form, id: 4, tokenSecret: '' }))
       .toEqual({ ok: false, code: 'not_found' });
@@ -359,8 +430,9 @@ describe('removeProxmoxConnection', () => {
     expect(db.rows.size).toBe(0);
     expect(db.statements.join('\n')).not.toContain('proxmox_stats');
     expect(db.statements.join('\n')).toContain('DELETE FROM proxmox_collector_state');
-    expect(db.notifies.at(-1)).toEqual(['proxmox_connections_change', '1']);
+    expect(db.notifies).toEqual([['proxmox_connections_change', '1'], ['proxmox_connections_change', '1']]);
     expect(await remove({ id: 1 })).toEqual({ removed: false });
+    expect(db.notifies).toHaveLength(2);
   });
 });
 

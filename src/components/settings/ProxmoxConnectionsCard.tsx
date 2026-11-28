@@ -18,6 +18,7 @@ import { Spinner } from '@/components/ui/spinner'
 import {
   PROXMOX_CERTIFICATE_REFUSED,
   PROXMOX_TOKEN_REJECTED,
+  proxmoxKeyUnreadable,
   unreachableMessage,
 } from '@/components/proxmox/ProxmoxNotices'
 import {
@@ -28,7 +29,7 @@ import {
   type SaveProxmoxConnectionResult,
   type TestProxmoxConnectionResult,
 } from '@/data/proxmox/functions'
-import { isValidProxmoxAddress, isValidProxmoxToken } from '@/data/proxmox/schemas'
+import { isValidProxmoxToken, storedSecretStillApplies } from '@/data/proxmox/schemas'
 import { useToast } from '@/hooks/toastAtom'
 import { useMuxQuery } from '@/lib/mux/use-mux-channel'
 import {
@@ -41,18 +42,20 @@ import {
   PROXMOX_ADMIN_ONLY,
   PROXMOX_COLLECTING,
   PROXMOX_FIELD_LABELS,
-  PROXMOX_INVALID_ADDRESS,
   PROXMOX_INVALID_PORT,
   PROXMOX_INVALID_TOKEN,
   PROXMOX_NO_CONNECTIONS,
   PROXMOX_SAVED_TOAST,
   PROXMOX_SAVE_FAILED,
   PROXMOX_SECRET_KEPT_HINT,
+  PROXMOX_SECRET_REQUIRED,
   PROXMOX_TEST_FAILED,
+  proxmoxAddressError,
   proxmoxRemoveFailed,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
+  proxmoxTokenIdError,
 } from '@/lib/errors/proxmox-connection-copy'
 import type { ProxmoxCollectorStateView, ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -89,6 +92,8 @@ export function proxmoxConnectionStatus(state: ProxmoxCollectorStateView | undef
       return PROXMOX_TOKEN_REJECTED
     case 'certificate_refused':
       return PROXMOX_CERTIFICATE_REFUSED
+    case 'key_unreadable':
+      return proxmoxKeyUnreadable(state)
   }
 }
 
@@ -171,12 +176,14 @@ export function ProxmoxConnectionsCardView({
             })}
           </div>
         )}
-        <div className="mt-4">
-          <Button requires="admin" deniedReason={PROXMOX_ADMIN_ONLY} variant="outline" onClick={() => setFormTarget({ mode: 'add' })}>
-            <Plus size={14} />
-            Add cluster
-          </Button>
-        </div>
+        {!isLoading && connections.length === 0 && (
+          <div className="mt-4">
+            <Button requires="admin" deniedReason={PROXMOX_ADMIN_ONLY} variant="outline" onClick={() => setFormTarget({ mode: 'add' })}>
+              <Plus size={14} />
+              Add cluster
+            </Button>
+          </div>
+        )}
       </div>
 
       <ProxmoxConnectionDialog
@@ -232,11 +239,15 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
 
   const trimmedAddress = address.trim()
   const portNumber = /^\d+$/.test(port) ? Number(port) : Number.NaN
-  const addressError = trimmedAddress !== '' && !isValidProxmoxAddress(trimmedAddress) ? PROXMOX_INVALID_ADDRESS : null
+  const addressError = proxmoxAddressError(trimmedAddress)
   const portError = port !== '' && !(portNumber >= 1 && portNumber <= 65535) ? PROXMOX_INVALID_PORT : null
-  const tokenIdError = tokenId !== '' && !isValidProxmoxToken(tokenId) ? PROXMOX_INVALID_TOKEN : null
-  const secretError = tokenSecret !== '' && !isValidProxmoxToken(tokenSecret) ? PROXMOX_INVALID_TOKEN : null
-  const complete = trimmedAddress !== '' && port !== '' && tokenId !== '' && (existing !== null || tokenSecret !== '')
+  const tokenIdError = proxmoxTokenIdError(tokenId)
+  const keepsStoredSecret = existing !== null &&
+    storedSecretStillApplies(existing, { address: trimmedAddress, port: portNumber, tokenId })
+  let secretError: string | null = null
+  if (tokenSecret !== '' && !isValidProxmoxToken(tokenSecret)) secretError = PROXMOX_INVALID_TOKEN
+  else if (tokenSecret === '' && existing !== null && !keepsStoredSecret) secretError = PROXMOX_SECRET_REQUIRED
+  const complete = trimmedAddress !== '' && port !== '' && tokenId !== '' && (keepsStoredSecret || tokenSecret !== '')
   const valid = complete && !addressError && !portError && !tokenIdError && !secretError
 
   const form = (): ProxmoxConnectionForm => ({
@@ -306,7 +317,7 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
                 onChange={(e) => edited(setTokenId)(e.target.value.trim())} aria-invalid={tokenIdError !== null || undefined} />
             </Field>
             <Field id="proxmox-token-secret" label={PROXMOX_FIELD_LABELS.tokenSecret} error={secretError}
-              hint={existing ? PROXMOX_SECRET_KEPT_HINT : null}>
+              hint={keepsStoredSecret ? PROXMOX_SECRET_KEPT_HINT : null}>
               <Input id="proxmox-token-secret" type="password" value={tokenSecret} disabled={busy !== null} autoComplete="new-password"
                 onChange={(e) => edited(setTokenSecret)(e.target.value.trim())} aria-invalid={secretError !== null || undefined} />
             </Field>

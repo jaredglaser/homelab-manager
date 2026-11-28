@@ -10,6 +10,13 @@ import { queryClient } from '@/lib/query-client';
 import type { ProxmoxCollectorStateView, ProxmoxStatsRow } from '@/types/proxmox';
 import type * as ProxmoxFunctions from '@/data/proxmox/functions';
 
+mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({
+  ...real,
+  Link: ({ children, to, hash, ...rest }: { children: React.ReactNode; to: string; hash?: string; [key: string]: unknown }) => (
+    <a href={hash ? `${to}#${hash}` : to} {...rest}>{children}</a>
+  ),
+}));
+
 const fakeMux = new FakeMuxConnection();
 mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection', (real) => ({
   ...real,
@@ -181,12 +188,26 @@ describe('Proxmox page, worker state', () => {
     ['no connection is set up', [] as ProxmoxCollectorStateView[], W1],
     ['the token is rejected', [connection({ state: 'token_rejected' })], W4],
     ['the certificate is refused', [connection({ state: 'certificate_refused' })], W5],
-  ])('shows the accepted message when %s', async (_, connections, message) => {
+    [
+      'the worker cannot decrypt the secret',
+      [connection({ state: 'key_unreadable' })],
+      "Homelab Manager can't read the saved token secret for pve.lan:8006, so collection stopped. Check that the worker has the master key the secret was saved with.",
+    ],
+  ])('shows the message when %s', async (_, connections, message) => {
     historyRows = [];
     renderPage();
     sendState(connections);
-    expect(await screen.findByText(message)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(message));
     expect(screen.queryByText('Loading Proxmox cluster data...')).toBeNull();
+  });
+
+  it('links the not-set-up notice to the Proxmox section of Settings', async () => {
+    historyRows = [];
+    renderPage();
+    sendState([]);
+    const link = await screen.findByRole('link', { name: 'Settings' });
+    expect(link.getAttribute('href')).toBe('/settings#proxmox');
+    expect(link.closest('[role="alert"]')?.textContent).toBe(W1);
   });
 
   it('shows the loading spinner, not a notice, until the worker state arrives', async () => {

@@ -38,6 +38,7 @@ import {
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
   assertProxmoxConnections,
+  assertProxmoxConnectionWrites,
   assertRollupBackfill,
   assertRowCountsPreserved,
   assertSchema,
@@ -103,6 +104,7 @@ async function runFresh(): Promise<void> {
     await assertAgentTlsCertificates(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
     await assertProxmoxConnections(pool, checks);
+    await assertProxmoxConnectionWrites(pool, checks);
     checks.report();
   } finally {
     await pool.end();

@@ -54,17 +54,24 @@ async function fillNewConnection(user: ReturnType<typeof setupUser>, secret = 'w
 describe('ProxmoxConnectionsCardView', () => {
   beforeEach(() => seedSession('admin'))
 
-  it('labels the form fields with the accepted copy, and shows the keep-secret hint only when editing', async () => {
-    renderCard()
+  it('labels the form fields with the accepted copy, without the keep-secret hint when adding', async () => {
+    renderCard({ connections: [] })
     const user = setupUser()
 
     await user.click(screen.getByRole('button', { name: 'Add cluster' }))
     const add = await screen.findByRole('dialog')
     for (const label of W1) expect(within(add).getByText(label)).toBeDefined()
     expect(within(add).queryByText(W2)).toBeNull()
-    await user.click(within(add).getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
 
+  it('offers Add only while no cluster is saved', () => {
+    renderCard()
+    expect(screen.queryByRole('button', { name: 'Add cluster' })).toBeNull()
+  })
+
+  it('shows the keep-secret hint when editing', async () => {
+    renderCard()
+    const user = setupUser()
     await user.click(screen.getByRole('button', { name: 'Edit homelab' }))
     const edit = await screen.findByRole('dialog')
     expect(within(edit).getByText(W2)).toBeDefined()
@@ -114,20 +121,75 @@ describe('ProxmoxConnectionsCardView', () => {
     expect(await within(dialog).findByText(message)).toBeDefined()
   })
 
-  it('edits a connection with the secret left blank, so the stored one is kept', async () => {
+  it.each([
+    ['Port', '8007'],
+    ['Address', 'pve2.lan'],
+    ['Token ID (user@realm!token)', 'Root@pam!hlm'],
+  ])('asks for the secret again once the %s changes, and sends nothing until it is given', async (label, value) => {
     const props = renderCard()
     const user = setupUser()
     await user.click(screen.getByRole('button', { name: 'Edit homelab' }))
     const dialog = await screen.findByRole('dialog')
-    await user.clear(within(dialog).getByLabelText('Port'))
-    await user.type(within(dialog).getByLabelText('Port'), '8007')
+    await user.clear(within(dialog).getByLabelText(label))
+    await user.type(within(dialog).getByLabelText(label), value)
 
+    expect(within(dialog).getByText('Enter the token secret again, because the address, port or token ID changed.')).toBeDefined()
+    expect(within(dialog).queryByText(W2)).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Test connection' }).hasAttribute('disabled')).toBe(true)
+
+    await user.type(within(dialog).getByLabelText('Token secret'), 'new-secret')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
-    expect(props.onSave).toHaveBeenCalledWith({
-      id: 1, address: 'pve.lan', port: 8007, tokenId: 'root@pam!hlm', tokenSecret: '', allowSelfSignedCerts: true,
+    expect((props.onSave as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({ id: 1, tokenSecret: 'new-secret' })
+    expect(props.onTest).not.toHaveBeenCalled()
+  })
+
+  it('edits a connection with the secret left blank while the address, port and token ID stay, so the stored one is kept', async () => {
+    const props = renderCard()
+    const user = setupUser()
+    await user.click(screen.getByRole('button', { name: 'Edit homelab' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('switch', { name: 'Allow self-signed certificate' }))
+
+    await user.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+    expect(await within(dialog).findByText(W3)).toBeDefined()
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
+    expect((props.onTest as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({ id: 1, tokenSecret: '' })
+    expect((props.onSave as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({
+      id: 1, address: 'pve.lan', port: 8006, tokenId: 'root@pam!hlm', tokenSecret: '', allowSelfSignedCerts: false,
     })
+  })
+
+  it.each([
+    ['fd00::10', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
+    ['pve.lan:8006', 'Enter a host name or IP address, without https:// or a port.'],
+  ])('words the address %p inline', async (address, message) => {
+    renderCard({ connections: [] })
+    const user = setupUser()
+    await user.click(screen.getByRole('button', { name: 'Add cluster' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Address'), address)
+
+    expect(within(dialog).getByText(message)).toBeDefined()
+  })
+
+  it('refuses a token ID that is not user@realm!token, inline, before anything is sent', async () => {
+    const props = renderCard({ connections: [] })
+    const user = setupUser()
+    await user.click(screen.getByRole('button', { name: 'Add cluster' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Address'), 'pve.lan')
+    await user.type(within(dialog).getByLabelText('Token ID (user@realm!token)'), 'root@pam')
+    await user.type(within(dialog).getByLabelText('Token secret'), 'secret')
+
+    expect(within(dialog).getByText('Enter the token ID as user@realm!token, for example root@pam!homelab-manager.')).toBeDefined()
+    expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
+    await user.keyboard('{Enter}')
+    expect(props.onSave).not.toHaveBeenCalled()
   })
 
   it('keeps the name of an edited connection whose address is unchanged', async () => {
@@ -187,6 +249,7 @@ describe('ProxmoxConnectionsCardView', () => {
     ['collecting', 'Collecting'],
     ['token_rejected', 'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.'],
     ['certificate_refused', "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate."],
+    ['key_unreadable', "Homelab Manager can't read the saved token secret for pve.lan:8006, so collection stopped. Check that the worker has the master key the secret was saved with."],
   ] as const)('shows the worker state %s on the row', (kind, text) => {
     renderCard({ states: { connections: [state({ state: kind })] } })
     expect(screen.getByText(text)).toBeDefined()
@@ -216,15 +279,27 @@ describe('ProxmoxConnectionsCardView', () => {
     const user = setupUser()
 
     expect(screen.getByText('homelab')).toBeDefined()
-    for (const name of ['Add cluster', 'Edit homelab', 'Remove homelab']) {
+    for (const name of ['Edit homelab', 'Remove homelab']) {
       const button = screen.getByRole('button', { name })
       expect(button.getAttribute('aria-disabled')).toBe('true')
       expect(roleReasonOf(button)).toBe(W9)
       await user.click(button)
     }
-    await user.hover(screen.getByRole('button', { name: 'Add cluster' }))
+    await user.hover(screen.getByRole('button', { name: 'Edit homelab' }))
     expect(await findOpenTooltip()).toBe(W9)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(props.onRemove).not.toHaveBeenCalled()
+  })
+
+  it.each(['viewer', 'operator'] as const)('shows a %s Add disabled with the admin-only reason while no cluster is saved', async (role) => {
+    seedSession(role)
+    renderCard({ connections: [], states: { connections: [] } })
+    const user = setupUser()
+
+    const add = screen.getByRole('button', { name: 'Add cluster' })
+    expect(add.getAttribute('aria-disabled')).toBe('true')
+    expect(roleReasonOf(add)).toBe(W9)
+    await user.click(add)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
