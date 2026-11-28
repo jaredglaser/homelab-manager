@@ -1,9 +1,10 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
+import { proxmoxConnectionManager } from '@/lib/clients/proxmox-client';
 import { isProxmoxConfigured, loadProxmoxConfig } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
-import { ProxmoxCollector, proxmoxConnectionId } from './collectors/proxmox-collector';
+import { ProxmoxCollector, proxmoxConnectionId, type ProxmoxStateStore } from './collectors/proxmox-collector';
 
 export interface CollectorFactoryResult {
   collectors: BaseCollector[];
@@ -33,6 +34,7 @@ export function createCollectors(
   workerConfig: WorkerConfig,
   shutdownController: AbortController,
   stack: AsyncDisposableStack,
+  proxmoxStateStore: ProxmoxStateStore,
   proxmoxPollIntervalMs?: number,
 ): CollectorFactoryResult {
   const collectors: BaseCollector[] = [];
@@ -45,7 +47,14 @@ export function createCollectors(
       const proxmoxConfig = loadProxmoxConfig();
       console.info(`[Worker] Starting Proxmox collector for ${proxmoxConfig.host}`);
       const collector = stack.use(
-        new ProxmoxCollector(db, workerConfig, proxmoxConfig, proxmoxPollIntervalMs ?? 10_000, shutdownController)
+        new ProxmoxCollector(
+          db,
+          workerConfig,
+          proxmoxConfig,
+          proxmoxPollIntervalMs ?? 10_000,
+          { clientProvider: proxmoxConnectionManager, stateStore: proxmoxStateStore },
+          shutdownController,
+        )
       );
       collectors.push(collector);
       runners.push(collector.run());

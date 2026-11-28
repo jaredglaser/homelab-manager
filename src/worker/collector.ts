@@ -65,6 +65,7 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
+    const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
 
     // Shared AbortController - SIGTERM aborts all collectors instantly
     const shutdownController = new AbortController();
@@ -79,7 +80,7 @@ async function main() {
     console.info('[Worker] Running database migrations...');
     await prepareDatabase(db, shutdownController.signal, async () => {
       try {
-        await recordProxmoxStartupState(new ProxmoxStateRepository(db.getPool()), workerConfig);
+        await recordProxmoxStartupState(proxmoxStateStore, workerConfig);
       } catch (err) {
         console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
       }
@@ -118,7 +119,7 @@ async function main() {
       await using stack = new AsyncDisposableStack();
 
       const { collectors: staticCollectors, runners: staticRunners } = createCollectors(
-        db, workerConfig, shutdownController, stack, proxmoxPollIntervalMs,
+        db, workerConfig, shutdownController, stack, proxmoxStateStore, proxmoxPollIntervalMs,
       );
 
       const hostRepo = new HostRepository(db.getPool());

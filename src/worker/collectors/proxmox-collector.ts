@@ -1,8 +1,8 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
-import { proxmoxConnectionManager, ProxmoxRequestError } from '@/lib/clients/proxmox-client';
+import { ProxmoxRequestError, type proxmoxConnectionManager } from '@/lib/clients/proxmox-client';
 import type { ProxmoxConfig } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
-import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
+import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { ProxmoxCollectorStateKind } from '@/types/proxmox';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
 import { ProxmoxRateTracker, snapshotToRows } from '@/lib/utils/proxmox-overview-converter';
@@ -17,6 +17,11 @@ type ProxmoxClientProvider = Pick<typeof proxmoxConnectionManager, 'getClient'>;
 
 export type ProxmoxStateStore = Pick<ProxmoxStateRepository, 'record'>;
 
+export interface ProxmoxCollectorDeps {
+  clientProvider: ProxmoxClientProvider;
+  stateStore: ProxmoxStateStore;
+}
+
 /** The connection id the worker records state under, equal to the `host` its stats rows carry. */
 export function proxmoxConnectionId(config: Pick<ProxmoxConfig, 'host'>): string {
   return config.host;
@@ -30,8 +35,7 @@ export class ProxmoxCollector extends BaseCollector {
   private readonly proxmoxConfig: ProxmoxConfig;
   private readonly clientProvider: ProxmoxClientProvider;
   private readonly rateTracker = new ProxmoxRateTracker();
-  private readonly injectedStateStore: ProxmoxStateStore | undefined;
-  private _stateStore: ProxmoxStateStore | undefined;
+  private readonly stateStore: ProxmoxStateStore;
   private recorded: { state: ProxmoxCollectorStateKind; detail: string | null; at: number } | null = null;
   private lastSuccessAt: Date | null = null;
 
@@ -40,30 +44,20 @@ export class ProxmoxCollector extends BaseCollector {
     config: WorkerConfig,
     proxmoxConfig: ProxmoxConfig,
     initialPollIntervalMs: number,
+    deps: ProxmoxCollectorDeps,
     abortController?: AbortController,
-    clientProvider: ProxmoxClientProvider = proxmoxConnectionManager,
-    stateStore?: ProxmoxStateStore,
   ) {
     super(db, config, abortController);
     this.proxmoxConfig = proxmoxConfig;
     this._pollIntervalMs = initialPollIntervalMs || DEFAULT_POLL_INTERVAL_MS;
     this.name = `ProxmoxCollector[${proxmoxConfig.host}]`;
-    this.clientProvider = clientProvider;
-    this.injectedStateStore = stateStore;
+    this.clientProvider = deps.clientProvider;
+    this.stateStore = deps.stateStore;
   }
 
   set pollInterval(ms: number) {
     this._pollIntervalMs = Number.isFinite(ms) && ms > 0 ? ms : DEFAULT_POLL_INTERVAL_MS;
     this._sleepAbortController?.abort();
-  }
-
-  private get stateStore(): ProxmoxStateStore {
-    if (!this._stateStore) {
-      if (this.injectedStateStore) this._stateStore = this.injectedStateStore;
-      else if (this.db) this._stateStore = new ProxmoxStateRepository(this.db.getPool());
-      else throw new Error(`${this.name} has no DatabaseClient to record its state with`);
-    }
-    return this._stateStore;
   }
 
   protected async collect(): Promise<void> {

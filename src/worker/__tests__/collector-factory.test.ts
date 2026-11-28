@@ -90,6 +90,7 @@ describe('resolveAgentUrl', () => {
 
 describe('createCollectors', () => {
   let db: ReturnType<typeof createMockDb>;
+  const stateStore = { record: mock(async () => {}) };
 
   let runSpy: ReturnType<typeof spyOn>;
 
@@ -118,7 +119,7 @@ describe('createCollectors', () => {
     await using stack = new AsyncDisposableStack();
 
     const config = createWorkerConfig({ docker: { enabled: false }, zfs: { enabled: false }, proxmox: { enabled: false } });
-    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack);
+    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack, stateStore);
 
     expect(collectors).toHaveLength(0);
     expect(runners).toHaveLength(0);
@@ -132,7 +133,7 @@ describe('createCollectors', () => {
     await using stack = new AsyncDisposableStack();
 
     const config = createWorkerConfig({ docker: { enabled: true }, zfs: { enabled: true } });
-    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack);
+    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack, stateStore);
 
     // Docker and ZFS collectors are only created via createCollectorsForManagedHosts
     expect(collectors).toHaveLength(0);
@@ -147,7 +148,7 @@ describe('createCollectors', () => {
     await using stack = new AsyncDisposableStack();
 
     const config = createWorkerConfig({ proxmox: { enabled: false } });
-    createCollectors(db as unknown as DatabaseClient, config, controller, stack);
+    createCollectors(db as unknown as DatabaseClient, config, controller, stack, stateStore);
 
     const logCalls = getMockInfoCalls();
     expect(logCalls).toContain('[Worker] Proxmox collector disabled');
@@ -161,7 +162,7 @@ describe('createCollectors', () => {
     await using stack = new AsyncDisposableStack();
 
     const config = createWorkerConfig({ proxmox: { enabled: true } });
-    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack);
+    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack, stateStore);
 
     const logCalls = getMockInfoCalls();
     expect(logCalls).toContain('[Worker] Proxmox enabled but not configured');
@@ -181,7 +182,7 @@ describe('createCollectors', () => {
     await using stack = new AsyncDisposableStack();
 
     const config = createWorkerConfig({ proxmox: { enabled: true } });
-    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack);
+    const { collectors, runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack, stateStore);
 
     expect(collectors).toHaveLength(1);
     expect(runners).toHaveLength(1);

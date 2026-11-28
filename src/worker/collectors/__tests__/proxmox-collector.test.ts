@@ -3,7 +3,7 @@ import { ProxmoxRequestError, type ProxmoxClient } from '@/lib/clients/proxmox-c
 import type { ProxmoxClusterSnapshot } from '@/types/proxmox';
 import type { ProxmoxCollectorStateWrite } from '@/lib/database/repositories/proxmox-state-repository';
 import type { NewProxmoxStat } from '@/lib/database/repositories/stats-repository';
-import { ProxmoxCollector } from '../proxmox-collector';
+import { ProxmoxCollector, type ProxmoxCollectorDeps } from '../proxmox-collector';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ProxmoxConfig } from '@/lib/config/proxmox-config';
@@ -19,6 +19,14 @@ function createMockDb() {
     connect: mock(async () => {}),
     isConnected: () => true,
     close: mock(async () => {}),
+  };
+}
+
+function createDeps(overrides: Partial<ProxmoxCollectorDeps> = {}): ProxmoxCollectorDeps {
+  return {
+    clientProvider: { getClient: () => { throw new Error('no Proxmox client in this test'); } },
+    stateStore: { record: mock(async () => {}) },
+    ...overrides,
   };
 }
 
@@ -63,6 +71,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -79,6 +88,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         0,
+        createDeps(),
         controller,
       );
 
@@ -95,6 +105,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -110,6 +121,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
       );
 
       collector.stop();
@@ -127,6 +139,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -145,6 +158,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -189,9 +203,8 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps({ clientProvider }),
         controller,
-        clientProvider,
-        { record: mock(async () => {}) },
       );
 
       const writtenRows: any[][] = [];
@@ -221,6 +234,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -238,6 +252,7 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig(),
         10000,
+        createDeps(),
         controller,
       );
 
@@ -285,9 +300,11 @@ describe('ProxmoxCollector', () => {
         createMockConfig(),
         createProxmoxConfig({ host: 'pve.lan', port: 8006 }),
         1000,
+        createDeps({
+          clientProvider: { getClient: () => ({ getClusterSnapshot }) as unknown as ProxmoxClient },
+          stateStore: { record },
+        }),
         controller,
-        { getClient: () => ({ getClusterSnapshot }) as unknown as ProxmoxClient },
-        { record },
       );
       let inserts = 0;
       const inserted: NewProxmoxStat[][] = [];
