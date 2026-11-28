@@ -289,6 +289,50 @@ describe('heavy.sh', () => {
     expect(readFileSync(join(state, 'dockerd'), 'utf-8')).toContain('--registry-mirror=https://mirror.gcr.io');
   });
 
+  test('gives up at once when the dockerd it started dies', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-fails'), '');
+
+    const began = Date.now();
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(Date.now() - began).toBeLessThan(1500);
+    expect(result.stderr).toContain('Docker did not start');
+    expect(readFileSync(join(dir, 'dockerd.log.failed'), 'utf-8')).toMatch(/^\d+\n$/);
+  });
+
+  test('skips the start for a few minutes after a failed one', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(dir, 'dockerd.log.failed'), `${Math.floor(Date.now() / 1000)}\n`);
+
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(result.stderr).toContain('Docker did not start');
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('keeps the log of an earlier attempt', async () => {
+    rmSync(join(state, 'docker-up'));
+    const log = join(dir, 'dockerd.log');
+    writeFileSync(log, 'earlier failure\n');
+
+    await heavy(['true'], { HLM_DOCKER_WAIT_MS: '5000' });
+
+    expect(readFileSync(log, 'utf-8')).toMatch(/^earlier failure\n== .* starting dockerd\n/);
+  });
+
+  test('starts dockerd when the pid file names another process', async () => {
+    rmSync(join(state, 'docker-up'));
+    const other = Bun.spawn(['sleep', '30']);
+    writeFileSync(join(dir, 'run', 'docker.pid'), `${other.pid}\n`);
+
+    const result = await heavy(['true'], { HLM_DOCKER_SOCK: join(dir, 'docker.sock'), HLM_DOCKER_WAIT_MS: '5000' });
+    other.kill();
+
+    expect(result.stderr).toBe('');
+    expect(existsSync(join(state, 'dockerd'))).toBe(true);
+  });
+
   test('does not start Docker when it is already up', async () => {
     const result = await heavy(['true']);
 
