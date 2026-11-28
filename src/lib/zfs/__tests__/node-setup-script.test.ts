@@ -170,7 +170,7 @@ describe('setup script', () => {
     expect(forUser('root')).toContain('permittty yes');
   });
 
-  test('stops on a home or .ssh that is a link or owned by another user, before anything chowns or deletes through it', () => {
+  test('stops on a guarded path that is a link, owned by another user or writable by one, before anything chowns or deletes through it', () => {
     const base = mkdtempSync(join(tmpdir(), 'zfs-guard-'));
     try {
       const root = process.getuid?.() === 0;
@@ -178,9 +178,16 @@ describe('setup script', () => {
       const foreign = join(base, 'foreign');
       const missing = join(base, 'missing');
       const owned = join(base, 'owned');
+      const shared = join(base, 'shared');
+      const open = join(base, 'open');
       symlinkSync('/etc', linked);
       mkdirSync(foreign);
       mkdirSync(owned);
+      mkdirSync(shared);
+      mkdirSync(open);
+      chmodSync(owned, 0o755);
+      chmodSync(shared, 0o2775);
+      chmodSync(open, 0o757);
       if (root) chownSync(foreign, 65534, 65534);
       const guard = (path: string) => Bun.spawnSync(['/bin/sh', '-c', `fail() { echo "$1" >&2; exit 1; }\n${buildPathGuard([path])}echo passed`]);
       const refused = (path: string) => ({ code: 1, stdout: '', stderr: `${path} is a link or is not owned by root. Remove it, then run this script again.\n` });
@@ -190,14 +197,23 @@ describe('setup script', () => {
       const foreignRun = guard(foreign);
       expect({ code: foreignRun.exitCode, stdout: foreignRun.stdout.toString(), stderr: foreignRun.stderr.toString() }).toEqual(refused(foreign));
       expect(guard(missing).stdout.toString()).toBe('passed\n');
-      if (root) expect(guard(owned).stdout.toString()).toBe('passed\n');
+      if (root) {
+        expect(guard(owned).stdout.toString()).toBe('passed\n');
+        for (const writable of [shared, open]) {
+          const run = guard(writable);
+          expect({ code: run.exitCode, stderr: run.stderr.toString() }).toEqual({
+            code: 1,
+            stderr: `${writable} can be changed by users other than root. Run chmod go-w ${writable}, then run this script again.\n`,
+          });
+        }
+      }
     } finally {
       rmSync(base, { recursive: true, force: true });
     }
   });
 
-  test('runs the path guard on the dispatcher directory, the home and .ssh before the first install', () => {
-    const guard = buildPathGuard(['/usr/local/libexec/homelab-manager', '/var/lib/hlm', '/var/lib/hlm/.ssh']);
+  test('runs the path guard on the dispatcher directory and its parents, the home and .ssh before the first install', () => {
+    const guard = buildPathGuard(['/usr/local', '/usr/local/libexec', '/usr/local/libexec/homelab-manager', '/var/lib/hlm', '/var/lib/hlm/.ssh']);
     expect(script).toContain(guard);
     expect(script.indexOf(guard)).toBeLessThan(script.indexOf('install -d'));
   });

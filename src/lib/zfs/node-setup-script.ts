@@ -103,11 +103,19 @@ Match all
 `;
 }
 
-/** `install -d -o root` would chown through a link and `rm` would delete inside it, so a link or a path another user owns stops the script. */
+/**
+ * `install -d -o root` would chown through a link and `rm` would delete inside it, so a link or a path another user owns stops the script.
+ * A parent another user can write to lets them rename a checked directory and put their own in its place after the check.
+ */
 export function buildPathGuard(paths: readonly string[]): string {
   return `for path in ${pathList(paths)}; do
   if [ -L "$path" ] || { [ -e "$path" ] && [ "$(stat -c %u "$path")" != 0 ]; }; then
     fail "$path is a link or is not owned by root. Remove it, then run this script again."
+  fi
+  if [ -e "$path" ]; then
+    case "$(stat -c %A "$path")" in
+      ?????w*|????????w*) fail "$path can be changed by users other than root. Run chmod go-w $path, then run this script again." ;;
+    esac
   fi
 done
 `;
@@ -132,7 +140,7 @@ fail() {
 if getent passwd ${user} >/dev/null; then
   [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] || fail 'A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.'
 fi
-${buildPathGuard([dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
+${buildPathGuard(['/usr/local', '/usr/local/libexec', dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
 install -d -o root -g root -m 0755 ${dispatchDir}
 rm -f ${ZFS_DISPATCH_PATH}.new
 cat > ${ZFS_DISPATCH_PATH}.new <<'HLM_DISPATCH'

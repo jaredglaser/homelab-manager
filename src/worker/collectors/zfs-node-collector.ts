@@ -53,6 +53,7 @@ type Target = Pick<ZfsNodeConnection, 'id' | 'name' | 'address' | 'port' | 'user
 
 interface SampleRequest {
   sentAt: number;
+  nextLivenessAt: number;
   bytes: number;
   lines: ZpoolStatsLine[];
   endedPools: Set<string>;
@@ -82,7 +83,7 @@ export class ZfsNodeCollector extends BaseCollector {
 
   protected override retryFloorMs(err: unknown): number {
     if (err instanceof ZfsNodeReadError && err.state === 'host_key_changed') return ZFS_SLOW_RETRY_MS;
-    if (err instanceof ZfsSshError && (err.kind === 'key_refused' || err.kind === 'no_ed25519_key')) return ZFS_SLOW_RETRY_MS;
+    if (err instanceof ZfsSshError && err.kind === 'key_refused') return ZFS_SLOW_RETRY_MS;
     return 0;
   }
 
@@ -168,6 +169,7 @@ export class ZfsNodeCollector extends BaseCollector {
 
       const tracker = new ZfsCounterTracker();
       let layout: StatusPool[] | null = null;
+      let layoutReadAt: number | null = null;
       let statusStartedAt: number | null = null;
       let statusHung = false;
       let influxHung = false;
@@ -227,6 +229,7 @@ export class ZfsNodeCollector extends BaseCollector {
             return;
           }
           layout = readZpoolStatus(result.stdout);
+          layoutReadAt = this.now();
           statusHung = false;
         } catch (err) {
           end(new ZfsNodeReadError(failureFromError(err), err instanceof Error ? err.message : String(err)));
@@ -251,23 +254,30 @@ export class ZfsNodeCollector extends BaseCollector {
             const lines = request.lines;
             request = null;
             await this.writeSample(lines, layout, tracker, statusHung || influxHung, sessionStartedAt);
-          } else if (request.lines.length === 0 && this.now() - request.sentAt >= ZFS_SAMPLE_TIMEOUT_MS) {
-            if (!(await session.isResponsive(ZFS_LIVENESS_TIMEOUT_MS))) {
-              end(new ZfsNodeReadError('unreachable', 'The node stopped answering over SSH'));
-              break;
-            }
-            if (!influxHung) console.error(`[${this.name}] zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while the node still answers, asking again`);
-            influxHung = true;
-            await this.markTimeout();
-            request = null;
-            await this.writeSample([], layout, tracker, true, sessionStartedAt);
           } else {
+            if (request.lines.length === 0 && this.now() >= request.nextLivenessAt) {
+              if (!(await session.isResponsive(ZFS_LIVENESS_TIMEOUT_MS))) {
+                end(new ZfsNodeReadError('unreachable', 'The node stopped answering over SSH'));
+                break;
+              }
+              await this.markTimeout();
+              // Both commands make the same pool ioctl, so a status answer since the request means the channel answered nothing rather than blocking.
+              // A newline written to a blocked channel waits in its pipe, and execd answers the whole queue at once when the pool returns.
+              if (layoutReadAt !== null && layoutReadAt > request.sentAt) {
+                end(new ZfsNodeReadError('timeout', `zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while zpool status did, starting it again`));
+                break;
+              }
+              if (!influxHung) console.error(`[${this.name}] zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while the node still answers, waiting for it`);
+              influxHung = true;
+              request.nextLivenessAt = this.now() + ZFS_SAMPLE_TIMEOUT_MS;
+            }
             request.dataSinceTick = false;
             request.ticks++;
           }
         }
         if (!request && !ended) {
-          request = { sentAt: this.now(), bytes: 0, lines: [], endedPools: new Set(), dataSinceTick: false, ticks: 0 };
+          const sentAt = this.now();
+          request = { sentAt, nextLivenessAt: sentAt + ZFS_SAMPLE_TIMEOUT_MS, bytes: 0, lines: [], endedPools: new Set(), dataSinceTick: false, ticks: 0 };
           stream.write('\n');
         }
 
@@ -308,6 +318,7 @@ export class ZfsNodeCollector extends BaseCollector {
     }
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
     if (hung) return;
+    this.clearWake();
     this.recordedTimeout = false;
     await this.recordSuccess();
   }

@@ -163,7 +163,6 @@ describe('ZfsNodeRepository', () => {
     const repo = new ZfsNodeRepository(mock.pool, keyring);
     mock.pushResult([{ name: 'pve1' }]);
     await repo.recordVerified(3);
-    expect(setClause(mock.queries[0].sql)).toContain("state = CASE WHEN state = 'timeout' THEN state ELSE 'ok' END");
     expect(mock.queries[1].params).toEqual([ZFS_NODES_NOTIFY_CHANNEL, JSON.stringify({ op: 'update', name: 'pve1' })]);
     mock.pushResult([]);
     await repo.recordVerified(4);

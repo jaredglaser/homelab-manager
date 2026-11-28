@@ -22,7 +22,10 @@ export interface FakeNodeBehaviour {
   /** Connect never completes until the caller aborts. */
   connectHangs: boolean;
   status: ZfsExecResult | 'hang';
-  /** Text printed for the nth newline written to zpool_influxdb (0-based), or null to print nothing. */
+  /**
+   * Text printed for the nth newline written to zpool_influxdb (0-based), or null while that request is blocked.
+   * A blocked request holds every later newline in the pipe behind it until `FakeStream.pump` finds it answered.
+   */
   influx: (request: number) => string | null;
   /** Exit status zpool_influxdb exits with as soon as it starts, or null to keep running. */
   influxExit: number | null;
@@ -32,6 +35,8 @@ export interface FakeNodeBehaviour {
 
 export class FakeStream implements ZfsSshStream {
   requests = 0;
+  /** Newlines zpool_influxdb has answered. The rest wait in its stdin pipe. */
+  answered = 0;
   closed = false;
   private readonly dataListeners: ((chunk: string) => void)[] = [];
   private readonly closeListeners: ((code: number | null, stderr: string) => void)[] = [];
@@ -40,10 +45,24 @@ export class FakeStream implements ZfsSshStream {
 
   write(data: string): void {
     if (this.closed) return;
-    for (const _newline of data.split('').filter((char) => char === '\n')) {
-      const text = this.behaviour.influx(this.requests++);
-      if (text !== null) this.emit(text);
+    this.requests += data.split('').filter((char) => char === '\n').length;
+    this.pump();
+  }
+
+  /** Answers every queued newline in order, up to the first one still blocked, in one chunk as a pipe would deliver them. */
+  pump(): void {
+    let text = '';
+    while (!this.closed && this.answered < this.requests) {
+      const answer = this.behaviour.influx(this.answered);
+      if (answer === null) break;
+      this.answered++;
+      text += answer;
     }
+    if (text !== '') this.emit(text);
+  }
+
+  get queued(): number {
+    return this.requests - this.answered;
   }
 
   emit(text: string): void {

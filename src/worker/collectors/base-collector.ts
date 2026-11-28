@@ -124,9 +124,14 @@ export abstract class BaseCollector implements AsyncDisposable {
     return 0;
   }
 
-  /** Ends a backoff wait now, for a retry the user asked for. A wake that arrives mid-attempt makes the next backoff return at once. */
+  /** Ends a backoff wait now, for a retry the user asked for. A wake that arrives mid-attempt makes the next backoff return at once, unless the collector calls `clearWake` first. */
   wake(): void {
     this.wakeController.abort();
+  }
+
+  /** Drops a wake that a working session made moot, so a failure days later still waits out its retry floor. */
+  protected clearWake(): void {
+    if (this.wakeController.signal.aborted) this.wakeController = new AbortController();
   }
 
   stop(): void {

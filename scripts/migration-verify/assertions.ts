@@ -3,6 +3,8 @@ import type { Checks } from './checks';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
+import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
+import type { MasterKeyring } from '@/lib/crypto/master-key';
 import {
   ACTIVE_CONTAINER,
   TLS_HOST,
@@ -1691,4 +1693,35 @@ export async function assertZfsLegacyEntities(pool: Pool, checks: Checks): Promi
     await count(pool, 'SELECT count(*) FROM zfs_stats WHERE host = $1 AND entity = $2', [ZFS_LEGACY.host, 'legacy-tank']),
     ZFS_LEGACY.samples
   );
+}
+
+export async function assertZfsNodeVerify(pool: Pool, checks: Checks): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query(
+      `INSERT INTO zfs_nodes (name, address, private_key_jwe, public_key) VALUES ('verify-check', 'node.lan', 'jwe', 'ssh-ed25519 AAAA') RETURNING id`
+    );
+    const id = Number((inserted.rows[0] as { id: number }).id);
+    const repo = new ZfsNodeRepository(
+      { query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool,
+      { activeKid: 'v1', keys: new Map() } as MasterKeyring
+    );
+    const afterVerify = async (state: string): Promise<string> => {
+      await client.query(`UPDATE zfs_nodes SET state = $2, state_changed_at = '2000-01-01T00:00:00Z' WHERE id = $1`, [id, state]);
+      await repo.recordVerified(id);
+      const row = (await client.query(
+        `SELECT state, state_changed_at = '2000-01-01T00:00:00Z' AS kept FROM zfs_nodes WHERE id = $1`,
+        [id]
+      )).rows[0] as { state: string; kept: boolean };
+      return `${row.state}/${row.kept ? 'kept' : 'changed'}`;
+    };
+    checks.equal('a verify leaves the timeout a worker session holds', await afterVerify('timeout'), 'timeout/kept');
+    checks.equal('a verify keeps an ok node and its state time', await afterVerify('ok'), 'ok/kept');
+    checks.equal('a verify clears an unreachable node to ok', await afterVerify('unreachable'), 'ok/changed');
+    checks.equal('a verify clears a missing zpool_influxdb to ok', await afterVerify('influxdb_missing'), 'ok/changed');
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
 }
