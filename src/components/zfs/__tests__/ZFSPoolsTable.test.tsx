@@ -73,6 +73,25 @@ describe('ZFSPoolsTable node notices', () => {
     expect(await screen.findByText('sda')).toBeDefined();
   });
 
+  it('shows a dash for a host\'s rates while one of its pools has a blank sample, never 0', () => {
+    const blank = { ...poolRow('pve1', 'backup'), read_ops_per_sec: null, write_ops_per_sec: null, read_bytes_per_sec: null, write_bytes_per_sec: null };
+    const rows = [poolRow('pve1', 'tank'), blank, poolRow('pve2', 'tank')];
+    render(
+      <ZFSPoolsTable
+        latestByEntity={new Map(rows.map((row) => [`${row.host}/${row.entity}`, row]))}
+        hasData
+        isConnected
+        error={null}
+        isStale={false}
+      />,
+    );
+
+    const hostRow = (name: string) => screen.getByText(name).closest('[role="button"]')!;
+    expect(hostRow('pve1').textContent).not.toContain('ops/s');
+    expect(hostRow('pve1').textContent.match(/—/g)).toHaveLength(5);
+    expect(hostRow('pve2').textContent).toContain('ops/s');
+  });
+
   it('shows the stream error before any data, and a spinner while it connects', () => {
     const { unmount } = render(
       <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected={false} error={new Error('socket closed')} isStale={false} />,

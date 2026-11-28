@@ -120,14 +120,34 @@ test('says what removing a node does before it removes it', async ({ page }) => 
   await expect(page.getByRole('button', { name: 'Copy userdel hlm' })).toBeVisible();
 });
 
-test('drops a removed node off the ZFS page, with its pools and charts', async ({ page }) => {
-  await page.goto('/zfs');
-  await expect(page.getByText('nas01').first()).toBeVisible();
-  await expect(page.getByText('Pool I/O Speed')).toBeVisible();
+function tankHistory(host: string) {
+  const now = Date.now();
+  return Array.from({ length: 30 }, (_, index) => ({
+    time: now - (30 - index) * 1000,
+    host,
+    pool: 'tank',
+    entity: 'tank',
+    entity_type: 'pool',
+    indent: 0,
+    capacity_alloc: 1e12,
+    capacity_free: 3e12,
+    read_ops_per_sec: 10,
+    write_ops_per_sec: 5,
+    read_bytes_per_sec: 4096,
+    write_bytes_per_sec: 2048,
+    utilization_percent: null,
+  }));
+}
 
-  await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
+test('drops a removed node off the ZFS page, with its pools and charts', async ({ page }) => {
+  await overrideServerFn(page, 'listZfsNodes', [{ ...node('ok'), name: 'pve1' }]);
+  await overrideServerFn(page, 'getHistoricalZFSStats', [...tankHistory('pve1'), ...tankHistory('pve2')]);
   await page.goto('/zfs');
-  await expect(page.getByText('3 pools')).toHaveCount(0);
-  await expect(page.locator('[role="button"]').filter({ hasText: 'nas01' })).toHaveCount(0);
-  await expect(page.getByText('Pool I/O Speed')).toHaveCount(0);
+
+  await expect(page.locator('[role="button"]').filter({ hasText: 'pve1' }).getByText('1 pool')).toBeVisible();
+  await expect(page.getByText('Pool I/O Speed')).toBeVisible();
+  await expect(page.getByText('tank', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('pve2', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('pve2/tank', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('nas01', { exact: true })).toHaveCount(0);
 });
