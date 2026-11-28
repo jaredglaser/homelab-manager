@@ -51,6 +51,8 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly now: () => number;
   private readonly tick: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly loggedLines = new Set<string>();
+  /** Cleared by a whole answer, so each episode of failed runs logs once and the error notice's "check the worker logs" finds it. */
+  private readonly loggedRunEnds = new Set<string>();
   private lastSuccessWrite = 0;
   private lastRecordedOk = false;
   /** The notice this session has recorded while its samples are not whole, so it is written once. */
@@ -122,6 +124,12 @@ export class ZfsNodeCollector extends BaseCollector {
   private logOnce(key: string, message: string): void {
     if (this.loggedLines.has(key) || this.loggedLines.size > 50) return;
     this.loggedLines.add(key);
+    console.error(`[${this.name}] ${message}`);
+  }
+
+  private logRunEndOnce(key: string, message: string): void {
+    if (this.loggedRunEnds.has(key)) return;
+    this.loggedRunEnds.add(key);
     console.error(`[${this.name}] ${message}`);
   }
 
@@ -257,8 +265,9 @@ export class ZfsNodeCollector extends BaseCollector {
     sessionStartedAt: number,
   ): Promise<void> {
     const lines: ZpoolStatsLine[] = [];
+    if (result.code === 0) this.loggedRunEnds.clear();
     if (result.code === null) {
-      this.logOnce('no-exit', `zpool_influxdb ended without an exit status, likely on a signal: ${printableNodeText(result.stderr.trim(), 200)}`);
+      this.logRunEndOnce('no-exit', `zpool_influxdb ended without an exit status, likely on a signal: ${printableNodeText(result.stderr.trim(), 200)}`);
     } else {
       for (const line of result.stdout.split('\n')) {
         if (line.trim() === '') continue;
@@ -266,7 +275,7 @@ export class ZfsNodeCollector extends BaseCollector {
         if (parsed.kind === 'stats') lines.push(parsed.line);
         else if (parsed.kind === 'malformed') this.logLineOnce(parsed.reason, line);
       }
-      if (result.code !== 0) this.logOnce(`exit-${result.code}`, `zpool_influxdb stopped its walk with exit ${result.code}: ${printableNodeText(result.stderr.trim(), 200)}`);
+      if (result.code !== 0) this.logRunEndOnce(`exit-${result.code}`, `zpool_influxdb stopped its walk with exit ${result.code}: ${printableNodeText(result.stderr.trim(), 200)}`);
     }
     const readNothing = result.code !== 0 && lines.length === 0;
     if (!readNothing || (layout ?? []).length > 0) await this.writeSample(lines, layout, tracker, statusHung || readNothing, sessionStartedAt);

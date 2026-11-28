@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { COPY_FEEDBACK_MS } from '@/lib/constants/ui-timing'
 
-/** `inline` sizes the button to the surrounding line of text, for a command inside a sentence. */
 export default function CopyButton({ text, label, inline = false }: { text: string; label: string; inline?: boolean }) {
   const [copied, setCopied] = useState(false)
 

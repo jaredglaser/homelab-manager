@@ -501,6 +501,26 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
+  test('logs each episode of runs without an exit status once, so a later episode reaches the worker logs too', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    const crashed = (run: number) => run < 2 || run >= 4;
+    const transport = new FakeZfsTransport({
+      status: OK(TANK_STATUS),
+      influx: (run) => (crashed(run) ? { code: null, stdout: '', stderr: '' } : poolLine('tank', run + 1, run)),
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(7);
+    await waitForCondition(() => h.samples.length >= 6);
+    h.controller.abort();
+    await run;
+    const logged = errors.mock.calls.filter(([message]) => String(message).includes('without an exit status'));
+    errors.mockRestore();
+
+    expect(logged).toHaveLength(2);
+    expect(h.failures).toEqual([['error', null], ['error', null]]);
+  });
+
   test('shows a failed read when zpool_influxdb prints nothing and fails before zpool status has answered', async () => {
     const transport = new FakeZfsTransport({ status: 'hang', influx: () => ({ code: 1, stdout: '', stderr: 'Unable to open /dev/zfs' }) });
     const h = harness(transport);
