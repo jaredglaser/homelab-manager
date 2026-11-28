@@ -24,9 +24,10 @@ export interface FakeNodeBehaviour {
   status: ZfsExecResult | 'hang';
   /**
    * Text printed for the nth newline written to zpool_influxdb (0-based), or null while that request is blocked.
+   * `{ printed }` is a request blocked part way, after printing that much of its answer, and its full answer once it resumes starts with the same text.
    * A blocked request holds every later newline in the pipe behind it until `FakeStream.pump` finds it answered.
    */
-  influx: (request: number) => string | null;
+  influx: (request: number) => string | { printed: string } | null;
   /** Exit status zpool_influxdb exits with as soon as it starts, or null to keep running. */
   influxExit: number | null;
   /** Whether the session still answers the liveness command. */
@@ -55,11 +56,19 @@ export class FakeStream implements ZfsSshStream {
     while (!this.closed && this.answered < this.requests) {
       const answer = this.behaviour.influx(this.answered);
       if (answer === null) break;
+      if (typeof answer !== 'string') {
+        text += answer.printed.slice(this.printedOfHead.length);
+        this.printedOfHead = answer.printed;
+        break;
+      }
+      text += answer.slice(this.printedOfHead.length);
+      this.printedOfHead = '';
       this.answered++;
-      text += answer;
     }
     if (text !== '') this.emit(text);
   }
+
+  private printedOfHead = '';
 
   get queued(): number {
     return this.requests - this.answered;

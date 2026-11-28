@@ -8,6 +8,7 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 import {
   ZFS_HEALTHY_SESSION_MS,
   ZFS_MAX_SAMPLE_LINES,
+  ZFS_QUICK_CHANNEL_RESTARTS,
   ZFS_SAMPLE_TIMEOUT_MS,
   ZFS_SLOW_RETRY_MS,
   ZfsNodeCollector,
@@ -361,6 +362,89 @@ describe('ZfsNodeCollector', () => {
     expect(stream.requests).toBe(2);
     h.controller.abort();
     await run;
+  });
+
+  test('keeps an answer that arrives while the liveness check runs, instead of restarting the channel', async () => {
+    let blocked = true;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => (blocked ? null : poolSample('tank', request + 1, request)) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await waitForCondition(() => transport.sessions.length === 1);
+    const session = transport.sessions[0];
+    const probe: { answer: ((alive: boolean) => void) | null } = { answer: null };
+    session.isResponsive = () => new Promise((resolve) => {
+      probe.answer = resolve;
+    });
+    while (probe.answer === null) await h.step();
+
+    blocked = false;
+    session.streams[0].pump();
+    probe.answer(true);
+    await h.steps(2);
+    await waitForCondition(() => h.successes.length >= 1);
+    expect(session.closed).toBe(false);
+    expect(transport.sessions).toHaveLength(1);
+    h.controller.abort();
+    await run;
+  });
+
+  test('waits for the rest of an answer that stopped part way before asking again', async () => {
+    let blocked = true;
+    const transport = new FakeZfsTransport({
+      status: OK(statusOf('backup', 'tank')),
+      influx: (request) => {
+        const first = poolSample('backup', request + 1, request);
+        return request === 0 && blocked ? { printed: first } : first + poolSample('tank', request + 1, request);
+      },
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await waitForCondition(() => transport.sessions[0]?.statusCalls === 1);
+    transport.behaviour.status = 'hang';
+    const session = transport.sessions[0];
+    const stream = session.streams[0];
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 3);
+    await waitForCondition(() => h.failures.some(([state]) => state === 'timeout'));
+
+    expect(stream.requests).toBe(1);
+    expect(h.samples).toHaveLength(1);
+    expect(pool(h.samples[0], 'backup')?.readErrors).toBe('0');
+    expect(pool(h.samples[0], 'tank')).toMatchObject({ state: 'ONLINE', readErrors: null });
+
+    blocked = false;
+    stream.pump();
+    session.releaseStatus(OK(statusOf('backup', 'tank')));
+    await h.steps(3);
+    await waitForCondition(() => h.samples.length >= 3);
+    expect(pool(h.samples[1], 'tank')?.readErrors).toBe('0');
+    expect(pool(h.samples[1], 'backup')).toBeUndefined();
+    expect(pool(h.samples[2], 'tank')?.readErrors).toBe('0');
+    expect(pool(h.samples[2], 'backup')?.readErrors).toBe('0');
+    expect(stream.queued).toBe(0);
+    expect(session.closed).toBe(false);
+    h.controller.abort();
+    await run;
+  });
+
+  test('retries a channel that keeps answering nothing slowly after a few quick restarts', async () => {
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => '' });
+    const h = harness(transport);
+    const run = h.collector.run();
+    const delays: number[] = [];
+    for (let restart = 0; restart < ZFS_QUICK_CHANNEL_RESTARTS; restart++) {
+      await waitForCondition(() => transport.sessions.length === restart + 1);
+      for (let i = 0; i < ZFS_SAMPLE_TIMEOUT_MS / 1000 - 1; i++) await h.step();
+      await waitForCondition(() => h.ticker.waiting);
+      const timer = await captureBackoff(() => h.ticker.release());
+      delays.push(timer.delayMs);
+      void timer.fn();
+    }
+    h.controller.abort();
+    await run;
+
+    expect(delays.slice(0, -1).every((delay) => delay < ZFS_SLOW_RETRY_MS)).toBe(true);
+    expect(delays.at(-1)).toBe(ZFS_SLOW_RETRY_MS);
+    expect(h.failures.every(([state]) => state === 'timeout')).toBe(true);
   });
 
   test('tells a dead connection from a hung pool: no answer to the liveness check is unreachable', async () => {
