@@ -110,6 +110,16 @@ async function authenticateRequest(request: Request): Promise<AuthUser | Respons
   return user;
 }
 
+async function createDeployRepository() {
+  const { databaseConnectionManager } = await import('@/lib/clients/database-client');
+  const { loadDatabaseConfig } = await import('@/lib/config/database-config');
+  const { DeployRepository } = await import(
+    '@/lib/database/repositories/deploy-repository'
+  );
+  const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
+  return new DeployRepository(dbClient.getPool());
+}
+
 export const Route = createFileRoute('/api/git/$')({
   server: {
     handlers: {
@@ -191,13 +201,15 @@ export const Route = createFileRoute('/api/git/$')({
             '@/lib/git/post-receive-handler'
           );
 
+          const deployRepo = await createDeployRepository();
+
           // HEAD before/after are captured inside the repo lock by
           // handleReceivePack so a concurrent push can't skew the diff range.
           const { response, oldHead, newHead } = await handleReceivePack(repoPath, request.body);
 
           // Post-receive: diff and trigger deploys (non-blocking)
           if (oldHead && newHead && oldHead !== newHead) {
-            processPostReceive(repoPath, oldHead, newHead).catch((err) => {
+            processPostReceive(repoPath, oldHead, newHead, { deployRepo }).catch((err) => {
               console.error(
                 `[GitServer] Post-receive failed for ${oldHead}..${newHead}:`,
                 err instanceof Error ? err.message : err,

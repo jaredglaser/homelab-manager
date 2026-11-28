@@ -14,11 +14,15 @@ import type { DeployRequest } from '@/lib/deploy/types';
  * @throws {YAMLException} If the manifest has invalid YAML syntax
  * @throws {ZodError} If the manifest structure doesn't match schema
  */
+export interface PostReceiveDeps {
+  deployRepo: Pick<DeployRepository, 'insertDeploy' | 'notifyStackChange'>;
+}
+
 export async function processPostReceive(
   repoPath: string,
   oldHead: string,
   newHead: string,
-  deployRepo?: DeployRepository,
+  { deployRepo }: PostReceiveDeps,
 ): Promise<void> {
   const postReceiveRequests = await buildDeployRequests(repoPath, oldHead, newHead);
 
@@ -44,24 +48,38 @@ export async function processPostReceive(
         `[PostReceive] Failed to read compose file for stack "${req.stack}" at ${newHead}:`,
         err,
       );
-      if (deployRepo) {
-        try {
-          await deployRepo.insertDeploy({
-            stack: req.stack,
-            host: req.host,
-            commitSha: req.commitSha,
-            composeHash: '',
-            envHash: '',
-            status: 'failed',
-            trigger: 'git_push',
-            action: req.action,
-          });
-        } catch (dbErr) {
-          console.error(
-            `[PostReceive] Failed to insert failed deploy record for stack "${req.stack}":`,
-            dbErr,
-          );
-        }
+      let deployId: number;
+      try {
+        deployId = await deployRepo.insertDeploy({
+          stack: req.stack,
+          host: req.host,
+          commitSha: req.commitSha,
+          composeHash: '',
+          envHash: '',
+          status: 'failed',
+          trigger: 'git_push',
+          action: req.action,
+        });
+      } catch (dbErr) {
+        console.error(
+          `[PostReceive] Failed to insert failed deploy record for stack "${req.stack}":`,
+          dbErr,
+        );
+        continue;
+      }
+      try {
+        await deployRepo.notifyStackChange(req.stack, req.host, {
+          deployId,
+          status: 'failed',
+          action: req.action,
+          trigger: 'git_push',
+          message: `The compose file for ${req.stack} could not be read from the pushed commit. Check that ${req.composePath} exists, then push again.`,
+        });
+      } catch (notifyErr) {
+        console.error(
+          `[PostReceive] Failed to notify stack change for stack "${req.stack}":`,
+          notifyErr,
+        );
       }
     }
   }
