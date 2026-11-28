@@ -4,8 +4,9 @@
  *
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema
- *   upgrade     apply the merge-base migrations, seed data, apply the rest, run the rollup
- *               backfill, assert nothing was lost and the aggregation rules still hold
+ *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
+ *               scheduler stopped, refresh the rollups and run every policy job itself, assert
+ *               nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
@@ -204,7 +205,9 @@ async function runUpgrade(): Promise<void> {
     if (baseFiles.includes('042_image_update_checks.sql')) {
       await assertImageUpdateCheckExpansion(pool, checks);
     }
-    await runRetentionPolicies(pool, checks);
+    const beforeRetention = await countOldRows(pool);
+    await runPolicyJobs(pool, checks);
+    assertRetentionOutcome(beforeRetention, await countOldRows(pool), checks);
     checks.report();
   } finally {
     await pool.end();
@@ -252,26 +255,65 @@ async function stopBackgroundJobs(pool: Pool): Promise<void> {
   await pool.query('SELECT _timescaledb_functions.stop_background_workers()');
 }
 
-/** With the scheduler stopped, a retention policy that fails shows up here or nowhere. */
-async function runRetentionPolicies(pool: Pool, checks: Checks): Promise<void> {
-  const jobs = await pool.query<{ job_id: number; target: string }>(
-    `SELECT j.job_id, COALESCE(ca.view_name, j.hypertable_name) AS target
-     FROM timescaledb_information.jobs j
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE j.proc_name = 'policy_retention'
-     ORDER BY j.job_id`
-  );
-  checks.equal('the migrations installed retention policies', jobs.rows.length > 0, true);
-  for (const job of jobs.rows) {
-    try {
-      await pool.query(`CALL run_job(${Number(job.job_id)})`);
-      checks.record(`retention on ${job.target} runs`, true);
-    } catch (err) {
-      checks.record(`retention on ${job.target} runs`, false, err instanceof Error ? err.message : String(err));
+const POLICY_JOBS = [
+  { proc: 'policy_refresh_continuous_aggregate', label: 'refresh' },
+  { proc: 'policy_compression', label: 'compression' },
+  { proc: 'policy_retention', label: 'retention' },
+] as const;
+
+/** With the scheduler stopped, a policy that fails shows up here or nowhere. */
+async function runPolicyJobs(pool: Pool, checks: Checks): Promise<void> {
+  for (const { proc, label } of POLICY_JOBS) {
+    const jobs = await pool.query<{ job_id: number; target: string }>(
+      `SELECT j.job_id, COALESCE(ca.view_name, j.hypertable_name) AS target
+       FROM timescaledb_information.jobs j
+       LEFT JOIN timescaledb_information.continuous_aggregates ca
+         ON ca.materialization_hypertable_schema = j.hypertable_schema
+        AND ca.materialization_hypertable_name = j.hypertable_name
+       WHERE j.proc_name = $1
+       ORDER BY j.job_id`,
+      [proc]
+    );
+    checks.equal(`the migrations installed ${label} policies`, jobs.rows.length > 0, true);
+    for (const job of jobs.rows) {
+      try {
+        await pool.query(`CALL run_job(${Number(job.job_id)})`);
+        checks.record(`${label} on ${job.target} runs`, true);
+      } catch (err) {
+        checks.record(`${label} on ${job.target} runs`, false, err instanceof Error ? err.message : String(err));
+      }
     }
   }
+}
+
+interface OldRowCounts {
+  raw: number;
+  minute: number;
+  hourly: number;
+}
+
+/** Retention drops whole chunks, so only rows a full chunk past the cutoff are certain to be gone. */
+async function countOldRows(pool: Pool): Promise<OldRowCounts> {
+  const counts: OldRowCounts = { raw: 0, minute: 0, hourly: 0 };
+  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
+    const row = await pool.query<{ raw: string; minute: string; hourly: string }>(
+      `SELECT
+         (SELECT count(*) FROM ${source} WHERE time < now() - INTERVAL '25 hours') AS raw,
+         (SELECT count(*) FROM ${source}_1m WHERE time < now() - INTERVAL '31 days') AS minute,
+         (SELECT count(*) FROM ${source}_1h WHERE time < now() - INTERVAL '30 days') AS hourly`
+    );
+    counts.raw += Number(row.rows[0]?.raw);
+    counts.minute += Number(row.rows[0]?.minute);
+    counts.hourly += Number(row.rows[0]?.hourly);
+  }
+  return counts;
+}
+
+function assertRetentionOutcome(before: OldRowCounts, after: OldRowCounts, checks: Checks): void {
+  checks.equal('the fixture holds raw, _1m and _1h rows past retention', before.raw > 0 && before.minute > 0 && before.hourly > 0, true);
+  checks.equal('raw retention dropped rows older than 24 hours', after.raw, 0);
+  checks.equal('_1m retention dropped rows older than 30 days', after.minute, 0);
+  checks.equal('_1h kept every row older than 30 days', after.hourly, before.hourly);
 }
 
 async function freshDatabase(suffix: string): Promise<Pool> {

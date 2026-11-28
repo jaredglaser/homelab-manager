@@ -199,8 +199,6 @@ ALTER MATERIALIZED VIEW proxmox_stats_1h SET (
 SELECT add_compression_policy('proxmox_stats_1m', INTERVAL '7 days', if_not_exists => TRUE);
 SELECT add_compression_policy('proxmox_stats_1h', INTERVAL '30 days', if_not_exists => TRUE);
 
--- Every refresh window must sit inside its source's retention: _1m reads 6 hours back of 24, _1h
--- reads 3 days back of 30. _1h is never dropped.
 SELECT add_retention_policy('docker_stats', INTERVAL '24 hours', if_not_exists => TRUE);
 SELECT add_retention_policy('zfs_stats', INTERVAL '24 hours', if_not_exists => TRUE);
 SELECT add_retention_policy('proxmox_stats', INTERVAL '24 hours', if_not_exists => TRUE);

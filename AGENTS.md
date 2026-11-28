@@ -241,7 +241,7 @@ Each stats hypertable has three tiers: raw (1-hour chunks, compress after 6h, dr
 
 Read routing lives in `resolveStatsTier` (`stats-repository.ts`), which picks the coarser of two tiers: by span (<= 30 min raw, <= 2 days `_1m`, longer `_1h_avg`) and by how far back the window starts (< 24h raw, <= 30 days `_1m`, older `_1h_avg`). Span alone would send a one-hour chart panned three months back to raw, where the data no longer exists; age alone would read a month-long window a second at a time. The bucket size is floored at the chosen tier's resolution. Retention values are not user-settable, since the refresh offsets are sized against them; the Settings sliders display them read-only.
 
-Migration 052 adds the retention policies: raw 24 hours, `_1m` 30 days, `_1h` never. Nothing backfills the rollups. The refresh policies fill them only inside their windows, so on an upgrade, raw history older than 24 hours is dropped without being rolled up.
+Migration 052 adds the retention policies: raw 24 hours, `_1m` 30 days, `_1h` never. Nothing backfills the rollups: the refresh policies fill them only inside their windows.
 
 ### Key Rotation
 
