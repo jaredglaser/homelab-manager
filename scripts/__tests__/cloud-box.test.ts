@@ -335,7 +335,8 @@ describe('heavy.sh', () => {
     Bun.spawnSync(['cp', process.execPath, join(socketDir, 'dockerd')]);
     const running = Bun.spawn([join(socketDir, 'dockerd'), '-e', 'setTimeout(() => {}, 30000)']);
     writeFileSync(join(socketDir, 'docker.pid'), `${running.pid}\n`);
-    const { HLM_DOCKER_RUN_DIR: _shared, ...rest } = env();
+    const rest: Record<string, string> = env();
+    delete rest.HLM_DOCKER_RUN_DIR;
 
     const proc = Bun.spawn(['bash', join(cloud, 'heavy.sh'), 'true'], {
       cwd: dir,
