@@ -70,9 +70,7 @@ describe('Proxmox connection copy', () => {
   })
 
   it('pins the copy added for one cluster, the secret rule, the token ID format and IPv6', () => {
-    expect(PROXMOX_LIMIT_REACHED).toBe(
-      'A Proxmox cluster is already set up, maybe from another tab. Close this form and edit that one instead.',
-    )
+    expect(PROXMOX_LIMIT_REACHED).toBe('A Proxmox cluster is already set up. Close this form and edit that one instead.')
     expect(proxmoxSaveFailure({ ok: false, code: 'limit_reached' }, 'pve.lan')).toBe(PROXMOX_LIMIT_REACHED)
     expect(PROXMOX_SECRET_REQUIRED).toBe('Enter the token secret again, because the address, port or token ID changed.')
     expect(proxmoxSaveFailure({ ok: false, code: 'secret_required' }, 'pve.lan')).toBe(PROXMOX_SECRET_REQUIRED)

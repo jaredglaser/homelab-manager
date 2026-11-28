@@ -39,6 +39,7 @@ import {
   assertProxmoxStateNotify,
   assertProxmoxConnections,
   assertProxmoxConnectionWrites,
+  assertProxmoxConcurrentEdit,
   assertRollupBackfill,
   assertRowCountsPreserved,
   assertSchema,
@@ -105,6 +106,7 @@ async function runFresh(): Promise<void> {
     await assertProxmoxStateNotify(pool, checks);
     await assertProxmoxConnections(pool, checks);
     await assertProxmoxConnectionWrites(pool, checks);
+    await assertProxmoxConcurrentEdit(pool, checks);
     checks.report();
   } finally {
     await pool.end();

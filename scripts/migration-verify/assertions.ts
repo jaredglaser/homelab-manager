@@ -1921,3 +1921,42 @@ export async function assertProxmoxConnectionWrites(pool: Pool, checks: Checks):
     }
   }
 }
+
+/** An edit that waits on another edit's row lock compares against what that edit committed, so it clears the state recorded for it. */
+export async function assertProxmoxConcurrentEdit(pool: Pool, checks: Checks): Promise<void> {
+  const key = await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const repo = new ProxmoxConnectionRepository(pool, { activeKid: 'v1', keys: new Map([['v1', key]]) });
+  const input = { name: 'ci', address: 'ci-x.lan', port: 8006, tokenId: 'root@pam!ci', allowSelfSignedCerts: true };
+  const created = await repo.create(input, 'secret-a');
+  const id = String(created.id);
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query(`UPDATE proxmox_connections SET address = 'ci-y.lan' WHERE id = $1`, [created.id]);
+    const waiting = repo.update(created.id, input, 'secret-b');
+    const deadline = Date.now() + 10_000;
+    let blocked = false;
+    while (!blocked && Date.now() < deadline) {
+      const { rows } = await pool.query<{ waiting: string }>(
+        `SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+      );
+      blocked = Number(rows[0].waiting) > 0;
+      if (!blocked) await Bun.sleep(20);
+    }
+    checks.equal('the second edit waits on the first edit\'s row lock', blocked, true);
+    await holder.query(
+      `INSERT INTO proxmox_collector_state (connection_id, host, port, state, last_success_at) VALUES ($1, 'ci-y.lan', 8006, 'collecting', now())`,
+      [id],
+    );
+    await holder.query('COMMIT');
+    const result = await waiting;
+    checks.equal('the waiting edit saves', result.status, 'updated');
+    const { rows: left } = await pool.query('SELECT host FROM proxmox_collector_state WHERE connection_id = $1', [id]);
+    checks.equal('the waiting edit clears the state recorded for the address the first edit committed', left.length, 0);
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+    await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [id]);
+    await pool.query('DELETE FROM proxmox_connections WHERE id = $1', [created.id]);
+  }
+}

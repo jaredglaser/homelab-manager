@@ -3,6 +3,7 @@ import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { decryptValue, encryptValue } from '@/lib/crypto/encrypted-value';
 import type { ProxmoxConnection } from '@/lib/config/proxmox-config';
 import type { ProxmoxConnectionSummary } from '@/types/proxmox';
+import { storedSecretStillApplies } from '@/data/proxmox/schemas';
 
 export const PROXMOX_CONNECTIONS_NOTIFY_CHANNEL = 'proxmox_connections_change';
 
@@ -40,9 +41,10 @@ interface ConnectionSecretRow extends ConnectionRow {
   token_secret_jwe: string;
 }
 
-interface UpdatedConnectionRow extends ConnectionRow {
-  previous_address: string;
-  previous_port: number;
+interface LockedConnectionRow {
+  address: string;
+  port: number;
+  token_id: string;
 }
 
 const SINGLE_CONNECTION_INDEX = 'proxmox_connections_single_key';
@@ -121,7 +123,7 @@ export class ProxmoxConnectionRepository {
 
   /**
    * A null `tokenSecret` keeps the stored one, but only while the address, port and token ID stay as saved.
-   * The check is part of the UPDATE, so an edit from another tab cannot slip in between.
+   * The row is locked first, so the comparison and the state clearing see the latest committed edit, not one a concurrent edit replaced.
    */
   async update(id: number, input: ProxmoxConnectionInput, tokenSecret: string | null): Promise<ProxmoxConnectionUpdate> {
     const secretJwe = tokenSecret === null ? null : await encryptValue(tokenSecret, this.keyring);
@@ -129,30 +131,30 @@ export class ProxmoxConnectionRepository {
     let outcome: ProxmoxConnectionUpdate;
     try {
       await client.query('BEGIN');
-      const result = await client.query<UpdatedConnectionRow>(
-        `UPDATE proxmox_connections c
-            SET name = $2, address = $3, port = $4, token_id = $5,
-                token_secret_jwe = COALESCE($6, c.token_secret_jwe),
-                allow_self_signed = $7, updated_at = now()
-           FROM (SELECT id, address, port FROM proxmox_connections WHERE id = $1) previous
-          WHERE c.id = previous.id
-            AND ($6::text IS NOT NULL OR (c.address = $3 AND c.port = $4 AND c.token_id = $5))
-          RETURNING c.id, c.name, c.address, c.port, c.token_id, c.allow_self_signed,
-                    previous.address AS previous_address, previous.port AS previous_port`,
-        [id, input.name, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
+      const locked = await client.query<LockedConnectionRow>(
+        'SELECT address, port, token_id FROM proxmox_connections WHERE id = $1 FOR UPDATE',
+        [id],
       );
-      const row = result.rows.at(0);
-      if (row) {
-        // In the same transaction, so a state the worker records for the new address between the two is never wiped.
-        if (row.previous_address !== row.address || row.previous_port !== row.port) {
+      const previous = locked.rows.at(0);
+      if (!previous) {
+        outcome = { status: 'not_found' };
+      } else if (secretJwe === null && !storedSecretStillApplies({ address: previous.address, port: previous.port, tokenId: previous.token_id }, input)) {
+        outcome = { status: 'secret_required' };
+      } else {
+        const result = await client.query<ConnectionRow>(
+          `UPDATE proxmox_connections
+              SET name = $2, address = $3, port = $4, token_id = $5,
+                  token_secret_jwe = COALESCE($6, token_secret_jwe),
+                  allow_self_signed = $7, updated_at = now()
+            WHERE id = $1
+            RETURNING id, name, address, port, token_id, allow_self_signed`,
+          [id, input.name, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
+        );
+        const row = result.rows[0];
+        if (previous.address !== row.address || previous.port !== row.port) {
           await client.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
         }
         outcome = { status: 'updated', connection: toSummary(row) };
-      } else if (secretJwe !== null) {
-        outcome = { status: 'not_found' };
-      } else {
-        const exists = await client.query<{ id: number }>('SELECT id FROM proxmox_connections WHERE id = $1', [id]);
-        outcome = exists.rows.length === 0 ? { status: 'not_found' } : { status: 'secret_required' };
       }
       await client.query('COMMIT');
     } catch (err) {

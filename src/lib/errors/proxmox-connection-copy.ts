@@ -24,8 +24,7 @@ export const PROXMOX_INVALID_TOKEN = 'Use only letters, digits and symbols, with
 export const PROXMOX_INVALID_TOKEN_ID = 'Enter the token ID as user@realm!token, for example root@pam!homelab-manager.';
 export const PROXMOX_IPV6_NEEDS_BRACKETS = 'Put an IPv6 address in square brackets, for example [fd00::10].';
 export const PROXMOX_SECRET_REQUIRED = 'Enter the token secret again, because the address, port or token ID changed.';
-export const PROXMOX_LIMIT_REACHED =
-  'A Proxmox cluster is already set up, maybe from another tab. Close this form and edit that one instead.';
+export const PROXMOX_LIMIT_REACHED = 'A Proxmox cluster is already set up. Close this form and edit that one instead.';
 export const PROXMOX_CONNECTION_GONE = 'This Proxmox connection was removed, maybe from another tab. Close this form and add it again.';
 export const PROXMOX_SAVE_FAILED = "Couldn't save the Proxmox connection. Try again.";
 export const PROXMOX_TEST_FAILED = "Couldn't run the test. Try again.";

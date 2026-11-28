@@ -86,16 +86,15 @@ class FakeDatabase {
       const [id, name, address, port, tokenId, jwe, allow] = params as [number, string, string, number, string, string | null, boolean];
       const row = this.rows.get(id);
       if (!row) return [];
-      if (jwe === null && (row.address !== address || row.port !== port || row.token_id !== tokenId)) return [];
       if (this.takenBy(address, id)) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
-      const previous = { previous_address: row.address, previous_port: row.port };
       Object.assign(row, { name, address, port, token_id: tokenId, token_secret_jwe: jwe ?? row.token_secret_jwe, allow_self_signed: allow });
-      return [{ ...this.summary(row), ...previous }];
+      return [this.summary(row)];
     }
     if (sql.startsWith('DELETE FROM proxmox_collector_state')) return [];
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return [];
-    if (sql.startsWith('SELECT id FROM proxmox_connections WHERE id = $1')) {
-      return this.rows.has(params[0] as number) ? [{ id: params[0] }] : [];
+    if (sql.startsWith('SELECT address, port, token_id FROM proxmox_connections WHERE id = $1 FOR UPDATE')) {
+      const row = this.rows.get(params[0] as number);
+      return row ? [{ address: row.address, port: row.port, token_id: row.token_id }] : [];
     }
     if (sql.includes('DELETE FROM proxmox_connections')) {
       const row = this.rows.get(params[0] as number);
@@ -246,7 +245,7 @@ describe('saveProxmoxConnection', () => {
     await save({ ...form, id: 1, address: 'pve2.lan', tokenSecret: 'new-secret' });
 
     const order = db.statements.map((sql) => sql.trim().split(/\s+/).slice(0, 2).join(' '));
-    expect(order.slice(0, 4)).toEqual(['BEGIN', 'UPDATE proxmox_connections', 'DELETE FROM', 'COMMIT']);
+    expect(order.slice(0, 5)).toEqual(['BEGIN', 'SELECT address,', 'UPDATE proxmox_connections', 'DELETE FROM', 'COMMIT']);
     expect(db.released).toBe(1);
   });
 
