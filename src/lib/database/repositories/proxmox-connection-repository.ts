@@ -27,7 +27,6 @@ export type ProxmoxConnectionUpdate =
   | { status: 'not_found' }
   | { status: 'secret_required' };
 
-
 interface ConnectionRow {
   id: number;
   name: string;
@@ -55,6 +54,13 @@ export class ProxmoxAddressTakenError extends Error {
   }
 }
 
+export class ProxmoxConnectionLimitError extends Error {
+  constructor() {
+    super('A Proxmox connection already exists, and only one is supported');
+    this.name = 'ProxmoxConnectionLimitError';
+  }
+}
+
 function toSummary(row: ConnectionRow): ProxmoxConnectionSummary {
   return {
     id: row.id,
@@ -64,13 +70,6 @@ function toSummary(row: ConnectionRow): ProxmoxConnectionSummary {
     tokenId: row.token_id,
     allowSelfSignedCerts: row.allow_self_signed,
   };
-}
-
-export class ProxmoxConnectionLimitError extends Error {
-  constructor() {
-    super('A Proxmox connection already exists, and only one is supported');
-    this.name = 'ProxmoxConnectionLimitError';
-  }
 }
 
 function rethrowUniqueViolation(err: unknown, address: string): never {
@@ -126,9 +125,11 @@ export class ProxmoxConnectionRepository {
    */
   async update(id: number, input: ProxmoxConnectionInput, tokenSecret: string | null): Promise<ProxmoxConnectionUpdate> {
     const secretJwe = tokenSecret === null ? null : await encryptValue(tokenSecret, this.keyring);
-    let row: UpdatedConnectionRow | undefined;
+    const client = await this.pool.connect();
+    let outcome: ProxmoxConnectionUpdate;
     try {
-      const result = await this.pool.query<UpdatedConnectionRow>(
+      await client.query('BEGIN');
+      const result = await client.query<UpdatedConnectionRow>(
         `UPDATE proxmox_connections c
             SET name = $2, address = $3, port = $4, token_id = $5,
                 token_secret_jwe = COALESCE($6, c.token_secret_jwe),
@@ -140,20 +141,28 @@ export class ProxmoxConnectionRepository {
                     previous.address AS previous_address, previous.port AS previous_port`,
         [id, input.name, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
       );
-      row = result.rows.at(0);
+      const row = result.rows.at(0);
+      if (row) {
+        // In the same transaction, so a state the worker records for the new address between the two is never wiped.
+        if (row.previous_address !== row.address || row.previous_port !== row.port) {
+          await client.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+        }
+        outcome = { status: 'updated', connection: toSummary(row) };
+      } else if (secretJwe !== null) {
+        outcome = { status: 'not_found' };
+      } else {
+        const exists = await client.query<{ id: number }>('SELECT id FROM proxmox_connections WHERE id = $1', [id]);
+        outcome = exists.rows.length === 0 ? { status: 'not_found' } : { status: 'secret_required' };
+      }
+      await client.query('COMMIT');
     } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
       rethrowUniqueViolation(err, input.address);
+    } finally {
+      client.release();
     }
-    if (!row) {
-      if (secretJwe !== null) return { status: 'not_found' };
-      const exists = await this.pool.query<{ id: number }>('SELECT id FROM proxmox_connections WHERE id = $1', [id]);
-      return exists.rows.length === 0 ? { status: 'not_found' } : { status: 'secret_required' };
-    }
-    if (row.previous_address !== row.address || row.previous_port !== row.port) {
-      await this.pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
-    }
-    await this.notifyChange(id);
-    return { status: 'updated', connection: toSummary(row) };
+    if (outcome.status === 'updated') await this.notifyChange(id);
+    return outcome;
   }
 
   /** Removes the connection and its recorded state. Its stats rows stay. */

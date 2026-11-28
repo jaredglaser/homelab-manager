@@ -1859,16 +1859,10 @@ export async function assertProxmoxConnections(pool: Pool, checks: Checks): Prom
     ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
     checks.equal('proxmox_connections refuses a second connection', second, 'proxmox_connections_single_key');
 
-    await pool.query('DROP INDEX proxmox_connections_single_key');
-    try {
-      const duplicate = await pool.query(
-        "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('dup', 'CI-A.lan', 'root@pam!ci', 'x')"
-      ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
-      checks.equal('without the limit, a second connection to one address is still refused, in any case', duplicate, 'proxmox_connections_address_key');
-    } finally {
-      await pool.query("DELETE FROM proxmox_connections WHERE name = 'dup'");
-      await pool.query('CREATE UNIQUE INDEX proxmox_connections_single_key ON proxmox_connections ((true))');
-    }
+    const duplicate = await pool.query(
+      "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('dup', 'CI-A.lan', 'root@pam!ci', 'x')"
+    ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
+    checks.equal('a second connection to the same address, in any case, is refused by the address index first', duplicate, 'proxmox_connections_address_key');
   } finally {
     await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = ANY($1::text[])', [[...ids.map(String), 'ci-removed']]);
     await pool.query('DELETE FROM proxmox_connections WHERE id = ANY($1::int[])', [ids]);

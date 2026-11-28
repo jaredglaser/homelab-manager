@@ -102,7 +102,18 @@ describe('Proxmox connection copy', () => {
     ['root@pam!', PROXMOX_INVALID_TOKEN_ID],
     ['root@pam!1token', PROXMOX_INVALID_TOKEN_ID],
     ['ro ot@pam!t', PROXMOX_INVALID_TOKEN_ID],
-  ])('checks the token ID %p', (tokenId, error) => {
+    ['jane@corp.com@authentik!hlm', null],
+    ['ops!team@ldap!hlm', null],
+    ['root@pve-2.lab_x!a.b-c_d', null],
+    ['root@p!hlm', PROXMOX_INVALID_TOKEN_ID],
+    ['root@pam!h', PROXMOX_INVALID_TOKEN_ID],
+    ['root@1pam!hlm', PROXMOX_INVALID_TOKEN_ID],
+    ['a:b@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
+    ['a/b@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
+    ['root@pam!hlm!x', PROXMOX_INVALID_TOKEN_ID],
+    ['root@pa+m!hlm', PROXMOX_INVALID_TOKEN_ID],
+    ['jäne@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
+  ])('checks the token ID %p against Proxmox\'s token ID grammar', (tokenId, error) => {
     expect(proxmoxTokenIdError(tokenId)).toBe(error)
   })
 })

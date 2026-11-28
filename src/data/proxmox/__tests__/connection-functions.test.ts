@@ -47,11 +47,17 @@ class FakeDatabase {
   readonly notifies: unknown[][] = [];
   private nextId = 1;
 
+  released = 0;
+
   readonly pool = {
     query: (sql: string, params: unknown[] = []) => {
       this.statements.push(sql);
       return Promise.resolve({ rows: this.answer(sql, params) });
     },
+    connect: () => Promise.resolve({
+      query: (sql: string, params: unknown[] = []) => this.pool.query(sql, params),
+      release: () => { this.released++; },
+    }),
   };
 
   private summary(row: StoredRow): Omit<StoredRow, 'token_secret_jwe'> {
@@ -69,6 +75,8 @@ class FakeDatabase {
     }
     if (sql.includes('INSERT INTO proxmox_connections')) {
       const [name, address, port, tokenId, jwe, allow] = params as [string, string, number, string, string, boolean];
+      // Postgres checks the address index before the one-connection index, which was created after it.
+      if (this.takenBy(address, null)) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
       if (this.rows.size > 0) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_single_key' });
       const row = { id: this.nextId++, name, address, port, token_id: tokenId, token_secret_jwe: jwe, allow_self_signed: allow };
       this.rows.set(row.id, row);
@@ -85,6 +93,7 @@ class FakeDatabase {
       return [{ ...this.summary(row), ...previous }];
     }
     if (sql.startsWith('DELETE FROM proxmox_collector_state')) return [];
+    if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return [];
     if (sql.startsWith('SELECT id FROM proxmox_connections WHERE id = $1')) {
       return this.rows.has(params[0] as number) ? [{ id: params[0] }] : [];
     }
@@ -230,6 +239,29 @@ describe('saveProxmoxConnection', () => {
     expect(db.statements.filter((sql) => sql.startsWith('DELETE FROM proxmox_collector_state'))).toHaveLength(1);
   });
 
+  it('updates the connection and clears its state in one transaction', async () => {
+    await save(form);
+    db.statements.length = 0;
+
+    await save({ ...form, id: 1, address: 'pve2.lan', tokenSecret: 'new-secret' });
+
+    const order = db.statements.map((sql) => sql.trim().split(/\s+/).slice(0, 2).join(' '));
+    expect(order.slice(0, 4)).toEqual(['BEGIN', 'UPDATE proxmox_connections', 'DELETE FROM', 'COMMIT']);
+    expect(db.released).toBe(1);
+  });
+
+  it('rolls back and releases the client when the update fails', async () => {
+    await save(form);
+    const query = db.pool.query;
+    db.pool.query = (sql: string, params: unknown[] = []) =>
+      sql.includes('UPDATE proxmox_connections') ? Promise.reject(new Error('connection lost')) : query(sql, params);
+
+    await expect(save({ ...form, id: 1, name: 'renamed', tokenSecret: '' })).rejects.toThrow('connection lost');
+    expect(db.statements.at(-1)).toBe('ROLLBACK');
+    expect(db.released).toBe(1);
+    expect(db.notifies).toHaveLength(1);
+  });
+
   it('keeps the recorded state when an edit keeps the address and port', async () => {
     await save(form);
     db.statements.length = 0;
@@ -252,21 +284,14 @@ describe('saveProxmoxConnection', () => {
     expect(result.ok && result.connection.name).toBe('pve.lan');
   });
 
-  it('answers limit_reached for a second connection, whatever its address, and stores nothing', async () => {
+  it('answers limit_reached for a second connection to another address, and address_taken for the same address in any case', async () => {
     await save(form);
     db.notifies.length = 0;
 
     expect(await save({ ...form, address: 'pve2.lan' })).toEqual({ ok: false, code: 'limit_reached' });
-    expect(await save({ ...form, address: 'PVE.lan' })).toEqual({ ok: false, code: 'limit_reached' });
+    expect(await save({ ...form, address: 'PVE.lan' })).toEqual({ ok: false, code: 'address_taken' });
     expect(db.rows.size).toBe(1);
     expect(db.notifies).toEqual([]);
-  });
-
-  it('answers address_taken when the address index refuses the write', async () => {
-    const taken = Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
-    db.pool.query = () => Promise.reject(taken);
-
-    expect(await save(form)).toEqual({ ok: false, code: 'address_taken' });
   });
 
   it('answers not_found for an edit of a connection removed meanwhile', async () => {

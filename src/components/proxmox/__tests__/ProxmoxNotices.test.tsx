@@ -52,7 +52,7 @@ describe('Proxmox notice copy', () => {
     expect(PROXMOX_LIVE_CONNECTION_LOST).toBe('Lost the live connection. Reconnecting…');
   });
 
-  it('pins the key_unreadable notice, which is not on the plan page', () => {
+  it('names the address and port, and the master key to check, in the key_unreadable notice', () => {
     expect(proxmoxKeyUnreadable({ host: 'pve.lan', port: 8006 })).toBe(
       "Homelab Manager can't read the saved token secret for pve.lan:8006, so collection stopped. Check that the worker has the master key the secret was saved with.",
     );

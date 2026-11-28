@@ -7,8 +7,8 @@ export const getHistoricalProxmoxStatsSchema = z.object({
 const ADDRESS_PATTERN = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$|^\[[0-9A-Fa-f:.]+\]$/;
 // The token travels in an HTTP header, which takes no spaces and no characters outside ASCII.
 const TOKEN_PATTERN = /^[\x21-\x7E]+$/;
-// Proxmox's own grammar: the realm and the token name start with a letter, and the user name takes no ':' or '/'.
-const TOKEN_ID_PATTERN = /^[^:/@!]+@[A-Za-z][\w.-]*![A-Za-z][\w.-]*$/;
+// Proxmox's $token_full_regex (pve-access-control): user [^\s:/]+ (so '@' and '!' are allowed), realm and token name as $realm_regex.
+const TOKEN_ID_PATTERN = /^[^\s:/]+@[A-Za-z][A-Za-z0-9.\-_]+![A-Za-z][A-Za-z0-9.\-_]+$/;
 const BARE_IPV6_PATTERN = /^[0-9A-Fa-f]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/;
 
 export function isValidProxmoxAddress(address: string): boolean {
