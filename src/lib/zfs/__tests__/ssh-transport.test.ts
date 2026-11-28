@@ -34,19 +34,10 @@ const openChannels = new Set<ServerChannel>();
 function handleExec(command: string, channel: ServerChannel): void {
   openChannels.add(channel);
   channel.on('close', () => openChannels.delete(channel));
-  if (command === ZFS_STATUS_COMMAND) {
-    channel.write('{"pools":{}}');
+  if (command === ZFS_STATUS_COMMAND || command === ZFS_INFLUXDB_COMMAND) {
+    channel.write(command === ZFS_STATUS_COMMAND ? '{"pools":{}}' : 'sample\n');
     channel.exit(0);
     channel.end();
-    return;
-  }
-  if (command === ZFS_INFLUXDB_COMMAND) {
-    let n = 0;
-    channel.on('data', (data: Buffer) => {
-      for (const char of data.toString()) {
-        if (char === '\n') channel.write(`sample ${n++}\n`);
-      }
-    });
     return;
   }
   if (command === 'hang') return;
@@ -122,30 +113,11 @@ describe('ssh2 transport', () => {
     expect(error.fingerprint).toBe(HOST_FINGERPRINT);
   });
 
-  test('runs the status read and returns its output and exit status', async () => {
+  test('runs both reads and returns their output and exit status', async () => {
     const session = await transport.connect(target(), trustPinned);
     expect(await session.exec(ZFS_STATUS_COMMAND, 1000)).toEqual({ code: 0, stdout: '{"pools":{}}', stderr: '' });
+    expect(await session.exec(ZFS_INFLUXDB_COMMAND, null)).toEqual({ code: 0, stdout: 'sample\n', stderr: '' });
     expect(await session.exec('id', 1000)).toEqual({ code: 126, stdout: '', stderr: 'refused\n' });
-    session.close();
-  });
-
-  test('keeps the zpool_influxdb channel open and answers each newline', async () => {
-    const session = await transport.connect(target(), trustPinned);
-    const stream = await session.stream(ZFS_INFLUXDB_COMMAND);
-    const received: string[] = [];
-    const twoSamples = new Promise<void>((resolve) => {
-      stream.onData((chunk) => {
-        received.push(chunk);
-        if (received.join('').split('\n').length > 2) resolve();
-      });
-    });
-    stream.write('\n');
-    stream.write('\n');
-    await twoSamples;
-    expect(received.join('')).toBe('sample 0\nsample 1\n');
-    const closed = new Promise<number | null>((resolve) => stream.onClose((code) => resolve(code)));
-    stream.close();
-    expect(await closed).toBeNull();
     session.close();
   });
 

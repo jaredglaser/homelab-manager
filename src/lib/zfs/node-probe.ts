@@ -2,7 +2,7 @@ import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { DISPATCH_EXIT_MISSING, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import { readZpoolStatus } from '@/lib/zfs/zpool-status';
 import { parseInfluxLine } from '@/lib/zfs/zpool-influxdb';
-import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError, printableNodeText, realZfsTimer, type ZfsTimer, type ZfsSshSession, type ZfsSshStream, type ZfsSshTarget, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
+import { ZfsSshError, printableNodeText, realZfsTimer, type ZfsExecResult, type ZfsTimer, type ZfsSshSession, type ZfsSshTarget, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
 
 export const PROBE_TIMEOUT_MS = 10_000;
 
@@ -44,50 +44,21 @@ export type VerifyResult =
   | { ok: true; pools: string[] }
   | { ok: false; failure: ZfsNodeFailure; fingerprint: string | null };
 
-/** A node with no pools prints nothing, so a missing binary is ruled out once the channel stays open this long. */
-const NO_POOLS_WAIT_MS = 1000;
-
-/** Resolves true at the first zpool_stats line, false when zpool_influxdb exits as missing. Rejects on a hang or on output past the cap. */
-function awaitInfluxAnswer(stream: ZfsSshStream, expectPools: boolean, timer: ZfsTimer): Promise<boolean> {
-  return new Promise<boolean>((resolve, reject) => {
-    let partial = '';
-    let received = 0;
-    let done = false;
-    const finish = (value: boolean | Error) => {
-      if (done) return;
-      done = true;
-      cancelDeadline();
-      stream.close();
-      if (value instanceof Error) reject(value);
-      else resolve(value);
-    };
-    const cancelDeadline = timer(() => {
-      if (expectPools) finish(new ZfsSshError('timeout', 'zpool_influxdb did not answer'));
-      else finish(true);
-    }, expectPools ? PROBE_TIMEOUT_MS : NO_POOLS_WAIT_MS);
-    stream.onData((chunk) => {
-      received += chunk.length;
-      if (received > MAX_EXEC_OUTPUT_BYTES) {
-        finish(new ZfsSshError('error', `zpool_influxdb printed more than ${MAX_EXEC_OUTPUT_BYTES} bytes before a sample`));
-        return;
-      }
-      partial += chunk;
-      let newline = partial.indexOf('\n');
-      while (newline !== -1) {
-        const line = partial.slice(0, newline);
-        partial = partial.slice(newline + 1);
-        if (parseInfluxLine(line).kind === 'stats') {
-          finish(true);
-          return;
-        }
-        newline = partial.indexOf('\n');
-      }
-    });
-    stream.onClose((code) => {
-      if (code === DISPATCH_EXIT_MISSING) finish(false);
-      else finish(new ZfsSshError('error', `zpool_influxdb exited with ${code ?? 'no code'}`));
-    });
-    stream.write('\n');
+/** Waits for one zpool_influxdb run. A run blocked on a suspended pool cannot be killed, and the caller closes the session either way. */
+function runInflux(session: ZfsSshSession, timer: ZfsTimer): Promise<ZfsExecResult> {
+  return new Promise<ZfsExecResult>((resolve, reject) => {
+    let cancel = () => {};
+    session.exec(ZFS_INFLUXDB_COMMAND, null).then(
+      (result) => {
+        cancel();
+        resolve(result);
+      },
+      (err: unknown) => {
+        cancel();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+    cancel = timer(() => reject(new ZfsSshError('timeout', 'zpool_influxdb did not answer')), PROBE_TIMEOUT_MS);
   });
 }
 
@@ -98,9 +69,13 @@ async function runBothReads(session: ZfsSshSession, timer: ZfsTimer): Promise<Ve
     return { ok: false, failure: 'error', fingerprint: null };
   }
   const pools = readZpoolStatus(status.stdout).map((pool) => pool.name);
-  const stream = await session.stream(ZFS_INFLUXDB_COMMAND);
-  const answered = await awaitInfluxAnswer(stream, pools.length > 0, timer);
-  if (!answered) return { ok: false, failure: 'influxdb_missing', fingerprint: null };
+  const influx = await runInflux(session, timer);
+  if (influx.code === DISPATCH_EXIT_MISSING) return { ok: false, failure: 'influxdb_missing', fingerprint: null };
+  const printed = influx.stdout.split('\n').some((line) => parseInfluxLine(line).kind === 'stats');
+  if (!printed && (influx.code !== 0 || pools.length > 0)) {
+    console.error(`[zfs-node-probe] zpool_influxdb exited with ${influx.code ?? 'no code'}: ${printableNodeText(influx.stderr.trim())}`);
+    return { ok: false, failure: 'error', fingerprint: null };
+  }
   return { ok: true, pools };
 }
 

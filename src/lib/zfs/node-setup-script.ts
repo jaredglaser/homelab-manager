@@ -3,7 +3,7 @@ export const ZFS_NODE_HOME = '/var/lib/hlm';
 export const ZFS_DISPATCH_PATH = '/usr/local/libexec/homelab-manager/zfs-read';
 
 /** The only two commands the dispatcher runs, matched as whole strings. */
-export const ZFS_INFLUXDB_COMMAND = 'zpool_influxdb --execd --no-histograms';
+export const ZFS_INFLUXDB_COMMAND = 'zpool_influxdb --no-histograms';
 export const ZFS_STATUS_COMMAND = 'zpool status -j --json-int';
 
 export const DISPATCH_EXIT_MISSING = 127;
@@ -36,7 +36,7 @@ export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHE
 case "\${SSH_ORIGINAL_COMMAND-}" in
   '${ZFS_INFLUXDB_COMMAND}')
     for bin in ${pathList(paths.influxdb)}; do
-      if [ -x "$bin" ]; then exec "$bin" --execd --no-histograms; fi
+      if [ -x "$bin" ]; then exec "$bin" --no-histograms; fi
     done
     echo 'zpool_influxdb is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}

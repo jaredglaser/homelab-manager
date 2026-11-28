@@ -53,7 +53,7 @@ afterAll(() => {
 describe('dispatcher', () => {
   test('runs zpool_influxdb with the fixed arguments, from the first path that exists', () => {
     const result = run(dispatcher, ZFS_INFLUXDB_COMMAND);
-    expect(result).toEqual({ code: 0, stdout: 'zpool_influxdb [--execd] [--no-histograms]', stderr: '' });
+    expect(result).toEqual({ code: 0, stdout: 'zpool_influxdb [--no-histograms]', stderr: '' });
   });
 
   test('runs zpool status with the fixed arguments', () => {
@@ -68,6 +68,7 @@ describe('dispatcher', () => {
     ['a pool action', 'zpool destroy tank'],
     ['an extra argument', `${ZFS_STATUS_COMMAND} -v`],
     ['a pool argument', `${ZFS_INFLUXDB_COMMAND} tank`],
+    ['the long-running execd form', 'zpool_influxdb --execd --no-histograms'],
     ['a chained command', `${ZFS_STATUS_COMMAND}; id`],
     ['a command after a newline', `${ZFS_STATUS_COMMAND}\nid`],
     ['a trailing newline', `${ZFS_STATUS_COMMAND}\n`],

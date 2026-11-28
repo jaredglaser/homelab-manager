@@ -3,8 +3,8 @@ import type { ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-rep
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { DISPATCH_EXIT_MISSING, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import { failureFromError } from '@/lib/zfs/node-probe';
-import { ZfsSshError, printableNodeText, type ZfsSshSession, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
-import { parseInfluxLine, ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
+import { ZfsSshError, printableNodeText, type ZfsExecResult, type ZfsSshSession, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
+import { parseInfluxLine, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
 import { readZpoolStatus, type StatusPool } from '@/lib/zfs/zpool-status';
 import { buildZfsSampleRows, ZfsCounterTracker } from '@/lib/zfs/zfs-sample';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
@@ -20,15 +20,8 @@ export const ZFS_LIVENESS_TIMEOUT_MS = 5000;
 export const ZFS_HEALTHY_SESSION_MS = 60_000;
 /** A changed host key or a refused key does not fix itself in seconds, and retrying every 30 s fills the node's auth log and can trip fail2ban. */
 export const ZFS_SLOW_RETRY_MS = 300_000;
-/** A pool with a few hundred disks prints well under this many lines, bytes and pools per sample. */
-export const ZFS_MAX_SAMPLE_LINES = 20_000;
-export const ZFS_MAX_SAMPLE_BYTES = 16 * 1024 * 1024;
-export const ZFS_MAX_SAMPLE_POOLS = 1000;
-/** A channel restarted this many times in a row without a good sample retries slowly, since each restart may leave an execd behind on the node. */
-export const ZFS_QUICK_CHANNEL_RESTARTS = 3;
 /** last_success_at is shown to the minute, so writing it on every sample would only add load. */
 const SUCCESS_WRITE_INTERVAL_MS = 15_000;
-const MAX_LINE_BYTES = 1024 * 1024;
 
 export interface ZfsNodeStateSink {
   recordFailure(id: number, state: ZfsNodeFailure, seenFingerprint?: string | null): Promise<void>;
@@ -53,20 +46,6 @@ export class ZfsNodeReadError extends Error {
 
 type Target = Pick<ZfsNodeConnection, 'id' | 'name' | 'address' | 'port' | 'username' | 'privateKey' | 'hostKeyFingerprint'>;
 
-interface SampleRequest {
-  sentAt: number;
-  /** False for the rest of an answer that stopped part way: execd still owes it, so no newline was written. */
-  asked: boolean;
-  /** The layout pools this request still waits for, or null for every layout pool. */
-  pools: Set<string> | null;
-  nextLivenessAt: number;
-  bytes: number;
-  lines: ZpoolStatsLine[];
-  endedPools: Set<string>;
-  dataSinceTick: boolean;
-  ticks: number;
-}
-
 export class ZfsNodeCollector extends BaseCollector {
   readonly name: string;
   private readonly now: () => number;
@@ -74,8 +53,8 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly loggedLines = new Set<string>();
   private lastSuccessWrite = 0;
   private lastRecordedOk = false;
-  private recordedTimeout = false;
-  private silentRestarts = 0;
+  /** The notice this session has recorded while its samples are not whole, so it is written once. */
+  private recordedDegraded: ZfsNodeFailure | null = null;
 
   constructor(
     private readonly node: Target,
@@ -91,7 +70,6 @@ export class ZfsNodeCollector extends BaseCollector {
   protected override retryFloorMs(err: unknown): number {
     if (err instanceof ZfsNodeReadError && err.state === 'host_key_changed') return ZFS_SLOW_RETRY_MS;
     if (err instanceof ZfsSshError && err.kind === 'key_refused') return ZFS_SLOW_RETRY_MS;
-    if (err instanceof ZfsNodeReadError && err.state === 'timeout' && this.silentRestarts >= ZFS_QUICK_CHANNEL_RESTARTS) return ZFS_SLOW_RETRY_MS;
     return 0;
   }
 
@@ -116,10 +94,10 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
-  private async markTimeout(): Promise<void> {
-    if (this.recordedTimeout) return;
-    this.recordedTimeout = true;
-    await this.recordFailure('timeout');
+  private async markDegraded(state: 'timeout' | 'error'): Promise<void> {
+    if (this.recordedDegraded === state) return;
+    this.recordedDegraded = state;
+    await this.recordFailure(state);
   }
 
   private async connect(): Promise<ZfsSshSession | null> {
@@ -141,17 +119,21 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
+  private logOnce(key: string, message: string): void {
+    if (this.loggedLines.has(key) || this.loggedLines.size > 50) return;
+    this.loggedLines.add(key);
+    console.error(`[${this.name}] ${message}`);
+  }
+
   private logLineOnce(reason: string, line: string): void {
-    if (this.loggedLines.has(reason) || this.loggedLines.size > 50) return;
-    this.loggedLines.add(reason);
-    console.error(`[${this.name}] skipping a zpool_influxdb line it cannot read (${reason}): ${printableNodeText(line, 200)}`);
+    this.logOnce(reason, `skipping a zpool_influxdb line it cannot read (${reason}): ${printableNodeText(line, 200)}`);
   }
 
   protected async collect(): Promise<void> {
     const session = await this.connect();
     if (!session) return;
     const sessionStartedAt = this.now();
-    this.recordedTimeout = false;
+    this.recordedDegraded = null;
 
     let ended: ZfsNodeReadError | null = null;
     const sessionEnded = new AbortController();
@@ -167,89 +149,17 @@ export class ZfsNodeCollector extends BaseCollector {
     session.onClose(() => end(new ZfsNodeReadError('unreachable', 'The SSH connection closed')));
 
     try {
-      const stream = await session.stream(ZFS_INFLUXDB_COMMAND);
-      stream.onClose((code, stderr) => {
-        const detail = printableNodeText(stderr.trim());
-        if (code === DISPATCH_EXIT_MISSING) end(new ZfsNodeReadError('influxdb_missing', detail));
-        else if (code === null) end(new ZfsNodeReadError('unreachable', 'The zpool_influxdb channel closed without an exit status'));
-        else end(new ZfsNodeReadError('error', `zpool_influxdb exited with ${code}: ${detail}`));
-      });
-
       const tracker = new ZfsCounterTracker();
       let layout: StatusPool[] | null = null;
-      let layoutStartedAt: number | null = null;
       let statusStartedAt: number | null = null;
       let statusHung = false;
+      let influxStartedAt: number | null = null;
       let influxHung = false;
-      let request: SampleRequest | null = null;
-      let text = '';
-
-      const awaitedPools = (pending: SampleRequest): StatusPool[] | null => {
-        const names = pending.pools;
-        return layout === null || names === null ? layout : layout.filter((pool) => names.has(pool.name));
-      };
-      const writtenPools = (pending: SampleRequest): StatusPool[] | null => {
-        const names = pending.pools;
-        if (layout === null || names === null) return layout;
-        const printed = new Set(pending.lines.map((line) => line.pool));
-        return layout.filter((pool) => names.has(pool.name) || printed.has(pool.name));
-      };
-      // execd flushes at the end of each request, so output that stopped mid-line or on a whole stdio block came from a full buffer, not the end.
-      const stoppedPartWay = (pending: SampleRequest): boolean =>
-        text !== '' || (pending.bytes > 0 && pending.bytes % ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES === 0);
-      const isComplete = (pending: SampleRequest): boolean => {
-        const awaited = awaitedPools(pending);
-        if (awaited !== null && awaited.length > 0 && awaited.every((pool) => pending.endedPools.has(pool.name))) return true;
-        if (pending.ticks === 0 || pending.dataSinceTick) return false;
-        return pending.lines.length > 0 || (awaited !== null && awaited.length === 0);
-      };
-      const heardSince = (pending: SampleRequest): boolean => pending.dataSinceTick || pending.lines.length > 0;
-      const statusAnsweredSince = (at: number): boolean => layoutStartedAt !== null && layoutStartedAt > at;
-      const newRequest = (asked: boolean, pools: Set<string> | null): SampleRequest => {
-        const sentAt = this.now();
-        return { sentAt, asked, pools, nextLivenessAt: sentAt + ZFS_SAMPLE_TIMEOUT_MS, bytes: 0, lines: [], endedPools: new Set(), dataSinceTick: false, ticks: 0 };
-      };
-
-      stream.onData((chunk) => {
-        if (request) {
-          request.bytes += chunk.length;
-          if (request.bytes > ZFS_MAX_SAMPLE_BYTES) {
-            end(new ZfsNodeReadError('error', `zpool_influxdb printed more than ${ZFS_MAX_SAMPLE_BYTES} bytes for one sample`));
-            return;
-          }
-        }
-        text += chunk;
-        let newline = text.indexOf('\n');
-        while (newline !== -1) {
-          const line = text.slice(0, newline);
-          text = text.slice(newline + 1);
-          newline = text.indexOf('\n');
-          if (line.trim() === '' || !request) continue;
-          request.dataSinceTick = true;
-          influxHung = false;
-          const parsed = parseInfluxLine(line);
-          if (parsed.kind === 'stats') {
-            request.lines.push(parsed.line);
-            if (request.lines.length > ZFS_MAX_SAMPLE_LINES) {
-              end(new ZfsNodeReadError('error', `zpool_influxdb printed more than ${ZFS_MAX_SAMPLE_LINES} lines for one sample`));
-              return;
-            }
-          } else if (parsed.kind === 'pool-end') {
-            request.endedPools.add(parsed.pool);
-            if (request.endedPools.size > ZFS_MAX_SAMPLE_POOLS) {
-              end(new ZfsNodeReadError('error', `zpool_influxdb printed more than ${ZFS_MAX_SAMPLE_POOLS} pools for one sample`));
-              return;
-            }
-          } else if (parsed.kind === 'malformed') {
-            this.logLineOnce(parsed.reason, line);
-          }
-        }
-        if (text.length > MAX_LINE_BYTES) end(new ZfsNodeReadError('error', 'zpool_influxdb printed a line longer than 1 MiB'));
-      });
+      let nextLivenessAt = 0;
+      let answer: ZfsExecResult | null = null;
 
       const refreshLayout = async () => {
-        const startedAt = this.now();
-        statusStartedAt = startedAt;
+        statusStartedAt = this.now();
         try {
           const result = await session.exec(ZFS_STATUS_COMMAND, null);
           if (result.code === null) return;
@@ -258,12 +168,27 @@ export class ZfsNodeCollector extends BaseCollector {
             return;
           }
           layout = readZpoolStatus(result.stdout);
-          layoutStartedAt = startedAt;
           statusHung = false;
         } catch (err) {
           end(new ZfsNodeReadError(failureFromError(err), err instanceof Error ? err.message : String(err)));
         } finally {
           statusStartedAt = null;
+        }
+      };
+
+      // A run blocked on a suspended pool cannot be killed, so its channel stays open and the next run waits for it: one per session at most.
+      const readInflux = async () => {
+        const startedAt = this.now();
+        influxStartedAt = startedAt;
+        nextLivenessAt = startedAt + ZFS_SAMPLE_TIMEOUT_MS;
+        try {
+          const result = await session.exec(ZFS_INFLUXDB_COMMAND, null);
+          if (result.code === DISPATCH_EXIT_MISSING) end(new ZfsNodeReadError('influxdb_missing', printableNodeText(result.stderr.trim())));
+          else if (result.code !== null) answer = result;
+        } catch (err) {
+          end(new ZfsNodeReadError(failureFromError(err), err instanceof Error ? err.message : String(err)));
+        } finally {
+          influxStartedAt = null;
         }
       };
 
@@ -275,56 +200,29 @@ export class ZfsNodeCollector extends BaseCollector {
         if (statusStartedAt !== null && !statusHung && this.now() - statusStartedAt >= ZFS_SAMPLE_TIMEOUT_MS) {
           statusHung = true;
           console.error(`[${this.name}] zpool status gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms, keeping the last layout`);
-          await this.markTimeout();
+          await this.markDegraded('timeout');
         }
 
-        if (request) {
-          if (isComplete(request)) {
-            const done: SampleRequest = request;
-            const awaited = awaitedPools(done);
-            const missing: StatusPool[] = (awaited ?? []).filter((pool) => !done.endedPools.has(pool.name));
-            // zpool_iter prints pools in turn, so execd may be blocked on a missing pool with the rest of this answer still owed.
-            // The owed request opens before the write, since the rest can arrive while it is awaited.
-            request = missing.length > 0 && stoppedPartWay(done) ? newRequest(false, new Set(missing.map((pool) => pool.name))) : null;
-            if (done.pools === null || done.lines.length > 0 || (awaited ?? []).length > 0) {
-              await this.writeSample(done.lines, writtenPools(done), tracker, statusHung || influxHung, sessionStartedAt);
-            }
-          } else if (!request.asked && !heardSince(request) && statusAnsweredSince(request.sentAt)) {
-            request = null;
-          } else {
-            if (!heardSince(request) && this.now() >= request.nextLivenessAt) {
-              const pending = request;
-              const responsive = await session.isResponsive(ZFS_LIVENESS_TIMEOUT_MS);
-              if (ended) break;
-              if (!responsive) {
-                end(new ZfsNodeReadError('unreachable', 'The node stopped answering over SSH'));
-                break;
-              }
-              await this.markTimeout();
-              if (ended) break;
-              if (!heardSince(pending)) {
-                // zpool status makes the same pool ioctls as execd, so an answer to a read started after the request means execd is not blocked on them.
-                // A newline written to a blocked channel waits in its pipe, and execd answers the whole queue at once when the pool returns.
-                if (pending.asked && statusAnsweredSince(pending.sentAt)) {
-                  this.silentRestarts++;
-                  end(new ZfsNodeReadError('timeout', `zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while zpool status did, starting it again`));
-                  break;
-                }
-                if (!influxHung) console.error(`[${this.name}] zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while the node still answers, waiting for it`);
-                influxHung = true;
-                pending.nextLivenessAt = this.now() + ZFS_SAMPLE_TIMEOUT_MS;
-              }
-            }
-            if (request) {
-              request.dataSinceTick = false;
-              request.ticks++;
-            }
+        const arrived: ZfsExecResult | null = answer;
+        if (arrived) {
+          answer = null;
+          influxHung = false;
+          await this.writeAnswer(arrived, layout, tracker, statusHung, sessionStartedAt);
+        } else if (influxStartedAt !== null && this.now() >= nextLivenessAt) {
+          const responsive = await session.isResponsive(ZFS_LIVENESS_TIMEOUT_MS);
+          if (ended) break;
+          if (!responsive) {
+            end(new ZfsNodeReadError('unreachable', 'The node stopped answering over SSH'));
+            break;
+          }
+          nextLivenessAt = this.now() + ZFS_SAMPLE_TIMEOUT_MS;
+          if (influxStartedAt !== null) {
+            if (!influxHung) console.error(`[${this.name}] zpool_influxdb gave no answer for ${ZFS_SAMPLE_TIMEOUT_MS}ms while the node still answers, waiting for it`);
+            influxHung = true;
+            await this.markDegraded('timeout');
           }
         }
-        if (!request && !ended) {
-          request = newRequest(true, null);
-          stream.write('\n');
-        }
+        if (influxStartedAt === null && answer === null && !ended) void readInflux();
 
         try {
           await this.tick(ZFS_SAMPLE_INTERVAL_MS, waitSignal);
@@ -347,6 +245,27 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
+  /** A non-zero exit is zpool_iter stopping at a pool it could not read: the pools before it are whole, and the rest get status-only rows. */
+  private async writeAnswer(
+    result: ZfsExecResult,
+    layout: StatusPool[] | null,
+    tracker: ZfsCounterTracker,
+    statusHung: boolean,
+    sessionStartedAt: number,
+  ): Promise<void> {
+    const lines: ZpoolStatsLine[] = [];
+    for (const line of result.stdout.split('\n')) {
+      if (line.trim() === '') continue;
+      const parsed = parseInfluxLine(line);
+      if (parsed.kind === 'stats') lines.push(parsed.line);
+      else if (parsed.kind === 'malformed') this.logLineOnce(parsed.reason, line);
+    }
+    const readNothing = result.code !== 0 && lines.length === 0 && (layout ?? []).length > 0;
+    if (result.code !== 0) this.logOnce(`exit-${result.code}`, `zpool_influxdb stopped its walk with exit ${result.code}: ${printableNodeText(result.stderr.trim(), 200)}`);
+    await this.writeSample(lines, layout, tracker, statusHung || readNothing, sessionStartedAt);
+    if (readNothing) await this.markDegraded('error');
+  }
+
   private async writeSample(
     lines: ZpoolStatsLine[],
     layout: StatusPool[] | null,
@@ -363,9 +282,8 @@ export class ZfsNodeCollector extends BaseCollector {
     }
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
     if (hung) return;
-    this.silentRestarts = 0;
     this.clearWake();
-    this.recordedTimeout = false;
+    this.recordedDegraded = null;
     await this.recordSuccess();
   }
 }

@@ -36,9 +36,7 @@ export interface ZfsExecResult {
   stderr: string;
 }
 
-/** A long-lived command channel: stdin is written, stdout arrives as text. */
-export interface ZfsSshStream {
-  write(data: string): void;
+interface CommandChannel {
   onData(listener: (chunk: string) => void): void;
   /** Called once when the command exits or the channel closes, with the exit code if one arrived. */
   onClose(listener: (code: number | null, stderr: string) => void): void;
@@ -52,11 +50,10 @@ export const MAX_EXEC_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const LIVENESS_COMMAND = 'homelab-manager-liveness';
 
 export interface ZfsSshSession {
-  /** `timeoutMs` null waits for the command however long it takes. */
+  /** `timeoutMs` null waits for the command however long it takes and never closes its channel. */
   exec(command: string, timeoutMs: number | null): Promise<ZfsExecResult>;
   /** True when the node answers a command within `timeoutMs`, which tells a live session from a dead one. */
   isResponsive(timeoutMs: number): Promise<boolean>;
-  stream(command: string): Promise<ZfsSshStream>;
   /** Called once when the connection drops or is closed. */
   onClose(listener: () => void): void;
   close(): void;
@@ -101,7 +98,7 @@ export function classifyConnectError(err: unknown): ZfsSshFailureKind {
   return 'error';
 }
 
-function channelSession(channel: ClientChannel): ZfsSshStream {
+function channelSession(channel: ClientChannel): CommandChannel {
   channel.setEncoding('utf8');
   channel.stderr.setEncoding('utf8');
   let stderr = '';
@@ -120,9 +117,6 @@ function channelSession(channel: ClientChannel): ZfsSshStream {
     for (const listener of closeListeners) listener(exitCode, stderr);
   });
   return {
-    write: (data) => {
-      if (!closed) channel.write(data);
-    },
     onData: (listener) => {
       channel.on('data', listener);
     },
@@ -245,12 +239,6 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
               } catch {
                 answer(false);
               }
-            }),
-            stream: (command) => new Promise<ZfsSshStream>((resolveStream, rejectStream) => {
-              client.exec(command, (err, channel) => {
-                if (err) rejectStream(new ZfsSshError('error', printableNodeText(err.message)));
-                else resolveStream(channelSession(channel));
-              });
             }),
             onClose: (listener) => {
               if (closed) listener();

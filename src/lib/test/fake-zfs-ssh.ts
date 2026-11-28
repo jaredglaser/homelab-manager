@@ -1,11 +1,10 @@
 import { ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
-import { ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES } from '@/lib/zfs/zpool-influxdb';
 import {
+  MAX_EXEC_OUTPUT_BYTES,
   ZfsSshError,
   type ZfsExecResult,
   type ZfsSshConnectOptions,
   type ZfsSshSession,
-  type ZfsSshStream,
   type ZfsSshTarget,
   type ZfsSshTransport,
   type ZfsTimer,
@@ -23,107 +22,69 @@ export interface FakeNodeBehaviour {
   /** Connect never completes until the caller aborts. */
   connectHangs: boolean;
   status: ZfsExecResult | 'hang';
-  /**
-   * Text printed for the nth newline written to zpool_influxdb (0-based), or null while that request is blocked.
-   * `{ printed }` is a request blocked part way after printing that much of its answer, of which only whole stdio blocks reach the pipe.
-   * Its full answer once it resumes starts with the same text.
-   * A blocked request holds every later newline in the pipe behind it until `FakeStream.pump` finds it answered.
-   */
-  influx: (request: number) => string | { printed: string } | null;
-  /** Exit status zpool_influxdb exits with as soon as it starts, or null to keep running. */
+  /** What the nth zpool_influxdb run (0-based) prints with exit status 0, or its full result, or null to block until `releaseInflux`. */
+  influx: (run: number) => string | ZfsExecResult | null;
+  /** When set, every zpool_influxdb run exits with this status at once, as the dispatcher does for a missing binary. */
   influxExit: number | null;
   /** Whether the session still answers the liveness command. */
   responsive: boolean;
 }
 
-export class FakeStream implements ZfsSshStream {
-  requests = 0;
-  /** Newlines zpool_influxdb has answered. The rest wait in its stdin pipe. */
-  answered = 0;
-  closed = false;
-  private readonly dataListeners: ((chunk: string) => void)[] = [];
-  private readonly closeListeners: ((code: number | null, stderr: string) => void)[] = [];
-
-  constructor(private readonly behaviour: FakeNodeBehaviour) {}
-
-  write(data: string): void {
-    if (this.closed) return;
-    this.requests += data.split('').filter((char) => char === '\n').length;
-    this.pump();
-  }
-
-  /** Answers every queued newline in order, up to the first one still blocked, in one chunk as a pipe would deliver them. */
-  pump(): void {
-    let text = '';
-    while (!this.closed && this.answered < this.requests) {
-      const answer = this.behaviour.influx(this.answered);
-      if (answer === null) break;
-      if (typeof answer !== 'string') {
-        const flushed = answer.printed.slice(0, answer.printed.length - (answer.printed.length % ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES));
-        text += flushed.slice(this.printedOfHead.length);
-        this.printedOfHead = flushed;
-        break;
-      }
-      text += answer.slice(this.printedOfHead.length);
-      this.printedOfHead = '';
-      this.answered++;
-    }
-    if (text !== '') this.emit(text);
-  }
-
-  private printedOfHead = '';
-
-  get queued(): number {
-    return this.requests - this.answered;
-  }
-
-  emit(text: string): void {
-    for (const listener of this.dataListeners) listener(text);
-  }
-
-  onData(listener: (chunk: string) => void): void {
-    this.dataListeners.push(listener);
-  }
-
-  private exitStatus: [number | null, string] = [null, ''];
-
-  onClose(listener: (code: number | null, stderr: string) => void): void {
-    if (this.closed) listener(...this.exitStatus);
-    else this.closeListeners.push(listener);
-  }
-
-  exit(code: number | null, stderr = ''): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.exitStatus = [code, stderr];
-    for (const listener of this.closeListeners) listener(code, stderr);
-  }
-
-  close(): void {
-    this.exit(null);
-  }
+interface HungExec {
+  resolve: (result: ZfsExecResult) => void;
+  reject: (err: Error) => void;
 }
 
 export class FakeSession implements ZfsSshSession {
   closed = false;
-  streams: FakeStream[] = [];
   statusCalls = 0;
+  influxRuns = 0;
+  /** The most blocked commands this session had open at once. */
+  peakHungChannels = 0;
   private readonly closeListeners: (() => void)[] = [];
-  private readonly hangingExecs: { resolve: (result: ZfsExecResult) => void; reject: (err: Error) => void }[] = [];
+  private readonly hangingExecs: HungExec[] = [];
+  private readonly hangingInflux: HungExec[] = [];
   livenessChecks = 0;
 
   constructor(private readonly behaviour: FakeNodeBehaviour) {}
 
   exec(command: string, _timeoutMs: number | null): Promise<ZfsExecResult> {
+    if (this.closed) return Promise.reject(new ZfsSshError('error', 'session closed'));
+    if (command === ZFS_INFLUXDB_COMMAND) return this.runInflux();
     if (command !== ZFS_STATUS_COMMAND) return Promise.resolve({ code: 126, stdout: '', stderr: 'refused' });
     this.statusCalls++;
     const status = this.behaviour.status;
-    if (status === 'hang') {
-      return new Promise((resolve, reject) => {
-        this.hangingExecs.push({ resolve, reject });
-      });
-    }
+    if (status === 'hang') return this.hang(this.hangingExecs);
     return Promise.resolve(status);
+  }
+
+  private runInflux(): Promise<ZfsExecResult> {
+    const run = this.influxRuns++;
+    if (this.behaviour.influxExit !== null) {
+      return Promise.resolve({ code: this.behaviour.influxExit, stdout: '', stderr: 'zpool_influxdb is not installed on this node.\n' });
+    }
+    const answer = this.behaviour.influx(run);
+    if (answer === null) return this.hang(this.hangingInflux);
+    const result = typeof answer === 'string' ? { code: 0, stdout: answer, stderr: '' } : answer;
+    if (result.stdout.length > MAX_EXEC_OUTPUT_BYTES) return Promise.reject(new ZfsSshError('error', `zpool_influxdb printed more than ${MAX_EXEC_OUTPUT_BYTES} bytes`));
+    return Promise.resolve(result);
+  }
+
+  private hang(list: HungExec[]): Promise<ZfsExecResult> {
+    return new Promise((resolve, reject) => {
+      list.push({ resolve, reject });
+      this.peakHungChannels = Math.max(this.peakHungChannels, this.hangingExecs.length + this.hangingInflux.length);
+    });
+  }
+
+  /** Lets every blocked zpool_influxdb run finish, as a pool that resumes would. */
+  releaseInflux(result: ZfsExecResult | string): void {
+    const answer = typeof result === 'string' ? { code: 0, stdout: result, stderr: '' } : result;
+    for (const exec of this.hangingInflux.splice(0)) exec.resolve(answer);
+  }
+
+  get influxOutstanding(): number {
+    return this.hangingInflux.length;
   }
 
   /** Lets every hung status read finish, as a pool that resumes would. */
@@ -140,17 +101,6 @@ export class FakeSession implements ZfsSshSession {
     return Promise.resolve(!this.closed && this.behaviour.responsive);
   }
 
-  stream(command: string): Promise<ZfsSshStream> {
-    if (command !== ZFS_INFLUXDB_COMMAND) return Promise.reject(new ZfsSshError('error', 'refused'));
-    const stream = new FakeStream(this.behaviour);
-    this.streams.push(stream);
-    if (this.behaviour.influxExit !== null) {
-      const code = this.behaviour.influxExit;
-      queueMicrotask(() => stream.exit(code, 'zpool_influxdb is not installed on this node.\n'));
-    }
-    return Promise.resolve(stream);
-  }
-
   onClose(listener: () => void): void {
     this.closeListeners.push(listener);
   }
@@ -158,8 +108,7 @@ export class FakeSession implements ZfsSshSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    for (const stream of this.streams) stream.close();
-    for (const exec of this.hangingExecs.splice(0)) exec.reject(new ZfsSshError('error', 'session closed'));
+    for (const exec of [...this.hangingExecs.splice(0), ...this.hangingInflux.splice(0)]) exec.reject(new ZfsSshError('error', 'session closed'));
     for (const listener of this.closeListeners) listener();
   }
 }

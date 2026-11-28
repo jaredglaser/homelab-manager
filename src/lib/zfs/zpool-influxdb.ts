@@ -1,6 +1,3 @@
-/** glibc writes a buffered stdout to a pipe in blocks of the pipe's st_blksize, the page size on Linux, which is always a multiple of this. */
-export const ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES = 4096;
-
 /** One `zpool_stats` line of `zpool_influxdb`: a pool (`vdev=root`), a vdev or a leaf device, with cumulative counters. */
 export interface ZpoolStatsLine {
   pool: string;
@@ -24,14 +21,11 @@ export interface ZpoolStatsLine {
 
 export type InfluxLine =
   | { kind: 'stats'; line: ZpoolStatsLine }
-  /** `zpool_vdev_stats` follows the last `zpool_stats` line of a pool, so the pool's devices are all in. */
-  | { kind: 'pool-end'; pool: string }
   /** A measurement this reader does not use, such as `zpool_scan_stats` or `zpool_vdev_stats`. */
   | { kind: 'other' }
   | { kind: 'malformed'; reason: string };
 
 const STATS_MEASUREMENT = 'zpool_stats';
-const POOL_END_MEASUREMENT = 'zpool_vdev_stats';
 
 /** Splits on `separator` where it is not escaped with a backslash, keeping the escapes for `unescape`. */
 function splitUnescaped(text: string, separator: string): string[] {
@@ -94,17 +88,13 @@ export function parseInfluxLine(raw: string): InfluxLine {
 
   const [measurement, ...tagPairs] = splitUnescaped(series, ',');
   const measurementName = unescape(measurement);
-  if (measurementName !== STATS_MEASUREMENT && measurementName !== POOL_END_MEASUREMENT) return { kind: 'other' };
+  if (measurementName !== STATS_MEASUREMENT) return { kind: 'other' };
 
   const tags = new Map<string, string>();
   for (const pair of tagPairs) {
     const parsed = splitPair(pair);
     if (!parsed) return { kind: 'malformed', reason: 'unreadable tag' };
     tags.set(parsed[0], unescape(parsed[1]));
-  }
-  if (measurementName === POOL_END_MEASUREMENT) {
-    const pool = tags.get('name');
-    return pool ? { kind: 'pool-end', pool } : { kind: 'malformed', reason: 'pool end line without a name tag' };
   }
 
   const fields = new Map<string, string>();

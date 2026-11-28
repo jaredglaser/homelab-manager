@@ -218,7 +218,7 @@ Docker monitoring works through agent sidecars. Deploy the agent container on ea
 
 ### ZFS Monitoring
 
-The worker reads each ZFS node over SSH, with a key the app generates for that node. It runs two read-only commands and nothing else: `zpool_influxdb --execd --no-histograms` once a second for the counters, and `zpool status -j --json-int` every 5 seconds for the layout, device groups, cache and spares. Both ship with OpenZFS 2.3 and 2.4 (Proxmox VE 9.0 to 9.3). The Docker agent no longer reads ZFS.
+The worker reads each ZFS node over SSH, with a key the app generates for that node. It runs two read-only commands and nothing else: `zpool_influxdb --no-histograms` once a second for the counters, and `zpool status -j --json-int` every 5 seconds for the layout, device groups, cache and spares. Both ship with OpenZFS 2.3 and 2.4 (Proxmox VE 9.0 to 9.3). The Docker agent no longer reads ZFS.
 
 The worker and the dashboard both need to reach each node's SSH port: the worker collects, and the dashboard runs the connect and verify steps.
 

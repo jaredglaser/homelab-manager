@@ -1,5 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test';
-import * as influx from '@/lib/zfs/zpool-influxdb';
+import { describe, expect, test } from 'bun:test';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTimer, immediateTimer } from '@/lib/test/fake-zfs-ssh';
 import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '../ssh-transport';
@@ -57,32 +56,20 @@ describe('node probe', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
-  test('takes an open channel on a node with no pools as zpool_influxdb being there', async () => {
-    const transport = new FakeZfsTransport({ status: { code: 0, stdout: EMPTY_STATUS, stderr: '' }, influx: () => null });
+  test('accepts a node with no pools, where zpool_influxdb prints nothing', async () => {
+    const transport = new FakeZfsTransport({ status: { code: 0, stdout: EMPTY_STATUS, stderr: '' }, influx: () => '' });
     expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: true, pools: [] });
   });
 
-  test('stops reading output past the cap without a sample in it', async () => {
-    const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influx: () => 'x'.repeat(MAX_EXEC_OUTPUT_BYTES + 1) });
-    const timer = new ManualTimer();
-    expect(await verifyNode(transport, target, 'SHA256:node-key', timer.timer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
+  test('accepts a walk that stopped after printing a pool, and refuses one that printed none', async () => {
+    const stopped = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influx: () => ({ code: 1, stdout: TANK_LINE, stderr: '' }) });
+    expect(await verifyNode(stopped, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: true, pools: ['tank'] });
+    const empty = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influx: () => '' });
+    expect(await verifyNode(empty, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
   });
 
-  test('scans a large answer once, not again for every chunk', async () => {
-    const chunks = 2000;
-    const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influx: () => null });
-    const timer = new ManualTimer();
-    const parse = spyOn(influx, 'parseInfluxLine');
-    try {
-      const result = verifyNode(transport, target, 'SHA256:node-key', timer.timer);
-      await waitForCondition(() => transport.sessions[0]?.streams.length === 1);
-      const stream = transport.sessions[0].streams[0];
-      for (let i = 0; i < chunks; i++) stream.emit(`zpool_scan_stats,name=tank x=${i}u 1\n`);
-      stream.emit(TANK_LINE);
-      expect(await result).toEqual({ ok: true, pools: ['tank'] });
-      expect(parse.mock.calls.length).toBe(chunks + 1);
-    } finally {
-      parse.mockRestore();
-    }
+  test('reports output past the cap as a failed read', async () => {
+    const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influx: () => 'x'.repeat(MAX_EXEC_OUTPUT_BYTES + 1) });
+    expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
   });
 });
