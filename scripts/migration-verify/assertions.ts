@@ -652,7 +652,6 @@ export async function assertRollupBackfill(pool: Pool, checks: Checks): Promise<
   }
 
   await assertBackfillReachedFullHistory(pool, checks);
-  await assertNoFailedRetentionJobs(pool, checks);
 
   const policies = await pool.query<{ target: string; drop_after: string }>(
     `SELECT
@@ -689,8 +688,7 @@ export async function assertRollupBackfill(pool: Pool, checks: Checks): Promise<
  * `refreshWindows` walks the whole history in fixed-size windows, so a bug in its loop bound leaves
  * recent buckets present and old ones missing. The idle container's 96 samples sit 31 days back,
  * past every window but the first. Read from `_1h`, which carries no retention policy: the same
- * buckets in `_1m` are older than the 30-day policy the backfill has just installed, and a
- * scheduler run could drop them mid-assertion.
+ * buckets in `_1m` are older than its 30-day policy, which has dropped them by now.
  */
 async function assertBackfillReachedFullHistory(pool: Pool, checks: Checks): Promise<void> {
   const row = await selectRow<{ hourly_samples: string | null; oldest_age_days: string | null }>(
@@ -712,38 +710,6 @@ async function assertBackfillReachedFullHistory(pool: Pool, checks: Checks): Pro
     Number(row?.oldest_age_days) > IDLE_CONTAINER.newestAgeDays,
     true
   );
-}
-
-/**
- * The verification databases run at `log_min_messages = 'fatal'`, which hides the server-side ERROR
- * a failed background job leaves behind, so the harness has to read the job status itself.
- *
- * Retention only. The runner is short enough on background workers that a refresh or compression
- * policy regularly loses its slot ("out of background workers"), and neither one's run status is
- * load-bearing here: the harness drives every refresh itself through `runStatsRollupBackfill` and
- * checks the resulting numbers directly. Retention is the one policy nothing else re-derives.
- */
-async function assertNoFailedRetentionJobs(pool: Pool, checks: Checks): Promise<void> {
-  const available = await selectRow<{ present: boolean }>(
-    pool,
-    `SELECT to_regclass('timescaledb_information.job_stats') IS NOT NULL AS present`
-  );
-  if (available?.present !== true) {
-    checks.record('background job status is readable', false, 'job_stats view is missing');
-    return;
-  }
-
-  const failed = await selectColumn<string>(
-    pool,
-    `SELECT j.proc_name || ' on ' || COALESCE(ca.view_name, j.hypertable_name, 'unknown')
-     FROM timescaledb_information.job_stats s
-     JOIN timescaledb_information.jobs j ON j.job_id = s.job_id
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE s.last_run_status = 'Failed' AND j.proc_name = 'policy_retention'`
-  );
-  checks.equal('no retention job has failed', failed.join(', ') || 'none', 'none');
 }
 
 /**

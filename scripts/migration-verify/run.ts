@@ -171,10 +171,15 @@ async function runUpgrade(): Promise<void> {
     // preserved-row checks compare like with like.
     await seedProxmoxRates(pool);
 
+    // A scheduled retention run drops compressed chunks in the opposite lock order to a query
+    // reading them, so a policy running beside the assertions deadlocks them.
+    await stopBackgroundJobs(pool);
+
     // Both of the above read state the backfill changes: it adds the retention policies that
     // assertSchema requires the migrations not to add, and raw retention covers the 31-day-old
     // rows assertIdleContainerIdentity resolves a name from.
     await runStatsRollupBackfill(asDatabaseClient(pool));
+    await runRetentionPolicies(pool, checks);
 
     // Registry and column coverage first: they name the views every later assertion queries by
     // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
@@ -233,6 +238,32 @@ async function runIdempotent(): Promise<void> {
     checks.report();
   } finally {
     await pool.end();
+  }
+}
+
+async function stopBackgroundJobs(pool: Pool): Promise<void> {
+  await pool.query('SELECT _timescaledb_functions.stop_background_workers()');
+}
+
+/** With the scheduler stopped, a retention policy that fails shows up here or nowhere. */
+async function runRetentionPolicies(pool: Pool, checks: Checks): Promise<void> {
+  const jobs = await pool.query<{ job_id: number; target: string }>(
+    `SELECT j.job_id, COALESCE(ca.view_name, j.hypertable_name) AS target
+     FROM timescaledb_information.jobs j
+     LEFT JOIN timescaledb_information.continuous_aggregates ca
+       ON ca.materialization_hypertable_schema = j.hypertable_schema
+      AND ca.materialization_hypertable_name = j.hypertable_name
+     WHERE j.proc_name = 'policy_retention'
+     ORDER BY j.job_id`
+  );
+  checks.equal('the backfill installed retention policies', jobs.rows.length > 0, true);
+  for (const job of jobs.rows) {
+    try {
+      await pool.query(`CALL run_job(${Number(job.job_id)})`);
+      checks.record(`retention on ${job.target} runs`, true);
+    } catch (err) {
+      checks.record(`retention on ${job.target} runs`, false, err instanceof Error ? err.message : String(err));
+    }
   }
 }
 
