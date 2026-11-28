@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { CommandText } from '@/components/zfs-nodes/CommandText'
 import { AddZfsNodeDialog, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
 const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
@@ -29,7 +30,7 @@ export const ZFS_NODE_REMOVE_FAILED_MESSAGE = "Couldn't remove the node. Reload 
 export const ZFS_NODE_SCRIPT_FAILED_MESSAGE = "Couldn't load the setup script. Reload the page and try again."
 
 export function removeZfsNodeMessage(name: string): string {
-  return `Remove ${name}? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.`
+  return `Remove ${name}? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run \`userdel hlm\` there.`
 }
 
 function NodeRow({
@@ -88,8 +89,8 @@ function NodeRow({
           </Button>
         </div>
       </div>
-      {notice && <p className="text-xs text-muted-foreground mt-1.5 break-words" data-testid={`zfs-node-notice-${node.name}`}>{notice}</p>}
-      {feedback && <p role="status" aria-live="polite" className="text-xs text-muted-foreground mt-1.5">{feedback}</p>}
+      {notice && <p className="text-xs text-muted-foreground mt-1.5 break-words" data-testid={`zfs-node-notice-${node.name}`}><CommandText text={notice} /></p>}
+      {feedback && <p role="status" aria-live="polite" className="text-xs text-muted-foreground mt-1.5"><CommandText text={feedback} /></p>}
     </div>
   )
 }
@@ -123,7 +124,7 @@ function RemoveNodeDialog({ node, removing, onConfirm, onClose }: { node: ZfsNod
       <DialogContent className="w-auto min-w-75 max-w-lg">
         <DialogTitle>Remove ZFS node</DialogTitle>
         <DialogBody>
-          <DialogDescription className="px-0">{node ? removeZfsNodeMessage(node.name) : ''}</DialogDescription>
+          <DialogDescription className="px-0">{node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}</DialogDescription>
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

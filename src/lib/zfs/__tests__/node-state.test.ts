@@ -64,7 +64,7 @@ describe('ZFS node copy', () => {
 
   test('notices for a hung read, a failed read and a node waiting for a confirm', () => {
     expect(notice('timeout')).toBe(
-      'pve1 stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check zpool status on the node. Showing the last data, from 10:42.',
+      'pve1 stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check `zpool status` on the node. Showing the last data, from 10:42.',
     );
     expect(notice('error')).toBe(
       'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing. Showing the last data, from 10:42.',
@@ -76,7 +76,7 @@ describe('ZFS node copy', () => {
       "The app can't read its saved key for pve1, so collection stopped. Check that the worker has the master key the key was saved with.",
     );
     expect(notice('no_ed25519_key')).toBe(
-      'pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.',
+      'pve1 has no ed25519 SSH host key, which the app needs. Run `ssh-keygen -A` on the node as root, then run the setup script again.',
     );
   });
 

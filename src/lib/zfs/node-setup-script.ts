@@ -138,7 +138,9 @@ fail() {
   exit 1
 }
 [ "$(id -u)" -eq 0 ] || fail 'Run this script as root.'
-[ -f ${HOST_KEY} ] || fail 'This node has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A, then run this script again.'
+[ -f ${HOST_KEY} ] || fail 'This node has no ed25519 SSH host key, which the app needs. Run:
+    ssh-keygen -A
+Then run this script again.'
 if getent passwd ${user} >/dev/null; then
   [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] || fail 'A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.'
 fi

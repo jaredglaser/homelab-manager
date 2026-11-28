@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import CopyButton from '@/components/settings/CopyButton'
+import { CommandText } from '@/components/zfs-nodes/CommandText'
 import {
   confirmZfsNodeHostKey,
   createZfsNode,
@@ -238,10 +239,10 @@ function VerifyStep({ node, scan, verify, callError, scanning, confirming, onSca
     body = <p role="status" className="text-sm text-success" data-testid="zfs-node-connected">{connectedMessage(node.name, verify.pools)}</p>
     primary = <Button onClick={onClose}>Done</Button>
   } else if (verify && !verify.ok) {
-    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure">{zfsProbeFailureMessage(node, verify.failure)}</AlertDescription></Alert>
+    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, verify.failure)} /></AlertDescription></Alert>
     primary = <Button onClick={onScan}>Try again</Button>
   } else if (scan && !scan.ok) {
-    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure">{zfsProbeFailureMessage(node, scan.failure)}</AlertDescription></Alert>
+    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, scan.failure)} /></AlertDescription></Alert>
     primary = <Button onClick={onScan}>Try again</Button>
   } else if (scan?.ok && confirming) {
     body = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Reading pools on {node.name}…</div>

@@ -61,6 +61,7 @@ for (const [state, message, onHostsPage] of [
     await overrideServerFn(page, 'listZfsNodes', [node(state)]);
     await page.goto('/zfs');
     await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(message);
+    if (state === 'timeout') await expect(page.getByTestId('zfs-node-notice-pve1').locator('code')).toHaveText('zpool status');
 
     if (onHostsPage) {
       await page.goto('/hosts');
@@ -105,4 +106,6 @@ test('says what removing a node does before it removes it', async ({ page }) => 
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Remove pve1' }).click();
   await expect(page.getByText(REMOVE, { exact: true })).toBeVisible();
+  await expect(page.getByText(REMOVE, { exact: true }).locator('code')).toHaveText('userdel hlm');
+  await expect(page.getByRole('button', { name: 'Copy command' })).toBeVisible();
 });

@@ -14,6 +14,7 @@ import PoolSubTable from '@/components/zfs/subtables/PoolSubTable';
 import { buildHostRow } from '@/components/zfs/utils/zfs-row-builders';
 import { Spinner } from '@/components/ui/spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { CommandText } from '@/components/zfs-nodes/CommandText';
 
 /** Flattened row model for the DataTable tree structure */
 export interface ZFSTableRow {
@@ -244,7 +245,7 @@ export default function ZFSPoolsTable({
       if (row.type !== 'host') return null;
       const notice = row.notice && (
         <Alert variant="warning" className="my-2" data-testid={`zfs-node-notice-${row.name}`}>
-          <AlertDescription>{row.notice}</AlertDescription>
+          <AlertDescription><CommandText text={row.notice} /></AlertDescription>
         </Alert>
       );
       if (!row.children?.length) return notice || null;

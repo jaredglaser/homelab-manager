@@ -51,6 +51,7 @@ export const AGENT_ZFS_MOVED_MESSAGE =
 
 export const ZFS_NODE_PENDING_MESSAGE = 'Waiting for the host key to be confirmed. Collection starts after that.';
 
+/** Commands in the notice are marked with backticks for `CommandText`. */
 export function zfsNodeNotice(
   node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>,
   formatTime: (ms: number) => string,
@@ -70,11 +71,11 @@ export function zfsNodeNotice(
     case 'influxdb_missing':
       return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.`;
     case 'timeout':
-      return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check zpool status on the node.${lastData(lastSuccessAt, formatTime)}`;
+      return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check \`zpool status\` on the node.${lastData(lastSuccessAt, formatTime)}`;
     case 'error':
       return `Reading ZFS on ${name} failed. Run the setup script on the node again, then check the worker logs if it keeps failing.${lastData(lastSuccessAt, formatTime)}`;
     case 'no_ed25519_key':
-      return `${name} has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.`;
+      return `${name} has no ed25519 SSH host key, which the app needs. Run \`ssh-keygen -A\` on the node as root, then run the setup script again.`;
     case 'key_unreadable':
       return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.`;
   }

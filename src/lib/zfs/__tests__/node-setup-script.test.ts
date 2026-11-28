@@ -134,7 +134,7 @@ describe('setup script', () => {
   test('refuses before changing anything on a node without an ed25519 host key or with a foreign hlm user', () => {
     const firstChange = script.indexOf('install -d');
     for (const guard of [
-      "fail 'This node has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A, then run this script again.'",
+      "fail 'This node has no ed25519 SSH host key, which the app needs. Run:\n    ssh-keygen -A\nThen run this script again.'",
       "fail 'A user named hlm already exists and was not created by this script. Remove or rename it, then run this script again.'",
     ]) {
       expect(script).toContain(guard);
