@@ -13,7 +13,7 @@ const DEFAULT_POLL_INTERVAL_MS = 10_000;
 const LAST_SUCCESS_REFRESH_MS = 60_000;
 
 /** Resolves a ProxmoxClient for a host config; narrowed so tests can inject a fake without spying on the singleton. */
-type ProxmoxClientProvider = Pick<typeof proxmoxConnectionManager, 'getClient'>;
+export type ProxmoxClientProvider = Pick<typeof proxmoxConnectionManager, 'getClient'>;
 
 export type ProxmoxStateStore = Pick<ProxmoxStateRepository, 'record'>;
 

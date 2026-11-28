@@ -2,7 +2,9 @@ import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:te
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { Pool } from 'pg';
+import type { ProxmoxCollectorStateWrite } from '@/lib/database/repositories/proxmox-state-repository';
 import { BaseCollector } from '@/worker/collectors/base-collector';
+import { proxmoxConnectionManager, ProxmoxRequestError, type ProxmoxClient } from '@/lib/clients/proxmox-client';
 
 // Suppress console output during tests
 const originalConsoleLog = console.log;
@@ -189,6 +191,29 @@ describe('createCollectors', () => {
     expect(collectors[0].name).toBe('ProxmoxCollector[192.168.1.200]');
 
     controller.abort();
+  });
+
+  it('gives the Proxmox collector the state store it was passed', async () => {
+    process.env.PROXMOX_HOST = '192.168.1.200';
+    process.env.PROXMOX_TOKEN_ID = 'root@pam!test';
+    process.env.PROXMOX_TOKEN_SECRET = '12345678-1234-1234-1234-123456789012';
+    runSpy.mockRestore();
+    const getClient = spyOn(proxmoxConnectionManager, 'getClient').mockReturnValue({
+      getClusterSnapshot: async () => { throw new ProxmoxRequestError('unreachable', '/cluster/status', 'Connection refused'); },
+    } as unknown as ProxmoxClient);
+
+    const { createCollectors } = await import('../collector-factory');
+    const controller = new AbortController();
+    await using stack = new AsyncDisposableStack();
+    const writes: ProxmoxCollectorStateWrite[] = [];
+    const passedStore = { record: mock(async (write: ProxmoxCollectorStateWrite) => { writes.push(write); controller.abort(); }) };
+
+    const config = createWorkerConfig({ proxmox: { enabled: true } });
+    const { runners } = createCollectors(db as unknown as DatabaseClient, config, controller, stack, passedStore);
+    await Promise.all(runners);
+    getClient.mockRestore();
+
+    expect(writes).toEqual([expect.objectContaining({ connectionId: '192.168.1.200', state: 'unreachable' })]);
   });
 
 });
