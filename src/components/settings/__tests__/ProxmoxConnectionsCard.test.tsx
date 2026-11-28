@@ -122,10 +122,10 @@ describe('ProxmoxConnectionsCardView', () => {
   })
 
   it.each([
-    ['Port', '8007'],
-    ['Address', 'pve2.lan'],
-    ['Token ID (user@realm!token)', 'Root@pam!hlm'],
-  ])('asks for the secret again once the %s changes, and sends nothing until it is given', async (label, value) => {
+    ['Port', '8007', 'pve.lan'],
+    ['Address', 'pve2.lan', 'pve2.lan'],
+    ['Token ID (user@realm!token)', 'Root@pam!hlm', 'homelab'],
+  ])('asks for the secret again once the %s changes, and sends nothing until it is given', async (label, value, name) => {
     const props = renderCard()
     const user = setupUser()
     await user.click(screen.getByRole('button', { name: 'Edit homelab' }))
@@ -142,7 +142,9 @@ describe('ProxmoxConnectionsCardView', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
 
     await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
-    expect((props.onSave as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({ id: 1, tokenSecret: 'new-secret' })
+    const sentForm = (props.onSave as ReturnType<typeof mock>).mock.calls[0][0] as Record<string, unknown>
+    expect(sentForm).toMatchObject({ id: 1, tokenSecret: 'new-secret' })
+    expect(sentForm.name).toBe(name)
     expect(props.onTest).not.toHaveBeenCalled()
   })
 

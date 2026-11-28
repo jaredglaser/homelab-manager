@@ -83,11 +83,11 @@ class FakeDatabase {
       return [this.summary(row)];
     }
     if (sql.includes('UPDATE proxmox_connections')) {
-      const [id, name, address, port, tokenId, jwe, allow] = params as [number, string, string, number, string, string | null, boolean];
+      const [id, name, address, port, tokenId, jwe, allow] = params as [number, string | null, string, number, string, string | null, boolean];
       const row = this.rows.get(id);
       if (!row) return [];
       if (this.takenBy(address, id)) throw Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'proxmox_connections_address_key' });
-      Object.assign(row, { name, address, port, token_id: tokenId, token_secret_jwe: jwe ?? row.token_secret_jwe, allow_self_signed: allow });
+      Object.assign(row, { name: name ?? row.name, address, port, token_id: tokenId, token_secret_jwe: jwe ?? row.token_secret_jwe, allow_self_signed: allow });
       return [this.summary(row)];
     }
     if (sql.startsWith('DELETE FROM proxmox_collector_state')) return [];
@@ -277,6 +277,15 @@ describe('saveProxmoxConnection', () => {
     expect(await decryptValue(db.rows.get(1)!.token_secret_jwe, keyring)).toBe('new-secret');
   });
 
+  it('keeps the stored name when an edit sends none, as a direct call can', async () => {
+    await save(form);
+
+    const result = await save({ ...form, id: 1, name: undefined, address: 'pve2.lan', tokenSecret: 'new-secret' });
+
+    expect(result.ok && result.connection.name).toBe('homelab');
+    expect(db.rows.get(1)!.name).toBe('homelab');
+  });
+
   it('names a connection after its address when no cluster name was learned', async () => {
     const result = await save({ ...form, name: undefined });
 
@@ -353,30 +362,66 @@ describe('roles', () => {
 });
 
 describe('no server response carries the secret', () => {
+  function sent(answers: unknown[]): string {
+    return JSON.stringify(answers);
+  }
+
+  function expectNoSecret(answers: unknown[], jwe: string) {
+    const text = sent(answers);
+    expect(text).not.toContain(ASCII_SECRET);
+    expect(text).not.toContain(jwe);
+    expect(text).not.toContain('token_secret');
+    expect(text).not.toContain('tokenSecret');
+  }
+
   it('leaves it out of save, test, remove and list answers, and out of a failed test', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((() =>
       Promise.reject(new TypeError(`invalid header PVEAPIToken=root@pam!hlm=${ASCII_SECRET}`))) as unknown as typeof fetch);
     try {
-      const answers = [
+      const answers: unknown[] = [
         await save(form),
         await save({ ...form, id: 1, tokenSecret: '' }),
         await test(form),
         await test({ ...form, id: 1, tokenSecret: '' }),
         await list(),
-        await remove({ id: 1 }),
       ];
+      const jwe = db.rows.get(1)!.token_secret_jwe;
+      answers.push(await remove({ id: 1 }));
 
-      const sent = JSON.stringify(answers);
-      expect(sent).not.toContain(ASCII_SECRET);
-      expect(sent).not.toContain('token_secret');
-      expect(sent).not.toContain('tokenSecret');
+      expectNoSecret(answers, jwe);
       expect(answers[2]).toEqual({ ok: false, code: 'unreachable' });
       const logged = errorSpy.mock.calls.map((call) => call.map(String).join(' ')).join('\n');
       expect(logged).not.toContain(ASCII_SECRET);
     } finally {
       fetchSpy.mockRestore();
       errorSpy.mockRestore();
+    }
+  });
+
+  it('leaves it out of a successful test, with the secret typed and with the stored one', async () => {
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(((url: string) => {
+      const data = url.endsWith('/version')
+        ? { version: '9.0.3', release: '9.0' }
+        : [{ type: 'cluster', name: 'homelab', nodes: 1 }, { type: 'node', name: 'pve1' }];
+      return Promise.resolve(new Response(JSON.stringify({ data })));
+    }) as unknown as typeof fetch);
+    try {
+      const saved = await save(form);
+      const answers = [
+        saved,
+        await test(form),
+        await test({ ...form, id: 1, tokenSecret: '' }),
+        await save({ ...form, id: 1, tokenSecret: 'replaced-secret' }),
+        await list(),
+      ];
+
+      expect(answers[1]).toEqual({ ok: true, clusterName: 'homelab', release: '9.0', nodeCount: 1 });
+      expect(answers[2]).toEqual(answers[1]);
+      expectNoSecret(answers, db.rows.get(1)!.token_secret_jwe);
+      expect(sent(answers)).not.toContain('replaced-secret');
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 });

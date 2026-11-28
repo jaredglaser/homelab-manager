@@ -288,8 +288,10 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
     if (!valid || busy) return
     setBusy('save')
     try {
-      const sameCluster = existing !== null && existing.address === trimmedAddress && existing.port === portNumber
-      const name = outcome?.clusterName ?? (sameCluster ? existing.name : undefined)
+      let name = outcome?.clusterName
+      if (!name && existing !== null) {
+        name = existing.address === trimmedAddress && existing.port === portNumber ? existing.name : trimmedAddress
+      }
       const error = await onSave({ ...form(), ...(name ? { name } : {}) })
       if (error === null) onClose()
       else setSaveError(error)

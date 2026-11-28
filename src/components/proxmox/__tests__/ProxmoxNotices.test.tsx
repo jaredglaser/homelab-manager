@@ -142,4 +142,14 @@ describe('ProxmoxNoticeList', () => {
     expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
     expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#proxmox');
   });
+
+  it('keeps the linked notice one paragraph, so the grid description does not split it into rows', () => {
+    render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
+    const description = screen.getByRole('alert').querySelector('[data-slot="alert-description"]')!;
+    const link = screen.getByRole('link', { name: 'Settings' });
+
+    expect(description.childNodes).toHaveLength(1);
+    expect(link.parentElement?.parentElement === description).toBe(true);
+    expect(link.parentElement?.textContent).toBe(PROXMOX_NOT_SET_UP);
+  });
 });

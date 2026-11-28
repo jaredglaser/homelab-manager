@@ -94,10 +94,10 @@ function NoticeText({ notice }: Readonly<{ notice: ProxmoxNotice }>) {
   if (!notice.link || at < 0) return notice.text
   const end = at + notice.link.text.length
   return (
-    <>
+    <p>
       {notice.text.slice(0, at)}
       <Link to="/settings" hash={notice.link.hash} className="underline">{notice.link.text}</Link>
       {notice.text.slice(end)}
-    </>
+    </p>
   )
 }

@@ -8,7 +8,8 @@ import { storedSecretStillApplies } from '@/data/proxmox/schemas';
 export const PROXMOX_CONNECTIONS_NOTIFY_CHANNEL = 'proxmox_connections_change';
 
 export interface ProxmoxConnectionInput {
-  name: string;
+  /** Null keeps the stored name on an update, and names a new connection after its address. */
+  name: string | null;
   address: string;
   port: number;
   tokenId: string;
@@ -110,7 +111,7 @@ export class ProxmoxConnectionRepository {
         `INSERT INTO proxmox_connections (name, address, port, token_id, token_secret_jwe, allow_self_signed)
          VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, name, address, port, token_id, allow_self_signed`,
-        [input.name, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
+        [input.name ?? input.address, input.address, input.port, input.tokenId, secretJwe, input.allowSelfSignedCerts],
       );
       row = result.rows.at(0);
     } catch (err) {
@@ -143,7 +144,7 @@ export class ProxmoxConnectionRepository {
       } else {
         const result = await client.query<ConnectionRow>(
           `UPDATE proxmox_connections
-              SET name = $2, address = $3, port = $4, token_id = $5,
+              SET name = COALESCE($2, name), address = $3, port = $4, token_id = $5,
                   token_secret_jwe = COALESCE($6, token_secret_jwe),
                   allow_self_signed = $7, updated_at = now()
             WHERE id = $1

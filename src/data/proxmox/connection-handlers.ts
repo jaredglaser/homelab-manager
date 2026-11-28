@@ -45,7 +45,7 @@ function failureKind(err: unknown): ProxmoxFailureKind {
 
 function toInput(data: SaveProxmoxConnectionInput): ProxmoxConnectionInput {
   return {
-    name: data.name || data.address,
+    name: data.name || null,
     address: data.address,
     port: data.port,
     tokenId: data.tokenId,
