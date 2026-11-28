@@ -2,11 +2,13 @@ import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { loadDatabaseConfig } from '@/lib/config/database-config';
 import { loadWorkerConfig } from '@/lib/config/worker-config';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
+import { runMigrations } from '@/lib/database/migrate';
 import { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
 import { ProxmoxCollector } from './collectors/proxmox-collector';
+import { migrateThenClearOrphanStates } from './collector-factory';
 import { startProxmoxCollection } from './proxmox-connection-manager';
 import { HostCollectorManager, defaultHostCollectorFactory } from './host-collector-manager';
 import { HostsListener } from './hosts-listener';
@@ -14,7 +16,6 @@ import { AgentInventorySweeper } from './agent-inventory-sweeper';
 import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
 import { SettingsListener } from './settings-listener';
-import { prepareDatabase } from './prepare-database';
 
 function handleSettingChange(
   getCollectors: () => BaseCollector[],
@@ -81,13 +82,7 @@ async function main() {
     process.on('SIGINT', shutdown);
 
     console.info('[Worker] Running database migrations...');
-    await prepareDatabase(db, shutdownController.signal, async () => {
-      try {
-        await proxmoxStateStore.removeOrphans();
-      } catch (err) {
-        console.error('[Worker] Failed to clear the state of removed Proxmox connections:', err instanceof Error ? err.message : err);
-      }
-    });
+    await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
     if (shutdownController.signal.aborted) {
       await closeConnections();
       return;

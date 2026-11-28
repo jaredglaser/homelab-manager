@@ -7,9 +7,9 @@
 -- weights by that count rather than by sample_count: weighting by every row would pull an hour that
 -- held a restart or a stopped stretch toward 0.
 --
--- Dropping the rollups discards Proxmox history older than raw retention (24 hours). Both tiers are
--- refilled from raw, and their retention re-added, only when runStatsRollupBackfill runs after this
--- migration, which the worker does once it has migrated.
+-- Dropping the rollups discards all Proxmox rollup history. The refresh policies refill them only
+-- inside their own windows (6 hours and 3 days back), so older raw rows are dropped by retention
+-- without being rolled up.
 
 -- A refresh locks an aggregate's materialization before its source. Taking these locks in another
 -- order deadlocks with a running refresh policy.
@@ -198,6 +198,13 @@ ALTER MATERIALIZED VIEW proxmox_stats_1h SET (
 
 SELECT add_compression_policy('proxmox_stats_1m', INTERVAL '7 days', if_not_exists => TRUE);
 SELECT add_compression_policy('proxmox_stats_1h', INTERVAL '30 days', if_not_exists => TRUE);
+
+SELECT add_retention_policy('docker_stats', INTERVAL '24 hours', if_not_exists => TRUE);
+SELECT add_retention_policy('zfs_stats', INTERVAL '24 hours', if_not_exists => TRUE);
+SELECT add_retention_policy('proxmox_stats', INTERVAL '24 hours', if_not_exists => TRUE);
+SELECT add_retention_policy('docker_stats_1m', INTERVAL '30 days', if_not_exists => TRUE);
+SELECT add_retention_policy('zfs_stats_1m', INTERVAL '30 days', if_not_exists => TRUE);
+SELECT add_retention_policy('proxmox_stats_1m', INTERVAL '30 days', if_not_exists => TRUE);
 
 -- One row per Proxmox connection the worker knows. No row at all means no connection is set up.
 CREATE TABLE IF NOT EXISTS proxmox_collector_state (

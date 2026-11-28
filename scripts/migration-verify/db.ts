@@ -28,8 +28,8 @@ export async function recreateDatabase(name: string): Promise<void> {
     await pool.query(`CREATE DATABASE ${quoteIdent(name)}`);
     // A continuous-aggregate refresh logs two lines per chunk and buries the harness report; LOG
     // outranks ERROR in the log_min_messages scale, so silencing it takes 'fatal'. The cost is
-    // every server ERROR and WARNING in this database, so a failed retention job is read back from
-    // timescaledb_information.job_stats instead. Policy background workers log regardless of this
+    // every server ERROR and WARNING in this database, so the upgrade scenario runs each policy job
+    // itself and records its error. Policy background workers log regardless of this
     // setting; the service container's own log cap is what keeps their output off the job log.
     await pool.query(`ALTER DATABASE ${quoteIdent(name)} SET log_min_messages = 'fatal'`);
   } finally {
