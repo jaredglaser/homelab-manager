@@ -330,8 +330,8 @@ describe('heavy.sh', () => {
     rmSync(join(state, 'docker-up'));
     const socketDir = join(dir, 'private');
     mkdirSync(socketDir, { recursive: true });
-    Bun.spawnSync(['cp', Bun.which('sleep') ?? '/bin/sleep', join(socketDir, 'dockerd')]);
-    const running = Bun.spawn([join(socketDir, 'dockerd'), '30']);
+    Bun.spawnSync(['cp', process.execPath, join(socketDir, 'dockerd')]);
+    const running = Bun.spawn([join(socketDir, 'dockerd'), '-e', 'setTimeout(() => {}, 30000)']);
     writeFileSync(join(socketDir, 'docker.pid'), `${running.pid}\n`);
     const { HLM_DOCKER_RUN_DIR: _shared, ...rest } = env();
 
