@@ -8,6 +8,7 @@ import type { DeployRepository } from '@/lib/database/repositories/deploy-reposi
 
 const noopRepo = {
   insertDeploy: mock(async () => 1),
+  updateStatus: mock(async () => {}),
   notifyStackChange: mock(async () => {}),
 } as unknown as DeployRepository;
 
@@ -129,11 +130,13 @@ describe('processPostReceive', () => {
 
     const insertedDeploys: unknown[] = [];
     const notifyStackChange = mock(async (..._args: unknown[]) => {});
+    const updateStatus = mock(async (..._args: unknown[]) => {});
     const deployRepo = {
       insertDeploy: mock(async (params: unknown) => {
         insertedDeploys.push(params);
         return 7;
       }),
+      updateStatus,
       notifyStackChange,
     } as unknown as DeployRepository;
 
@@ -166,6 +169,11 @@ describe('processPostReceive', () => {
       trigger: 'git_push',
       action: 'deploy',
     });
+    expect(updateStatus).toHaveBeenCalledWith(
+      7,
+      'failed',
+      expect.stringContaining('plex/docker-compose.yml'),
+    );
     expect(notifyStackChange).toHaveBeenCalledTimes(1);
     expect(notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
       deployId: 7,
@@ -210,6 +218,8 @@ describe('processPostReceive', () => {
 
     const deployRepo = {
       insertDeploy: mock(async () => { throw new Error('DB unavailable'); }),
+      updateStatus: mock(async () => {}),
+      notifyStackChange: mock(async () => {}),
     } as unknown as DeployRepository;
 
     const sha1 = await commitFiles(repoPath, () => ({

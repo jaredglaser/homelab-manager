@@ -5,6 +5,10 @@ import { MANIFEST } from '@/lib/stacks/stack-repo-layout';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { DeployRequest } from '@/lib/deploy/types';
 
+export interface PostReceiveDeps {
+  deployRepo: Pick<DeployRepository, 'insertDeploy' | 'updateStatus' | 'notifyStackChange'>;
+}
+
 /**
  * Process a post-receive event after a git push.
  * Diffs the old and new HEAD, builds deploy requests, and dispatches them
@@ -14,10 +18,6 @@ import type { DeployRequest } from '@/lib/deploy/types';
  * @throws {YAMLException} If the manifest has invalid YAML syntax
  * @throws {ZodError} If the manifest structure doesn't match schema
  */
-export interface PostReceiveDeps {
-  deployRepo: Pick<DeployRepository, 'insertDeploy' | 'notifyStackChange'>;
-}
-
 export async function processPostReceive(
   repoPath: string,
   oldHead: string,
@@ -48,6 +48,7 @@ export async function processPostReceive(
         `[PostReceive] Failed to read compose file for stack "${req.stack}" at ${newHead}:`,
         err,
       );
+      const message = `The compose file for ${req.stack} could not be read from the pushed commit. Check that ${req.composePath} exists, then push again.`;
       let deployId: number;
       try {
         deployId = await deployRepo.insertDeploy({
@@ -68,12 +69,20 @@ export async function processPostReceive(
         continue;
       }
       try {
+        await deployRepo.updateStatus(deployId, 'failed', message);
+      } catch (logErr) {
+        console.error(
+          `[PostReceive] Failed to store the failure reason for stack "${req.stack}":`,
+          logErr,
+        );
+      }
+      try {
         await deployRepo.notifyStackChange(req.stack, req.host, {
           deployId,
           status: 'failed',
           action: req.action,
           trigger: 'git_push',
-          message: `The compose file for ${req.stack} could not be read from the pushed commit. Check that ${req.composePath} exists, then push again.`,
+          message,
         });
       } catch (notifyErr) {
         console.error(
