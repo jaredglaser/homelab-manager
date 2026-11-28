@@ -66,6 +66,21 @@ export function createCollectors(
   return { collectors, runners };
 }
 
+export interface DatabaseStartupDeps {
+  runMigrations: () => Promise<void>;
+  recordStartupState: () => Promise<void>;
+}
+
+/** The startup state is written to a table the migrations create, so it cannot go first. */
+export async function migrateThenRecordStartupState(deps: DatabaseStartupDeps): Promise<void> {
+  await deps.runMigrations();
+  try {
+    await deps.recordStartupState();
+  } catch (err) {
+    console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
+  }
+}
+
 /** Without a row here at startup the page reads "not set up" until the first poll ends, which can take 15 s. */
 export async function recordProxmoxStartupState(
   store: Pick<ProxmoxStateRepository, 'record' | 'recordCollectingIfUnknown' | 'removeAllExcept'>,

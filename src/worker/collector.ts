@@ -9,7 +9,7 @@ import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
 import { ProxmoxCollector } from './collectors/proxmox-collector';
-import { createCollectors, recordProxmoxStartupState } from './collector-factory';
+import { createCollectors, migrateThenRecordStartupState, recordProxmoxStartupState } from './collector-factory';
 import { HostCollectorManager, defaultHostCollectorFactory } from './host-collector-manager';
 import { HostsListener } from './hosts-listener';
 import { AgentInventorySweeper } from './agent-inventory-sweeper';
@@ -78,12 +78,10 @@ async function main() {
     process.on('SIGINT', shutdown);
 
     console.info('[Worker] Running database migrations...');
-    await runMigrations(db);
-    try {
-      await recordProxmoxStartupState(proxmoxStateStore, workerConfig);
-    } catch (err) {
-      console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
-    }
+    await migrateThenRecordStartupState({
+      runMigrations: () => runMigrations(db),
+      recordStartupState: () => recordProxmoxStartupState(proxmoxStateStore, workerConfig),
+    });
     if (shutdownController.signal.aborted) {
       await closeConnections();
       return;

@@ -282,3 +282,51 @@ describe('recordProxmoxStartupState', () => {
     expect(store.record).not.toHaveBeenCalled();
   });
 });
+
+describe('migrateThenRecordStartupState', () => {
+  let errorSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(() => {
+    errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+  });
+
+  it('records the startup state only once the migrations have finished', async () => {
+    const order: string[] = [];
+    const { migrateThenRecordStartupState } = await import('../collector-factory');
+
+    await migrateThenRecordStartupState({
+      runMigrations: async () => { order.push('migrations finished'); },
+      recordStartupState: async () => { order.push('startup state recorded'); },
+    });
+
+    expect(order).toEqual(['migrations finished', 'startup state recorded']);
+  });
+
+  it('records no startup state when the migrations fail', async () => {
+    const failure = new Error('migration 052 failed');
+    const recordStartupState = mock(async () => {});
+    const { migrateThenRecordStartupState } = await import('../collector-factory');
+
+    await expect(migrateThenRecordStartupState({
+      runMigrations: async () => { throw failure; },
+      recordStartupState,
+    })).rejects.toBe(failure);
+
+    expect(recordStartupState).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed startup state write and lets the worker carry on', async () => {
+    const { migrateThenRecordStartupState } = await import('../collector-factory');
+
+    await migrateThenRecordStartupState({
+      runMigrations: async () => {},
+      recordStartupState: async () => { throw new Error('connection reset'); },
+    });
+
+    expect(errorSpy).toHaveBeenCalledWith('[Worker] Failed to record the Proxmox collector state:', 'connection reset');
+  });
+});
