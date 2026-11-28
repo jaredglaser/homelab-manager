@@ -148,6 +148,21 @@ describe('ZfsNodesCard', () => {
     expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(message)
   })
 
+  it('shows the command in a connect-step failure as code the user can copy', async () => {
+    scanResult = { ok: false, failure: 'no_ed25519_key' }
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    await user.click(await screen.findByText('I ran it, connect'))
+    const failure = await screen.findByTestId('zfs-node-verify-failure')
+    expect(failure.textContent).toBe('pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.')
+    expect(within(failure).getByText('ssh-keygen -A').tagName).toBe('CODE')
+    expect(within(failure).getByLabelText('Copy ssh-keygen -A')).toBeDefined()
+  })
+
   it('confirms a changed host key from the node row with a fresh read of the key', async () => {
     nodes = [makeNode({ state: 'host_key_changed', seenHostKeyFingerprint: 'SHA256:stale' })]
     await renderCard()
@@ -184,7 +199,7 @@ describe('ZfsNodesCard', () => {
     await user.click(await screen.findByLabelText('Remove pve1'))
     const description = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.")
     expect(within(description).getByText('userdel hlm').tagName).toBe('CODE')
-    expect(within(description).getByLabelText('Copy command')).toBeDefined()
+    expect(within(description).getByLabelText('Copy userdel hlm')).toBeDefined()
     await user.click(screen.getByText('Remove'))
     await waitFor(() => expect(calls.some((call) => call.fn === 'removeZfsNode')).toBe(true))
     expect(calls.find((call) => call.fn === 'removeZfsNode')?.data).toEqual({ id: 1 })

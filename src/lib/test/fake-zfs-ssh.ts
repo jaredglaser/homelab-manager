@@ -26,8 +26,8 @@ export interface FakeNodeBehaviour {
   influx: (run: number) => string | ZfsExecResult | null;
   /** When set, every zpool_influxdb run exits with this status at once, as the dispatcher does for a missing binary. */
   influxExit: number | null;
-  /** Whether the session still answers the liveness command. */
-  responsive: boolean;
+  /** Whether the session still answers the liveness command, or a hook that decides it while the check runs. */
+  responsive: boolean | ((session: FakeSession) => boolean);
 }
 
 interface HungExec {
@@ -98,11 +98,19 @@ export class FakeSession implements ZfsSshSession {
 
   isResponsive(_timeoutMs: number): Promise<boolean> {
     this.livenessChecks++;
-    return Promise.resolve(!this.closed && this.behaviour.responsive);
+    const { responsive } = this.behaviour;
+    return Promise.resolve(typeof responsive === 'function' ? responsive(this) : !this.closed && responsive);
   }
 
   onClose(listener: () => void): void {
     this.closeListeners.push(listener);
+  }
+
+  /** The connection reports closed while its channels have not answered yet, as ssh2 can order the two events. */
+  dropBeforeChannels(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const listener of this.closeListeners) listener();
   }
 
   close(): void {

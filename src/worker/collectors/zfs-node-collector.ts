@@ -184,7 +184,7 @@ export class ZfsNodeCollector extends BaseCollector {
         try {
           const result = await session.exec(ZFS_INFLUXDB_COMMAND, null);
           if (result.code === DISPATCH_EXIT_MISSING) end(new ZfsNodeReadError('influxdb_missing', printableNodeText(result.stderr.trim())));
-          else if (result.code !== null) answer = result;
+          else answer = result;
         } catch (err) {
           end(new ZfsNodeReadError(failureFromError(err), err instanceof Error ? err.message : String(err)));
         } finally {
@@ -245,7 +245,10 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
-  /** A non-zero exit is zpool_iter stopping at a pool it could not read: the pools before it are whole, and the rest get status-only rows. */
+  /**
+   * A non-zero exit is zpool_iter stopping at a pool it could not read: the pools before it are whole, and the rest get status-only rows.
+   * A run with no exit status was killed, so the part of its output that left stdio before the signal is not trusted.
+   */
   private async writeAnswer(
     result: ZfsExecResult,
     layout: StatusPool[] | null,
@@ -254,15 +257,19 @@ export class ZfsNodeCollector extends BaseCollector {
     sessionStartedAt: number,
   ): Promise<void> {
     const lines: ZpoolStatsLine[] = [];
-    for (const line of result.stdout.split('\n')) {
-      if (line.trim() === '') continue;
-      const parsed = parseInfluxLine(line);
-      if (parsed.kind === 'stats') lines.push(parsed.line);
-      else if (parsed.kind === 'malformed') this.logLineOnce(parsed.reason, line);
+    if (result.code === null) {
+      this.logOnce('no-exit', `zpool_influxdb ended without an exit status, likely on a signal: ${printableNodeText(result.stderr.trim(), 200)}`);
+    } else {
+      for (const line of result.stdout.split('\n')) {
+        if (line.trim() === '') continue;
+        const parsed = parseInfluxLine(line);
+        if (parsed.kind === 'stats') lines.push(parsed.line);
+        else if (parsed.kind === 'malformed') this.logLineOnce(parsed.reason, line);
+      }
+      if (result.code !== 0) this.logOnce(`exit-${result.code}`, `zpool_influxdb stopped its walk with exit ${result.code}: ${printableNodeText(result.stderr.trim(), 200)}`);
     }
-    const readNothing = result.code !== 0 && lines.length === 0 && (layout ?? []).length > 0;
-    if (result.code !== 0) this.logOnce(`exit-${result.code}`, `zpool_influxdb stopped its walk with exit ${result.code}: ${printableNodeText(result.stderr.trim(), 200)}`);
-    await this.writeSample(lines, layout, tracker, statusHung || readNothing, sessionStartedAt);
+    const readNothing = result.code !== 0 && lines.length === 0;
+    if (!readNothing || (layout ?? []).length > 0) await this.writeSample(lines, layout, tracker, statusHung || readNothing, sessionStartedAt);
     if (readNothing) await this.markDegraded('error');
   }
 

@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import CopyButton from '@/components/settings/CopyButton'
-import { CommandText } from '@/components/zfs-nodes/CommandText'
+import { CommandText } from '@/components/shared/CommandText'
 import {
   confirmZfsNodeHostKey,
   createZfsNode,

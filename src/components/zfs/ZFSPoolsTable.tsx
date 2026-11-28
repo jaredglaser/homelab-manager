@@ -14,7 +14,7 @@ import PoolSubTable from '@/components/zfs/subtables/PoolSubTable';
 import { buildHostRow } from '@/components/zfs/utils/zfs-row-builders';
 import { Spinner } from '@/components/ui/spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { CommandText } from '@/components/zfs-nodes/CommandText';
+import { CommandText } from '@/components/shared/CommandText';
 
 /** Flattened row model for the DataTable tree structure */
 export interface ZFSTableRow {

@@ -25,15 +25,6 @@ function poolLine(pool: string, seconds: number, readOps: number): string {
   return `zpool_stats,name=${pool},state=ONLINE,vdev=root alloc=100u,free=900u,size=1000u,read_bytes=${readOps * 4096}u,read_errors=0u,read_ops=${readOps}u,write_bytes=0u,write_errors=0u,write_ops=0u,checksum_errors=0u,fragmentation=0u ${BigInt(seconds) * 1_000_000_000n}\n`;
 }
 
-function poolEnd(pool: string): string {
-  return `zpool_vdev_stats,name=${pool},vdev=root sync_r_active_queue=0u 1\n`;
-}
-
-function poolSample(pool: string, seconds: number, readOps: number): string {
-  return poolLine(pool, seconds, readOps) + poolEnd(pool);
-}
-
-
 const NODE = {
   id: 7,
   name: 'pve1',
@@ -113,7 +104,7 @@ describe('ZfsNodeCollector', () => {
 
   test('asks zpool_influxdb once a second and writes rates, leaving the first sample blank', async () => {
     let ops = 0;
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, (ops += 10)) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(3);
@@ -132,7 +123,7 @@ describe('ZfsNodeCollector', () => {
     const counters = [100, 200, 5, 15];
     const transport = new FakeZfsTransport({
       status: OK(TANK_STATUS),
-      influx: (request) => (request < counters.length ? poolSample('tank', request + 1, counters[request]) : null),
+      influx: (request) => (request < counters.length ? poolLine('tank', request + 1, counters[request]) : null),
     });
     const h = harness(transport);
     const run = h.collector.run();
@@ -145,7 +136,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('starts every session blank, so a worker restart never compares against old counters', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, 1000 + request) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, 1000 + request) });
     const first = harness(transport);
     const firstRun = first.collector.run();
     await first.steps(2);
@@ -195,7 +186,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('keeps the backoff growing for a node that drops within a minute, and resets it after a healthy minute', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request) });
     const h = harness(transport);
     const run = h.collector.run();
     const delays: number[] = [];
@@ -214,7 +205,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('reads nothing with a changed host key, retries slowly, and collects again once the real key is back', async () => {
-    const transport = new FakeZfsTransport({ fingerprint: 'SHA256:other-machine', status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request) });
+    const transport = new FakeZfsTransport({ fingerprint: 'SHA256:other-machine', status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request) });
     const h = harness(transport);
     const failed = h.nextFailure();
     const backoff = captureBackoff(() => void h.collector.run());
@@ -251,7 +242,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('stops reading at the next connect when the host key changes mid-session, writing nothing after it', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request * 10) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request * 10) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(2);
@@ -271,7 +262,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('keeps sampling through a hung zpool status, never starts a second one, and clears the notice when it answers', async () => {
-    const transport = new FakeZfsTransport({ status: 'hang', influx: (request) => poolSample('tank', request + 1, request) });
+    const transport = new FakeZfsTransport({ status: 'hang', influx: (request) => poolLine('tank', request + 1, request) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
@@ -296,7 +287,7 @@ describe('ZfsNodeCollector', () => {
 
   test('runs one zpool_influxdb at a time on a blocked pool, writes nothing meanwhile, and writes the late answer', async () => {
     let blocked = true;
-    const transport = new FakeZfsTransport({ status: 'hang', influx: (run) => (blocked ? null : poolSample('tank', run + 1, run)) });
+    const transport = new FakeZfsTransport({ status: 'hang', influx: (run) => (blocked ? null : poolLine('tank', run + 1, run)) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(3 * (ZFS_SAMPLE_TIMEOUT_MS / 1000) + 2);
@@ -311,7 +302,7 @@ describe('ZfsNodeCollector', () => {
     expect(h.samples).toHaveLength(0);
 
     blocked = false;
-    session.releaseInflux(poolSample('tank', 1, 0));
+    session.releaseInflux(poolLine('tank', 1, 0));
     session.releaseStatus(OK(TANK_STATUS));
     await h.steps(3);
     await waitForCondition(() => h.successes.length >= 1);
@@ -321,6 +312,71 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures.map(([state]) => state)).toEqual(['timeout']);
     h.controller.abort();
     await run;
+  });
+
+  test('records the notice again for a second hang after the node recovered in the same session', async () => {
+    let blocked = true;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (run) => (blocked ? null : poolLine('tank', run + 1, run)) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+    await waitForCondition(() => h.failures.length === 1);
+    const session = transport.sessions[0];
+
+    blocked = false;
+    session.releaseInflux(poolLine('tank', 1, 0));
+    await h.steps(2);
+    await waitForCondition(() => h.successes.length >= 1);
+
+    blocked = true;
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+    await waitForCondition(() => h.failures.length === 2);
+    h.controller.abort();
+    await run;
+
+    expect(h.failures.map(([state]) => state)).toEqual(['timeout', 'timeout']);
+    expect(transport.sessions).toHaveLength(1);
+  });
+
+  test('records the notice again when a new session hangs like the one before it', async () => {
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => null });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+    await waitForCondition(() => h.failures.length === 1);
+
+    const retry = await captureBackoff(() => transport.sessions[0].close());
+    void retry.fn();
+    await waitForCondition(() => transport.sessions.length === 2);
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+    await waitForCondition(() => h.failures.length === 3);
+    h.controller.abort();
+    await run;
+
+    expect(h.failures.map(([state]) => state)).toEqual(['timeout', 'unreachable', 'timeout']);
+  });
+
+  test('records only unreachable when the connection drops while the liveness check answers', async () => {
+    const transport = new FakeZfsTransport({
+      status: OK(TANK_STATUS),
+      influx: () => null,
+      responsive: (session) => {
+        session.dropBeforeChannels();
+        return true;
+      },
+    });
+    timers = mockSetTimeout();
+    const h = harness(transport);
+    const failed = h.nextFailure();
+    const run = h.collector.run();
+    timers.restore();
+    timers = null;
+    for (let i = 0; i < ZFS_SAMPLE_TIMEOUT_MS / 1000 + 1 && h.failures.length === 0; i++) await h.step();
+    await failed;
+    h.controller.abort();
+    await run;
+
+    expect(h.failures).toEqual([['unreachable', null]]);
   });
 
   test('keeps an answer that arrives while the liveness check runs, and shows no notice for it', async () => {
@@ -335,7 +391,7 @@ describe('ZfsNodeCollector', () => {
     });
     while (probe.answer === null) await h.step();
 
-    session.releaseInflux(poolSample('tank', 1, 0));
+    session.releaseInflux(poolLine('tank', 1, 0));
     probe.answer(true);
     await h.steps(2);
     await waitForCondition(() => h.successes.length >= 1);
@@ -365,7 +421,7 @@ describe('ZfsNodeCollector', () => {
   test('keeps another node updating while one node hangs', async () => {
     const hung = harness(new FakeZfsTransport({ status: 'hang', influx: () => null }));
     const healthy = harness(
-      new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request) }),
+      new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request) }),
       { ...NODE, id: 8, name: 'pve2' },
     );
     const runs = [hung.collector.run(), healthy.collector.run()];
@@ -387,7 +443,7 @@ describe('ZfsNodeCollector', () => {
   test('writes the pools a stopped walk printed, and status-only rows for the rest', async () => {
     const transport = new FakeZfsTransport({
       status: OK(statusOf('backup', 'tank')),
-      influx: (run) => ({ code: 1, stdout: poolSample('backup', run + 1, run), stderr: '' }),
+      influx: (run) => ({ code: 1, stdout: poolLine('backup', run + 1, run), stderr: '' }),
     });
     const h = harness(transport);
     const run = h.collector.run();
@@ -405,7 +461,7 @@ describe('ZfsNodeCollector', () => {
     let failing = true;
     const transport = new FakeZfsTransport({
       status: OK(TANK_STATUS),
-      influx: (run) => (failing ? { code: 1, stdout: '', stderr: 'Unable to open /dev/zfs' } : poolSample('tank', run + 1, run)),
+      influx: (run) => (failing ? { code: 1, stdout: '', stderr: 'Unable to open /dev/zfs' } : poolLine('tank', run + 1, run)),
     });
     const h = harness(transport);
     const run = h.collector.run();
@@ -421,6 +477,56 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures).toEqual([['error', null]]);
     h.controller.abort();
     await run;
+  });
+
+  test('shows a failed read when zpool_influxdb ends without an exit status, and logs it once', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    const transport = new FakeZfsTransport({
+      status: OK(TANK_STATUS),
+      influx: (run) => ({ code: null, stdout: poolLine('tank', run + 1, run), stderr: '' }),
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(4);
+    await waitForCondition(() => h.samples.length >= 3);
+    h.controller.abort();
+    await run;
+    const logged = errors.mock.calls.filter(([message]) => String(message).includes('without an exit status'));
+    errors.mockRestore();
+
+    expect(h.failures).toEqual([['error', null]]);
+    expect(h.successes).toHaveLength(0);
+    expect(h.samples.every((rows) => pool(rows)?.readOpsPerSec === null && pool(rows)?.state === 'ONLINE')).toBe(true);
+    expect(logged).toHaveLength(1);
+    expect(transport.sessions[0].closed).toBe(true);
+  });
+
+  test('shows a failed read when zpool_influxdb prints nothing and fails before zpool status has answered', async () => {
+    const transport = new FakeZfsTransport({ status: 'hang', influx: () => ({ code: 1, stdout: '', stderr: 'Unable to open /dev/zfs' }) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(3);
+    await waitForCondition(() => h.failures.length >= 1);
+    h.controller.abort();
+    await run;
+
+    expect(h.failures).toEqual([['error', null]]);
+    expect(h.successes).toHaveLength(0);
+    expect(h.samples).toHaveLength(0);
+  });
+
+  test('keeps the session when zpool status ends without an exit status, and asks again later', async () => {
+    const transport = new FakeZfsTransport({ status: { code: null, stdout: '', stderr: '' }, influx: (run) => poolLine('tank', run + 1, run) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(7);
+    await waitForCondition(() => h.samples.length >= 6);
+    h.controller.abort();
+    await run;
+
+    expect(h.failures).toHaveLength(0);
+    expect(transport.sessions).toHaveLength(1);
+    expect(transport.sessions[0].statusCalls).toBe(2);
   });
 
   test('ends a session whose zpool_influxdb prints past the output cap', async () => {
@@ -478,7 +584,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('drops a wake made moot by a working session, so its next failure still backs off', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(2);
@@ -496,7 +602,7 @@ describe('ZfsNodeCollector', () => {
     try {
       const transport = new FakeZfsTransport({
         status: OK(TANK_STATUS),
-        influx: (request) => `zpool_stats,name=tank \u001b[31mgarbage\r\n${poolSample('tank', request + 1, request)}`,
+        influx: (request) => `zpool_stats,name=tank \u001b[31mgarbage\r\n${poolLine('tank', request + 1, request)}`,
       });
       const h = harness(transport);
       const run = h.collector.run();
@@ -528,11 +634,11 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures).toHaveLength(0);
   });
 
-  test('picks up a pool imported while the channel runs on the next sample', async () => {
+  test('picks up a pool imported since the last sample', async () => {
     let imported = false;
     const transport = new FakeZfsTransport({
       status: OK(TANK_STATUS),
-      influx: (request) => poolSample('tank', request + 1, request) + (imported ? poolSample('backup', request + 1, request) : ''),
+      influx: (request) => poolLine('tank', request + 1, request) + (imported ? poolLine('backup', request + 1, request) : ''),
     });
     const h = harness(transport);
     const run = h.collector.run();
@@ -548,7 +654,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('closes the session within the same turn when it is stopped', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolSample('tank', request + 1, request) });
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, request) });
     const h = harness(transport);
     const run = h.collector.run();
     await h.steps(1);

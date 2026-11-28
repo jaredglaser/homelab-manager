@@ -14,6 +14,7 @@ const W7 = 'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfs
 const W8 = 'ZFS is no longer read through the agent. Add this machine as a ZFS node to see its pools.';
 const TIMEOUT = 'pve1 stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check zpool status on the node. Showing the last data, from 10:42.';
 const READ_FAILED = 'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing. Showing the last data, from 10:42.';
+const NO_KEY = 'pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.';
 const PENDING = 'Waiting for the host key to be confirmed. Collection starts after that.';
 const NO_POOLS = 'Connected to pve1. Found no pools.';
 const REMOVE = "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.";
@@ -48,24 +49,33 @@ test('adds a ZFS node: setup script, host key confirm, connected', async ({ page
   await expect(page.getByTestId('zfs-node-connected')).toHaveText(W3);
 });
 
-for (const [state, message, onHostsPage] of [
-  ['unreachable', W4, true],
-  ['host_key_changed', W5, true],
-  ['key_refused', W6, true],
-  ['influxdb_missing', W7, false],
-  ['timeout', TIMEOUT, true],
-  ['error', READ_FAILED, true],
-  ['pending', PENDING, true],
+for (const [state, message, onHostsPage, command] of [
+  ['unreachable', W4, true, null],
+  ['host_key_changed', W5, true, null],
+  ['key_refused', W6, true, null],
+  ['influxdb_missing', W7, false, null],
+  ['timeout', TIMEOUT, true, 'zpool status'],
+  ['error', READ_FAILED, true, null],
+  ['no_ed25519_key', NO_KEY, true, 'ssh-keygen -A'],
+  ['pending', PENDING, true, null],
 ] as const) {
   test(`shows the ${state} notice on the ZFS page host row${onHostsPage ? ' and the Hosts page' : ''}`, async ({ page }) => {
     await overrideServerFn(page, 'listZfsNodes', [node(state)]);
     await page.goto('/zfs');
-    await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(message);
-    if (state === 'timeout') await expect(page.getByTestId('zfs-node-notice-pve1').locator('code')).toHaveText('zpool status');
+    const notice = page.getByTestId('zfs-node-notice-pve1');
+    await expect(notice).toHaveText(message);
+    if (command) {
+      await expect(notice.locator('code')).toHaveText(command);
+      await expect(notice.getByRole('button', { name: `Copy ${command}` })).toBeVisible();
+    }
 
     if (onHostsPage) {
       await page.goto('/hosts');
-      await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(message);
+      await expect(notice).toHaveText(message);
+      if (command) {
+        await expect(notice.locator('code')).toHaveText(command);
+        await expect(notice.getByRole('button', { name: `Copy ${command}` })).toBeVisible();
+      }
     }
   });
 }
@@ -107,5 +117,5 @@ test('says what removing a node does before it removes it', async ({ page }) => 
   await page.getByRole('button', { name: 'Remove pve1' }).click();
   await expect(page.getByText(REMOVE, { exact: true })).toBeVisible();
   await expect(page.getByText(REMOVE, { exact: true }).locator('code')).toHaveText('userdel hlm');
-  await expect(page.getByRole('button', { name: 'Copy command' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Copy userdel hlm' })).toBeVisible();
 });

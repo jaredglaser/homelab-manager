@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { COPY_FEEDBACK_MS } from '@/lib/constants/ui-timing'
 
-export default function CopyButton({ text, label }: { text: string; label: string }) {
+/** `inline` sizes the button to the surrounding line of text, for a command inside a sentence. */
+export default function CopyButton({ text, label, inline = false }: { text: string; label: string; inline?: boolean }) {
   const [copied, setCopied] = useState(false)
 
   function handleCopy() {
@@ -37,15 +38,15 @@ export default function CopyButton({ text, label }: { text: string; label: strin
           <Button
             variant="ghost"
             size="icon-sm"
-            className={`transition-colors duration-150 ${copied ? 'text-primary' : 'text-foreground'}`}
+            className={`transition-colors duration-150 ${copied ? 'text-primary' : 'text-foreground'} ${inline ? 'size-[1.25em]' : ''}`}
             onClick={handleCopy}
             aria-label={`Copy ${label}`}
           />
         }
       >
         {copied
-          ? <Check size={14} className="animate-in zoom-in-50 duration-200" />
-          : <Copy size={14} className="animate-in fade-in duration-200" />}
+          ? <Check size={14} className={`animate-in zoom-in-50 duration-200 ${inline ? 'size-[0.9em]' : ''}`} />
+          : <Copy size={14} className={`animate-in fade-in duration-200 ${inline ? 'size-[0.9em]' : ''}`} />}
       </TooltipTrigger>
       <TooltipContent>{copied ? 'Copied!' : `Copy ${label}`}</TooltipContent>
     </Tooltip>

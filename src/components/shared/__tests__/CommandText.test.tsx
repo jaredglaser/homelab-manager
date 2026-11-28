@@ -7,7 +7,8 @@ describe('CommandText', () => {
     const { container } = render(<p><CommandText text="Run `ssh-keygen -A` on the node, then `zpool status`." /></p>)
     expect(container.textContent).toBe('Run ssh-keygen -A on the node, then zpool status.')
     expect([...container.querySelectorAll('code')].map((code) => code.textContent)).toEqual(['ssh-keygen -A', 'zpool status'])
-    expect(screen.getAllByLabelText('Copy command')).toHaveLength(2)
+    expect(screen.getByLabelText('Copy ssh-keygen -A')).toBeDefined()
+    expect(screen.getByLabelText('Copy zpool status')).toBeDefined()
   })
 
   it('renders as one element, so a grid parent such as an alert keeps the sentence in one line of text', () => {
