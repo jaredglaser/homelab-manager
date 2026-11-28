@@ -1,9 +1,12 @@
 #!/bin/bash
 # Sourced by session-start.sh, heavy.sh and env-check.sh so all three start Docker the same way.
 # HLM_DOCKER_SOCK, HLM_DOCKERD_BIN and HLM_DOCKERD_ARGS let a test drive a private dockerd instead of the shared one.
+# A private dockerd shares the box's network namespace, so HLM_DOCKERD_ARGS must carry
+# --bridge=none --iptables=false --ip6tables=false or it manages (and on exit removes) the shared docker0 and iptables.
 
 DOCKERD_LOG="${HLM_DOCKERD_LOG:-/tmp/dockerd.log}"
-DOCKER_RUN_DIR="${HLM_DOCKER_RUN_DIR:-/var/run}"
+DOCKER_RUN_DIR="${HLM_DOCKER_RUN_DIR:-${HLM_DOCKER_SOCK:+$(dirname "$HLM_DOCKER_SOCK")}}"
+DOCKER_RUN_DIR="${DOCKER_RUN_DIR:-/var/run}"
 DOCKER_WAIT_MS="${HLM_DOCKER_WAIT_MS:-30000}"
 DOCKER_FAIL_TTL_S="${HLM_DOCKER_FAIL_TTL_S:-300}"
 DOCKER_FAIL_MARK="$DOCKERD_LOG.failed"
@@ -57,6 +60,7 @@ hlm_start_dockerd() {
 }
 
 # $1: optional epoch-ms deadline the wait must not pass. Gives up at once when the dockerd it started has died.
+# Both ways of giving up leave the failure marker, so a dockerd that never answers costs one wait, not one per call.
 hlm_wait_docker() {
   local wait_until=$(( $(hlm_now_ms) + DOCKER_WAIT_MS )) pid
   [ -z "$1" ] || [ "$wait_until" -lt "$1" ] || wait_until=$1
@@ -68,7 +72,10 @@ hlm_wait_docker() {
       date +%s >"$DOCKER_FAIL_MARK"
       return 1
     fi
-    [ "$(hlm_now_ms)" -lt "$wait_until" ] || return 1
+    if [ "$(hlm_now_ms)" -ge "$wait_until" ]; then
+      date +%s >"$DOCKER_FAIL_MARK"
+      return 1
+    fi
     sleep 0.5
   done
 }

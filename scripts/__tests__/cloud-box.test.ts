@@ -53,6 +53,7 @@ exit 0
 `,
   dockerd: `#!/bin/bash
 echo "$*" >>"$FAKE_STATE/dockerd"
+[ -f "$FAKE_STATE/dockerd-hangs" ] && exec sleep 3
 [ -f "$FAKE_STATE/dockerd-fails" ] || touch "$FAKE_STATE/docker-up"
 `,
   pgrep: '#!/bin/bash\nexit 1\n',
@@ -308,6 +309,41 @@ describe('heavy.sh', () => {
     const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
 
     expect(result.stderr).toContain('Docker did not start');
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('skips the next call after a wait runs out on a dockerd that never answers', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-hangs'), '');
+
+    const first = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '300' });
+    const began = Date.now();
+    const second = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(first.stderr).toContain('Docker did not start');
+    expect(second.stderr).toContain('Docker did not start');
+    expect(Date.now() - began).toBeLessThan(1000);
+    expect(readFileSync(join(state, 'dockerd'), 'utf-8').trim().split('\n')).toHaveLength(1);
+  });
+
+  test('looks for the pid file next to the socket when only the socket is overridden', async () => {
+    rmSync(join(state, 'docker-up'));
+    const socketDir = join(dir, 'private');
+    mkdirSync(socketDir, { recursive: true });
+    Bun.spawnSync(['cp', Bun.which('sleep') ?? '/bin/sleep', join(socketDir, 'dockerd')]);
+    const running = Bun.spawn([join(socketDir, 'dockerd'), '30']);
+    writeFileSync(join(socketDir, 'docker.pid'), `${running.pid}\n`);
+    const { HLM_DOCKER_RUN_DIR: _shared, ...rest } = env();
+
+    const proc = Bun.spawn(['bash', join(cloud, 'heavy.sh'), 'true'], {
+      cwd: dir,
+      env: { ...rest, HLM_DOCKER_SOCK: join(socketDir, 'docker.sock'), HLM_DOCKER_WAIT_MS: '300' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    await proc.exited;
+    running.kill();
+
     expect(existsSync(join(state, 'dockerd'))).toBe(false);
   });
 
