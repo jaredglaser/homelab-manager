@@ -12,7 +12,12 @@ import {
 } from '@/lib/database/repositories/proxmox-connection-repository';
 import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
-import { ProxmoxCollector, proxmoxConnectionId } from './collectors/proxmox-collector';
+import {
+  ProxmoxCollector,
+  proxmoxConnectionId,
+  type ProxmoxClientProvider,
+  type ProxmoxCollectorDeps,
+} from './collectors/proxmox-collector';
 import { HostsListener } from './hosts-listener';
 
 export type ProxmoxCollectorFactory = (connection: ProxmoxConnection, controller: AbortController) => ProxmoxCollector;
@@ -172,6 +177,17 @@ export class ProxmoxConnectionManager implements AsyncDisposable {
   }
 }
 
+const newProxmoxClient: ProxmoxClientProvider = { getClient: (config) => new ProxmoxClient(config) };
+
+export function createProxmoxCollectorFactory(
+  db: DatabaseClient,
+  workerConfig: WorkerConfig,
+  deps: ProxmoxCollectorDeps,
+  pollIntervalMs: () => number,
+): ProxmoxCollectorFactory {
+  return (connection, controller) => new ProxmoxCollector(db, workerConfig, connection, pollIntervalMs(), deps, controller);
+}
+
 /** Starts one collector per saved connection and reconciles them on every `proxmox_connections_change` notify and once a minute. */
 export async function startProxmoxCollection(
   db: DatabaseClient,
@@ -188,11 +204,7 @@ export async function startProxmoxCollection(
     new ProxmoxConnectionManager(
       signal,
       () => connections.listForWorker(),
-      (connection, controller) => new ProxmoxCollector(
-        db, workerConfig, connection, pollIntervalMs(),
-        { clientProvider: { getClient: (config) => new ProxmoxClient(config) }, stateStore: states },
-        controller,
-      ),
+      createProxmoxCollectorFactory(db, workerConfig, { clientProvider: newProxmoxClient, stateStore: states }, pollIntervalMs),
       {
         removeOrphanStates: () => states.removeOrphans(),
         recordKeyUnreadable: (saved) => states.record({

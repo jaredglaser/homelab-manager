@@ -10,7 +10,8 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { ProxmoxCollector } from '../collectors/proxmox-collector';
 import { encryptValue } from '@/lib/crypto/encrypted-value';
 import { ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
-import { ProxmoxConnectionManager } from '../proxmox-connection-manager';
+import { ProxmoxRequestError } from '@/lib/clients/proxmox-client';
+import { createProxmoxCollectorFactory, ProxmoxConnectionManager } from '../proxmox-connection-manager';
 
 const workerConfig: WorkerConfig = {
   docker: { enabled: false },
@@ -332,5 +333,22 @@ describe('ProxmoxConnectionManager', () => {
       t.global.abort();
       await loop;
     });
+  });
+
+  it('builds each collector with the state store and client provider it was given', async () => {
+    const writes: ProxmoxCollectorStateWrite[] = [];
+    const controller = new AbortController();
+    const getClient = mock(() => ({
+      getClusterSnapshot: () => Promise.reject(new ProxmoxRequestError('unreachable', '/cluster/status', 'Connection refused')),
+    }) as unknown as ProxmoxClient);
+    const factory = createProxmoxCollectorFactory(db, workerConfig, {
+      clientProvider: { getClient },
+      stateStore: { record: (write) => { writes.push(write); controller.abort(); return Promise.resolve(); } },
+    }, () => 10_000);
+
+    await factory(connection({ id: 7 }), controller).run();
+
+    expect(getClient).toHaveBeenCalledWith(expect.objectContaining({ id: 7, host: 'pve.lan' }));
+    expect(writes).toEqual([expect.objectContaining({ connectionId: '7', state: 'unreachable' })]);
   });
 });
