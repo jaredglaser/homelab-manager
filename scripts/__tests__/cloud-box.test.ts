@@ -249,7 +249,7 @@ describe('session-start.sh', () => {
     expect(readFileSync(join(state, 'npm'), 'utf-8')).toContain(`bun@${PIN}`);
   });
 
-  test('starts dockerd after clearing stale pid files and reports when it does not come up', () => {
+  test('starts dockerd after clearing stale pid files and reports when it does not come up', async () => {
     markInstalled(repo);
     markInstalled(join(repo, 'agent'));
     rmSync(join(state, 'docker-up'));
@@ -262,6 +262,7 @@ describe('session-start.sh', () => {
     expect(stdout).toBe(
       `Box partly ready: Docker did not start (see ${join(dir, 'dockerd.log')}). Checks that need the local stack cannot run.\n`,
     );
+    await waitForCondition(() => existsSync(join(state, 'dockerd')));
     expect(readFileSync(join(state, 'dockerd'), 'utf-8')).toContain('--registry-mirror=https://mirror.gcr.io');
     expect(existsSync(join(dir, 'run', 'docker.pid'))).toBe(false);
     expect(existsSync(join(dir, 'run', 'docker', 'containerd', 'containerd.pid'))).toBe(false);
@@ -323,6 +324,7 @@ describe('heavy.sh', () => {
     expect(first.stderr).toContain('Docker did not start');
     expect(second.stderr).toContain('Docker did not start');
     expect(Date.now() - began).toBeLessThan(1000);
+    await waitForCondition(() => existsSync(join(state, 'dockerd')));
     expect(readFileSync(join(state, 'dockerd'), 'utf-8').trim().split('\n')).toHaveLength(1);
   });
 
