@@ -480,7 +480,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('shows a failed read when zpool_influxdb ends without an exit status, and logs it once', async () => {
-    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
     const transport = new FakeZfsTransport({
       status: OK(TANK_STATUS),
       influx: (run) => ({ code: null, stdout: poolLine('tank', run + 1, run), stderr: '' }),
@@ -502,7 +502,7 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('logs each episode of runs without an exit status once, so a later episode reaches the worker logs too', async () => {
-    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
     const crashed = (run: number) => run < 2 || run >= 4;
     const transport = new FakeZfsTransport({
       status: OK(TANK_STATUS),
