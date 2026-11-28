@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { ZfsSshError } from '@/lib/zfs/ssh-transport';
+import { ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES } from '@/lib/zfs/zpool-influxdb';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTicker } from '@/lib/test/fake-zfs-ssh';
 import { mockSetTimeout, type CapturedTimer, type TimerMock } from '@/lib/test/mock-timers';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -33,6 +36,11 @@ function poolEnd(pool: string): string {
 
 function poolSample(pool: string, seconds: number, readOps: number): string {
   return poolLine(pool, seconds, readOps) + poolEnd(pool);
+}
+
+/** A line the parser skips, long enough that `text` plus it is `length` bytes. */
+function padTo(text: string, length: number): string {
+  return `${text}pad x=${'1'.repeat(length - text.length - 'pad x=u 1\n'.length)}u 1\n`;
 }
 
 const NODE = {
@@ -393,7 +401,7 @@ describe('ZfsNodeCollector', () => {
     const transport = new FakeZfsTransport({
       status: OK(statusOf('backup', 'tank')),
       influx: (request) => {
-        const first = poolSample('backup', request + 1, request);
+        const first = padTo(poolSample('backup', request + 1, request), ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES + 500);
         return request === 0 && blocked ? { printed: first } : first + poolSample('tank', request + 1, request);
       },
     });
@@ -424,6 +432,98 @@ describe('ZfsNodeCollector', () => {
     expect(session.closed).toBe(false);
     h.controller.abort();
     await run;
+  });
+
+  test('asks again at once when execd ends an answer before the last pool, since it flushed and is waiting', async () => {
+    const transport = new FakeZfsTransport({ status: OK(statusOf('backup', 'tank')), influx: (request) => poolSample('backup', request + 1, request) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(20);
+    await waitForCondition(() => h.samples.length >= 9);
+    expect(transport.sessions[0].streams[0].requests).toBeGreaterThanOrEqual(10);
+    expect(h.samples.every((rows) => pool(rows, 'tank')?.readErrors === null)).toBe(true);
+    expect(h.failures).toHaveLength(0);
+    h.controller.abort();
+    await run;
+  });
+
+  test('writes nothing for an owed pool that was exported meanwhile, not a row for a node with no pools', async () => {
+    const transport = new FakeZfsTransport({
+      status: OK(statusOf('backup', 'tank')),
+      influx: () => ({ printed: padTo(poolSample('backup', 1, 0), ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES) }),
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await waitForCondition(() => transport.sessions[0]?.statusCalls === 1);
+    transport.behaviour.status = OK(statusOf('backup'));
+    await h.steps(8);
+    await waitForCondition(() => transport.sessions[0].statusCalls >= 2);
+    await h.steps(2);
+    h.controller.abort();
+    await run;
+
+    expect(h.samples).toHaveLength(1);
+    expect(h.samples.flat().some((row) => row.entityType === 'host')).toBe(false);
+  });
+
+  test('places the devices of a pool that lands in an owed answer it was not owed for', async () => {
+    const fixtures = join(import.meta.dir, '../../../lib/zfs/__tests__/fixtures');
+    const status = readFileSync(join(fixtures, 'zpool-status-2.4.4.json'), 'utf-8');
+    const answer = readFileSync(join(fixtures, 'zpool-influxdb-2.4.4-sample1.txt'), 'utf-8');
+    const rpool = answer.split('\n').filter((line) => line.includes('name=rpool')).map((line) => `${line}\n`).join('');
+    const transport = new FakeZfsTransport({ status: OK(status), influx: () => ({ printed: padTo(rpool, ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES) }) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(2);
+    await waitForCondition(() => h.samples.length === 1);
+    transport.sessions[0].streams[0].emit(rpool);
+    await h.steps(2);
+    await waitForCondition(() => h.samples.length === 2);
+    h.controller.abort();
+    await run;
+
+    const rows = h.samples[1].filter((row) => row.pool === 'rpool');
+    expect(rows.some((row) => row.entityType === 'disk' && row.readErrors !== null)).toBe(true);
+  });
+
+  test('restarts the channel only for a status read that started after the request, not one that only finished after it', async () => {
+    const transport = new FakeZfsTransport({ status: 'hang', influx: () => null });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(3);
+    const session = transport.sessions[0];
+    session.releaseStatus(OK(TANK_STATUS));
+    await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000);
+    await waitForCondition(() => h.failures.some(([state]) => state === 'timeout'));
+    await h.step();
+    expect(session.closed).toBe(false);
+    expect(transport.sessions).toHaveLength(1);
+    h.controller.abort();
+    await run;
+  });
+
+  test('counts quick channel restarts again after a good sample', async () => {
+    const transport: FakeZfsTransport = new FakeZfsTransport({
+      status: OK(TANK_STATUS),
+      influx: (request) => (transport.sessions.length === ZFS_QUICK_CHANNEL_RESTARTS && request === 0 ? poolSample('tank', 1, 0) : ''),
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    const delays: number[] = [];
+    for (let restart = 0; restart < ZFS_QUICK_CHANNEL_RESTARTS; restart++) {
+      await waitForCondition(() => transport.sessions.length === restart + 1);
+      const answered = restart === ZFS_QUICK_CHANNEL_RESTARTS - 1;
+      for (let i = 0; i < ZFS_SAMPLE_TIMEOUT_MS / 1000 - (answered ? 0 : 1); i++) await h.step();
+      await waitForCondition(() => h.ticker.waiting);
+      const timer = await captureBackoff(() => h.ticker.release());
+      delays.push(timer.delayMs);
+      void timer.fn();
+    }
+    h.controller.abort();
+    await run;
+
+    expect(h.samples.length).toBeGreaterThan(0);
+    expect(delays.every((delay) => delay < ZFS_SLOW_RETRY_MS)).toBe(true);
   });
 
   test('retries a channel that keeps answering nothing slowly after a few quick restarts', async () => {

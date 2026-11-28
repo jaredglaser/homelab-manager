@@ -1,4 +1,5 @@
 import { ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
+import { ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES } from '@/lib/zfs/zpool-influxdb';
 import {
   ZfsSshError,
   type ZfsExecResult,
@@ -24,7 +25,8 @@ export interface FakeNodeBehaviour {
   status: ZfsExecResult | 'hang';
   /**
    * Text printed for the nth newline written to zpool_influxdb (0-based), or null while that request is blocked.
-   * `{ printed }` is a request blocked part way, after printing that much of its answer, and its full answer once it resumes starts with the same text.
+   * `{ printed }` is a request blocked part way after printing that much of its answer, of which only whole stdio blocks reach the pipe.
+   * Its full answer once it resumes starts with the same text.
    * A blocked request holds every later newline in the pipe behind it until `FakeStream.pump` finds it answered.
    */
   influx: (request: number) => string | { printed: string } | null;
@@ -57,8 +59,9 @@ export class FakeStream implements ZfsSshStream {
       const answer = this.behaviour.influx(this.answered);
       if (answer === null) break;
       if (typeof answer !== 'string') {
-        text += answer.printed.slice(this.printedOfHead.length);
-        this.printedOfHead = answer.printed;
+        const flushed = answer.printed.slice(0, answer.printed.length - (answer.printed.length % ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES));
+        text += flushed.slice(this.printedOfHead.length);
+        this.printedOfHead = flushed;
         break;
       }
       text += answer.slice(this.printedOfHead.length);

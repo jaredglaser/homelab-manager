@@ -1,3 +1,6 @@
+/** glibc writes a buffered stdout to a pipe in blocks of the pipe's st_blksize, the page size on Linux, which is always a multiple of this. */
+export const ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES = 4096;
+
 /** One `zpool_stats` line of `zpool_influxdb`: a pool (`vdev=root`), a vdev or a leaf device, with cumulative counters. */
 export interface ZpoolStatsLine {
   pool: string;

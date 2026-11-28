@@ -4,7 +4,7 @@ import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { DISPATCH_EXIT_MISSING, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import { failureFromError } from '@/lib/zfs/node-probe';
 import { ZfsSshError, printableNodeText, type ZfsSshSession, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
-import { parseInfluxLine, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
+import { parseInfluxLine, ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
 import { readZpoolStatus, type StatusPool } from '@/lib/zfs/zpool-status';
 import { buildZfsSampleRows, ZfsCounterTracker } from '@/lib/zfs/zfs-sample';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
@@ -188,6 +188,15 @@ export class ZfsNodeCollector extends BaseCollector {
         const names = pending.pools;
         return layout === null || names === null ? layout : layout.filter((pool) => names.has(pool.name));
       };
+      const writtenPools = (pending: SampleRequest): StatusPool[] | null => {
+        const names = pending.pools;
+        if (layout === null || names === null) return layout;
+        const printed = new Set(pending.lines.map((line) => line.pool));
+        return layout.filter((pool) => names.has(pool.name) || printed.has(pool.name));
+      };
+      // execd flushes at the end of each request, so output that stopped mid-line or on a whole stdio block came from a full buffer, not the end.
+      const stoppedPartWay = (pending: SampleRequest): boolean =>
+        text !== '' || (pending.bytes > 0 && pending.bytes % ZPOOL_INFLUXDB_STDIO_BLOCK_BYTES === 0);
       const isComplete = (pending: SampleRequest): boolean => {
         const awaited = awaitedPools(pending);
         if (awaited !== null && awaited.length > 0 && awaited.every((pool) => pending.endedPools.has(pool.name))) return true;
@@ -271,13 +280,15 @@ export class ZfsNodeCollector extends BaseCollector {
 
         if (request) {
           if (isComplete(request)) {
-            const done = request;
+            const done: SampleRequest = request;
             const awaited = awaitedPools(done);
-            request = null;
-            await this.writeSample(done.lines, awaited, tracker, statusHung || influxHung, sessionStartedAt);
-            const missing = (awaited ?? []).filter((pool) => !done.endedPools.has(pool.name));
+            const missing: StatusPool[] = (awaited ?? []).filter((pool) => !done.endedPools.has(pool.name));
             // zpool_iter prints pools in turn, so execd may be blocked on a missing pool with the rest of this answer still owed.
-            if (missing.length > 0 && !ended) request = newRequest(false, new Set(missing.map((pool) => pool.name)));
+            // The owed request opens before the write, since the rest can arrive while it is awaited.
+            request = missing.length > 0 && stoppedPartWay(done) ? newRequest(false, new Set(missing.map((pool) => pool.name))) : null;
+            if (done.pools === null || done.lines.length > 0 || (awaited ?? []).length > 0) {
+              await this.writeSample(done.lines, writtenPools(done), tracker, statusHung || influxHung, sessionStartedAt);
+            }
           } else if (!request.asked && !heardSince(request) && statusAnsweredSince(request.sentAt)) {
             request = null;
           } else {
