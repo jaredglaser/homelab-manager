@@ -66,16 +66,21 @@ export function createCollectors(
   return { collectors, runners };
 }
 
+type ProxmoxStartupStateStore = Pick<ProxmoxStateRepository, 'record' | 'recordCollectingIfUnknown' | 'removeAllExcept'>;
+
 export interface DatabaseStartupDeps {
-  runMigrations: () => Promise<void>;
-  recordStartupState: () => Promise<void>;
+  db: DatabaseClient;
+  stateStore: ProxmoxStartupStateStore;
+  workerConfig: WorkerConfig;
+  runMigrations: (db: DatabaseClient) => Promise<void>;
+  recordProxmoxStartupState: (store: ProxmoxStartupStateStore, workerConfig: WorkerConfig) => Promise<void>;
 }
 
 /** The startup state is written to a table the migrations create, so it cannot go first. */
 export async function migrateThenRecordStartupState(deps: DatabaseStartupDeps): Promise<void> {
-  await deps.runMigrations();
+  await deps.runMigrations(deps.db);
   try {
-    await deps.recordStartupState();
+    await deps.recordProxmoxStartupState(deps.stateStore, deps.workerConfig);
   } catch (err) {
     console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
   }
@@ -83,7 +88,7 @@ export async function migrateThenRecordStartupState(deps: DatabaseStartupDeps): 
 
 /** Without a row here at startup the page reads "not set up" until the first poll ends, which can take 15 s. */
 export async function recordProxmoxStartupState(
-  store: Pick<ProxmoxStateRepository, 'record' | 'recordCollectingIfUnknown' | 'removeAllExcept'>,
+  store: ProxmoxStartupStateStore,
   workerConfig: WorkerConfig,
 ): Promise<void> {
   if (!isProxmoxConfigured()) {

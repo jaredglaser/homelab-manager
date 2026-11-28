@@ -79,8 +79,11 @@ async function main() {
 
     console.info('[Worker] Running database migrations...');
     await migrateThenRecordStartupState({
-      runMigrations: () => runMigrations(db),
-      recordStartupState: () => recordProxmoxStartupState(proxmoxStateStore, workerConfig),
+      db,
+      stateStore: proxmoxStateStore,
+      workerConfig,
+      runMigrations,
+      recordProxmoxStartupState,
     });
     if (shutdownController.signal.aborted) {
       await closeConnections();
