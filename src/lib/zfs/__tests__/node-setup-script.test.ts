@@ -203,7 +203,7 @@ describe('setup script', () => {
           const run = guard(writable);
           expect({ code: run.exitCode, stderr: run.stderr.toString() }).toEqual({
             code: 1,
-            stderr: `${writable} can be changed by users other than root. Run chmod go-w ${writable}, then run this script again.\n`,
+            stderr: `${writable} can be changed by users other than root. To remove write access for everyone but root, run:\n    chmod go-w ${writable}\nThen run this script again.\n`,
           });
         }
       }

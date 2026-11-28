@@ -114,7 +114,9 @@ export function buildPathGuard(paths: readonly string[]): string {
   fi
   if [ -e "$path" ]; then
     case "$(stat -c %A "$path")" in
-      ?????w*|????????w*) fail "$path can be changed by users other than root. Run chmod go-w $path, then run this script again." ;;
+      ?????w*|????????w*) fail "$path can be changed by users other than root. To remove write access for everyone but root, run:
+    chmod go-w $path
+Then run this script again." ;;
     esac
   fi
 done
