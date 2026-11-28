@@ -513,7 +513,7 @@ export async function assertSchema(pool: Pool, checks: Checks): Promise<void> {
   );
 
   await assertCompressionSettings(pool, checks);
-  await assertNoRetentionPolicies(pool, checks);
+  await assertStatsPolicies(pool, checks);
 }
 
 async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<void> {
@@ -529,22 +529,30 @@ async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<vo
   }
 }
 
-/**
- * Migration 007 removed the 7-day retention policies. A policy reintroduced by
- * accident would silently delete the 31-day-old idle-container rows this
- * fixture depends on, which is the failure this check exists to catch.
- */
-async function assertNoRetentionPolicies(pool: Pool, checks: Checks): Promise<void> {
-  const withRetention = await selectColumn<string>(
-    pool,
-    `SELECT hypertable_name FROM timescaledb_information.jobs
-     WHERE proc_name = 'policy_retention' AND hypertable_name IS NOT NULL`
+/** Each refresh window has to sit inside its source's retention, or a refresh deletes rolled-up history. */
+async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
+  const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
+    `SELECT
+       j.proc_name,
+       COALESCE(ca.view_name, j.hypertable_name) AS target,
+       (j.config->>'drop_after')::interval::text AS drop_after,
+       (j.config->>'start_offset')::interval::text AS start_offset
+     FROM timescaledb_information.jobs j
+     LEFT JOIN timescaledb_information.continuous_aggregates ca
+       ON ca.materialization_hypertable_schema = j.hypertable_schema
+      AND ca.materialization_hypertable_name = j.hypertable_name
+     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
-  checks.equal(
-    'no retention policy on stats hypertables',
-    withRetention.filter(name => EXPECTED_HYPERTABLES.includes(name)).join(',') || 'none',
-    'none'
-  );
+  const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
+    policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
+
+  for (const source of ROLLUP_SOURCES) {
+    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
+    checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
+    checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
+    checks.equal(`${source}_1m refreshes 6 hours back`, setting('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
+    checks.equal(`${source}_1h refreshes 3 days back`, setting('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
+  }
 }
 
 export interface RowCountSnapshot {
@@ -641,75 +649,12 @@ export async function assertIdleContainerIdentity(pool: Pool, checks: Checks): P
   );
 }
 
-/**
- * `runStatsRollupBackfill` swallows a per-source failure and only skips that source's retention,
- * so an empty view or a missing policy is how a failed refresh surfaces.
- */
-export async function assertRollupBackfill(pool: Pool, checks: Checks): Promise<void> {
+/** An empty tier would let every value comparison below pass against nothing. */
+export async function assertRollupsMaterialized(pool: Pool, checks: Checks): Promise<void> {
   for (const tier of AGGREGATE_TIERS) {
     const rows = await count(pool, `SELECT count(*) FROM ${tier.view}`);
-    checks.equal(`${tier.view} was materialized by the backfill`, rows > 0, true);
+    checks.equal(`${tier.view} holds rolled-up rows`, rows > 0, true);
   }
-
-  await assertBackfillReachedFullHistory(pool, checks);
-
-  const policies = await pool.query<{ target: string; drop_after: string }>(
-    `SELECT
-       COALESCE(ca.view_name, j.hypertable_name) AS target,
-       CASE
-         WHEN (j.config->>'drop_after')::interval = INTERVAL '24 hours' THEN '24 hours'
-         WHEN (j.config->>'drop_after')::interval = INTERVAL '30 days' THEN '30 days'
-         ELSE COALESCE(j.config->>'drop_after', 'unset')
-       END AS drop_after
-     FROM timescaledb_information.jobs j
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE j.proc_name = 'policy_retention'`
-  );
-  const dropAfter = new Map(policies.rows.map(row => [row.target, row.drop_after]));
-
-  for (const source of ROLLUP_SOURCES) {
-    checks.equal(
-      `${source} raw rows are dropped after 24 hours`,
-      dropAfter.get(source) ?? 'none',
-      '24 hours'
-    );
-    checks.equal(
-      `${source}_1m rows are dropped after 30 days`,
-      dropAfter.get(`${source}_1m`) ?? 'none',
-      '30 days'
-    );
-    checks.equal(`${source}_1h keeps its rows forever`, dropAfter.has(`${source}_1h`), false);
-  }
-}
-
-/**
- * `refreshWindows` walks the whole history in fixed-size windows, so a bug in its loop bound leaves
- * recent buckets present and old ones missing. The idle container's 96 samples sit 31 days back,
- * past every window but the first. Read from `_1h`, which carries no retention policy: the same
- * buckets in `_1m` are older than its 30-day policy, which has dropped them by now.
- */
-async function assertBackfillReachedFullHistory(pool: Pool, checks: Checks): Promise<void> {
-  const row = await selectRow<{ hourly_samples: string | null; oldest_age_days: string | null }>(
-    pool,
-    `SELECT
-       sum(sample_count) AS hourly_samples,
-       EXTRACT(EPOCH FROM (now() - min(time))) / 86400 AS oldest_age_days
-     FROM docker_stats_1h WHERE host = $1 AND container_id = $2`,
-    [DOCKER_HOST, IDLE_CONTAINER.id]
-  );
-
-  checks.equal(
-    'the backfill rolled up every idle-container sample from 31 days back',
-    Number(row?.hourly_samples),
-    IDLE_CONTAINER.samples
-  );
-  checks.equal(
-    'docker_stats_1h reaches past the raw retention window',
-    Number(row?.oldest_age_days) > IDLE_CONTAINER.newestAgeDays,
-    true
-  );
 }
 
 /**

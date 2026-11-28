@@ -26,7 +26,6 @@ import { pathToFileURL } from 'node:url';
 import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { runMigrations } from '@/lib/database/migrate';
-import { runStatsRollupBackfill } from '@/lib/database/stats-rollup-backfill';
 import {
   assertAggregateRegistry,
   assertAggregateTierValues,
@@ -38,7 +37,7 @@ import {
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
   assertStartupCollectingWrite,
-  assertRollupBackfill,
+  assertRollupsMaterialized,
   assertRowCountsPreserved,
   assertSchema,
   assertServiceKeyBackfill,
@@ -143,6 +142,9 @@ async function runUpgrade(): Promise<void> {
     const before = await captureRowCounts(pool);
     console.info(`[upgrade] seeded ${Object.values(before).reduce((a, b) => a + b, 0)} rows`);
 
+    // The head migrations add retention, which would drop the seeded history mid-assertion, and a
+    // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
+    await stopBackgroundJobs(pool);
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -154,7 +156,6 @@ async function runUpgrade(): Promise<void> {
 
     const after = await captureRowCounts(pool);
     assertRowCountsPreserved(before, after, checks);
-    // Before the backfill, whose raw retention would drop this three-day-old chunk.
     await assertCompressedProxmoxChunk(pool, checks);
 
     await assertSchema(pool, checks);
@@ -171,21 +172,13 @@ async function runUpgrade(): Promise<void> {
     // preserved-row checks compare like with like.
     await seedProxmoxRates(pool);
 
-    // A scheduled retention run drops compressed chunks in the opposite lock order to a query
-    // reading them, so a policy running beside the assertions deadlocks them.
-    await stopBackgroundJobs(pool);
-
-    // Both of the above read state the backfill changes: it adds the retention policies that
-    // assertSchema requires the migrations not to add, and raw retention covers the 31-day-old
-    // rows assertIdleContainerIdentity resolves a name from.
-    await runStatsRollupBackfill(asDatabaseClient(pool));
-    await runRetentionPolicies(pool, checks);
+    await refreshRollups(pool);
 
     // Registry and column coverage first: they name the views every later assertion queries by
     // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
     await assertAggregateRegistry(pool, checks);
     await assertTierColumnCoverage(pool, checks);
-    await assertRollupBackfill(pool, checks);
+    await assertRollupsMaterialized(pool, checks);
     await assertWeightedRollup(pool, checks);
     await assertCumulativeCounters(pool, checks);
     await assertNullMetricDilution(pool, checks);
@@ -211,6 +204,7 @@ async function runUpgrade(): Promise<void> {
     if (baseFiles.includes('042_image_update_checks.sql')) {
       await assertImageUpdateCheckExpansion(pool, checks);
     }
+    await runRetentionPolicies(pool, checks);
     checks.report();
   } finally {
     await pool.end();
@@ -241,6 +235,19 @@ async function runIdempotent(): Promise<void> {
   }
 }
 
+/** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
+async function refreshRollups(pool: Pool): Promise<void> {
+  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
+    for (const [view, from] of [[`${source}_1m`, source], [`${source}_1h`, `${source}_1m`]]) {
+      const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${from}`);
+      const startAt = start.rows[0]?.start;
+      if (!startAt) continue;
+      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+      await pool.query(`CALL refresh_continuous_aggregate('${view}', '${startAt.toISOString()}'::timestamptz, now())`);
+    }
+  }
+}
+
 async function stopBackgroundJobs(pool: Pool): Promise<void> {
   await pool.query('SELECT _timescaledb_functions.stop_background_workers()');
 }
@@ -256,7 +263,7 @@ async function runRetentionPolicies(pool: Pool, checks: Checks): Promise<void> {
      WHERE j.proc_name = 'policy_retention'
      ORDER BY j.job_id`
   );
-  checks.equal('the backfill installed retention policies', jobs.rows.length > 0, true);
+  checks.equal('the migrations installed retention policies', jobs.rows.length > 0, true);
   for (const job of jobs.rows) {
     try {
       await pool.query(`CALL run_job(${Number(job.job_id)})`);

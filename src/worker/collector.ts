@@ -3,6 +3,7 @@ import { proxmoxConnectionManager } from '@/lib/clients/proxmox-client';
 import { loadDatabaseConfig } from '@/lib/config/database-config';
 import { loadWorkerConfig } from '@/lib/config/worker-config';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
+import { runMigrations } from '@/lib/database/migrate';
 import { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
@@ -15,7 +16,6 @@ import { AgentInventorySweeper } from './agent-inventory-sweeper';
 import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
 import { SettingsListener } from './settings-listener';
-import { prepareDatabase } from './prepare-database';
 
 function handleSettingChange(getCollectors: () => BaseCollector[], key: string, value: string | null): void {
   const collectors = getCollectors();
@@ -78,13 +78,12 @@ async function main() {
     process.on('SIGINT', shutdown);
 
     console.info('[Worker] Running database migrations...');
-    await prepareDatabase(db, shutdownController.signal, async () => {
-      try {
-        await recordProxmoxStartupState(proxmoxStateStore, workerConfig);
-      } catch (err) {
-        console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
-      }
-    });
+    await runMigrations(db);
+    try {
+      await recordProxmoxStartupState(proxmoxStateStore, workerConfig);
+    } catch (err) {
+      console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
+    }
     if (shutdownController.signal.aborted) {
       await closeConnections();
       return;
