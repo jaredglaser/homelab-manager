@@ -78,7 +78,7 @@ const NO_NOTICES: ReadonlyMap<string, string> = new Map();
 function emptyHost(hostName: string): ZFSHostStats {
   return {
     hostName,
-    aggregated: { capacityAlloc: 0, capacityFree: 0, readOpsPerSec: 0, writeOpsPerSec: 0, readBytesPerSec: 0, writeBytesPerSec: 0, poolCount: 0 },
+    aggregated: { capacityAlloc: 0, capacityFree: 0, readOpsPerSec: null, writeOpsPerSec: null, readBytesPerSec: null, writeBytesPerSec: null, poolCount: 0 },
     pools: new Map(),
   };
 }

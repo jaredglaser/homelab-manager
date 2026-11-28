@@ -173,6 +173,25 @@ describe('ZFS node handlers', () => {
     expect(d.repo.failures.at(-1)?.[1]).toBe(failure);
   });
 
+  test('reports a failed Check to the caller and leaves the node\'s state to the worker', async () => {
+    const transport = new FakeZfsTransport({ fingerprint: 'SHA256:k' });
+    const d = deps(transport);
+    const id = await addNode(d);
+    await handleScanZfsNodeHostKey(d, { id });
+    await handleConfirmZfsNodeHostKey(d, { id, fingerprint: 'SHA256:k' });
+    const recorded = d.repo.failures.length;
+
+    transport.behaviour.connectError = new ZfsSshError('unreachable', 'ECONNREFUSED');
+    expect(await handleVerifyZfsNode(d, { id })).toEqual({ ok: false, failure: 'unreachable', fingerprint: null });
+    expect(d.repo.failures).toHaveLength(recorded);
+
+    transport.behaviour.connectError = null;
+    transport.behaviour.fingerprint = 'SHA256:other';
+    expect(await handleVerifyZfsNode(d, { id })).toEqual({ ok: false, failure: 'host_key_changed', fingerprint: 'SHA256:other' });
+    expect(d.repo.failures).toHaveLength(recorded);
+    expect(d.repo.rows.get(id)?.seenHostKeyFingerprint).toBe('SHA256:other');
+  });
+
   test('verifies a node with no pools', async () => {
     const transport = new FakeZfsTransport({ fingerprint: 'SHA256:k', status: { code: 0, stdout: EMPTY_STATUS, stderr: '' } });
     const d = deps(transport);

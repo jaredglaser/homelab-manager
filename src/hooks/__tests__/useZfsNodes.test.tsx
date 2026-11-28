@@ -33,3 +33,17 @@ describe('useZfsNodeNotices', () => {
     ])
   })
 })
+
+describe('useAddedZfsStats', () => {
+  it('drops the rows of a node that was removed, and keeps everything until the node list has loaded', async () => {
+    const { useAddedZfsStats } = await import('@/hooks/useZfsNodes')
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    const rows = [{ host: 'pve1', entity: 'tank' }, { host: 'gone', entity: 'tank' }]
+    const latest = new Map(rows.map((row) => [`${row.host}/${row.entity}`, row]))
+    const { result } = renderHook(() => useAddedZfsStats(latest, rows), { wrapper })
+    expect(result.current.rows).toHaveLength(2)
+    await waitFor(() => expect(result.current.rows).toEqual([{ host: 'pve1', entity: 'tank' }]))
+    expect([...result.current.latestByEntity.keys()]).toEqual(['pve1/tank'])
+  })
+})

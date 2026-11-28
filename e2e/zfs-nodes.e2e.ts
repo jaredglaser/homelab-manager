@@ -119,3 +119,15 @@ test('says what removing a node does before it removes it', async ({ page }) => 
   await expect(page.getByText(REMOVE, { exact: true }).locator('code')).toHaveText('userdel hlm');
   await expect(page.getByRole('button', { name: 'Copy userdel hlm' })).toBeVisible();
 });
+
+test('drops a removed node off the ZFS page, with its pools and charts', async ({ page }) => {
+  await page.goto('/zfs');
+  await expect(page.getByText('nas01').first()).toBeVisible();
+  await expect(page.getByText('Pool I/O Speed')).toBeVisible();
+
+  await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
+  await page.goto('/zfs');
+  await expect(page.getByText('3 pools')).toHaveCount(0);
+  await expect(page.locator('[role="button"]').filter({ hasText: 'nas01' })).toHaveCount(0);
+  await expect(page.getByText('Pool I/O Speed')).toHaveCount(0);
+});

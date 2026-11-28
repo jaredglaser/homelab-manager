@@ -38,3 +38,19 @@ export function useZfsNodeNotices(): ReadonlyMap<string, string> {
     return notices
   }, [data, format])
 }
+
+/** Rows of the nodes still added, so a removed node drops off the live view. Everything is kept until the list has loaded. */
+export function keepAddedNodes<T extends { host: string }>(rows: T[], names: ReadonlySet<string> | null): T[] {
+  return names === null ? rows : rows.filter((row) => names.has(row.host))
+}
+
+export function useAddedZfsStats<T extends { host: string }>(latestByEntity: Map<string, T>, rows: T[]): { latestByEntity: Map<string, T>; rows: T[] } {
+  const { data } = useZfsNodes()
+  const names = useMemo(() => (data ? new Set(data.map((node) => node.name)) : null), [data])
+  const latest = useMemo(
+    () => (names === null ? latestByEntity : new Map([...latestByEntity].filter(([, row]) => names.has(row.host)))),
+    [latestByEntity, names],
+  )
+  const kept = useMemo(() => keepAddedNodes(rows, names), [rows, names])
+  return { latestByEntity: latest, rows: kept }
+}

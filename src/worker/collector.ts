@@ -159,12 +159,13 @@ async function main() {
 
       // Worker stays alive even with zero collectors initially: a host added
       // through the wizard later will spin up its collectors via the listener.
-      const initialRunners = [...staticRunners, ...hostManager.runners()];
-      const initialCollectors = [...staticCollectors, ...hostManager.collectors()];
-      if (initialRunners.length === 0 && initialCollectors.length === 0 && hostManager.hostNames().length === 0) {
-        console.info('[Worker] No collectors active yet; waiting for managed hosts to be registered');
+      const initialRunners = [...staticRunners, ...hostManager.runners(), ...zfsNodes.runners()];
+      const initialCollectors = [...staticCollectors, ...hostManager.collectors(), ...zfsNodes.collectors()];
+      const zfsNodeCount = zfsNodes.nodeNames().length;
+      if (initialRunners.length === 0 && initialCollectors.length === 0 && hostManager.hostNames().length === 0 && zfsNodeCount === 0) {
+        console.info('[Worker] No collectors active yet; waiting for managed hosts or ZFS nodes to be added');
       } else {
-        console.info(`[Worker] ${initialRunners.length} collector(s) started, ${hostManager.hostNames().length} managed host(s) online`);
+        console.info(`[Worker] ${initialRunners.length} collector(s) started, ${hostManager.hostNames().length} managed host(s) online, ${zfsNodeCount} ZFS node(s)`);
       }
 
       // Listen for debug logging + proxmox interval setting changes. Pulls

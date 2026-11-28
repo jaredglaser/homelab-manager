@@ -175,6 +175,23 @@ describe('buildZfsSampleRows', () => {
     expect(byEntity(twoSamples('2.4.4').second).get('rpool/nvme-BOOT-part3')).toMatchObject({ entityType: 'disk', indent: 2, capacityAllocBytes: '21474836480' });
   });
 
+  it.each(VERSIONS)('keeps the cache and spare devices of OpenZFS %s status-only, even when a data line names the same path', (version) => {
+    const layout = fixtureLayout(version);
+    const tank = layout.find((pool) => pool.name === 'tank')!;
+    const groupPaths = tank.groups.filter((group) => group.kind === 'cache' || group.kind === 'spares').flatMap((group) => group.devices.map((device) => device.path!));
+    const colliding = (lines: ZpoolStatsLine[]) => {
+      const root = lines.find((line) => line.pool === 'tank' && line.vdev === 'root')!;
+      return [...lines, ...groupPaths.map((path, index) => ({ ...root, vdev: `root/disk-${90 + index}`, path }))];
+    };
+    const tracker = new ZfsCounterTracker();
+    buildZfsSampleRows({ host: 'pve1', time: new Date(1000), lines: colliding(fixtureLines(version, 1)), layout, tracker });
+    const rows = byEntity(buildZfsSampleRows({ host: 'pve1', time: new Date(2000), lines: colliding(fixtureLines(version, 2)), layout, tracker }));
+
+    expect(groupPaths.length).toBeGreaterThanOrEqual(2);
+    expect(rows.get(EXPECTED[version].cache.entity)?.readOpsPerSec).toBeNull();
+    expect(rows.get(EXPECTED[version].spare)?.readOpsPerSec).toBeNull();
+  });
+
   it('writes status-only rows for a pool whose root line missed this sample, so it never drops for a second', () => {
     const lines = fixtureLines('2.3.3', 1).filter((line) => !(line.pool === 'tank' && line.vdev === 'root'));
     const rows = byEntity(buildZfsSampleRows({ host: 'pve1', time: new Date(1), lines, layout: fixtureLayout('2.3.3'), tracker: new ZfsCounterTracker() }));

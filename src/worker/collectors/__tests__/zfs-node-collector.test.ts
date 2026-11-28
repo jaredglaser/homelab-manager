@@ -136,7 +136,8 @@ describe('ZfsNodeCollector', () => {
   });
 
   test('starts every session blank, so a worker restart never compares against old counters', async () => {
-    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, 1000 + request) });
+    let runs = 0;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => poolLine('tank', ++runs, 1000 + runs * 10) });
     const first = harness(transport);
     const firstRun = first.collector.run();
     await first.steps(2);
@@ -152,6 +153,27 @@ describe('ZfsNodeCollector', () => {
     await run;
 
     expect(pool(restarted.samples[0])?.readOpsPerSec).toBeNull();
+  });
+
+  test('starts a reconnected session blank, never comparing against the dropped session\'s counters', async () => {
+    let runs = 0;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => poolLine('tank', ++runs, 1000 + runs * 10) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(3);
+    await waitForCondition(() => h.samples.length >= 2);
+    expect(pool(h.samples[1])?.readOpsPerSec).toBe(10);
+    const before = h.samples.length;
+
+    const retry = await captureBackoff(() => transport.sessions[0].close());
+    void retry.fn();
+    await waitForCondition(() => transport.sessions.length === 2);
+    await h.steps(2);
+    await waitForCondition(() => h.samples.length > before);
+    h.controller.abort();
+    await run;
+
+    expect(pool(h.samples[before])?.readOpsPerSec).toBeNull();
   });
 
   test('reconnects with a growing backoff while the node is unreachable', async () => {

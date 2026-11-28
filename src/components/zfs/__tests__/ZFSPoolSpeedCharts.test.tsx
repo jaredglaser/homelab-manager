@@ -4,7 +4,7 @@ import type { ZFSEntityType, ZFSStatsRow } from '@/types/zfs';
 
 mock.module('@/components/zfs/ZFSPoolSpeedChart', () => ({
   default: ({ poolName, dataPoints }: { poolName: string; dataPoints: unknown[] }) => (
-    <div data-testid="pool-chart">{`${poolName}:${dataPoints.length}`}</div>
+    <div data-testid="pool-chart" data-points={JSON.stringify(dataPoints)}>{`${poolName}:${dataPoints.length}`}</div>
   ),
 }));
 
@@ -43,6 +43,11 @@ describe('ZFSPoolSpeedCharts', () => {
 
     expect(screen.getAllByTestId('pool-chart').map((el) => el.textContent)).toEqual(['tank:1']);
   });
+
+  it('passes a blank rate on as null, so the chart draws a gap instead of a drop to 0', () => {
+    render(<ZFSPoolSpeedCharts rows={[{ ...row('nas01', 'tank', 'pool'), read_bytes_per_sec: null, write_bytes_per_sec: null }]} />)
+    expect(JSON.parse(screen.getByTestId('pool-chart').dataset.points!)).toEqual([{ timestamp: 1000, readBytesPerSec: null, writeBytesPerSec: null }])
+  })
 
   it('renders nothing when no row is a pool', () => {
     const { container } = render(

@@ -4,8 +4,8 @@ import ZFSPoolSpeedChart from './ZFSPoolSpeedChart';
 
 interface TimeSeriesDataPoint {
   timestamp: number;
-  readBytesPerSec: number;
-  writeBytesPerSec: number;
+  readBytesPerSec: number | null;
+  writeBytesPerSec: number | null;
 }
 
 interface PoolTimeSeriesData {
@@ -36,8 +36,8 @@ export default function ZFSPoolSpeedCharts({ rows }: ZFSPoolSpeedChartsProps) {
       }
       points.push({
         timestamp: row.time,
-        readBytesPerSec: row.read_bytes_per_sec ?? 0,
-        writeBytesPerSec: row.write_bytes_per_sec ?? 0,
+        readBytesPerSec: row.read_bytes_per_sec,
+        writeBytesPerSec: row.write_bytes_per_sec,
       });
     }
 

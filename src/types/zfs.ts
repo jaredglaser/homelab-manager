@@ -50,10 +50,11 @@ export type ZFSHierarchy = Map<string, ZFSPoolNode>;
 export interface ZFSHostAggregatedStats {
   capacityAlloc: number;
   capacityFree: number;
-  readOpsPerSec: number;
-  writeOpsPerSec: number;
-  readBytesPerSec: number;
-  writeBytesPerSec: number;
+  /** Null while any pool's rate is blank, so a sample after a reset never reads as 0. */
+  readOpsPerSec: number | null;
+  writeOpsPerSec: number | null;
+  readBytesPerSec: number | null;
+  writeBytesPerSec: number | null;
   poolCount: number;
 }
 

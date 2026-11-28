@@ -131,6 +131,17 @@ describe('buildZFSHostHierarchy', () => {
     expect(nas02.aggregated.capacityAlloc).toBe(5);
   });
 
+  it('leaves a host\'s rates blank while one of its pools has a blank sample, instead of a sum that reads as 0', () => {
+    const hierarchy = buildZFSHostHierarchy([
+      row('pve1', 'tank', 'pool'),
+      row('pve1', 'backup', 'pool', { read_ops_per_sec: null, write_ops_per_sec: null, read_bytes_per_sec: null, write_bytes_per_sec: null }),
+      row('pve2', 'tank', 'pool'),
+      row('pve2', 'backup', 'pool'),
+    ]);
+    expect(hierarchy.get('pve1')!.aggregated).toMatchObject({ readOpsPerSec: null, writeOpsPerSec: null, readBytesPerSec: null, writeBytesPerSec: null });
+    expect(hierarchy.get('pve2')!.aggregated).toMatchObject({ readOpsPerSec: 2, writeOpsPerSec: 4, readBytesPerSec: 6, writeBytesPerSec: 8 });
+  });
+
   it('drops a pool exported since the previous sample on the next sample', () => {
     const rows = [
       row('pve1', 'tank', 'pool', { time: 1000 }),

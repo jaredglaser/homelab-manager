@@ -116,13 +116,14 @@ function calculateHostAggregates(pools: ZFSHierarchy): ZFSHostAggregatedStats {
     writeBytesPerSec: 0,
     poolCount: pools.size,
   };
+  const add = (total: number | null, value: number | null): number | null => (total === null || value === null ? null : total + value);
   for (const { row } of pools.values()) {
     totals.capacityAlloc += row.capacity_alloc ?? 0;
     totals.capacityFree += row.capacity_free ?? 0;
-    totals.readOpsPerSec += row.read_ops_per_sec ?? 0;
-    totals.writeOpsPerSec += row.write_ops_per_sec ?? 0;
-    totals.readBytesPerSec += row.read_bytes_per_sec ?? 0;
-    totals.writeBytesPerSec += row.write_bytes_per_sec ?? 0;
+    totals.readOpsPerSec = add(totals.readOpsPerSec, row.read_ops_per_sec);
+    totals.writeOpsPerSec = add(totals.writeOpsPerSec, row.write_ops_per_sec);
+    totals.readBytesPerSec = add(totals.readBytesPerSec, row.read_bytes_per_sec);
+    totals.writeBytesPerSec = add(totals.writeBytesPerSec, row.write_bytes_per_sec);
   }
   return totals;
 }

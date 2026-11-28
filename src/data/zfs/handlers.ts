@@ -79,14 +79,20 @@ export async function handleScanZfsNodeHostKey(deps: ZfsNodeHandlerDeps, data: {
   return { ok: true, fingerprint: scan.fingerprint, confirmed: false };
 }
 
-async function verify(deps: ZfsNodeHandlerDeps, node: ZfsNodeConnection): Promise<VerifyZfsNodeResult> {
+/**
+ * A Check that fails leaves the node's state to the worker, which may be waiting out a slow retry for a different reason.
+ * Right after a confirm the worker has recorded nothing yet, so the confirm records the failure itself.
+ */
+async function verify(deps: ZfsNodeHandlerDeps, node: ZfsNodeConnection, recordFailure: boolean): Promise<VerifyZfsNodeResult> {
   if (node.hostKeyFingerprint === null) return { ok: false, failure: 'not_confirmed', fingerprint: null };
   const result = await verifyNode(deps.transport, target(node), node.hostKeyFingerprint, deps.probeTimer);
   if (result.ok) {
     await deps.repo.recordVerified(node.id);
     return result;
   }
-  await deps.repo.recordFailure(node.id, result.failure, result.failure === 'host_key_changed' ? result.fingerprint : null);
+  const seen = result.failure === 'host_key_changed' ? result.fingerprint : null;
+  if (recordFailure) await deps.repo.recordFailure(node.id, result.failure, seen);
+  else if (seen !== null) await deps.repo.recordSeenHostKey(node.id, seen);
   return result;
 }
 
@@ -103,13 +109,13 @@ export async function handleConfirmZfsNodeHostKey(
   }
   const node = await deps.repo.getConnection(data.id);
   if (!node) return { ok: false, failure: 'not_found', fingerprint: null };
-  return verify(deps, node);
+  return verify(deps, node, true);
 }
 
 export async function handleVerifyZfsNode(deps: ZfsNodeHandlerDeps, data: { id: number }): Promise<VerifyZfsNodeResult> {
   const node = await deps.repo.getConnection(data.id);
   if (!node) return { ok: false, failure: 'not_found', fingerprint: null };
-  return verify(deps, node);
+  return verify(deps, node, false);
 }
 
 export async function handleRemoveZfsNode(deps: Pick<ZfsNodeHandlerDeps, 'repo'>, data: { id: number }): Promise<{ removed: boolean }> {
