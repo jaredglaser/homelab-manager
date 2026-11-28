@@ -68,6 +68,7 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
+    const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
 
     // Shared AbortController - SIGTERM aborts all collectors instantly
     const shutdownController = new AbortController();
@@ -82,7 +83,7 @@ async function main() {
     console.info('[Worker] Running database migrations...');
     await prepareDatabase(db, shutdownController.signal, async () => {
       try {
-        await new ProxmoxStateRepository(db.getPool()).removeOrphans();
+        await proxmoxStateStore.removeOrphans();
       } catch (err) {
         console.error('[Worker] Failed to clear the state of removed Proxmox connections:', err instanceof Error ? err.message : err);
       }
@@ -129,7 +130,7 @@ async function main() {
       const keypairs = new AgentKeypairsRepository(db.getPool(), keyring);
 
       const proxmox = await startProxmoxCollection(
-        db, dbConfig, workerConfig, keyring, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
+        db, dbConfig, workerConfig, keyring, proxmoxStateStore, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
       );
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
       const tlsCerts = new AgentTlsCertificatesRepository(db.getPool());

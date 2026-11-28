@@ -47,6 +47,10 @@ function hangingClient(polls: { started: number; aborted: number }): ProxmoxClie
   } as unknown as ProxmoxClient;
 }
 
+function idleDeps() {
+  return { clientProvider: { getClient: () => hangingClient({ started: 0, aborted: 0 }) }, stateStore: { record: () => Promise.resolve() } };
+}
+
 function setup(initial: ProxmoxConnectionForWorker[]) {
   let saved = initial;
   const global = new AbortController();
@@ -60,9 +64,10 @@ function setup(initial: ProxmoxConnectionForWorker[]) {
     global.signal,
     () => Promise.resolve(saved),
     (c, controller) => {
-      const collector = new ProxmoxCollector(db, workerConfig, c, 10_000, controller, { getClient: () => hangingClient(polls) }, {
-        record: async (write) => { writes.push(write); },
-      });
+      const collector = new ProxmoxCollector(db, workerConfig, c, 10_000, {
+        clientProvider: { getClient: () => hangingClient(polls) },
+        stateStore: { record: (write) => { writes.push(write); return Promise.resolve(); } },
+      }, controller);
       created.push({ connection: c, collector, controller });
       return collector;
     },
@@ -167,7 +172,7 @@ describe('ProxmoxConnectionManager', () => {
     const created: AbortController[] = [];
     const manager = new ProxmoxConnectionManager(new AbortController().signal, () => repo.listForWorker(), (c, controller) => {
       created.push(controller);
-      return new ProxmoxCollector(db, workerConfig, c, 10_000, controller, { getClient: () => hangingClient({ started: 0, aborted: 0 }) }, { record: () => Promise.resolve() });
+      return new ProxmoxCollector(db, workerConfig, c, 10_000, idleDeps(), controller);
     });
     await manager.reconcile();
 
@@ -250,7 +255,7 @@ describe('ProxmoxConnectionManager', () => {
       },
       (c, controller) => {
         created.push(controller);
-        return new ProxmoxCollector(db, workerConfig, c, 10_000, controller, { getClient: () => hangingClient({ started: 0, aborted: 0 }) }, { record: () => Promise.resolve() });
+        return new ProxmoxCollector(db, workerConfig, c, 10_000, idleDeps(), controller);
       },
     );
     await manager.reconcile();

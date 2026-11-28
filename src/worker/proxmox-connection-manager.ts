@@ -10,7 +10,7 @@ import {
   type ProxmoxConnectionForWorker,
   type ProxmoxConnectionSettings,
 } from '@/lib/database/repositories/proxmox-connection-repository';
-import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
+import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
 import { ProxmoxCollector, proxmoxConnectionId } from './collectors/proxmox-collector';
 import { HostsListener } from './hosts-listener';
@@ -178,18 +178,20 @@ export async function startProxmoxCollection(
   dbConfig: DatabaseConfig,
   workerConfig: WorkerConfig,
   keyring: MasterKeyring,
+  states: ProxmoxStateRepository,
   pollIntervalMs: () => number,
   signal: AbortSignal,
   stack: AsyncDisposableStack,
 ): Promise<ProxmoxConnectionManager> {
   const connections = new ProxmoxConnectionRepository(db.getPool(), keyring);
-  const states = new ProxmoxStateRepository(db.getPool());
   const manager = stack.use(
     new ProxmoxConnectionManager(
       signal,
       () => connections.listForWorker(),
       (connection, controller) => new ProxmoxCollector(
-        db, workerConfig, connection, pollIntervalMs(), controller, { getClient: (config) => new ProxmoxClient(config) }, states,
+        db, workerConfig, connection, pollIntervalMs(),
+        { clientProvider: { getClient: (config) => new ProxmoxClient(config) }, stateStore: states },
+        controller,
       ),
       {
         removeOrphanStates: () => states.removeOrphans(),
