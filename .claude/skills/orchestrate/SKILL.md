@@ -103,7 +103,13 @@ AC3 [e2e, must-not-change] Cancel still discards the edit and leaves the row unc
 - At most three PRs in flight. Start a fourth only when one has passed verification. In a stack, verify the bottom PR before starting one above it.
 - **Follow-up work** goes to new agents, each opening its own follow-up PR, each with its own criteria.
 - **Dependent PRs go in linear stacks** so the maintainer can approve them all and merge bottom-up. A follow-up that edits the same files as an open PR stacks on top of it. Sibling PRs on one base get chained (A ← B ← C), not left side by side.
-- **After a session restart,** earlier agents may not be resumable. Start a fresh owner agent with the full context: PR, branch, base, head, criteria, the findings to fix, and stack position.
+### After a restart
+Earlier agents may not be resumable, and Docker is down until it is started.
+1. Run `bash scripts/cloud/session-start.sh` and act on its line.
+2. Read the agents-in-flight table in `handoff.md`.
+3. Collect each agent's `REPORT.md` from its `-meta` folder.
+4. Re-dispatch from `brief.md` only the agents with no report, as fresh owners with the full context: PR, branch, base, head, criteria, findings to fix and stack position.
+5. Leave agents that reported alone.
 
 ## 4. Independent review (run by the orchestrator)
 - When an owner reports, dispatch `pr-reviewer` with the PR number or its clone path, its base and the criteria. Never give it the owner's report.

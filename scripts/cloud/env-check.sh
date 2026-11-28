@@ -1,5 +1,6 @@
 #!/bin/bash
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/docker-start.sh"
 row() { printf '%-42s %s\n' "$1" "$2"; }
 
 echo "== Box"
@@ -15,6 +16,7 @@ done
 row "node_modules" "$([ -d "$REPO/node_modules" ] && echo installed || echo 'missing: run bun run setup')"
 
 echo "== Docker"
+hlm_ensure_docker
 CLAUDE_CODE_REMOTE=true bash "$REPO/scripts/cloud/session-start.sh"
 if docker info >/dev/null 2>&1; then
   row "dockerd" "running"
@@ -22,7 +24,7 @@ if docker info >/dev/null 2>&1; then
     row "$image" "$(docker image inspect "$image" >/dev/null 2>&1 && echo cached || echo 'not cached')"
   done
 else
-  row "dockerd" "NOT RUNNING (see /tmp/dockerd.log)"
+  row "dockerd" "NOT RUNNING (see $DOCKERD_LOG)"
 fi
 
 echo "== Network (401 and 404 still mean reachable, 000 means refused)"

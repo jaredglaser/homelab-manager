@@ -278,6 +278,35 @@ describe('session-start.sh', () => {
 });
 
 describe('heavy.sh', () => {
+  beforeEach(() => writeFileSync(join(state, 'docker-up'), ''));
+
+  test('starts Docker before the command when it is down', async () => {
+    rmSync(join(state, 'docker-up'));
+
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '5000' });
+
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(readFileSync(join(state, 'dockerd'), 'utf-8')).toContain('--registry-mirror=https://mirror.gcr.io');
+  });
+
+  test('does not start Docker when it is already up', async () => {
+    const result = await heavy(['true']);
+
+    expect(result.code).toBe(0);
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('runs the command and names the dockerd log when Docker will not start', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-fails'), '');
+
+    const result = await heavy(['echo', 'ran']);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe('ran\n');
+    expect(result.stderr).toBe(`Docker did not start (see ${join(dir, 'dockerd.log')}). Running the command anyway.\n`);
+  });
+
   test('runs one command at a time while the others wait their turn', async () => {
     const log = join(dir, 'runs.log');
     const command = `echo "start $(date +%s%N)" >>${log}; sleep 0.15; echo "end $(date +%s%N)" >>${log}`;
