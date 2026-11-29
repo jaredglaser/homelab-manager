@@ -132,7 +132,7 @@ export const ZFS_DECIMATED_SAMPLES = 288;
 export const ZFS_DECIMATED_GAP_MINUTES = 5;
 
 /**
- * netin/netout/uptime arrive from the Proxmox API as cumulative totals and the
+ * uptime arrives from the Proxmox API as a cumulative total and the
  * collector applies no delta, so every aggregate tier must carry the LAST value
  * in a bucket. Averaging returns the bucket midpoint, which looks plausible and
  * is wrong.

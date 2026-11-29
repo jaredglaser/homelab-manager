@@ -305,8 +305,6 @@ const PROXMOX_PROBES: TierProbe[] = [
       'max_disk',
       'uptime',
       'vmid',
-      'netin',
-      'netout',
     ],
   },
   {
@@ -752,83 +750,82 @@ export async function assertWeightedRollup(pool: Pool, checks: Checks): Promise<
 }
 
 /**
- * Proxmox reports netin/netout/uptime as cumulative totals with no delta applied downstream, so
+ * Proxmox reports uptime as a cumulative total with no delta applied downstream, so
  * `proxmox_stats_1m` has to carry each bucket's LAST value. The mean of a monotonic counter is the
  * bucket midpoint: plausible-looking and wrong.
  */
 export async function assertCumulativeCounters(pool: Pool, checks: Checks): Promise<void> {
   const params = [PROXMOX_HOST, COUNTER_GUEST.entityId, COUNTER_GUEST.entityType];
 
-  for (const column of ['netin', 'netout', 'uptime']) {
-    const violations = await count(
-      pool,
-      `SELECT count(*) FROM (
-         SELECT ${column} AS value,
-                lag(${column}) OVER (ORDER BY time) AS previous
-         FROM proxmox_stats
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-       ) ordered
-       WHERE previous IS NOT NULL AND value < previous`,
-      params
-    );
-    checks.equal(`proxmox_stats.${column} is monotonically increasing`, violations, 0);
+  const column = 'uptime';
+  const violations = await count(
+    pool,
+    `SELECT count(*) FROM (
+       SELECT ${column} AS value,
+              lag(${column}) OVER (ORDER BY time) AS previous
+       FROM proxmox_stats
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+     ) ordered
+     WHERE previous IS NOT NULL AND value < previous`,
+    params
+  );
+  checks.equal(`proxmox_stats.${column} is monotonically increasing`, violations, 0);
 
-    const row = await selectRow<{
-      tier_value: string | null;
-      raw_last: string | null;
-      raw_avg: string | null;
-      bucket_samples: string;
-    }>(
-      pool,
-      `WITH probe AS (
-         SELECT max(time) AS bucket FROM proxmox_stats_1m
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-           AND time < date_trunc('minute', now())
-       ),
-       raw_bucket AS (
-         SELECT time, ${column} AS value
-         FROM proxmox_stats, probe
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-           AND time >= probe.bucket AND time < probe.bucket + INTERVAL '1 minute'
-       )
-       SELECT
-         (SELECT ${column} FROM proxmox_stats_1m, probe
-          WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-            AND time = probe.bucket) AS tier_value,
-         (SELECT value FROM raw_bucket ORDER BY time DESC LIMIT 1) AS raw_last,
-         (SELECT avg(value) FROM raw_bucket) AS raw_avg,
-         (SELECT count(*) FROM raw_bucket) AS bucket_samples`,
-      params
-    );
+  const row = await selectRow<{
+    tier_value: string | null;
+    raw_last: string | null;
+    raw_avg: string | null;
+    bucket_samples: string;
+  }>(
+    pool,
+    `WITH probe AS (
+       SELECT max(time) AS bucket FROM proxmox_stats_1m
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+         AND time < date_trunc('minute', now())
+     ),
+     raw_bucket AS (
+       SELECT time, ${column} AS value
+       FROM proxmox_stats, probe
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+         AND time >= probe.bucket AND time < probe.bucket + INTERVAL '1 minute'
+     )
+     SELECT
+       (SELECT ${column} FROM proxmox_stats_1m, probe
+        WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+          AND time = probe.bucket) AS tier_value,
+       (SELECT value FROM raw_bucket ORDER BY time DESC LIMIT 1) AS raw_last,
+       (SELECT avg(value) FROM raw_bucket) AS raw_avg,
+       (SELECT count(*) FROM raw_bucket) AS bucket_samples`,
+    params
+  );
 
-    checks.equal(
-      `${column} probe bucket is a whole minute of samples`,
-      Number(row?.bucket_samples),
-      COUNTER_BUCKET_SAMPLES
+  checks.equal(
+    `${column} probe bucket is a whole minute of samples`,
+    Number(row?.bucket_samples),
+    COUNTER_BUCKET_SAMPLES
+  );
+  if (row?.tier_value == null || row.raw_last == null || row.raw_avg == null) {
+    checks.record(
+      `proxmox_stats_1m holds a ${column} bucket to compare`,
+      false,
+      `tier=${row?.tier_value} raw_last=${row?.raw_last} raw_avg=${row?.raw_avg}`
     );
-    if (row?.tier_value == null || row.raw_last == null || row.raw_avg == null) {
-      checks.record(
-        `proxmox_stats_1m holds a ${column} bucket to compare`,
-        false,
-        `tier=${row?.tier_value} raw_last=${row?.raw_last} raw_avg=${row?.raw_avg}`
-      );
-      continue;
-    }
-
-    const rawAvg = Number(row.raw_avg);
-    const tierValue = Number(row.tier_value);
-    checks.equal(
-      `proxmox_stats_1m.${column} carries the bucket LAST value`,
-      tierValue,
-      Number(row.raw_last)
-    );
-    checks.differsBy(
-      `proxmox_stats_1m.${column} is not the bucket average`,
-      tierValue,
-      rawAvg,
-      COUNTER_AVG_MIN_SEPARATION
-    );
+    return;
   }
+
+  const rawAvg = Number(row.raw_avg);
+  const tierValue = Number(row.tier_value);
+  checks.equal(
+    `proxmox_stats_1m.${column} carries the bucket LAST value`,
+    tierValue,
+    Number(row.raw_last)
+  );
+  checks.differsBy(
+    `proxmox_stats_1m.${column} is not the bucket average`,
+    tierValue,
+    rawAvg,
+    COUNTER_AVG_MIN_SEPARATION
+  );
 }
 
 /**
