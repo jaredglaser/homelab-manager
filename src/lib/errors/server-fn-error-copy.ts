@@ -22,6 +22,10 @@ export function pendingHostDiscardFailedMessage(name: string): string {
   return `The pending host "${name}" could not be removed. Remove it from the host list.`;
 }
 
+export function stalePendingHostRemovalFailedMessage(name: string): string {
+  return `The old pending host "${name}" could not be removed. Remove it from the host list.`;
+}
+
 export function valueRejectedMessage(label: string): string {
   return `The value for "${label}" was not accepted. Check it and try again.`;
 }

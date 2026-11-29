@@ -15,6 +15,7 @@ import {
   pendingHostDiscardFailedMessage,
   serverFailureCopy,
   serverFnErrorMessage,
+  stalePendingHostRemovalFailedMessage,
   type ServerFailureCopy,
 } from '@/lib/errors/server-fn-error-copy'
 
@@ -75,7 +76,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
       setPendingHost({ id: result.host.id, name: result.host.name, status: result.host.status, publicJwk: result.publicJwk })
       if (result.staleRemovalFailed && context.replacedHost) {
-        showToast(`The old pending host "${context.replacedHost.name}" could not be removed. Remove it from the host list.`, 'warning')
+        showToast(stalePendingHostRemovalFailedMessage(context.replacedHost.name), 'warning')
       }
     },
     onError: (_err: unknown, variables, context) => {
