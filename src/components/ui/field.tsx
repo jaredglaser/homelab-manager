@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
+import type { FieldPath, FieldValues, UseFormReturn } from 'react-hook-form';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils/cn';
 
@@ -15,7 +16,7 @@ interface FieldProps {
   /** Replaces the hint. Two lines are reserved either way, so a message that wraps at phone width cannot move a button out from under a click. */
   error?: string;
   className?: string;
-  children: (control: FieldControlProps) => ReactNode;
+  children: (control: FieldControlProps, label: { id: string }) => ReactNode;
 }
 
 function FieldError({ id, children }: Readonly<{ id?: string; children: ReactNode }>) {
@@ -28,11 +29,12 @@ function FieldError({ id, children }: Readonly<{ id?: string; children: ReactNod
 
 function Field({ id, label, hint, error, className, children }: Readonly<FieldProps>) {
   const messageId = `${id}-message`;
+  const labelId = `${id}-label`;
   const hasMessage = Boolean(error) || Boolean(hint);
   return (
     <div data-slot="field" className={cn('flex flex-col gap-1', className)}>
-      <Label id={`${id}-label`} htmlFor={id}>{label}</Label>
-      {children({ id, 'aria-invalid': Boolean(error), 'aria-describedby': hasMessage ? messageId : undefined })}
+      <Label id={labelId} htmlFor={id}>{label}</Label>
+      {children({ id, 'aria-invalid': Boolean(error), 'aria-describedby': hasMessage ? messageId : undefined }, { id: labelId })}
       {error ? (
         <FieldError id={messageId}>{error}</FieldError>
       ) : (
@@ -45,4 +47,17 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
   );
 }
 
-export { Field, FieldError };
+/** Focuses the first field holding a message from the server, once `busy` is false. */
+function useFocusRefusedField<T extends FieldValues>(form: UseFormReturn<T, unknown, T>, busy: boolean) {
+  const { errors } = form.formState;
+  const refused = (Object.keys(errors) as FieldPath<T>[]).find(
+    (name) => (errors as Record<string, { type?: unknown } | undefined>)[name]?.type === 'server',
+  );
+  const { setFocus } = form;
+  // A field is disabled while its request runs, so setError cannot focus it: focus has to wait until the request is done.
+  useEffect(() => {
+    if (!busy && refused) setFocus(refused);
+  }, [busy, refused, setFocus]);
+}
+
+export { Field, FieldError, useFocusRefusedField };

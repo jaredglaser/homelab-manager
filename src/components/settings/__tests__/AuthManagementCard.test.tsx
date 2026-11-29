@@ -442,6 +442,23 @@ describe('AuthManagementCard', () => {
       expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
     })
 
+    it('shows the same refused label again after an attempt in between succeeded', async () => {
+      const user = setupUser()
+      const refusal: ServerFailureCopy = { message: 'The value for "Label" was not accepted. Check it and try again.', field: 'label' }
+      const onGenerate = mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))
+      render(<GenerateTokenDialog open onClose={() => undefined} onGenerate={onGenerate} isGenerating={false} newToken={null} />)
+      await user.type(screen.getByLabelText('Token label'), 'ci')
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      await screen.findByRole('alert')
+      onGenerate.mockImplementation(() => Promise.resolve(null))
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      onGenerate.mockImplementation(() => Promise.resolve(refusal))
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal.message)
+      expect(onGenerate).toHaveBeenCalledTimes(3)
+    })
+
     it('sends one request when Generate is pressed twice before the first settles, while the parent has not yet marked it busy', async () => {
       const user = setupUser()
       const onGenerate = mock(() => new Promise<ServerFailureCopy | null>(() => undefined))

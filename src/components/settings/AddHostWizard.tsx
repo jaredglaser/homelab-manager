@@ -1,8 +1,9 @@
-import { useEffect, useState, useMemo, type ReactNode } from 'react'
+import { useState, useMemo, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { FormProvider, useForm, useWatch, type FieldValues, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
+import { useFocusRefusedField } from '@/components/ui/field'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { Spinner } from '@/components/ui/spinner'
@@ -106,13 +107,7 @@ export default function AddHostWizard({
     defaultValues: { agentHost: ADD_HOST_FORM_DEFAULTS.agentHost, agentPort: ADD_HOST_FORM_DEFAULTS.agentPort },
   })
   const zfsChecked = useWatch({ control: capabilitiesForm.control, name: 'zfs' })
-  const agentAddressRefused = verifyForm.formState.errors.agentHost?.type === 'server'
-  const { setFocus: focusVerifyField } = verifyForm
-
-  // The agent fields are disabled while provisioning, so the refused one can take focus only after it.
-  useEffect(() => {
-    if (!isProvisioning && agentAddressRefused) focusVerifyField('agentHost')
-  }, [isProvisioning, agentAddressRefused, focusVerifyField])
+  useFocusRefusedField(verifyForm, isProvisioning)
 
   const visibleSteps = useMemo(() => stepsFor(zfsChecked), [zfsChecked])
   const currentStepName = visibleSteps[activeStep]
@@ -178,7 +173,7 @@ export default function AddHostWizard({
     verifyForm.reset()
   }
 
-  function footer(next: 'submit' | (() => void) | null) {
+  function footer(next: 'submit' | (() => void) | null, submitting = false) {
     return (
       <div className="flex items-start justify-between gap-2">
         <div className="shrink-0">
@@ -199,7 +194,7 @@ export default function AddHostWizard({
               className="shrink-0"
               type={next === 'submit' ? 'submit' : 'button'}
               onClick={next === 'submit' ? undefined : next}
-              disabled={isCreating || (currentStepName === 'Compose File' && !pendingHost)}
+              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
             >
               Next
             </Button>
@@ -214,14 +209,14 @@ export default function AddHostWizard({
     step = (
       <StepForm form={capabilitiesForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
         <div className="min-h-[200px]"><CapabilitiesStep /></div>
-        {footer('submit')}
+        {footer('submit', capabilitiesForm.formState.isSubmitting)}
       </StepForm>
     )
   } else if (currentStepName === 'ZFS Setup') {
     step = (
       <StepForm form={zfsForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
         <div className="min-h-[200px]"><ZfsSetupStep docker={docker} /></div>
-        {footer('submit')}
+        {footer('submit', zfsForm.formState.isSubmitting)}
       </StepForm>
     )
   } else if (currentStepName === 'Verify Connection') {

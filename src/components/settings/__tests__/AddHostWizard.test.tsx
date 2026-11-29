@@ -891,17 +891,22 @@ describe('AddHostWizard', () => {
       expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
     })
 
-    it('sends one create when Next is pressed twice before the first settles', async () => {
-      const create = deferred<ServerFailureCopy | null>()
-      const onCreateHost = mock(() => create.promise)
+    it('sends one create when Next is pressed again before the wizard has left the step', async () => {
       const user = setupUser()
+      let presses = 0
+      let pressAgain: () => void = () => undefined
+      // The second press lands while the first create is being sent, before the render that leaves the step.
+      const onCreateHost = mock(() => {
+        presses += 1
+        if (presses === 1) pressAgain()
+        return new Promise<ServerFailureCopy | null>(() => undefined)
+      })
       render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
-      await openZfsStep(user)
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
+      await enterHostName(user)
       const next = nextButton()
+      pressAgain = () => { next.click() }
       await user.click(next)
-      await user.click(next)
-      await create.settle(null)
+      expect(await screen.findByText('The keypair is generated when you reach this step.')).toBeDefined()
       expect(onCreateHost).toHaveBeenCalledTimes(1)
     })
 

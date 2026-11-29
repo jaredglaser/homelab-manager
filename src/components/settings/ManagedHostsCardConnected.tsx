@@ -12,6 +12,7 @@ import {
   HOST_NAME_TAKEN_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
   HOST_VERIFY_FAILED_MESSAGE,
+  PENDING_HOST_DISCARD_FAILED_MESSAGE,
   serverFailureCopy,
   type ServerFailureCopy,
 } from '@/lib/errors/server-fn-error-copy'
@@ -135,8 +136,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       await Promise.race([provisionMutation.mutateAsync({ hostId, agentUrl, generation }), cancelled])
       return null
     } catch (err) {
-      // A late throw after a cancel or a re-run must not resurface.
-      if (generation !== provisionGenerationRef.current) return null
       const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: HOST_VERIFY_FAILED_MESSAGE })
       if (refusal.field !== null) return refusal
       setProvisionError({ message: refusal.message, retryUseless: false })
@@ -166,7 +165,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
           setProvisionError(null)
         })
         .catch((err: unknown) => {
-          showToast(err instanceof Error ? err.message : 'Failed to remove host', 'error')
+          showToast(serverFailureCopy(err, { labels: {}, fallback: PENDING_HOST_DISCARD_FAILED_MESSAGE }).message, 'warning')
         })
       return
     }

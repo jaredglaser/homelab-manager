@@ -11,7 +11,7 @@ import {
   DialogBody,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { Field } from '@/components/ui/field';
+import { Field, useFocusRefusedField } from '@/components/ui/field';
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -27,7 +27,6 @@ type CreateStackInput = z.infer<typeof createStackFormSchema>;
 const NO_HOSTS_MESSAGE = 'Add a host under Settings, then Managed Hosts.';
 
 type CreateStackField = keyof CreateStackInput;
-const FIELDS: readonly CreateStackField[] = ['stackName', 'host', 'autoDeploy'];
 
 interface CreateStackDialogProps {
   open: boolean;
@@ -50,16 +49,11 @@ export default function CreateStackDialog({
     defaultValues: { stackName: '', host: hosts[0] ?? '', autoDeploy: false },
     resolver: zodResolver(createStackFormSchema),
   });
-  const { control, reset, setValue, getValues, setError, setFocus } = form;
+  const { control, reset, setValue, getValues, setError } = form;
   const { errors, isSubmitting } = form.formState;
   const busy = isLoading || isSubmitting;
   const showsHost = hosts.length > 1;
-  const refusedField = FIELDS.find((field) => errors[field]?.type === 'server');
-
-  // The fields are disabled while the request runs, so the one the server refused can take focus only after it.
-  useEffect(() => {
-    if (!busy && refusedField) setFocus(refusedField);
-  }, [busy, refusedField, setFocus]);
+  useFocusRefusedField(form, busy);
 
   useEffect(() => {
     if (open) reset({ stackName: '', host: hosts[0] ?? '', autoDeploy: false });
@@ -137,14 +131,14 @@ export default function CreateStackDialog({
               </Field>
             )}
             <Field id="deploy-mode" label="Deploy Mode" error={errors.autoDeploy?.message}>
-              {(fieldControl) => (
+              {(fieldControl, label) => (
                 <Controller
                   name="autoDeploy"
                   control={control}
                   render={({ field }) => (
                     <RadioGroup
                       {...fieldControl}
-                      aria-labelledby="deploy-mode-label"
+                      aria-labelledby={label.id}
                       value={field.value ? 'auto' : 'manual'}
                       onValueChange={(value) => field.onChange(value === 'auto')}
                       disabled={busy}

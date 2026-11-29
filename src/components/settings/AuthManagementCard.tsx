@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -12,7 +12,7 @@ import {
   DialogBody,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Field } from '@/components/ui/field'
+import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, EMPTY_CELL } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -273,12 +273,7 @@ export function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, n
   })
   const { errors, isSubmitting } = form.formState
   const busy = isGenerating || isSubmitting
-  const labelRefused = errors.label?.type === 'server'
-  const { setFocus } = form
-
-  useEffect(() => {
-    if (!busy && labelRefused) setFocus('label')
-  }, [busy, labelRefused, setFocus])
+  useFocusRefusedField(form, busy)
 
   const handleGenerate = form.handleSubmit(async ({ label }) => {
     if (busy) return

@@ -1575,10 +1575,11 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     rotateTlsGate.catch(() => null)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await waitFor(() => {
-      expect(screen.getByText('The connection to the agent could not be verified. Try again.')).toBeDefined()
+      expect(screen.getByText('The connection to the agent could not be verified.')).toBeDefined()
     })
     expect(screen.queryByText('Session expired')).toBeNull()
     expect(screen.getByText('Use Re-run provisioning below to try again.')).toBeDefined()
+    expect(screen.queryByText(/Try again\./)).toBeNull()
   })
 
   it('discards a throw that arrives after the operator cancelled', async () => {
@@ -1641,7 +1642,8 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(removeHostCalls).toEqual([])
   })
 
-  it('tells the operator when the pending host could not be removed on Reset', async () => {
+  it('tells the operator in user words when the pending host could not be removed on Reset', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     const user = setupUser()
     renderCard()
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
@@ -1650,11 +1652,13 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = new Error('database is locked')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'database is locked', severity: 'error' }])
+      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
+    expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'database is locked' }))
+    errorSpy.mockRestore()
   })
 
-  it('falls back to a plain message when Reset fails without an Error', async () => {
+  it('words a Reset that fails without an Error the same way', async () => {
     const user = setupUser()
     renderCard()
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
@@ -1663,7 +1667,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = 'boom'
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'Failed to remove host', severity: 'error' }])
+      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
   })
 })
