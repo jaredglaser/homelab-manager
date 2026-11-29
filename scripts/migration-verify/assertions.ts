@@ -757,19 +757,18 @@ export async function assertWeightedRollup(pool: Pool, checks: Checks): Promise<
 export async function assertCumulativeCounters(pool: Pool, checks: Checks): Promise<void> {
   const params = [PROXMOX_HOST, COUNTER_GUEST.entityId, COUNTER_GUEST.entityType];
 
-  const column = 'uptime';
   const violations = await count(
     pool,
     `SELECT count(*) FROM (
-       SELECT ${column} AS value,
-              lag(${column}) OVER (ORDER BY time) AS previous
+       SELECT uptime AS value,
+              lag(uptime) OVER (ORDER BY time) AS previous
        FROM proxmox_stats
        WHERE host = $1 AND entity_id = $2 AND entity_type = $3
      ) ordered
      WHERE previous IS NOT NULL AND value < previous`,
     params
   );
-  checks.equal(`proxmox_stats.${column} is monotonically increasing`, violations, 0);
+  checks.equal('proxmox_stats.uptime is monotonically increasing', violations, 0);
 
   const row = await selectRow<{
     tier_value: string | null;
@@ -784,13 +783,13 @@ export async function assertCumulativeCounters(pool: Pool, checks: Checks): Prom
          AND time < date_trunc('minute', now())
      ),
      raw_bucket AS (
-       SELECT time, ${column} AS value
+       SELECT time, uptime AS value
        FROM proxmox_stats, probe
        WHERE host = $1 AND entity_id = $2 AND entity_type = $3
          AND time >= probe.bucket AND time < probe.bucket + INTERVAL '1 minute'
      )
      SELECT
-       (SELECT ${column} FROM proxmox_stats_1m, probe
+       (SELECT uptime FROM proxmox_stats_1m, probe
         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
           AND time = probe.bucket) AS tier_value,
        (SELECT value FROM raw_bucket ORDER BY time DESC LIMIT 1) AS raw_last,
@@ -800,13 +799,13 @@ export async function assertCumulativeCounters(pool: Pool, checks: Checks): Prom
   );
 
   checks.equal(
-    `${column} probe bucket is a whole minute of samples`,
+    'uptime probe bucket is a whole minute of samples',
     Number(row?.bucket_samples),
     COUNTER_BUCKET_SAMPLES
   );
   if (row?.tier_value == null || row.raw_last == null || row.raw_avg == null) {
     checks.record(
-      `proxmox_stats_1m holds a ${column} bucket to compare`,
+      'proxmox_stats_1m holds an uptime bucket to compare',
       false,
       `tier=${row?.tier_value} raw_last=${row?.raw_last} raw_avg=${row?.raw_avg}`
     );
@@ -816,12 +815,12 @@ export async function assertCumulativeCounters(pool: Pool, checks: Checks): Prom
   const rawAvg = Number(row.raw_avg);
   const tierValue = Number(row.tier_value);
   checks.equal(
-    `proxmox_stats_1m.${column} carries the bucket LAST value`,
+    'proxmox_stats_1m.uptime carries the bucket LAST value',
     tierValue,
     Number(row.raw_last)
   );
   checks.differsBy(
-    `proxmox_stats_1m.${column} is not the bucket average`,
+    'proxmox_stats_1m.uptime is not the bucket average',
     tierValue,
     rawAvg,
     COUNTER_AVG_MIN_SEPARATION
