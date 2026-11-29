@@ -1,8 +1,10 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
+import { proxmoxConnectionManager } from '@/lib/clients/proxmox-client';
 import { isProxmoxConfigured, loadProxmoxConfig } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
-import { ProxmoxCollector } from './collectors/proxmox-collector';
+import { ProxmoxCollector, proxmoxConnectionId, type ProxmoxStateStore } from './collectors/proxmox-collector';
 
 export interface CollectorFactoryResult {
   collectors: BaseCollector[];
@@ -32,6 +34,7 @@ export function createCollectors(
   workerConfig: WorkerConfig,
   shutdownController: AbortController,
   stack: AsyncDisposableStack,
+  proxmoxStateStore: ProxmoxStateStore,
   proxmoxPollIntervalMs?: number,
 ): CollectorFactoryResult {
   const collectors: BaseCollector[] = [];
@@ -44,7 +47,14 @@ export function createCollectors(
       const proxmoxConfig = loadProxmoxConfig();
       console.info(`[Worker] Starting Proxmox collector for ${proxmoxConfig.host}`);
       const collector = stack.use(
-        new ProxmoxCollector(db, workerConfig, proxmoxConfig, proxmoxPollIntervalMs ?? 10_000, shutdownController)
+        new ProxmoxCollector(
+          db,
+          workerConfig,
+          proxmoxConfig,
+          proxmoxPollIntervalMs ?? 10_000,
+          { clientProvider: proxmoxConnectionManager, stateStore: proxmoxStateStore },
+          shutdownController,
+        )
       );
       collectors.push(collector);
       runners.push(collector.run());
@@ -54,4 +64,50 @@ export function createCollectors(
   }
 
   return { collectors, runners };
+}
+
+type ProxmoxStartupStateStore = Pick<ProxmoxStateRepository, 'record' | 'recordCollectingIfUnknown' | 'removeAllExcept'>;
+
+export interface DatabaseStartupDeps {
+  db: DatabaseClient;
+  stateStore: ProxmoxStartupStateStore;
+  workerConfig: WorkerConfig;
+  runMigrations: (db: DatabaseClient) => Promise<void>;
+  recordProxmoxStartupState: (store: ProxmoxStartupStateStore, workerConfig: WorkerConfig) => Promise<void>;
+}
+
+/** The startup state is written to a table the migrations create, so it cannot go first. */
+export async function migrateThenRecordStartupState(deps: DatabaseStartupDeps): Promise<void> {
+  await deps.runMigrations(deps.db);
+  try {
+    await deps.recordProxmoxStartupState(deps.stateStore, deps.workerConfig);
+  } catch (err) {
+    console.error('[Worker] Failed to record the Proxmox collector state:', err instanceof Error ? err.message : err);
+  }
+}
+
+/** Without a row here at startup the page reads "not set up" until the first poll ends, which can take 15 s. */
+export async function recordProxmoxStartupState(
+  store: ProxmoxStartupStateStore,
+  workerConfig: WorkerConfig,
+): Promise<void> {
+  if (!isProxmoxConfigured()) {
+    await store.removeAllExcept([]);
+    return;
+  }
+  const config = loadProxmoxConfig();
+  const connectionId = proxmoxConnectionId(config);
+  await store.removeAllExcept([connectionId]);
+  if (workerConfig.proxmox.enabled) {
+    await store.recordCollectingIfUnknown({ connectionId, host: config.host, port: config.port });
+    return;
+  }
+  await store.record({
+    connectionId,
+    host: config.host,
+    port: config.port,
+    state: 'collector_off',
+    reason: null,
+    lastSuccessAt: null,
+  });
 }

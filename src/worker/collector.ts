@@ -6,9 +6,10 @@ import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
 import { runMigrations } from '@/lib/database/migrate';
 import { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
+import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
 import { ProxmoxCollector } from './collectors/proxmox-collector';
-import { createCollectors } from './collector-factory';
+import { createCollectors, migrateThenRecordStartupState, recordProxmoxStartupState } from './collector-factory';
 import { HostCollectorManager, defaultHostCollectorFactory } from './host-collector-manager';
 import { HostsListener } from './hosts-listener';
 import { AgentInventorySweeper } from './agent-inventory-sweeper';
@@ -57,9 +58,16 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
+    const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
 
     console.info('[Worker] Running database migrations...');
-    await runMigrations(db);
+    await migrateThenRecordStartupState({
+      db,
+      stateStore: proxmoxStateStore,
+      workerConfig,
+      runMigrations,
+      recordProxmoxStartupState,
+    });
 
     // Auto-seed localhost agent in dev mode (gated by DEV_AGENT_TOKEN env var)
     const { seedDevAgent } = await import('./dev-seed');
@@ -100,7 +108,7 @@ async function main() {
       await using stack = new AsyncDisposableStack();
 
       const { collectors: staticCollectors, runners: staticRunners } = createCollectors(
-        db, workerConfig, shutdownController, stack, proxmoxPollIntervalMs,
+        db, workerConfig, shutdownController, stack, proxmoxStateStore, proxmoxPollIntervalMs,
       );
 
       const hostRepo = new HostRepository(db.getPool());

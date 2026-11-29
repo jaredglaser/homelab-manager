@@ -4,9 +4,14 @@
  *
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema
- *   upgrade     apply the merge-base migrations, seed data, apply the rest, run the rollup
- *               backfill, assert nothing was lost and the aggregation rules still hold
+ *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
+ *               scheduler stopped, refresh the rollups and run every policy job itself, assert
+ *               nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
+ *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
+ *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
+ *               window and waits on them, delete that window row in a second transaction, apply
+ *               the new migrations, and commit the delete once they wait on it
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if
@@ -23,10 +28,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Client } from 'pg';
 import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { runMigrations } from '@/lib/database/migrate';
-import { runStatsRollupBackfill } from '@/lib/database/stats-rollup-backfill';
 import {
   assertAggregateRegistry,
   assertAggregateTierValues,
@@ -34,7 +39,11 @@ import {
   assertHourlyAverageViews,
   assertIdleContainerIdentity,
   assertNullMetricDilution,
-  assertRollupBackfill,
+  assertRateRollupMatchesRaw,
+  assertCompressedProxmoxChunk,
+  assertProxmoxStateNotify,
+  assertStartupCollectingWrite,
+  assertRollupsMaterialized,
   assertRowCountsPreserved,
   assertSchema,
   assertServiceKeyBackfill,
@@ -50,8 +59,8 @@ import {
 } from './assertions';
 import { Checks } from './checks';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
-import { createPool, recreateDatabase, waitForDatabase } from './db';
-import { seed } from './seed';
+import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
+import { seed, seedProxmoxRates } from './seed';
 
 type MigrationRunner = (db: DatabaseClient) => Promise<void>;
 
@@ -78,8 +87,11 @@ async function main(): Promise<void> {
     case 'idempotent':
       await runIdempotent();
       break;
+    case 'refresh-race':
+      await runRefreshRace();
+      break;
     default:
-      throw new Error(`Unknown scenario "${scenario ?? ''}". Use fresh, upgrade or idempotent.`);
+      throw new Error(`Unknown scenario "${scenario ?? ''}". Use fresh, upgrade, idempotent or refresh-race.`);
   }
 }
 
@@ -97,6 +109,8 @@ async function runFresh(): Promise<void> {
     await assertAggregateRegistry(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
+    await assertProxmoxStateNotify(pool, checks);
+    await assertStartupCollectingWrite(pool, checks);
     checks.report();
   } finally {
     await pool.end();
@@ -137,6 +151,9 @@ async function runUpgrade(): Promise<void> {
     const before = await captureRowCounts(pool);
     console.info(`[upgrade] seeded ${Object.values(before).reduce((a, b) => a + b, 0)} rows`);
 
+    // The head migrations add retention, which would drop the seeded history mid-assertion, and a
+    // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
+    await stopBackgroundJobs(pool);
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -148,6 +165,7 @@ async function runUpgrade(): Promise<void> {
 
     const after = await captureRowCounts(pool);
     assertRowCountsPreserved(before, after, checks);
+    await assertCompressedProxmoxChunk(pool, checks);
 
     await assertSchema(pool, checks);
     await assertReadInvariantConstraints(pool, checks);
@@ -159,21 +177,24 @@ async function runUpgrade(): Promise<void> {
     }
     await assertIdleContainerIdentity(pool, checks);
 
-    // Both of the above read state the backfill changes: it adds the retention policies that
-    // assertSchema requires the migrations not to add, and raw retention covers the 31-day-old
-    // rows assertIdleContainerIdentity resolves a name from.
-    await runStatsRollupBackfill(asDatabaseClient(pool));
+    // Seeded only now: the base schema has no rate columns. After the row-count snapshot, so the
+    // preserved-row checks compare like with like.
+    await seedProxmoxRates(pool);
+
+    await refreshRollups(pool);
 
     // Registry and column coverage first: they name the views every later assertion queries by
     // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
     await assertAggregateRegistry(pool, checks);
     await assertTierColumnCoverage(pool, checks);
-    await assertRollupBackfill(pool, checks);
+    await assertRollupsMaterialized(pool, checks);
     await assertWeightedRollup(pool, checks);
     await assertCumulativeCounters(pool, checks);
     await assertNullMetricDilution(pool, checks);
     await assertAggregateTierValues(pool, checks);
     await assertHourlyAverageViews(pool, checks);
+    await assertRateRollupMatchesRaw(pool, checks);
+    await assertProxmoxStateNotify(pool, checks);
 
     const backfillSql = readFileSync(
       join(REPO_ROOT, 'migrations', '037_backfill_container_service_keys.sql'),
@@ -192,6 +213,9 @@ async function runUpgrade(): Promise<void> {
     if (baseFiles.includes('042_image_update_checks.sql')) {
       await assertImageUpdateCheckExpansion(pool, checks);
     }
+    const beforeRetention = await countOldRows(pool);
+    await runPolicyJobs(pool, checks);
+    assertRetentionOutcome(beforeRetention, await countOldRows(pool), checks);
     checks.report();
   } finally {
     await pool.end();
@@ -220,6 +244,234 @@ async function runIdempotent(): Promise<void> {
   } finally {
     await pool.end();
   }
+}
+
+const STATS_SOURCES = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+
+/**
+ * A refresh policy that starts while a migration holds the aggregate locks registers its window, waits,
+ * and then races the migration over that registration when the migration drops the aggregate. The
+ * window is a few milliseconds when left to the scheduler, so this scenario holds it open.
+ */
+async function runRefreshRace(): Promise<void> {
+  const checks = new Checks('refresh-race');
+  const baseRoot = process.env.MIGRATION_BASE_ROOT;
+  const added = baseRoot
+    ? migrationFiles(REPO_ROOT).filter(file => !migrationFiles(baseRoot).includes(file))
+    : [];
+  if (!baseRoot || added.length === 0) {
+    console.info('[refresh-race] no migrations added since the merge base, nothing to apply');
+    return;
+  }
+
+  const pool = await freshDatabase('refreshrace');
+  const migration = new Client(poolConfig(pool));
+  const gate = new Client(poolConfig(pool));
+  try {
+    await (await loadBaseRunner(baseRoot))(asDatabaseClient(pool));
+    await seed(pool);
+    // Refreshed up to now first, so the rows inserted next land below the invalidation threshold:
+    // a refresh with no invalidation inside its window returns before it takes a lock.
+    for (const source of STATS_SOURCES) {
+      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+      await pool.query(`CALL refresh_continuous_aggregate('${source}_1m', now() - INTERVAL '6 hours', now())`);
+    }
+    for (const source of STATS_SOURCES) {
+      await pool.query(
+        `INSERT INTO ${source}
+         SELECT (jsonb_populate_record(NULL::${source}, to_jsonb(latest) || jsonb_build_object('time', now() - INTERVAL '10 minutes'))).*
+         FROM (SELECT * FROM ${source} ORDER BY time DESC LIMIT 1) latest`
+      );
+    }
+
+    await migration.connect();
+    await migration.query('BEGIN');
+    for (const source of STATS_SOURCES) {
+      for (const relation of [`${source}_1h_avg`, `${source}_1h`, `${source}_1m`]) {
+        const exists = await migration.query<{ found: boolean }>('SELECT to_regclass($1) IS NOT NULL AS found', [relation]);
+        if (exists.rows[0]?.found) await migration.query(`LOCK TABLE ${relation} IN ACCESS EXCLUSIVE MODE`);
+        const mat = await migration.query<{ name: string }>(
+          `SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS name
+           FROM timescaledb_information.continuous_aggregates WHERE view_name = $1`,
+          [relation]
+        );
+        if (mat.rows[0]) await migration.query(`LOCK TABLE ${mat.rows[0].name} IN ACCESS EXCLUSIVE MODE`);
+      }
+      await migration.query(`LOCK TABLE ${source} IN ACCESS EXCLUSIVE MODE`);
+    }
+
+    const held = await startRefreshPolicy(pool, RACE_VIEW);
+    checks.record(`the ${RACE_VIEW} refresh policy is held inside its refresh`, 'pid' in held, 'reason' in held ? held.reason : '');
+    if (!('pid' in held)) {
+      await migration.query('ROLLBACK');
+      checks.report();
+      return;
+    }
+
+    // The refresh deletes its own window row when it ends or is cancelled, which is the delete 052's
+    // drop collides with. Deleting it here and committing once the migration waits on it loses every run.
+    const migrationPid = (await migration.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await gate.connect();
+    const gatePid = (await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await gate.query('BEGIN');
+    await gate.query(`DELETE FROM ${REFRESH_RANGES} WHERE pid = $1`, [held.pid]);
+
+    let applied = false;
+    const applying = (async () => {
+      for (const file of added) {
+        try {
+          await migration.query(readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8'));
+          checks.record(`${file} applies while a refresh policy is mid-run`, true);
+        } catch (err) {
+          checks.record(`${file} applies while a refresh policy is mid-run`, false, err instanceof Error ? err.message : String(err));
+          return;
+        }
+      }
+    })().finally(() => {
+      applied = true;
+    });
+    const waited = await migrationWaitsOn(pool, { migration: migrationPid, refresh: held.pid, gate: gatePid }, () => applied);
+    console.info(`[refresh-race] the migration ${waited ? 'waited on' : 'never reached'} the refresh's own delete`);
+    await gate.query('COMMIT');
+    await applying;
+    await migration.query('ROLLBACK');
+    checks.report();
+  } finally {
+    await gate.end().catch(() => undefined);
+    await migration.end().catch(() => undefined);
+    await pool.end();
+  }
+}
+
+const REFRESH_RANGES = '_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges';
+
+const RACE_VIEW = 'proxmox_stats_1m';
+
+/** Starts the view's refresh policy now and waits until it has registered its window and blocks on a lock. */
+async function startRefreshPolicy(pool: Pool, view: string): Promise<{ pid: number } | { reason: string }> {
+  const catalog = await pool.query<{ found: boolean }>('SELECT to_regclass($1) IS NOT NULL AS found', [REFRESH_RANGES]);
+  if (!catalog.rows[0]?.found) {
+    return { reason: `${REFRESH_RANGES} does not exist in this TimescaleDB, so the scenario no longer reproduces the race` };
+  }
+  const job = await pool.query<{ job_id: number; application_name: string }>(
+    `SELECT job_id, application_name FROM timescaledb_information.jobs
+     WHERE proc_name = 'policy_refresh_continuous_aggregate' AND hypertable_name = $1`,
+    [view]
+  );
+  const found = job.rows.at(0);
+  if (!found) return { reason: `no refresh policy on ${view}` };
+  await pool.query(`SELECT alter_job(${Number(found.job_id)}, next_start => now())`);
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const held = await pool.query<{ pid: number }>(
+      `SELECT a.pid FROM pg_stat_activity a
+       JOIN ${REFRESH_RANGES} r ON r.pid = a.pid AND r.job_id = $2
+       WHERE a.datname = current_database() AND a.application_name = $1 AND a.wait_event_type = 'Lock'`,
+      [found.application_name, found.job_id]
+    );
+    const pid = held.rows.at(0)?.pid;
+    if (pid !== undefined) return { pid };
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return { reason: `the ${view} refresh policy never registered its window and blocked within 30 seconds` };
+}
+
+/**
+ * True once the migration waits on the gate, directly or through the cancelled refresh it waits on, and
+ * false if it finishes or 30 seconds pass first.
+ */
+async function migrationWaitsOn(
+  pool: Pool,
+  pids: { migration: number; refresh: number; gate: number },
+  finished: () => boolean,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 300 && !finished(); attempt += 1) {
+    const waits = await pool.query<{ waits: boolean }>(
+      `SELECT $3::int = ANY(pg_blocking_pids($1))
+           OR ($2::int = ANY(pg_blocking_pids($1)) AND $3::int = ANY(pg_blocking_pids($2))) AS waits`,
+      [pids.migration, pids.refresh, pids.gate]
+    );
+    if (waits.rows[0]?.waits) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
+}
+
+/** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
+async function refreshRollups(pool: Pool): Promise<void> {
+  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
+    for (const [view, from] of [[`${source}_1m`, source], [`${source}_1h`, `${source}_1m`]]) {
+      const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${from}`);
+      const startAt = start.rows[0]?.start;
+      if (!startAt) continue;
+      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+      await pool.query(`CALL refresh_continuous_aggregate('${view}', '${startAt.toISOString()}'::timestamptz, now())`);
+    }
+  }
+}
+
+async function stopBackgroundJobs(pool: Pool): Promise<void> {
+  await pool.query('SELECT _timescaledb_functions.stop_background_workers()');
+}
+
+const POLICY_JOBS = [
+  { proc: 'policy_refresh_continuous_aggregate', label: 'refresh' },
+  { proc: 'policy_compression', label: 'compression' },
+  { proc: 'policy_retention', label: 'retention' },
+] as const;
+
+/** With the scheduler stopped, a policy that fails shows up here or nowhere. */
+async function runPolicyJobs(pool: Pool, checks: Checks): Promise<void> {
+  for (const { proc, label } of POLICY_JOBS) {
+    const jobs = await pool.query<{ job_id: number; target: string }>(
+      `SELECT j.job_id, COALESCE(ca.view_name, j.hypertable_name) AS target
+       FROM timescaledb_information.jobs j
+       LEFT JOIN timescaledb_information.continuous_aggregates ca
+         ON ca.materialization_hypertable_schema = j.hypertable_schema
+        AND ca.materialization_hypertable_name = j.hypertable_name
+       WHERE j.proc_name = $1
+       ORDER BY j.job_id`,
+      [proc]
+    );
+    checks.equal(`the migrations installed ${label} policies`, jobs.rows.length > 0, true);
+    for (const job of jobs.rows) {
+      try {
+        await pool.query(`CALL run_job(${Number(job.job_id)})`);
+        checks.record(`${label} on ${job.target} runs`, true);
+      } catch (err) {
+        checks.record(`${label} on ${job.target} runs`, false, err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+}
+
+interface OldRowCounts {
+  raw: number;
+  minute: number;
+  hourly: number;
+}
+
+/** Retention drops whole chunks, so only rows a full chunk past the cutoff are certain to be gone. */
+async function countOldRows(pool: Pool): Promise<OldRowCounts> {
+  const counts: OldRowCounts = { raw: 0, minute: 0, hourly: 0 };
+  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
+    const row = await pool.query<{ raw: string; minute: string; hourly: string }>(
+      `SELECT
+         (SELECT count(*) FROM ${source} WHERE time < now() - INTERVAL '25 hours') AS raw,
+         (SELECT count(*) FROM ${source}_1m WHERE time < now() - INTERVAL '31 days') AS minute,
+         (SELECT count(*) FROM ${source}_1h WHERE time < now() - INTERVAL '30 days') AS hourly`
+    );
+    counts.raw += Number(row.rows[0]?.raw);
+    counts.minute += Number(row.rows[0]?.minute);
+    counts.hourly += Number(row.rows[0]?.hourly);
+  }
+  return counts;
+}
+
+function assertRetentionOutcome(before: OldRowCounts, after: OldRowCounts, checks: Checks): void {
+  checks.equal('the fixture holds raw, _1m and _1h rows past retention', before.raw > 0 && before.minute > 0 && before.hourly > 0, true);
+  checks.equal('raw retention dropped rows older than 24 hours', after.raw, 0);
+  checks.equal('_1m retention dropped rows older than 30 days', after.minute, 0);
+  checks.equal('_1h kept every row older than 30 days', after.hourly, before.hourly);
 }
 
 async function freshDatabase(suffix: string): Promise<Pool> {

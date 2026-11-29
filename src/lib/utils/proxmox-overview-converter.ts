@@ -1,18 +1,103 @@
 import type {
   ProxmoxClusterSnapshot,
+  ProxmoxGuestRates,
   ProxmoxResource,
 } from '@/types/proxmox';
 import type { NewProxmoxStat } from '@/lib/database/repositories/stats-repository';
 
-/**
- * Map a guest resource (qemu or lxc) from /cluster/resources to a stats row.
- * `maxcpu` is the allocated core count, stored as `max_cpu`.
- */
+const NO_RATES: ProxmoxGuestRates = {
+  netInBytesPerSec: null,
+  netOutBytesPerSec: null,
+  diskReadBytesPerSec: null,
+  diskWriteBytesPerSec: null,
+};
+
+function guestKey(guest: ProxmoxResource, entityType: 'qemu' | 'lxc'): string {
+  return `${entityType}/${guest.vmid ?? 0}`;
+}
+
+interface GuestSample {
+  uptime: number;
+  counters: [number, number, number, number];
+  sampledAtMs: number;
+  rates: ProxmoxGuestRates;
+}
+
+function guestCounters(guest: ProxmoxResource): [number, number, number, number] | null {
+  const { netin, netout, diskread, diskwrite } = guest;
+  if (netin == null || netout == null || diskread == null || diskwrite == null) return null;
+  return [netin, netout, diskread, diskwrite];
+}
+
+// pvestatd refreshes guest stats about every 10 s, so most 1 s polls repeat the last sample: those must repeat its rates, not read 0.
+export class ProxmoxRateTracker {
+  private readonly previous = new Map<string, GuestSample>();
+
+  rates(guest: ProxmoxResource, entityType: 'qemu' | 'lxc', sampledAtMs: number): ProxmoxGuestRates {
+    const key = guestKey(guest, entityType);
+    const counters = guestCounters(guest);
+    const uptime = guest.uptime ?? 0;
+    if (guest.status !== 'running' || counters === null) {
+      this.previous.delete(key);
+      return NO_RATES;
+    }
+
+    const prev = this.previous.get(key);
+    if (prev && prev.uptime === uptime && prev.counters.every((value, i) => value === counters[i])) {
+      return sampledAtMs - prev.sampledAtMs > FROZEN_SAMPLE_MS ? NO_RATES : prev.rates;
+    }
+
+    const rates = prev ? ratesBetween(prev, uptime, counters, sampledAtMs) : NO_RATES;
+    this.previous.set(key, { uptime, counters, sampledAtMs, rates });
+    return rates;
+  }
+
+  /** Forgets guests absent from the latest snapshot, so a guest that comes back starts blank. */
+  retain(keys: Set<string>): void {
+    for (const key of this.previous.keys()) {
+      if (!keys.has(key)) this.previous.delete(key);
+    }
+  }
+}
+
+// A sample Proxmox has not refreshed for this long (pvestatd hung, node gone) no longer stands for current traffic.
+const FROZEN_SAMPLE_MS = 60_000;
+
+function ratesBetween(
+  prev: GuestSample,
+  uptime: number,
+  counters: [number, number, number, number],
+  sampledAtMs: number,
+): ProxmoxGuestRates {
+  if (uptime < prev.uptime) return NO_RATES;
+  const seconds = uptime > prev.uptime ? uptime - prev.uptime : (sampledAtMs - prev.sampledAtMs) / 1000;
+  if (!(seconds > 0)) return NO_RATES;
+  // A counter going down on its own (a disk unplugged, a NIC re-added) blanks that rate only.
+  const [netIn, netOut, diskRead, diskWrite] = counters.map((value, i) =>
+    value < prev.counters[i] ? null : (value - prev.counters[i]) / seconds);
+  return {
+    netInBytesPerSec: netIn,
+    netOutBytesPerSec: netOut,
+    diskReadBytesPerSec: diskRead,
+    diskWriteBytesPerSec: diskWrite,
+  };
+}
+
+function rateColumns(rates: ProxmoxGuestRates) {
+  return {
+    net_in_bytes_per_sec: rates.netInBytesPerSec,
+    net_out_bytes_per_sec: rates.netOutBytesPerSec,
+    disk_read_bytes_per_sec: rates.diskReadBytesPerSec,
+    disk_write_bytes_per_sec: rates.diskWriteBytesPerSec,
+  };
+}
+
 function guestToRow(
   guest: ProxmoxResource,
   entityType: 'qemu' | 'lxc',
   host: string,
   now: Date,
+  rates: ProxmoxGuestRates,
 ): NewProxmoxStat {
   return {
     time: now,
@@ -21,7 +106,7 @@ function guestToRow(
     node: guest.node ?? null,
     entity_id: String(guest.vmid ?? 0),
     entity_name: guest.name ?? null,
-    status: guest.status,
+    status: guest.status ?? null,
     cpu: guest.cpu ?? 0,
     max_cpu: guest.maxcpu ?? 0,
     mem: guest.mem ?? 0,
@@ -32,6 +117,7 @@ function guestToRow(
     vmid: guest.vmid ?? 0,
     netin: guest.netin ?? 0,
     netout: guest.netout ?? 0,
+    ...rateColumns(rates),
     storage_type: null,
     storage_content: null,
     storage_avail: null,
@@ -48,11 +134,13 @@ function guestToRow(
  *
  * @param snapshot - Cluster snapshot from ProxmoxClient.getClusterSnapshot()
  * @param host - Host identifier to set on every produced row
+ * @param rateTracker - Keeps the previous poll's counters. Pass the same one on every poll of a connection
  * @returns An array of insert rows: the first element is the cluster row, followed by node rows, VM rows (entity_type 'qemu'), container rows (entity_type 'lxc'), and storage rows
  */
 export function snapshotToRows(
   snapshot: ProxmoxClusterSnapshot,
   host: string,
+  rateTracker: ProxmoxRateTracker = new ProxmoxRateTracker(),
 ): NewProxmoxStat[] {
   const now = new Date();
   const rows: NewProxmoxStat[] = [];
@@ -107,6 +195,7 @@ export function snapshotToRows(
     vmid: null,
     netin: null,
     netout: null,
+    ...rateColumns(NO_RATES),
     storage_type: null,
     storage_content: null,
     storage_avail: null,
@@ -124,7 +213,7 @@ export function snapshotToRows(
       node: nodeName,
       entity_id: nodeName,
       entity_name: nodeName,
-      status: node.status,
+      status: node.status ?? null,
       cpu: (node.cpu ?? 0) * (node.maxcpu ?? 0),
       max_cpu: node.maxcpu ?? 0,
       mem: node.mem ?? 0,
@@ -135,6 +224,7 @@ export function snapshotToRows(
       vmid: null,
       netin: null,
       netout: null,
+      ...rateColumns(NO_RATES),
       storage_type: null,
       storage_content: null,
       storage_avail: null,
@@ -145,13 +235,17 @@ export function snapshotToRows(
 
   // VM rows
   for (const vm of vms) {
-    rows.push(guestToRow(vm, 'qemu', host, now));
+    rows.push(guestToRow(vm, 'qemu', host, now, rateTracker.rates(vm, 'qemu', snapshot.sampledAtMs)));
   }
 
   // Container rows
   for (const ct of containers) {
-    rows.push(guestToRow(ct, 'lxc', host, now));
+    rows.push(guestToRow(ct, 'lxc', host, now, rateTracker.rates(ct, 'lxc', snapshot.sampledAtMs)));
   }
+  rateTracker.retain(new Set([
+    ...vms.map((vm) => guestKey(vm, 'qemu')),
+    ...containers.map((ct) => guestKey(ct, 'lxc')),
+  ]));
 
   // Storage rows
   for (const s of storages) {
@@ -176,6 +270,7 @@ export function snapshotToRows(
       vmid: null,
       netin: null,
       netout: null,
+      ...rateColumns(NO_RATES),
       storage_type: s.plugintype ?? null,
       storage_content: s.content ?? null,
       // /cluster/resources has no avail field; derive it from total - used
