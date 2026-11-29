@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { listZfsNodes } from '@/data/zfs/functions'
 import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state'
@@ -81,34 +81,85 @@ export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, 
 const NO_ROWS: ZFSStatsRow[] = []
 const NO_HOSTS: ReadonlySet<string> = new Set()
 
+export type HeldSamples = ReadonlyMap<string, readonly ZFSStatsRow[]>
+
 export interface ZfsShownStats {
   latestByEntity: Map<string, ZFSStatsRow>
   /** Nodes whose rows on screen are their last data, not a live sample. */
   oldHosts: ReadonlySet<string>
-  /** Pool rows of nodes shown only from their last sample, whose charts stay as an empty window. */
+  /** Pool rows of nodes shown from their last sample, whose charts stay as an empty window. */
   heldPools: ZFSStatsRow[]
+  /** The last sample on screen for each node, carried into the next render. */
+  held: HeldSamples
+}
+
+const NO_HELD: HeldSamples = new Map()
+
+function hasRates(row: ZFSStatsRow): boolean {
+  return row.read_ops_per_sec !== null || row.write_ops_per_sec !== null || row.read_bytes_per_sec !== null || row.write_bytes_per_sec !== null
 }
 
 /**
- * A node showing its last data keeps its live rows while they are inside the window, and its last sample after they leave it.
- * Live rows win whenever the node has any, so a recovered node never mixes in held ones.
+ * A node showing its last data shows that sample whole, whatever live rows it still writes, since a node in `error` keeps writing rows without rates.
+ * After it is ok again the sample stays until a live row with rates arrives, so the host row never blanks out in between.
  */
 export function holdLastSamples(
   latestByEntity: Map<string, ZFSStatsRow>,
   lastSamples: readonly ZFSStatsRow[],
   nodes: readonly ZfsNodeSummary[] | undefined,
+  carried: HeldSamples,
 ): ZfsShownStats {
-  const showing = new Set((nodes ?? []).filter(showsLastData).map((node) => node.name))
-  if (showing.size === 0) return { latestByEntity, oldHosts: NO_HOSTS, heldPools: NO_ROWS }
-  const liveHosts = new Set([...latestByEntity.values()].map((row) => row.host))
-  const merged = new Map(latestByEntity)
-  const heldPools: ZFSStatsRow[] = []
+  const fetched = new Map<string, ZFSStatsRow[]>()
   for (const row of lastSamples) {
-    if (!showing.has(row.host) || liveHosts.has(row.host)) continue
-    merged.set(`${row.host}/${row.entity}`, row)
-    if (row.entity_type === 'pool') heldPools.push(row)
+    const rows = fetched.get(row.host)
+    if (rows) rows.push(row)
+    else fetched.set(row.host, [row])
+  }
+  const ratedHosts = new Set([...latestByEntity.values()].filter(hasRates).map((row) => row.host))
+  const held = new Map<string, readonly ZFSStatsRow[]>()
+  const showing = new Set<string>()
+  for (const node of nodes ?? []) {
+    if (showsLastData(node)) {
+      showing.add(node.name)
+      const previous = carried.get(node.name)
+      const rows = fetched.get(node.name)
+      if (rows) held.set(node.name, previous && sameRows(rows, previous) ? previous : rows)
+      else if (previous) held.set(node.name, previous)
+    } else if (!ratedHosts.has(node.name)) {
+      const rows = carried.get(node.name)
+      if (rows) held.set(node.name, rows)
+    }
+  }
+  if (held.size === 0 && showing.size === 0) return { latestByEntity, oldHosts: NO_HOSTS, heldPools: NO_ROWS, held: NO_HELD }
+
+  const merged = new Map([...latestByEntity].filter(([, row]) => !held.has(row.host)))
+  const heldPools: ZFSStatsRow[] = []
+  for (const rows of held.values()) {
+    for (const row of rows) {
+      merged.set(`${row.host}/${row.entity}`, row)
+      if (row.entity_type === 'pool') heldPools.push(row)
+    }
   }
   const shownHosts = new Set([...merged.values()].map((row) => row.host))
-  const oldHosts = new Set([...showing].filter((name) => shownHosts.has(name)))
-  return { latestByEntity: merged, oldHosts, heldPools }
+  const oldHosts = new Set([...showing, ...held.keys()].filter((name) => shownHosts.has(name)))
+  return { latestByEntity: merged, oldHosts, heldPools, held }
+}
+
+function sameRows(a: readonly ZFSStatsRow[], b: readonly ZFSStatsRow[]): boolean {
+  return a.length === b.length && a.every((row, index) => row === b[index])
+}
+
+function sameHeld(a: HeldSamples, b: HeldSamples): boolean {
+  return a.size === b.size && [...a].every(([host, rows]) => b.get(host) === rows)
+}
+
+export function useShownZfsStats(
+  latestByEntity: Map<string, ZFSStatsRow>,
+  lastSamples: readonly ZFSStatsRow[],
+  nodes: readonly ZfsNodeSummary[] | undefined,
+): ZfsShownStats {
+  const [carried, setCarried] = useState<HeldSamples>(NO_HELD)
+  const shown = useMemo(() => holdLastSamples(latestByEntity, lastSamples, nodes, carried), [latestByEntity, lastSamples, nodes, carried])
+  if (!sameHeld(shown.held, carried)) setCarried(shown.held)
+  return shown
 }

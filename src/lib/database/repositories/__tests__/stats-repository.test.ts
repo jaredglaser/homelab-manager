@@ -289,10 +289,10 @@ describe('StatsRepository', () => {
   });
 
   describe('getZFSLastSample', () => {
-    it('reads only the minute before the node\'s last success', async () => {
-      await repo.getZFSLastSample('pve1', new Date('2026-11-29T00:32:00.000Z'));
+    it('asks for the host\'s rows at exactly its last success', async () => {
+      await repo.getZFSLastSample('pve1', new Date('2026-11-29T00:32:04.063Z'));
       expect(mockPool.queries).toHaveLength(1);
-      expect(mockPool.queries[0].params).toEqual(['pve1', new Date('2026-11-29T00:31:00.000Z'), new Date('2026-11-29T00:32:00.000Z')]);
+      expect(mockPool.queries[0].params).toEqual(['pve1', new Date('2026-11-29T00:32:04.063Z')]);
     });
   });
 

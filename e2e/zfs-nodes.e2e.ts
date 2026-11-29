@@ -189,3 +189,17 @@ test('keeps the last sample of a node that stopped two minutes ago, muted, under
   await expect(pve2).not.toHaveAttribute('data-old');
   await expect(page.getByTestId('zfs-node-notice-pve2')).toHaveText("pve2 refused the app's key. Run the setup script on the node again.");
 });
+
+test('shows the last sample of a node in error, not the rows without rates it keeps writing', async ({ page }) => {
+  const stoppedAt = Date.now() - 150_000;
+  const blankRows = tankHistory('pve1').map((row) => ({ ...row, read_ops_per_sec: null, write_ops_per_sec: null, read_bytes_per_sec: null, write_bytes_per_sec: null }));
+  await overrideServerFn(page, 'listZfsNodes', [{ ...node('error'), lastSuccessAt: stoppedAt }]);
+  await overrideServerFn(page, 'getHistoricalZFSStats', blankRows);
+  await overrideServerFn(page, 'getZfsLastSample', [{ ...tankHistory('pve1')[0], time: stoppedAt }]);
+  await page.goto('/zfs');
+
+  const pools = page.getByTestId('zfs-pools-pve1');
+  await expect(pools).toHaveAttribute('data-old', 'true');
+  await expect(pools).toContainText('10ops/s');
+  await expect(page.getByTestId('zfs-node-notice-pve1')).toContainText('Reading ZFS on pve1 failed.');
+});

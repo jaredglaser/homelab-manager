@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import ZFSPoolsTable from '@/components/zfs/ZFSPoolsTable'
@@ -10,7 +10,7 @@ import { useGeneralSettings } from '@/hooks/useSettings'
 import { ZFS_PRELOAD_KEY, PRELOAD_STALE_TIME, preloadZFSStats } from '@/lib/constants/preload-queries'
 import { zfsStatsChannel } from '@/lib/channels/zfs-stats'
 import { getZfsLastSample } from '@/data/zfs/functions'
-import { holdLastSamples, useAddedZfsStats, useZfsLastSamples, useZfsNodeNotices, useZfsNodes, type ZfsLastSampleFetcher } from '@/hooks/useZfsNodes'
+import { useAddedZfsStats, useShownZfsStats, useZfsLastSamples, useZfsNodeNotices, useZfsNodes, type ZfsLastSampleFetcher } from '@/hooks/useZfsNodes'
 
 export const Route = createFileRoute('/zfs')({
   ssr: false,
@@ -44,7 +44,7 @@ function ZFSPageContent() {
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
   const { data: nodes } = useZfsNodes()
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
-  const shown = useMemo(() => holdLastSamples(live.latestByEntity, lastSamples, nodes), [live.latestByEntity, lastSamples, nodes])
+  const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
   return (
     <div className="flex flex-col flex-1 min-h-0">

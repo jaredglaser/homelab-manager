@@ -20,9 +20,6 @@ export const ZFS_LIVENESS_TIMEOUT_MS = 5000;
 export const ZFS_HEALTHY_SESSION_MS = 60_000;
 /** A changed host key or a refused key does not fix itself in seconds, and retrying every 30 s fills the node's auth log and can trip fail2ban. */
 export const ZFS_SLOW_RETRY_MS = 300_000;
-/** last_success_at is shown to the minute, so writing it on every sample would only add load. */
-const SUCCESS_WRITE_INTERVAL_MS = 15_000;
-
 export interface ZfsNodeStateSink {
   recordFailure(id: number, state: ZfsNodeFailure, seenFingerprint?: string | null): Promise<void>;
   recordSuccess(id: number, at: Date): Promise<void>;
@@ -53,8 +50,6 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly loggedLines = new Set<string>();
   /** Cleared by a whole answer, so each episode of failed runs logs once and the error notice's "check the worker logs" finds it. */
   private readonly loggedRunEnds = new Set<string>();
-  private lastSuccessWrite = 0;
-  private lastRecordedOk = false;
   /** The notice this session has recorded while its samples are not whole, so it is written once. */
   private recordedDegraded: ZfsNodeFailure | null = null;
 
@@ -76,7 +71,6 @@ export class ZfsNodeCollector extends BaseCollector {
   }
 
   private async recordFailure(state: ZfsNodeFailure, fingerprint: string | null = null): Promise<void> {
-    this.lastRecordedOk = false;
     try {
       await this.deps.states.recordFailure(this.node.id, state, fingerprint);
     } catch (err) {
@@ -84,13 +78,10 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
-  private async recordSuccess(): Promise<void> {
-    const now = this.now();
-    if (this.lastRecordedOk && now - this.lastSuccessWrite < SUCCESS_WRITE_INTERVAL_MS) return;
+  /** `at` is the sample's own time, so the ZFS page holds exactly the sample the notice's "from <time>" names. */
+  private async recordSuccess(at: Date): Promise<void> {
     try {
-      await this.deps.states.recordSuccess(this.node.id, new Date(now));
-      this.lastRecordedOk = true;
-      this.lastSuccessWrite = now;
+      await this.deps.states.recordSuccess(this.node.id, at);
     } catch (err) {
       console.error(`[${this.name}] recording success failed:`, err instanceof Error ? err.message : err);
     }
@@ -289,7 +280,8 @@ export class ZfsNodeCollector extends BaseCollector {
     hung: boolean,
     sessionStartedAt: number,
   ): Promise<void> {
-    const rows = buildZfsSampleRows({ host: this.node.name, time: new Date(this.now()), lines, layout, tracker });
+    const time = new Date(this.now());
+    const rows = buildZfsSampleRows({ host: this.node.name, time, lines, layout, tracker });
     try {
       await this.deps.insertRows(rows);
     } catch (err) {
@@ -300,6 +292,6 @@ export class ZfsNodeCollector extends BaseCollector {
     if (hung) return;
     this.clearWake();
     this.recordedDegraded = null;
-    await this.recordSuccess();
+    await this.recordSuccess(time);
   }
 }

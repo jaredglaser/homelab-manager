@@ -1732,20 +1732,19 @@ export async function assertZfsLastSample(pool: Pool, checks: Checks): Promise<v
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const lastSuccess = new Date('2026-11-29T00:32:00.000Z');
+    const lastSuccess = new Date('2026-11-29T00:32:04.063Z');
     const sample = (offsetSeconds: number, entity: string, readOps: number | null) => client.query(
       `INSERT INTO zfs_stats (time, host, pool, entity, entity_type, indent, read_ops_per_sec) VALUES ($1, 'last-check', 'tank', $2, $3, $4, $5)`,
       [new Date(lastSuccess.getTime() + offsetSeconds * 1000), entity, entity === 'tank' ? 'pool' : 'disk', entity === 'tank' ? 0 : 4, readOps]
     );
-    await sample(-3600, 'tank', 1);
-    await sample(-50, 'tank', 2);
-    await sample(-1, 'tank', 3);
-    await sample(-1, 'tank/sda', 3);
-    await sample(5, 'tank', null);
+    await sample(-1, 'tank', 2);
+    await sample(0, 'tank', 3);
+    await sample(0, 'tank/sda', 3);
+    await sample(1, 'tank', null);
     const repo = new StatsRepository({ query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool);
     const read = async (at: Date) => (await repo.getZFSLastSample('last-check', at)).map((row) => `${row.entity}:${row.read_ops_per_sec}`).join(',');
-    checks.equal('the last sample is every row of the newest sample at or before the last success', await read(lastSuccess), 'tank:3,tank/sda:3');
-    checks.equal('a node with no sample in the minute before its last success reads nothing', await read(new Date(lastSuccess.getTime() - 600_000)), '');
+    checks.equal('the last sample is every row of the sample at the last success, not the blank one after it', await read(lastSuccess), 'tank:3,tank/sda:3');
+    checks.equal('a last success with no sample left reads nothing', await read(new Date(lastSuccess.getTime() - 600_000)), '');
   } finally {
     await client.query('ROLLBACK').catch(() => undefined);
     client.release();

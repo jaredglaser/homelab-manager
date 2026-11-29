@@ -119,6 +119,19 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
+  test('records every good sample as the last success, at the sample\'s own time', async () => {
+    let ops = 0;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(4);
+    await waitForCondition(() => h.samples.length >= 3 && h.successes.length >= 3);
+    h.controller.abort();
+    await run;
+
+    expect(h.successes.slice(0, 3).map((at) => at.getTime())).toEqual(h.samples.slice(0, 3).map((rows) => rows[0].time.getTime()));
+  });
+
   test('leaves a sample blank, never negative, when counters go backwards after an export and import', async () => {
     const counters = [100, 200, 5, 15];
     const transport = new FakeZfsTransport({

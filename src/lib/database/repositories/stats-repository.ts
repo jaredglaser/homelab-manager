@@ -46,9 +46,6 @@ export interface NewZFSStat {
   checksumErrors: string | null;
 }
 
-/** A node records its success after the sample's rows are written, so the sample sits within the write's duration before it. */
-const ZFS_LAST_SAMPLE_LOOKBACK_MS = 60_000;
-
 export type StatsSourceTable = 'docker_stats' | 'zfs_stats' | 'proxmox_stats';
 
 /** Every numeric field is a number because the queries cast the BIGINT columns to float8. */
@@ -340,12 +337,8 @@ export class StatsRepository {
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
 
-  /**
-   * Every row of the host's newest sample at or before `at`, the node's last successful sample.
-   * The lookback bound keeps the read to one chunk: unbounded, it decompressed every chunk of the hypertable.
-   */
+  /** Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time. */
   async getZFSLastSample(host: string, at: Date): Promise<ZFSStatsRow[]> {
-    const from = new Date(at.getTime() - ZFS_LAST_SAMPLE_LOOKBACK_MS);
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
          time, host, pool, entity, entity_type, indent,
@@ -354,10 +347,9 @@ export class StatsRepository {
          read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
          utilization_percent
        FROM zfs_stats
-       WHERE host = $1 AND time > $2 AND time <= $3
-         AND time = (SELECT max(time) FROM zfs_stats WHERE host = $1 AND time > $2 AND time <= $3)
+       WHERE host = $1 AND time = $2
        ORDER BY entity`,
-      [host, from, at]
+      [host, at]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
