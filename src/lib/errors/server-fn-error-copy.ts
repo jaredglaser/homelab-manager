@@ -6,6 +6,14 @@ export const HOST_NAME_TAKEN_MESSAGE = 'A host with this name already exists. Ch
 
 export const STACK_NAME_TAKEN_MESSAGE = 'A stack with this name already exists. Choose another name.';
 
+export const HOST_CREATE_FAILED_MESSAGE = 'The host could not be added. Try again.';
+
+export const HOST_UPDATE_FAILED_MESSAGE = 'The host could not be updated. Try again.';
+
+export const HOST_VERIFY_FAILED_MESSAGE = 'The connection to the agent could not be verified. Try again.';
+
+export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try again.';
+
 export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved. Try again.';
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';

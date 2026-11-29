@@ -31,7 +31,7 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
   const hasMessage = Boolean(error) || Boolean(hint);
   return (
     <div data-slot="field" className={cn('flex flex-col gap-1', className)}>
-      <Label htmlFor={id}>{label}</Label>
+      <Label id={`${id}-label`} htmlFor={id}>{label}</Label>
       {children({ id, 'aria-invalid': Boolean(error), 'aria-describedby': hasMessage ? messageId : undefined })}
       {error ? (
         <FieldError id={messageId}>{error}</FieldError>

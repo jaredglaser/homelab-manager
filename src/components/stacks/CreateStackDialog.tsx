@@ -27,6 +27,7 @@ type CreateStackInput = z.infer<typeof createStackFormSchema>;
 const NO_HOSTS_MESSAGE = 'Add a host under Settings, then Managed Hosts.';
 
 type CreateStackField = keyof CreateStackInput;
+const FIELDS: readonly CreateStackField[] = ['stackName', 'host', 'autoDeploy'];
 
 interface CreateStackDialogProps {
   open: boolean;
@@ -49,10 +50,16 @@ export default function CreateStackDialog({
     defaultValues: { stackName: '', host: hosts[0] ?? '', autoDeploy: false },
     resolver: zodResolver(createStackFormSchema),
   });
-  const { control, reset, setValue, getValues, setError } = form;
+  const { control, reset, setValue, getValues, setError, setFocus } = form;
   const { errors, isSubmitting } = form.formState;
   const busy = isLoading || isSubmitting;
   const showsHost = hosts.length > 1;
+  const refusedField = FIELDS.find((field) => errors[field]?.type === 'server');
+
+  // The fields are disabled while the request runs, so the one the server refused can take focus only after it.
+  useEffect(() => {
+    if (!busy && refusedField) setFocus(refusedField);
+  }, [busy, refusedField, setFocus]);
 
   useEffect(() => {
     if (open) reset({ stackName: '', host: hosts[0] ?? '', autoDeploy: false });
@@ -76,7 +83,7 @@ export default function CreateStackDialog({
   }
 
   const handleSubmit = form.handleSubmit(async (input) => {
-    if (isLoading || hosts.length === 0) return;
+    if (busy || hosts.length === 0) return;
     const refusal = await onSubmit(input);
     if (!refusal) return;
     setError(shownField(refusal.field) ?? 'root.server', { type: 'server', message: refusal.message });
@@ -137,19 +144,20 @@ export default function CreateStackDialog({
                   render={({ field }) => (
                     <RadioGroup
                       {...fieldControl}
+                      aria-labelledby="deploy-mode-label"
                       value={field.value ? 'auto' : 'manual'}
                       onValueChange={(value) => field.onChange(value === 'auto')}
                       disabled={busy}
                     >
                       <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-auto">
-                        <RadioGroupItem id="deploy-auto" value="auto" />
+                        <RadioGroupItem id="deploy-auto" value="auto" ref={field.value ? field.ref : undefined} />
                         <span>
                           <span className="text-sm font-medium">Auto</span>
                           <span className="ml-2 text-xs opacity-70">Deploy on every git push</span>
                         </span>
                       </Label>
                       <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-manual">
-                        <RadioGroupItem id="deploy-manual" value="manual" />
+                        <RadioGroupItem id="deploy-manual" value="manual" ref={field.value ? undefined : field.ref} />
                         <span>
                           <span className="text-sm font-medium">Manual</span>
                           <span className="ml-2 text-xs opacity-70">Deploy only when triggered manually</span>

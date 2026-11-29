@@ -905,6 +905,21 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).toHaveBeenCalledTimes(1)
     })
 
+    it('sends one verify when Verify Connection is pressed twice and Enter is hit before the first settles', async () => {
+      const verify = deferred<ServerFailureCopy | null>()
+      const onVerify = mock(() => verify.promise)
+      const user = setupUser()
+      render(<AddHostWizard {...makeProps({ onVerify, isProvisioning: false })} />)
+      await enterHostName(user)
+      await advanceToVerify(user)
+      await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
+      await user.click(verifyButton())
+      await user.click(verifyButton())
+      await user.type(screen.getByLabelText('Agent host or IP'), '{Enter}')
+      await verify.settle(null)
+      expect(onVerify).toHaveBeenCalledTimes(1)
+    })
+
     it('puts an agent address the server refused under the agent host field', async () => {
       const refusal = { message: 'The value for "Agent host or IP" was not accepted. Check it and try again.', field: 'agentUrl' }
       const onVerify = mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))
@@ -917,6 +932,7 @@ describe('AddHostWizard', () => {
       const alert = await screen.findByRole('alert')
       expect(alert.textContent).toBe(refusal.message)
       expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Agent host or IP')))
       await user.type(screen.getByLabelText('Agent host or IP'), '1')
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     })

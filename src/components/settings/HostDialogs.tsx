@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -67,9 +68,15 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
 
   const { isSubmitting, errors } = form.formState
   const busy = isUpdating || isSubmitting
+  const urlRefused = errors.agentUrl?.type === 'server'
+  const { setFocus } = form
+
+  useEffect(() => {
+    if (!busy && urlRefused) setFocus('agentUrl')
+  }, [busy, urlRefused, setFocus])
 
   const handleSave = form.handleSubmit(async ({ agentUrl }) => {
-    if (!host || isUpdating) return
+    if (!host || busy) return
     const refusal = await onConfirm(host.id, host.name, agentUrl)
     if (refusal?.field === 'agentUrl') form.setError('agentUrl', { type: 'server', message: refusal.message })
   })

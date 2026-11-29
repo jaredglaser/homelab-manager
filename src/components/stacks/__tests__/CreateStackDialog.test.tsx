@@ -252,6 +252,7 @@ describe('CreateStackDialog', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByLabelText('Stack Name').getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Stack Name')));
     await user.type(screen.getByLabelText('Stack Name'), '2');
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
@@ -266,6 +267,27 @@ describe('CreateStackDialog', () => {
     expect(alert.closest('[data-slot="field"]')?.textContent).toContain(label);
     expect(alert.closest('[data-slot="alert"]')).toBeNull();
     expect(document.getElementById(field === 'host' ? 'target-host' : 'deploy-mode')?.getAttribute('aria-invalid')).toBe('true');
+    const focused = field === 'host' ? document.getElementById('target-host') : screen.getByRole('radio', { checked: true });
+    await waitFor(() => expect(document.activeElement).toBe(focused));
+  });
+
+  it('names the Deploy Mode group by its label', () => {
+    render(<CreateStackDialog {...defaultProps} />);
+    expect(screen.getByRole('radiogroup', { name: 'Deploy Mode' })).toBeDefined();
+  });
+
+  it('shows the same taken name again after an attempt in between succeeded', async () => {
+    const onSubmit = refusing(TAKEN);
+    render(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} />);
+    const user = await submitValidName();
+    await screen.findByRole('alert');
+    onSubmit.mockImplementation(() => Promise.resolve(null));
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    onSubmit.mockImplementation(() => Promise.resolve(TAKEN));
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(TAKEN.message);
+    expect(onSubmit).toHaveBeenCalledTimes(3);
   });
 
   it('puts a refused host at the top when the dialog shows no host to pick', async () => {

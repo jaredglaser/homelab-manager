@@ -9,7 +9,7 @@ import StackDriftSummary from '@/components/stacks/StackDriftSummary'
 import { createStack, scanDrift } from '@/data/stacks/functions'
 import { useCanWrite } from '@/hooks/useAuth'
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { STACK_NAME_TAKEN_MESSAGE, serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
+import { STACK_CREATE_FAILED_MESSAGE, STACK_NAME_TAKEN_MESSAGE, serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 
 export default function StacksOverview() {
   const { stacks, hosts, isLoading } = useStackListContext()
@@ -61,7 +61,7 @@ export default function StacksOverview() {
     return createMutation.mutateAsync(input).then(() => null, (err: unknown) => serverFailureCopy(err, {
       labels: { stackName: 'Stack name', host: 'Target host', autoDeploy: 'Deploy mode' },
       taken: STACK_NAME_TAKEN_MESSAGE,
-      fallback: err instanceof Error ? err.message : String(err),
+      fallback: STACK_CREATE_FAILED_MESSAGE,
     }))
   }
 

@@ -19,7 +19,8 @@ mockModule<typeof import('@/data/git-tokens.functions')>('@/data/git-tokens.func
   revokeGitToken: mock(() => Promise.resolve()),
 }))
 
-import { AuthManagementCard } from '@/components/settings/AuthManagementCard'
+import { AuthManagementCard, GenerateTokenDialog } from '@/components/settings/AuthManagementCard'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -394,6 +395,7 @@ describe('AuthManagementCard', () => {
       await user.click(generateButton())
       expect((await screen.findByRole('alert')).textContent).toBe('The value for "Label" was not accepted. Check it and try again.')
       expect(screen.getByLabelText('Token label').getAttribute('aria-invalid')).toBe('true')
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Token label')))
       await user.type(screen.getByLabelText('Token label'), '2')
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
       errorSpy.mockRestore()
@@ -440,16 +442,15 @@ describe('AuthManagementCard', () => {
       expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
     })
 
-    it('sends one request when Generate is pressed twice and Enter is hit before the first settles', async () => {
+    it('sends one request when Generate is pressed twice before the first settles, while the parent has not yet marked it busy', async () => {
       const user = setupUser()
-      gitFns().createGitToken.mockImplementation(() => new Promise<never>(() => undefined))
-      await openDialog(user)
+      const onGenerate = mock(() => new Promise<ServerFailureCopy | null>(() => undefined))
+      render(<GenerateTokenDialog open onClose={() => undefined} onGenerate={onGenerate} isGenerating={false} newToken={null} />)
       await user.type(screen.getByLabelText('Token label'), 'My token')
-      const generate = generateButton()
+      const generate = screen.getByRole('button', { name: 'Generate' })
       await user.click(generate)
       await user.click(generate)
-      await user.type(screen.getByLabelText('Token label'), '{Enter}')
-      expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
+      expect(onGenerate).toHaveBeenCalledTimes(1)
     })
 
     it('stays open on Escape while the token is being generated', async () => {

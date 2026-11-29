@@ -1,4 +1,4 @@
-import { useState, useMemo, type ReactNode } from 'react'
+import { useEffect, useState, useMemo, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { FormProvider, useForm, useWatch, type FieldValues, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -106,6 +106,13 @@ export default function AddHostWizard({
     defaultValues: { agentHost: ADD_HOST_FORM_DEFAULTS.agentHost, agentPort: ADD_HOST_FORM_DEFAULTS.agentPort },
   })
   const zfsChecked = useWatch({ control: capabilitiesForm.control, name: 'zfs' })
+  const agentAddressRefused = verifyForm.formState.errors.agentHost?.type === 'server'
+  const { setFocus: focusVerifyField } = verifyForm
+
+  // The agent fields are disabled while provisioning, so the refused one can take focus only after it.
+  useEffect(() => {
+    if (!isProvisioning && agentAddressRefused) focusVerifyField('agentHost')
+  }, [isProvisioning, agentAddressRefused, focusVerifyField])
 
   const visibleSteps = useMemo(() => stepsFor(zfsChecked), [zfsChecked])
   const currentStepName = visibleSteps[activeStep]
@@ -158,7 +165,7 @@ export default function AddHostWizard({
   async function handleVerify(step: VerifyStepValues) {
     if (!pendingHost || isProvisioning) return
     const refusal = await onVerify(pendingHost.id, firstContactAgentUrl(step))
-    if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message }, { shouldFocus: true })
+    if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
   function handleReset() {
@@ -171,7 +178,7 @@ export default function AddHostWizard({
     verifyForm.reset()
   }
 
-  function footer(next: 'submit' | (() => void) | null, submitting = false) {
+  function footer(next: 'submit' | (() => void) | null) {
     return (
       <div className="flex items-start justify-between gap-2">
         <div className="shrink-0">
@@ -192,7 +199,7 @@ export default function AddHostWizard({
               className="shrink-0"
               type={next === 'submit' ? 'submit' : 'button'}
               onClick={next === 'submit' ? undefined : next}
-              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
+              disabled={isCreating || (currentStepName === 'Compose File' && !pendingHost)}
             >
               Next
             </Button>
@@ -207,14 +214,14 @@ export default function AddHostWizard({
     step = (
       <StepForm form={capabilitiesForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
         <div className="min-h-[200px]"><CapabilitiesStep /></div>
-        {footer('submit', capabilitiesForm.formState.isSubmitting)}
+        {footer('submit')}
       </StepForm>
     )
   } else if (currentStepName === 'ZFS Setup') {
     step = (
       <StepForm form={zfsForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
         <div className="min-h-[200px]"><ZfsSetupStep docker={docker} /></div>
-        {footer('submit', zfsForm.formState.isSubmitting)}
+        {footer('submit')}
       </StepForm>
     )
   } else if (currentStepName === 'Verify Connection') {
@@ -223,6 +230,7 @@ export default function AddHostWizard({
         <div className="min-h-[200px]">
           <VerifyConnectionStep
             isProvisioning={isProvisioning}
+            isSubmitting={verifyForm.formState.isSubmitting}
             canVerify={!!pendingHost}
             error={provisionError}
             onCancel={onCancelVerify}

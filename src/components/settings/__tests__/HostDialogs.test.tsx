@@ -233,8 +233,25 @@ describe('EditDialog', () => {
     expect(alert.textContent).toBe(refusal.message)
     expect(alert.closest('[data-slot="field"]')).not.toBeNull()
     expect(screen.getByLabelText('Edit Agent URL').getAttribute('aria-invalid')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Edit Agent URL')))
     await user.type(screen.getByLabelText('Edit Agent URL'), '/')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('shows the same refusal again after a save in between succeeded', async () => {
+    const user = setupUser()
+    const refusal = { message: 'The value for "Agent URL" was not accepted. Check it and try again.', field: 'agentUrl' }
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))
+    render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    onConfirm.mockImplementation(() => Promise.resolve(null))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    onConfirm.mockImplementation(() => Promise.resolve(refusal))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(refusal.message)
+    expect(onConfirm).toHaveBeenCalledTimes(3)
   })
 
   it('sends one save when Save is pressed twice before the first settles', async () => {

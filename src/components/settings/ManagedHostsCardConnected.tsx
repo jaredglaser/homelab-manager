@@ -7,7 +7,14 @@ import type { HostListItem } from '@/lib/hosts/host-utils'
 import { useToast } from '@/hooks/toastAtom'
 import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
-import { HOST_NAME_TAKEN_MESSAGE, serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
+import {
+  HOST_CREATE_FAILED_MESSAGE,
+  HOST_NAME_TAKEN_MESSAGE,
+  HOST_UPDATE_FAILED_MESSAGE,
+  HOST_VERIFY_FAILED_MESSAGE,
+  serverFailureCopy,
+  type ServerFailureCopy,
+} from '@/lib/errors/server-fn-error-copy'
 
 const HOSTS_QUERY_KEY = ['managed-hosts'] as const
 
@@ -117,18 +124,20 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
     },
   })
 
+  const settleCancelledRunRef = useRef<(() => void) | null>(null)
+
   async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
     const generation = ++provisionGenerationRef.current
+    setProvisionError(null)
+    // A cancel settles the run at once, so the Verify step is free again without waiting for the abandoned request.
+    const cancelled = new Promise<void>((resolve) => { settleCancelledRunRef.current = resolve })
     try {
-      await provisionMutation.mutateAsync({ hostId, agentUrl, generation })
+      await Promise.race([provisionMutation.mutateAsync({ hostId, agentUrl, generation }), cancelled])
       return null
     } catch (err) {
       // A late throw after a cancel or a re-run must not resurface.
       if (generation !== provisionGenerationRef.current) return null
-      const refusal = serverFailureCopy(err, {
-        labels: { agentUrl: 'Agent host or IP' },
-        fallback: err instanceof Error ? err.message : String(err),
-      })
+      const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: HOST_VERIFY_FAILED_MESSAGE })
       if (refusal.field !== null) return refusal
       setProvisionError({ message: refusal.message, retryUseless: false })
       return null
@@ -136,6 +145,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   }
 
   const cancelVerification = () => {
+    settleCancelledRunRef.current?.()
     // Supersede the in-flight run so its late completion cannot act.
     provisionGenerationRef.current += 1
     provisionMutation.reset()
@@ -276,7 +286,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
           (err: unknown) => serverFailureCopy(err, {
             labels: { name: 'Host name' },
             taken: HOST_NAME_TAKEN_MESSAGE,
-            fallback: err instanceof Error ? err.message : 'Failed to create the pending host',
+            fallback: HOST_CREATE_FAILED_MESSAGE,
           }),
         )
       }}
@@ -293,7 +303,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {
           const refusal = serverFailureCopy(err, {
             labels: { agentUrl: 'Agent URL' },
-            fallback: err instanceof Error ? err.message : 'Failed to update host',
+            fallback: HOST_UPDATE_FAILED_MESSAGE,
           })
           if (refusal.field === null) showToast(refusal.message, 'error')
           return refusal

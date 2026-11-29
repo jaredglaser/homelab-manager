@@ -11,6 +11,7 @@ import type { VerifyStepValues } from '@/components/settings/add-host-form'
 
 interface VerifyConnectionStepProps {
   isProvisioning: boolean
+  isSubmitting: boolean
   canVerify: boolean
   error: TlsFailureGuidance | null
   onCancel: () => void
@@ -18,6 +19,7 @@ interface VerifyConnectionStepProps {
 
 export default function VerifyConnectionStep({
   isProvisioning,
+  isSubmitting,
   canVerify,
   error,
   onCancel,
@@ -53,7 +55,7 @@ export default function VerifyConnectionStep({
           size="sm"
           className="shrink-0"
           type="submit"
-          disabled={!canVerify || isProvisioning}
+          disabled={!canVerify || isProvisioning || isSubmitting}
         >
           {isProvisioning ? <Spinner className="size-3.5" /> : <Plus size={14} />}
           {isProvisioning ? 'Verifying…' : 'Verify Connection'}
@@ -72,7 +74,7 @@ export default function VerifyConnectionStep({
                 See the <DocLink anchor={error.docAnchor}>TLS recovery steps</DocLink> in the self-hosting guide.
               </p>
             )}
-            <Button type="submit" size="sm" variant="outline" disabled={!canVerify || isProvisioning} data-testid="rerun-provisioning">
+            <Button type="submit" size="sm" variant="outline" disabled={!canVerify || isProvisioning || isSubmitting} data-testid="rerun-provisioning">
               {isProvisioning ? <Spinner className="size-3.5" /> : <Plus size={14} />}
               Re-run provisioning
             </Button>

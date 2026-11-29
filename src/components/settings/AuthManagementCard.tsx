@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -265,7 +265,7 @@ interface GenerateTokenDialogProps {
 const generateTokenFormSchema = z.object({ label: z.string().trim().pipe(createGitTokenSchema.shape.label) })
 type GenerateTokenFormValues = z.infer<typeof generateTokenFormSchema>
 
-function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken }: GenerateTokenDialogProps) {
+export function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken }: GenerateTokenDialogProps) {
   const form = useForm<GenerateTokenFormValues>({
     mode: 'onTouched',
     defaultValues: { label: '' },
@@ -273,9 +273,15 @@ function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken
   })
   const { errors, isSubmitting } = form.formState
   const busy = isGenerating || isSubmitting
+  const labelRefused = errors.label?.type === 'server'
+  const { setFocus } = form
+
+  useEffect(() => {
+    if (!busy && labelRefused) setFocus('label')
+  }, [busy, labelRefused, setFocus])
 
   const handleGenerate = form.handleSubmit(async ({ label }) => {
-    if (isGenerating) return
+    if (busy) return
     const refusal = await onGenerate(label)
     if (refusal) form.setError(refusal.field === 'label' ? 'label' : 'root.server', { type: 'server', message: refusal.message })
   })

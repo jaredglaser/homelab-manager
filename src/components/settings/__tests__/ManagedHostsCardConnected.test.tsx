@@ -515,16 +515,16 @@ describe('ManagedHostsCardConnected row actions', () => {
       expect(updateHostCalls).toEqual([{ hostId: 1, agentUrl: 'http://10.0.0.9:9090' }])
     })
 
-    it('shows the server message when the update fails', async () => {
+    it('words a failed update for the user, without the server text', async () => {
       const user = setupUser()
       updateHostError = new Error('Agent URL is not reachable')
       await saveEdit(user)
       await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Agent URL is not reachable', severity: 'error' }])
+        expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }])
       })
     })
 
-    it('puts an Agent URL the server refused under the field instead of a toast', async () => {
+    it('puts an Agent URL the server refused under the field and focuses it, instead of a toast', async () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
       try {
         const user = setupUser()
@@ -534,6 +534,7 @@ describe('ManagedHostsCardConnected row actions', () => {
         expect(message.closest('[data-slot="field"]')).not.toBeNull()
         expect(toasts).toEqual([])
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Edit Agent URL')))
       } finally {
         errorSpy.mockRestore()
       }
@@ -544,7 +545,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       updateHostError = 'boom'
       await saveEdit(user)
       await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Failed to update host', severity: 'error' }])
+        expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }])
       })
     })
 
@@ -633,7 +634,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
       await act(() => Promise.resolve(rejectUpdate(new Error('Agent URL is not reachable'))))
-      await waitFor(() => expect(toasts).toEqual([{ message: 'Agent URL is not reachable', severity: 'error' }]))
+      await waitFor(() => expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }]))
       await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').disabled).toBe(false))
       await user.keyboard('{Escape}')
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
@@ -644,7 +645,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       expect(updateHostCalls).toHaveLength(2)
       expect(toasts).toEqual([
-        { message: 'Agent URL is not reachable', severity: 'error' },
+        { message: 'The host could not be updated. Try again.', severity: 'error' },
         { message: 'Host updated', severity: 'success' },
       ])
     })
@@ -912,7 +913,7 @@ describe('ManagedHostsCardConnected host updates across card instances', () => {
       expect(firstDialog.isConnected).toBe(true)
       expect(within(firstDialog).getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe(firstUrl)
       expect(toasts).toEqual([
-        { message: 'Agent URL is not reachable', severity: 'error' },
+        { message: 'The host could not be updated. Try again.', severity: 'error' },
         { message: 'Host updated', severity: 'success' },
       ])
     } finally {
@@ -1525,22 +1526,58 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     rotateTlsGate = new Promise<RotateTlsResult>(() => undefined)
     await user.click(screen.getByTestId('rerun-provisioning'))
     await waitFor(() => expect(screen.getByTestId('cancel-provisioning')).toBeDefined())
-    expect(screen.getByRole('alert')).toBeDefined()
+    expect(screen.queryAllByRole('alert').length).toBe(0)
 
     await user.click(screen.getByTestId('cancel-provisioning'))
     await waitFor(() => expect(screen.queryAllByTestId('cancel-provisioning').length).toBe(0))
     expect(screen.queryAllByRole('alert').length).toBe(0)
+    expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false)
   })
 
-  it('shows the error message when provisioning throws', async () => {
+  it('drops an earlier verify failure when the next run is refused on the agent address', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.resolve({ ok: false, code: 'agent_unreachable', message: 'unreachable' })
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await waitFor(() => expect(screen.getByTestId('rerun-provisioning')).toBeDefined())
+
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'server copy', 'agentUrl'))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('The value for "Agent host or IP" was not accepted. Check it and try again.')
+      expect(screen.getAllByRole('alert')).toEqual([message])
+      expect(screen.queryByTestId('rerun-provisioning')).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Agent host or IP')))
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('frees Verify Connection as soon as a run is cancelled, before the abandoned request settles', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    rotateTlsGate = new Promise<RotateTlsResult>(() => undefined)
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(screen.getByTestId('cancel-provisioning')).toBeDefined())
+    await user.click(screen.getByTestId('cancel-provisioning'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false))
+    rotateTlsGate = null
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(rotateTlsCalls).toHaveLength(2))
+  })
+
+  it('words a thrown provisioning failure for the user, without the server text', async () => {
     const user = setupUser()
     await startVerify(user)
     rotateTlsGate = Promise.reject(new Error('Session expired'))
     rotateTlsGate.catch(() => null)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await waitFor(() => {
-      expect(screen.getByText('Session expired')).toBeDefined()
+      expect(screen.getByText('The connection to the agent could not be verified. Try again.')).toBeDefined()
     })
+    expect(screen.queryByText('Session expired')).toBeNull()
     expect(screen.getByText('Use Re-run provisioning below to try again.')).toBeDefined()
   })
 
@@ -1561,7 +1598,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(screen.queryAllByRole('alert').length).toBe(0)
   })
 
-  it('shows the server message when creating the pending host fails', async () => {
+  it('words a failed create for the user, without the server text', async () => {
     const user = setupUser()
     createPendingHostResult = Promise.reject(new Error('Host name is already taken'))
     createPendingHostResult.catch(() => null)
@@ -1569,8 +1606,9 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
-      expect(screen.getByText('Host name is already taken')).toBeDefined()
+      expect(screen.getByText('The host could not be added. Try again.')).toBeDefined()
     })
+    expect(screen.queryByText('Host name is already taken')).toBeNull()
   })
 
   it('falls back to a plain message when creating the pending host fails without an Error', async () => {
@@ -1581,7 +1619,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
-      expect(screen.getByText('Failed to create the pending host')).toBeDefined()
+      expect(screen.getByText('The host could not be added. Try again.')).toBeDefined()
     })
   })
 

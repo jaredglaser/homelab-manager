@@ -18,15 +18,12 @@ export interface ManagedHostsCardProps {
   isProvisioning: boolean
   provisionError: TlsFailureGuidance | null
   pendingHost: { id: number; name: string; status: string; publicJwk: unknown } | null
-  /** Settles with the server's refusal, or null once the pending host exists. */
   onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => Promise<ServerFailureCopy | null>
-  /** Settles with a refusal of a field, or null. Every other failure arrives as `provisionError`. */
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
   onRemove: (hostId: number) => void
   isRemoving: boolean
-  /** Settles with the server's refusal, or null once saved. */
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
   onHealthCheck: (hostId: number) => void
