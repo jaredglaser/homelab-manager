@@ -9,8 +9,9 @@
  *               nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
- *               aggregates' locks, start the proxmox_stats_1m refresh policy so it waits on them,
- *               then apply the new migrations in that transaction
+ *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
+ *               window and waits on them, delete that window row in a second transaction, apply
+ *               the new migrations, and commit the delete once they wait on it
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if
@@ -265,6 +266,7 @@ async function runRefreshRace(): Promise<void> {
 
   const pool = await freshDatabase('refreshrace');
   const migration = new Client(poolConfig(pool));
+  const gate = new Client(poolConfig(pool));
   try {
     await (await loadBaseRunner(baseRoot))(asDatabaseClient(pool));
     await seed(pool);
@@ -298,45 +300,97 @@ async function runRefreshRace(): Promise<void> {
       await migration.query(`LOCK TABLE ${source} IN ACCESS EXCLUSIVE MODE`);
     }
 
-    const blocked = await startRefreshPolicy(pool, 'proxmox_stats_1m');
-    checks.equal('the proxmox_stats_1m refresh policy is held inside its refresh', blocked, true);
-
-    for (const file of added) {
-      try {
-        await migration.query(readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8'));
-        checks.record(`${file} applies while a refresh policy is mid-run`, true);
-      } catch (err) {
-        checks.record(`${file} applies while a refresh policy is mid-run`, false, err instanceof Error ? err.message : String(err));
-        break;
-      }
+    const held = await startRefreshPolicy(pool, RACE_VIEW);
+    checks.record(`the ${RACE_VIEW} refresh policy is held inside its refresh`, 'pid' in held, 'reason' in held ? held.reason : '');
+    if (!('pid' in held)) {
+      await migration.query('ROLLBACK');
+      checks.report();
+      return;
     }
+
+    // The refresh deletes its own window row when it ends or is cancelled, which is the delete 052's
+    // drop collides with. Deleting it here and committing once the migration waits on it loses every run.
+    const migrationPid = (await migration.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await gate.connect();
+    const gatePid = (await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+    await gate.query('BEGIN');
+    await gate.query(`DELETE FROM ${REFRESH_RANGES} WHERE pid = $1`, [held.pid]);
+
+    let applied = false;
+    const applying = (async () => {
+      for (const file of added) {
+        try {
+          await migration.query(readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8'));
+          checks.record(`${file} applies while a refresh policy is mid-run`, true);
+        } catch (err) {
+          checks.record(`${file} applies while a refresh policy is mid-run`, false, err instanceof Error ? err.message : String(err));
+          return;
+        }
+      }
+    })().finally(() => {
+      applied = true;
+    });
+    const waited = await migrationWaitsOn(pool, { migration: migrationPid, refresh: held.pid, gate: gatePid }, () => applied);
+    console.info(`[refresh-race] the migration ${waited ? 'waited on' : 'never reached'} the refresh's own delete`);
+    await gate.query('COMMIT');
+    await applying;
     await migration.query('ROLLBACK');
     checks.report();
   } finally {
+    await gate.end().catch(() => undefined);
     await migration.end().catch(() => undefined);
     await pool.end();
   }
 }
 
-/** Starts the view's refresh policy now and waits until it blocks on a lock. */
-async function startRefreshPolicy(pool: Pool, view: string): Promise<boolean> {
+const REFRESH_RANGES = '_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges';
+
+const RACE_VIEW = 'proxmox_stats_1m';
+
+/** Starts the view's refresh policy now and waits until it has registered its window and blocks on a lock. */
+async function startRefreshPolicy(pool: Pool, view: string): Promise<{ pid: number } | { reason: string }> {
+  const catalog = await pool.query<{ found: boolean }>('SELECT to_regclass($1) IS NOT NULL AS found', [REFRESH_RANGES]);
+  if (!catalog.rows[0]?.found) {
+    return { reason: `${REFRESH_RANGES} does not exist in this TimescaleDB, so the scenario no longer reproduces the race` };
+  }
   const job = await pool.query<{ job_id: number; application_name: string }>(
     `SELECT job_id, application_name FROM timescaledb_information.jobs
      WHERE proc_name = 'policy_refresh_continuous_aggregate' AND hypertable_name = $1`,
     [view]
   );
-  const appName = job.rows[0]?.application_name;
-  if (!appName) return false;
-  await pool.query(`SELECT alter_job(${Number(job.rows[0].job_id)}, next_start => now())`);
+  const found = job.rows.at(0);
+  if (!found) return { reason: `no refresh policy on ${view}` };
+  await pool.query(`SELECT alter_job(${Number(found.job_id)}, next_start => now())`);
   for (let attempt = 0; attempt < 300; attempt += 1) {
-    const waiting = await pool.query<{ waiting: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM pg_stat_activity
-         WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock'
-       ) AS waiting`,
-      [appName]
+    const held = await pool.query<{ pid: number }>(
+      `SELECT a.pid FROM pg_stat_activity a
+       JOIN ${REFRESH_RANGES} r ON r.pid = a.pid AND r.job_id = $2
+       WHERE a.datname = current_database() AND a.application_name = $1 AND a.wait_event_type = 'Lock'`,
+      [found.application_name, found.job_id]
     );
-    if (waiting.rows[0]?.waiting) return true;
+    const pid = held.rows.at(0)?.pid;
+    if (pid !== undefined) return { pid };
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return { reason: `the ${view} refresh policy never registered its window and blocked within 30 seconds` };
+}
+
+/**
+ * True once the migration waits on the gate, directly or through the cancelled refresh it waits on, and
+ * false if it finishes or 30 seconds pass first.
+ */
+async function migrationWaitsOn(
+  pool: Pool,
+  pids: { migration: number; refresh: number; gate: number },
+  finished: () => boolean,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 300 && !finished(); attempt += 1) {
+    const waits = await pool.query<{ waits: boolean }>(
+      `SELECT $3::int = ANY(pg_blocking_pids($1))
+           OR ($2::int = ANY(pg_blocking_pids($1)) AND $3::int = ANY(pg_blocking_pids($2))) AS waits`,
+      [pids.migration, pids.refresh, pids.gate]
+    );
+    if (waits.rows[0]?.waits) return true;
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   return false;

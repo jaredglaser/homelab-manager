@@ -13,11 +13,8 @@
 
 -- A refresh locks an aggregate's materialization before its source. Taking these locks in another
 -- order deadlocks with a running refresh policy.
--- Dropping an aggregate deletes its rows in continuous_aggs_jobs_refresh_ranges, which a running
--- refresh also deletes when it ends or is cancelled, and the second delete fails the migration with
--- "tuple concurrently deleted". The lock waits out a refresh that is ending and holds back the rest
--- until commit. It comes last: a refresh holds it only while it registers, never while waiting on
--- the locks above.
+-- Without the last lock, a refresh running during the drops deletes its refresh_ranges row too, and
+-- 052 fails with "tuple concurrently deleted". Taken last, since a refresh holds it only to register.
 DO $$
 DECLARE
   cagg text;
