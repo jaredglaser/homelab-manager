@@ -10,6 +10,7 @@ import {
   ZFS_SAMPLE_TIMEOUT_MS,
   ZFS_SLOW_RETRY_MS,
   ZfsNodeCollector,
+  hasRates,
 } from '../zfs-node-collector';
 
 function statusOf(...pools: string[]): string {
@@ -728,5 +729,34 @@ describe('ZfsNodeCollector', () => {
     h.collector.stop();
     expect(transport.sessions[0].closed).toBe(true);
     await run;
+  });
+});
+
+describe('hasRates', () => {
+  const blank: NewZFSStat = {
+    time: new Date(0),
+    host: 'pve1',
+    pool: 'tank',
+    entity: 'tank',
+    entityType: 'pool',
+    indent: 0,
+    capacityAllocBytes: null,
+    capacityFreeBytes: null,
+    readOpsPerSec: null,
+    writeOpsPerSec: null,
+    readBytesPerSec: null,
+    writeBytesPerSec: null,
+    state: 'ONLINE',
+    readErrors: null,
+    writeErrors: null,
+    checksumErrors: null,
+  };
+
+  test.each(['readOpsPerSec', 'writeOpsPerSec', 'readBytesPerSec', 'writeBytesPerSec'] as const)('counts a row whose only rate is %s, so it moves the last success', (field) => {
+    expect(hasRates({ ...blank, [field]: 0 })).toBe(true);
+  });
+
+  test('does not count a row without rates', () => {
+    expect(hasRates({ ...blank, capacityAllocBytes: '100', capacityFreeBytes: '900', readErrors: '0' })).toBe(false);
   });
 });

@@ -20,7 +20,7 @@ export const ZFS_LIVENESS_TIMEOUT_MS = 5000;
 export const ZFS_HEALTHY_SESSION_MS = 60_000;
 /** A changed host key or a refused key does not fix itself in seconds, and retrying every 30 s fills the node's auth log and can trip fail2ban. */
 export const ZFS_SLOW_RETRY_MS = 300_000;
-function hasRates(row: NewZFSStat): boolean {
+export function hasRates(row: NewZFSStat): boolean {
   return row.readOpsPerSec !== null || row.writeOpsPerSec !== null || row.readBytesPerSec !== null || row.writeBytesPerSec !== null;
 }
 
