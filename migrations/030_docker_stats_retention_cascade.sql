@@ -7,8 +7,6 @@
 --      from the minute tier buys 30 days of slack instead of raw's 24 hours.
 --   2. Every refresh window sits strictly inside its source's retention: _1m's
 --      start_offset (6h) < raw retention (24h), _1h's start_offset (3d) < _1m retention (30d).
---
--- The retention policies are added by 052_proxmox_rates_and_collector_state.sql.
 
 -- 1-hour raw chunks: retention drops whole chunks only, so a 24-hour policy against
 -- 1-day chunks would hold nearly 48 hours of raw data before reclaiming anything.
