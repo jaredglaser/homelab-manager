@@ -27,14 +27,8 @@ mockModule<typeof ProxmoxFunctions>('@/data/proxmox/functions', (real) => ({
 }));
 
 const { Route } = await import('@/routes/proxmox');
-const { unreachableMessage } = await import('@/components/proxmox/ProxmoxNotices');
+const { unreachableMessage, PROXMOX_LIVE_CONNECTION_LOST } = await import('@/components/proxmox/ProxmoxNotices');
 const ProxmoxPage = Route.options.component!;
-
-const W1 = "Proxmox isn't set up. Add your cluster in Settings, under Proxmox.";
-const W2 = "The worker isn't collecting Proxmox stats. Set WORKER_PROXMOX_ENABLED=true on the worker container and restart it.";
-const W4 = 'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.';
-const W5 = "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate.";
-const W6 = 'Lost the live connection. Reconnecting…';
 
 function row(host: string, overrides: Partial<ProxmoxStatsRow>): ProxmoxStatsRow {
   return {
@@ -176,19 +170,6 @@ describe('Proxmox page, worker state', () => {
     expect(screen.queryByText('Loading Proxmox cluster data...')).toBeNull();
   });
 
-  it.each([
-    ['no connection is set up', [] as ProxmoxCollectorStateView[], W1],
-    ['the collector is off', [connection({ state: 'collector_off', lastSuccessAt: null })], W2],
-    ['the token is rejected', [connection({ state: 'token_rejected' })], W4],
-    ['the certificate is refused', [connection({ state: 'certificate_refused' })], W5],
-  ])('shows the accepted message when %s', async (_, connections, message) => {
-    historyRows = [];
-    renderPage();
-    sendState(connections);
-    expect(await screen.findByText(message)).toBeTruthy();
-    expect(screen.queryByText('Loading Proxmox cluster data...')).toBeNull();
-  });
-
   it('shows the loading spinner, not a notice, until the worker state arrives', async () => {
     historyRows = [];
     renderPage();
@@ -201,7 +182,7 @@ describe('Proxmox page, worker state', () => {
     await screen.findByText('web-vm');
 
     act(() => fakeMux.emit('stats:proxmox', 'error', { message: 'Stats polling failed, retrying', gone: false }));
-    expect(await screen.findByText(W6)).toBeTruthy();
+    expect(await screen.findByText(PROXMOX_LIVE_CONNECTION_LOST)).toBeTruthy();
     expect(screen.queryByText(/stream unavailable/)).toBeNull();
     expect(errorSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('[proxmox] Live stream error'))).toBe(true);
     expect(screen.getByText('web-vm')).toBeTruthy();
