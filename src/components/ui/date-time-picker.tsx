@@ -2,16 +2,13 @@ import { useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils/cn';
+import { pad2 } from '@/lib/utils/pad2';
 
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
-
-export function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
 
 /** Format a timestamp as `MM/DD/YYYY hh:mm A` (12h) or `MM/DD/YYYY HH:mm` (24h). */
 export function formatDateTime(ms: number, use12Hour: boolean): string {

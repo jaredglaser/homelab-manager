@@ -1,5 +1,5 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { pad2 } from '@/components/ui/date-time-picker'
+import { pad2 } from '@/lib/utils/pad2'
 import type { ProxmoxStateMessage } from '@/lib/channels/proxmox-state'
 import type { ProxmoxCollectorStateView } from '@/types/proxmox'
 
