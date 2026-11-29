@@ -3,7 +3,7 @@ import { backoffDelayMs } from '@/lib/utils/backoff';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
 
 export interface ListenerConnection {
-  query(sql: string): Promise<unknown>;
+  query(sql: string): Promise<void>;
   onNotification(listener: (message: Notification) => void): void;
   onError(listener: (err: Error) => void): void;
   /** Ends the connection. It must not go back to a pool, where it would keep its LISTENs. */
@@ -29,7 +29,9 @@ const ignoreLateError = () => undefined;
 export async function connectPooledListener(pool: Pick<Pool, 'connect'>): Promise<ListenerConnection> {
   const client = await pool.connect();
   return {
-    query: (sql) => client.query(sql),
+    query: async (sql) => {
+      await client.query(sql);
+    },
     onNotification: (listener) => {
       client.on('notification', listener);
     },

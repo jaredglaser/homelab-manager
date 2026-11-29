@@ -143,6 +143,20 @@ describe('listenWithReconnect', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  it('stops when aborted while waiting to retry', async () => {
+    timeoutSpy.mockRestore();
+    let attempts = 0;
+    const { controller, done } = start(() => {
+      attempts++;
+      return Promise.reject(new Error('ECONNREFUSED'));
+    });
+    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+    controller.abort();
+    await done;
+
+    expect(attempts).toBe(1);
+  });
+
   it('closes a connection that arrives after the abort, without listening on it', async () => {
     const fake = fakeListenerConnection();
     let hand: (() => void) | undefined;

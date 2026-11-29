@@ -4,7 +4,7 @@ import type { ListenerConnection } from '@/lib/database/pg-listener';
 
 export interface FakeListenerConnection {
   connection: ListenerConnection;
-  query: ReturnType<typeof mock<(sql: string) => Promise<unknown>>>;
+  query: ReturnType<typeof mock<(sql: string) => Promise<void>>>;
   close: ReturnType<typeof mock<() => undefined>>;
   listened: () => string[];
   notify: (channel: string, payload?: string) => void;
@@ -14,7 +14,7 @@ export interface FakeListenerConnection {
 export function fakeListenerConnection(): FakeListenerConnection {
   const notificationListeners: ((message: Notification) => void)[] = [];
   const errorListeners: ((err: Error) => void)[] = [];
-  const query = mock<(sql: string) => Promise<unknown>>(() => Promise.resolve({ rows: [] }));
+  const query = mock<(sql: string) => Promise<void>>(() => Promise.resolve());
   const close = mock(() => undefined);
   return {
     connection: {

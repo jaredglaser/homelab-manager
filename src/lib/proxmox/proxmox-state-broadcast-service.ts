@@ -24,7 +24,6 @@ async function loadProxmoxStateSnapshot(): Promise<ProxmoxStateSnapshot> {
   };
 }
 
-/** Fans the worker's Proxmox state out to browsers. */
 export class ProxmoxStateBroadcastService extends SnapshotBroadcaster<ProxmoxStateSnapshot> {
   constructor(deps: ProxmoxStateBroadcastServiceDeps) {
     super({ name: 'ProxmoxStateBroadcastService', channels: [PROXMOX_STATE_NOTIFY_CHANNEL], ...deps });
