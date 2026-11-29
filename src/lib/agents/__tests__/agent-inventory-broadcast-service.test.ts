@@ -108,6 +108,10 @@ describe('AgentInventoryBroadcastService', () => {
     });
 
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
     try {
       const received: AgentInventorySnapshot[] = [];
       service.subscribe((s) => received.push(s));
@@ -121,6 +125,7 @@ describe('AgentInventoryBroadcastService', () => {
       expect(second.listened()).toEqual(['LISTEN agent_inventory_change', 'LISTEN managed_hosts_change']);
       expect(String(errorSpy.mock.calls[0]?.[0])).toContain('[AgentInventoryBroadcastService] Listener connection lost');
     } finally {
+      timeoutSpy.mockRestore();
       errorSpy.mockRestore();
       await service.stop();
     }
