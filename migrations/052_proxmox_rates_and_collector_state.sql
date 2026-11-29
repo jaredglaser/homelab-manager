@@ -13,6 +13,11 @@
 
 -- A refresh locks an aggregate's materialization before its source. Taking these locks in another
 -- order deadlocks with a running refresh policy.
+-- Dropping an aggregate deletes its rows in continuous_aggs_jobs_refresh_ranges, which a running
+-- refresh also deletes when it ends or is cancelled, and the second delete fails the migration with
+-- "tuple concurrently deleted". The lock waits out a refresh that is ending and holds back the rest
+-- until commit. It comes last: a refresh holds it only while it registers, never while waiting on
+-- the locks above.
 DO $$
 DECLARE
   cagg text;
@@ -33,6 +38,9 @@ BEGIN
     END IF;
   END LOOP;
   LOCK TABLE proxmox_stats IN ACCESS EXCLUSIVE MODE;
+  IF to_regclass('_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges') IS NOT NULL THEN
+    LOCK TABLE _timescaledb_catalog.continuous_aggs_jobs_refresh_ranges IN EXCLUSIVE MODE;
+  END IF;
 END $$;
 
 ALTER TABLE proxmox_stats

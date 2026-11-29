@@ -21,6 +21,10 @@ export function createPool(database: string): Pool {
   return new Pool({ ...baseConfig(), database });
 }
 
+export function poolConfig(pool: Pool): PoolConfig {
+  return { ...baseConfig(), database: pool.options.database };
+}
+
 export async function recreateDatabase(name: string): Promise<void> {
   const pool = createPool(MAINTENANCE_DATABASE);
   try {

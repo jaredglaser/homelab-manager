@@ -8,6 +8,9 @@
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
  *               nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
+ *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
+ *               aggregates' locks, start the proxmox_stats_1m refresh policy so it waits on them,
+ *               then apply the new migrations in that transaction
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if
@@ -24,6 +27,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Client } from 'pg';
 import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { runMigrations } from '@/lib/database/migrate';
@@ -54,7 +58,7 @@ import {
 } from './assertions';
 import { Checks } from './checks';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
-import { createPool, recreateDatabase, waitForDatabase } from './db';
+import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
 
 type MigrationRunner = (db: DatabaseClient) => Promise<void>;
@@ -82,8 +86,11 @@ async function main(): Promise<void> {
     case 'idempotent':
       await runIdempotent();
       break;
+    case 'refresh-race':
+      await runRefreshRace();
+      break;
     default:
-      throw new Error(`Unknown scenario "${scenario ?? ''}". Use fresh, upgrade or idempotent.`);
+      throw new Error(`Unknown scenario "${scenario ?? ''}". Use fresh, upgrade, idempotent or refresh-race.`);
   }
 }
 
@@ -236,6 +243,103 @@ async function runIdempotent(): Promise<void> {
   } finally {
     await pool.end();
   }
+}
+
+const STATS_SOURCES = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+
+/**
+ * A refresh policy that starts while a migration holds the aggregate locks registers its window, waits,
+ * and then races the migration over that registration when the migration drops the aggregate. The
+ * window is a few milliseconds when left to the scheduler, so this scenario holds it open.
+ */
+async function runRefreshRace(): Promise<void> {
+  const checks = new Checks('refresh-race');
+  const baseRoot = process.env.MIGRATION_BASE_ROOT;
+  const added = baseRoot
+    ? migrationFiles(REPO_ROOT).filter(file => !migrationFiles(baseRoot).includes(file))
+    : [];
+  if (!baseRoot || added.length === 0) {
+    console.info('[refresh-race] no migrations added since the merge base, nothing to apply');
+    return;
+  }
+
+  const pool = await freshDatabase('refreshrace');
+  const migration = new Client(poolConfig(pool));
+  try {
+    await (await loadBaseRunner(baseRoot))(asDatabaseClient(pool));
+    await seed(pool);
+    // Refreshed up to now first, so the rows inserted next land below the invalidation threshold:
+    // a refresh with no invalidation inside its window returns before it takes a lock.
+    for (const source of STATS_SOURCES) {
+      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+      await pool.query(`CALL refresh_continuous_aggregate('${source}_1m', now() - INTERVAL '6 hours', now())`);
+    }
+    for (const source of STATS_SOURCES) {
+      await pool.query(
+        `INSERT INTO ${source}
+         SELECT (jsonb_populate_record(NULL::${source}, to_jsonb(latest) || jsonb_build_object('time', now() - INTERVAL '10 minutes'))).*
+         FROM (SELECT * FROM ${source} ORDER BY time DESC LIMIT 1) latest`
+      );
+    }
+
+    await migration.connect();
+    await migration.query('BEGIN');
+    for (const source of STATS_SOURCES) {
+      for (const relation of [`${source}_1h_avg`, `${source}_1h`, `${source}_1m`]) {
+        const exists = await migration.query<{ found: boolean }>('SELECT to_regclass($1) IS NOT NULL AS found', [relation]);
+        if (exists.rows[0]?.found) await migration.query(`LOCK TABLE ${relation} IN ACCESS EXCLUSIVE MODE`);
+        const mat = await migration.query<{ name: string }>(
+          `SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS name
+           FROM timescaledb_information.continuous_aggregates WHERE view_name = $1`,
+          [relation]
+        );
+        if (mat.rows[0]) await migration.query(`LOCK TABLE ${mat.rows[0].name} IN ACCESS EXCLUSIVE MODE`);
+      }
+      await migration.query(`LOCK TABLE ${source} IN ACCESS EXCLUSIVE MODE`);
+    }
+
+    const blocked = await startRefreshPolicy(pool, 'proxmox_stats_1m');
+    checks.equal('the proxmox_stats_1m refresh policy is held inside its refresh', blocked, true);
+
+    for (const file of added) {
+      try {
+        await migration.query(readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8'));
+        checks.record(`${file} applies while a refresh policy is mid-run`, true);
+      } catch (err) {
+        checks.record(`${file} applies while a refresh policy is mid-run`, false, err instanceof Error ? err.message : String(err));
+        break;
+      }
+    }
+    await migration.query('ROLLBACK');
+    checks.report();
+  } finally {
+    await migration.end().catch(() => undefined);
+    await pool.end();
+  }
+}
+
+/** Starts the view's refresh policy now and waits until it blocks on a lock. */
+async function startRefreshPolicy(pool: Pool, view: string): Promise<boolean> {
+  const job = await pool.query<{ job_id: number; application_name: string }>(
+    `SELECT job_id, application_name FROM timescaledb_information.jobs
+     WHERE proc_name = 'policy_refresh_continuous_aggregate' AND hypertable_name = $1`,
+    [view]
+  );
+  const appName = job.rows[0]?.application_name;
+  if (!appName) return false;
+  await pool.query(`SELECT alter_job(${Number(job.rows[0].job_id)}, next_start => now())`);
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const waiting = await pool.query<{ waiting: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM pg_stat_activity
+         WHERE datname = current_database() AND application_name = $1 AND wait_event_type = 'Lock'
+       ) AS waiting`,
+      [appName]
+    );
+    if (waiting.rows[0]?.waiting) return true;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 /** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
