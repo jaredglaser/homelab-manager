@@ -238,11 +238,12 @@ describe('listenWithReconnect', () => {
       finished = true;
     });
     controller.abort();
-    await Promise.resolve();
+    const settledWhileHeld = await waitForCondition(() => finished, { timeoutMs: 50 }).then(() => true, () => false);
 
-    expect(finished).toBe(false);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(settledWhileHeld).toBe(false);
     held.releaseAll();
-    await done;
+    await waitForCondition(() => finished);
     expect(held.started).toBe(1);
   });
 
