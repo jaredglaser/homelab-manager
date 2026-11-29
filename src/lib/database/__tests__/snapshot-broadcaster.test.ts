@@ -136,6 +136,30 @@ describe('SnapshotBroadcaster', () => {
     await service.stop();
   });
 
+  it('sends a resubscribed callback no load started before it subscribed again', async () => {
+    const fake = fakeListenerConnection();
+    const pending: ((s: string) => void)[] = [];
+    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const stays: string[] = [];
+    service.subscribe((s) => stays.push(s));
+    await waitForCondition(() => pending.length === 1);
+    pending[0]('first');
+    await waitForCondition(() => stays.length === 1);
+
+    const received: string[] = [];
+    const callback = (s: string) => received.push(s);
+    service.subscribe(callback)();
+    await waitForCondition(() => pending.length === 2);
+    service.subscribe(callback);
+    await waitForCondition(() => pending.length === 3);
+    pending[1]('old-sub-load');
+    pending[2]('new-sub-load');
+    await waitForCondition(() => received.length === 1);
+
+    expect(received).toEqual(['new-sub-load']);
+    await service.stop();
+  });
+
   it('listens again when a subscriber arrives after stop', async () => {
     const fake = fakeListenerConnection();
     let connects = 0;

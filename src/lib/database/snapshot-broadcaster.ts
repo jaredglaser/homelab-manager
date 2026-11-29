@@ -29,7 +29,7 @@ export async function connectServerListener(): Promise<ListenerConnection> {
  * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
  */
 export class SnapshotBroadcaster<T> {
-  /** Each subscriber with the sequence of the newest load it was sent. */
+  /** Each subscriber with the sequence of the newest load it was sent, or of the last load started before it subscribed. */
   private readonly subscribers = new Map<SnapshotCallback<T>, number>();
   private listening: AbortController | null = null;
   private loadSeq = 0;
@@ -37,7 +37,7 @@ export class SnapshotBroadcaster<T> {
   constructor(private readonly options: SnapshotBroadcasterOptions<T>) {}
 
   subscribe(callback: SnapshotCallback<T>): () => void {
-    this.subscribers.set(callback, 0);
+    this.subscribers.set(callback, this.loadSeq);
 
     if (this.listening === null) {
       this.startListening();
@@ -78,7 +78,7 @@ export class SnapshotBroadcaster<T> {
 
   /**
    * Loads run independently, so one that never settles (a half-open connection) blocks nothing.
-   * A subscriber already sent a newer load skips an older one, and every other target still gets it.
+   * A subscriber skips a load older than one it was sent or started before it subscribed, and every other target still gets it.
    */
   private deliver(targets: () => Iterable<SnapshotCallback<T>>): void {
     const seq = ++this.loadSeq;
@@ -86,7 +86,7 @@ export class SnapshotBroadcaster<T> {
       (snapshot) => {
         for (const cb of [...targets()]) {
           const delivered = this.subscribers.get(cb);
-          if (delivered === undefined || seq < delivered) continue;
+          if (delivered === undefined || seq <= delivered) continue;
           this.subscribers.set(cb, seq);
           try {
             cb(snapshot);
