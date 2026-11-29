@@ -29,6 +29,30 @@ afterEach(() => {
   errorSpy.mockRestore();
 });
 
+function heldResyncs() {
+  const releases: (() => void)[] = [];
+  const state = {
+    started: 0,
+    running: 0,
+    maxRunning: 0,
+    onListening: () => {
+      state.started++;
+      state.running++;
+      state.maxRunning = Math.max(state.maxRunning, state.running);
+      return new Promise<void>((resolve) => {
+        releases.push(() => {
+          state.running--;
+          resolve();
+        });
+      });
+    },
+    releaseAll: () => {
+      for (const release of releases.splice(0)) release();
+    },
+  };
+  return state;
+}
+
 function start(connect: PgListenerOptions['connect'], overrides: Partial<PgListenerOptions> = {}) {
   const controller = new AbortController();
   const notifications: [string, string | undefined][] = [];
@@ -165,29 +189,99 @@ describe('listenWithReconnect', () => {
   it('reconnects when the connection is lost while a slow resync is still running', async () => {
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     const queue = [...connections];
-    let resyncs = 0;
-    const { controller, done } = start(() => Promise.resolve(queue.shift()!.connection), {
-      onListening: () => (++resyncs === 1 ? new Promise<void>(() => undefined) : undefined),
-    });
-    await waitForCondition(() => resyncs === 1);
+    const held = heldResyncs();
+    const { controller, done } = start(() => Promise.resolve(queue.shift()!.connection), { onListening: held.onListening });
+    await waitForCondition(() => held.started === 1);
 
     connections[0].fail();
-    await waitForCondition(() => resyncs === 2);
+    await waitForCondition(() => connections[1].listened().length === 2);
+    held.releaseAll();
+    await waitForCondition(() => held.started === 2);
 
     expect(connections[1].listened()).toEqual(['LISTEN alpha_change', 'LISTEN beta_change']);
+    held.releaseAll();
     controller.abort();
     await done;
   });
 
-  it('resolves firstListen once LISTEN is in place, before the resync runs', async () => {
+  it('never runs two resyncs at once, and runs one more after a run that LISTENs interrupted', async () => {
+    const connections = [fakeListenerConnection(), fakeListenerConnection(), fakeListenerConnection()];
+    const queue = [...connections];
+    const held = heldResyncs();
+    const { controller, done } = start(() => Promise.resolve(queue.shift()!.connection), { onListening: held.onListening });
+    await waitForCondition(() => held.started === 1);
+
+    connections[0].fail();
+    await waitForCondition(() => connections[1].listened().length === 2);
+    connections[1].fail();
+    await waitForCondition(() => connections[2].listened().length === 2);
+    expect(held.started).toBe(1);
+
+    held.releaseAll();
+    await waitForCondition(() => held.started === 2);
+    held.releaseAll();
+    await waitForCondition(() => held.running === 0);
+
+    expect(held.started).toBe(2);
+    expect(held.maxRunning).toBe(1);
+    controller.abort();
+    await done;
+  });
+
+  it('resolves done only after a running resync settles', async () => {
     const fake = fakeListenerConnection();
-    const { controller, firstListen, resyncs, done } = start(() => Promise.resolve(fake.connection));
+    const held = heldResyncs();
+    const { controller, done } = start(() => Promise.resolve(fake.connection), { onListening: held.onListening });
+    await waitForCondition(() => held.started === 1);
+    let finished = false;
+    void done.then(() => {
+      finished = true;
+    });
+    controller.abort();
+    await Promise.resolve();
+
+    expect(finished).toBe(false);
+    held.releaseAll();
+    await done;
+    expect(held.started).toBe(1);
+  });
+
+  it('resolves firstListen once LISTEN is in place', async () => {
+    const fake = fakeListenerConnection();
+    const { controller, firstListen, done } = start(() => Promise.resolve(fake.connection));
     await firstListen;
 
     expect(fake.listened()).toEqual(['LISTEN alpha_change', 'LISTEN beta_change']);
-    expect(resyncs()).toBe(0);
     controller.abort();
     await done;
+  });
+
+  it('leaves no abort listener of its own on the signal once firstListen settles', async () => {
+    const fake = fakeListenerConnection();
+    const controller = new AbortController();
+    const live = new Set<unknown>();
+    spyOn(controller.signal, 'addEventListener').mockImplementation(((_type: string, listener: unknown) => {
+      live.add(listener);
+    }) as typeof controller.signal.addEventListener);
+    spyOn(controller.signal, 'removeEventListener').mockImplementation(((_type: string, listener: unknown) => {
+      live.delete(listener);
+    }) as typeof controller.signal.removeEventListener);
+    let connects = 0;
+    const listener = listenWithReconnect({
+      name: 'TestListener',
+      channels: ['alpha_change'],
+      connect: () => (++connects === 1 ? Promise.resolve(fake.connection) : new Promise(() => undefined)),
+      onNotification: () => undefined,
+      onListening: () => undefined,
+      signal: controller.signal,
+    });
+    await listener.firstListen;
+    await Promise.resolve();
+
+    expect(live.size).toBe(1);
+    fake.fail();
+    await waitForCondition(() => connects === 2);
+    expect(live.size).toBe(0);
   });
 
   it('rejects firstListen with the first failure and keeps retrying', async () => {
@@ -273,7 +367,7 @@ describe('connectClientListener', () => {
 
   it('connects, listens on the client, and ends it on close while absorbing the errors it still emits', async () => {
     const { c, typed } = client();
-    const connection = await connectClientListener(typed);
+    const connection = await connectClientListener(() => typed);
     await connection.query('LISTEN alpha_change');
     connection.close();
     c.emit('error', new Error('Connection terminated unexpectedly'));
@@ -286,8 +380,22 @@ describe('connectClientListener', () => {
   it('ends a client whose connect fails and passes the failure on', async () => {
     const { c, typed } = client(() => Promise.reject(new Error('ECONNREFUSED')));
 
-    expect(await connectClientListener(typed).then(() => 'connected', (err: unknown) => String(err))).toBe('Error: ECONNREFUSED');
+    expect(await connectClientListener(() => typed).then(() => 'connected', (err: unknown) => String(err))).toBe('Error: ECONNREFUSED');
     expect(c.end).toHaveBeenCalledTimes(1);
     c.emit('error', new Error('late'));
+  });
+
+  it('builds a new client on every connect, so a reconnect never reuses an ended one', async () => {
+    const built: ReturnType<typeof client>[] = [];
+    const createClient = () => {
+      const next = client();
+      built.push(next);
+      return next.typed;
+    };
+    (await connectClientListener(createClient)).close();
+    await connectClientListener(createClient);
+
+    expect(built).toHaveLength(2);
+    expect(built.map(({ c }) => c.connect.mock.calls.length)).toEqual([1, 1]);
   });
 });
