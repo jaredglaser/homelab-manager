@@ -36,10 +36,53 @@ describe('CreateStackDialog', () => {
     expect(screen.getAllByText('Create Stack').length).toBeGreaterThan(0);
   });
 
-  it('Create Stack button is disabled when name is empty', () => {
-    render(<CreateStackDialog {...defaultProps} />);
+  it('keeps Create Stack on with the name empty, and pressing it asks for a name, focuses the field and sends nothing', async () => {
+    const user = setupUser();
+    const onSubmit = mock(() => {});
+    render(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} />);
     const btn = screen.getByRole('button', { name: 'Create Stack' });
-    expect(btn.hasAttribute('disabled')).toBe(true);
+    expect(btn.hasAttribute('disabled')).toBe(false);
+    await user.click(btn);
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this stack.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Stack Name'));
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('clears the message from Create Stack as a valid name is typed, without leaving the field', async () => {
+    const user = setupUser();
+    render(<CreateStackDialog {...defaultProps} />);
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    await screen.findByRole('alert');
+    const input = screen.getByLabelText('Stack Name');
+    await user.type(input, 'my-app');
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('runs the same check for Enter in the name field', async () => {
+    const user = setupUser();
+    const onSubmit = mock(() => {});
+    render(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText('Stack Name'), 'bad name{Enter}');
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Start with a letter, then use only letters, numbers, hyphens and underscores.',
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.clear(screen.getByLabelText('Stack Name'));
+    await user.type(screen.getByLabelText('Stack Name'), 'my-app{Enter}');
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ stackName: 'my-app', host: 'server1', autoDeploy: false }));
+  });
+
+  it('sends nothing for Enter while the stack is being created', async () => {
+    const user = setupUser();
+    const onSubmit = mock(() => {});
+    const view = render(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText('Stack Name'), 'my-app{Enter}');
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    view.rerender(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} isLoading={true} />);
+    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('shows error for invalid stack name starting with number', async () => {
@@ -51,7 +94,6 @@ describe('CreateStackDialog', () => {
       'Start with a letter, then use only letters, numbers, hyphens and underscores.',
     );
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('shows error for invalid stack name with spaces', async () => {
@@ -63,7 +105,6 @@ describe('CreateStackDialog', () => {
       'Start with a letter, then use only letters, numbers, hyphens and underscores.',
     );
     expect(input.getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('does not show error for valid stack name', () => {
@@ -156,27 +197,28 @@ describe('CreateStackDialog', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('says beside the button that a name is needed until the field is left', async () => {
+  it('says at the top of the dialog where to add a host when there is none to pick, with Create Stack off', async () => {
     const user = setupUser();
-    render(<CreateStackDialog {...defaultProps} />);
-    const footer = screen.getByRole('button', { name: 'Create Stack' }).parentElement;
-    expect(footer?.textContent).toContain('Enter a name for this stack.');
-    expect(screen.queryByRole('alert')).toBeNull();
-    await user.click(screen.getByLabelText('Stack Name'));
-    await user.tab();
-    expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this stack.');
-    expect(footer?.textContent).not.toContain('Enter a name for this stack.');
-  });
-
-  it('says where to add a host when there is none to pick', async () => {
-    const user = setupUser();
-    render(<CreateStackDialog {...defaultProps} hosts={[]} />);
-    const footer = screen.getByRole('button', { name: 'Create Stack' }).parentElement;
-    expect(footer?.querySelector('[data-slot="action-reason"]')?.textContent).toBe('Add a host under Settings, then Managed Hosts.');
-    await user.type(screen.getByLabelText('Stack Name'), 'my-app');
-    expect(footer?.querySelector('[data-slot="action-reason"]')?.textContent).toBe('Add a host under Settings, then Managed Hosts.');
+    const onSubmit = mock(() => {});
+    render(<CreateStackDialog {...defaultProps} hosts={[]} onSubmit={onSubmit} />);
+    const notice = screen.getByRole('alert');
+    expect(notice.textContent).toBe('Add a host under Settings, then Managed Hosts.');
+    expect(notice.compareDocumentPosition(screen.getByLabelText('Stack Name')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.type(screen.getByLabelText('Stack Name'), 'my-app{Enter}');
     expect(screen.queryByText('Select a target host.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('turns Create Stack on and drops the notice when a host arrives while open', async () => {
+    const user = setupUser();
+    const onSubmit = mock(() => {});
+    const view = render(<CreateStackDialog {...defaultProps} hosts={[]} onSubmit={onSubmit} />);
+    await user.type(screen.getByLabelText('Stack Name'), 'my-app');
+    view.rerender(<CreateStackDialog {...defaultProps} hosts={['server3']} onSubmit={onSubmit} />);
+    expect(screen.queryByText('Add a host under Settings, then Managed Hosts.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ stackName: 'my-app', host: 'server3', autoDeploy: false }));
   });
 
   it('sends the name without the spaces around it', async () => {
@@ -188,17 +230,42 @@ describe('CreateStackDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ stackName: 'my-app', host: 'server1', autoDeploy: false }));
   });
 
-  it('puts a name the server says is taken under the name field', async () => {
+  it('puts a name the server says is taken under the name field and clears it when the name is edited', async () => {
     const user = setupUser();
-    const view = render(<CreateStackDialog {...defaultProps} />);
+    const onSubmit = mock(() => {});
+    const view = render(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} />);
     await user.type(screen.getByLabelText('Stack Name'), 'my-app');
-    view.rerender(<CreateStackDialog {...defaultProps} error={{ message: 'A stack with this name already exists. Choose another name.', field: 'stackName' }} />);
+    await user.click(screen.getByRole('button', { name: 'Create Stack' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    const taken = { message: 'A stack with this name already exists. Choose another name.', field: 'stackName' };
+    view.rerender(<CreateStackDialog {...defaultProps} onSubmit={onSubmit} error={taken} />);
     expect((await screen.findByRole('alert')).textContent).toBe('A stack with this name already exists. Choose another name.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByLabelText('Stack Name').getAttribute('aria-invalid')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(false);
     await user.type(screen.getByLabelText('Stack Name'), '2');
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Create Stack' }).hasAttribute('disabled')).toBe(false);
+  });
+
+  it('puts a rejected name under the field, and a rejected host at the top of the dialog', async () => {
+    const view = render(<CreateStackDialog {...defaultProps} />);
+    view.rerender(<CreateStackDialog {...defaultProps} error={{ message: 'The value for "Stack name" was not accepted. Check it and try again.', field: 'stackName' }} />);
+    expect((await screen.findByRole('alert')).closest('[data-slot="field"]')).not.toBeNull();
+    view.rerender(<CreateStackDialog {...defaultProps} error={{ message: 'The value for "Target host" was not accepted. Check it and try again.', field: 'host' }} />);
+    expect(screen.getByText('The value for "Target host" was not accepted. Check it and try again.').closest('[data-slot="alert"]')).not.toBeNull();
+  });
+
+  it('drops a taken-name message when the dialog is closed and opened again', async () => {
+    const user = setupUser();
+    const taken = { message: 'A stack with this name already exists. Choose another name.', field: 'stackName' };
+    const view = render(<CreateStackDialog {...defaultProps} />);
+    await user.type(screen.getByLabelText('Stack Name'), 'my-app');
+    view.rerender(<CreateStackDialog {...defaultProps} error={taken} />);
+    await screen.findByRole('alert');
+    view.rerender(<CreateStackDialog {...defaultProps} open={false} error={null} />);
+    view.rerender(<CreateStackDialog {...defaultProps} error={null} />);
+    expect(await screen.findByLabelText('Stack Name')).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('calls onClose when Cancel is clicked', () => {

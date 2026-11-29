@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import type { UseFormRegisterReturn } from 'react-hook-form';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils/cn';
 
@@ -17,11 +16,6 @@ interface FieldProps {
   error?: string;
   className?: string;
   children: (control: FieldControlProps) => ReactNode;
-}
-
-export interface FieldIssue {
-  field: string;
-  message: string;
 }
 
 function FieldError({ id, children }: Readonly<{ id?: string; children: ReactNode }>) {
@@ -42,7 +36,8 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
       {error ? (
         <FieldError id={messageId}>{error}</FieldError>
       ) : (
-        <p id={hasMessage ? messageId : undefined} data-slot="field-hint" className="min-h-8 text-xs text-muted-foreground">
+        // Inline code in its taller monospace line box would make a hint line 1px taller than the message that replaces it.
+        <p id={hasMessage ? messageId : undefined} data-slot="field-hint" className="min-h-8 text-xs text-muted-foreground [&_code]:leading-none">
           {hint}
         </p>
       )}
@@ -50,43 +45,4 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
   );
 }
 
-/**
- * Why the action beside it is off while a field it needs is still empty and untouched. Once the field is left its own
- * message takes over, so a value being typed is never judged before the user leaves the field.
- */
-function blockedReason(
-  issues: readonly FieldIssue[],
-  state: { isTouched: (field: string) => boolean; isEmpty: (field: string) => boolean },
-): string | null {
-  return issues.find((issue) => !state.isTouched(issue.field) && state.isEmpty(issue.field))?.message ?? null;
-}
-
-/** A change to a field the user is not in, such as browser autofill, is judged as if the user had typed it and left. */
-function checkedOnFill<T extends UseFormRegisterReturn>(registration: T): T {
-  return {
-    ...registration,
-    onChange: async (event: { target: unknown; type?: unknown }) => {
-      await registration.onChange(event);
-      if (event.target !== document.activeElement) await registration.onBlur({ target: event.target, type: 'blur' });
-    },
-  };
-}
-
-function fieldIssues(result: { error?: { issues: readonly { path: readonly PropertyKey[]; message: string }[] } }): FieldIssue[] {
-  const byField = new Map<string, string>();
-  for (const issue of result.error?.issues ?? []) {
-    const field = String(issue.path[0] ?? '');
-    if (!byField.has(field)) byField.set(field, issue.message);
-  }
-  return [...byField].map(([field, message]) => ({ field, message }));
-}
-
-function ActionReason({ children, className }: Readonly<{ children: ReactNode; className?: string }>) {
-  return (
-    <p data-slot="action-reason" aria-live="polite" className={cn('text-xs text-muted-foreground', className)}>
-      {children}
-    </p>
-  );
-}
-
-export { Field, FieldError, ActionReason, blockedReason, checkedOnFill, fieldIssues };
+export { Field, FieldError };

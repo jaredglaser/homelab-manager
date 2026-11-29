@@ -314,22 +314,22 @@ describe('ManagedHostsCard', () => {
       expect(screen.getByLabelText('Docker group ID')).toBeDefined()
     })
 
-    it('Next is disabled on capabilities step when no capability selected', async () => {
+    it('stays on the capabilities step when Next is pressed with no capability selected', async () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
       await enterHostName(user)
-      // Uncheck Docker (default checked)
       await user.click(screen.getByLabelText('Docker capability'))
-      const nextBtn = screen.getByRole('button', { name: 'Next' })
-      expect(nextBtn.hasAttribute('disabled')).toBe(true)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect((await screen.findByRole('alert')).textContent).toBe('Select at least one capability.')
+      expect(screen.getByTestId('step-capabilities')).toBeDefined()
     })
 
-    it('Next is disabled on capabilities step until a host name is entered', async () => {
+    it('stays on the capabilities step when Next is pressed before a host name is entered', async () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
-      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
-      await enterHostName(user)
-      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
+      expect(screen.getByTestId('step-capabilities')).toBeDefined()
     })
 
     it('compose step shows compose file content', async () => {
@@ -352,15 +352,15 @@ describe('ManagedHostsCard', () => {
       expect(screen.getByLabelText('Agent port')).toBeDefined()
     })
 
-    it('Verify Connection button is disabled when the agent host is empty', async () => {
+    it('asks for the agent host when Verify Connection is pressed with it empty', async () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      const btn = screen.getByRole('button', { name: /Verify Connection/ })
-      expect(btn.hasAttribute('disabled')).toBe(true)
+      await user.click(screen.getByRole('button', { name: /Verify Connection/ }))
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter the host name or IP address of the agent.')
     })
 
     it('Verify Connection button is enabled when fields are filled', async () => {

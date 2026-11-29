@@ -168,24 +168,22 @@ describe('EditDialog', () => {
     expect(saveBtn.hasAttribute('disabled')).toBe(false)
   })
 
-  it('Save button is disabled when Agent URL is cleared', async () => {
+  it.each(['', '   '])('keeps Save on for the Agent URL %p, and pressing it shows the message, focuses the field and sends nothing', async (value) => {
     const user = setupUser()
-    render(<EditDialog {...defaultProps} />)
-    await user.clear(screen.getByLabelText('Edit Agent URL'))
+    const onConfirm = mock(() => undefined)
+    render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
+    const input = screen.getByLabelText('Edit Agent URL')
+    await user.clear(input)
+    if (value) await user.type(input, value)
     const saveBtn = screen.getByRole('button', { name: 'Save' })
-    expect(saveBtn.hasAttribute('disabled')).toBe(true)
+    expect(saveBtn.hasAttribute('disabled')).toBe(false)
+    await user.click(saveBtn)
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the full agent URL, such as https://192.168.1.10:9090.')
+    expect(document.activeElement).toBe(input)
+    expect(onConfirm).not.toHaveBeenCalled()
   })
 
-  it('Save button is disabled when Agent URL is whitespace-only', async () => {
-    const user = setupUser()
-    render(<EditDialog {...defaultProps} />)
-    await user.clear(screen.getByLabelText('Edit Agent URL'))
-    await user.type(screen.getByLabelText('Edit Agent URL'), '   ')
-    const saveBtn = screen.getByRole('button', { name: 'Save' })
-    expect(saveBtn.hasAttribute('disabled')).toBe(true)
-  })
-
-  it.each(['nas.local', 'not a url', '256.256.256.256:9090', 'ftp://example'])('explains that %p is not a full URL and blocks Save', async (value) => {
+  it.each(['nas.local', 'not a url', '256.256.256.256:9090', 'ftp://example'])('explains that %p is not a full URL and does not save', async (value) => {
     const user = setupUser()
     const onConfirm = mock(() => undefined)
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
@@ -195,22 +193,46 @@ describe('EditDialog', () => {
     await user.tab()
     expect((await screen.findByRole('alert')).textContent).toBe('Enter the full agent URL, such as https://192.168.1.10:9090.')
     expect(input.getAttribute('aria-invalid')).toBe('true')
-    const saveBtn = screen.getByRole('button', { name: 'Save' })
-    expect(saveBtn.hasAttribute('disabled')).toBe(true)
-    await user.click(saveBtn)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
-  it('holds the footer space of the Agent URL reason whether or not it shows, so the buttons stay put', async () => {
+  it('clears the message from Save as a valid URL is typed, without leaving the field', async () => {
     const user = setupUser()
-    render(<EditDialog {...defaultProps} host={makeHost({ agentUrl: '', status: 'pending' })} />)
-    const footer = screen.getByRole('button', { name: 'Save' }).parentElement!
-    const message = 'Enter the full agent URL, such as https://192.168.1.10:9090.'
-    expect(footer.querySelector('[data-slot="action-reason"]')?.textContent).toBe(message)
-    expect(footer.querySelector('[aria-hidden="true"]')?.textContent).toBe(message)
-    await user.type(screen.getByLabelText('Edit Agent URL'), 'https://10.0.0.1:9090')
-    expect(footer.querySelector('[data-slot="action-reason"]')?.textContent).toBe('')
-    expect(footer.querySelector('[aria-hidden="true"]')?.textContent).toBe(message)
+    render(<EditDialog {...defaultProps} />)
+    const input = screen.getByLabelText('Edit Agent URL')
+    await user.clear(input)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    await user.type(input, 'https://10.0.0.1:9090')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('runs the same check for Enter in the Agent URL field', async () => {
+    const user = setupUser()
+    const onConfirm = mock(() => undefined)
+    render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
+    const input = screen.getByLabelText('Edit Agent URL')
+    await user.clear(input)
+    await user.type(input, 'nas.local{Enter}')
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the full agent URL, such as https://192.168.1.10:9090.')
+    expect(onConfirm).not.toHaveBeenCalled()
+    await user.clear(input)
+    await user.type(input, 'https://[[fe80::1]:9090{Enter}')
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(1, 'server1', 'https://[fe80::1]:9090'))
+  })
+
+  it('drops a message when the dialog is closed and opened again', async () => {
+    const user = setupUser()
+    const view = render(<EditDialog {...defaultProps} />)
+    await user.clear(screen.getByLabelText('Edit Agent URL'))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    view.rerender(<EditDialog {...defaultProps} open={false} host={null} />)
+    view.rerender(<EditDialog {...defaultProps} />)
+    expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://192.168.1.10:9090')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('clears the Agent URL message once the URL is valid', async () => {
@@ -222,7 +244,6 @@ describe('EditDialog', () => {
     await screen.findByRole('alert')
     await user.type(input, 'https://10.0.0.1:9090')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false)
   })
 
   it('calls onConfirm with hostId, the unchanged host name, and trimmed agentUrl', async () => {
@@ -279,14 +300,13 @@ describe('EditDialog', () => {
     expect(cancelBtn.hasAttribute('disabled')).toBe(true)
   })
 
-  it('does not call onConfirm when there is no host, even with a URL typed in', async () => {
+  it('keeps Save off and sends nothing when there is no host, even with a URL typed in', async () => {
     const user = setupUser()
     const onConfirm = mock(() => undefined)
     render(<EditDialog {...defaultProps} host={null} onConfirm={onConfirm} />)
-    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
-    await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.1:9090')
+    await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.1:9090{Enter}')
     const saveBtn = screen.getByRole('button', { name: 'Save' })
-    expect(saveBtn.hasAttribute('disabled')).toBe(false)
+    expect(saveBtn.hasAttribute('disabled')).toBe(true)
     await user.click(saveBtn)
     expect(onConfirm).not.toHaveBeenCalled()
   })

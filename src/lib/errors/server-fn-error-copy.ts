@@ -31,7 +31,7 @@ export interface ServerFailureCopyOptions {
 
 export interface ServerFailureCopy {
   message: string;
-  /** Set only when the message belongs under that field rather than beside the action. */
+  /** Set only when the message belongs under that field rather than at the top of the form. */
   field: string | null;
 }
 
@@ -41,7 +41,7 @@ export function serverFailureCopy(err: unknown, { labels, taken, fallback }: Ser
   if (err.code === 'name_taken' && taken) return { message: taken, field: err.field };
   if (err.code === 'invalid_input') {
     const label = err.field === null ? undefined : labels[err.field];
-    return { message: label ? valueRejectedMessage(label) : UNNAMED_VALUE_REJECTED_MESSAGE, field: null };
+    return label ? { message: valueRejectedMessage(label), field: err.field } : { message: UNNAMED_VALUE_REJECTED_MESSAGE, field: null };
   }
   return { message: fallback, field: null };
 }

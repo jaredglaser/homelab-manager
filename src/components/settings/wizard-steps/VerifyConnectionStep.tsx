@@ -1,32 +1,28 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useFormContext } from 'react-hook-form'
-import { checkedOnFill, ActionReason, Field } from '@/components/ui/field'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Plus } from 'lucide-react'
 import { Spinner } from '@/components/ui/spinner'
 import { DocLink } from '@/components/shared/DocLink'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import type { AddHostFormValues } from '@/components/settings/add-host-form'
+import type { VerifyStepValues } from '@/components/settings/add-host-form'
 
 interface VerifyConnectionStepProps {
   isProvisioning: boolean
   canVerify: boolean
-  blockedReason: string | null
   error: TlsFailureGuidance | null
-  onVerify: () => void
   onCancel: () => void
 }
 
 export default function VerifyConnectionStep({
   isProvisioning,
   canVerify,
-  blockedReason,
   error,
-  onVerify,
   onCancel,
 }: VerifyConnectionStepProps) {
-  const { register, formState: { errors } } = useFormContext<AddHostFormValues>()
+  const { register, formState: { errors } } = useFormContext<VerifyStepValues>()
 
   return (
     <div className="flex flex-col gap-3" data-testid="step-verify">
@@ -38,17 +34,16 @@ export default function VerifyConnectionStep({
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Field id="wizard-agent-host" label="Agent host or IP" error={errors.agentHost?.message} className="sm:col-span-2">
           {(control) => (
-            <Input {...control} placeholder="192.168.1.10" disabled={isProvisioning} {...checkedOnFill(register('agentHost'))} />
+            <Input {...control} placeholder="192.168.1.10" disabled={isProvisioning} {...register('agentHost')} />
           )}
         </Field>
         <Field id="wizard-agent-port" label="Agent port" error={errors.agentPort?.message}>
           {(control) => (
-            <Input {...control} placeholder="9090" inputMode="numeric" disabled={isProvisioning} {...checkedOnFill(register('agentPort'))} />
+            <Input {...control} placeholder="9090" inputMode="numeric" disabled={isProvisioning} {...register('agentPort')} />
           )}
         </Field>
       </div>
       <div className="flex items-start justify-end gap-2">
-        {blockedReason && !isProvisioning && <ActionReason className="min-w-0 self-center">{blockedReason}</ActionReason>}
         {isProvisioning && (
           <Button size="sm" variant="outline" onClick={onCancel} data-testid="cancel-provisioning">
             Cancel
@@ -57,8 +52,8 @@ export default function VerifyConnectionStep({
         <Button
           size="sm"
           className="shrink-0"
+          type="submit"
           disabled={!canVerify || isProvisioning}
-          onClick={onVerify}
         >
           {isProvisioning ? <Spinner className="size-3.5" /> : <Plus size={14} />}
           {isProvisioning ? 'Verifying…' : 'Verify Connection'}
@@ -77,7 +72,7 @@ export default function VerifyConnectionStep({
                 See the <DocLink anchor={error.docAnchor}>TLS recovery steps</DocLink> in the self-hosting guide.
               </p>
             )}
-            <Button size="sm" variant="outline" onClick={onVerify} disabled={isProvisioning} data-testid="rerun-provisioning">
+            <Button type="submit" size="sm" variant="outline" disabled={!canVerify || isProvisioning} data-testid="rerun-provisioning">
               {isProvisioning ? <Spinner className="size-3.5" /> : <Plus size={14} />}
               Re-run provisioning
             </Button>

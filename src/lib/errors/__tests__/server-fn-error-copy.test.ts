@@ -66,11 +66,11 @@ describe('serverFailureCopy', () => {
     errorSpy.mockRestore();
   });
 
-  it('names the rejected field by the label the form shows it under', () => {
+  it('puts a rejected field under that field, named by the label the form shows it under', () => {
     const err = new TaggedServerError('invalid_input', 'The value for "name" was not accepted. Check it and try again.', 'name');
     expect(serverFailureCopy(err, { labels, fallback: FALLBACK })).toEqual({
       message: 'The value for "Host name" was not accepted. Check it and try again.',
-      field: null,
+      field: 'name',
     });
   });
 
@@ -79,7 +79,7 @@ describe('serverFailureCopy', () => {
     ['no field', null],
   ])('words a rejection of %s without naming one', (_label, field) => {
     const err = new TaggedServerError('invalid_input', 'server copy', field);
-    expect(serverFailureCopy(err, { labels, fallback: FALLBACK }).message).toBe(UNNAMED_VALUE_REJECTED_MESSAGE);
+    expect(serverFailureCopy(err, { labels, fallback: FALLBACK })).toEqual({ message: UNNAMED_VALUE_REJECTED_MESSAGE, field: null });
     expect(UNNAMED_VALUE_REJECTED_MESSAGE).toBe('One of the values was not accepted. Check what you entered and try again.');
   });
 

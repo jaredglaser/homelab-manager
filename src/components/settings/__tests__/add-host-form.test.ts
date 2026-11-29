@@ -1,22 +1,28 @@
 import { describe, expect, it } from 'bun:test'
 import {
   ADD_HOST_FORM_DEFAULTS,
-  addHostFormSchema,
+  capabilitiesStepSchema,
   firstContactAgentUrl,
-  addHostStepIssues,
+  verifyStepSchema,
+  zfsSetupStepSchema,
   type AddHostFormValues,
 } from '@/components/settings/add-host-form'
 import { rotateHostTlsSchema } from '@/data/hosts/schemas'
 
+// Each step is checked by its own form, and ZFS Setup only on a ZFS host, so this joins what the wizard would show.
 function messagesFor(overrides: Partial<AddHostFormValues>): Record<string, string> {
-  const result = addHostFormSchema.safeParse({ ...ADD_HOST_FORM_DEFAULTS, agentHost: '192.168.1.10', name: 'dev-box', ...overrides })
-  if (result.success) return {}
+  const values = { ...ADD_HOST_FORM_DEFAULTS, agentHost: '192.168.1.10', name: 'dev-box', ...overrides }
+  const issues = [
+    ...capabilitiesStepSchema.safeParse(values).error?.issues ?? [],
+    ...verifyStepSchema.safeParse(values).error?.issues ?? [],
+    ...(values.zfs ? zfsSetupStepSchema(values.docker).safeParse(values).error?.issues ?? [] : []),
+  ]
   const messages: Record<string, string> = {}
-  for (const issue of result.error.issues) messages[String(issue.path[0])] ??= issue.message
+  for (const issue of issues) messages[String(issue.path[0])] ??= issue.message
   return messages
 }
 
-describe('addHostFormSchema', () => {
+describe('the Add Host step schemas', () => {
   it('accepts a complete Docker host', () => {
     expect(messagesFor({})).toEqual({})
   })
@@ -101,26 +107,12 @@ describe('addHostFormSchema', () => {
   })
 })
 
-describe('addHostStepIssues', () => {
-  it('judges a step by its own fields only', () => {
-    const values = { ...ADD_HOST_FORM_DEFAULTS, name: 'dev-box' }
-    expect(addHostStepIssues('Capabilities', values)).toEqual([])
-    expect(addHostStepIssues('Verify Connection', values)).toEqual([
-      { field: 'agentHost', message: 'Enter the host name or IP address of the agent.' },
+describe('zfsSetupStepSchema', () => {
+  it('asks for the Docker group id only with Docker on', () => {
+    const ids = { hlmZfsUid: '995', hlmZfsGid: '994', dockerGid: '' }
+    expect(zfsSetupStepSchema(false).safeParse(ids).success).toBe(true)
+    expect(zfsSetupStepSchema(true).safeParse(ids).error?.issues.map((issue) => issue.message)).toEqual([
+      'Enter the number after docker:x: in the output of getent group docker.',
     ])
-    expect(addHostStepIssues('Capabilities', { ...values, name: 'my host' })).toEqual([
-      { field: 'name', message: 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.' },
-    ])
-  })
-
-  it('treats a step with no fields as valid', () => {
-    expect(addHostStepIssues('Compose File', ADD_HOST_FORM_DEFAULTS)).toEqual([])
-    expect(addHostStepIssues('Configuration', ADD_HOST_FORM_DEFAULTS)).toEqual([])
-  })
-
-  it('lists the issues in the order the fields appear on screen', () => {
-    const values = { ...ADD_HOST_FORM_DEFAULTS, name: 'dev-box', zfs: true, hlmZfsUid: '995' }
-    expect(addHostStepIssues('ZFS Setup', values).map((issue) => issue.field)).toEqual(['hlmZfsGid', 'dockerGid'])
-    expect(addHostStepIssues('ZFS Setup', { ...values, hlmZfsGid: '994', dockerGid: '999' })).toEqual([])
   })
 })

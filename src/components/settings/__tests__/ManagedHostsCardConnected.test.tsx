@@ -993,13 +993,13 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       await waitFor(() => expect(screen.getByTestId('step-capabilities')).toBeDefined())
       expect(screen.getByText('A host with this name already exists. Choose another name.').getAttribute('role')).toBe('alert')
       expect(screen.queryByText(/A host named "server1"/)).toBeNull()
-      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
+      expect(screen.getByLabelText('Host Name').getAttribute('aria-invalid')).toBe('true')
     } finally {
       errorSpy.mockRestore()
     }
   })
 
-  it('names the field the server input check refused, by its label', async () => {
+  it('puts the field the server input check refused under that field on the first step, by its label', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       createPendingHostResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "name" was not accepted. Check it and try again.', 'name'))
@@ -1008,7 +1008,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       renderCard()
       await user.type(screen.getByLabelText('Host Name'), 'newhost')
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).toBeDefined()
+      expect((await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).closest('[data-testid="step-capabilities"]')).not.toBeNull()
     } finally {
       errorSpy.mockRestore()
     }

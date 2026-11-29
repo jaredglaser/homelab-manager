@@ -10,7 +10,7 @@ import {
   DialogBody,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { checkedOnFill, ActionReason, Field, blockedReason, fieldIssues } from '@/components/ui/field'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { agentUrlSchema } from '@/data/hosts/schemas'
 import type { HostListItem } from '@/lib/hosts/host-utils'
@@ -55,20 +55,12 @@ interface EditDialogProps {
 
 const editHostFormSchema = z.object({ agentUrl: z.string().trim().pipe(agentUrlSchema) })
 type EditHostFormValues = z.infer<typeof editHostFormSchema>
-// Every reason this footer can show is the empty-URL one, so reserving its wrapped height keeps the buttons from moving when it clears.
-const AGENT_URL_REASON = fieldIssues(editHostFormSchema.safeParse({ agentUrl: '' }))[0]?.message ?? ''
 
 export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditDialogProps) {
   const form = useForm<EditHostFormValues>({
     mode: 'onTouched',
     values: { agentUrl: host?.agentUrl ?? '' },
     resolver: zodResolver(editHostFormSchema),
-  })
-  const values = form.watch()
-  const check = editHostFormSchema.safeParse(values)
-  const reason = blockedReason(fieldIssues(check), {
-    isTouched: () => Boolean(form.formState.touchedFields.agentUrl),
-    isEmpty: () => values.agentUrl.trim() === '',
   })
 
   const handleSave = form.handleSubmit(({ agentUrl }) => {
@@ -80,30 +72,28 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
     <Dialog open={open} busy={isUpdating} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
         <DialogTitle>Edit Host</DialogTitle>
-        <DialogBody className="flex flex-col gap-4 pt-1">
-          <Field
-            id="edit-host-name"
-            label="Host Name"
-            hint="Name is fixed after enrollment. To rename, remove and re-add the host."
-          >
-            {(control) => <Input {...control} value={host?.name ?? ''} disabled aria-label="Edit Host Name" />}
-          </Field>
-          <Field id="edit-agent-url" label="Agent URL" error={form.formState.errors.agentUrl?.message}>
-            {(control) => (
-              <Input {...control} disabled={isUpdating} aria-label="Edit Agent URL" {...checkedOnFill(form.register('agentUrl'))} />
-            )}
-          </Field>
-        </DialogBody>
-        <DialogFooter>
-          <div className="mr-auto grid min-w-0 pl-4">
-            <span aria-hidden="true" className="invisible col-start-1 row-start-1 text-xs">{AGENT_URL_REASON}</span>
-            <ActionReason className="col-start-1 row-start-1">{reason}</ActionReason>
-          </div>
-          <Button variant="ghost" className="shrink-0" onClick={onClose}>Cancel</Button>
-          <Button className="shrink-0" onClick={() => { void handleSave() }} disabled={!check.success}>
-            {isUpdating ? <Spinner className="size-4" /> : 'Save'}
-          </Button>
-        </DialogFooter>
+        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleSave(event) }}>
+          <DialogBody className="flex flex-col gap-4 pt-1">
+            <Field
+              id="edit-host-name"
+              label="Host Name"
+              hint="Name is fixed after enrollment. To rename, remove and re-add the host."
+            >
+              {(control) => <Input {...control} value={host?.name ?? ''} disabled aria-label="Edit Host Name" />}
+            </Field>
+            <Field id="edit-agent-url" label="Agent URL" error={form.formState.errors.agentUrl?.message}>
+              {(control) => (
+                <Input {...control} disabled={isUpdating} aria-label="Edit Agent URL" {...form.register('agentUrl')} />
+              )}
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={!host}>
+              {isUpdating ? <Spinner className="size-4" /> : 'Save'}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
