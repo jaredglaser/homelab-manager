@@ -1,0 +1,194 @@
+import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import type { Pool, PoolClient } from 'pg';
+import { connectPooledListener, listenWithReconnect, type PgListenerOptions } from '@/lib/database/pg-listener';
+import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
+
+let delays: number[];
+let timeoutSpy: { mockRestore: () => void };
+let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
+
+beforeEach(() => {
+  delays = [];
+  timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+    if (ms !== undefined && ms >= 500) delays.push(ms);
+    queueMicrotask(fn);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout);
+  errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  timeoutSpy.mockRestore();
+  errorSpy.mockRestore();
+});
+
+function start(connect: PgListenerOptions['connect'], overrides: Partial<PgListenerOptions> = {}) {
+  const controller = new AbortController();
+  const notifications: [string, string | undefined][] = [];
+  let resyncs = 0;
+  const done = listenWithReconnect({
+    name: 'TestListener',
+    channels: ['alpha_change', 'beta_change'],
+    connect,
+    onNotification: (channel, payload) => notifications.push([channel, payload]),
+    onListening: () => {
+      resyncs++;
+    },
+    signal: controller.signal,
+    ...overrides,
+  });
+  return { controller, notifications, resyncs: () => resyncs, done };
+}
+
+describe('listenWithReconnect', () => {
+  it('listens on every channel, resyncs once listening, and forwards only its own channels', async () => {
+    const fake = fakeListenerConnection();
+    const { controller, notifications, resyncs, done } = start(() => Promise.resolve(fake.connection));
+    await waitForCondition(() => resyncs() === 1);
+
+    fake.notify('alpha_change', 'a');
+    fake.notify('settings_change', 'x');
+    fake.notify('beta_change');
+
+    expect(fake.listened()).toEqual(['LISTEN alpha_change', 'LISTEN beta_change']);
+    expect(notifications).toEqual([['alpha_change', 'a'], ['beta_change', undefined]]);
+    controller.abort();
+    await done;
+  });
+
+  it('closes a lost connection, listens again on a new one and resyncs again', async () => {
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
+    const queue = [...connections];
+    const { controller, notifications, resyncs, done } = start(() => Promise.resolve(queue.shift()!.connection));
+    await waitForCondition(() => resyncs() === 1);
+
+    connections[0].fail(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }));
+    await waitForCondition(() => resyncs() === 2);
+    connections[0].notify('alpha_change');
+    connections[1].notify('beta_change');
+
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
+    expect(connections[1].listened()).toEqual(['LISTEN alpha_change', 'LISTEN beta_change']);
+    expect(notifications).toEqual([['beta_change', undefined]]);
+    expect(delays).toEqual([500]);
+    controller.abort();
+    await done;
+  });
+
+  it('backs off on each failed attempt and starts over once it listens', async () => {
+    let attempts = 0;
+    const connections: FakeListenerConnection[] = [];
+    const { controller, resyncs, done } = start(() => {
+      attempts++;
+      if (attempts <= 3 || attempts === 5) return Promise.reject(new Error('ECONNREFUSED'));
+      const fake = fakeListenerConnection();
+      connections.push(fake);
+      return Promise.resolve(fake.connection);
+    });
+    await waitForCondition(() => resyncs() === 1);
+    connections[0].fail();
+    await waitForCondition(() => resyncs() === 2);
+
+    expect(delays).toEqual([500, 1000, 2000, 500, 1000]);
+    controller.abort();
+    await done;
+  });
+
+  it('closes a connection whose LISTEN fails and retries', async () => {
+    const broken = fakeListenerConnection();
+    broken.query.mockImplementation(() => Promise.reject(new Error('Connection terminated unexpectedly')));
+    const healthy = fakeListenerConnection();
+    const queue = [broken, healthy];
+    const { controller, resyncs, done } = start(() => Promise.resolve(queue.shift()!.connection));
+    await waitForCondition(() => resyncs() === 1);
+
+    expect(broken.close).toHaveBeenCalledTimes(1);
+    expect(healthy.listened()).toHaveLength(2);
+    controller.abort();
+    await done;
+  });
+
+  it('keeps listening when the resync throws', async () => {
+    const fake = fakeListenerConnection();
+    const { controller, notifications, done } = start(() => Promise.resolve(fake.connection), {
+      onListening: () => {
+        throw new Error('load failed');
+      },
+    });
+    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+    fake.notify('alpha_change');
+
+    expect(notifications).toHaveLength(1);
+    expect(String(errorSpy.mock.calls[0][0])).toContain('Resync after LISTEN failed');
+    controller.abort();
+    await done;
+  });
+
+  it('closes the connection on abort and stops reconnecting', async () => {
+    const fake = fakeListenerConnection();
+    let attempts = 0;
+    const { controller, resyncs, done } = start(() => {
+      attempts++;
+      return Promise.resolve(fake.connection);
+    });
+    await waitForCondition(() => resyncs() === 1);
+
+    controller.abort();
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    await done;
+    fake.fail();
+    expect(attempts).toBe(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('closes a connection that arrives after the abort, without listening on it', async () => {
+    const fake = fakeListenerConnection();
+    let hand: (() => void) | undefined;
+    const { controller, resyncs, done } = start(
+      () => new Promise((resolve) => { hand = () => resolve(fake.connection); }),
+    );
+    controller.abort();
+    hand!();
+    await done;
+
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(fake.listened()).toEqual([]);
+    expect(resyncs()).toBe(0);
+  });
+});
+
+describe('connectPooledListener', () => {
+  function poolClient() {
+    const client = Object.assign(new EventEmitter(), {
+      query: mock(() => Promise.resolve({ rows: [] })),
+      release: mock<(destroy?: boolean) => void>(() => undefined),
+    });
+    const pool = { connect: () => Promise.resolve(client as unknown as PoolClient) } as unknown as Pick<Pool, 'connect'>;
+    return { client, pool };
+  }
+
+  it('destroys the connection on close and absorbs the errors a terminated connection still emits', async () => {
+    const { client, pool } = poolClient();
+    const connection = await connectPooledListener(pool);
+    const seen: string[] = [];
+    connection.onError((err) => seen.push(err.message));
+    connection.onNotification((message) => seen.push(message.channel));
+    client.emit('notification', { channel: 'alpha_change' });
+    client.emit('error', new Error('terminating connection due to administrator command'));
+    connection.close();
+    client.emit('error', new Error('Connection terminated unexpectedly'));
+    client.emit('notification', { channel: 'alpha_change' });
+
+    expect(seen).toEqual(['alpha_change', 'terminating connection due to administrator command']);
+    expect(client.release).toHaveBeenCalledWith(true);
+  });
+
+  it('runs queries on the pooled client', async () => {
+    const { client, pool } = poolClient();
+    const connection = await connectPooledListener(pool);
+    await connection.query('LISTEN alpha_change');
+    expect(client.query).toHaveBeenCalledWith('LISTEN alpha_change');
+  });
+});
