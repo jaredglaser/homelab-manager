@@ -58,6 +58,7 @@ const EXPECTED: Record<string, readonly Role[] | typeof SIGNED_OUT> = {
   'src/data/zfs/functions.tsx:confirmZfsNodeHostKey': ['admin'],
   'src/data/zfs/functions.tsx:createZfsNode': ['admin'],
   'src/data/zfs/functions.tsx:getHistoricalZFSStats': ['admin', 'operator', 'viewer'],
+  'src/data/zfs/functions.tsx:getZfsLastSamples': ['admin', 'operator', 'viewer'],
   'src/data/zfs/functions.tsx:getZfsNodeSetupScript': ['admin'],
   'src/data/zfs/functions.tsx:listZfsNodes': ['admin', 'operator', 'viewer'],
   'src/data/zfs/functions.tsx:removeZfsNode': ['admin'],

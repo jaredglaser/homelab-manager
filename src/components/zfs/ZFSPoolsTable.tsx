@@ -34,6 +34,8 @@ export interface ZFSTableRow {
   badge?: { label: string; tooltip?: string };
   /** Shown in the host's panel, above its pools. */
   notice?: string;
+  /** The host's rows are its last data, not a live sample. */
+  old?: boolean;
   canExpand: boolean;
   /** Counts needed for auto-expand logic */
   totalHosts?: number;
@@ -71,9 +73,11 @@ interface ZFSPoolsTableProps {
   isStale: boolean;
   /** Notices by node name, for nodes whose collection is not running normally. */
   nodeNotices?: ReadonlyMap<string, string>;
+  oldHosts?: ReadonlySet<string>;
 }
 
 const NO_NOTICES: ReadonlyMap<string, string> = new Map();
+const NO_HOSTS: ReadonlySet<string> = new Set();
 
 function emptyHost(hostName: string): ZFSHostStats {
   return {
@@ -90,6 +94,7 @@ export default function ZFSPoolsTable({
   error,
   isStale,
   nodeNotices = NO_NOTICES,
+  oldHosts = NO_HOSTS,
 }: Readonly<ZFSPoolsTableProps>) {
   const {
     isZfsHostExpanded,
@@ -118,8 +123,8 @@ export default function ZFSPoolsTable({
       a.hostName.localeCompare(b.hostName),
     );
 
-    return sortedHosts.map((host) => buildHostRow(host, totalHosts, nodeNotices.get(host.hostName)));
-  }, [hostHierarchy, nodeNotices]);
+    return sortedHosts.map((host) => buildHostRow(host, totalHosts, nodeNotices.get(host.hostName), oldHosts.has(host.hostName)));
+  }, [hostHierarchy, nodeNotices, oldHosts]);
 
   /** Host-level expansion state only */
   const expandedState = useMemo<ExpandedState>(() => {
@@ -233,11 +238,14 @@ export default function ZFSPoolsTable({
   );
 
   const rowClassName = useCallback((row: ZFSTableRow) => {
-    if (row.type === 'host') {
-      return 'bg-level1!';
-    }
-    return '';
+    if (row.type !== 'host') return '';
+    return row.old ? 'bg-level1! *:opacity-60' : 'bg-level1!';
   }, []);
+
+  const rowAttributes = useCallback(
+    (row: ZFSTableRow): Record<`data-${string}`, string> => (row.old ? { 'data-old': 'true' } : {}),
+    [],
+  );
 
   /** Host detail panel: a nested DataTable of pool rows */
   const renderDetailPanel = useCallback(
@@ -252,14 +260,16 @@ export default function ZFSPoolsTable({
       return (
         <>
           {notice}
-          <PoolSubTable
-            pools={row.children}
-            columns={columns}
-            isPoolExpanded={isPoolExpanded}
-            togglePoolExpanded={togglePoolExpanded}
-            isVdevExpanded={isVdevExpanded}
-            toggleVdevExpanded={toggleVdevExpanded}
-          />
+          <div className={row.old ? 'opacity-60' : undefined} data-old={row.old ? 'true' : undefined} data-testid={`zfs-pools-${row.name}`}>
+            <PoolSubTable
+              pools={row.children}
+              columns={columns}
+              isPoolExpanded={isPoolExpanded}
+              togglePoolExpanded={togglePoolExpanded}
+              isVdevExpanded={isVdevExpanded}
+              toggleVdevExpanded={toggleVdevExpanded}
+            />
+          </div>
         </>
       );
     },
@@ -300,6 +310,7 @@ export default function ZFSPoolsTable({
         onExpandedChange={handleExpandedChange}
         metricGroups={METRIC_GROUPS}
         rowClassName={rowClassName}
+        rowAttributes={rowAttributes}
         enableSorting={false}
       />
     </div>

@@ -2,7 +2,7 @@ import type { ZFSStatsRow } from '@/types/zfs';
 import type { ZfsNodeSummary } from '@/lib/zfs/node-state';
 import type { CreateZfsNodeResult, ScanZfsNodeResult, VerifyZfsNodeResult } from '@/data/zfs/handlers';
 import { buildSetupScript } from '@/lib/zfs/node-setup-script';
-import { generateZFSHistory } from '@/lib/mock/generators/zfs';
+import { generateZFSHistory, generateZFSSnapshot } from '@/lib/mock/generators/zfs';
 import { ZFS_ENTITIES } from '@/lib/mock/entities';
 
 const MAX_HISTORY_SECONDS = 3600;
@@ -20,6 +20,11 @@ export const getHistoricalZFSStats = async (opts?: {
   const seconds = Math.min(opts?.data?.seconds ?? 60, MAX_HISTORY_SECONDS);
   return generateZFSHistory(seconds);
 };
+
+export function getZfsLastSamples(data: { hosts: string[] }): Promise<ZFSStatsRow[]> {
+  const hosts = new Set(data.hosts);
+  return Promise.resolve(generateZFSSnapshot(new Date()).filter((row) => hosts.has(row.host)));
+}
 
 function mockNodes(): ZfsNodeSummary[] {
   const names = [...new Set(ZFS_ENTITIES.map((entity) => entity.host))].sort((a, b) => a.localeCompare(b));

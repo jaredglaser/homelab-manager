@@ -5,10 +5,16 @@ export const getHistoricalZFSStatsSchema = z.object({
   seconds: z.number().int().positive().optional().default(60),
 });
 
+const ZFS_NODE_NAME = /^[A-Za-z0-9_-]+$/;
+
+export const getZfsLastSamplesSchema = z.object({
+  hosts: z.array(z.string().min(1).max(100).regex(ZFS_NODE_NAME)).max(500),
+});
+
 const HOST_ADDRESS = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[?[0-9A-Fa-f:.]+\]?)$/;
 
 export const createZfsNodeSchema = z.object({
-  name: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/, 'Use only letters, numbers, hyphens and underscores.'),
+  name: z.string().trim().min(1).max(100).regex(ZFS_NODE_NAME, 'Use only letters, numbers, hyphens and underscores.'),
   address: z.string().trim().min(1).max(253).regex(HOST_ADDRESS, 'Enter a host name or IP address.'),
   port: z.number().int().min(1).max(65535).default(22),
   allowedFrom: z

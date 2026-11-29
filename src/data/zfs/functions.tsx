@@ -8,6 +8,7 @@ import {
   confirmZfsNodeHostKeySchema,
   createZfsNodeSchema,
   getHistoricalZFSStatsSchema,
+  getZfsLastSamplesSchema,
   zfsNodeIdSchema,
 } from '@/data/zfs/schemas';
 import type {
@@ -37,6 +38,14 @@ export const getHistoricalZFSStats = createServerFn()
       console.error('[getHistoricalZFSStats] Failed to fetch historical data:', err);
       return [];
     }
+  });
+
+export const getZfsLastSamples = createServerFn()
+  .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
+  .validator(getZfsLastSamplesSchema)
+  .handler(async ({ context, data }): Promise<ZFSStatsRow[]> => {
+    const { StatsRepository } = await import('@/lib/database/repositories/stats-repository');
+    return await new StatsRepository(context.pool).getZFSLastSamples(data.hosts);
   });
 
 async function loadZfsNodeDeps(): Promise<ZfsNodeHandlerDeps> {

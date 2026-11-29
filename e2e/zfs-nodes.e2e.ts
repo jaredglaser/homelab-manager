@@ -163,3 +163,29 @@ test('drops a removed node off the ZFS page, with its pools and charts', async (
   await expect(page.getByText('pve2/tank', { exact: true })).toHaveCount(0);
   await expect(page.getByText('nas01', { exact: true })).toHaveCount(0);
 });
+
+test('keeps the last sample of a node that stopped two minutes ago, muted, under its notice', async ({ page }) => {
+  const stoppedAt = Date.now() - 120_000;
+  await overrideServerFn(page, 'listZfsNodes', [
+    { ...node('influxdb_missing'), lastSuccessAt: stoppedAt },
+    { ...node('key_refused', null), id: 2, name: 'pve2' },
+  ]);
+  await overrideServerFn(page, 'getHistoricalZFSStats', []);
+  await overrideServerFn(page, 'getZfsLastSamples', [{ ...tankHistory('pve1')[0], time: stoppedAt }]);
+  await page.goto('/zfs');
+
+  const pve1 = page.locator('[role="button"]').filter({ hasText: 'pve1' });
+  await expect(pve1.getByText('1 pool')).toBeVisible();
+  await expect(pve1).toHaveAttribute('data-old', 'true');
+  await expect(pve1).toContainText('ops/s');
+  const pools = page.getByTestId('zfs-pools-pve1');
+  await expect(pools).toHaveAttribute('data-old', 'true');
+  await expect(pools.getByText('tank', { exact: true })).toBeVisible();
+  await expect(pools).toContainText('10ops/s');
+  await expect(page.getByTestId('zfs-node-notice-pve1')).toContainText('Showing the last data, from');
+
+  const pve2 = page.locator('[role="button"]').filter({ hasText: 'pve2' });
+  await expect(pve2.getByText('0 pools')).toBeVisible();
+  await expect(pve2).not.toHaveAttribute('data-old');
+  await expect(page.getByTestId('zfs-node-notice-pve2')).toHaveText("pve2 refused the app's key. Run the setup script on the node again.");
+});

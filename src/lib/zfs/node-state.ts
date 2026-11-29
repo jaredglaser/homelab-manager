@@ -30,10 +30,6 @@ export interface ZfsNodeSummary {
 
 export type ZfsNodeFailure = Exclude<ZfsNodeState, 'pending' | 'ok'>;
 
-function lastData(lastSuccessAt: number | null, formatTime: (ms: number) => string): string {
-  return lastSuccessAt === null ? '' : ` Showing the last data, from ${formatTime(lastSuccessAt)}.`;
-}
-
 export function hostKeyConfirmMessage(name: string, fingerprint: string): string {
   return `Confirm this is ${name}'s host key: ${fingerprint} Compare it with the output of the last line of the setup script.`;
 }
@@ -51,34 +47,45 @@ export const AGENT_ZFS_MOVED_MESSAGE =
 
 export const ZFS_NODE_PENDING_MESSAGE = 'Waiting for the host key to be confirmed. Collection starts after that.';
 
-/** Commands in the notice are marked with backticks for `CommandText`. */
-export function zfsNodeNotice(
-  node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>,
-  formatTime: (ms: number) => string,
-): string | null {
-  const { name, port, lastSuccessAt } = node;
+/** True when the node's notice ends with "Showing the last data", so the ZFS page keeps its last sample on screen. */
+export function showsLastData(node: Pick<ZfsNodeSummary, 'state' | 'lastSuccessAt'>): boolean {
+  return node.lastSuccessAt !== null && node.state !== 'ok' && node.state !== 'pending' && node.state !== 'no_ed25519_key';
+}
+
+function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>): string | null {
+  const { name, port } = node;
   switch (node.state) {
     case 'ok':
       return null;
     case 'pending':
       return ZFS_NODE_PENDING_MESSAGE;
     case 'unreachable':
-      return `Can't reach ${name} over SSH on port ${port}.${lastData(lastSuccessAt, formatTime)}`;
+      return `Can't reach ${name} over SSH on port ${port}.`;
     case 'host_key_changed':
-      return `${name}'s host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.${lastData(lastSuccessAt, formatTime)}`;
+      return `${name}'s host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.`;
     case 'key_refused':
-      return `${name} refused the app's key. Run the setup script on the node again.${lastData(lastSuccessAt, formatTime)}`;
+      return `${name} refused the app's key. Run the setup script on the node again.`;
     case 'influxdb_missing':
-      return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.${lastData(lastSuccessAt, formatTime)}`;
+      return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.`;
     case 'timeout':
-      return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check \`zpool status\` on the node.${lastData(lastSuccessAt, formatTime)}`;
+      return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check \`zpool status\` on the node.`;
     case 'error':
-      return `Reading ZFS on ${name} failed. Run the setup script on the node again, then check the worker logs if it keeps failing.${lastData(lastSuccessAt, formatTime)}`;
+      return `Reading ZFS on ${name} failed. Run the setup script on the node again, then check the worker logs if it keeps failing.`;
     case 'no_ed25519_key':
       return `${name} has no ed25519 SSH host key, which the app needs. Run \`ssh-keygen -A\` on the node as root, then run the setup script again.`;
     case 'key_unreadable':
-      return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.${lastData(lastSuccessAt, formatTime)}`;
+      return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.`;
   }
+}
+
+/** Commands in the notice are marked with backticks for `CommandText`. */
+export function zfsNodeNotice(
+  node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>,
+  formatTime: (ms: number) => string,
+): string | null {
+  const message = stateMessage(node);
+  if (message === null || node.lastSuccessAt === null || !showsLastData(node)) return message;
+  return `${message} Showing the last data, from ${formatTime(node.lastSuccessAt)}.`;
 }
 
 export function formatNoticeTime(ms: number, use12HourTime: boolean): string {

@@ -55,6 +55,7 @@ const registry: Record<string, ServerFnMock> = {
   // ZFS
   getHistoricalZFSStats: fn(zfsFns.getHistoricalZFSStats),
   listZfsNodes: fn(zfsFns.listZfsNodes),
+  getZfsLastSamples: withData(zfsFns.getZfsLastSamples),
   createZfsNode: withData(zfsFns.createZfsNode),
   getZfsNodeSetupScript: withData(zfsFns.getZfsNodeSetupScript),
   scanZfsNodeHostKey: withData(zfsFns.scanZfsNodeHostKey),

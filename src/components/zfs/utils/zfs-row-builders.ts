@@ -20,7 +20,7 @@ function metrics(row: ZFSStatsRow): Pick<ZFSTableRow, 'readOpsPerSec' | 'writeOp
 }
 
 /** `notice` is the node's state notice, shown above its pools. */
-export function buildHostRow(host: ZFSHostStats, totalHosts: number, notice?: string): ZFSTableRow {
+export function buildHostRow(host: ZFSHostStats, totalHosts: number, notice?: string, old = false): ZFSTableRow {
   const a = host.aggregated;
   const totalPools = host.pools.size;
   const children = Array.from(host.pools.values()).map((pool) => buildPoolRow(pool, totalPools));
@@ -38,6 +38,7 @@ export function buildHostRow(host: ZFSHostStats, totalHosts: number, notice?: st
     writeBytesPerSec: a.writeBytesPerSec ?? undefined,
     badge: { label: `${a.poolCount} pool${a.poolCount === 1 ? '' : 's'}` },
     notice,
+    old,
     canExpand: totalHosts > 1 && (totalPools > 0 || notice !== undefined),
     totalHosts,
     children,

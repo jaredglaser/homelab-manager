@@ -7,7 +7,9 @@ import {
   connectedMessage,
   formatNoticeTime,
   hostKeyConfirmMessage,
+  showsLastData,
   zfsNodeNotice,
+  ZFS_NODE_STATES,
   type ZfsNodeState,
 } from '../node-state';
 
@@ -106,5 +108,13 @@ describe('ZFS node copy', () => {
     expect(agentNeedsZfsNode(agent, [{ name: 'pve', address: 'fd00::8' }])).toBe(true);
     expect(agentNeedsZfsNode({ ...agent, capabilities: { docker: true } }, [])).toBe(false);
     expect(agentNeedsZfsNode({ ...agent, agentUrl: '' }, [{ name: 'other', address: '' }])).toBe(true);
+  });
+});
+
+describe('showsLastData', () => {
+  test.each(ZFS_NODE_STATES)('is true for %s exactly when its notice ends with the last-data line', (state) => {
+    for (const lastSuccessAt of [at1042, null]) {
+      expect(showsLastData({ state, lastSuccessAt })).toBe(notice(state, lastSuccessAt)?.endsWith(`Showing the last data, from ${time(at1042)}.`) ?? false);
+    }
   });
 });

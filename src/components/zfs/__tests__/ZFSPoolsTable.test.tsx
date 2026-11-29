@@ -92,6 +92,29 @@ describe('ZFSPoolsTable node notices', () => {
     expect(hostRow('pve2').textContent).toContain('ops/s');
   });
 
+  it('mutes the rows of a node showing its last data, and leaves a live node as it is', () => {
+    const rows = [poolRow('pve1', 'tank'), poolRow('pve2', 'rpool')];
+    render(
+      <ZFSPoolsTable
+        latestByEntity={new Map(rows.map((row) => [`${row.host}/${row.entity}`, row]))}
+        hasData
+        isConnected
+        error={null}
+        isStale={false}
+        nodeNotices={new Map([['pve1', "Can't reach pve1 over SSH on port 22. Showing the last data, from 00:32."]])}
+        oldHosts={new Set(['pve1'])}
+      />,
+    );
+
+    const oldRows = document.querySelectorAll('[data-old="true"]');
+    expect([...oldRows].map((el) => el.textContent.includes('pve1') || el.getAttribute('data-testid'))).toEqual([true, 'zfs-pools-pve1']);
+    expect(oldRows[0].className).toContain('*:opacity-60');
+    expect(oldRows[1].className).toBe('opacity-60');
+    expect(screen.getByTestId('zfs-pools-pve1').textContent).toContain('tank');
+    expect(screen.getByTestId('zfs-pools-pve1').textContent).toContain('ops/s');
+    expect(screen.getByText('pve2').closest('[data-old]')).toBeNull();
+  });
+
   it('shows the stream error before any data, and a spinner while it connects', () => {
     const { unmount } = render(
       <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected={false} error={new Error('socket closed')} isStale={false} />,

@@ -288,6 +288,19 @@ describe('StatsRepository', () => {
     });
   });
 
+  describe('getZFSLastSamples', () => {
+    it('reads each host\'s newest sample with no time bound, and skips the query for no hosts', async () => {
+      expect(await repo.getZFSLastSamples([])).toEqual([]);
+      expect(mockPool.queries).toHaveLength(0);
+
+      await repo.getZFSLastSamples(['pve1', 'pve2']);
+      expect(mockPool.queries).toHaveLength(1);
+      expect(mockPool.queries[0].params).toEqual([['pve1', 'pve2']]);
+      expect(mockPool.queries[0].sql).toContain('ORDER BY time DESC LIMIT 1');
+      expect(mockPool.queries[0].sql).not.toContain('NOW()');
+    });
+  });
+
   describe('getDockerStatsHistory', () => {
     it('should use 1s bucket for short windows (≤ 300s)', async () => {
       await repo.getDockerStatsHistory(60);
