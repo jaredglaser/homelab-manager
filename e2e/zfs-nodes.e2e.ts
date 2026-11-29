@@ -8,18 +8,21 @@ const W1 = "Run this on the node as root. It adds a user named hlm that can read
 const W2 = `Confirm this is pve1's host key: ${MOCK_HOST_KEY_FINGERPRINT} Compare it with the output of the last line of the setup script.`;
 const W3 = 'Connected to pve1. Found 2 pools: rpool, tank.';
 const W4 = "Can't reach pve1 over SSH on port 22. Showing the last data, from 10:42.";
-const W5 = "pve1's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.";
-const W6 = "pve1 refused the app's key. Run the setup script on the node again.";
-const W7 = 'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.';
+const W5 = "pve1's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it. Showing the last data, from 10:42.";
+const W6 = "pve1 refused the app's key. Run the setup script on the node again. Showing the last data, from 10:42.";
+const W6_NO_DATA = "pve1 refused the app's key. Run the setup script on the node again.";
+const W7 = 'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node. Showing the last data, from 10:42.';
+const W7_NO_DATA = 'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.';
 const W8 = 'ZFS is no longer read through the agent. Add this machine as a ZFS node to see its pools.';
 const TIMEOUT = 'pve1 stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check zpool status on the node. Showing the last data, from 10:42.';
 const READ_FAILED = 'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing. Showing the last data, from 10:42.';
+const KEY_UNREADABLE = "The app can't read its saved key for pve1, so collection stopped. Check that the worker has the master key the key was saved with. Showing the last data, from 10:42.";
 const NO_KEY = 'pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.';
 const PENDING = 'Waiting for the host key to be confirmed. Collection starts after that.';
 const NO_POOLS = 'Connected to pve1. Found no pools.';
 const REMOVE = "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.";
 
-function node(state: ZfsNodeState): ZfsNodeSummary {
+function node(state: ZfsNodeState, lastSuccessAt: number | null = Date.UTC(2026, 10, 27, 10, 42)): ZfsNodeSummary {
   return {
     id: 1,
     name: 'pve1',
@@ -29,7 +32,7 @@ function node(state: ZfsNodeState): ZfsNodeSummary {
     state,
     hostKeyFingerprint: MOCK_HOST_KEY_FINGERPRINT,
     seenHostKeyFingerprint: state === 'host_key_changed' ? 'SHA256:AnotherKeyAnotherKeyAnotherKeyAnotherKeyAno' : null,
-    lastSuccessAt: Date.UTC(2026, 10, 27, 10, 42),
+    lastSuccessAt,
   };
 }
 
@@ -56,6 +59,7 @@ for (const [state, message, onHostsPage, command] of [
   ['influxdb_missing', W7, false, null],
   ['timeout', TIMEOUT, true, 'zpool status'],
   ['error', READ_FAILED, true, null],
+  ['key_unreadable', KEY_UNREADABLE, true, null],
   ['no_ed25519_key', NO_KEY, true, 'ssh-keygen -A'],
   ['pending', PENDING, true, null],
 ] as const) {
@@ -77,6 +81,14 @@ for (const [state, message, onHostsPage, command] of [
         await expect(notice.getByRole('button', { name: `Copy ${command}` })).toBeVisible();
       }
     }
+  });
+}
+
+for (const [state, message] of [['key_refused', W6_NO_DATA], ['influxdb_missing', W7_NO_DATA]] as const) {
+  test(`leaves the last-data line off the ${state} notice of a node that never sent a sample`, async ({ page }) => {
+    await overrideServerFn(page, 'listZfsNodes', [node(state, null)]);
+    await page.goto('/zfs');
+    await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(message);
   });
 }
 

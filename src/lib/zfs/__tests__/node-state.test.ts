@@ -42,18 +42,25 @@ describe('ZFS node copy', () => {
     expect(notice('unreachable', null)).toBe("Can't reach pve1 over SSH on port 22.");
   });
 
-  test('w5 host key changed', () => {
+  test('w5 host key changed, with and without earlier data', () => {
     expect(notice('host_key_changed')).toBe(
+      "pve1's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it. Showing the last data, from 10:42.",
+    );
+    expect(notice('host_key_changed', null)).toBe(
       "pve1's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.",
     );
   });
 
-  test('w6 key refused', () => {
-    expect(notice('key_refused')).toBe("pve1 refused the app's key. Run the setup script on the node again.");
+  test('w6 key refused, with and without earlier data', () => {
+    expect(notice('key_refused')).toBe("pve1 refused the app's key. Run the setup script on the node again. Showing the last data, from 10:42.");
+    expect(notice('key_refused', null)).toBe("pve1 refused the app's key. Run the setup script on the node again.");
   });
 
-  test('w7 zpool_influxdb missing', () => {
+  test('w7 zpool_influxdb missing, with and without earlier data', () => {
     expect(notice('influxdb_missing')).toBe(
+      'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node. Showing the last data, from 10:42.',
+    );
+    expect(notice('influxdb_missing', null)).toBe(
       'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.',
     );
   });
@@ -73,8 +80,19 @@ describe('ZFS node copy', () => {
     expect(ZFS_NODE_PENDING_MESSAGE).toBe('Waiting for the host key to be confirmed. Collection starts after that.');
     expect(notice('ok')).toBeNull();
     expect(notice('key_unreadable')).toBe(
+      "The app can't read its saved key for pve1, so collection stopped. Check that the worker has the master key the key was saved with. Showing the last data, from 10:42.",
+    );
+    expect(notice('key_unreadable', null)).toBe(
       "The app can't read its saved key for pve1, so collection stopped. Check that the worker has the master key the key was saved with.",
     );
+    expect(notice('timeout', null)).toBe(
+      'pve1 stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check `zpool status` on the node.',
+    );
+    expect(notice('error', null)).toBe(
+      'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing.',
+    );
+    expect(notice('pending', null)).toBe(ZFS_NODE_PENDING_MESSAGE);
+    expect(notice('no_ed25519_key', null)).toBe(notice('no_ed25519_key'));
     expect(notice('no_ed25519_key')).toBe(
       'pve1 has no ed25519 SSH host key, which the app needs. Run `ssh-keygen -A` on the node as root, then run the setup script again.',
     );

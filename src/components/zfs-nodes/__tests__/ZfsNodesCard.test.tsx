@@ -82,15 +82,18 @@ describe('ZfsNodesCard', () => {
       makeNode({ id: 2, name: 'pve2', state: 'host_key_changed', seenHostKeyFingerprint: 'SHA256:new' }),
       makeNode({ id: 3, name: 'pve3', state: 'key_refused' }),
       makeNode({ id: 4, name: 'pve4', state: 'ok' }),
+      makeNode({ id: 5, name: 'pve5', state: 'key_refused', lastSuccessAt: null }),
     ]
     await renderCard()
     expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe(
       `Can't reach pve1 over SSH on port 22. Showing the last data, from ${formatNoticeTime(lastData, DEFAULT_SETTINGS.general.use12HourTime)}.`,
     )
+    const shown = formatNoticeTime(lastData, DEFAULT_SETTINGS.general.use12HourTime)
     expect(screen.getByTestId('zfs-node-notice-pve2').textContent).toBe(
-      "pve2's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.",
+      `pve2's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it. Showing the last data, from ${shown}.`,
     )
-    expect(screen.getByTestId('zfs-node-notice-pve3').textContent).toBe("pve3 refused the app's key. Run the setup script on the node again.")
+    expect(screen.getByTestId('zfs-node-notice-pve3').textContent).toBe(`pve3 refused the app's key. Run the setup script on the node again. Showing the last data, from ${shown}.`)
+    expect(screen.getByTestId('zfs-node-notice-pve5').textContent).toBe("pve5 refused the app's key. Run the setup script on the node again.")
     expect(screen.queryByTestId('zfs-node-notice-pve4')).toBeNull()
     expect(screen.getByLabelText('Confirm host key of pve2')).toBeDefined()
     expect(screen.queryByLabelText('Confirm host key of pve4')).toBeNull()

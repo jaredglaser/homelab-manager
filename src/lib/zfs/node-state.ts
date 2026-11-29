@@ -65,11 +65,11 @@ export function zfsNodeNotice(
     case 'unreachable':
       return `Can't reach ${name} over SSH on port ${port}.${lastData(lastSuccessAt, formatTime)}`;
     case 'host_key_changed':
-      return `${name}'s host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.`;
+      return `${name}'s host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.${lastData(lastSuccessAt, formatTime)}`;
     case 'key_refused':
-      return `${name} refused the app's key. Run the setup script on the node again.`;
+      return `${name} refused the app's key. Run the setup script on the node again.${lastData(lastSuccessAt, formatTime)}`;
     case 'influxdb_missing':
-      return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.`;
+      return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.${lastData(lastSuccessAt, formatTime)}`;
     case 'timeout':
       return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check \`zpool status\` on the node.${lastData(lastSuccessAt, formatTime)}`;
     case 'error':
@@ -77,7 +77,7 @@ export function zfsNodeNotice(
     case 'no_ed25519_key':
       return `${name} has no ed25519 SSH host key, which the app needs. Run \`ssh-keygen -A\` on the node as root, then run the setup script again.`;
     case 'key_unreadable':
-      return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.`;
+      return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.${lastData(lastSuccessAt, formatTime)}`;
   }
 }
 
