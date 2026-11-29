@@ -456,6 +456,7 @@ describe('AuthManagementCard', () => {
       onGenerate.mockImplementation(() => Promise.resolve(refusal))
       await user.click(screen.getByRole('button', { name: 'Generate' }))
       expect((await screen.findByRole('alert')).textContent).toBe(refusal.message)
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Token label')))
       expect(onGenerate).toHaveBeenCalledTimes(3)
     })
 

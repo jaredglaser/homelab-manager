@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import type { FieldPath, FieldValues, UseFormReturn } from 'react-hook-form';
+import { get, type FieldPath, type FieldValues, type UseFormReturn } from 'react-hook-form';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils/cn';
 
@@ -47,12 +47,13 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
   );
 }
 
-/** Focuses the first field holding a message from the server, once `busy` is false. */
+/** Once `busy` is false, focuses the field whose server message was set first (`setError` with type `server`). */
 function useFocusRefusedField<T extends FieldValues>(form: UseFormReturn<T, unknown, T>, busy: boolean) {
   const { errors } = form.formState;
-  const refused = (Object.keys(errors) as FieldPath<T>[]).find(
-    (name) => (errors as Record<string, { type?: unknown } | undefined>)[name]?.type === 'server',
-  );
+  const refused = Object.keys(errors).find((name): name is FieldPath<T> => {
+    const error: { type?: unknown } | undefined = get(errors, name);
+    return error?.type === 'server';
+  });
   const { setFocus } = form;
   // A field is disabled while its request runs, so setError cannot focus it: focus has to wait until the request is done.
   useEffect(() => {

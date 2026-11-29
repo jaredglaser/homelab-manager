@@ -14,6 +14,7 @@ import {
   HOST_VERIFY_FAILED_MESSAGE,
   PENDING_HOST_DISCARD_FAILED_MESSAGE,
   serverFailureCopy,
+  serverFnErrorMessage,
   type ServerFailureCopy,
 } from '@/lib/errors/server-fn-error-copy'
 
@@ -165,7 +166,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
           setProvisionError(null)
         })
         .catch((err: unknown) => {
-          showToast(serverFailureCopy(err, { labels: {}, fallback: PENDING_HOST_DISCARD_FAILED_MESSAGE }).message, 'warning')
+          showToast(serverFnErrorMessage(err, PENDING_HOST_DISCARD_FAILED_MESSAGE), 'warning')
         })
       return
     }

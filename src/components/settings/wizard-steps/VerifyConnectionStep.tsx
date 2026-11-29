@@ -67,7 +67,7 @@ export default function VerifyConnectionStep({
           <AlertDescription className="w-full">
             <p className="text-sm mb-2">{error.message}</p>
             {!error.retryUseless && (
-              <p className="text-sm mb-2">Use Re-run provisioning below to try again.</p>
+              <p className="text-sm mb-2">Use Re-run provisioning below.</p>
             )}
             {error.docAnchor && (
               <p className="text-sm mb-2">

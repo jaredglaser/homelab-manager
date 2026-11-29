@@ -910,6 +910,25 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).toHaveBeenCalledTimes(1)
     })
 
+    it('sends one create when Next on ZFS Setup is pressed again before the wizard has left the step', async () => {
+      const user = setupUser()
+      let presses = 0
+      let pressAgain: () => void = () => undefined
+      const onCreateHost = mock(() => {
+        presses += 1
+        if (presses === 1) pressAgain()
+        return new Promise<ServerFailureCopy | null>(() => undefined)
+      })
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
+      await openZfsStep(user)
+      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
+      const next = nextButton()
+      pressAgain = () => { next.click() }
+      await user.click(next)
+      expect(await screen.findByText('The keypair is generated when you reach this step.')).toBeDefined()
+      expect(onCreateHost).toHaveBeenCalledTimes(1)
+    })
+
     it('sends one verify when Verify Connection is pressed twice and Enter is hit before the first settles', async () => {
       const verify = deferred<ServerFailureCopy | null>()
       const onVerify = mock(() => verify.promise)
@@ -1340,10 +1359,10 @@ describe('AddHostWizard', () => {
         const view = render(<AddHostWizard {...makeProps({ provisionError: { message: 'Connection refused', retryUseless: false } })} />)
         await enterHostName(user)
         await advanceToVerify(user)
-        expect(screen.getByText('Use Re-run provisioning below to try again.')).toBeDefined()
+        expect(screen.getByText('Use Re-run provisioning below.')).toBeDefined()
         view.rerender(<AddHostWizard {...makeProps({ provisionError: { message: 'Connection refused', retryUseless: true } })} />)
         expect(screen.getByText('Connection refused')).toBeDefined()
-        expect(screen.queryAllByText('Use Re-run provisioning below to try again.').length).toBe(0)
+        expect(screen.queryAllByText('Use Re-run provisioning below.').length).toBe(0)
       })
     })
 

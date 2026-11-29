@@ -1160,7 +1160,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     rotateTlsResult = Promise.resolve({ ok: false, code: 'unexpected_agent_response', message: 'the agent answered with something unrecognised' })
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await waitFor(() => {
-      expect(screen.getByText(/Use Re-run provisioning below to try again/)).toBeDefined()
+      expect(screen.getByText(/Use Re-run provisioning below\./)).toBeDefined()
     })
   })
 
@@ -1578,7 +1578,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       expect(screen.getByText('The connection to the agent could not be verified.')).toBeDefined()
     })
     expect(screen.queryByText('Session expired')).toBeNull()
-    expect(screen.getByText('Use Re-run provisioning below to try again.')).toBeDefined()
+    expect(screen.getByText('Use Re-run provisioning below.')).toBeDefined()
     expect(screen.queryByText(/Try again\./)).toBeNull()
   })
 
@@ -1655,6 +1655,21 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
     expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'database is locked' }))
+    errorSpy.mockRestore()
+  })
+
+  it('words a Reset whose removal the server refused as input the same way, not as a value the user entered', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = setupUser()
+    renderCard()
+    await user.type(screen.getByLabelText('Host Name'), 'newhost')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitForPendingHost()
+    removeHostError = new TaggedServerError('invalid_input', 'server copy', 'hostId')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => {
+      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
+    })
     errorSpy.mockRestore()
   })
 
