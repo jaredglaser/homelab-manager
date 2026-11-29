@@ -10,13 +10,6 @@ import { queryClient } from '@/lib/query-client';
 import type { ProxmoxCollectorStateView, ProxmoxStatsRow } from '@/types/proxmox';
 import type * as ProxmoxFunctions from '@/data/proxmox/functions';
 
-mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({
-  ...real,
-  Link: ({ children, to, hash, ...rest }: { children: React.ReactNode; to: string; hash?: string; [key: string]: unknown }) => (
-    <a href={hash ? `${to}#${hash}` : to} {...rest}>{children}</a>
-  ),
-}));
-
 const fakeMux = new FakeMuxConnection();
 mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection', (real) => ({
   ...real,
