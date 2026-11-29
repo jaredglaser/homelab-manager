@@ -24,16 +24,16 @@ export async function connectServerListener(): Promise<ListenerConnection> {
   return await connectPooledListener(await getServerPool());
 }
 
-/**
- * Sends each subscriber the current snapshot when it subscribes, and every subscriber a fresh one on each
- * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
- */
 interface Subscription<T> {
   callback: SnapshotCallback<T>;
   /** Sequence of the newest load this subscription was sent. */
   delivered: number;
 }
 
+/**
+ * Sends each subscriber the current snapshot when it subscribes, and every subscriber a fresh one on each
+ * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
+ */
 export class SnapshotBroadcaster<T> {
   private readonly subscriptions = new Set<Subscription<T>>();
   private listening: AbortController | null = null;
