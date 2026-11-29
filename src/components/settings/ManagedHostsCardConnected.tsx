@@ -12,7 +12,7 @@ import {
   HOST_NAME_TAKEN_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
   HOST_VERIFY_FAILED_MESSAGE,
-  PENDING_HOST_DISCARD_FAILED_MESSAGE,
+  pendingHostDiscardFailedMessage,
   serverFailureCopy,
   serverFnErrorMessage,
   type ServerFailureCopy,
@@ -154,7 +154,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
 
   const discardPendingHost = () => {
     if (pendingHost && isStillPending(pendingHost)) {
-      const hostId = pendingHost.id
+      const { id: hostId, name: hostName } = pendingHost
       void removeHost({ data: { hostId, expectStatus: 'pending' } })
         .catch((err: unknown) => {
           // The row may already be gone or no longer pending, which makes discard a no-op, not a failure.
@@ -166,7 +166,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
           setProvisionError(null)
         })
         .catch((err: unknown) => {
-          showToast(serverFnErrorMessage(err, PENDING_HOST_DISCARD_FAILED_MESSAGE), 'warning')
+          showToast(serverFnErrorMessage(err, pendingHostDiscardFailedMessage(hostName)), 'warning')
         })
       return
     }

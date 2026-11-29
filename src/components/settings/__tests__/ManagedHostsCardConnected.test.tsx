@@ -6,6 +6,7 @@ import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
+import { DASHBOARD_UNREACHABLE_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
@@ -1652,7 +1653,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = new Error('database is locked')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
     expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'database is locked' }))
     errorSpy.mockRestore()
@@ -1668,7 +1669,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = new TaggedServerError('invalid_input', 'server copy', 'hostId')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
     errorSpy.mockRestore()
   })
@@ -1682,7 +1683,22 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = 'boom'
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host could not be removed. Remove it from the host list.', severity: 'warning' }])
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
+  })
+
+  it('still says the dashboard could not be reached when the Reset removal fails in the browser', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = setupUser()
+    renderCard()
+    await user.type(screen.getByLabelText('Host Name'), 'newhost')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitForPendingHost()
+    removeHostError = new TypeError('Failed to fetch')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => {
+      expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'warning' }])
+    })
+    errorSpy.mockRestore()
   })
 })
