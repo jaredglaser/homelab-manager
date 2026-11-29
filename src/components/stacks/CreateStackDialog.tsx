@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -26,13 +26,15 @@ type CreateStackInput = z.infer<typeof createStackFormSchema>;
 
 const NO_HOSTS_MESSAGE = 'Add a host under Settings, then Managed Hosts.';
 
+type CreateStackField = keyof CreateStackInput;
+
 interface CreateStackDialogProps {
   open: boolean;
   onClose: () => void;
-  onSubmit: (input: CreateStackInput) => void;
+  /** Settles with the server's refusal, or null once the stack exists. */
+  onSubmit: (input: CreateStackInput) => Promise<ServerFailureCopy | null>;
   hosts: string[];
   isLoading: boolean;
-  error?: ServerFailureCopy | null;
 }
 
 export default function CreateStackDialog({
@@ -41,7 +43,6 @@ export default function CreateStackDialog({
   onSubmit,
   hosts,
   isLoading,
-  error,
 }: CreateStackDialogProps) {
   const form = useForm<CreateStackInput>({
     mode: 'onTouched',
@@ -49,17 +50,13 @@ export default function CreateStackDialog({
     resolver: zodResolver(createStackFormSchema),
   });
   const { control, reset, setValue, getValues, setError } = form;
-  const host = useWatch({ control, name: 'host' });
-  const autoDeploy = useWatch({ control, name: 'autoDeploy' });
-  const nameError = form.formState.errors.stackName?.message;
+  const { errors, isSubmitting } = form.formState;
+  const busy = isLoading || isSubmitting;
+  const showsHost = hosts.length > 1;
 
   useEffect(() => {
     if (open) reset({ stackName: '', host: hosts[0] ?? '', autoDeploy: false });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (error?.field === 'stackName') setError('stackName', { type: 'server', message: error.message }, { shouldFocus: true });
-  }, [error, setError]);
 
   // Reconcile host selection when the available hosts list changes (e.g., background refresh)
   useEffect(() => {
@@ -72,74 +69,97 @@ export default function CreateStackDialog({
     onClose();
   }
 
-  const handleSubmit = form.handleSubmit((input) => {
+  function shownField(field: string | null): CreateStackField | null {
+    if (field === 'stackName' || field === 'autoDeploy') return field;
+    if (field === 'host' && showsHost) return field;
+    return null;
+  }
+
+  const handleSubmit = form.handleSubmit(async (input) => {
     if (isLoading || hosts.length === 0) return;
-    onSubmit(input);
+    const refusal = await onSubmit(input);
+    if (!refusal) return;
+    setError(shownField(refusal.field) ?? 'root.server', { type: 'server', message: refusal.message });
   });
 
   return (
-    <Dialog open={open} busy={isLoading} onOpenChange={(isOpen) => { if (!isOpen) handleClose(); }}>
+    <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) handleClose(); }}>
       <DialogContent>
         <DialogTitle>Create Stack</DialogTitle>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleSubmit(event); }}>
           <DialogBody className="flex flex-col gap-4 pt-1">
             {hosts.length === 0 && (
-              <Alert variant="info">
+              <Alert variant="info" role="status">
                 <AlertDescription>{NO_HOSTS_MESSAGE}</AlertDescription>
               </Alert>
             )}
-            {error && error.field !== 'stackName' && (
+            {errors.root?.server && (
               <Alert variant="error">
-                <AlertDescription>{error.message}</AlertDescription>
+                <AlertDescription>{errors.root.server.message}</AlertDescription>
               </Alert>
             )}
-            <Field id="stack-name" label="Stack Name" error={nameError} hint="e.g. my-app or my_stack">
-              {(control) => <Input {...control} autoFocus disabled={isLoading} {...form.register('stackName')} />}
+            <Field id="stack-name" label="Stack Name" error={errors.stackName?.message} hint="e.g. my-app or my_stack">
+              {(fieldControl) => <Input {...fieldControl} autoFocus disabled={busy} {...form.register('stackName')} />}
             </Field>
-            {hosts.length > 1 && (
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="target-host" className="text-sm mb-1">Target Host</Label>
-                <Select
-                  value={host}
-                  onValueChange={(value) => { if (value) setValue('host', value, { shouldDirty: true, shouldTouch: true, shouldValidate: true }); }}
-                  disabled={isLoading}
-                >
-                  <SelectTrigger id="target-host">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {hosts.map((h) => (
-                      <SelectItem key={h} value={h}>
-                        {h}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            {showsHost && (
+              <Field id="target-host" label="Target Host" error={errors.host?.message}>
+                {(fieldControl) => (
+                  <Controller
+                    name="host"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        value={field.value}
+                        onValueChange={(value) => { if (value) field.onChange(value); }}
+                        disabled={busy}
+                      >
+                        <SelectTrigger {...fieldControl} ref={field.ref} onBlur={field.onBlur}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {hosts.map((h) => (
+                            <SelectItem key={h} value={h}>
+                              {h}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
+                  />
+                )}
+              </Field>
             )}
-            <div className="flex flex-col gap-1">
-              <Label className="text-sm mb-1">Deploy Mode</Label>
-              <RadioGroup
-                value={autoDeploy ? 'auto' : 'manual'}
-                onValueChange={(value) => setValue('autoDeploy', value === 'auto', { shouldDirty: true })}
-                disabled={isLoading}
-              >
-                <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-auto">
-                  <RadioGroupItem id="deploy-auto" value="auto" />
-                  <span>
-                    <span className="text-sm font-medium">Auto</span>
-                    <span className="ml-2 text-xs opacity-70">Deploy on every git push</span>
-                  </span>
-                </Label>
-                <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-manual">
-                  <RadioGroupItem id="deploy-manual" value="manual" />
-                  <span>
-                    <span className="text-sm font-medium">Manual</span>
-                    <span className="ml-2 text-xs opacity-70">Deploy only when triggered manually</span>
-                  </span>
-                </Label>
-              </RadioGroup>
-            </div>
+            <Field id="deploy-mode" label="Deploy Mode" error={errors.autoDeploy?.message}>
+              {(fieldControl) => (
+                <Controller
+                  name="autoDeploy"
+                  control={control}
+                  render={({ field }) => (
+                    <RadioGroup
+                      {...fieldControl}
+                      value={field.value ? 'auto' : 'manual'}
+                      onValueChange={(value) => field.onChange(value === 'auto')}
+                      disabled={busy}
+                    >
+                      <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-auto">
+                        <RadioGroupItem id="deploy-auto" value="auto" />
+                        <span>
+                          <span className="text-sm font-medium">Auto</span>
+                          <span className="ml-2 text-xs opacity-70">Deploy on every git push</span>
+                        </span>
+                      </Label>
+                      <Label className="flex items-center gap-3 cursor-pointer" htmlFor="deploy-manual">
+                        <RadioGroupItem id="deploy-manual" value="manual" />
+                        <span>
+                          <span className="text-sm font-medium">Manual</span>
+                          <span className="ml-2 text-xs opacity-70">Deploy only when triggered manually</span>
+                        </span>
+                      </Label>
+                    </RadioGroup>
+                  )}
+                />
+              )}
+            </Field>
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" className="shrink-0 text-foreground" onClick={handleClose}>

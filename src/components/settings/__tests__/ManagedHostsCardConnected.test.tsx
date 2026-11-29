@@ -524,6 +524,21 @@ describe('ManagedHostsCardConnected row actions', () => {
       })
     })
 
+    it('puts an Agent URL the server refused under the field instead of a toast', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const user = setupUser()
+        updateHostError = new TaggedServerError('invalid_input', 'The value for "agentUrl" was not accepted. Check it and try again.', 'agentUrl')
+        await saveEdit(user)
+        const message = await screen.findByText('The value for "Agent URL" was not accepted. Check it and try again.')
+        expect(message.closest('[data-slot="field"]')).not.toBeNull()
+        expect(toasts).toEqual([])
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+      } finally {
+        errorSpy.mockRestore()
+      }
+    })
+
     it('falls back to a plain message when the update fails without an Error', async () => {
       const user = setupUser()
       updateHostError = 'boom'
@@ -1409,6 +1424,39 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false)
     })
   }
+
+  it('puts an agent address the server refused under the agent host field, in the field\'s own words', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "agentUrl" was not accepted. Check it and try again.', 'agentUrl'))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('The value for "Agent host or IP" was not accepted. Check it and try again.')
+      expect(message.closest('[data-slot="field"]')).not.toBeNull()
+      expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
+      expect(screen.queryByText(/"agentUrl"/)).toBeNull()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('puts a refused verify with no field in the step alert, without the server text', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "hostId" was not accepted. Check it and try again.', null))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('One of the values was not accepted. Check what you entered and try again.')
+      expect(message.closest('[data-slot="alert"]')).not.toBeNull()
+      expect(screen.queryByText(/"hostId"/)).toBeNull()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 
   it('asks for confirmation before enrolling over plain HTTP, then sends the consent and clears it on success', async () => {
     const user = setupUser()

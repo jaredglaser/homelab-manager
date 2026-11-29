@@ -88,6 +88,8 @@ test.describe('at phone width', () => {
       ? offsetWithinStep(button, within)
       : button.evaluate((el) => el.getBoundingClientRect().top);
     const left = () => button.evaluate((el) => el.getBoundingClientRect().left);
+    // A dialog scales in on open, so its buttons only hold still once that has finished.
+    if (!within) await page.getByRole('dialog').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)));
     const before = [await top(), await left()];
     await press();
     await expect(page.getByRole('alert').filter({ hasText: message }).first()).toBeVisible();

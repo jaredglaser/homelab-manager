@@ -1,9 +1,10 @@
 import { describe, it, expect, mock } from 'bun:test'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, act } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import { RemoveDialog, EditDialog } from '@/components/settings/HostDialogs'
 import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 
 function makeHost(overrides?: Partial<HostListItem>): HostListItem {
   return {
@@ -124,7 +125,7 @@ describe('EditDialog', () => {
     open: true,
     host: makeHost(),
     isUpdating: false,
-    onConfirm: mock(() => undefined),
+    onConfirm: mock(() => Promise.resolve<ServerFailureCopy | null>(null)),
     onClose: mock(() => undefined),
   }
 
@@ -170,7 +171,7 @@ describe('EditDialog', () => {
 
   it.each(['', '   '])('keeps Save on for the Agent URL %p, and pressing it shows the message, focuses the field and sends nothing', async (value) => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     const input = screen.getByLabelText('Edit Agent URL')
     await user.clear(input)
@@ -185,7 +186,7 @@ describe('EditDialog', () => {
 
   it.each(['nas.local', 'not a url', '256.256.256.256:9090', 'ftp://example'])('explains that %p is not a full URL and does not save', async (value) => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     const input = screen.getByLabelText('Edit Agent URL')
     await user.clear(input)
@@ -211,7 +212,7 @@ describe('EditDialog', () => {
 
   it('runs the same check for Enter in the Agent URL field', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     const input = screen.getByLabelText('Edit Agent URL')
     await user.clear(input)
@@ -221,6 +222,32 @@ describe('EditDialog', () => {
     await user.clear(input)
     await user.type(input, 'https://[[fe80::1]:9090{Enter}')
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(1, 'server1', 'https://[fe80::1]:9090'))
+  })
+
+  it('puts an Agent URL the server refused under the field and clears it as the URL is edited', async () => {
+    const user = setupUser()
+    const refusal = { message: 'The value for "Agent URL" was not accepted. Check it and try again.', field: 'agentUrl' }
+    render(<EditDialog {...defaultProps} onConfirm={mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))} />)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(refusal.message)
+    expect(alert.closest('[data-slot="field"]')).not.toBeNull()
+    expect(screen.getByLabelText('Edit Agent URL').getAttribute('aria-invalid')).toBe('true')
+    await user.type(screen.getByLabelText('Edit Agent URL'), '/')
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('sends one save when Save is pressed twice before the first settles', async () => {
+    const user = setupUser()
+    let settle: (refusal: ServerFailureCopy | null) => void = () => undefined
+    const pending = new Promise<ServerFailureCopy | null>((resolve) => { settle = resolve })
+    const onConfirm = mock(() => pending)
+    render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(screen.getAllByRole('button').at(-1)!)
+    await user.type(screen.getByLabelText('Edit Agent URL'), '{Enter}')
+    await act(async () => { settle(null); await pending })
+    expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
   it('drops a message when the dialog is closed and opened again', async () => {
@@ -248,7 +275,7 @@ describe('EditDialog', () => {
 
   it('calls onConfirm with hostId, the unchanged host name, and trimmed agentUrl', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     await user.clear(screen.getByLabelText('Edit Agent URL'))
     await user.type(screen.getByLabelText('Edit Agent URL'), '  http://10.0.0.1:9090  ')
@@ -259,7 +286,7 @@ describe('EditDialog', () => {
 
   it('calls onConfirm when Save is activated from the keyboard', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     await activateWithKey(user, screen.getByRole('button', { name: 'Save' }), ' ')
     expect(onConfirm).toHaveBeenCalledTimes(1)
@@ -268,7 +295,7 @@ describe('EditDialog', () => {
 
   it('saves against the id of the host it was given', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} host={makeHost({ id: 7, name: 'server7' })} onConfirm={onConfirm} />)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onConfirm).toHaveBeenCalledWith(7, 'server7', 'http://192.168.1.10:9090')
@@ -302,7 +329,7 @@ describe('EditDialog', () => {
 
   it('keeps Save off and sends nothing when there is no host, even with a URL typed in', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} host={null} onConfirm={onConfirm} />)
     await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.1:9090{Enter}')
     const saveBtn = screen.getByRole('button', { name: 'Save' })
@@ -313,7 +340,7 @@ describe('EditDialog', () => {
 
   it('does not call onConfirm when Save is clicked with a cleared URL', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     await user.clear(screen.getByLabelText('Edit Agent URL'))
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -322,7 +349,7 @@ describe('EditDialog', () => {
 
   it('disables the Save button and does not call onConfirm while isUpdating', async () => {
     const user = setupUser()
-    const onConfirm = mock(() => undefined)
+    const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} isUpdating={true} onConfirm={onConfirm} />)
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
     const saveBtn = screen.getAllByRole('button').find((b) => b !== cancelBtn)!

@@ -17,7 +17,6 @@ export default function StacksOverview() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [createError, setCreateError] = useState<ServerFailureCopy | null>(null)
 
   const canWrite = useCanWrite()
 
@@ -54,20 +53,19 @@ export default function StacksOverview() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
       setDialogOpen(false)
-      setCreateError(null)
       navigate({ to: '/stacks/$stackName', params: { stackName: variables.stackName } })
-    },
-    onError: (err) => {
-      setCreateError(serverFailureCopy(err, {
-        labels: { stackName: 'Stack name', host: 'Target host', autoDeploy: 'Deploy mode' },
-        taken: STACK_NAME_TAKEN_MESSAGE,
-        fallback: err instanceof Error ? err.message : String(err),
-      }))
     },
   })
 
+  function createStackOrRefusal(input: { stackName: string; host: string; autoDeploy: boolean }): Promise<ServerFailureCopy | null> {
+    return createMutation.mutateAsync(input).then(() => null, (err: unknown) => serverFailureCopy(err, {
+      labels: { stackName: 'Stack name', host: 'Target host', autoDeploy: 'Deploy mode' },
+      taken: STACK_NAME_TAKEN_MESSAGE,
+      fallback: err instanceof Error ? err.message : String(err),
+    }))
+  }
+
   function openDialog() {
-    setCreateError(null)
     setDialogOpen(true)
   }
 
@@ -75,10 +73,9 @@ export default function StacksOverview() {
     <CreateStackDialog
       open={dialogOpen}
       onClose={() => setDialogOpen(false)}
-      onSubmit={(input) => createMutation.mutate(input)}
+      onSubmit={createStackOrRefusal}
       hosts={hosts}
       isLoading={createMutation.isPending}
-      error={createError}
     />
   )
 

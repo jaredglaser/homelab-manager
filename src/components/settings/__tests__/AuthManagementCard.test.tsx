@@ -440,6 +440,18 @@ describe('AuthManagementCard', () => {
       expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
     })
 
+    it('sends one request when Generate is pressed twice and Enter is hit before the first settles', async () => {
+      const user = setupUser()
+      gitFns().createGitToken.mockImplementation(() => new Promise<never>(() => undefined))
+      await openDialog(user)
+      await user.type(screen.getByLabelText('Token label'), 'My token')
+      const generate = generateButton()
+      await user.click(generate)
+      await user.click(generate)
+      await user.type(screen.getByLabelText('Token label'), '{Enter}')
+      expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
+    })
+
     it('stays open on Escape while the token is being generated', async () => {
       const user = setupUser()
       gitFns().createGitToken.mockImplementation(() => new Promise<never>(() => undefined))

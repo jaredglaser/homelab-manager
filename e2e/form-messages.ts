@@ -87,7 +87,7 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
     await openStacks(page);
     await page.getByRole('button', { name: 'New stack' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('alert')).toHaveText('Add a host under Settings, then Managed Hosts.');
+    await expect(dialog.getByRole('status')).toHaveText('Add a host under Settings, then Managed Hosts.');
     await expect(dialog.getByRole('button', { name: 'Create Stack' })).toBeDisabled();
   });
 

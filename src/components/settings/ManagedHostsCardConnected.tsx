@@ -19,7 +19,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   const [checkingHostIds, setCheckingHostIds] = useState<Set<number>>(new Set())
   const { showToast } = useToast()
   const [pendingHost, setPendingHost] = useState<PendingHostState | null>(null)
-  const [createError, setCreateError] = useState<ServerFailureCopy | null>(null)
   const [provisionError, setProvisionError] = useState<TlsFailureGuidance | null>(null)
   const [keypairJwkJson, setKeypairJwkJson] = useState<string | null>(null)
   const [keypairFingerprint, setKeypairFingerprint] = useState<string | null>(null)
@@ -57,7 +56,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       if (staleHostId != null) {
         setPendingHost(null)
       }
-      setCreateError(null)
       setProvisionError(null)
       return { replacedHost: pendingHost }
     },
@@ -67,21 +65,15 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
     onSuccess: (result, _variables, context) => {
       void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
       setPendingHost({ id: result.host.id, name: result.host.name, status: result.host.status, publicJwk: result.publicJwk })
-      setCreateError(null)
       if (result.staleRemovalFailed && context.replacedHost) {
         showToast(`The old pending host "${context.replacedHost.name}" could not be removed. Remove it from the host list.`, 'warning')
       }
     },
-    onError: (err: unknown, variables, context) => {
+    onError: (_err: unknown, variables, context) => {
       // A failed create never reaches the stale removal, so the old record is alive: re-target it instead of duplicating it.
       if (variables.staleHostId != null && context?.replacedHost?.id === variables.staleHostId) {
         setPendingHost(context.replacedHost)
       }
-      setCreateError(serverFailureCopy(err, {
-        labels: { name: 'Host name' },
-        taken: HOST_NAME_TAKEN_MESSAGE,
-        fallback: err instanceof Error ? err.message : 'Failed to create the pending host',
-      }))
     },
   })
 
@@ -92,15 +84,10 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   const [plaintextConfirmHostIds, setPlaintextConfirmHostIds] = useState<Set<number>>(new Set())
   const provisionMutation = useMutation({
     mutationFn: async ({ hostId, agentUrl, generation }: { hostId: number; agentUrl: string; generation: number }) => {
-      try {
-        const result = await rotateHostTls({
-          data: { hostId, agentUrl, acceptPlaintextEnrollment: plaintextConfirmHostIds.has(hostId) },
-        })
-        return { result, generation, hostId }
-      } catch (err) {
-        // A throw carries the generation too, so a late one after cancel cannot resurface either.
-        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { provisionGeneration: generation })
-      }
+      const result = await rotateHostTls({
+        data: { hostId, agentUrl, acceptPlaintextEnrollment: plaintextConfirmHostIds.has(hostId) },
+      })
+      return { result, generation, hostId }
     },
     onSuccess: ({ result, generation, hostId }) => {
       // A stale completion (the operator cancelled or re-ran) must not act.
@@ -128,13 +115,25 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         result.enrolledOverPlainHttp ? 'warning' : 'success',
       )
     },
-    onError: (err: unknown) => {
-      // Only a genuine throw lands here: a rejected session, a transport failure, or a bug.
-      const generation = (err as { provisionGeneration?: number }).provisionGeneration ?? 0
-      if (generation !== provisionGenerationRef.current) return
-      setProvisionError({ message: err instanceof Error ? err.message : String(err), retryUseless: false })
-    },
   })
+
+  async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
+    const generation = ++provisionGenerationRef.current
+    try {
+      await provisionMutation.mutateAsync({ hostId, agentUrl, generation })
+      return null
+    } catch (err) {
+      // A late throw after a cancel or a re-run must not resurface.
+      if (generation !== provisionGenerationRef.current) return null
+      const refusal = serverFailureCopy(err, {
+        labels: { agentUrl: 'Agent host or IP' },
+        fallback: err instanceof Error ? err.message : String(err),
+      })
+      if (refusal.field !== null) return refusal
+      setProvisionError({ message: refusal.message, retryUseless: false })
+      return null
+    }
+  }
 
   const cancelVerification = () => {
     // Supersede the in-flight run so its late completion cannot act.
@@ -154,7 +153,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         .then(() => {
           void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
           setPendingHost((current) => (current?.id === hostId ? null : current))
-          setCreateError(null)
           setProvisionError(null)
         })
         .catch((err: unknown) => {
@@ -163,7 +161,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       return
     }
     setPendingHost(null)
-    setCreateError(null)
     setProvisionError(null)
   }
 
@@ -188,13 +185,6 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       queryClient.setQueryData<HostListItem[]>(HOSTS_QUERY_KEY, (hosts) => hosts?.map((h) => (h.id === updated.id ? updated : h)))
       void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
       showToast('Host updated', 'success')
-    },
-    onError: (err: unknown) => {
-      const { message } = serverFailureCopy(err, {
-        labels: { name: 'Host name', agentUrl: 'Agent URL' },
-        fallback: err instanceof Error ? err.message : 'Failed to update host',
-      })
-      showToast(message, 'error')
     },
   })
 
@@ -281,23 +271,33 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       onCreateHost={(name, capabilities) => {
         const stale = pendingHost && isStillPending(pendingHost) && pendingHost.name !== name ? pendingHost : null
         const resumeHostId = pendingHost?.name === name ? pendingHost.id : undefined
-        createHostMutation.mutate({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId })
+        return createHostMutation.mutateAsync({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId }).then(
+          () => null,
+          (err: unknown) => serverFailureCopy(err, {
+            labels: { name: 'Host name' },
+            taken: HOST_NAME_TAKEN_MESSAGE,
+            fallback: err instanceof Error ? err.message : 'Failed to create the pending host',
+          }),
+        )
       }}
       isCreating={createHostMutation.isPending}
       isProvisioning={provisionMutation.isPending}
-      createError={createError}
       provisionError={provisionError}
       pendingHost={pendingHost}
-      onVerify={(hostId, agentUrl) => {
-        const generation = ++provisionGenerationRef.current
-        provisionMutation.mutate({ hostId, agentUrl, generation })
-      }}
+      onVerify={verify}
       onCancelVerify={cancelVerification}
       onDiscard={discardPendingHost}
       onRemove={(hostId) => removeMutation.mutate(hostId)}
       isRemoving={removeMutation.isPending}
       onUpdate={(hostId, name, agentUrl) =>
-        updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => true, () => false)
+        updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {
+          const refusal = serverFailureCopy(err, {
+            labels: { agentUrl: 'Agent URL' },
+            fallback: err instanceof Error ? err.message : 'Failed to update host',
+          })
+          if (refusal.field === null) showToast(refusal.message, 'error')
+          return refusal
+        })
       }
       isUpdating={updateMutation.isPending}
       onHealthCheck={(hostId) => healthMutation.mutate(hostId)}

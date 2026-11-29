@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import { AgentChannelNotice, ManagedHostsCardView, bucketHostsByAgentChannel } from '@/components/settings/ManagedHostsCard'
 import type { ManagedHostsCardProps } from '@/components/settings/ManagedHostsCard'
 import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 
 const makeHost = (overrides?: Partial<HostListItem>): HostListItem => ({
   id: 1,
@@ -27,7 +28,6 @@ function makeProps(overrides?: Partial<ManagedHostsCardProps>): ManagedHostsCard
     isLoading: false,
     isCreating: false,
     isProvisioning: false,
-    createError: null,
     provisionError: null,
     pendingHost: {
       id: 1,
@@ -35,13 +35,13 @@ function makeProps(overrides?: Partial<ManagedHostsCardProps>): ManagedHostsCard
       status: 'pending',
       publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'wizard-key-x' },
     },
-    onCreateHost: mock(() => undefined),
-    onVerify: mock(() => undefined),
+    onCreateHost: mock(() => Promise.resolve(null)),
+    onVerify: mock(() => Promise.resolve(null)),
     onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
     onRemove: mock(() => undefined),
     isRemoving: false,
-    onUpdate: mock(() => Promise.resolve(true)),
+    onUpdate: mock(() => Promise.resolve(null)),
     isUpdating: false,
     onHealthCheck: mock(() => undefined),
     checkingHostIds: new Set<number>(),
@@ -377,7 +377,7 @@ describe('ManagedHostsCard', () => {
 
     it('composes the plain-HTTP URL from host and port when Verify Connection is clicked', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<ManagedHostsCardView {...makeProps({ onVerify })} />)
       await enterHostName(user, '  server1  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -502,7 +502,7 @@ describe('ManagedHostsCard', () => {
 
     it('calls onUpdate with the unchanged name and edited URL when Save is clicked', async () => {
       const user = setupUser()
-      const onUpdate = mock(() => Promise.resolve(true))
+      const onUpdate = mock(() => Promise.resolve(null))
       const host = makeHost()
       render(<ManagedHostsCardView {...makeProps({ hosts: [host], onUpdate })} />)
       await user.click(screen.getByLabelText('edit host'))
@@ -514,7 +514,7 @@ describe('ManagedHostsCard', () => {
 
     it('does not call onUpdate when Cancel is clicked', async () => {
       const user = setupUser()
-      const onUpdate = mock(() => Promise.resolve(true))
+      const onUpdate = mock(() => Promise.resolve(null))
       render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
       await user.click(screen.getByLabelText('edit host'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -615,7 +615,7 @@ describe('ManagedHostsCard host actions', () => {
 
     it('opens the edit dialog for the second host and saves against its id', async () => {
       const user = setupUser()
-      const onUpdate = mock(() => Promise.resolve(true))
+      const onUpdate = mock(() => Promise.resolve(null))
       render(<ManagedHostsCardView {...makeProps({ hosts, onUpdate })} />)
       await user.click(screen.getAllByLabelText('edit host')[1])
       expect(screen.getByLabelText<HTMLInputElement>('Edit Host Name').value).toBe('server2')
@@ -737,11 +737,13 @@ describe('ManagedHostsCard host actions', () => {
     })
 
     describe('after Save', () => {
+      const UPDATE_FAILED: ServerFailureCopy = { message: 'Failed to update host', field: null }
+
       function pendingUpdate() {
-        let settle: (saved: boolean) => void = () => undefined
-        const result = new Promise<boolean>((resolve) => { settle = resolve })
+        let settle: (refusal: ServerFailureCopy | null) => void = () => undefined
+        const result = new Promise<ServerFailureCopy | null>((resolve) => { settle = resolve })
         const onUpdate = mock<ManagedHostsCardProps['onUpdate']>(() => result)
-        const finish = (saved: boolean) => act(() => Promise.resolve(settle(saved)))
+        const finish = (refusal: ServerFailureCopy | null) => act(() => Promise.resolve(settle(refusal)))
         return { onUpdate, finish }
       }
 
@@ -752,7 +754,7 @@ describe('ManagedHostsCard host actions', () => {
         await user.click(screen.getByLabelText('edit host'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
-        await finish(true)
+        await finish(null)
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(1)
       })
@@ -784,7 +786,7 @@ describe('ManagedHostsCard host actions', () => {
         await user.click(backdrops[0])
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
-        await finish(true)
+        await finish(null)
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(1)
       })
@@ -798,12 +800,12 @@ describe('ManagedHostsCard host actions', () => {
         await user.keyboard('{Escape}')
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
-        await finish(false)
+        await finish(UPDATE_FAILED)
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').disabled).toBe(false)
         await user.keyboard('{Escape}')
         await dialogGone()
 
-        onUpdate.mockImplementation(() => Promise.resolve(true))
+        onUpdate.mockImplementation(() => Promise.resolve(null))
         await user.click(screen.getByLabelText('edit host'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
@@ -820,7 +822,7 @@ describe('ManagedHostsCard host actions', () => {
         await user.keyboard('{Escape}')
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
-        await finish(true)
+        await finish(null)
 
         await dialogGone()
       })
@@ -831,7 +833,7 @@ describe('ManagedHostsCard host actions', () => {
         render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
         await user.click(screen.getByLabelText('edit host'))
         await user.dblClick(screen.getByRole('button', { name: 'Save' }))
-        await finish(true)
+        await finish(null)
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(1)
       })
@@ -844,43 +846,28 @@ describe('ManagedHostsCard host actions', () => {
         await user.clear(screen.getByLabelText('Edit Agent URL'))
         await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
         await user.click(screen.getByRole('button', { name: 'Save' }))
-        await finish(false)
+        await finish(UPDATE_FAILED)
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://10.0.0.9:9090')
-        onUpdate.mockImplementation(() => Promise.resolve(true))
+        onUpdate.mockImplementation(() => Promise.resolve(null))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(2)
         expect(onUpdate).toHaveBeenLastCalledWith(1, 'server1', 'http://10.0.0.9:9090')
       })
 
-      it('leaves the dialog of another host open when the first host\'s save finishes after the switch', async () => {
+      it('keeps the dialog open on Escape while the save runs, even before the card is told it is updating', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
         render(<ManagedHostsCardView {...makeProps({ hosts, onUpdate, isUpdating: false })} />)
         await user.click(screen.getAllByLabelText('edit host')[0])
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await user.keyboard('{Escape}')
-        await dialogGone()
-        await user.click(screen.getAllByLabelText('edit host')[1])
-        await finish(true)
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
-        expect(screen.getByLabelText<HTMLInputElement>('Edit Host Name').value).toBe('server2')
-        expect(onUpdate).toHaveBeenCalledTimes(1)
-      })
-
-      it('does not reopen or break anything when a save fails after the dialog was dismissed', async () => {
-        const user = setupUser()
-        const { onUpdate, finish } = pendingUpdate()
-        render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate, isUpdating: false })} />)
-        await user.click(screen.getByLabelText('edit host'))
-        await user.click(screen.getByRole('button', { name: 'Save' }))
-        await user.keyboard('{Escape}')
-        await dialogGone()
-        await finish(false)
-        expect(screen.queryAllByRole('dialog')).toHaveLength(0)
-        onUpdate.mockImplementation(() => Promise.resolve(true))
-        await user.click(screen.getByLabelText('edit host'))
+        await finish(UPDATE_FAILED)
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        expect(screen.getByLabelText<HTMLInputElement>('Edit Host Name').value).toBe('server1')
+        onUpdate.mockImplementation(() => Promise.resolve(null))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(2)
@@ -901,33 +888,14 @@ describe('ManagedHostsCard host actions', () => {
 
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
         expect(screen.getByLabelText<HTMLInputElement>('Edit Host Name').value).toBe('server1')
-        await finish(true)
+        await finish(null)
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(1)
       })
 
-      it('treats a rejected onUpdate as a failed save: the dialog stays open and a retry calls onUpdate again', async () => {
-        const user = setupUser()
-        const consoleError = spyOn(console, 'error').mockImplementation(() => undefined)
-        try {
-          const onUpdate = mock<ManagedHostsCardProps['onUpdate']>(() => Promise.reject(new Error('boom')))
-          render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-          await user.click(screen.getByLabelText('edit host'))
-          await user.click(screen.getByRole('button', { name: 'Save' }))
-          await waitFor(() => expect(consoleError).toHaveBeenCalledWith('Failed to update host', expect.any(Error)))
-          expect(screen.getAllByRole('dialog')).toHaveLength(1)
-          onUpdate.mockImplementation(() => Promise.resolve(true))
-          await user.click(screen.getByRole('button', { name: 'Save' }))
-          await dialogGone()
-          expect(onUpdate).toHaveBeenCalledTimes(2)
-        } finally {
-          consoleError.mockRestore()
-        }
-      })
-
       it('keeps the edits and still closes on success when the host list refreshes while the dialog is open', async () => {
         const user = setupUser()
-        const onUpdate = mock(() => Promise.resolve(true))
+        const onUpdate = mock(() => Promise.resolve(null))
         const view = render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
         await user.click(screen.getByLabelText('edit host'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
@@ -941,7 +909,7 @@ describe('ManagedHostsCard host actions', () => {
 
       it('shows the host\'s current values when the dialog is reopened after a successful save', async () => {
         const user = setupUser()
-        const onUpdate = mock(() => Promise.resolve(true))
+        const onUpdate = mock(() => Promise.resolve(null))
         render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
         await user.click(screen.getByLabelText('edit host'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
@@ -957,7 +925,7 @@ describe('ManagedHostsCard host actions', () => {
   describe('add host wizard hand-offs', () => {
     it('creates the pending host with the entered name and capabilities when Next reaches the Compose step', async () => {
       const user = setupUser()
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       render(<ManagedHostsCardView {...makeProps({ onCreateHost })} />)
       await enterHostName(user, 'newbox')
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -989,15 +957,22 @@ describe('ManagedHostsCard host actions', () => {
       expect(onCancelVerify).toHaveBeenCalledTimes(1)
     })
 
-    it('passes the keypair failure state and the creation flags through to the wizard', async () => {
+    it('passes the creation flags through to the wizard', async () => {
       const user = setupUser()
       const view = render(<ManagedHostsCardView {...makeProps({ pendingHost: null })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       view.rerender(<ManagedHostsCardView {...makeProps({ pendingHost: null, isCreating: true })} />)
       expect(screen.getByTestId('step-compose-loading')).toBeDefined()
-      view.rerender(<ManagedHostsCardView {...makeProps({ pendingHost: null, createError: { message: 'Failed to generate agent keypair: disk full', field: null } })} />)
-      expect(screen.getByText('Failed to generate agent keypair: disk full')).toBeDefined()
+    })
+
+    it('shows the keypair failure the create settles with on the Compose step', async () => {
+      const user = setupUser()
+      const onCreateHost = mock(() => Promise.resolve({ message: 'Failed to generate agent keypair: disk full', field: null }))
+      render(<ManagedHostsCardView {...makeProps({ pendingHost: null, onCreateHost })} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(await screen.findByText('Failed to generate agent keypair: disk full')).toBeDefined()
     })
   })
 })

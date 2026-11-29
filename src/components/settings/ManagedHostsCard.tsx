@@ -1,5 +1,5 @@
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import type { HostListItem } from '@/lib/hosts/host-utils'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
@@ -16,16 +16,18 @@ export interface ManagedHostsCardProps {
   isLoading: boolean
   isCreating: boolean
   isProvisioning: boolean
-  createError: ServerFailureCopy | null
   provisionError: TlsFailureGuidance | null
   pendingHost: { id: number; name: string; status: string; publicJwk: unknown } | null
-  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => void
-  onVerify: (hostId: number, agentUrl: string) => void
+  /** Settles with the server's refusal, or null once the pending host exists. */
+  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => Promise<ServerFailureCopy | null>
+  /** Settles with a refusal of a field, or null. Every other failure arrives as `provisionError`. */
+  onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
   onRemove: (hostId: number) => void
   isRemoving: boolean
-  onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<boolean>
+  /** Settles with the server's refusal, or null once saved. */
+  onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
   onHealthCheck: (hostId: number) => void
   checkingHostIds: Set<number>
@@ -137,7 +139,6 @@ export function ManagedHostsCardView({
   isLoading,
   isCreating,
   isProvisioning,
-  createError,
   provisionError,
   pendingHost,
   onCreateHost,
@@ -162,7 +163,6 @@ export function ManagedHostsCardView({
   const [removeTarget, setRemoveTarget] = useState<HostListItem | null>(null)
   const [editTarget, setEditTarget] = useState<HostListItem | null>(null)
   const [keypairTarget, setKeypairTarget] = useState<HostListItem | null>(null)
-  const savingRef = useRef(false)
   const agentImageTag = getAgentImageTag()
   const channel = bucketHostsByAgentChannel(hosts, agentImageTag)
   const showChannelNotice =
@@ -178,17 +178,9 @@ export function ManagedHostsCardView({
   }
 
   async function handleEditConfirm(hostId: number, name: string, agentUrl: string) {
-    if (savingRef.current) return
-    savingRef.current = true
-    let saved = false
-    try {
-      saved = await onUpdate(hostId, name, agentUrl)
-    } catch (err) {
-      console.error('Failed to update host', err)
-    } finally {
-      savingRef.current = false
-    }
-    if (saved) setEditTarget((current) => (current?.id === hostId ? null : current))
+    const refusal = await onUpdate(hostId, name, agentUrl)
+    if (!refusal) setEditTarget((current) => (current?.id === hostId ? null : current))
+    return refusal
   }
 
   return (
@@ -238,7 +230,6 @@ export function ManagedHostsCardView({
           <AddHostWizard
             isCreating={isCreating}
             isProvisioning={isProvisioning}
-            createError={createError}
             provisionError={provisionError}
             pendingHost={pendingHost}
             onCreateHost={onCreateHost}
@@ -253,7 +244,7 @@ export function ManagedHostsCardView({
         open={editTarget !== null}
         host={editTarget}
         isUpdating={isUpdating}
-        onConfirm={(hostId, name, agentUrl) => { void handleEditConfirm(hostId, name, agentUrl) }}
+        onConfirm={handleEditConfirm}
         onClose={() => setEditTarget(null)}
       />
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -256,30 +256,28 @@ function SessionsTable() {
 interface GenerateTokenDialogProps {
   open: boolean
   onClose: () => void
-  onGenerate: (label: string) => void
+  /** Settles with the server's refusal, or null once the token exists. */
+  onGenerate: (label: string) => Promise<ServerFailureCopy | null>
   isGenerating: boolean
   newToken: string | null
-  error: ServerFailureCopy | null
 }
 
 const generateTokenFormSchema = z.object({ label: z.string().trim().pipe(createGitTokenSchema.shape.label) })
 type GenerateTokenFormValues = z.infer<typeof generateTokenFormSchema>
 
-function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken, error }: GenerateTokenDialogProps) {
+function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken }: GenerateTokenDialogProps) {
   const form = useForm<GenerateTokenFormValues>({
     mode: 'onTouched',
     defaultValues: { label: '' },
     resolver: zodResolver(generateTokenFormSchema),
   })
-  const { setError } = form
+  const { errors, isSubmitting } = form.formState
+  const busy = isGenerating || isSubmitting
 
-  useEffect(() => {
-    if (error?.field === 'label') setError('label', { type: 'server', message: error.message }, { shouldFocus: true })
-  }, [error, setError])
-
-  const handleGenerate = form.handleSubmit(({ label }) => {
+  const handleGenerate = form.handleSubmit(async ({ label }) => {
     if (isGenerating) return
-    onGenerate(label)
+    const refusal = await onGenerate(label)
+    if (refusal) form.setError(refusal.field === 'label' ? 'label' : 'root.server', { type: 'server', message: refusal.message })
   })
 
   function handleClose() {
@@ -288,7 +286,7 @@ function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken
   }
 
   return (
-    <Dialog open={open} busy={isGenerating} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
+    <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
       <DialogContent>
         <DialogTitle>Generate Git Token</DialogTitle>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleGenerate(event) }}>
@@ -306,14 +304,14 @@ function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken
             ) : (
               <>
                 <DialogDescription className="px-0">Enter a label to identify this token.</DialogDescription>
-                {error && error.field !== 'label' && (
+                {errors.root?.server && (
                   <Alert variant="error">
-                    <AlertDescription>{error.message}</AlertDescription>
+                    <AlertDescription>{errors.root.server.message}</AlertDescription>
                   </Alert>
                 )}
-                <Field id="git-token-label" label="Label" error={form.formState.errors.label?.message}>
+                <Field id="git-token-label" label="Label" error={errors.label?.message}>
                   {(control) => (
-                    <Input {...control} disabled={isGenerating} aria-label="Token label" {...form.register('label')} />
+                    <Input {...control} disabled={busy} aria-label="Token label" {...form.register('label')} />
                   )}
                 </Field>
               </>
@@ -326,7 +324,7 @@ function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken
               <>
                 <Button variant="ghost" className="shrink-0" onClick={handleClose}>Cancel</Button>
                 <Button type="submit" className="shrink-0">
-                  {isGenerating ? <Spinner className="size-4" /> : 'Generate'}
+                  {busy ? <Spinner className="size-4" /> : 'Generate'}
                 </Button>
               </>
             )}
@@ -346,7 +344,6 @@ export function GitTokensSection() {
   const queryClient = useQueryClient()
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false)
   const [newToken, setNewToken] = useState<string | null>(null)
-  const [generateError, setGenerateError] = useState<ServerFailureCopy | null>(null)
   const [pendingRevoke, setPendingRevoke] = useState<{ id: number; label: string } | null>(null)
 
   const { data: tokens = [], isLoading, isError, error } = useQuery({
@@ -356,13 +353,9 @@ export function GitTokensSection() {
 
   const generateMutation = useMutation({
     mutationFn: (label: string) => createGitToken({ data: { label } }),
-    onMutate: () => setGenerateError(null),
     onSuccess: (result) => {
       setNewToken(result.token)
       void queryClient.invalidateQueries({ queryKey: ['git-tokens'] })
-    },
-    onError: (err: unknown) => {
-      setGenerateError(serverFailureCopy(err, { labels: { label: 'Label' }, fallback: 'The token could not be generated. Try again.' }))
     },
   })
 
@@ -374,7 +367,6 @@ export function GitTokensSection() {
   function handleDialogClose() {
     setGenerateDialogOpen(false)
     setNewToken(null)
-    setGenerateError(null)
   }
 
   return (
@@ -449,10 +441,12 @@ export function GitTokensSection() {
       <GenerateTokenDialog
         open={generateDialogOpen}
         onClose={handleDialogClose}
-        onGenerate={(label) => generateMutation.mutate(label)}
+        onGenerate={(label) => generateMutation.mutateAsync(label).then(
+          () => null,
+          (err: unknown) => serverFailureCopy(err, { labels: { label: 'Label' }, fallback: 'The token could not be generated. Try again.' }),
+        )}
         isGenerating={generateMutation.isPending}
         newToken={newToken}
-        error={generateError}
       />
       <UnsavedChangesDialog
         open={pendingRevoke !== null}

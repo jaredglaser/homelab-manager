@@ -14,6 +14,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { agentUrlSchema } from '@/data/hosts/schemas'
 import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 
 interface RemoveDialogProps {
@@ -49,7 +50,8 @@ interface EditDialogProps {
   open: boolean
   host: HostListItem | null
   isUpdating: boolean
-  onConfirm: (hostId: number, name: string, agentUrl: string) => void
+  /** Settles with the server's refusal, or null once saved. */
+  onConfirm: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   onClose: () => void
 }
 
@@ -63,13 +65,17 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
     resolver: zodResolver(editHostFormSchema),
   })
 
-  const handleSave = form.handleSubmit(({ agentUrl }) => {
+  const { isSubmitting, errors } = form.formState
+  const busy = isUpdating || isSubmitting
+
+  const handleSave = form.handleSubmit(async ({ agentUrl }) => {
     if (!host || isUpdating) return
-    onConfirm(host.id, host.name, agentUrl)
+    const refusal = await onConfirm(host.id, host.name, agentUrl)
+    if (refusal?.field === 'agentUrl') form.setError('agentUrl', { type: 'server', message: refusal.message })
   })
 
   return (
-    <Dialog open={open} busy={isUpdating} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
+    <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
         <DialogTitle>Edit Host</DialogTitle>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleSave(event) }}>
@@ -81,16 +87,16 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
             >
               {(control) => <Input {...control} value={host?.name ?? ''} disabled aria-label="Edit Host Name" />}
             </Field>
-            <Field id="edit-agent-url" label="Agent URL" error={form.formState.errors.agentUrl?.message}>
+            <Field id="edit-agent-url" label="Agent URL" error={errors.agentUrl?.message}>
               {(control) => (
-                <Input {...control} disabled={isUpdating} aria-label="Edit Agent URL" {...form.register('agentUrl')} />
+                <Input {...control} disabled={busy} aria-label="Edit Agent URL" {...form.register('agentUrl')} />
               )}
             </Field>
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!host}>
-              {isUpdating ? <Spinner className="size-4" /> : 'Save'}
+              {busy ? <Spinner className="size-4" /> : 'Save'}
             </Button>
           </DialogFooter>
         </form>

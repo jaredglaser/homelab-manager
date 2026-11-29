@@ -1,6 +1,6 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
@@ -10,11 +10,10 @@ import AddHostWizard, { type PendingHostState } from '@/components/settings/AddH
 interface WizardProps {
   isCreating: boolean
   isProvisioning: boolean
-  createError: ServerFailureCopy | null
   provisionError: TlsFailureGuidance | null
   pendingHost: PendingHostState | null
-  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => void
-  onVerify: (hostId: number, agentUrl: string) => void
+  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => Promise<ServerFailureCopy | null>
+  onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
 }
@@ -33,15 +32,22 @@ function makeProps(overrides?: Partial<WizardProps>): WizardProps {
   return {
     isCreating: false,
     isProvisioning: false,
-    createError: null,
     provisionError: null,
     pendingHost: makePendingHost(),
-    onCreateHost: mock(() => undefined),
-    onVerify: mock(() => undefined),
+    onCreateHost: mock(() => Promise.resolve(null)),
+    onVerify: mock(() => Promise.resolve(null)),
     onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
     ...overrides,
   }
+}
+
+const TAKEN: ServerFailureCopy = { message: 'A host with this name already exists. Choose another name.', field: 'name' }
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((settle) => { resolve = settle })
+  return { promise, settle: (value: T) => act(async () => { resolve(value); await promise }) }
 }
 
 async function enterHostName(user: TestUser, value = 'dev-machine') {
@@ -116,7 +122,7 @@ describe('AddHostWizard', () => {
 
     it('creates the pending host when entering the Compose File step', async () => {
       const user = setupUser()
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user, '  dev-machine  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -125,7 +131,7 @@ describe('AddHostWizard', () => {
 
     it('creates the pending host with ZFS capabilities when leaving the ZFS Setup step', async () => {
       const user = setupUser()
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user)
       await user.click(screen.getByLabelText('ZFS capability'))
@@ -305,7 +311,7 @@ describe('AddHostWizard', () => {
 
     it('composes a plain-HTTP URL from the host and port when Verify Connection is clicked', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user, '  dev-machine  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -321,7 +327,7 @@ describe('AddHostWizard', () => {
 
     it('calls onVerify when Verify Connection is activated from the keyboard', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -334,7 +340,7 @@ describe('AddHostWizard', () => {
 
     it('accepts a bracketed IPv6 literal and keeps the brackets in the composed URL', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -349,7 +355,7 @@ describe('AddHostWizard', () => {
 
     it('still rejects a bare unbracketed IPv6 host whose colons cannot be a hostname', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -362,7 +368,7 @@ describe('AddHostWizard', () => {
 
     it('never produces an HTTPS URL, whatever the operator types', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -376,7 +382,7 @@ describe('AddHostWizard', () => {
 
     it('does not call onVerify when isProvisioning is true', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       const { rerender } = render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -464,7 +470,7 @@ describe('AddHostWizard', () => {
 
     it('bakes the trimmed host name into AGENT_HOST_NAME, the audience the agent matches against the managed host', async () => {
       const user = setupUser()
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user, '  my-host  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -509,11 +515,23 @@ describe('AddHostWizard', () => {
 
     it('shows the create error without a spinner on the Compose step when creation failed', async () => {
       const user = setupUser()
-      render(<AddHostWizard {...makeProps({ pendingHost: null, createError: { message: 'Failed to generate agent keypair: disk full', field: null } })} />)
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost: mock(() => Promise.resolve({ message: 'Failed to generate agent keypair: disk full', field: null })) })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByText(/Failed to generate agent keypair/)).toBeDefined()
+      expect((await screen.findByText(/Failed to generate agent keypair/)).closest('[data-slot="alert"]')).not.toBeNull()
       expect(screen.queryByTestId('step-compose-loading')).toBeNull()
+      expect(screen.queryByText('The keypair is generated when you reach this step.')).toBeNull()
+    })
+
+    it('shows a refusal of a field other than the name in the Compose step alert', async () => {
+      const user = setupUser()
+      const refusal = { message: 'The value for "Capabilities" was not accepted. Check it and try again.', field: 'capabilities' }
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost: mock(() => Promise.resolve(refusal)) })} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect((await screen.findByText(refusal.message)).closest('[data-slot="alert"]')).not.toBeNull()
+      expect(screen.queryByTestId('step-capabilities')).toBeNull()
+      expect(screen.queryByText('The keypair is generated when you reach this step.')).toBeNull()
     })
   })
 
@@ -552,7 +570,7 @@ describe('AddHostWizard', () => {
       )
     })
 
-    it('does not show an error alert when createError and provisionError are null', async () => {
+    it('does not show an error alert when nothing was refused and provisionError is null', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -691,7 +709,7 @@ describe('AddHostWizard', () => {
     const HOST_NAME_CHARACTERS_MESSAGE = 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.'
 
     it('keeps Next on with an empty name, and pressing it shows the name message, focuses the field and stays on the step', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       expect(nextButton().hasAttribute('disabled')).toBe(false)
@@ -704,7 +722,7 @@ describe('AddHostWizard', () => {
     })
 
     it('runs the same check for Enter in the name field, and sends nothing for a bad name', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await user.type(screen.getByLabelText('Host Name'), '   {Enter}')
@@ -718,7 +736,7 @@ describe('AddHostWizard', () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await user.click(nextButton())
-      await screen.findByText('Enter a name for this host.')
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
       const input = screen.getByLabelText('Host Name')
       await user.type(input, 'dev-box')
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
@@ -726,7 +744,7 @@ describe('AddHostWizard', () => {
     })
 
     it.each(['my host', 'nas.local'])('shows the message for the host name %p on leaving the field, and Next does not advance', async (value) => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await user.type(screen.getByLabelText('Host Name'), value)
@@ -774,7 +792,7 @@ describe('AddHostWizard', () => {
     })
 
     it('checks a value put in a field the user is not in, such as autofill, when Next is pressed', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       const input = screen.getByLabelText('Host Name')
@@ -790,7 +808,7 @@ describe('AddHostWizard', () => {
     })
 
     it('sends the host name without the spaces around it', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await user.type(screen.getByLabelText('Host Name'), '  dev-box  ')
@@ -800,15 +818,15 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true, zfs: false })
     })
 
-    it('returns to the first step with a taken name under the field, clears it on an edit, and sends the same name again from Next', async () => {
-      const onCreateHost = mock(() => undefined)
+    it('returns to the first step with a taken name under the field, clears it as the name is typed, and sends the same name again from Next', async () => {
+      const create = deferred<ServerFailureCopy | null>()
+      const onCreateHost = mock(() => create.promise)
       const user = setupUser()
-      const view = render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
       await enterHostName(user, 'dev-box')
       await user.click(nextButton())
       expect(screen.queryByTestId('step-capabilities')).toBeNull()
-      const taken = { message: 'A host with this name already exists. Choose another name.', field: 'name' }
-      view.rerender(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost, createError: taken })} />)
+      await create.settle(TAKEN)
       expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
       const input = screen.getByLabelText<HTMLInputElement>('Host Name')
       expect(screen.getByTestId('step-capabilities')).toBeDefined()
@@ -821,37 +839,86 @@ describe('AddHostWizard', () => {
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
       expect(document.activeElement).toBe(input)
       await user.type(input, '{Backspace}{Backspace}')
+      onCreateHost.mockImplementation(() => Promise.resolve(null))
       await user.click(nextButton())
       expect(onCreateHost).toHaveBeenCalledTimes(2)
       expect(onCreateHost).toHaveBeenLastCalledWith('dev-box', { docker: true, zfs: false })
       expect(screen.queryByTestId('step-capabilities')).toBeNull()
     })
 
-    it('shows a second refusal of the same name after the first was cleared', async () => {
+    it('returns a name refused after ZFS Setup to the first step, where typing clears it', async () => {
+      const onCreateHost = mock(() => Promise.resolve<ServerFailureCopy | null>(TAKEN))
       const user = setupUser()
-      const view = render(<AddHostWizard {...makeProps({ pendingHost: null })} />)
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
+      await openZfsStep(user)
+      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
+      await user.click(nextButton())
+      expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
+      await user.type(screen.getByLabelText('Host Name'), '2')
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      await user.click(nextButton())
+      expect(screen.getByLabelText<HTMLInputElement>('ZFS user ID').value).toBe('1001')
+    })
+
+    it('shows the same refusal again after an attempt in between succeeded', async () => {
+      const onCreateHost = mock(() => Promise.resolve<ServerFailureCopy | null>(TAKEN))
+      const user = setupUser()
+      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user, 'dev-box')
       await user.click(nextButton())
-      view.rerender(<AddHostWizard {...makeProps({ pendingHost: null, createError: { message: 'A host with this name already exists. Choose another name.', field: 'name' } })} />)
       await screen.findByRole('alert')
+      onCreateHost.mockImplementation(() => Promise.resolve(null))
       await user.click(nextButton())
-      expect(screen.queryByTestId('step-capabilities')).toBeNull()
-      view.rerender(<AddHostWizard {...makeProps({ pendingHost: null, createError: { message: 'A host with this name already exists. Choose another name.', field: 'name' } })} />)
+      expect(screen.getByTestId('step-compose')).toBeDefined()
+      expect(screen.queryByRole('alert')).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+      onCreateHost.mockImplementation(() => Promise.resolve(TAKEN))
+      await user.click(nextButton())
       expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
       expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(onCreateHost).toHaveBeenCalledTimes(3)
     })
 
     it('drops a refused name on Reset', async () => {
       const user = setupUser()
-      const createError = { message: 'A host with this name already exists. Choose another name.', field: 'name' }
-      const view = render(<AddHostWizard {...makeProps({ pendingHost: null })} />)
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost: mock(() => Promise.resolve(TAKEN)) })} />)
       await enterHostName(user, 'dev-box')
       await user.click(nextButton())
-      view.rerender(<AddHostWizard {...makeProps({ pendingHost: null, createError })} />)
       await screen.findByRole('alert')
       await user.click(screen.getByRole('button', { name: 'Reset' }))
       expect(screen.queryByRole('alert')).toBeNull()
       expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
+    })
+
+    it('sends one create when Next is pressed twice before the first settles', async () => {
+      const create = deferred<ServerFailureCopy | null>()
+      const onCreateHost = mock(() => create.promise)
+      const user = setupUser()
+      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
+      await openZfsStep(user)
+      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
+      const next = nextButton()
+      await user.click(next)
+      await user.click(next)
+      await create.settle(null)
+      expect(onCreateHost).toHaveBeenCalledTimes(1)
+    })
+
+    it('puts an agent address the server refused under the agent host field', async () => {
+      const refusal = { message: 'The value for "Agent host or IP" was not accepted. Check it and try again.', field: 'agentUrl' }
+      const onVerify = mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))
+      const user = setupUser()
+      render(<AddHostWizard {...makeProps({ onVerify })} />)
+      await enterHostName(user)
+      await advanceToVerify(user)
+      await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
+      await user.click(verifyButton())
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(refusal.message)
+      expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
+      await user.type(screen.getByLabelText('Agent host or IP'), '1')
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     })
 
     it('asks for a host name when the field is left empty', async () => {
@@ -863,7 +930,7 @@ describe('AddHostWizard', () => {
     })
 
     it('asks for a capability from Next when both are cleared, and clears it when either is checked again', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user)
@@ -881,7 +948,7 @@ describe('AddHostWizard', () => {
     })
 
     it('shows every ZFS id message from Next, focuses the first, and clears each as it is fixed', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await openZfsStep(user)
@@ -913,7 +980,7 @@ describe('AddHostWizard', () => {
     })
 
     it('asks for the Docker group ID only with Docker on', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await openZfsStep(user, { docker: false })
@@ -924,7 +991,7 @@ describe('AddHostWizard', () => {
     })
 
     it('skips ZFS Setup and does not check its ids once ZFS is turned off', async () => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await openZfsStep(user)
@@ -940,7 +1007,7 @@ describe('AddHostWizard', () => {
       ['http://nas.local', 'Enter only a host name or IP address, without http:// or a port.'],
       ['256.256.256.256', 'This is not a valid host name or IP address.'],
     ])('explains what is wrong with the agent host %p and does not verify', async (value, message) => {
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
@@ -953,7 +1020,7 @@ describe('AddHostWizard', () => {
     })
 
     it('shows both agent messages from Verify Connection and clears them as they are fixed', async () => {
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
@@ -988,7 +1055,7 @@ describe('AddHostWizard', () => {
     })
 
     it.each(['ZFS user ID', 'ZFS group ID', 'Docker group ID'])('rejects a negative or fractional value in %s', async (field) => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await openZfsStep(user)
@@ -1007,7 +1074,7 @@ describe('AddHostWizard', () => {
     })
 
     it.each(['ZFS user ID', 'ZFS group ID', 'Docker group ID'])('accepts a value padded with whitespace in %s', async (field) => {
-      const onCreateHost = mock(() => undefined)
+      const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await openZfsStep(user)
@@ -1033,7 +1100,7 @@ describe('AddHostWizard', () => {
       await user.click(nextButton())
       expect(screen.getByLabelText<HTMLInputElement>('ZFS user ID').value).toBe('1.5')
       expect(screen.getByLabelText<HTMLInputElement>('ZFS group ID').value).toBe('1002')
-      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toBe('Enter the number after uid= in the command output.')
 
       await user.clear(screen.getByLabelText('ZFS user ID'))
       await user.type(screen.getByLabelText('ZFS user ID'), '1001')
@@ -1108,7 +1175,7 @@ describe('AddHostWizard', () => {
     })
 
     async function verifyWith(host: string, port = '9090') {
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
@@ -1145,7 +1212,7 @@ describe('AddHostWizard', () => {
 
     it('keeps Verify Connection disabled and calls nothing once the pending host is gone', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
       const view = render(<AddHostWizard {...makeProps({ onVerify })} />)
       await enterHostName(user)
       await advanceToVerify(user)
@@ -1160,8 +1227,8 @@ describe('AddHostWizard', () => {
 
     it('verifies the pending host it was given, once the Compose step has created it', async () => {
       const user = setupUser()
-      const onVerify = mock(() => undefined)
-      const onCreateHost = mock(() => undefined)
+      const onVerify = mock(() => Promise.resolve(null))
+      const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify, onCreateHost, pendingHost: makePendingHost({ id: 42 }) })} />)
       await enterHostName(user)
       await advanceToVerify(user)
@@ -1183,7 +1250,7 @@ describe('AddHostWizard', () => {
 
       it('calls onVerify with the composed URL when clicked', async () => {
         const user = setupUser()
-        const onVerify = mock(() => undefined)
+        const onVerify = mock(() => Promise.resolve(null))
         await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         await user.click(screen.getByTestId('rerun-provisioning'))
@@ -1193,7 +1260,7 @@ describe('AddHostWizard', () => {
 
       it('does nothing while the agent host is empty', async () => {
         const user = setupUser()
-        const onVerify = mock(() => undefined)
+        const onVerify = mock(() => Promise.resolve(null))
         await openFailedVerify(user, onVerify)
         await user.click(screen.getByTestId('rerun-provisioning'))
         expect(onVerify).not.toHaveBeenCalled()
@@ -1201,7 +1268,7 @@ describe('AddHostWizard', () => {
 
       it('does nothing while the agent port is invalid', async () => {
         const user = setupUser()
-        const onVerify = mock(() => undefined)
+        const onVerify = mock(() => Promise.resolve(null))
         await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         await user.clear(screen.getByLabelText('Agent port'))
@@ -1212,7 +1279,7 @@ describe('AddHostWizard', () => {
 
       it('does nothing once the pending host is gone', async () => {
         const user = setupUser()
-        const onVerify = mock(() => undefined)
+        const onVerify = mock(() => Promise.resolve(null))
         const view = await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         view.rerender(<AddHostWizard {...makeProps({ onVerify, provisionError: failure, pendingHost: null })} />)
@@ -1222,7 +1289,7 @@ describe('AddHostWizard', () => {
 
       it('is disabled while provisioning', async () => {
         const user = setupUser()
-        const onVerify = mock(() => undefined)
+        const onVerify = mock(() => Promise.resolve(null))
         const view = await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         view.rerender(<AddHostWizard {...makeProps({ onVerify, provisionError: failure, isProvisioning: true })} />)

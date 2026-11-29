@@ -120,23 +120,20 @@ describe('StacksOverview', () => {
     expect(screen.getByLabelText('Stack Name')).toBeDefined();
   });
 
-  it('openDialog clears a prior error before reopening', async () => {
+  it('drops a prior error when the dialog is closed and opened again', async () => {
     mockCreateStack.mockRejectedValueOnce(new Error('stack already exists'));
-    const { container } = render(<StacksOverview />, { wrapper: createWrapper() });
+    render(<StacksOverview />, { wrapper: createWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
     fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
     await waitFor(() => expect(screen.getByText('stack already exists')).toBeDefined());
 
-    // MUI Modal sets aria-hidden on background content while the dialog is open, so getByRole
-    // can't reach the background "New stack" button. Use querySelector to call openDialog()
-    // and verify it resets createError to null.
-    const bgBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('New stack'),
-    );
-    fireEvent.click(bgBtn!);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
 
+    expect(await screen.findByLabelText('Stack Name')).toBeDefined();
     expect(screen.queryByText('stack already exists')).toBeNull();
   });
 
