@@ -28,39 +28,45 @@ export async function connectServerListener(): Promise<ListenerConnection> {
  * Sends each subscriber the current snapshot when it subscribes, and every subscriber a fresh one on each
  * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
  */
+interface Subscription<T> {
+  callback: SnapshotCallback<T>;
+  /** Sequence of the newest load this subscription was sent. */
+  delivered: number;
+}
+
 export class SnapshotBroadcaster<T> {
-  /** Each subscriber with the sequence of the newest load it was sent, or of the last load started before it subscribed. */
-  private readonly subscribers = new Map<SnapshotCallback<T>, number>();
+  private readonly subscriptions = new Set<Subscription<T>>();
   private listening: AbortController | null = null;
   private loadSeq = 0;
 
   constructor(private readonly options: SnapshotBroadcasterOptions<T>) {}
 
   subscribe(callback: SnapshotCallback<T>): () => void {
-    this.subscribers.set(callback, this.loadSeq);
+    const subscription: Subscription<T> = { callback, delivered: 0 };
+    this.subscriptions.add(subscription);
 
     if (this.listening === null) {
       this.startListening();
     } else {
-      this.deliver(() => [callback]);
+      this.deliver(() => [subscription]);
     }
 
     return () => {
-      this.subscribers.delete(callback);
-      if (this.subscribers.size === 0) this.stopListening();
+      this.subscriptions.delete(subscription);
+      if (this.subscriptions.size === 0) this.stopListening();
     };
   }
 
   stop(): Promise<void> {
     this.stopListening();
-    this.subscribers.clear();
+    this.subscriptions.clear();
     return Promise.resolve();
   }
 
   private startListening(): void {
     const controller = new AbortController();
     this.listening = controller;
-    const deliverToAll = () => this.deliver(() => this.subscribers.keys());
+    const deliverToAll = () => this.deliver(() => this.subscriptions);
     listenWithReconnect({
       name: this.options.name,
       channels: this.options.channels,
@@ -78,18 +84,17 @@ export class SnapshotBroadcaster<T> {
 
   /**
    * Loads run independently, so one that never settles (a half-open connection) blocks nothing.
-   * A subscriber skips a load older than one it was sent or started before it subscribed, and every other target still gets it.
+   * A subscription skips a load older than one it was sent, and every other target still gets it.
    */
-  private deliver(targets: () => Iterable<SnapshotCallback<T>>): void {
+  private deliver(targets: () => Iterable<Subscription<T>>): void {
     const seq = ++this.loadSeq;
     void this.options.loadSnapshot().then(
       (snapshot) => {
-        for (const cb of [...targets()]) {
-          const delivered = this.subscribers.get(cb);
-          if (delivered === undefined || seq <= delivered) continue;
-          this.subscribers.set(cb, seq);
+        for (const subscription of [...targets()]) {
+          if (!this.subscriptions.has(subscription) || seq < subscription.delivered) continue;
+          subscription.delivered = seq;
           try {
-            cb(snapshot);
+            subscription.callback(snapshot);
           } catch (err) {
             console.error(`[${this.options.name}] Subscriber callback failed:`, err);
           }

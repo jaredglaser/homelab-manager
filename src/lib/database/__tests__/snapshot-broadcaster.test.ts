@@ -160,6 +160,33 @@ describe('SnapshotBroadcaster', () => {
     await service.stop();
   });
 
+  it('sends a subscriber whose own first load failed the NOTIFY load that settles after it', async () => {
+    const fake = fakeListenerConnection();
+    const pending: { resolve: (s: string) => void; reject: (err: Error) => void }[] = [];
+    const service = broadcaster(
+      () => Promise.resolve(fake.connection),
+      () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+    );
+    const a: string[] = [];
+    service.subscribe((s) => a.push(s));
+    await waitForCondition(() => pending.length === 1);
+    pending[0].resolve('v1');
+    await waitForCondition(() => a.length === 1);
+
+    fake.notify('alpha_change');
+    await waitForCondition(() => pending.length === 2);
+    const b: string[] = [];
+    service.subscribe((s) => b.push(s));
+    await waitForCondition(() => pending.length === 3);
+    pending[2].reject(new Error('db down'));
+    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+    pending[1].resolve('v2');
+    await waitForCondition(() => a.length === 2);
+
+    expect(b).toEqual(['v2']);
+    await service.stop();
+  });
+
   it('listens again when a subscriber arrives after stop', async () => {
     const fake = fakeListenerConnection();
     let connects = 0;
