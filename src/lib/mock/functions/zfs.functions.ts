@@ -21,9 +21,8 @@ export const getHistoricalZFSStats = async (opts?: {
   return generateZFSHistory(seconds);
 };
 
-export function getZfsLastSamples(data: { hosts: string[] }): Promise<ZFSStatsRow[]> {
-  const hosts = new Set(data.hosts);
-  return Promise.resolve(generateZFSSnapshot(new Date()).filter((row) => hosts.has(row.host)));
+export function getZfsLastSample(data: { host: string; at: number }): Promise<ZFSStatsRow[]> {
+  return Promise.resolve(generateZFSSnapshot(new Date(data.at)).filter((row) => row.host === data.host));
 }
 
 function mockNodes(): ZfsNodeSummary[] {

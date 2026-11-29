@@ -171,7 +171,7 @@ test('keeps the last sample of a node that stopped two minutes ago, muted, under
     { ...node('key_refused', null), id: 2, name: 'pve2' },
   ]);
   await overrideServerFn(page, 'getHistoricalZFSStats', []);
-  await overrideServerFn(page, 'getZfsLastSamples', [{ ...tankHistory('pve1')[0], time: stoppedAt }]);
+  await overrideServerFn(page, 'getZfsLastSample', [{ ...tankHistory('pve1')[0], time: stoppedAt }]);
   await page.goto('/zfs');
 
   const pve1 = page.locator('[role="button"]').filter({ hasText: 'pve1' });

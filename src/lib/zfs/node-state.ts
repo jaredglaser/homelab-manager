@@ -48,7 +48,7 @@ export const AGENT_ZFS_MOVED_MESSAGE =
 export const ZFS_NODE_PENDING_MESSAGE = 'Waiting for the host key to be confirmed. Collection starts after that.';
 
 /** True when the node's notice ends with "Showing the last data", so the ZFS page keeps its last sample on screen. */
-export function showsLastData(node: Pick<ZfsNodeSummary, 'state' | 'lastSuccessAt'>): boolean {
+export function showsLastData<T extends Pick<ZfsNodeSummary, 'state' | 'lastSuccessAt'>>(node: T): node is T & { lastSuccessAt: number } {
   return node.lastSuccessAt !== null && node.state !== 'ok' && node.state !== 'pending' && node.state !== 'no_ed25519_key';
 }
 
@@ -84,7 +84,7 @@ export function zfsNodeNotice(
   formatTime: (ms: number) => string,
 ): string | null {
   const message = stateMessage(node);
-  if (message === null || node.lastSuccessAt === null || !showsLastData(node)) return message;
+  if (message === null || !showsLastData(node)) return message;
   return `${message} Showing the last data, from ${formatTime(node.lastSuccessAt)}.`;
 }
 

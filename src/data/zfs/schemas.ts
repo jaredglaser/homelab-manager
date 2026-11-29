@@ -7,8 +7,9 @@ export const getHistoricalZFSStatsSchema = z.object({
 
 const ZFS_NODE_NAME = /^[A-Za-z0-9_-]+$/;
 
-export const getZfsLastSamplesSchema = z.object({
-  hosts: z.array(z.string().min(1).max(100).regex(ZFS_NODE_NAME)).max(500),
+export const getZfsLastSampleSchema = z.object({
+  host: z.string().min(1).max(100).regex(ZFS_NODE_NAME),
+  at: z.number().int().positive(),
 });
 
 const HOST_ADDRESS = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[?[0-9A-Fa-f:.]+\]?)$/;

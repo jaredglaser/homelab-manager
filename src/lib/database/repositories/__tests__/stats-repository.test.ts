@@ -288,16 +288,11 @@ describe('StatsRepository', () => {
     });
   });
 
-  describe('getZFSLastSamples', () => {
-    it('reads each host\'s newest sample with no time bound, and skips the query for no hosts', async () => {
-      expect(await repo.getZFSLastSamples([])).toEqual([]);
-      expect(mockPool.queries).toHaveLength(0);
-
-      await repo.getZFSLastSamples(['pve1', 'pve2']);
+  describe('getZFSLastSample', () => {
+    it('reads only the minute before the node\'s last success', async () => {
+      await repo.getZFSLastSample('pve1', new Date('2026-11-29T00:32:00.000Z'));
       expect(mockPool.queries).toHaveLength(1);
-      expect(mockPool.queries[0].params).toEqual([['pve1', 'pve2']]);
-      expect(mockPool.queries[0].sql).toContain('ORDER BY time DESC LIMIT 1');
-      expect(mockPool.queries[0].sql).not.toContain('NOW()');
+      expect(mockPool.queries[0].params).toEqual(['pve1', new Date('2026-11-29T00:31:00.000Z'), new Date('2026-11-29T00:32:00.000Z')]);
     });
   });
 

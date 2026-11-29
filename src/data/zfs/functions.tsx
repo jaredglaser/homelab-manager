@@ -8,7 +8,7 @@ import {
   confirmZfsNodeHostKeySchema,
   createZfsNodeSchema,
   getHistoricalZFSStatsSchema,
-  getZfsLastSamplesSchema,
+  getZfsLastSampleSchema,
   zfsNodeIdSchema,
 } from '@/data/zfs/schemas';
 import type {
@@ -40,12 +40,12 @@ export const getHistoricalZFSStats = createServerFn()
     }
   });
 
-export const getZfsLastSamples = createServerFn()
+export const getZfsLastSample = createServerFn()
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
-  .validator(getZfsLastSamplesSchema)
+  .validator(getZfsLastSampleSchema)
   .handler(async ({ context, data }): Promise<ZFSStatsRow[]> => {
     const { StatsRepository } = await import('@/lib/database/repositories/stats-repository');
-    return await new StatsRepository(context.pool).getZFSLastSamples(data.hosts);
+    return await new StatsRepository(context.pool).getZFSLastSample(data.host, new Date(data.at));
   });
 
 async function loadZfsNodeDeps(): Promise<ZfsNodeHandlerDeps> {

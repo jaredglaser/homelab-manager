@@ -46,6 +46,9 @@ export interface NewZFSStat {
   checksumErrors: string | null;
 }
 
+/** A node records its success after the sample's rows are written, so the sample sits within the write's duration before it. */
+const ZFS_LAST_SAMPLE_LOOKBACK_MS = 60_000;
+
 export type StatsSourceTable = 'docker_stats' | 'zfs_stats' | 'proxmox_stats';
 
 /** Every numeric field is a number because the queries cast the BIGINT columns to float8. */
@@ -337,21 +340,24 @@ export class StatsRepository {
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
 
-  /** Every row of each host's newest sample, however old. */
-  async getZFSLastSamples(hosts: string[]): Promise<ZFSStatsRow[]> {
-    if (hosts.length === 0) return [];
+  /**
+   * Every row of the host's newest sample at or before `at`, the node's last successful sample.
+   * The lookback bound keeps the read to one chunk: unbounded, it decompressed every chunk of the hypertable.
+   */
+  async getZFSLastSample(host: string, at: Date): Promise<ZFSStatsRow[]> {
+    const from = new Date(at.getTime() - ZFS_LAST_SAMPLE_LOOKBACK_MS);
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
-         z.time, z.host, z.pool, z.entity, z.entity_type, z.indent,
-         z.capacity_alloc::float8 AS capacity_alloc,
-         z.capacity_free::float8  AS capacity_free,
-         z.read_ops_per_sec, z.write_ops_per_sec, z.read_bytes_per_sec, z.write_bytes_per_sec,
-         z.utilization_percent
-       FROM unnest($1::text[]) AS h(host)
-       CROSS JOIN LATERAL (SELECT time FROM zfs_stats WHERE host = h.host ORDER BY time DESC LIMIT 1) AS last
-       CROSS JOIN LATERAL (SELECT * FROM zfs_stats WHERE host = h.host AND time = last.time) AS z
-       ORDER BY z.host, z.entity`,
-      [hosts]
+         time, host, pool, entity, entity_type, indent,
+         capacity_alloc::float8 AS capacity_alloc,
+         capacity_free::float8  AS capacity_free,
+         read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
+         utilization_percent
+       FROM zfs_stats
+       WHERE host = $1 AND time > $2 AND time <= $3
+         AND time = (SELECT max(time) FROM zfs_stats WHERE host = $1 AND time > $2 AND time <= $3)
+       ORDER BY entity`,
+      [host, from, at]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }

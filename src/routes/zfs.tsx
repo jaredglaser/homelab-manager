@@ -9,15 +9,15 @@ import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
 import { useGeneralSettings } from '@/hooks/useSettings'
 import { ZFS_PRELOAD_KEY, PRELOAD_STALE_TIME, preloadZFSStats } from '@/lib/constants/preload-queries'
 import { zfsStatsChannel } from '@/lib/channels/zfs-stats'
-import { getZfsLastSamples } from '@/data/zfs/functions'
-import { holdLastSamples, useAddedZfsStats, useZfsLastSamples, useZfsNodeNotices, useZfsNodes, type ZfsLastSamplesFetcher } from '@/hooks/useZfsNodes'
+import { getZfsLastSample } from '@/data/zfs/functions'
+import { holdLastSamples, useAddedZfsStats, useZfsLastSamples, useZfsNodeNotices, useZfsNodes, type ZfsLastSampleFetcher } from '@/hooks/useZfsNodes'
 
 export const Route = createFileRoute('/zfs')({
   ssr: false,
   component: ZFSPageContent,
 })
 
-const fetchLastSamples: ZfsLastSamplesFetcher = (hosts) => getZfsLastSamples({ data: { hosts } })
+const fetchLastSample: ZfsLastSampleFetcher = (host, at) => getZfsLastSample({ data: { host, at } })
 
 function ZFSPageContent() {
   const { general } = useGeneralSettings()
@@ -43,7 +43,7 @@ function ZFSPageContent() {
   })
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
   const { data: nodes } = useZfsNodes()
-  const lastSamples = useZfsLastSamples(nodes, fetchLastSamples)
+  const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useMemo(() => holdLastSamples(live.latestByEntity, lastSamples, nodes), [live.latestByEntity, lastSamples, nodes])
 
   return (

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { listZfsNodes } from '@/data/zfs/functions'
 import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import type { ZFSStatsRow } from '@/types/zfs'
@@ -56,24 +56,30 @@ export function useAddedZfsStats<T extends { host: string }>(latestByEntity: Map
   return { latestByEntity: latest, rows: kept }
 }
 
-export type ZfsLastSamplesFetcher = (hosts: string[]) => Promise<ZFSStatsRow[]>
+export type ZfsLastSampleFetcher = (host: string, at: number) => Promise<ZFSStatsRow[]>
 
-/** The newest sample of each node whose notice says "Showing the last data", fetched once per failure. */
-export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, fetchLastSamples: ZfsLastSamplesFetcher): ZFSStatsRow[] {
-  const held = useMemo(
-    () => (nodes ?? []).filter(showsLastData).sort((a, b) => a.name.localeCompare(b.name)),
-    [nodes],
-  )
-  const { data } = useQuery({
-    queryKey: ['zfs-last-samples', held.map((node) => [node.name, node.lastSuccessAt])],
-    queryFn: () => fetchLastSamples(held.map((node) => node.name)),
-    enabled: held.length > 0,
-    staleTime: Infinity,
+export const LAST_SAMPLE_RETRY_MS = 30_000
+
+function combineLastSamples(results: { data?: ZFSStatsRow[] }[]): ZFSStatsRow[] {
+  return results.flatMap((result) => result.data ?? NO_ROWS)
+}
+
+/** The last successful sample of each node whose notice says "Showing the last data", one query per node and failure. */
+export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, fetchLastSample: ZfsLastSampleFetcher): ZFSStatsRow[] {
+  const held = useMemo(() => (nodes ?? []).filter(showsLastData), [nodes])
+  return useQueries({
+    queries: held.map((node) => ({
+      queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt],
+      queryFn: () => fetchLastSample(node.name, node.lastSuccessAt),
+      staleTime: Infinity,
+      refetchInterval: (query: { state: { status: string } }) => (query.state.status === 'error' ? LAST_SAMPLE_RETRY_MS : false),
+    })),
+    combine: combineLastSamples,
   })
-  return held.length > 0 && data ? data : NO_ROWS
 }
 
 const NO_ROWS: ZFSStatsRow[] = []
+const NO_HOSTS: ReadonlySet<string> = new Set()
 
 export interface ZfsShownStats {
   latestByEntity: Map<string, ZFSStatsRow>
@@ -93,7 +99,7 @@ export function holdLastSamples(
   nodes: readonly ZfsNodeSummary[] | undefined,
 ): ZfsShownStats {
   const showing = new Set((nodes ?? []).filter(showsLastData).map((node) => node.name))
-  if (showing.size === 0) return { latestByEntity, oldHosts: new Set(), heldPools: NO_ROWS }
+  if (showing.size === 0) return { latestByEntity, oldHosts: NO_HOSTS, heldPools: NO_ROWS }
   const liveHosts = new Set([...latestByEntity.values()].map((row) => row.host))
   const merged = new Map(latestByEntity)
   const heldPools: ZFSStatsRow[] = []

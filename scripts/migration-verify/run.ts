@@ -48,6 +48,7 @@ import {
   assertWeightedRollup,
   assertZfsLegacyEntities,
   assertZfsNodeVerify,
+  assertZfsLastSample,
   captureRowCounts,
 } from './assertions';
 import { Checks } from './checks';
@@ -100,6 +101,7 @@ async function runFresh(): Promise<void> {
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
     await assertZfsNodeVerify(pool, checks);
+    await assertZfsLastSample(pool, checks);
     checks.report();
   } finally {
     await pool.end();
