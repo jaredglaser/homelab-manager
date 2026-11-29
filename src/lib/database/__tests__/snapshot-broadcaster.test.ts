@@ -72,6 +72,90 @@ describe('SnapshotBroadcaster', () => {
     await service.stop();
   });
 
+  it('still sends a NOTIFY reload to an earlier subscriber when a later subscriber load settles first', async () => {
+    const fake = fakeListenerConnection();
+    const pending: ((s: string) => void)[] = [];
+    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const a: string[] = [];
+    service.subscribe((s) => a.push(s));
+    await waitForCondition(() => pending.length === 1);
+    pending[0]('v1');
+    await waitForCondition(() => a.length === 1);
+
+    fake.notify('alpha_change');
+    await waitForCondition(() => pending.length === 2);
+    const b: string[] = [];
+    service.subscribe((s) => b.push(s));
+    await waitForCondition(() => pending.length === 3);
+    pending[2]('v2');
+    await waitForCondition(() => b.length === 1);
+    pending[1]('v2');
+    await waitForCondition(() => a.length === 2);
+
+    expect(a).toEqual(['v1', 'v2']);
+    expect(b).toEqual(['v2']);
+    await service.stop();
+  });
+
+  it('still sends the first subscriber its first snapshot when a second subscriber load settles first', async () => {
+    const fake = fakeListenerConnection();
+    const pending: ((s: string) => void)[] = [];
+    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const a: string[] = [];
+    service.subscribe((s) => a.push(s));
+    await waitForCondition(() => pending.length === 1);
+    const b: string[] = [];
+    service.subscribe((s) => b.push(s));
+    await waitForCondition(() => pending.length === 2);
+    pending[1]('state');
+    await waitForCondition(() => b.length === 1);
+    pending[0]('state');
+    await waitForCondition(() => a.length === 1);
+
+    expect(a).toEqual(['state']);
+    expect(b).toEqual(['state']);
+    await service.stop();
+  });
+
+  it('sends nothing to a subscriber that left while its load was in flight', async () => {
+    const fake = fakeListenerConnection();
+    const pending: ((s: string) => void)[] = [];
+    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const stays: string[] = [];
+    const leaves: string[] = [];
+    service.subscribe((s) => stays.push(s));
+    await waitForCondition(() => pending.length === 1);
+    const unsubscribe = service.subscribe((s) => leaves.push(s));
+    await waitForCondition(() => pending.length === 2);
+    unsubscribe();
+    pending[1]('late');
+    pending[0]('first');
+    await waitForCondition(() => stays.length === 1);
+
+    expect(leaves).toEqual([]);
+    await service.stop();
+  });
+
+  it('listens again when a subscriber arrives after stop', async () => {
+    const fake = fakeListenerConnection();
+    let connects = 0;
+    const service = broadcaster(
+      () => {
+        connects++;
+        return Promise.resolve(fake.connection);
+      },
+      () => Promise.resolve('x'),
+    );
+    service.subscribe(() => undefined);
+    await waitForCondition(() => fake.listened().length === 1);
+    await service.stop();
+    service.subscribe(() => undefined);
+    await waitForCondition(() => connects === 2);
+
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
+
   it('keeps delivering to new subscribers and on NOTIFY when one load never settles', async () => {
     const fake = fakeListenerConnection();
     let calls = 0;

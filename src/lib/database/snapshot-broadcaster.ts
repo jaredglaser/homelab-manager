@@ -9,7 +9,6 @@ export interface SnapshotBroadcasterDeps<T> {
 }
 
 export interface SnapshotBroadcasterOptions<T> extends SnapshotBroadcasterDeps<T> {
-  /** Log prefix. */
   name: string;
   channels: readonly string[];
 }
@@ -30,15 +29,15 @@ export async function connectServerListener(): Promise<ListenerConnection> {
  * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
  */
 export class SnapshotBroadcaster<T> {
-  private readonly subscribers = new Set<SnapshotCallback<T>>();
+  /** Each subscriber with the sequence of the newest load it was sent. */
+  private readonly subscribers = new Map<SnapshotCallback<T>, number>();
   private listening: AbortController | null = null;
   private loadSeq = 0;
-  private deliveredSeq = 0;
 
   constructor(private readonly options: SnapshotBroadcasterOptions<T>) {}
 
   subscribe(callback: SnapshotCallback<T>): () => void {
-    this.subscribers.add(callback);
+    this.subscribers.set(callback, 0);
 
     if (this.listening === null) {
       this.startListening();
@@ -61,8 +60,8 @@ export class SnapshotBroadcaster<T> {
   private startListening(): void {
     const controller = new AbortController();
     this.listening = controller;
-    const deliverToAll = () => this.deliver(() => this.subscribers);
-    void listenWithReconnect({
+    const deliverToAll = () => this.deliver(() => this.subscribers.keys());
+    listenWithReconnect({
       name: this.options.name,
       channels: this.options.channels,
       connect: this.options.connect,
@@ -78,17 +77,17 @@ export class SnapshotBroadcaster<T> {
   }
 
   /**
-   * Loads run independently, so one that never settles (a half-open connection) blocks nothing,
-   * and a result older than the last one delivered is dropped.
+   * Loads run independently, so one that never settles (a half-open connection) blocks nothing.
+   * A subscriber already sent a newer load skips an older one, and every other target still gets it.
    */
   private deliver(targets: () => Iterable<SnapshotCallback<T>>): void {
     const seq = ++this.loadSeq;
     void this.options.loadSnapshot().then(
       (snapshot) => {
-        if (seq < this.deliveredSeq) return;
-        this.deliveredSeq = seq;
         for (const cb of [...targets()]) {
-          if (!this.subscribers.has(cb)) continue;
+          const delivered = this.subscribers.get(cb);
+          if (delivered === undefined || seq < delivered) continue;
+          this.subscribers.set(cb, seq);
           try {
             cb(snapshot);
           } catch (err) {
