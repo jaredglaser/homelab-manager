@@ -1,7 +1,7 @@
 -- Per-second guest rates computed by the worker, the Proxmox rollups rebuilt to carry them, and the
 -- worker's per-connection collector state.
 --
--- netin/netout stay as raw counters on proxmox_stats. The rates are what the page reads.
+-- netin/netout stay as raw counters on proxmox_stats only. The rates are what the page reads.
 -- A rate is NULL where none exists (first poll, restart, stopped guest, a counter that went down),
 -- and each rate can be NULL on its own, so each carries its own <rate>_rate_count. The hourly tier
 -- weights by that count rather than by sample_count: weighting by every row would pull an hour that
@@ -13,6 +13,8 @@
 
 -- A refresh locks an aggregate's materialization before its source. Taking these locks in another
 -- order deadlocks with a running refresh policy.
+-- Without the last lock, a refresh running during the drops deletes its refresh_ranges row too, and
+-- 052 fails with "tuple concurrently deleted". Taken last, since a refresh holds it only to register.
 DO $$
 DECLARE
   cagg text;
@@ -33,6 +35,9 @@ BEGIN
     END IF;
   END LOOP;
   LOCK TABLE proxmox_stats IN ACCESS EXCLUSIVE MODE;
+  IF to_regclass('_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges') IS NOT NULL THEN
+    LOCK TABLE _timescaledb_catalog.continuous_aggs_jobs_refresh_ranges IN EXCLUSIVE MODE;
+  END IF;
 END $$;
 
 ALTER TABLE proxmox_stats
@@ -63,8 +68,6 @@ SELECT
   last(max_disk, time)                    AS max_disk,
   last(uptime, time)                      AS uptime,
   last(vmid, time)                        AS vmid,
-  last(netin, time)                       AS netin,
-  last(netout, time)                      AS netout,
   AVG(net_in_bytes_per_sec)               AS net_in_bytes_per_sec,
   AVG(net_out_bytes_per_sec)              AS net_out_bytes_per_sec,
   AVG(disk_read_bytes_per_sec)            AS disk_read_bytes_per_sec,
@@ -101,8 +104,6 @@ SELECT
   last(max_disk, time)                  AS max_disk,
   last(uptime, time)                    AS uptime,
   last(vmid, time)                      AS vmid,
-  last(netin, time)                     AS netin,
-  last(netout, time)                    AS netout,
   SUM(net_in_bytes_per_sec * net_in_rate_count) AS net_in_bytes_per_sec_sum,
   SUM(net_out_bytes_per_sec * net_out_rate_count) AS net_out_bytes_per_sec_sum,
   SUM(disk_read_bytes_per_sec * disk_read_rate_count) AS disk_read_bytes_per_sec_sum,
@@ -138,8 +139,6 @@ SELECT
   max_disk,
   uptime,
   vmid,
-  netin,
-  netout,
   (net_in_bytes_per_sec_sum / NULLIF(net_in_rate_count, 0))::double precision AS net_in_bytes_per_sec,
   (net_out_bytes_per_sec_sum / NULLIF(net_out_rate_count, 0))::double precision AS net_out_bytes_per_sec,
   (disk_read_bytes_per_sec_sum / NULLIF(disk_read_rate_count, 0))::double precision AS disk_read_bytes_per_sec,

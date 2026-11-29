@@ -42,12 +42,6 @@ function handleSettingChange(
   }
 }
 
-async function closeConnections(): Promise<void> {
-  console.info('[Worker] Closing connections...');
-  await databaseConnectionManager.closeAll();
-  console.info('[Worker] Shutdown complete');
-}
-
 /**
  * Start and run the background worker that coordinates collectors, database migrations, settings updates, and graceful shutdown.
  *
@@ -71,22 +65,8 @@ async function main() {
     const db = await databaseConnectionManager.getClient(dbConfig);
     const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
 
-    // Shared AbortController - SIGTERM aborts all collectors instantly
-    const shutdownController = new AbortController();
-
-    const shutdown = () => {
-      console.info('[Worker] Shutdown signal received, aborting collectors...');
-      shutdownController.abort(new DOMException('Shutdown', 'AbortError'));
-    };
-    process.on('SIGTERM', shutdown);
-    process.on('SIGINT', shutdown);
-
     console.info('[Worker] Running database migrations...');
     await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
-    if (shutdownController.signal.aborted) {
-      await closeConnections();
-      return;
-    }
 
     // Auto-seed localhost agent in dev mode (gated by DEV_AGENT_TOKEN env var)
     const { seedDevAgent } = await import('./dev-seed');
@@ -111,6 +91,16 @@ async function main() {
     } catch (err) {
       console.error('[Worker] Failed to read Proxmox poll interval from settings, using default:', err instanceof Error ? err.message : err);
     }
+
+    // Shared AbortController - SIGTERM aborts all collectors instantly
+    const shutdownController = new AbortController();
+
+    const shutdown = () => {
+      console.info('[Worker] Shutdown signal received, aborting collectors...');
+      shutdownController.abort(new DOMException('Shutdown', 'AbortError'));
+    };
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
 
     // Use AsyncDisposableStack for automatic cleanup of optional collectors
     {
@@ -252,7 +242,10 @@ async function main() {
     }
     // AsyncDisposableStack disposes here - cleans up
 
-    await closeConnections();
+    console.info('[Worker] Closing connections...');
+    await databaseConnectionManager.closeAll();
+
+    console.info('[Worker] Shutdown complete');
   } catch (err) {
     console.error('[Worker] Fatal error:', err);
     process.exit(1);

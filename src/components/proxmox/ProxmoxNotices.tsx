@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { pad2 } from '@/lib/utils/pad2'
 import type { ProxmoxStateMessage } from '@/lib/channels/proxmox-state'
 import type { ProxmoxCollectorStateView } from '@/types/proxmox'
 
@@ -12,10 +13,6 @@ export const PROXMOX_LIVE_CONNECTION_LOST = 'Lost the live connection. Reconnect
 
 export function proxmoxKeyUnreadable(connection: Pick<ProxmoxCollectorStateView, 'host' | 'port'>): string {
   return `Homelab Manager can't read the saved token secret for ${connection.host}:${connection.port}, so collection stopped. Check that the worker has the master key the secret was saved with.`
-}
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n)
 }
 
 export function formatClockTime(ms: number, use12Hour: boolean): string {

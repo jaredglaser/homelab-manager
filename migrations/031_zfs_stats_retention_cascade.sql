@@ -1,6 +1,5 @@
 -- Multi-tier retention cascade for zfs_stats: raw (24h) -> _1m (30d) -> _1h (forever).
--- Same invariants as 030_docker_stats_retention_cascade.sql, including where the retention
--- policies live.
+-- Same invariants as 030_docker_stats_retention_cascade.sql.
 
 -- 1-hour raw chunks: retention drops whole chunks only, so a 24-hour policy against
 -- 1-day chunks would hold nearly 48 hours of raw data before reclaiming anything.

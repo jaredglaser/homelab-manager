@@ -12,6 +12,10 @@ const NO_RATES: ProxmoxGuestRates = {
   diskWriteBytesPerSec: null,
 };
 
+function guestKey(guest: ProxmoxResource, entityType: 'qemu' | 'lxc'): string {
+  return `${entityType}/${guest.vmid ?? 0}`;
+}
+
 interface GuestSample {
   uptime: number;
   counters: [number, number, number, number];
@@ -30,7 +34,7 @@ export class ProxmoxRateTracker {
   private readonly previous = new Map<string, GuestSample>();
 
   rates(guest: ProxmoxResource, entityType: 'qemu' | 'lxc', sampledAtMs: number): ProxmoxGuestRates {
-    const key = `${entityType}/${guest.vmid ?? 0}`;
+    const key = guestKey(guest, entityType);
     const counters = guestCounters(guest);
     const uptime = guest.uptime ?? 0;
     if (guest.status !== 'running' || counters === null) {
@@ -79,12 +83,14 @@ function ratesBetween(
   };
 }
 
-const NULL_RATE_COLUMNS = {
-  net_in_bytes_per_sec: null,
-  net_out_bytes_per_sec: null,
-  disk_read_bytes_per_sec: null,
-  disk_write_bytes_per_sec: null,
-} as const;
+function rateColumns(rates: ProxmoxGuestRates) {
+  return {
+    net_in_bytes_per_sec: rates.netInBytesPerSec,
+    net_out_bytes_per_sec: rates.netOutBytesPerSec,
+    disk_read_bytes_per_sec: rates.diskReadBytesPerSec,
+    disk_write_bytes_per_sec: rates.diskWriteBytesPerSec,
+  };
+}
 
 function guestToRow(
   guest: ProxmoxResource,
@@ -111,10 +117,7 @@ function guestToRow(
     vmid: guest.vmid ?? 0,
     netin: guest.netin ?? 0,
     netout: guest.netout ?? 0,
-    net_in_bytes_per_sec: rates.netInBytesPerSec,
-    net_out_bytes_per_sec: rates.netOutBytesPerSec,
-    disk_read_bytes_per_sec: rates.diskReadBytesPerSec,
-    disk_write_bytes_per_sec: rates.diskWriteBytesPerSec,
+    ...rateColumns(rates),
     storage_type: null,
     storage_content: null,
     storage_avail: null,
@@ -192,7 +195,7 @@ export function snapshotToRows(
     vmid: null,
     netin: null,
     netout: null,
-    ...NULL_RATE_COLUMNS,
+    ...rateColumns(NO_RATES),
     storage_type: null,
     storage_content: null,
     storage_avail: null,
@@ -221,7 +224,7 @@ export function snapshotToRows(
       vmid: null,
       netin: null,
       netout: null,
-      ...NULL_RATE_COLUMNS,
+      ...rateColumns(NO_RATES),
       storage_type: null,
       storage_content: null,
       storage_avail: null,
@@ -240,8 +243,8 @@ export function snapshotToRows(
     rows.push(guestToRow(ct, 'lxc', host, now, rateTracker.rates(ct, 'lxc', snapshot.sampledAtMs)));
   }
   rateTracker.retain(new Set([
-    ...vms.map((vm) => `qemu/${vm.vmid ?? 0}`),
-    ...containers.map((ct) => `lxc/${ct.vmid ?? 0}`),
+    ...vms.map((vm) => guestKey(vm, 'qemu')),
+    ...containers.map((ct) => guestKey(ct, 'lxc')),
   ]));
 
   // Storage rows
@@ -267,7 +270,7 @@ export function snapshotToRows(
       vmid: null,
       netin: null,
       netout: null,
-      ...NULL_RATE_COLUMNS,
+      ...rateColumns(NO_RATES),
       storage_type: s.plugintype ?? null,
       storage_content: s.content ?? null,
       // /cluster/resources has no avail field; derive it from total - used
