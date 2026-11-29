@@ -1721,6 +1721,21 @@ export async function assertZfsNodeVerify(pool: Pool, checks: Checks): Promise<v
     checks.equal('a verify keeps an ok node and its state time', await afterVerify('ok'), 'ok/kept');
     checks.equal('a verify clears an unreachable node to ok', await afterVerify('unreachable'), 'ok/changed');
     checks.equal('a verify clears a missing zpool_influxdb to ok', await afterVerify('influxdb_missing'), 'ok/changed');
+
+    const lastSuccess = async (): Promise<string> => {
+      const row = (await client.query(`SELECT state, last_success_at FROM zfs_nodes WHERE id = $1`, [id])).rows[0] as { state: string; last_success_at: Date | null };
+      return `${row.state}/${row.last_success_at?.toISOString() ?? 'none'}`;
+    };
+    await client.query(`UPDATE zfs_nodes SET state = 'unreachable' WHERE id = $1`, [id]);
+    await repo.recordSuccess(id, null);
+    checks.equal('a first sample without rates makes the node ok and records no last success', await lastSuccess(), 'ok/none');
+    await repo.recordSuccess(id, new Date('2026-11-29T02:02:00.000Z'));
+    await client.query(`UPDATE zfs_nodes SET state = 'unreachable' WHERE id = $1`, [id]);
+    await repo.recordSuccess(id, null);
+    checks.equal('a blank sample after a reconnect keeps the last success on the sample with rates', await lastSuccess(), 'ok/2026-11-29T02:02:00.000Z');
+    await client.query(`UPDATE zfs_nodes SET state = 'timeout' WHERE id = $1`, [id]);
+    await repo.recordRatedSample(id, new Date('2026-11-29T02:03:00.000Z'));
+    checks.equal('a sample with rates during a timeout moves the last success and keeps the timeout', await lastSuccess(), 'timeout/2026-11-29T02:03:00.000Z');
   } finally {
     await client.query('ROLLBACK').catch(() => undefined);
     client.release();

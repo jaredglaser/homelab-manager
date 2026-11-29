@@ -112,6 +112,13 @@ describe('holdLastSamples', () => {
     expect([...shown.oldHosts]).toEqual(['pve1'])
   })
 
+  it.each(['read_ops_per_sec', 'write_ops_per_sec', 'read_bytes_per_sec', 'write_bytes_per_sec'] as const)('counts a newer live row whose only rate is %s as one with rates', async (field) => {
+    const { holdLastSamples } = await import('@/hooks/useZfsNodes')
+    const liveRow = { ...blank(sampleRow('pve1', 'tank', 'pool', failedAt + 30_000)), [field]: 7 }
+    const shown = holdLastSamples(byEntity([liveRow]), lastSample, [at('timeout', 'pve1', failedAt)], NONE)
+    expect([...shown.latestByEntity.values()]).toEqual([liveRow])
+  })
+
   it('keeps the held sample after the node is ok again until its first newer live row, which may be blank', async () => {
     const { holdLastSamples } = await import('@/hooks/useZfsNodes')
     const failed = holdLastSamples(new Map(), lastSample, [at('unreachable', 'pve1', failedAt)], NONE)

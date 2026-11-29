@@ -9,6 +9,8 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { ZfsNodeCollector } from '../collectors/zfs-node-collector';
 import { ZfsNodeManager } from '../zfs-node-manager';
 
+const resolved = (): Promise<void> => Promise.resolve();
+
 const TANK_STATUS = JSON.stringify({ pools: { tank: { name: 'tank', state: 'ONLINE', vdevs: { tank: { name: 'tank', vdevs: {} } } } } });
 
 function node(overrides: Partial<ZfsNodeConnection> = {}): ZfsNodeConnection {
@@ -41,7 +43,7 @@ function setup(transport: FakeZfsTransport, list?: () => Promise<ZfsNodeConnecti
         n,
         {
           transport,
-          states: { recordFailure: async () => {}, recordSuccess: async () => {} },
+          states: { recordFailure: resolved, recordSuccess: resolved, recordRatedSample: resolved },
           insertRows: async () => {},
           now: ticker.now,
           tick: ticker.tick,

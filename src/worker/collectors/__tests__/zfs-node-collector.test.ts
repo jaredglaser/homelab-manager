@@ -39,7 +39,8 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
   const ticker = new ManualTicker();
   const samples: NewZFSStat[][] = [];
   const failures: [ZfsNodeFailure, string | null | undefined][] = [];
-  const successes: Date[] = [];
+  const successes: (Date | null)[] = [];
+  const ratedWhileFailed: Date[] = [];
   let failureWaiter: (() => void) | null = null;
   const nextFailure = () => new Promise<void>((resolve) => {
     failureWaiter = resolve;
@@ -56,6 +57,10 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
         },
         recordSuccess: async (_id, at) => {
           successes.push(at);
+        },
+        recordRatedSample: (_id, at) => {
+          ratedWhileFailed.push(at);
+          return Promise.resolve();
         },
       },
       insertRows: async (rows) => {
@@ -74,7 +79,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
   const steps = async (count: number) => {
     for (let i = 0; i < count; i++) await step();
   };
-  return { ticker, samples, failures, successes, controller, collector, step, steps, nextFailure };
+  return { ticker, samples, failures, successes, ratedWhileFailed, controller, collector, step, steps, nextFailure };
 }
 
 function pool(rows: NewZFSStat[], name = 'tank'): NewZFSStat | undefined {
@@ -120,7 +125,7 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
-  test('records every good sample as the last success, at the sample\'s own time, not when its write ended', async () => {
+  test('records every sample with rates as the last success, at the sample\'s own time, and reaches ok on the blank first one without moving it', async () => {
     let ops = 0;
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
     const h = harness(transport, NODE, 250);
@@ -130,7 +135,8 @@ describe('ZfsNodeCollector', () => {
     h.controller.abort();
     await run;
 
-    expect(h.successes.slice(0, 3).map((at) => at.getTime())).toEqual(h.samples.slice(0, 3).map((rows) => rows[0].time.getTime()));
+    expect(h.successes[0]).toBeNull();
+    expect(h.successes.slice(1, 3).map((at) => at?.getTime())).toEqual(h.samples.slice(1, 3).map((rows) => rows[0].time.getTime()));
   });
 
   test('leaves a sample blank, never negative, when counters go backwards after an export and import', async () => {
@@ -313,6 +319,9 @@ describe('ZfsNodeCollector', () => {
     expect(h.samples.length).toBeGreaterThan(samplesWhileHung);
     expect(h.successes.length).toBe(successesWhileHung);
     expect(h.failures.map(([state]) => state)).toEqual(['timeout']);
+    const hungTimes = h.samples.slice(samplesWhileHung).map((rows) => rows[0].time.getTime());
+    expect(h.ratedWhileFailed.length).toBeGreaterThan(0);
+    expect(h.ratedWhileFailed.slice(-hungTimes.length).map((at) => at.getTime())).toEqual(hungTimes);
 
     session.releaseStatus(OK(TANK_STATUS));
     await h.steps(2);
@@ -688,6 +697,8 @@ describe('ZfsNodeCollector', () => {
 
     expect(h.samples[0]).toEqual([expect.objectContaining({ host: 'pve1', entityType: 'host', pool: '' })]);
     expect(h.failures).toHaveLength(0);
+    expect(h.successes.length).toBeGreaterThanOrEqual(2);
+    expect(h.successes.every((at) => at === null)).toBe(true);
   });
 
   test('picks up a pool imported since the last sample', async () => {

@@ -148,12 +148,16 @@ describe('ZfsNodeRepository', () => {
     await repo.recordFailure(3, 'host_key_changed', 'SHA256:new');
     await repo.recordFailure(3, 'unreachable');
     await repo.recordSuccess(3, new Date(7000));
+    await repo.recordSuccess(3, null);
+    await repo.recordRatedSample(3, new Date(8000));
 
     expect(mock.queries.map((query) => query.params)).toEqual([
       [3, 'SHA256:seen'],
       [3, 'host_key_changed', 'SHA256:new'],
       [3, 'unreachable', null],
       [3, new Date(7000)],
+      [3, null],
+      [3, new Date(8000)],
     ]);
     expect(mock.queries.some((query) => query.sql.includes('pg_notify'))).toBe(false);
   });

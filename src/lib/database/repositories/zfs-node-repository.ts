@@ -206,15 +206,20 @@ export class ZfsNodeRepository {
     );
   }
 
-  async recordSuccess(id: number, at: Date): Promise<void> {
+  /** `ratedAt` is null for a sample without rates, which leaves last_success_at on the last sample that had them. */
+  async recordSuccess(id: number, ratedAt: Date | null): Promise<void> {
     await this.pool.query(
       `UPDATE zfs_nodes
           SET state = 'ok',
               state_changed_at = CASE WHEN state = 'ok' THEN state_changed_at ELSE now() END,
-              last_success_at = $2
+              last_success_at = COALESCE($2, last_success_at)
         WHERE id = $1`,
-      [id, at],
+      [id, ratedAt],
     );
+  }
+
+  async recordRatedSample(id: number, at: Date): Promise<void> {
+    await this.pool.query(`UPDATE zfs_nodes SET last_success_at = $2 WHERE id = $1`, [id, at]);
   }
 
   /**

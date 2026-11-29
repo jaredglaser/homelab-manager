@@ -20,9 +20,15 @@ export const ZFS_LIVENESS_TIMEOUT_MS = 5000;
 export const ZFS_HEALTHY_SESSION_MS = 60_000;
 /** A changed host key or a refused key does not fix itself in seconds, and retrying every 30 s fills the node's auth log and can trip fail2ban. */
 export const ZFS_SLOW_RETRY_MS = 300_000;
+function hasRates(row: NewZFSStat): boolean {
+  return row.readOpsPerSec !== null || row.writeOpsPerSec !== null || row.readBytesPerSec !== null || row.writeBytesPerSec !== null;
+}
+
 export interface ZfsNodeStateSink {
   recordFailure(id: number, state: ZfsNodeFailure, seenFingerprint?: string | null): Promise<void>;
-  recordSuccess(id: number, at: Date): Promise<void>;
+  recordSuccess(id: number, ratedAt: Date | null): Promise<void>;
+  /** A sample with rates written while the node stays in a notice, so the notice's "from <time>" keeps naming the newest one. */
+  recordRatedSample(id: number, at: Date): Promise<void>;
 }
 
 export interface ZfsNodeCollectorDeps {
@@ -78,10 +84,11 @@ export class ZfsNodeCollector extends BaseCollector {
     }
   }
 
-  /** `at` is the sample's own time, so the ZFS page holds exactly the sample the notice's "from <time>" names. */
-  private async recordSuccess(at: Date): Promise<void> {
+  /** The sample's own time, and only for a sample with rates, so the ZFS page holds exactly the sample the notice's "from <time>" names. */
+  private async recordSuccess(ratedAt: Date | null, hung: boolean): Promise<void> {
     try {
-      await this.deps.states.recordSuccess(this.node.id, at);
+      if (!hung) await this.deps.states.recordSuccess(this.node.id, ratedAt);
+      else if (ratedAt) await this.deps.states.recordRatedSample(this.node.id, ratedAt);
     } catch (err) {
       console.error(`[${this.name}] recording success failed:`, err instanceof Error ? err.message : err);
     }
@@ -289,9 +296,11 @@ export class ZfsNodeCollector extends BaseCollector {
       return;
     }
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
-    if (hung) return;
-    this.clearWake();
-    this.recordedDegraded = null;
-    await this.recordSuccess(time);
+    const ratedAt = rows.some(hasRates) ? time : null;
+    if (!hung) {
+      this.clearWake();
+      this.recordedDegraded = null;
+    }
+    await this.recordSuccess(ratedAt, hung);
   }
 }
