@@ -1,4 +1,5 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { pad2 } from '@/components/ui/date-time-picker'
 import type { ProxmoxStateMessage } from '@/lib/channels/proxmox-state'
 import type { ProxmoxCollectorStateView } from '@/types/proxmox'
 
@@ -10,10 +11,6 @@ export const PROXMOX_TOKEN_REJECTED =
 export const PROXMOX_CERTIFICATE_REFUSED =
   "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate."
 export const PROXMOX_LIVE_CONNECTION_LOST = 'Lost the live connection. Reconnecting…'
-
-function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n)
-}
 
 export function formatClockTime(ms: number, use12Hour: boolean): string {
   const d = new Date(ms)

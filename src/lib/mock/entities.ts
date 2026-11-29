@@ -355,6 +355,11 @@ export interface ProxmoxEntityDef {
 
 export const PROXMOX_HOST = '192.168.1.100';
 
+const GUEST_DISK_RATES = {
+  diskReadRate: { base: 2_000_000, amplitude: 1_500_000, periodMs: 7 * MINUTE, noiseLevel: 600_000, min: 0, max: 20_000_000 },
+  diskWriteRate: { base: 1_000_000, amplitude: 800_000, periodMs: 9 * MINUTE, noiseLevel: 400_000, min: 0, max: 10_000_000 },
+} satisfies Pick<ProxmoxEntityDef, 'diskReadRate' | 'diskWriteRate'>;
+
 export const PROXMOX_ENTITIES: readonly ProxmoxEntityDef[] = [
   // ── Cluster ────────────────────────────────────────────────────────────────
   {
@@ -401,12 +406,8 @@ export const PROXMOX_ENTITIES: readonly ProxmoxEntityDef[] = [
     mem: { base: 2_500_000_000, amplitude: 500_000_000, periodMs: 20 * MINUTE, noiseLevel: 200_000_000, min: 1_000_000_000, max: 3_800_000_000 },
     disk: { base: 15_000_000_000, amplitude: 2_000_000_000, periodMs: HOUR, noiseLevel: 500_000_000, min: 5_000_000_000, max: 30_000_000_000 },
     netInRate: { base: 200_000, amplitude: 150_000, periodMs: 5 * MINUTE, noiseLevel: 80_000, min: 1_000, max: 1_000_000 },
-
     netOutRate: { base: 150_000, amplitude: 100_000, periodMs: 5 * MINUTE, noiseLevel: 60_000, min: 1_000, max: 800_000 },
-
-    diskReadRate: { base: 2_000_000, amplitude: 1_500_000, periodMs: 7 * MINUTE, noiseLevel: 600_000, min: 0, max: 20_000_000 },
-
-    diskWriteRate: { base: 1_000_000, amplitude: 800_000, periodMs: 9 * MINUTE, noiseLevel: 400_000, min: 0, max: 10_000_000 },
+    ...GUEST_DISK_RATES,
   },
   {
     entityType: 'qemu', host: PROXMOX_HOST, node: 'pve1',
@@ -418,12 +419,8 @@ export const PROXMOX_ENTITIES: readonly ProxmoxEntityDef[] = [
     mem: { base: 5_500_000_000, amplitude: 1_000_000_000, periodMs: 15 * MINUTE, noiseLevel: 400_000_000, min: 3_000_000_000, max: 7_800_000_000 },
     disk: { base: 60_000_000_000, amplitude: 10_000_000_000, periodMs: HOUR, noiseLevel: 3_000_000_000, min: 20_000_000_000, max: 120_000_000_000 },
     netInRate: { base: 500_000, amplitude: 400_000, periodMs: 5 * MINUTE, noiseLevel: 200_000, min: 5_000, max: 3_000_000 },
-
     netOutRate: { base: 300_000, amplitude: 200_000, periodMs: 5 * MINUTE, noiseLevel: 100_000, min: 2_000, max: 2_000_000 },
-
-    diskReadRate: { base: 2_000_000, amplitude: 1_500_000, periodMs: 7 * MINUTE, noiseLevel: 600_000, min: 0, max: 20_000_000 },
-
-    diskWriteRate: { base: 1_000_000, amplitude: 800_000, periodMs: 9 * MINUTE, noiseLevel: 400_000, min: 0, max: 10_000_000 },
+    ...GUEST_DISK_RATES,
   },
 
   // ── LXC Containers ─────────────────────────────────────────────────────────
@@ -437,12 +434,8 @@ export const PROXMOX_ENTITIES: readonly ProxmoxEntityDef[] = [
     mem: { base: 200_000_000, amplitude: 50_000_000, periodMs: HOUR, noiseLevel: 20_000_000, min: 100_000_000, max: 480_000_000 },
     disk: { base: 2_000_000_000, amplitude: 200_000_000, periodMs: HOUR, noiseLevel: 50_000_000, min: 500_000_000, max: 7_000_000_000 },
     netInRate: { base: 20_000, amplitude: 15_000, periodMs: 5 * MINUTE, noiseLevel: 8_000, min: 500, max: 100_000 },
-
     netOutRate: { base: 15_000, amplitude: 10_000, periodMs: 5 * MINUTE, noiseLevel: 5_000, min: 500, max: 80_000 },
-
-    diskReadRate: { base: 2_000_000, amplitude: 1_500_000, periodMs: 7 * MINUTE, noiseLevel: 600_000, min: 0, max: 20_000_000 },
-
-    diskWriteRate: { base: 1_000_000, amplitude: 800_000, periodMs: 9 * MINUTE, noiseLevel: 400_000, min: 0, max: 10_000_000 },
+    ...GUEST_DISK_RATES,
   },
   {
     entityType: 'lxc', host: PROXMOX_HOST, node: 'pve2',
@@ -454,12 +447,8 @@ export const PROXMOX_ENTITIES: readonly ProxmoxEntityDef[] = [
     mem: { base: 2_500_000_000, amplitude: 600_000_000, periodMs: 20 * MINUTE, noiseLevel: 250_000_000, min: 800_000_000, max: 3_800_000_000 },
     disk: { base: 20_000_000_000, amplitude: 5_000_000_000, periodMs: HOUR, noiseLevel: 1_500_000_000, min: 5_000_000_000, max: 45_000_000_000 },
     netInRate: { base: 400_000, amplitude: 300_000, periodMs: 5 * MINUTE, noiseLevel: 150_000, min: 5_000, max: 2_000_000 },
-
     netOutRate: { base: 350_000, amplitude: 250_000, periodMs: 5 * MINUTE, noiseLevel: 120_000, min: 3_000, max: 1_500_000 },
-
-    diskReadRate: { base: 2_000_000, amplitude: 1_500_000, periodMs: 7 * MINUTE, noiseLevel: 600_000, min: 0, max: 20_000_000 },
-
-    diskWriteRate: { base: 1_000_000, amplitude: 800_000, periodMs: 9 * MINUTE, noiseLevel: 400_000, min: 0, max: 10_000_000 },
+    ...GUEST_DISK_RATES,
   },
 
   // ── Storages ───────────────────────────────────────────────────────────────

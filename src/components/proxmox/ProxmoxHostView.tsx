@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { ChevronRight, Server } from 'lucide-react'
-import type { ProxmoxClusterOverview, ProxmoxGuest, ProxmoxStorage, GuestRow } from '@/types/proxmox'
+import type { ProxmoxClusterOverview, ProxmoxStorage, GuestRow } from '@/types/proxmox'
 import { useGeneralSettings, useProxmoxSettings } from '@/hooks/useSettings'
 import { EMPTY_CELL } from '@/components/ui/table'
 import { formatUptime } from '@/components/proxmox/utils'
@@ -16,24 +16,6 @@ interface ProxmoxHostViewProps {
 /** Expansion and grouping key for a node: the connection's host plus the node name, which repeats across clusters. */
 function nodeKey(item: { host: string; node: string }): string {
   return `${item.host}/${item.node}`
-}
-
-function toGuestRow(guest: ProxmoxGuest): GuestRow {
-  return {
-    host: guest.host,
-    node: guest.node,
-    vmid: guest.vmid,
-    name: guest.name,
-    status: guest.status,
-    cpu: guest.cpu,
-    cpus: guest.cpus,
-    mem: guest.mem,
-    maxmem: guest.maxmem,
-    netInBytesPerSec: guest.netInBytesPerSec,
-    netOutBytesPerSec: guest.netOutBytesPerSec,
-    diskReadBytesPerSec: guest.diskReadBytesPerSec,
-    diskWriteBytesPerSec: guest.diskWriteBytesPerSec,
-  }
 }
 
 export default function ProxmoxHostView({ overview }: Readonly<ProxmoxHostViewProps>) {
@@ -55,8 +37,8 @@ export default function ProxmoxHostView({ overview }: Readonly<ProxmoxHostViewPr
       else map.set(key, [value])
     }
 
-    for (const vm of overview.vms) push(vms, nodeKey(vm), toGuestRow(vm))
-    for (const ct of overview.containers) push(cts, nodeKey(ct), toGuestRow(ct))
+    for (const vm of overview.vms) push(vms, nodeKey(vm), vm)
+    for (const ct of overview.containers) push(cts, nodeKey(ct), ct)
     for (const s of overview.storages) push(storage, nodeKey(s), s)
 
     const sorted = [...overview.nodes].sort((a, b) => a.host.localeCompare(b.host) || a.node.localeCompare(b.node))
