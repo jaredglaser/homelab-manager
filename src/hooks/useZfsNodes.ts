@@ -100,8 +100,8 @@ function hasRates(row: ZFSStatsRow): boolean {
 }
 
 /**
- * A node showing its last data shows that sample whole, whatever live rows it still writes, since a node in `error` keeps writing rows without rates.
- * After it is ok again the sample stays until a live row with rates arrives, so the host row never blanks out in between.
+ * While a node shows its last data, live rows replace its last sample only if some carry rates and are newer: a node in `error` keeps writing rows without them.
+ * Once it is ok, the first newer live row replaces it, rated or not, since the first sample after a reconnect is blank.
  */
 export function holdLastSamples(
   latestByEntity: Map<string, ZFSStatsRow>,
@@ -115,19 +115,20 @@ export function holdLastSamples(
     if (rows) rows.push(row)
     else fetched.set(row.host, [row])
   }
-  const ratedHosts = new Set([...latestByEntity.values()].filter(hasRates).map((row) => row.host))
+  const live = [...latestByEntity.values()]
+  const newerLive = (host: string, after: number, rated: boolean) =>
+    live.some((row) => row.host === host && row.time > after && (!rated || hasRates(row)))
   const held = new Map<string, readonly ZFSStatsRow[]>()
   const showing = new Set<string>()
   for (const node of nodes ?? []) {
+    const previous = carried.get(node.name)
     if (showsLastData(node)) {
       showing.add(node.name)
-      const previous = carried.get(node.name)
       const rows = fetched.get(node.name)
-      if (rows) held.set(node.name, previous && sameRows(rows, previous) ? previous : rows)
-      else if (previous) held.set(node.name, previous)
-    } else if (!ratedHosts.has(node.name)) {
-      const rows = carried.get(node.name)
-      if (rows) held.set(node.name, rows)
+      const candidate = rows && previous && sameRows(rows, previous) ? previous : rows ?? previous
+      if (candidate && !newerLive(node.name, candidate[0].time, true)) held.set(node.name, candidate)
+    } else if (previous && !newerLive(node.name, previous[0].time, false)) {
+      held.set(node.name, previous)
     }
   }
   if (held.size === 0 && showing.size === 0) return { latestByEntity, oldHosts: NO_HOSTS, heldPools: NO_ROWS, held: NO_HELD }

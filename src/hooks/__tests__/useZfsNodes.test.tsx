@@ -102,7 +102,17 @@ describe('holdLastSamples', () => {
     expect([...shown.oldHosts]).toEqual(['pve1'])
   })
 
-  it('keeps the held sample after the node is ok again until a live row with rates arrives', async () => {
+  it('shows a failed node\'s newer live rows once some carry rates, as in a timeout where only zpool status hangs', async () => {
+    const { holdLastSamples } = await import('@/hooks/useZfsNodes')
+    const rated = sampleRow('pve1', 'rpool', 'pool', failedAt + 30_000)
+    const live = byEntity([rated, blank(sampleRow('pve1', 'tank', 'pool', failedAt + 30_000))])
+    const shown = holdLastSamples(live, lastSample, [at('timeout', 'pve1', failedAt)], NONE)
+    expect(shown.latestByEntity.get('pve1/rpool')).toBe(rated)
+    expect(shown.latestByEntity.has('pve1/tank/mirror-0')).toBe(false)
+    expect([...shown.oldHosts]).toEqual(['pve1'])
+  })
+
+  it('keeps the held sample after the node is ok again until its first newer live row, which may be blank', async () => {
     const { holdLastSamples } = await import('@/hooks/useZfsNodes')
     const failed = holdLastSamples(new Map(), lastSample, [at('unreachable', 'pve1', failedAt)], NONE)
     const recovered = [at('ok', 'pve1', failedAt + 300_000)]
@@ -111,14 +121,21 @@ describe('holdLastSamples', () => {
     expect([...beforeLive.latestByEntity.values()]).toEqual(lastSample)
     expect([...beforeLive.oldHosts]).toEqual(['pve1'])
 
-    const blankLive = holdLastSamples(byEntity([blank(sampleRow('pve1', 'tank', 'pool', failedAt + 301_000))]), [], recovered, beforeLive.held)
-    expect([...blankLive.latestByEntity.values()]).toEqual(lastSample)
+    const blankRow = blank(sampleRow('pve1', 'tank', 'pool', failedAt + 301_000))
+    const released = holdLastSamples(byEntity([blankRow]), [], recovered, beforeLive.held)
+    expect([...released.latestByEntity.values()]).toEqual([blankRow])
+    expect(released.oldHosts.size).toBe(0)
+    expect(released.held.size).toBe(0)
+  })
 
-    const liveRow = sampleRow('pve1', 'tank', 'pool', failedAt + 302_000)
-    const rated = holdLastSamples(byEntity([liveRow]), [], recovered, blankLive.held)
-    expect([...rated.latestByEntity.values()]).toEqual([liveRow])
-    expect(rated.oldHosts.size).toBe(0)
-    expect(rated.held.size).toBe(0)
+  it('keeps the held sample when the only live rated row in the window is older, from an entity that left the layout', async () => {
+    const { holdLastSamples } = await import('@/hooks/useZfsNodes')
+    const oldRow = sampleRow('pve1', 'gone', 'pool', failedAt - 5000)
+    for (const state of ['ok', 'unreachable'] as const) {
+      const shown = holdLastSamples(byEntity([oldRow]), state === 'ok' ? [] : lastSample, [at(state, 'pve1', failedAt)], new Map([['pve1', lastSample]]))
+      expect([...shown.latestByEntity.values()]).toEqual(lastSample)
+      expect([...shown.oldHosts]).toEqual(['pve1'])
+    }
   })
 
   it('adds nothing for a node that never sent a sample, a pending node, or a removed one', async () => {

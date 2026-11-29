@@ -35,7 +35,7 @@ const NODE = {
   hostKeyFingerprint: 'SHA256:node-key',
 };
 
-function harness(transport: FakeZfsTransport, node = NODE) {
+function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
   const ticker = new ManualTicker();
   const samples: NewZFSStat[][] = [];
   const failures: [ZfsNodeFailure, string | null | undefined][] = [];
@@ -60,6 +60,7 @@ function harness(transport: FakeZfsTransport, node = NODE) {
       },
       insertRows: async (rows) => {
         samples.push(rows);
+        ticker.clock += insertTakesMs;
       },
       now: ticker.now,
       tick: ticker.tick,
@@ -119,10 +120,10 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
-  test('records every good sample as the last success, at the sample\'s own time', async () => {
+  test('records every good sample as the last success, at the sample\'s own time, not when its write ended', async () => {
     let ops = 0;
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
-    const h = harness(transport);
+    const h = harness(transport, NODE, 250);
     const run = h.collector.run();
     await h.steps(4);
     await waitForCondition(() => h.samples.length >= 3 && h.successes.length >= 3);
