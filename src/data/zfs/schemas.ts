@@ -16,7 +16,21 @@ export const getZfsLastSampleSchema = z.object({
   at: z.number({ error: TIME_MESSAGE }).int(TIME_MESSAGE).positive(TIME_MESSAGE).max(MAX_DATE_MS, TIME_MESSAGE),
 });
 
-const HOST_ADDRESS = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[?[0-9A-Fa-f:.]+\]?)$/;
+const HOST_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
+
+function isIpv6(value: string): boolean {
+  return z.ipv6().safeParse(value).success;
+}
+
+function addressProblem(value: string): string | null {
+  const bracketed = value.startsWith('[');
+  if (bracketed !== value.endsWith(']')) return 'Close the brackets around the IPv6 address, or leave them out.';
+  const inner = bracketed ? value.slice(1, -1) : value;
+  if (isIpv6(inner)) return null;
+  if (inner.includes('%') && isIpv6(inner.slice(0, inner.indexOf('%')))) return 'Leave out the zone ID (the % and what follows it), or use a host name.';
+  if (bracketed) return 'Use brackets only around an IPv6 address.';
+  return HOST_NAME.test(inner) ? null : 'Enter a host name or IP address.';
+}
 
 const PORT_MESSAGE = 'Enter a port from 1 to 65535.';
 
@@ -28,9 +42,10 @@ const zfsNodeFields = {
   address: z.string().trim()
     .min(1, 'Enter the host name or IP address of the node.')
     .max(253, 'Use 253 characters or fewer.')
-    .regex(HOST_ADDRESS, 'Enter a host name or IP address.')
-    .refine((value) => value.startsWith('[') === value.endsWith(']'), 'Close the brackets around the IPv6 address, or leave them out.')
-    .refine((value) => !value.startsWith('[') || value.includes(':'), 'Use brackets only around an IPv6 address.')
+    .superRefine((value, ctx) => {
+      const problem = addressProblem(value);
+      if (problem !== null) ctx.addIssue({ code: 'custom', message: problem });
+    })
     .transform((value) => value.replace(/^\[(.*)\]$/, '$1')),
   port: z.number({ error: PORT_MESSAGE }).int(PORT_MESSAGE).min(1, PORT_MESSAGE).max(65535, PORT_MESSAGE),
   allowedFrom: z
