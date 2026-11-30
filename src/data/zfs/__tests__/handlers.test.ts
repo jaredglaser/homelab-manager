@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { NewZfsNode, ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
 import { ZfsNodeNameTakenError } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure, ZfsNodeSummary } from '@/lib/zfs/node-state';
+import { createZfsNodeSchema } from '@/data/zfs/schemas';
 import { ZFS_DISPATCH_PATH } from '@/lib/zfs/node-setup-script';
 import { ZfsSshError } from '@/lib/zfs/ssh-transport';
 import { EMPTY_STATUS, FakeZfsTransport, immediateTimer } from '@/lib/test/fake-zfs-ssh';
@@ -106,6 +107,19 @@ describe('ZFS node handlers', () => {
     expect(JSON.stringify(await handleListZfsNodes(d))).not.toContain('PRIVATE KEY TEXT');
     expect((await handleGetZfsNodeSetupScript(d, { id: created.node.id }))?.setupScript).toBe(created.setupScript);
     expect(await handleGetZfsNodeSetupScript(d, { id: 99 })).toBeNull();
+  });
+
+  test('stores a bracketed IPv6 address without its brackets and connects to it as stored on scan and confirm', async () => {
+    const transport = new FakeZfsTransport({ fingerprint: 'SHA256:pve1-key', status: { code: 0, stdout: TWO_POOLS, stderr: '' }, influx: () => TANK_LINE });
+    const d = deps(transport);
+    const input = createZfsNodeSchema.parse({ name: 'pve1', address: '[fd00::5]' });
+    const created = await handleCreateZfsNode(d, input);
+    if (!created.ok) throw new Error('create failed');
+    expect(created.node.address).toBe('fd00::5');
+    const id = created.node.id;
+    expect(await handleScanZfsNodeHostKey(d, { id })).toMatchObject({ ok: true });
+    expect(await handleConfirmZfsNodeHostKey(d, { id, fingerprint: 'SHA256:pve1-key' })).toEqual({ ok: true, pools: ['rpool', 'tank'] });
+    expect(transport.attempts.map((attempt) => attempt.target.host)).toEqual(['fd00::5', 'fd00::5']);
   });
 
   test('refuses a second node with the same name', async () => {

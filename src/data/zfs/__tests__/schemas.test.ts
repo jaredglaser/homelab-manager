@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { createZfsNodeSchema, getHistoricalZFSStatsSchema, zfsNodeFormSchema } from '../schemas';
+import { createZfsNodeSchema, getHistoricalZFSStatsSchema, getZfsLastSampleSchema, zfsNodeFormSchema } from '../schemas';
 
 describe('getHistoricalZFSStatsSchema', () => {
   it('defaults seconds to 60', () => {
@@ -49,7 +49,23 @@ describe('the ZFS node schemas', () => {
     [{ allowedFrom: 'a'.repeat(256) }, 'Use 255 characters or fewer.'],
     [{ port: 0 }, 'Enter a port from 1 to 65535.'],
     [{ port: 'abc' }, 'Enter a port from 1 to 65535.'],
+    [{ address: '[172.17.0.3]' }, 'Use brackets only around an IPv6 address.'],
+    [{ address: '[fd00::1' }, 'Close the brackets around the IPv6 address, or leave them out.'],
+    [{ address: 'fd00::1]' }, 'Close the brackets around the IPv6 address, or leave them out.'],
   ])('refuses %p on the server in words a user can act on', (override, message) => {
     expect(firstMessage(createZfsNodeSchema.safeParse({ name: 'pve1', address: 'pve1.lan', ...override }))).toBe(message);
+  });
+
+  it.each(['[fd00::5]', 'fd00::5', ' [fd00::5] '])('stores the IPv6 address %p without brackets, as ssh2 connects to it', (address) => {
+    expect(createZfsNodeSchema.parse({ name: 'pve1', address }).address).toBe('fd00::5');
+    expect(zfsNodeFormSchema.parse({ name: 'pve1', address, port: '22' }).address).toBe('fd00::5');
+  });
+});
+
+describe('getZfsLastSampleSchema', () => {
+  it('accepts the last time a Date can hold and refuses one past it', () => {
+    expect(getZfsLastSampleSchema.parse({ host: 'pve1', at: 8_640_000_000_000_000 }).at).toBe(8_640_000_000_000_000);
+    expect(firstMessage(getZfsLastSampleSchema.safeParse({ host: 'pve1', at: 9e15 }))).toBe('Use a valid time.');
+    expect(firstMessage(getZfsLastSampleSchema.safeParse({ host: 'pve1', at: 0 }))).toBe('Use a valid time.');
   });
 });

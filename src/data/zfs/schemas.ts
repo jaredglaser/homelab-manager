@@ -7,9 +7,13 @@ export const getHistoricalZFSStatsSchema = z.object({
 
 const ZFS_NODE_NAME = /^[A-Za-z0-9_-]+$/;
 
+/** The largest epoch ms a Date holds. Past it `new Date(at)` is an Invalid Date, which Postgres refuses. */
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const TIME_MESSAGE = 'Use a valid time.';
+
 export const getZfsLastSampleSchema = z.object({
   host: z.string().min(1).max(100).regex(ZFS_NODE_NAME),
-  at: z.number().int().positive(),
+  at: z.number({ error: TIME_MESSAGE }).int(TIME_MESSAGE).positive(TIME_MESSAGE).max(MAX_DATE_MS, TIME_MESSAGE),
 });
 
 const HOST_ADDRESS = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|\[?[0-9A-Fa-f:.]+\]?)$/;
@@ -24,7 +28,10 @@ const zfsNodeFields = {
   address: z.string().trim()
     .min(1, 'Enter the host name or IP address of the node.')
     .max(253, 'Use 253 characters or fewer.')
-    .regex(HOST_ADDRESS, 'Enter a host name or IP address.'),
+    .regex(HOST_ADDRESS, 'Enter a host name or IP address.')
+    .refine((value) => value.startsWith('[') === value.endsWith(']'), 'Close the brackets around the IPv6 address, or leave them out.')
+    .refine((value) => !value.startsWith('[') || value.includes(':'), 'Use brackets only around an IPv6 address.')
+    .transform((value) => value.replace(/^\[(.*)\]$/, '$1')),
   port: z.number({ error: PORT_MESSAGE }).int(PORT_MESSAGE).min(1, PORT_MESSAGE).max(65535, PORT_MESSAGE),
   allowedFrom: z
     .string()
