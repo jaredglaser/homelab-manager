@@ -17,6 +17,7 @@ import {
   buildSshdDropIn,
   ZFS_SSHD_DROP_IN,
 } from '../node-setup-script';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
 
 const PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3uexample';
 
@@ -121,7 +122,7 @@ describe('dispatcher', () => {
     test.each([
       ['a command that hangs', 'exec sleep 5'],
       ['a command that ignores SIGTERM', "trap '' TERM\nexec sleep 5"],
-    ])('ends %s on the node as a timeout, so a hung read cannot pile up processes there', (label, body) => {
+    ])('ends %s on the node as a timeout, so a hung read cannot pile up processes there', async (label, body) => {
       const caseDir = mkdtempSync(join(dir, 'timeout-'));
       mkdirSync(join(caseDir, 'bin'));
       symlinkSync(path, join(caseDir, 'bin', 'timeout'));
@@ -136,7 +137,9 @@ describe('dispatcher', () => {
         const result = Bun.spawnSync(['/bin/sh', limited], { env: { PATH: `${join(caseDir, 'bin')}:/usr/bin:/bin`, SSH_ORIGINAL_COMMAND: command } });
         expect({ label, code: result.exitCode }).toEqual({ label, code: DISPATCH_EXIT_TIMEOUT });
         expect(performance.now() - startedAt).toBeLessThan(1000);
-        expect(isRunning(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
+        const pid = Number(readFileSync(pidFile, 'utf8'));
+        // GNU timeout's group SIGKILL can end timeout itself before the command, which then exits a few ms after the dispatcher returns.
+        await waitForCondition(() => !isRunning(pid), { timeoutMs: 1000, message: `${label}: process ${pid} still running 1 s after the dispatcher returned` });
       }
     });
   });
