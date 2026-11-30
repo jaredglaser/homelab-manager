@@ -153,7 +153,7 @@ export class ContainerInventoryCollector extends BaseCollector {
           continue;
         }
         await this.handleEvent(parsed.data);
-        // Reset once the snapshot is written, not on connect: the agent still answers while the database is down.
+        // After the first handled frame, not on connect: the agent still answers while the database is down.
         if (!synced) {
           synced = true;
           this.resetBackoff();
@@ -173,6 +173,8 @@ export class ContainerInventoryCollector extends BaseCollector {
       if (cycleAbort.signal.aborted && !this.signal.aborted) throw this.reconnectError();
       throw err;
     } finally {
+      // Otherwise a write that throws mid-stream leaves this cycle's agent connection open, one more per retry.
+      cycleAbort.abort();
       this.signal.removeEventListener('abort', onLifecycleAbort);
       if (this.collectAbort === cycleAbort) this.collectAbort = null;
     }
