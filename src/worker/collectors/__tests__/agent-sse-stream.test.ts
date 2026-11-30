@@ -112,6 +112,30 @@ describe('connectAgentSseStream', () => {
     }
   });
 
+  it.each([
+    ['a non-ok response', 503],
+    ['a redirect', 302],
+  ])('closes the response body when it refuses %s', async (_label, status) => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchFn: FetchFn = mock(async () => new Response(body, { status }));
+
+    await expect(
+      connectAgentSseStream({
+        agentUrl: 'http://host:9090',
+        path: '/stats/stream',
+        signer: async () => 'tok',
+        signal: new AbortController().signal,
+        fetchFn,
+      }),
+    ).rejects.toBeInstanceOf(AgentSseStreamError);
+    expect(cancelled).toBe(true);
+  });
+
   it('throws AgentSseStreamError when the response has no body', async () => {
     const fetchFn: FetchFn = mock(async () => {
       const response = new Response(null, { status: 200 });
