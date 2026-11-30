@@ -310,7 +310,7 @@ Encrypted columns use a versioned keyring so a new master key can be enrolled wi
 
 5. Remove the old key from `.env` (and its compose line if you added one), then `docker compose up -d` again.
 
-The migration exits non-zero on any failure. Partially migrated rows are safe because both keys stay in the keyring during the rotation window. It covers `stack_secrets`, `agent_keypairs`, `git_tokens` and `proxmox_connections`; active login sessions are not re-encrypted, so a login that predates the rotation may need to sign in again after step 5 removes the old key.
+The migration exits non-zero on any failure. Partially migrated rows are safe because both keys stay in the keyring during the rotation window. It covers `stack_secrets`, `agent_keypairs`, `git_tokens`, `proxmox_connections` and the ZFS node keys in `zfs_nodes`; active login sessions are not re-encrypted, so a login that predates the rotation may need to sign in again after step 5 removes the old key.
 
 ## Backup and Restore
 
