@@ -1,13 +1,16 @@
 const HOLE = '\u0000';
 
-const STATEMENT_START = String.raw`(?:^|;|\u0000)(?:\s|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)*`;
+const SPACE_OR_COMMENT = String.raw`(?:\s|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)*`;
+const STATEMENT_START = String.raw`(?:^|;|\u0000)${SPACE_OR_COMMENT}`;
 const KEYWORD = String.raw`(?:LISTEN|listen)`;
 const CHANNEL = String.raw`(?:\s+(?:[A-Za-z_][\w$]*|"(?:[^"]|"")+"|\u0000)|\u0000)`;
 const STATEMENT_END = String.raw`\s*(?:;|--|/\*|\u0000|$)`;
 // Prose such as 'Listen address' has the same shape as a statement, so the keyword must be all upper or all lower case.
 const LISTEN_STATEMENT = new RegExp(`${STATEMENT_START}${KEYWORD}${CHANNEL}${STATEMENT_END}`);
+const WHOLE_LISTEN_STATEMENT = new RegExp(String.raw`^${SPACE_OR_COMMENT}${KEYWORD}${CHANNEL}\s*;?${SPACE_OR_COMMENT}$`);
 
 const HANDLER_METHODS = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
+const EVENTS_HELPERS = new Set(['on', 'once']);
 
 function staticString(node) {
   if (node?.type === 'Literal' && typeof node.value === 'string') return node.value;
@@ -30,6 +33,17 @@ function methodName(callee) {
   return staticString(callee.property);
 }
 
+const calleeName = (callee) => (callee.type === 'Identifier' ? callee.name : methodName(callee));
+
+const isCall = (node) => node?.type === 'CallExpression' || node?.type === 'NewExpression';
+
+function isNotificationHandler(node) {
+  const name = calleeName(node.callee);
+  if (name === null) return false;
+  if (HANDLER_METHODS.has(name) && node.callee.type === 'MemberExpression' && staticString(node.arguments[0]) === 'notification') return true;
+  return EVENTS_HELPERS.has(name) && staticString(node.arguments[1]) === 'notification';
+}
+
 export const sharedPgListenerRule = {
   meta: {
     type: 'problem',
@@ -43,8 +57,17 @@ export const sharedPgListenerRule = {
     },
   },
   create(context) {
+    // Other call arguments are messages and labels, where 'listen failed' is prose.
     const check = (node) => {
-      if (LISTEN_STATEMENT.test(text(node))) context.report({ node, messageId: 'listen' });
+      const { parent } = node;
+      let statement;
+      if (isCall(parent) && parent.arguments.includes(node)) {
+        if (parent.type !== 'CallExpression' || methodName(parent.callee) !== 'query' || parent.arguments[0] !== node) return;
+        statement = LISTEN_STATEMENT;
+      } else {
+        statement = WHOLE_LISTEN_STATEMENT;
+      }
+      if (statement.test(text(node))) context.report({ node, messageId: 'listen' });
     };
     return {
       Literal(node) {
@@ -57,10 +80,7 @@ export const sharedPgListenerRule = {
         if (isConcat(node) && !isConcat(node.parent)) check(node);
       },
       CallExpression(node) {
-        const name = methodName(node.callee);
-        if (name !== null && HANDLER_METHODS.has(name) && staticString(node.arguments[0]) === 'notification') {
-          context.report({ node, messageId: 'listen' });
-        }
+        if (isNotificationHandler(node)) context.report({ node, messageId: 'listen' });
       },
     };
   },

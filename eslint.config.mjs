@@ -502,7 +502,7 @@ export default tseslint.config(
   // ESLint 10 rejects redefining a plugin name for the same file, so every
   // local/ rule is registered in this one block; the rule blocks below only bind them.
   {
-    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.{ts,js,mjs}'],
     plugins: {
       local: {
         rules: {
@@ -556,7 +556,7 @@ export default tseslint.config(
 
   // AGENTS.md#shared-pg-listener.
   {
-    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.{ts,js,mjs}'],
     ignores: ['**/__tests__/**', 'src/lib/database/pg-listener.ts'],
     rules: { 'local/shared-pg-listener': 'error' },
   },
