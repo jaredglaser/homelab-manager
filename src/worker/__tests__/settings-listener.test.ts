@@ -228,29 +228,20 @@ describe('SettingsListener', () => {
   });
 
   it('stops reconnecting on the shutdown signal alone while it waits to reconnect', async () => {
-    timeoutSpy.mockRestore();
-    const backoffs: (() => void)[] = [];
-    timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      if (ms !== undefined && ms >= 500) backoffs.push(fn);
-      else queueMicrotask(fn);
-      return 0 as unknown as ReturnType<typeof setTimeout>;
-    }) as unknown as typeof setTimeout);
+    const held = holdBackoffTimers();
+    const cleared = spyOn(globalThis, 'clearTimeout');
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
     let attempts = 0;
-    const fake = fakeListenerConnection();
-    const { controller, listener } = setup({}, () => {
-      attempts++;
-      return attempts === 1 ? Promise.resolve(fake.connection) : new Promise(() => undefined);
-    });
+    const { controller, listener } = setup({}, () => Promise.resolve(connections[attempts++].connection));
     await listener.start();
-    fake.fail();
-    await waitForCondition(() => backoffs.length === 1);
+    connections[0].fail();
+    await waitForCondition(() => held.length === 1);
 
     controller.abort();
-    backoffs[0]();
-    const reconnected = await waitForCondition(() => attempts > 1, { timeoutMs: 50 }).then(() => true, () => false);
-
-    expect(reconnected).toBe(false);
+    expect(cleared).toHaveBeenCalledTimes(1);
     await listener[Symbol.asyncDispose]();
+    expect(attempts).toBe(1);
+    cleared.mockRestore();
   });
 
   it('resolves start without an error when shutdown lands while it is still connecting', async () => {

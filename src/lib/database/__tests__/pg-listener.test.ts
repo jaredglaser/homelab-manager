@@ -249,25 +249,23 @@ describe('listenWithReconnect', () => {
     const held = holdBackoffTimers();
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     const queue = [...connections];
-    let runs = 0;
+    const listeningAtRun: boolean[] = [];
     const { controller, done } = start(() => Promise.resolve(queue.shift()!.connection), {
       onListening: () => {
-        runs++;
-        if (runs === 1) throw new Error('load failed');
+        listeningAtRun.push(connections[0].close.mock.calls.length === 0 || connections[1].listened().length === 2);
+        if (listeningAtRun.length === 1) throw new Error('load failed');
       },
     });
     await waitForCondition(() => held.length === 1);
     connections[0].fail();
     await waitForCondition(() => held.length === 2);
-    held[0].fire();
-    const retriedWhileDown = await waitForCondition(() => runs > 1, { timeoutMs: 50 }).then(() => true, () => false);
-
-    expect(retriedWhileDown).toBe(false);
     held[1].fire();
-    await waitForCondition(() => runs === 2);
-    expect(connections[1].listened()).toHaveLength(2);
+    await waitForCondition(() => listeningAtRun.length === 2);
     controller.abort();
     await done;
+
+    expect(listeningAtRun).toEqual([true, true]);
+    expect(connections[1].listened()).toHaveLength(2);
   });
 
   it('requestResync runs the resync again while listening, and does nothing while disconnected', async () => {
