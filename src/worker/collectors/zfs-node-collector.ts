@@ -164,7 +164,7 @@ export class ZfsNodeCollector extends BaseCollector {
       let influxStartedAt: number | null = null;
       let influxHung = false;
       let nextLivenessAt = 0;
-      let answer: ZfsExecResult | null = null;
+      let answer = null as ZfsExecResult | null;
 
       const refreshLayout = async () => {
         statusStartedAt = this.now();
@@ -212,7 +212,7 @@ export class ZfsNodeCollector extends BaseCollector {
           await this.markDegraded('timeout');
         }
 
-        const arrived: ZfsExecResult | null = answer;
+        const arrived = answer;
         if (arrived) {
           answer = null;
           if (arrived.code !== DISPATCH_EXIT_TIMEOUT && influxHung) {
