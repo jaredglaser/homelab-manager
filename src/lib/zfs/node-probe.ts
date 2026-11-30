@@ -24,6 +24,11 @@ export function failureFromError(err: unknown): ZfsNodeFailure {
   }
 }
 
+/** OpenZFS before 2.3 has no `zpool status -j`. The dispatcher clears the locale, so zpool's refusal is always in English. */
+export function statusExitFailure(stderr: string): ZfsNodeFailure {
+  return stderr.includes("invalid option 'j'") ? 'openzfs_too_old' : 'error';
+}
+
 export type ScanResult = { ok: true; fingerprint: string } | { ok: false; failure: ZfsNodeFailure };
 
 /** Reads the node's host key without authenticating, so nothing runs on a node whose key is not confirmed. */
@@ -66,7 +71,7 @@ async function runBothReads(session: ZfsSshSession, timer: ZfsTimer): Promise<Ve
   const status = await session.exec(ZFS_STATUS_COMMAND, PROBE_TIMEOUT_MS);
   if (status.code !== 0) {
     console.error(`[zfs-node-probe] zpool status exited with ${status.code}: ${printableNodeText(status.stderr.trim())}`);
-    return { ok: false, failure: 'error', fingerprint: null };
+    return { ok: false, failure: statusExitFailure(status.stderr), fingerprint: null };
   }
   const pools = readZpoolStatus(status.stdout).map((pool) => pool.name);
   const influx = await runInflux(session, timer);

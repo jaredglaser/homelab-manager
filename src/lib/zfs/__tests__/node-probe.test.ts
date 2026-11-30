@@ -3,7 +3,7 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTimer, immediateTimer } from '@/lib/test/fake-zfs-ssh';
 import { DISPATCH_EXIT_MISSING } from '@/lib/zfs/node-setup-script';
 import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '@/lib/zfs/ssh-transport';
-import { failureFromError, scanHostKey, verifyNode } from '../node-probe';
+import { failureFromError, scanHostKey, statusExitFailure, verifyNode } from '../node-probe';
 
 const target = { host: 'pve1.lan', port: 22, username: 'hlm', privateKey: 'key' };
 const TANK = JSON.stringify({ pools: { tank: { name: 'tank', state: 'ONLINE', vdevs: { tank: { name: 'tank', vdevs: {} } } } } });
@@ -46,6 +46,14 @@ describe('node probe', () => {
     const transport = new FakeZfsTransport({ status: { code: 1, stdout: '', stderr: 'internal error' } });
     expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
     expect(transport.sessions[0].influxRuns).toBe(0);
+  });
+
+  test('reports a node whose zpool has no status -j as running an OpenZFS release too old to read', async () => {
+    const stderr = "invalid option 'j'\nusage:\n\tstatus [-c [script1,script2,...]] [-DegiLpPstvx] [-T d|u] [pool] ...\n";
+    const transport = new FakeZfsTransport({ status: { code: 2, stdout: '', stderr } });
+    expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'openzfs_too_old', fingerprint: null });
+    expect(transport.sessions[0].influxRuns).toBe(0);
+    expect(statusExitFailure('cannot open /dev/zfs: Permission denied')).toBe('error');
   });
 
   test('reports zpool_influxdb exiting without a sample as a failed read', async () => {
