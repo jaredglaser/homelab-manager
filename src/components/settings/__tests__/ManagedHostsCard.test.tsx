@@ -143,14 +143,6 @@ describe('ManagedHostsCard', () => {
       expect(chips.length).toBeGreaterThanOrEqual(1)
     })
 
-    it('renders capability chips for zfs', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ capabilities: { zfs: true } })] })} />)
-      // The wizard also renders a ZFS checkbox label, so match the badge, not the text.
-      const chips = document.querySelectorAll('[data-slot="badge"]')
-      const zfsChip = Array.from(chips).find((c) => c.textContent === 'ZFS')
-      expect(zfsChip).toBeDefined()
-    })
-
     it('renders the reported agent image tag as a chip', () => {
       render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ agentImageTag: 'latest' })] })} />)
       expect(screen.getByLabelText('agent image tag').textContent).toBe('latest')
@@ -171,12 +163,11 @@ describe('ManagedHostsCard', () => {
       expect(screen.getByLabelText('agent image tag').className).not.toContain('bg-warning')
     })
 
-    it('renders both capability chips', () => {
+    it('shows no ZFS chip for a host left with the old ZFS flag', () => {
       render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ capabilities: { docker: true, zfs: true } })] })} />)
-      const chips = document.querySelectorAll('[data-slot="badge"]')
-      const chipTexts = Array.from(chips).map((c) => c.textContent)
-      expect(chipTexts).toContain('Docker')
-      expect(chipTexts).toContain('ZFS')
+      const chips = Array.from(document.querySelectorAll('[data-slot="badge"]')).map((c) => c.textContent)
+      expect(chips).toContain('Docker')
+      expect(chips).not.toContain('ZFS')
     })
   })
 
@@ -268,68 +259,29 @@ describe('ManagedHostsCard', () => {
   describe('add host wizard', () => {
     it('renders stepper with wizard steps', () => {
       render(<ManagedHostsCardView {...makeProps()} />)
-      expect(screen.getByText('Capabilities')).toBeDefined()
+      expect(screen.getByText('Host')).toBeDefined()
     })
 
-    it('renders capability checkboxes on first step', () => {
+    it('asks only for the host name on the first step', () => {
       render(<ManagedHostsCardView {...makeProps()} />)
-      expect(screen.getByLabelText('Docker capability')).toBeDefined()
-      expect(screen.getByLabelText('ZFS capability')).toBeDefined()
+      expect(screen.getByLabelText('Host Name')).toBeDefined()
+      expect(screen.queryByLabelText('Docker capability')).toBeNull()
     })
 
-    it('Next button advances to compose step (no ZFS)', async () => {
+    it('Next button advances to compose step', async () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
-      // Docker is checked by default, ZFS is not, skip ZFS Setup
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
     })
 
-    it('Next button advances to ZFS setup when ZFS is selected', async () => {
-      const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-    })
-
-    it('ZFS setup step shows UID/GID fields', async () => {
-      const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByLabelText('ZFS user ID')).toBeDefined()
-      expect(screen.getByLabelText('ZFS group ID')).toBeDefined()
-    })
-
-    it('ZFS setup shows DOCKER_GID when Docker is also selected', async () => {
-      const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByLabelText('Docker group ID')).toBeDefined()
-    })
-
-    it('stays on the capabilities step when Next is pressed with no capability selected', async () => {
-      const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('Docker capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect((await screen.findByRole('alert')).textContent).toBe('Select at least one capability.')
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
-    })
-
-    it('stays on the capabilities step when Next is pressed before a host name is entered', async () => {
+    it('stays on the Host step when Next is pressed before a host name is entered', async () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('compose step shows compose file content', async () => {
@@ -344,7 +296,7 @@ describe('ManagedHostsCard', () => {
       const user = setupUser()
       render(<ManagedHostsCardView {...makeProps()} />)
       await enterHostName(user)
-      // Advance through capabilities -> compose -> configuration -> verify
+      // Advance through host -> compose -> configuration -> verify
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -435,7 +387,7 @@ describe('ManagedHostsCard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
       await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('Reset button returns to first step', async () => {
@@ -444,7 +396,7 @@ describe('ManagedHostsCard', () => {
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('references the key in the compose and puts the real key in the .env', async () => {
@@ -930,7 +882,7 @@ describe('ManagedHostsCard host actions', () => {
       await enterHostName(user, 'newbox')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(onCreateHost).toHaveBeenCalledTimes(1)
-      expect(onCreateHost).toHaveBeenCalledWith('newbox', { docker: true, zfs: false })
+      expect(onCreateHost).toHaveBeenCalledWith('newbox', { docker: true })
     })
 
     it('discards the pending host when the wizard is reset', async () => {
@@ -941,7 +893,7 @@ describe('ManagedHostsCard host actions', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Reset' }))
       expect(onDiscard).toHaveBeenCalledTimes(1)
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('cancels the verification when Cancel is clicked while provisioning', async () => {

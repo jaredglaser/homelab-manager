@@ -50,7 +50,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   // A rename creates the new pending record before dropping the stale one, so a refused new name leaves the stale record and its keypair intact.
   // The stale id rides the mutate variables because a pendingHost closure goes stale once onMutate clears it mid-mutation.
   const createHostMutation = useMutation({
-    mutationFn: async ({ name, capabilities, staleHostId, resumeHostId }: { name: string; capabilities: { docker: boolean; zfs: boolean }; staleHostId: number | null; resumeHostId?: number }) => {
+    mutationFn: async ({ name, capabilities, staleHostId, resumeHostId }: { name: string; capabilities: { docker: boolean }; staleHostId: number | null; resumeHostId?: number }) => {
       const result = await createPendingHost({ data: { name, capabilities, resumeHostId } })
       const staleRemovalFailed = staleHostId != null && await removeHost({ data: { hostId: staleHostId, expectStatus: 'pending' } }).then(
         () => false,
