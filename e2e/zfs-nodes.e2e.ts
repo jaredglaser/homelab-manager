@@ -18,6 +18,7 @@ const TIMEOUT = 'pve1 stopped answering ZFS reads, so a pool may be suspended or
 const READ_FAILED = 'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing. Showing the last data, from 10:42.';
 const KEY_UNREADABLE = "The app can't read its saved key for pve1, so collection stopped. Check that the worker has the master key the key was saved with. Showing the last data, from 10:42.";
 const NO_KEY = 'pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.';
+const OPENZFS_OLD = 'pve1 runs OpenZFS 2.2 or older. Reading it needs OpenZFS 2.3 or later (Proxmox VE 9). Showing the last data, from 10:42.';
 const PENDING = 'Waiting for the host key to be confirmed. Collection starts after that.';
 const NO_POOLS = 'Connected to pve1. Found no pools.';
 const REMOVE = "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.";
@@ -61,6 +62,7 @@ for (const [state, message, onHostsPage, command] of [
   ['error', READ_FAILED, true, null],
   ['key_unreadable', KEY_UNREADABLE, true, null],
   ['no_ed25519_key', NO_KEY, true, 'ssh-keygen -A'],
+  ['openzfs_too_old', OPENZFS_OLD, true, null],
   ['pending', PENDING, true, null],
 ] as const) {
   test(`shows the ${state} notice on the ZFS page host row${onHostsPage ? ' and the Hosts page' : ''}`, async ({ page }) => {
