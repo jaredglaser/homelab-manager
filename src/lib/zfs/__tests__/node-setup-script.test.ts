@@ -6,6 +6,7 @@ import {
   DISPATCH_ENV_PATH,
   DISPATCH_EXIT_MISSING,
   DISPATCH_EXIT_REFUSED,
+  DISPATCH_EXIT_TIMEOUT,
   ZFS_DISPATCH_PATH,
   ZFS_INFLUXDB_COMMAND,
   ZFS_STATUS_COMMAND,
@@ -97,6 +98,27 @@ describe('dispatcher', () => {
       const vars = result.stdout.toString().trim().split('\n').filter((line) => !line.startsWith('PWD='));
       expect(vars).toEqual([`PATH=${DISPATCH_ENV_PATH}`]);
     }
+  });
+
+  test.each([
+    ['a command that hangs', 'exec sleep 5', DISPATCH_EXIT_TIMEOUT],
+    ['a command that ignores SIGTERM, killing its process group', "trap '' TERM\nexec sleep 5", null],
+  ] as [string, string, number | null][])('ends %s on the node, so a hung read cannot pile up processes there', (_label, body, code) => {
+    const hanging = join(dir, `hang-${String(code)}`);
+    writeFileSync(hanging, `#!/bin/sh\n${body}\n`);
+    chmodSync(hanging, 0o755);
+    const limited = join(dir, `dispatch-limited-${String(code)}`);
+    writeFileSync(limited, buildDispatcherScript({ influxdb: [hanging], zpool: [hanging] }, { timeoutSeconds: 0.1, killAfterSeconds: 0.1 }));
+    for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
+      const startedAt = performance.now();
+      expect<number | null>(run(limited, command).code).toBe(code);
+      expect(performance.now() - startedAt).toBeLessThan(1000);
+    }
+  });
+
+  test('gives each command longer on the node than the app waits for it', () => {
+    expect(buildDispatcherScript()).toContain(`exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k 5 15 "$bin" --no-histograms`);
+    expect(buildDispatcherScript()).toContain(`exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k 5 15 "$bin" status -j --json-int`);
   });
 
   test('exits with the missing status when zpool_influxdb is not installed', () => {
@@ -251,6 +273,8 @@ Match all
     let root: string;
     let log: string;
     let stubs: string;
+    let stubsWithoutSbin: string;
+    const SBIN_COMMANDS = ['sshd', 'useradd', 'usermod'];
 
     const STUBS: Record<string, string> = {
       id: 'echo 0',
@@ -268,24 +292,31 @@ Match all
     };
 
     function scratchScript(): string {
-      return script.replaceAll('/usr/local', `${root}/usr/local`).replaceAll('/var/lib/hlm', `${root}/var/lib/hlm`).replaceAll('/etc/ssh', `${root}/etc/ssh`);
+      return script.replace('PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"', `PATH="$PATH:${root}/sbin"`).replaceAll('/usr/local', `${root}/usr/local`).replaceAll('/var/lib/hlm', `${root}/var/lib/hlm`).replaceAll('/etc/ssh', `${root}/etc/ssh`);
     }
 
-    function runSetup(env: Record<string, string> = {}) {
+    function runSetup(env: Record<string, string> = {}, stubDir = stubs) {
       const path = join(root, 'setup.sh');
       writeFileSync(path, scratchScript());
       const result = Bun.spawnSync(['/bin/sh', '-c', 'umask 0000; exec /bin/sh "$0"', path], {
-        env: { PATH: `${stubs}:/usr/bin:/bin`, LOG: log, ...env },
+        env: { PATH: `${stubDir}:/usr/bin:/bin`, LOG: log, ...env },
       });
       return { code: result.exitCode, stderr: result.stderr.toString(), log: existsSync(log) ? readFileSync(log, 'utf-8') : '' };
     }
 
+    function writeStub(stubDir: string, name: string) {
+      writeFileSync(join(stubDir, name), `#!/bin/sh\n${STUBS[name]}\n`);
+      chmodSync(join(stubDir, name), 0o755);
+    }
+
     beforeAll(() => {
       stubs = join(dir, 'stubs');
+      stubsWithoutSbin = join(dir, 'stubs-without-sbin');
       mkdirSync(stubs);
-      for (const [name, body] of Object.entries(STUBS)) {
-        writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`);
-        chmodSync(join(stubs, name), 0o755);
+      mkdirSync(stubsWithoutSbin);
+      for (const name of Object.keys(STUBS)) {
+        writeStub(stubs, name);
+        if (!SBIN_COMMANDS.includes(name)) writeStub(stubsWithoutSbin, name);
       }
     });
 
@@ -320,6 +351,33 @@ Match all
         }).toEqual({ dispatcher: '755', home: '755', ssh: '755', authorizedKeys: '644', dropIn: '644' });
         expect(result.log).toContain(`install -d -o root -g root -m 0755 ${root}/var/lib/hlm ${root}/var/lib/hlm/.ssh\n`);
         expect(result.log).toContain(`install -d -o root -g root -m 0755 ${root}/usr/local/libexec/homelab-manager\n`);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('finds sshd, useradd and usermod in sbin when the root shell came from a plain su without sbin in PATH', () => {
+      freshRoot();
+      try {
+        mkdirSync(join(root, 'sbin'));
+        for (const name of SBIN_COMMANDS) writeStub(join(root, 'sbin'), name);
+        const result = runSetup({}, stubsWithoutSbin);
+        expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: 'Reload sshd to apply the hlm settings.\nzpool_influxdb was not found. Update the zfsutils-linux package on this node.\n' });
+        expect(result.log).toContain('useradd --system');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('stops before changing anything on a node without sshd, and says so', () => {
+      freshRoot();
+      try {
+        expect(runSetup({}, stubsWithoutSbin)).toEqual({
+          code: 1,
+          stderr: 'sshd is not installed on this node. Install the openssh-server package, then run this script again.\n',
+          log: '',
+        });
+        expect(existsSync(join(root, 'usr/local/libexec/homelab-manager'))).toBe(false);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
