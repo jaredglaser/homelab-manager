@@ -544,6 +544,33 @@ describe('subscribe: cleanup (last unsubscribe)', () => {
   });
 });
 
+describe('subscribe: state between subscribers', () => {
+  function lastStateOf(events: BroadcasterEvent[], id: string): string | undefined {
+    let current: string | undefined;
+    for (const e of events) {
+      if (e.op === 'init') current = e.containers.find((c) => c.Id === id)?.State;
+      else if (e.op === 'upsert' && e.container.Id === id) current = e.container.State;
+      else if (e.op === 'destroy' && e.containerId === id) current = undefined;
+    }
+    return current;
+  }
+
+  test('a container that changed while nobody subscribed shows its new state in the next init', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const docker = makeDocker(containers);
+
+    const unsubFirst = await subscribe(docker as any, () => {});
+    unsubFirst();
+
+    containers[0].State = 'exited';
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker as any, (e) => received.push(e));
+    unsub();
+
+    expect(lastStateOf(received, 'c1')).toBe('exited');
+  });
+});
+
 describe('subscribe: error handling', () => {
   test('handles listContainers failure gracefully', async () => {
     const eventsEmitter = new EventEmitter();

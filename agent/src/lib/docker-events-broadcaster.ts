@@ -493,6 +493,8 @@ export async function subscribe(
       state.reconnecting = false;
       state.reconnectFailures = 0;
       state.docker = null;
+      // Nothing watches Docker until the next first subscribe, which keeps any entry still here over its fresh list.
+      state.containers.clear();
     }
   };
 }
