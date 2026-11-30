@@ -7,7 +7,8 @@
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
  *               nothing was lost and the aggregation rules and retention still hold, and that no
- *               migration numbered 056 or later rebuilt a stats rollup
+ *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
+ *               rollup, gave an hourly one retention, or stopped its refresh policy
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -26,7 +27,8 @@
  * migrations directory relative to itself, so the pre-upgrade state is produced
  * by the runner as it existed at the base commit rather than by a reimplementation.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
@@ -61,7 +63,8 @@ import {
   captureRowCounts,
 } from './assertions';
 import { Checks } from './checks';
-import { applyBeforeRule, assertRollupRule, captureRollups, migrationNumber, ROLLUP_RULE_STARTS_AT } from './rollup-ban';
+import { governedRollups, migrationNumber, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import type { GovernedRollup, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
@@ -162,12 +165,18 @@ async function runUpgrade(): Promise<void> {
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
-    if (added.some(file => migrationNumber(file) >= ROLLUP_RULE_STARTS_AT)) {
-      await applyBeforeRule(REPO_ROOT, headFiles, asDatabaseClient(pool));
+    const governedFiles = added.filter(file => migrationNumber(file) >= ROLLUP_RULE_STARTS_AT);
+    if (governedFiles.length > 0) {
+      await applyHeadMigrations(headFiles, file => migrationNumber(file) < ROLLUP_RULE_STARTS_AT, asDatabaseClient(pool));
+      let rollups: ReadonlyMap<string, RollupState> = await captureRollups(pool);
+      for (const file of governedFiles) {
+        await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
+        const after = await assertRollupRule(pool, checks, file, rollups);
+        if (after === undefined) checks.report();
+        else rollups = after;
+      }
     }
-    const rollupsBefore = await captureRollups(pool);
     await runMigrations(asDatabaseClient(pool));
-    if (!(await assertRollupRule(pool, checks, rollupsBefore, added, REPO_ROOT))) checks.report();
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
     checks.sameSet(
@@ -420,6 +429,80 @@ async function refreshRollups(pool: Pool): Promise<void> {
       await pool.query(`CALL refresh_continuous_aggregate('${view}', '${startAt.toISOString()}'::timestamptz, now())`);
     }
   }
+}
+
+async function readGovernedRollups(pool: Pool): Promise<GovernedRollup[]> {
+  const result = await pool.query<{ view: string; materialization: string; source: string; bucket_seconds: number }>(
+    `SELECT format('%I.%I', ca.view_schema, ca.view_name) AS view,
+            format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) AS materialization,
+            format('%I.%I', ca.hypertable_schema, ca.hypertable_name) AS source,
+            EXTRACT(epoch FROM bf.bucket_width::interval)::float8 AS bucket_seconds
+     FROM timescaledb_information.continuous_aggregates ca
+     JOIN _timescaledb_catalog.hypertable h
+       ON h.schema_name = ca.materialization_hypertable_schema AND h.table_name = ca.materialization_hypertable_name
+     JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id`
+  );
+  return governedRollups(
+    result.rows.map(row => ({
+      view: row.view,
+      materialization: row.materialization,
+      source: row.source,
+      bucketSeconds: row.bucket_seconds,
+    }))
+  );
+}
+
+async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[]): Promise<Map<string, RollupState>> {
+  const states = new Map<string, RollupState>();
+  for (const rollup of governed) {
+    const count = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${rollup.materialization}`);
+    states.set(rollup.view, { materialization: rollup.materialization, root: rollup.root, rows: Number(count.rows[0]?.rows) });
+  }
+  return states;
+}
+
+/** Refreshes every rollup over all of its source first, so a migration that empties one has rows to lose. */
+async function captureRollups(pool: Pool): Promise<Map<string, RollupState>> {
+  const governed = await readGovernedRollups(pool);
+  for (const rollup of governed) {
+    await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', NULL, now())`);
+  }
+  return await readRollupStates(pool, governed);
+}
+
+/**
+ * Applies the chosen head migrations through the head's own runner, pointed at a directory holding only
+ * those files, so a pre-rule rebuild is not blamed on a later file and each later file is checked alone.
+ */
+async function applyHeadMigrations(headFiles: readonly string[], include: (file: string) => boolean, db: DatabaseClient): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), 'migration-verify-'));
+  try {
+    for (const file of headFiles.filter(include)) {
+      symlinkSync(join(REPO_ROOT, 'migrations', file), join(scratch, file));
+    }
+    await runMigrations(db, scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** The rollups after the file, or undefined when it broke the rule, so the caller stops before later assertions query a view that is gone. */
+async function assertRollupRule(
+  pool: Pool,
+  checks: Checks,
+  file: string,
+  before: ReadonlyMap<string, RollupState>
+): Promise<Map<string, RollupState> | undefined> {
+  const governed = await readGovernedRollups(pool);
+  const after = await readRollupStates(pool, governed);
+  const jobs = await pool.query<{ proc: string; target: string; scheduled: boolean }>(
+    `SELECT proc_name AS proc, format('%I.%I', hypertable_schema, hypertable_name) AS target, scheduled
+     FROM timescaledb_information.jobs
+     WHERE proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+  );
+  const problems = rollupProblems(before, after, governed, jobs.rows);
+  checks.record(`${file} keeps every stats rollup, its rows and its refresh policy`, problems.length === 0, problems.join('; '));
+  return problems.length === 0 ? after : undefined;
 }
 
 async function stopBackgroundJobs(pool: Pool): Promise<void> {

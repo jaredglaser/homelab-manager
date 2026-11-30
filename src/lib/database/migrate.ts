@@ -20,14 +20,14 @@ export const MIGRATIONS_ADVISORY_LOCK_KEY = 0x686c6d31;
  * Run all pending database migrations
  * Migrations are applied sequentially and tracked in the migrations table
  */
-export async function runMigrations(db: DatabaseClient): Promise<void> {
+export async function runMigrations(db: DatabaseClient, migrationsDir = MIGRATIONS_DIR): Promise<void> {
   // Advisory locks are session-scoped, so lock/migrations/unlock must share one
   // connection; Pool.query() may route each statement to a different one.
   const client = await db.getPool().connect();
   try {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
     try {
-      await applyPendingMigrations(client);
+      await applyPendingMigrations(client, migrationsDir);
     } finally {
       await client.query('SELECT pg_advisory_unlock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
     }
@@ -36,7 +36,7 @@ export async function runMigrations(db: DatabaseClient): Promise<void> {
   }
 }
 
-async function applyPendingMigrations(client: PoolClient): Promise<void> {
+async function applyPendingMigrations(client: PoolClient, migrationsDir: string): Promise<void> {
   // Create migrations table if it doesn't exist
   await client.query(`
     CREATE TABLE IF NOT EXISTS migrations (
@@ -47,7 +47,7 @@ async function applyPendingMigrations(client: PoolClient): Promise<void> {
   `);
 
   // Get list of migration files from migrations directory
-  const migrationFiles = readdirSync(MIGRATIONS_DIR)
+  const migrationFiles = readdirSync(migrationsDir)
     .filter(file => file.endsWith('.sql'))
     .sort(); // Ensure migrations run in order
 
@@ -67,7 +67,7 @@ async function applyPendingMigrations(client: PoolClient): Promise<void> {
 
     // Run migration in a transaction
     console.log(`[Migrations] Running ${migrationFile}...`);
-    const migrationPath = join(MIGRATIONS_DIR, migrationFile);
+    const migrationPath = join(migrationsDir, migrationFile);
     const sql = readFileSync(migrationPath, 'utf-8');
 
     // node-pg delivers RAISE NOTICE only to a client listener, and the server log hides it at the default log_min_messages.
