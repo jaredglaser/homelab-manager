@@ -1,53 +1,10 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import { DockerInventoryBroadcastService, rowToInventory, notifyPayloadToInventory } from '../docker-inventory-broadcast-service';
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import type { DockerContainerEventRow } from '@/lib/database/repositories/docker-container-event-repository';
-import type { PoolClient } from 'pg';
+import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
-import { mockSetTimeout } from '@/lib/test/mock-timers';
-
-type NotificationHandler = (msg: { channel: string; payload?: string }) => void;
-type ErrorHandler = (err: Error) => void;
-
-interface MockPoolClient {
-  querySql: string | null;
-  released: boolean;
-  notificationHandlers: NotificationHandler[];
-  errorHandlers: ErrorHandler[];
-  on: ReturnType<typeof mock>;
-  query: ReturnType<typeof mock>;
-  release: ReturnType<typeof mock>;
-  removeAllListeners: ReturnType<typeof mock>;
-  emit: (event: 'notification' | 'error', arg: unknown) => void;
-}
-
-function createMockPoolClient(): MockPoolClient {
-  const client: MockPoolClient = {
-    querySql: null,
-    released: false,
-    notificationHandlers: [],
-    errorHandlers: [],
-    on: mock((event: string, handler: unknown) => {
-      if (event === 'notification') client.notificationHandlers.push(handler as NotificationHandler);
-      if (event === 'error') client.errorHandlers.push(handler as ErrorHandler);
-    }),
-    query: mock(async (sql: string) => {
-      client.querySql = sql;
-      return { rows: [], rowCount: 0 };
-    }),
-    release: mock(() => { client.released = true; }),
-    removeAllListeners: mock(() => {}),
-    emit(event, arg) {
-      if (event === 'notification') {
-        for (const h of client.notificationHandlers) h(arg as { channel: string; payload?: string });
-      }
-      if (event === 'error') {
-        for (const h of client.errorHandlers) h(arg as Error);
-      }
-    },
-  };
-  return client;
-}
 
 const container1: DockerInventorySnapshotContainer = {
   host: 'server1',
@@ -85,359 +42,325 @@ const container2: DockerInventorySnapshotContainer = {
   updatedAt: new Date('2026-04-16T09:00:00Z'),
 };
 
-describe('DockerInventoryBroadcastService', () => {
-  let poolClient: MockPoolClient;
-  let loadSnapshotFn: ReturnType<typeof mock>;
-  let service: DockerInventoryBroadcastService;
+const CHANNEL = 'docker_container_change';
 
-  beforeEach(() => {
-    poolClient = createMockPoolClient();
-    loadSnapshotFn = mock(async () => [container1]);
-
-    service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: loadSnapshotFn as () => Promise<DockerInventorySnapshotContainer[]>,
-    });
+function upsertPayload(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    at: '2026-04-16T11:00:00Z',
+    host: 'server1',
+    container_id: 'abc123',
+    event_type: 'upsert',
+    state: 'running',
+    name: 'plex',
+    image: 'plexinc/pms-docker:latest',
+    compose_project: 'media',
+    service_key: 'media/plex',
+    started_at: '2026-04-16T10:00:00Z',
+    finished_at: null,
+    exit_code: null,
+    ...overrides,
   });
+}
 
-  afterEach(async () => {
+let timeoutSpy: { mockRestore: () => void };
+let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
+let infoSpy: ReturnType<typeof spyOn<Console, 'info'>>;
+
+beforeEach(() => {
+  timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+    queueMicrotask(fn);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout);
+  errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+  infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  timeoutSpy.mockRestore();
+  errorSpy.mockRestore();
+  infoSpy.mockRestore();
+});
+
+function setup(loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> = () => Promise.resolve([container1])) {
+  const connections: FakeListenerConnection[] = [];
+  const service = new DockerInventoryBroadcastService({
+    connect: () => {
+      const fake = fakeListenerConnection();
+      connections.push(fake);
+      return Promise.resolve(fake.connection);
+    },
+    loadSnapshot,
+  });
+  const current = () => connections[connections.length - 1];
+  return { service, connections, current };
+}
+
+function types(events: DockerInventoryBroadcastEvent[]): string[] {
+  return events.map((e) => e.type);
+}
+
+describe('DockerInventoryBroadcastService', () => {
+  it('listens before it loads the inventory it sends a new subscriber', async () => {
+    let listenedAtLoad: string[] = [];
+    const { service, current } = setup(() => {
+      listenedAtLoad = current().listened();
+      return Promise.resolve([container1, container2]);
+    });
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    expect(listenedAtLoad).toEqual([`LISTEN ${CHANNEL}`]);
+    expect(received).toEqual([{ type: 'init', containers: [container1, container2] }]);
     await service.stop();
   });
 
-  it('sends init payload with containers on subscribe', async () => {
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
+  it('sends a later subscriber its own inventory on the same connection', async () => {
+    const { service, connections } = setup();
+    const first: DockerInventoryBroadcastEvent[] = [];
+    const second: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => first.push(e));
+    await waitForCondition(() => first.length === 1);
+    service.subscribe((e) => second.push(e));
+    await waitForCondition(() => second.length === 1);
 
-    await waitForCondition(() => received.length > 0);
-
-    expect(received).toHaveLength(1);
-    expect(received[0].type).toBe('init');
-    if (received[0].type === 'init') {
-      expect(received[0].containers).toEqual([container1]);
-    }
+    expect(types(first)).toEqual(['init']);
+    expect(types(second)).toEqual(['init']);
+    expect(connections).toHaveLength(1);
+    await service.stop();
   });
 
-  it('does not send init to subscriber that unsubscribed before snapshot resolved', async () => {
+  it('does not send the inventory to a subscriber that left before it loaded', async () => {
     let resolveSnapshot!: (v: DockerInventorySnapshotContainer[]) => void;
-    const slowSnapshot = new Promise<DockerInventorySnapshotContainer[]>((r) => { resolveSnapshot = r; });
-    const slowService = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: () => slowSnapshot,
+    const slow = new Promise<DockerInventorySnapshotContainer[]>((r) => { resolveSnapshot = r; });
+    let loads = 0;
+    const { service } = setup(() => {
+      loads++;
+      return slow;
     });
-
     const received: DockerInventoryBroadcastEvent[] = [];
-    const unsub = slowService.subscribe((e) => received.push(e));
-
-    // unsub() runs before sendInit() awaits the snapshot; await it only so pending work settles before stop().
-    unsub();
+    service.subscribe(() => undefined);
+    const unsubscribe = service.subscribe((e) => received.push(e));
+    await waitForCondition(() => loads === 1);
+    unsubscribe();
     resolveSnapshot([container1]);
-    await slowSnapshot;
+    await slow;
 
-    expect(received).toHaveLength(0);
-
-    await slowService.stop();
+    expect(received).toEqual([]);
+    await service.stop();
   });
 
-  it('excludes destroyed containers from the init snapshot', async () => {
-    loadSnapshotFn = mock(async () => [container1]);
-    service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: loadSnapshotFn as () => Promise<DockerInventorySnapshotContainer[]>,
+  it('forwards an upsert from a NOTIFY without labels', async () => {
+    const { service, current } = setup();
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    current().notify(CHANNEL, upsertPayload());
+
+    expect(types(received)).toEqual(['init', 'upsert']);
+    const upsert = received[1];
+    if (upsert.type !== 'upsert') throw new Error('expected an upsert');
+    expect(upsert.container.containerId).toBe('abc123');
+    expect(upsert.container.state).toBe('running');
+    expect('labels' in upsert.container).toBe(false);
+    await service.stop();
+  });
+
+  it('forwards a destroy from a NOTIFY', async () => {
+    const { service, current } = setup();
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    current().notify(CHANNEL, JSON.stringify({ at: '2026-04-16T11:30:00Z', host: 'server1', container_id: 'abc123', event_type: 'destroy' }));
+
+    expect(received[1]).toEqual({ type: 'destroy', host: 'server1', containerId: 'abc123', at: new Date('2026-04-16T11:30:00Z') });
+    await service.stop();
+  });
+
+  it('drops a NOTIFY that is not JSON, misses a required field or fails the schema, and keeps going', async () => {
+    const { service, current } = setup();
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    current().notify(CHANNEL, 'not-valid-json{{{');
+    current().notify(CHANNEL, JSON.stringify({ at: '2026-04-16T11:00:00Z', container_id: 'abc123', event_type: 'upsert' }));
+    current().notify(CHANNEL, upsertPayload({ state: 'bogus-state' }));
+    current().notify(CHANNEL, upsertPayload({ event_type: 'rename' }));
+    current().notify(CHANNEL, upsertPayload());
+
+    expect(types(received)).toEqual(['init', 'upsert']);
+    expect(errorSpy).toHaveBeenCalledTimes(3);
+    await service.stop();
+  });
+
+  it('sends every subscriber each change, even when another subscriber throws', async () => {
+    const { service, current } = setup();
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe(() => {
+      throw new Error('subscriber bug');
+    });
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    current().notify(CHANNEL, upsertPayload());
+
+    expect(types(received)).toEqual(['init', 'upsert']);
+    await service.stop();
+  });
+
+  it('closes the connection once the last subscriber leaves', async () => {
+    const { service, current } = setup();
+    const unsubscribeFirst = service.subscribe(() => undefined);
+    const unsubscribeSecond = service.subscribe(() => undefined);
+    await waitForCondition(() => current()?.listened().length === 1);
+
+    unsubscribeFirst();
+    expect(current().close).not.toHaveBeenCalled();
+    unsubscribeSecond();
+    expect(current().close).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends every open subscriber the current inventory after it listens again, so a change made meanwhile shows', async () => {
+    const stopped: DockerInventorySnapshotContainer = { ...container1, state: 'exited', updatedAt: new Date('2026-04-16T12:00:00Z') };
+    let inventory = [container1];
+    const { service, connections } = setup(() => Promise.resolve(inventory));
+    const first: DockerInventoryBroadcastEvent[] = [];
+    const second: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => first.push(e));
+    service.subscribe((e) => second.push(e));
+    await waitForCondition(() => first.length === 1 && second.length === 1);
+
+    connections[0].fail(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }));
+    inventory = [stopped];
+    await waitForCondition(() => first.length === 2 && second.length === 2);
+
+    expect(connections[1].listened()).toEqual([`LISTEN ${CHANNEL}`]);
+    expect(first[1]).toEqual({ type: 'init', containers: [stopped] });
+    expect(second[1]).toEqual({ type: 'init', containers: [stopped] });
+    await service.stop();
+  });
+
+  it('sends a change that arrives during the reload after the reloaded inventory, so the reload cannot overwrite it', async () => {
+    const loads: ((v: DockerInventorySnapshotContainer[]) => void)[] = [];
+    const { service, connections } = setup(() => new Promise((resolve) => loads.push(resolve)));
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => loads.length === 1);
+    loads[0]([container1]);
+    await waitForCondition(() => received.length === 1);
+
+    connections[0].fail();
+    await waitForCondition(() => loads.length === 2);
+    connections[1].notify(CHANNEL, upsertPayload({ state: 'exited' }));
+    expect(types(received)).toEqual(['init']);
+    loads[1]([container1]);
+    await waitForCondition(() => received.length === 3);
+
+    expect(types(received)).toEqual(['init', 'init', 'upsert']);
+    const upsert = received[2];
+    if (upsert.type !== 'upsert') throw new Error('expected an upsert');
+    expect(upsert.container.state).toBe('exited');
+    await service.stop();
+  });
+
+  it('still sends the held changes when the reload fails', async () => {
+    let failLoad = false;
+    const { service, connections } = setup(() => (failLoad ? Promise.reject(new Error('db down')) : Promise.resolve([container1])));
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    failLoad = true;
+    connections[0].fail();
+    await waitForCondition(() => connections.length === 2 && connections[1].listened().length === 1);
+    connections[1].notify(CHANNEL, upsertPayload());
+    await waitForCondition(() => received.length === 2);
+
+    expect(types(received)).toEqual(['init', 'upsert']);
+    await service.stop();
+  });
+
+  it('ends with one listening connection when a re-subscribe lands while the first connection is still being made', async () => {
+    const fakes = [fakeListenerConnection(), fakeListenerConnection()];
+    const handOut: (() => void)[] = [];
+    const service = new DockerInventoryBroadcastService({
+      connect: () => {
+        const fake = fakes[handOut.length];
+        return new Promise((resolve) => handOut.push(() => resolve(fake.connection)));
+      },
+      loadSnapshot: () => Promise.resolve([container1]),
     });
 
+    service.subscribe(() => undefined)();
     const received: DockerInventoryBroadcastEvent[] = [];
     service.subscribe((e) => received.push(e));
-    await waitForCondition(() => received.length > 0);
+    for (const hand of handOut) hand();
+    await waitForCondition(() => received.length === 1);
 
-    expect(received[0].type).toBe('init');
-    if (received[0].type === 'init') {
-      expect(received[0].containers).toHaveLength(1);
-      expect(received[0].containers[0].containerId).toBe('abc123');
-    }
+    expect(fakes[0].close).toHaveBeenCalledTimes(1);
+    expect(fakes[0].listened()).toEqual([]);
+    expect(fakes[1].listened()).toEqual([`LISTEN ${CHANNEL}`]);
+    fakes[1].notify(CHANNEL, JSON.stringify({ at: '2026-04-16T11:00:00Z', host: 'server1', container_id: 'def456', event_type: 'destroy' }));
+    expect(types(received)).toEqual(['init', 'destroy']);
+    await service.stop();
   });
+});
 
-  it('issues LISTEN docker_container_change on subscribe', async () => {
-    service.subscribe(() => {});
-    await waitForCondition(() => poolClient.querySql !== null);
-    expect(poolClient.querySql).toBe('LISTEN docker_container_change');
-  });
-
-  it('broadcasts upsert event from NOTIFY payload', async () => {
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    const notifyPayload = JSON.stringify({
-      at: '2026-04-16T11:00:00Z',
+describe('DockerInventoryBroadcastService with its default database wiring', () => {
+  it('listens on a pooled connection and sends the running containers from the event log, without destroyed ones', async () => {
+    const poolClient = Object.assign(new EventEmitter(), {
+      query: mock((_sql: string) => Promise.resolve({ rows: [] })),
+      release: mock(() => undefined),
+    });
+    const pool = { connect: mock(() => Promise.resolve(poolClient)) };
+    const upsert: DockerContainerEventRow = {
+      at: new Date('2026-04-16T10:00:00Z'),
       host: 'server1',
-      container_id: 'abc123',
-      event_type: 'upsert',
+      containerId: 'abc123',
+      eventType: 'upsert',
       state: 'running',
       name: 'plex',
       image: 'plexinc/pms-docker:latest',
-      compose_project: 'media',
-      service_key: 'media/plex',
-      started_at: '2026-04-16T10:00:00Z',
-      finished_at: null,
-      exit_code: null,
-    });
-
-    // handleNotify runs synchronously, so emit() has already fanned out by the time it returns.
-    poolClient.emit('notification', { channel: 'docker_container_change', payload: notifyPayload });
-
-    expect(received).toHaveLength(2); // init + upsert
-    const upsertEvent = received[1];
-    expect(upsertEvent.type).toBe('upsert');
-    if (upsertEvent.type === 'upsert') {
-      expect(upsertEvent.container.containerId).toBe('abc123');
-      expect(upsertEvent.container.state).toBe('running');
-      expect('labels' in upsertEvent.container).toBe(false);
-    }
-  });
-
-  it('upsert events omit labels (NOTIFY payload omits labels)', async () => {
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:00:00Z',
-        host: 'server1',
-        container_id: 'abc123',
-        event_type: 'upsert',
-        state: 'running',
-        name: 'plex',
-        image: 'img',
-        compose_project: null,
-        service_key: '',
-        started_at: null,
-        finished_at: null,
-        exit_code: null,
-      }),
-    });
-
-    const upsertEvent = received.find((e) => e.type === 'upsert');
-    expect(upsertEvent).toBeDefined();
-    if (upsertEvent?.type === 'upsert') {
-      expect('labels' in upsertEvent.container).toBe(false);
-    }
-  });
-
-  it('broadcasts destroy event from NOTIFY payload', async () => {
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:30:00Z',
-        host: 'server1',
-        container_id: 'abc123',
-        event_type: 'destroy',
-        state: null,
-        name: null,
-        image: null,
-        compose_project: null,
-        service_key: null,
-        started_at: null,
-        finished_at: null,
-        exit_code: null,
-      }),
-    });
-
-    const destroyEvent = received.find((e) => e.type === 'destroy');
-    expect(destroyEvent).toBeDefined();
-    if (destroyEvent?.type === 'destroy') {
-      expect(destroyEvent.host).toBe('server1');
-      expect(destroyEvent.containerId).toBe('abc123');
-      expect(destroyEvent.at).toBeInstanceOf(Date);
-    }
-  });
-
-  it('swallows malformed NOTIFY payloads without crashing', async () => {
-    const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
-
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: 'not-valid-json{{{',
-    });
-
-    expect(received).toHaveLength(1);
-    expect(consoleSpy).toHaveBeenCalled();
-
-    consoleSpy.mockRestore();
-  });
-
-  it('stops listening when last subscriber unsubscribes', async () => {
-    const unsub = service.subscribe(() => {});
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    expect(poolClient.released).toBe(false);
-    // cleanupListenerClient() releases synchronously; no wait needed.
-    unsub();
-    expect(poolClient.released).toBe(true);
-  });
-
-  it('keeps listening when one of multiple subscribers unsubscribes', async () => {
-    const unsub1 = service.subscribe(() => {});
-    const unsub2 = service.subscribe(() => {});
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    unsub1();
-    expect(poolClient.released).toBe(false);
-
-    unsub2();
-    expect(poolClient.released).toBe(true);
-  });
-
-  it('schedules reconnect when listener client emits error', async () => {
-    const setTimeoutSpy = spyOn(globalThis, 'setTimeout');
-
-    service.subscribe(() => {});
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    // error handler schedules reconnect via synchronous setTimeout; no wait needed.
-    poolClient.emit('error', new Error('connection reset'));
-
-    expect(setTimeoutSpy).toHaveBeenCalled();
-    setTimeoutSpy.mockRestore();
-  });
-
-  it('executes reconnect callback and restarts listening after client error', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true });
-
-    let connectCount = 0;
-    const secondPoolClient = createMockPoolClient();
-    const multiConnectService = new DockerInventoryBroadcastService({
-      getPoolClient: async () => {
-        connectCount++;
-        return (connectCount === 1 ? poolClient : secondPoolClient) as unknown as PoolClient;
+      imageDigest: null,
+      labels: {},
+      ports: [],
+      mounts: [],
+      composeProject: null,
+      serviceKey: null,
+      startedAt: null,
+      finishedAt: null,
+      exitCode: null,
+    };
+    const destroyed: DockerContainerEventRow = {
+      at: new Date('2026-04-16T10:01:00Z'),
+      host: 'server1',
+      containerId: 'def456',
+      eventType: 'destroy',
+    };
+    void mock.module('@/lib/clients/database-client', () => ({
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+    }));
+    void mock.module('@/lib/database/repositories/docker-container-event-repository', () => ({
+      DockerContainerEventRepository: class {
+        getCurrentSnapshot = () => Promise.resolve([upsert, destroyed]);
       },
-      loadSnapshot: async () => [],
-    });
-
-    multiConnectService.subscribe(() => {});
-    await waitForCondition(() => connectCount >= 1);
-
-    poolClient.emit('error', new Error('transient error'));
-    await waitForCondition(() => connectCount >= 2);
-
-    expect(connectCount).toBeGreaterThanOrEqual(2);
-
-    timers.restore();
-    await multiConnectService.stop();
-  });
-
-  it('broadcasts to multiple subscribers independently', async () => {
-    const received1: DockerInventoryBroadcastEvent[] = [];
-    const received2: DockerInventoryBroadcastEvent[] = [];
-
-    service.subscribe((e) => received1.push(e));
-    service.subscribe((e) => received2.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:00:00Z',
-        host: 'server1',
-        container_id: 'def456',
-        event_type: 'upsert',
-        state: 'exited',
-        name: 'traefik',
-        image: 'traefik:latest',
-        compose_project: null,
-        service_key: '',
-        started_at: null,
-        finished_at: '2026-04-16T09:00:00Z',
-        exit_code: 1,
-      }),
-    });
-
-    expect(received1.filter((e) => e.type === 'upsert')).toHaveLength(1);
-    expect(received2.filter((e) => e.type === 'upsert')).toHaveLength(1);
-  });
-
-  it('resets reconnect backoff to base delay after a successful reconnect', async () => {
-    const client1 = poolClient;
-    const client2 = createMockPoolClient();
-    const client3 = createMockPoolClient();
-    let connectCount = 0;
-
-    const resetService = new DockerInventoryBroadcastService({
-      getPoolClient: async () => {
-        connectCount++;
-        if (connectCount === 1) return client1 as unknown as PoolClient;
-        if (connectCount === 2) return client2 as unknown as PoolClient;
-        return client3 as unknown as PoolClient;
-      },
-      loadSnapshot: async () => [],
-    });
-
-    resetService.subscribe(() => {});
-    await waitForCondition(() => client1.notificationHandlers.length > 0);
-
-    const timers = mockSetTimeout({ fireImmediately: true });
-
+    }));
+    timeoutSpy.mockRestore();
+    const service = new DockerInventoryBroadcastService();
+    const received: DockerInventoryBroadcastEvent[] = [];
     try {
-      client1.emit('error', new Error('first disconnect'));
-      // Wait for client2's LISTEN to complete, not just connectCount incrementing:
-      // reconnectFailures only resets after LISTEN succeeds, and emitting client2's
-      // error before that would carry over the stale backoff (1000ms instead of 500ms).
-      await waitForCondition(() => client2.querySql !== null);
+      service.subscribe((e) => received.push(e));
+      await waitForCondition(() => received.length > 0);
 
-      const firstCycleBackoffs = timers.delays.filter((d) => d >= 500);
-      expect(firstCycleBackoffs[0]).toBe(500);
-      expect(connectCount).toBeGreaterThanOrEqual(2);
-
-      // If backoff weren't reset after the successful reconnect, the next
-      // delay would be 1000ms (500 * 2) rather than the base 500ms.
-      const resetMark = timers.delays.length;
-      client2.emit('error', new Error('second disconnect'));
-      await waitForCondition(() => timers.delays.slice(resetMark).some((d) => d >= 500));
-
-      const secondCycleBackoffs = timers.delays.slice(resetMark).filter((d) => d >= 500);
-      expect(secondCycleBackoffs[0]).toBe(500);
+      expect(poolClient.query).toHaveBeenCalledWith(`LISTEN ${CHANNEL}`);
+      expect(received).toEqual([{ type: 'init', containers: [rowToInventory(upsert)] }]);
     } finally {
-      timers.restore();
-      await resetService.stop();
+      await service.stop();
     }
-  });
-
-  it('ignores notifications on other channels', async () => {
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'some_other_channel',
-      payload: JSON.stringify({ event_type: 'upsert' }),
-    });
-
-    expect(received).toHaveLength(1); // only init
-  });
-
-  it('sends all snapshot containers in init when multiple exist', async () => {
-    service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: async () => [container1, container2],
-    });
-
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => received.length > 0);
-
-    expect(received[0].type).toBe('init');
-    if (received[0].type === 'init') {
-      expect(received[0].containers).toHaveLength(2);
-    }
+    expect(poolClient.release).toHaveBeenCalledWith(true);
   });
 });
 
@@ -619,39 +542,6 @@ describe('notifyPayloadToInventory', () => {
   });
 });
 
-describe('DockerInventoryBroadcastService: malformed NOTIFY does not crash', () => {
-  it('logs and continues when NOTIFY upsert payload is missing required fields', async () => {
-    const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
-    const poolClient = createMockPoolClient();
-
-    const service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: async () => [],
-    });
-
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:00:00Z',
-        // host is missing
-        container_id: 'abc123',
-        event_type: 'upsert',
-        state: 'running',
-      }),
-    });
-
-    expect(consoleSpy).toHaveBeenCalled();
-    expect(received.filter((e) => e.type === 'upsert')).toHaveLength(0);
-
-    consoleSpy.mockRestore();
-    await service.stop();
-  });
-});
-
 describe('zDockerInventoryBroadcastEvent', () => {
   it('parses a valid upsert frame', async () => {
     const { zDockerInventoryBroadcastEvent } = await import('@/types/docker-inventory');
@@ -706,165 +596,5 @@ describe('zDockerInventoryBroadcastEvent', () => {
     if (!result.success) {
       expect(result.error.issues.some((i) => i.path.includes('labels'))).toBe(true);
     }
-  });
-});
-
-describe('DockerInventoryBroadcastService: connection failure retry', () => {
-  it('retries after getPoolClient throws, resolving via the setTimeout-based await', async () => {
-    const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
-
-    let connectAttempts = 0;
-    const goodClient = createMockPoolClient();
-
-    const timers = mockSetTimeout({ fireImmediately: true });
-
-    const service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => {
-        connectAttempts++;
-        if (connectAttempts === 1) throw new Error('connection refused');
-        return goodClient as unknown as PoolClient;
-      },
-      loadSnapshot: async () => [],
-    });
-
-    try {
-      service.subscribe(() => {});
-      // Allow the retry loop to complete.
-      await waitForCondition(() => connectAttempts >= 2);
-
-      // The service should have retried and connected on the second attempt.
-      expect(connectAttempts).toBeGreaterThanOrEqual(2);
-    } finally {
-      timers.restore();
-      consoleSpy.mockRestore();
-      await service.stop();
-    }
-  });
-});
-
-describe('DockerInventoryBroadcastService: zod validation at NOTIFY boundary', () => {
-  it('drops malformed NOTIFY frames before fanning out to subscribers', async () => {
-    const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
-    const poolClient = createMockPoolClient();
-
-    const service = new DockerInventoryBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
-      loadSnapshot: async () => [],
-    });
-
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    // NOTIFY payload with event_type 'upsert' but an invalid state value:
-    // notifyPayloadToInventory builds an object, then zod rejects it.
-    poolClient.emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:00:00Z',
-        host: 'server1',
-        container_id: 'abc123',
-        event_type: 'upsert',
-        state: 'bogus-state',
-        name: 'plex',
-        image: 'img',
-        compose_project: null,
-        service_key: '',
-        started_at: null,
-        finished_at: null,
-        exit_code: null,
-      }),
-    });
-
-    // Service should not crash and should not deliver the malformed frame.
-    expect(received.filter((e) => e.type === 'upsert')).toHaveLength(0);
-    expect(consoleSpy).toHaveBeenCalled();
-
-    consoleSpy.mockRestore();
-    await service.stop();
-  });
-});
-
-describe('DockerInventoryBroadcastService with its default database wiring', () => {
-  it('listens on a pooled connection and sends the running containers from the event log, without destroyed ones', async () => {
-    const poolClient = createMockPoolClient();
-    const pool = { connect: mock(() => Promise.resolve(poolClient)) };
-    const upsert: DockerContainerEventRow = {
-      at: new Date('2026-04-16T10:00:00Z'),
-      host: 'server1',
-      containerId: 'abc123',
-      eventType: 'upsert',
-      state: 'running',
-      name: 'plex',
-      image: 'plexinc/pms-docker:latest',
-      imageDigest: null,
-      labels: {},
-      ports: [],
-      mounts: [],
-      composeProject: null,
-      serviceKey: null,
-      startedAt: null,
-      finishedAt: null,
-      exitCode: null,
-    };
-    const destroyed: DockerContainerEventRow = {
-      at: new Date('2026-04-16T10:01:00Z'),
-      host: 'server1',
-      containerId: 'def456',
-      eventType: 'destroy',
-    };
-    void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
-    }));
-    void mock.module('@/lib/database/repositories/docker-container-event-repository', () => ({
-      DockerContainerEventRepository: class {
-        getCurrentSnapshot = () => Promise.resolve([upsert, destroyed]);
-      },
-    }));
-    const service = new DockerInventoryBroadcastService();
-    const received: DockerInventoryBroadcastEvent[] = [];
-    try {
-      service.subscribe((e) => received.push(e));
-      await waitForCondition(() => received.length > 0);
-
-      expect(poolClient.querySql).toBe('LISTEN docker_container_change');
-      expect(received).toEqual([{ type: 'init', containers: [rowToInventory(upsert)] }]);
-    } finally {
-      await service.stop();
-    }
-  });
-});
-
-describe('DockerInventoryBroadcastService re-subscribe while connecting', () => {
-  it('ends with one LISTEN client when a re-subscribe lands while the first client is still being acquired', async () => {
-    const clients = [createMockPoolClient(), createMockPoolClient()];
-    const acquisitions: ((client: PoolClient) => void)[] = [];
-    const service = new DockerInventoryBroadcastService({
-      getPoolClient: () => new Promise<PoolClient>((resolve) => acquisitions.push(resolve)),
-      loadSnapshot: () => Promise.resolve([container1]),
-    });
-
-    service.subscribe(() => undefined)();
-    const received: DockerInventoryBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
-    acquisitions.forEach((resolve, i) => resolve(clients[i] as unknown as PoolClient));
-    const handed = clients.slice(0, acquisitions.length);
-    await waitForCondition(() => received.length >= 1 && handed.every((c) => c.released || c.querySql !== null));
-
-    const live = handed.filter((c) => c.querySql === 'LISTEN docker_container_change' && !c.released);
-    expect(live).toHaveLength(1);
-    expect(received[0]).toEqual({ type: 'init', containers: [container1] });
-
-    live[0].emit('notification', {
-      channel: 'docker_container_change',
-      payload: JSON.stringify({
-        at: '2026-04-16T11:00:00Z',
-        host: 'server1',
-        container_id: 'def456',
-        event_type: 'destroy',
-      }),
-    });
-    expect(received.map((e) => e.type)).toEqual(['init', 'destroy']);
-    await service.stop();
   });
 });

@@ -1,5 +1,5 @@
 import '@tanstack/react-start/server-only';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool, type ClientConfig, type PoolConfig } from 'pg';
 import type { StreamingClient } from '../streaming/types';
 
 export interface DatabaseConfig {
@@ -19,6 +19,19 @@ export interface DatabaseConfig {
   sslRejectUnauthorized: boolean;
 }
 
+/** Connection settings for one connection, shared by the pool and the worker's own listener connections. */
+export function connectionConfig(config: DatabaseConfig): ClientConfig {
+  return {
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.user,
+    password: config.password,
+    connectionTimeoutMillis: 5000,
+    ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
+  };
+}
+
 /**
  * Database client wrapper implementing StreamingClient interface
  * Provides connection pooling via pg.Pool
@@ -31,19 +44,7 @@ export class DatabaseClient implements StreamingClient {
   constructor(config: DatabaseConfig) {
     this.id = `postgres://${config.user}@${config.host}:${config.port}/${config.database}`;
 
-    const poolConfig: PoolConfig = {
-      host: config.host,
-      port: config.port,
-      database: config.database,
-      user: config.user,
-      password: config.password,
-      max: config.max || 10,
-      connectionTimeoutMillis: 5000,
-    };
-
-    if (config.ssl) {
-      poolConfig.ssl = { rejectUnauthorized: config.sslRejectUnauthorized };
-    }
+    const poolConfig: PoolConfig = { ...connectionConfig(config), max: config.max || 10 };
 
     this.pool = new Pool(poolConfig);
 

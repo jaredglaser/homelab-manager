@@ -13,6 +13,7 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 let delays: number[];
 let timeoutSpy: { mockRestore: () => void };
 let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
+let infoSpy: ReturnType<typeof spyOn<Console, 'info'>>;
 
 beforeEach(() => {
   delays = [];
@@ -22,11 +23,13 @@ beforeEach(() => {
     return 0 as unknown as ReturnType<typeof setTimeout>;
   }) as unknown as typeof setTimeout);
   errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+  infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   timeoutSpy.mockRestore();
   errorSpy.mockRestore();
+  infoSpy.mockRestore();
 });
 
 function heldResyncs() {
@@ -121,6 +124,50 @@ describe('listenWithReconnect', () => {
     await waitForCondition(() => resyncs() === 2);
 
     expect(delays).toEqual([500, 1000, 2000, 500, 1000]);
+    controller.abort();
+    await done;
+  });
+
+  it('logs one error for an outage, backs off to at most 30 s, and one line once it listens again', async () => {
+    const warnSpy = spyOn(console, 'warn').mockImplementation(() => undefined);
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
+    let attempts = 0;
+    const { controller, resyncs, done } = start(() => {
+      attempts++;
+      if (attempts === 1) return Promise.resolve(connections[0].connection);
+      if (attempts <= 20) return Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432'));
+      return Promise.resolve(connections[1].connection);
+    });
+    try {
+      await waitForCondition(() => resyncs() === 1);
+      connections[0].fail(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }));
+      await waitForCondition(() => resyncs() === 2);
+
+      expect(errorSpy.mock.calls).toEqual([
+        ['[TestListener] Listener connection lost, reconnecting: terminating connection due to administrator command'],
+      ]);
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(infoSpy.mock.calls).toEqual([['[TestListener] Listening again after the database came back']]);
+      expect(Math.max(...delays)).toBe(30_000);
+      expect(delays.slice(0, 7)).toEqual([500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
+      expect(delays).toHaveLength(20);
+    } finally {
+      warnSpy.mockRestore();
+      controller.abort();
+      await done;
+    }
+  });
+
+  it('logs one error, without a stack, when the database is down from the start', async () => {
+    let attempts = 0;
+    const healthy = fakeListenerConnection();
+    const { controller, resyncs, done } = start(() => {
+      attempts++;
+      return attempts <= 5 ? Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:5432')) : Promise.resolve(healthy.connection);
+    });
+    await waitForCondition(() => resyncs() === 1);
+
+    expect(errorSpy.mock.calls).toEqual([['[TestListener] Failed to listen, retrying: connect ECONNREFUSED 127.0.0.1:5432']]);
     controller.abort();
     await done;
   });

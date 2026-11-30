@@ -35,6 +35,10 @@ const BACKOFF = { baseMs: 500, capMs: 30_000 };
 
 const ignore = () => undefined;
 
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 type ListenerClient = Pick<Client, 'query' | 'on' | 'removeAllListeners'>;
 
 function wrapClient(client: ListenerClient, end: () => void): ListenerConnection {
@@ -127,16 +131,17 @@ async function run(options: PgListenerOptions, listened: () => void, failed: (er
     while (!signal.aborted) {
       try {
         const lostWith = await listenOnce(options, () => {
+          if (failures > 0) console.info(`[${name}] Listening again after the database came back`);
           failures = 0;
           listened();
           resync();
         });
         if (aborted()) return;
-        console.error(`[${name}] Listener connection lost, reconnecting:`, lostWith);
+        console.error(`[${name}] Listener connection lost, reconnecting: ${describeError(lostWith)}`);
       } catch (err) {
         if (aborted()) return;
         failed(err);
-        console.error(`[${name}] Failed to listen, retrying:`, err);
+        if (failures === 0) console.error(`[${name}] Failed to listen, retrying: ${describeError(err)}`);
       }
       try {
         await abortableSleep(backoffDelayMs(failures++, BACKOFF), signal);

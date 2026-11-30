@@ -6,6 +6,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { endpointAuthRule } from './scripts/eslint-rules/endpoint-auth.mjs';
 import { modalBusyRule } from './scripts/eslint-rules/modal-busy.mjs';
+import { sharedPgListenerRule } from './scripts/eslint-rules/shared-pg-listener.mjs';
 
 // WS mux seam: one browser WebSocket, frames built at the mux seam, keepalive
 // timing from one constants module, and a tripwire against the deleted SSE surface.
@@ -501,7 +502,7 @@ export default tseslint.config(
   // ESLint 10 rejects redefining a plugin name for the same file, so every
   // local/ rule is registered in this one block; the rule blocks below only bind them.
   {
-    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.ts'],
     plugins: {
       local: {
         rules: {
@@ -512,6 +513,7 @@ export default tseslint.config(
           'no-overwide-union': noOverwideUnionRule,
           'no-local-agent-schema': noLocalAgentSchemaRule,
           'no-agent-body-cast': noAgentBodyCastRule,
+          'shared-pg-listener': sharedPgListenerRule,
         },
       },
     },
@@ -550,6 +552,13 @@ export default tseslint.config(
     files: ['src/**/*.tsx'],
     ignores: ['**/__tests__/**', 'src/components/ui/**'],
     rules: { 'local/modal-busy': 'error' },
+  },
+
+  // AGENTS.md#shared-pg-listener.
+  {
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.ts'],
+    ignores: ['**/__tests__/**', 'src/lib/test/**', 'src/lib/database/pg-listener.ts'],
+    rules: { 'local/shared-pg-listener': 'error' },
   },
 
   // A stale eslint-disable is enforcement that reads as done, so it fails the build instead of warning.
