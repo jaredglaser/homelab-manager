@@ -17,7 +17,7 @@ interface UnreadKey {
   err: unknown;
 }
 
-const describe = (err: unknown) => (err instanceof Error ? err.message : err);
+const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /**
  * Listens for PostgreSQL NOTIFY on 'settings_change' and calls `onChange` when a watched key

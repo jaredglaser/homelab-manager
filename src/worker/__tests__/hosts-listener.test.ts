@@ -114,16 +114,18 @@ describe('HostsListener', () => {
     const controller = new AbortController();
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     const queue = [...connections];
-    const handler = mock((_payload: HostChangePayload | null) => {
-      if (handler.mock.calls.length === 1) throw new Error('Could not list the managed hosts: timeout');
+    const payloads: (HostChangePayload | null)[] = [];
+    const handler = mock((payload: HostChangePayload | null) => {
+      payloads.push(payload);
+      if (payloads.length === 1) throw new Error('Could not list the managed hosts: timeout');
     });
     const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
     await listener.start();
 
     connections[0].fail();
-    await waitForCondition(() => handler.mock.calls.length === 2);
+    await waitForCondition(() => payloads.length === 2);
 
-    expect(handler.mock.calls).toEqual([[null], [null]]);
+    expect(payloads).toEqual([null, null]);
     expect(delays).toEqual([500, 500]);
     expect(errorSpy.mock.calls.slice(1)).toEqual([
       ['[HostsListener managed_hosts_change] Resync after LISTEN failed, retrying: Could not list the managed hosts: timeout'],

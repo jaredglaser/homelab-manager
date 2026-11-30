@@ -1134,9 +1134,9 @@ describe('StackStatusBroadcastService', () => {
       };
     });
     let loads = 0;
-    let release!: () => void;
+    let release: (() => void) | undefined;
     const recovering = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: () => Promise.resolve(poolClient.connection),
       loadSnapshot: async () => {
         loads++;
         if (loads === 1) throw new Error('timeout exceeded when trying to connect');
@@ -1154,7 +1154,7 @@ describe('StackStatusBroadcastService', () => {
     recovering.subscribe(() => undefined);
 
     expect(resyncRequests).toEqual(['requested']);
-    release();
+    release?.();
     await waitForCondition(() => first.length === 1);
     expect(loads).toBe(2);
     listen.mockRestore();
