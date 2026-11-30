@@ -239,19 +239,15 @@ interface BroadcasterState {
   containers: Map<string, MinimalContainerInfo>;
   subscribers: Set<(event: BroadcasterEvent) => void>;
   eventsStream: Readable | null;
-  /** True while a reconnect is in progress or scheduled. */
   reconnecting: boolean;
-  /** Pending reconnect timer, if any. */
   reconnectTimer: ReturnType<typeof setTimeout> | null;
-  /** The docker instance used by the current subscription. */
   docker: Dockerode | null;
-  /** Consecutive reconnect failures for backoff calculation. */
   reconnectFailures: number;
   /** Bumped when the last subscriber leaves, so work started for an earlier subscription cannot write into this one's state. */
   generation: number;
-  /** The first subscriber's stream start and list, awaited by every subscriber that arrives before it finishes. */
+  /** Bumped when a reconnect rebuilds `containers`, so a first list that started earlier does not write its older entries back as ghosts. */
+  rebuilds: number;
   starting: Promise<void> | null;
-  /** Ids destroyed while the first subscriber's list runs, kept out of that list's older entries. */
   destroyedDuringList: Set<string> | null;
 }
 
@@ -264,6 +260,7 @@ const state: BroadcasterState = {
   docker: null,
   reconnectFailures: 0,
   generation: 0,
+  rebuilds: 0,
   starting: null,
   destroyedDuringList: null,
 };
@@ -409,6 +406,7 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
           return;
         }
         state.containers.clear();
+        state.rebuilds++;
         for (const c of freshList) {
           state.containers.set(c.Id, c);
         }
@@ -473,7 +471,9 @@ async function startFirstSubscription(docker: Dockerode): Promise<void> {
     if (!state.eventsStream && !state.reconnecting) {
       await startEventsSubscription(docker);
     }
+    const rebuilds = state.rebuilds;
     const allContainers = await listAndEnrichContainers(docker);
+    if (rebuilds !== state.rebuilds) return;
     for (const c of allContainers) {
       if (!state.containers.has(c.Id) && !destroyed.has(c.Id)) {
         state.containers.set(c.Id, c);
@@ -555,6 +555,7 @@ export function _resetBroadcasterForTesting(): void {
   state.reconnectFailures = 0;
   state.docker = null;
   state.generation++;
+  state.rebuilds = 0;
   state.starting = null;
   state.destroyedDuringList = null;
 }

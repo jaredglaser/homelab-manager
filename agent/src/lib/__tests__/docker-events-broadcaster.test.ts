@@ -734,6 +734,36 @@ describe('subscribe: state between subscribers', () => {
     expect(lastStateOf(received, 'c1')).toBe('exited');
   });
 
+  test('a first list that finishes after a reconnect rebuilt the state does not bring back a removed container', async () => {
+    const firstStream = new EventEmitter();
+    const docker = makeDocker([], firstStream);
+    const firstListGate = gate();
+    let listCalls = 0;
+    docker.listContainers = mock(async () => {
+      listCalls++;
+      if (listCalls === 1) {
+        const older = [makeContainer('c1', 'app1'), makeContainer('c2', 'app2')];
+        await firstListGate.promise;
+        return older;
+      }
+      return [makeContainer('c1', 'app1')];
+    });
+    const first = subscribe(docker as any, () => {});
+    await waitForCondition(() => listCalls === 1);
+    docker.getEvents = mock(async () => new EventEmitter());
+
+    await (await startReconnect(firstStream))();
+    firstListGate.release();
+    const unsub = await first;
+
+    const received: BroadcasterEvent[] = [];
+    const unsubNext = await subscribe(docker as any, (e) => received.push(e));
+    unsub();
+    unsubNext();
+    const init = received.find((e) => e.op === 'init');
+    expect(init?.op === 'init' && init.containers.map((c) => c.Id)).toEqual(['c1']);
+  });
+
   test('a reconnect that fails after the last subscriber left does not hold back the next subscriber\'s stream', async () => {
     const firstStream = new EventEmitter();
     const docker = makeDocker([], firstStream);
