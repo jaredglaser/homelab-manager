@@ -1038,6 +1038,79 @@ describe('StackStatusBroadcastService', () => {
     await reconnecting.stop();
   });
 
+  it('listens on both channels before it loads the stacks', async () => {
+    let queriesAtLoad: string[] | null = null;
+    const ordered = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        queriesAtLoad = [...poolClient.issuedQueries];
+        return [composeContainer1];
+      },
+    });
+    ordered.subscribe(() => undefined);
+    await waitForCondition(() => queriesAtLoad !== null);
+
+    expect(queriesAtLoad!).toEqual(['LISTEN docker_container_change', 'LISTEN deploy_change']);
+    await ordered.stop();
+  });
+
+  it('retries a failed load while listening and sends the stacks to every subscriber', async () => {
+    const timers = skipBackoff();
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let loads = 0;
+    const retrying = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        return [composeContainer1];
+      },
+    });
+    const received: StackBroadcastEvent[] = [];
+    retrying.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    expect(loads).toBe(2);
+    expect(received[0].type === 'status' && received[0].entries.map((e) => e.stack)).toEqual(['media']);
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await retrying.stop();
+  });
+
+  it('loads the stacks again for a subscriber that joins after a failed load, without waiting out the backoff', async () => {
+    const backoffs: number[] = [];
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= 500) backoffs.push(ms);
+      else queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let loads = 0;
+    const recovering = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        return [composeContainer1];
+      },
+    });
+    recovering.subscribe(() => undefined);
+    await waitForCondition(() => backoffs.length === 1);
+    const later: StackBroadcastEvent[] = [];
+    recovering.subscribe((e) => later.push(e));
+    await waitForCondition(() => later.length === 1);
+
+    expect(loads).toBe(2);
+    expect(later[0].type === 'status' && later[0].entries.map((e) => e.stack)).toEqual(['media']);
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await recovering.stop();
+  });
+
   it('sends a subscriber that joins after the first load the stacks from memory, without another load', async () => {
     const first: StackBroadcastEvent[] = [];
     service.subscribe((e) => first.push(e));

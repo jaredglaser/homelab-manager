@@ -114,6 +114,27 @@ describe('HostsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
+  it('resolves start without an error when shutdown lands while it is still connecting', async () => {
+    let connecting!: (connection: FakeListenerConnection['connection']) => void;
+    const fake = fakeListenerConnection();
+    const { controller, listener, changes } = setup(
+      () => new Promise((resolve) => {
+        connecting = resolve;
+      }),
+    );
+    const started = listener.start().then(() => 'started', (err: unknown) => String(err));
+    await waitForCondition(() => connecting !== undefined);
+    controller.abort(new DOMException('Shutdown', 'AbortError'));
+    connecting(fake.connection);
+
+    expect(await started).toBe('started');
+    await listener[Symbol.asyncDispose]();
+    expect(fake.listened()).toEqual([]);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
   it('reconciles after it reconnects, so a host added while the connection was down gets its collectors', async () => {
     let attempts = 0;
     const connections: FakeListenerConnection[] = [];
@@ -163,11 +184,15 @@ describe('HostsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
-  it('connects with the configured SSL settings', async () => {
+  it('connects with the configured SSL settings and a 5 s connect timeout', async () => {
     timeoutSpy.mockRestore();
     const seen: unknown[] = [];
-    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (this: { connectionParameters: { ssl: unknown } }) {
+    const timeouts: unknown[] = [];
+    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (
+      this: { connectionParameters: { ssl: unknown }; _connectionTimeoutMillis: unknown },
+    ) {
       seen.push(this.connectionParameters.ssl);
+      timeouts.push(this._connectionTimeoutMillis);
       return Promise.reject(new Error('ECONNREFUSED'));
     } as never);
     try {
@@ -183,5 +208,6 @@ describe('HostsListener', () => {
     expect(seen).toHaveLength(2);
     expect(seen[0]).toEqual({ rejectUnauthorized: false });
     expect(seen[1]).toBeFalsy();
+    expect(timeouts).toEqual([5000, 5000]);
   });
 });

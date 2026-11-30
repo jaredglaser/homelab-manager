@@ -557,7 +557,7 @@ export default tseslint.config(
   // AGENTS.md#shared-pg-listener.
   {
     files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.ts'],
-    ignores: ['**/__tests__/**', 'src/lib/test/**', 'src/lib/database/pg-listener.ts'],
+    ignores: ['**/__tests__/**', 'src/lib/database/pg-listener.ts'],
     rules: { 'local/shared-pg-listener': 'error' },
   },
 

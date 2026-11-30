@@ -1,7 +1,7 @@
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import { zDockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
-import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 import { HeldSubscribers, type HeldSubscriber } from '@/lib/database/held-subscribers';
 
@@ -103,6 +103,7 @@ export interface DockerInventoryBroadcastServiceDeps {
 export class DockerInventoryBroadcastService {
   private readonly subscribers = new HeldSubscribers<DockerInventoryBroadcastEvent>(SERVICE_NAME);
   private listening: AbortController | null = null;
+  private listener: PgListener | null = null;
   private listened = false;
   private readonly connect: () => Promise<ListenerConnection>;
   private readonly loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]>;
@@ -115,7 +116,12 @@ export class DockerInventoryBroadcastService {
   subscribe(callback: InventoryBroadcastCallback): () => void {
     const subscriber = this.subscribers.add(callback, undefined);
     if (this.listening === null) this.startListening();
-    else if (this.listened) void this.sendInit([subscriber]);
+    else if (this.listened) {
+      this.sendInit([subscriber]).catch((err: unknown) => {
+        console.debug(`[${SERVICE_NAME}] Failed to load the inventory for a new subscriber, resyncing:`, err);
+        this.listener?.requestResync();
+      });
+    }
 
     return () => {
       this.subscribers.delete(subscriber);
@@ -133,7 +139,7 @@ export class DockerInventoryBroadcastService {
     const controller = new AbortController();
     this.listening = controller;
     this.listened = false;
-    listenWithReconnect({
+    this.listener = listenWithReconnect({
       name: SERVICE_NAME,
       channels: [DOCKER_CONTAINER_CHANNEL],
       connect: this.connect,
@@ -150,6 +156,7 @@ export class DockerInventoryBroadcastService {
   private stopListening(): void {
     this.listening?.abort();
     this.listening = null;
+    this.listener = null;
     this.listened = false;
   }
 

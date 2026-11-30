@@ -177,11 +177,74 @@ describe('SettingsListener', () => {
     expect(fake.close).toHaveBeenCalledTimes(1);
   });
 
-  it('connects with the configured SSL settings', async () => {
+  it('closes its connection on the shutdown signal alone', async () => {
+    const { controller, listener, connections, repo } = setup({});
+    await listener.start();
+    const readsBefore = repo.get.mock.calls.length;
+
+    controller.abort();
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
+    connections[0].notify('settings_change', INTERVAL);
+    expect(repo.get.mock.calls.length).toBe(readsBefore);
+    await listener[Symbol.asyncDispose]();
+  });
+
+  it('stops reconnecting on the shutdown signal alone while it waits to reconnect', async () => {
+    timeoutSpy.mockRestore();
+    const backoffs: (() => void)[] = [];
+    timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= 500) backoffs.push(fn);
+      else queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    let attempts = 0;
+    const fake = fakeListenerConnection();
+    const { controller, listener } = setup({}, () => {
+      attempts++;
+      return attempts === 1 ? Promise.resolve(fake.connection) : new Promise(() => undefined);
+    });
+    await listener.start();
+    fake.fail();
+    await waitForCondition(() => backoffs.length === 1);
+
+    controller.abort();
+    backoffs[0]();
+    const reconnected = await waitForCondition(() => attempts > 1, { timeoutMs: 50 }).then(() => true, () => false);
+
+    expect(reconnected).toBe(false);
+    await listener[Symbol.asyncDispose]();
+  });
+
+  it('resolves start without an error when shutdown lands while it is still connecting', async () => {
+    let connecting!: (connection: FakeListenerConnection['connection']) => void;
+    const fake = fakeListenerConnection();
+    const { controller, listener, applied } = setup(
+      { [INTERVAL]: '1000' },
+      () => new Promise((resolve) => {
+        connecting = resolve;
+      }),
+    );
+    const started = listener.start().then(() => 'started', (err: unknown) => String(err));
+    await waitForCondition(() => connecting !== undefined);
+    controller.abort(new DOMException('Shutdown', 'AbortError'));
+    connecting(fake.connection);
+
+    expect(await started).toBe('started');
+    await listener[Symbol.asyncDispose]();
+    expect(fake.listened()).toEqual([]);
+    expect(applied).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('connects with the configured SSL settings and a 5 s connect timeout', async () => {
     timeoutSpy.mockRestore();
     const seen: unknown[] = [];
-    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (this: { connectionParameters: { ssl: unknown } }) {
+    const timeouts: unknown[] = [];
+    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (
+      this: { connectionParameters: { ssl: unknown }; _connectionTimeoutMillis: unknown },
+    ) {
       seen.push(this.connectionParameters.ssl);
+      timeouts.push(this._connectionTimeoutMillis);
       return Promise.reject(new Error('ECONNREFUSED'));
     } as never);
     try {
@@ -199,5 +262,6 @@ describe('SettingsListener', () => {
     }
 
     expect(seen).toEqual([{ rejectUnauthorized: true }]);
+    expect(timeouts).toEqual([5000]);
   });
 });

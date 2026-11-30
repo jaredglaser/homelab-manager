@@ -65,6 +65,7 @@ function upsertPayload(overrides: Record<string, unknown> = {}): string {
 let timeoutSpy: { mockRestore: () => void };
 let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
 let infoSpy: ReturnType<typeof spyOn<Console, 'info'>>;
+let debugSpy: ReturnType<typeof spyOn<Console, 'debug'>>;
 
 beforeEach(() => {
   timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
@@ -73,12 +74,14 @@ beforeEach(() => {
   }) as unknown as typeof setTimeout);
   errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
   infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
+  debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
   timeoutSpy.mockRestore();
   errorSpy.mockRestore();
   infoSpy.mockRestore();
+  debugSpy.mockRestore();
 });
 
 function setup(loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> = () => Promise.resolve([container1])) {
@@ -280,6 +283,49 @@ describe('DockerInventoryBroadcastService', () => {
     await waitForCondition(() => received.length === 2);
 
     expect(types(received)).toEqual(['init', 'upsert']);
+    await service.stop();
+  });
+
+  it('retries a failed reload while it stays listening, so open pages get the inventory without another reconnect', async () => {
+    let failing = 0;
+    const stopped: DockerInventorySnapshotContainer = { ...container1, state: 'exited' };
+    let inventory = [container1];
+    const { service, connections } = setup(() =>
+      failing-- > 0 ? Promise.reject(new Error('timeout exceeded when trying to connect')) : Promise.resolve(inventory),
+    );
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    failing = 2;
+    inventory = [stopped];
+    connections[0].fail();
+    await waitForCondition(() => received.length === 2);
+
+    expect(received[1]).toEqual({ type: 'init', containers: [stopped] });
+    expect(connections).toHaveLength(2);
+    expect(errorSpy.mock.calls.filter(([line]) => String(line).includes('Resync after LISTEN failed'))).toHaveLength(1);
+    await service.stop();
+  });
+
+  it('loads again for a subscriber whose own first load failed, logging the failure only at debug', async () => {
+    let failing = 0;
+    const { service, connections } = setup(() =>
+      failing-- > 0 ? Promise.reject(new Error('timeout exceeded when trying to connect')) : Promise.resolve([container1]),
+    );
+    const first: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => first.push(e));
+    await waitForCondition(() => first.length === 1);
+
+    failing = 1;
+    const second: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => second.push(e));
+    await waitForCondition(() => second.length === 1);
+
+    expect(second).toEqual([{ type: 'init', containers: [container1] }]);
+    expect(connections).toHaveLength(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(debugSpy).toHaveBeenCalledTimes(1);
     await service.stop();
   });
 

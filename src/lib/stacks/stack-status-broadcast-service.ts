@@ -6,7 +6,7 @@ import type {
   DockerContainerEventUpsertRow,
 } from '@/lib/database/repositories/docker-container-event-repository';
 import { notifyPayloadToInventory, rowToInventory } from '@/lib/docker/docker-inventory-broadcast-service';
-import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 
 /** Discriminated union for events sent to WebSocket subscribers. */
@@ -89,8 +89,10 @@ async function defaultLoadSnapshot(): Promise<DockerInventorySnapshotContainer[]
 export class StackStatusBroadcastService {
   private readonly subscribers = new Set<StackBroadcastCallback>();
   private listening: AbortController | null = null;
+  private listener: PgListener | null = null;
   /** True once stackContainers holds a loaded snapshot for the current listening run. */
   private seeded = false;
+  private lastReloadFailed = false;
   /** Container changes that arrived during a reload, applied again on top of the reloaded snapshot. */
   private arrivedDuringReload: Record<string, unknown>[] | null = null;
 
@@ -112,6 +114,8 @@ export class StackStatusBroadcastService {
       this.startListening();
     } else if (this.seeded) {
       this.send(callback, { type: 'status', entries: this.buildInitPayloadFromMemory() });
+    } else if (this.lastReloadFailed) {
+      this.listener?.requestResync();
     }
 
     return () => {
@@ -131,7 +135,7 @@ export class StackStatusBroadcastService {
   private startListening(): void {
     const controller = new AbortController();
     this.listening = controller;
-    listenWithReconnect({
+    this.listener = listenWithReconnect({
       name: SERVICE_NAME,
       channels: [CONTAINER_CHANNEL, DEPLOY_CHANNEL],
       connect: this.connect,
@@ -147,7 +151,9 @@ export class StackStatusBroadcastService {
   private stopListening(): void {
     this.listening?.abort();
     this.listening = null;
+    this.listener = null;
     this.seeded = false;
+    this.lastReloadFailed = false;
     this.arrivedDuringReload = null;
     this.stackContainers.clear();
   }
@@ -159,10 +165,14 @@ export class StackStatusBroadcastService {
     let containers: DockerInventorySnapshotContainer[];
     try {
       containers = await this.loadSnapshot();
+    } catch (err) {
+      if (this.listening === controller) this.lastReloadFailed = true;
+      throw err;
     } finally {
       if (this.arrivedDuringReload === arrived) this.arrivedDuringReload = null;
     }
     if (this.listening !== controller) return;
+    this.lastReloadFailed = false;
 
     const before = [...this.stackContainers.keys()];
     this.rebuildFromSnapshot(containers);

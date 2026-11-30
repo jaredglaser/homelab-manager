@@ -53,24 +53,25 @@ export class HeldSubscribers<E, Meta = void> {
 
   /**
    * Sends each target the loaded state, then what was held for it. A target that asked for a newer load
-   * meanwhile waits for that one. A failed load releases the held changes without a state.
+   * meanwhile waits for that one. A failed load releases the held changes without a state, then rejects.
    */
   async sendState(targets: Iterable<HeldSubscriber<E, Meta>>, load: () => Promise<E>): Promise<void> {
     const seq = ++this.loadSeq;
     const waiting = [...targets];
     for (const subscriber of waiting) subscriber.awaiting = seq;
-    let state: { event: E } | null = null;
+    let state: { event: E } | { error: unknown };
     try {
       state = { event: await load() };
-    } catch (err) {
-      console.error(`[${this.name}] Failed to load the current state:`, err);
+    } catch (error) {
+      state = { error };
     }
     for (const subscriber of waiting) {
       if (subscriber.awaiting !== seq || this.subscribers.get(subscriber.callback) !== subscriber) continue;
       subscriber.awaiting = null;
-      if (state) this.call(subscriber, state.event);
+      if ('event' in state) this.call(subscriber, state.event);
       for (const event of subscriber.held.splice(0)) this.call(subscriber, event);
     }
+    if ('error' in state) throw state.error;
   }
 
   private call(subscriber: HeldSubscriber<E, Meta>, event: E): void {

@@ -36,7 +36,10 @@ export class SettingsListener implements AsyncDisposable {
       connectClientListener(() => new Client(connectionConfig(dbConfig))),
   ) {}
 
-  /** Resolves once LISTEN is in place and every watched key has been read. Rejects if the first attempt fails. */
+  /**
+   * Resolves once LISTEN is in place and every watched key has been read, or once shutdown stops it first.
+   * Rejects if the first attempt fails.
+   */
   async start(): Promise<void> {
     if (this.signal.aborted) this.controller.abort();
     else this.signal.addEventListener('abort', this.onAbort, { once: true });
@@ -50,7 +53,9 @@ export class SettingsListener implements AsyncDisposable {
       onListening: () => this.read(this.watchKeys),
       signal: this.controller.signal,
     });
-    await this.listener.firstListen;
+    await this.listener.firstListen.catch((err: unknown) => {
+      if (!this.controller.signal.aborted) throw err;
+    });
     await this.reads;
   }
 

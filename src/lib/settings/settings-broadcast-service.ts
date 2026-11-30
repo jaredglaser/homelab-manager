@@ -1,5 +1,5 @@
 import type { SettingsWireMessage } from '@/types/settings';
-import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 import { HeldSubscribers, type HeldSubscriber } from '@/lib/database/held-subscribers';
 import { USER_SETTINGS_CHANNEL, parseUserSettingsNotifyPayload } from '@/lib/database/repositories/settings-repository';
@@ -39,6 +39,7 @@ export interface SettingsBroadcastServiceDeps<Scope = void> {
 export class SettingsBroadcastService<Scope = void> {
   private readonly subscribers: HeldSubscribers<SettingsWireMessage, Scope>;
   private listening: AbortController | null = null;
+  private listener: PgListener | null = null;
   private listened = false;
   private readonly connect: () => Promise<ListenerConnection>;
   private readonly channel: string;
@@ -58,7 +59,12 @@ export class SettingsBroadcastService<Scope = void> {
   subscribe(callback: SettingsCallback, scope: Scope): () => void {
     const subscriber = this.subscribers.add(callback, scope);
     if (this.listening === null) this.startListening();
-    else if (this.listened) void this.sendInit(scope, [subscriber]);
+    else if (this.listened) {
+      this.sendInit(scope, [subscriber]).catch((err: unknown) => {
+        console.debug(`[${this.name()}] Failed to load the settings for a new subscriber, resyncing:`, err);
+        this.listener?.requestResync();
+      });
+    }
 
     return () => {
       this.subscribers.delete(subscriber);
@@ -76,7 +82,7 @@ export class SettingsBroadcastService<Scope = void> {
     const controller = new AbortController();
     this.listening = controller;
     this.listened = false;
-    listenWithReconnect({
+    this.listener = listenWithReconnect({
       name: this.name(),
       channels: [this.channel],
       connect: this.connect,
@@ -95,6 +101,7 @@ export class SettingsBroadcastService<Scope = void> {
   private stopListening(): void {
     this.listening?.abort();
     this.listening = null;
+    this.listener = null;
     this.listened = false;
   }
 

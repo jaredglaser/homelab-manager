@@ -286,12 +286,74 @@ describe('SettingsBroadcastService scoped by user', () => {
     await waitForCondition(() => one.length > 0 && two.length > 0);
 
     stored.get(1)?.set('general/use12HourTime', 'true');
+    stored.get(2)?.set('general/use12HourTime', 'false');
+    stored.get(2)?.set('docker/showSparklines', 'false');
     connections[0].fail();
     await waitForCondition(() => one.length > 1 && two.length > 1);
 
-    expect(one[1]).toEqual({ type: 'init', settings: { 'general/use12HourTime': 'true' } });
-    expect(two[1]).toEqual({ type: 'init', settings: { 'general/use12HourTime': 'true' } });
-    expect(two).toHaveLength(2);
+    expect(one).toEqual([
+      { type: 'init', settings: { 'general/use12HourTime': 'false' } },
+      { type: 'init', settings: { 'general/use12HourTime': 'true' } },
+    ]);
+    expect(two).toEqual([
+      { type: 'init', settings: { 'general/use12HourTime': 'true' } },
+      { type: 'init', settings: { 'general/use12HourTime': 'false', 'docker/showSparklines': 'false' } },
+    ]);
+  });
+
+  function flakyHarness(failLoad: (userId: number) => boolean) {
+    return setup<number>({
+      channel: 'user_settings_change',
+      loadAllSettings: (userId) =>
+        failLoad(userId)
+          ? Promise.reject(new Error('timeout exceeded when trying to connect'))
+          : Promise.resolve(new Map(stored.get(userId))),
+    });
+  }
+
+  it('retries a failed resync after it listens again, so every user still gets their own settings', async () => {
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let failing = 0;
+    const { service, connections } = flakyHarness((userId) => userId === 2 && failing-- > 0);
+    const one: SettingsWireMessage[] = [];
+    const two: SettingsWireMessage[] = [];
+    service.subscribe((m) => one.push(m), 1);
+    service.subscribe((m) => two.push(m), 2);
+    await waitForCondition(() => one.length > 0 && two.length > 0);
+
+    failing = 2;
+    stored.get(2)?.set('general/use12HourTime', 'false');
+    connections[0].fail();
+    await waitForCondition(() => two.length > 1);
+
+    expect(two).toEqual([
+      { type: 'init', settings: { 'general/use12HourTime': 'true' } },
+      { type: 'init', settings: { 'general/use12HourTime': 'false' } },
+    ]);
+    expect(one.every((m) => m.type === 'init' && m.settings['general/use12HourTime'] === 'false')).toBe(true);
+    expect(errorSpy.mock.calls.filter(([line]) => String(line).includes('Resync after LISTEN failed'))).toHaveLength(1);
+    debugSpy.mockRestore();
+    await service.stop();
+  });
+
+  it("loads again for a tab whose first load failed, and sends it that user's settings", async () => {
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let failing = 0;
+    const { service } = flakyHarness((userId) => userId === 2 && failing-- > 0);
+    const one: SettingsWireMessage[] = [];
+    service.subscribe((m) => one.push(m), 1);
+    await waitForCondition(() => one.length > 0);
+
+    failing = 1;
+    const two: SettingsWireMessage[] = [];
+    service.subscribe((m) => two.push(m), 2);
+    await waitForCondition(() => two.length > 0);
+
+    expect(two).toEqual([{ type: 'init', settings: { 'general/use12HourTime': 'true' } }]);
+    expect(debugSpy).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+    debugSpy.mockRestore();
+    await service.stop();
   });
 });
 
