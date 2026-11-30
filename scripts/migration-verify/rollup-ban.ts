@@ -76,12 +76,17 @@ export function rollupProblems(
 
   const jobsFor = (rollup: GovernedRollup, proc: string): PolicyJob[] =>
     jobs.filter(job => job.proc === proc && (job.target === rollup.view || job.target === rollup.materialization));
+  const refreshes = (rollup: GovernedRollup): boolean =>
+    jobsFor(rollup, 'policy_refresh_continuous_aggregate').some(job => job.scheduled);
+  const successors = governed.filter(rollup => !before.has(rollup.view) && refreshes(rollup));
   for (const rollup of governed) {
     const name = `${rollup.view} (rolls up ${rollup.root})`;
     if (rollup.hourly && jobsFor(rollup, 'policy_retention').length > 0) problems.push(`${name} has a retention policy`);
-    const refresh = jobsFor(rollup, 'policy_refresh_continuous_aggregate');
-    if (refresh.length === 0) problems.push(`${name} has no refresh policy`);
-    else if (!refresh.some(job => job.scheduled)) problems.push(`${name} has its refresh policy unscheduled`);
+    if (refreshes(rollup)) continue;
+    if (!before.has(rollup.view)) problems.push(`${name} has no scheduled refresh policy`);
+    else if (!successors.some(successor => successor.root === rollup.root)) {
+      problems.push(`${name} stopped its refresh policy without adding a successor over ${rollup.root}`);
+    }
   }
   return problems;
 }

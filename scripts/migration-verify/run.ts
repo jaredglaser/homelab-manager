@@ -8,7 +8,7 @@
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
  *               nothing was lost and the aggregation rules and retention still hold, and that no
  *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
- *               rollup, gave an hourly one retention, or stopped its refresh policy
+ *               rollup, gave an hourly one retention, or stopped its refresh policy without a successor
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -501,7 +501,7 @@ async function assertRollupRule(
      WHERE proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
   const problems = rollupProblems(before, after, governed, jobs.rows);
-  checks.record(`${file} keeps every stats rollup, its rows and its refresh policy`, problems.length === 0, problems.join('; '));
+  checks.record(`${file} keeps every stats rollup, its rows, and its refresh policy or a successor's`, problems.length === 0, problems.join('; '));
   return problems.length === 0 ? after : undefined;
 }
 

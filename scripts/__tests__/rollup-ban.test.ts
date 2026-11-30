@@ -106,14 +106,56 @@ describe('rollupProblems', () => {
     ]);
   });
 
-  test('fails a rollup whose refresh policy is removed or unscheduled', () => {
+  test('fails a new rollup without a scheduled refresh policy', () => {
     const jobs: PolicyJob[] = [
       ...policies(...GOVERNED.map(rollup => rollup.view).filter(view => view !== 'public.gpu_stats_1h' && view !== 'public.docker_stats_1m_v2')),
       { proc: 'policy_refresh_continuous_aggregate', target: 'public.gpu_stats_1h', scheduled: false },
     ];
     expect(rollupProblems(new Map(), new Map(), GOVERNED, jobs)).toEqual([
-      'public.docker_stats_1m_v2 (rolls up public.docker_stats) has no refresh policy',
-      'public.gpu_stats_1h (rolls up public.gpu_stats) has its refresh policy unscheduled',
+      'public.docker_stats_1m_v2 (rolls up public.docker_stats) has no scheduled refresh policy',
+      'public.gpu_stats_1h (rolls up public.gpu_stats) has no scheduled refresh policy',
     ]);
+  });
+
+  describe('freezing an existing rollup', () => {
+    const existing = new Map([
+      ['public.docker_stats_1m', state('_ti._mat_9', 'public.docker_stats', 1655)],
+      ['public.docker_stats_1h', state('_ti._mat_10', 'public.docker_stats', 49)],
+      ['public.gpu_stats_1m', state('_ti._mat_31', 'public.gpu_stats', 10)],
+      ['public.gpu_stats_1h', state('_ti._mat_32', 'public.gpu_stats', 1)],
+      ['public.gpu_stats_1d', state('_ti._mat_33', 'public.gpu_stats', 1)],
+    ]);
+    const frozen = (...successors: PolicyJob[]): PolicyJob[] => [
+      ...policies('public.docker_stats_1h', 'public.gpu_stats_1m', 'public.gpu_stats_1h', 'public.gpu_stats_1d'),
+      { proc: 'policy_refresh_continuous_aggregate', target: 'public.docker_stats_1m', scheduled: false },
+      ...successors,
+    ];
+
+    test('passes when the same migration adds a scheduled successor over the same source', () => {
+      expect(rollupProblems(existing, existing, GOVERNED, frozen(...policies('public.docker_stats_1m_v2')))).toEqual([]);
+    });
+
+    test('fails with no successor, or one over another source', () => {
+      const withoutSuccessor = governedRollups(CATALOG.filter(row => row.view !== 'public.docker_stats_1m_v2'));
+      expect(rollupProblems(existing, existing, withoutSuccessor, frozen())).toEqual([
+        'public.docker_stats_1m (rolls up public.docker_stats) stopped its refresh policy without adding a successor over public.docker_stats',
+      ]);
+
+      const otherSource = governedRollups([
+        ...CATALOG.filter(row => row.view !== 'public.docker_stats_1m_v2'),
+        { view: 'public.zfs_stats_1m_v2', materialization: '_ti._mat_40', source: 'public.zfs_stats', bucketSeconds: MINUTE },
+      ]);
+      expect(rollupProblems(existing, existing, otherSource, frozen(...policies('public.zfs_stats_1m_v2')))).toEqual([
+        'public.docker_stats_1m (rolls up public.docker_stats) stopped its refresh policy without adding a successor over public.docker_stats',
+      ]);
+    });
+
+    test('fails when the successor does not refresh either', () => {
+      const unscheduled: PolicyJob = { proc: 'policy_refresh_continuous_aggregate', target: 'public.docker_stats_1m_v2', scheduled: false };
+      expect(rollupProblems(existing, existing, GOVERNED, frozen(unscheduled))).toEqual([
+        'public.docker_stats_1m (rolls up public.docker_stats) stopped its refresh policy without adding a successor over public.docker_stats',
+        'public.docker_stats_1m_v2 (rolls up public.docker_stats) has no scheduled refresh policy',
+      ]);
+    });
   });
 });
