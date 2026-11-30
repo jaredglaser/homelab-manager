@@ -8,6 +8,7 @@ import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
 import { formatNoticeTime } from '@/lib/zfs/node-state'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
 import type { CreateZfsNodeResult, ScanZfsNodeResult, VerifyZfsNodeResult } from '@/data/zfs/handlers'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 
 const FINGERPRINT = 'SHA256:96sjJIA4izdxRnnHp5TcRvboMBPu3SZeyP7fywlMOgQ'
 const lastData = new Date(2026, 10, 27, 10, 42).getTime()
@@ -34,8 +35,11 @@ let confirmResult: VerifyZfsNodeResult
 let verifyResult: VerifyZfsNodeResult
 const calls: { fn: string; data: unknown }[] = []
 const failing = new Set<string>()
+const refusals = new Map<string, Error>()
 const record = <T,>(fn: string, value: () => T) => (args?: { data?: unknown }) => {
   calls.push({ fn, data: args?.data })
+  const refusal = refusals.get(fn)
+  if (refusal) return Promise.reject(refusal)
   if (failing.has(fn)) return Promise.reject(new Error(`${fn} failed on the server`))
   return Promise.resolve(value())
 }
@@ -68,6 +72,7 @@ beforeEach(() => {
   nodes = []
   calls.length = 0
   failing.clear()
+  refusals.clear()
   showToast.mockClear()
   createResult = { ok: true, node: makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null }), setupScript: '#!/bin/sh\necho setup\n' }
   scanResult = { ok: true, fingerprint: FINGERPRINT, confirmed: false }
@@ -123,7 +128,7 @@ describe('ZfsNodesCard', () => {
     expect(calls.find((call) => call.fn === 'confirmZfsNodeHostKey')?.data).toEqual({ id: 1, fingerprint: FINGERPRINT })
   })
 
-  it('tells the user when the name is taken, and stays on the form', async () => {
+  it('puts a taken name under the name field, focuses it, and stays on the form', async () => {
     createResult = { ok: false, code: 'name_taken' }
     await renderCard()
     const user = setupUser()
@@ -132,6 +137,58 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
     expect((await screen.findByRole('alert')).textContent).toBe('A ZFS node with this name already exists. Pick another name.')
+    const name = screen.getByLabelText('Name')
+    expect(name.getAttribute('aria-invalid')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(name))
+    expect(screen.queryByTestId('zfs-setup-intro')).toBeNull()
+  })
+
+  it('keeps Next on with the form empty, and pressing it shows each message, focuses the first and sends nothing', async () => {
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.clear(screen.getByLabelText('SSH port'))
+    const next = screen.getByText('Next').closest('button')!
+    expect(next.hasAttribute('disabled')).toBe(false)
+    await user.click(next)
+    await waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      'Enter a name for this node.',
+      'Enter the host name or IP address of the node.',
+      'Enter a port from 1 to 65535.',
+    ]))
+    expect(document.activeElement).toBe(screen.getByLabelText('Name'))
+    expect(calls.some((call) => call.fn === 'createZfsNode')).toBe(false)
+  })
+
+  it.each([
+    ['Name', 'pve 1', 'Use only letters, numbers, hyphens and underscores.'],
+    ['Name', 'x'.repeat(101), 'Use 100 characters or fewer.'],
+    ['Address', 'http://pve1', 'Enter a host name or IP address.'],
+    ['SSH port', '70000', 'Enter a port from 1 to 65535.'],
+    ['SSH port', '2.5', 'Enter a port from 1 to 65535.'],
+    ['Worker address (optional)', '10.0.0.1 10.0.0.2', 'Enter addresses separated by commas, with no spaces or quotes.'],
+  ])('shows the message for %s %p on leaving the field', async (label, value, message) => {
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    const field = screen.getByLabelText(label)
+    await user.clear(field)
+    await user.type(field, value)
+    await user.tab()
+    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'))
+    expect(document.getElementById(field.getAttribute('aria-describedby')!)?.textContent).toBe(message)
+  })
+
+  it('puts a value the server refused under its field, by its label', async () => {
+    refusals.set('createZfsNode', new TaggedServerError('invalid_input', 'address: bad', 'address'))
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    expect((await screen.findByRole('alert')).textContent).toBe('The value for "Address" was not accepted. Check it and try again.')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Address')))
   })
 
   it.each([

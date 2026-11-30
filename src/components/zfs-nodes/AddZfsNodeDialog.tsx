@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import CopyButton from '@/components/settings/CopyButton'
@@ -15,7 +17,8 @@ import {
   type ScanZfsNodeResult,
   type VerifyZfsNodeResult,
 } from '@/data/zfs/functions'
-import { serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
+import { zfsNodeFormSchema, type ZfsNodeFormOutput, type ZfsNodeFormValues } from '@/data/zfs/schemas'
+import { serverFailureCopy, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import {
   SETUP_SCRIPT_INTRO,
   connectedMessage,
@@ -34,6 +37,15 @@ export function zfsProbeFailureMessage(node: Pick<ZfsNodeSummary, 'name' | 'port
   if (failure === 'not_found') return ZFS_NODE_REMOVED_MESSAGE
   const state = failure === 'not_confirmed' ? 'pending' : failure
   return zfsNodeNotice({ name: node.name, port: node.port, state, lastSuccessAt: null }, () => '') ?? ''
+}
+
+const ZFS_NODE_FORM_DEFAULTS: ZfsNodeFormValues = { name: '', address: '', port: '22', allowedFrom: '' }
+
+const ZFS_NODE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: 'Name',
+  address: 'Address',
+  port: 'SSH port',
+  allowedFrom: 'Worker address',
 }
 
 type Step =
@@ -67,10 +79,12 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
   const [step, setStep] = useState<Step>(resumeNode ? { kind: 'verify', node: resumeNode } : { kind: 'form' })
   const [prevResume, setPrevResume] = useState(resumeNode)
   const [prevOpen, setPrevOpen] = useState(open)
-  const [name, setName] = useState('')
-  const [address, setAddress] = useState('')
-  const [port, setPort] = useState('22')
-  const [allowedFrom, setAllowedFrom] = useState('')
+  const form = useForm<ZfsNodeFormValues, unknown, ZfsNodeFormOutput>({
+    mode: 'onTouched',
+    resolver: zodResolver(zfsNodeFormSchema),
+    defaultValues: ZFS_NODE_FORM_DEFAULTS,
+  })
+  const { errors } = form.formState
   const [formError, setFormError] = useState<string | null>(null)
   const [scan, setScan] = useState<ScanZfsNodeResult | null>(null)
   const [verify, setVerify] = useState<VerifyZfsNodeResult | null>(null)
@@ -89,16 +103,23 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
   }
 
   const create = useMutation({
-    mutationFn: () => createZfsNode({ data: { name: name.trim(), address: address.trim(), port: Number(port), allowedFrom: allowedFrom.trim() || undefined } }),
+    mutationFn: (values: ZfsNodeFormOutput) => createZfsNode({ data: { ...values, allowedFrom: values.allowedFrom ?? undefined } }),
     onSuccess: (result) => {
       if (!result.ok) {
-        setFormError(ZFS_NODE_NAME_TAKEN_MESSAGE)
+        form.setError('name', { type: 'server', message: ZFS_NODE_NAME_TAKEN_MESSAGE })
         return
       }
       onChanged()
       setStep({ kind: 'script', node: result.node, setupScript: result.setupScript })
     },
-    onError: (err) => setFormError(serverFnErrorMessage(err, ZFS_NODE_ADD_FAILED_MESSAGE)),
+    onError: (err) => {
+      const refusal = serverFailureCopy(err, { labels: ZFS_NODE_FIELD_LABELS, fallback: ZFS_NODE_ADD_FAILED_MESSAGE })
+      if (refusal.field && refusal.field in ZFS_NODE_FIELD_LABELS) {
+        form.setError(refusal.field as keyof ZfsNodeFormValues, { type: 'server', message: refusal.message })
+      } else {
+        setFormError(refusal.message)
+      }
+    },
   })
 
   const scanKey = useMutation({
@@ -129,14 +150,12 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
   }, [resumeId, startScan])
 
   const busy = create.isPending || scanKey.isPending || confirmKey.isPending
-  const portNumber = Number(port)
-  const formValid = name.trim() !== '' && address.trim() !== '' && Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
+  useFocusRefusedField(form, create.isPending)
 
-  function submitForm(event: React.SyntheticEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy || !formValid) return
+  async function submitForm(values: ZfsNodeFormOutput) {
+    if (busy) return
     setFormError(null)
-    create.mutate()
+    await create.mutateAsync(values).catch(() => undefined)
   }
 
   function goVerify(node: ZfsNodeSummary) {
@@ -151,37 +170,35 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
       <DialogContent className="max-w-2xl">
         <DialogTitle>{title}</DialogTitle>
         {step.kind === 'form' && (
-          <form onSubmit={submitForm}>
+          <form noValidate onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>
             <DialogBody className="flex flex-col gap-3 pt-1">
               <DialogDescription className="px-0">
                 The app reads the node's pools over SSH with a key of its own, through a user that cannot change them.
               </DialogDescription>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="zfs-node-name">Name</Label>
-                <Input id="zfs-node-name" value={name} onChange={(e) => setName(e.target.value)} disabled={busy} placeholder="pve1" />
-              </div>
+              <Field id="zfs-node-name" label="Name" error={errors.name?.message}>
+                {(control) => <Input {...control} disabled={busy} placeholder="pve1" {...form.register('name')} />}
+              </Field>
               <div className="flex gap-3">
-                <div className="flex flex-col gap-1 flex-1">
-                  <Label htmlFor="zfs-node-address">Address</Label>
-                  <Input id="zfs-node-address" value={address} onChange={(e) => setAddress(e.target.value)} disabled={busy} placeholder="192.168.1.10" />
-                </div>
-                <div className="flex flex-col gap-1 w-24">
-                  <Label htmlFor="zfs-node-port">SSH port</Label>
-                  <Input id="zfs-node-port" inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value)} disabled={busy} />
-                </div>
+                <Field id="zfs-node-address" label="Address" error={errors.address?.message} className="flex-1 min-w-0">
+                  {(control) => <Input {...control} disabled={busy} placeholder="192.168.1.10" {...form.register('address')} />}
+                </Field>
+                <Field id="zfs-node-port" label="SSH port" error={errors.port?.message} className="w-24">
+                  {(control) => <Input {...control} inputMode="numeric" disabled={busy} {...form.register('port')} />}
+                </Field>
               </div>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="zfs-node-from">Worker address (optional)</Label>
-                <Input id="zfs-node-from" value={allowedFrom} onChange={(e) => setAllowedFrom(e.target.value)} disabled={busy} placeholder="192.168.1.5" />
-                <p className="text-xs text-muted-foreground">
-                  When set, the node accepts the app's key only from this address. Separate several with commas.
-                </p>
-              </div>
+              <Field
+                id="zfs-node-from"
+                label="Worker address (optional)"
+                error={errors.allowedFrom?.message}
+                hint="When set, the node accepts the app's key only from this address. Separate several with commas."
+              >
+                {(control) => <Input {...control} disabled={busy} placeholder="192.168.1.5" {...form.register('allowedFrom')} />}
+              </Field>
               {formError && <p role="alert" className="text-xs text-destructive">{formError}</p>}
             </DialogBody>
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={!formValid}>{create.isPending ? <Spinner className="size-4" /> : 'Next'}</Button>
+              <Button type="submit">{create.isPending ? <Spinner className="size-4" /> : 'Next'}</Button>
             </DialogFooter>
           </form>
         )}
