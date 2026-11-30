@@ -1,16 +1,19 @@
+import { Link } from '@tanstack/react-router'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { pad2 } from '@/lib/utils/pad2'
 import type { ProxmoxStateMessage } from '@/lib/channels/proxmox-state'
 import type { ProxmoxCollectorStateView } from '@/types/proxmox'
 
 export const PROXMOX_NOT_SET_UP = "Proxmox isn't set up. Add your cluster in Settings, under Proxmox."
-export const PROXMOX_COLLECTOR_OFF =
-  "The worker isn't collecting Proxmox stats. Set WORKER_PROXMOX_ENABLED=true on the worker container and restart it."
 export const PROXMOX_TOKEN_REJECTED =
   'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.'
 export const PROXMOX_CERTIFICATE_REFUSED =
   "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate."
 export const PROXMOX_LIVE_CONNECTION_LOST = 'Lost the live connection. Reconnecting…'
+
+export function proxmoxKeyUnreadable(connection: Pick<ProxmoxCollectorStateView, 'host' | 'port'>): string {
+  return `Homelab Manager can't read the saved token secret for ${connection.host}:${connection.port}, so collection stopped. Check that the worker has the master key the secret was saved with.`
+}
 
 export function formatClockTime(ms: number, use12Hour: boolean): string {
   const d = new Date(ms)
@@ -33,6 +36,8 @@ export function unreachableMessage(
 export interface ProxmoxNotice {
   key: string
   text: string
+  /** The first occurrence of `text` inside the notice links to the settings section `hash`. */
+  link?: { text: string; hash: string }
 }
 
 /**
@@ -45,20 +50,20 @@ export function proxmoxStateNotices(
   dataOnScreen: boolean | null,
 ): ProxmoxNotice[] {
   if (snapshot === null) return []
-  if (snapshot.connections.length === 0) return [{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP }]
+  if (snapshot.connections.length === 0) return [{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Settings', hash: 'proxmox' } }]
   return snapshot.connections.flatMap((connection): ProxmoxNotice[] => {
     const key = connection.connectionId
     switch (connection.state) {
       case 'collecting':
         return []
-      case 'collector_off':
-        return [{ key, text: PROXMOX_COLLECTOR_OFF }]
       case 'unreachable':
         return dataOnScreen === null ? [] : [{ key, text: unreachableMessage(connection, use12Hour, dataOnScreen) }]
       case 'token_rejected':
         return [{ key, text: PROXMOX_TOKEN_REJECTED }]
       case 'certificate_refused':
         return [{ key, text: PROXMOX_CERTIFICATE_REFUSED }]
+      case 'key_unreadable':
+        return [{ key, text: proxmoxKeyUnreadable(connection) }]
     }
   })
 }
@@ -74,9 +79,22 @@ export function ProxmoxNoticeList({ notices }: Readonly<{ notices: ProxmoxNotice
     <div className="flex flex-col gap-2 mb-3">
       {notices.map((notice) => (
         <Alert key={notice.key} variant="warning">
-          <AlertDescription>{notice.text}</AlertDescription>
+          <AlertDescription><NoticeText notice={notice} /></AlertDescription>
         </Alert>
       ))}
     </div>
+  )
+}
+
+function NoticeText({ notice }: Readonly<{ notice: ProxmoxNotice }>) {
+  const at = notice.link ? notice.text.indexOf(notice.link.text) : -1
+  if (!notice.link || at < 0) return notice.text
+  const end = at + notice.link.text.length
+  return (
+    <p>
+      {notice.text.slice(0, at)}
+      <Link to="/settings" hash={notice.link.hash} className="underline">{notice.link.text}</Link>
+      {notice.text.slice(end)}
+    </p>
   )
 }

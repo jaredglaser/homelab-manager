@@ -42,7 +42,9 @@ import {
   assertRateRollupMatchesRaw,
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
-  assertStartupCollectingWrite,
+  assertProxmoxConnections,
+  assertProxmoxConnectionWrites,
+  assertProxmoxConcurrentEdit,
   assertRollupsMaterialized,
   assertRowCountsPreserved,
   assertSchema,
@@ -110,7 +112,11 @@ async function runFresh(): Promise<void> {
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
-    await assertStartupCollectingWrite(pool, checks);
+    // The concurrent-edit check counts lock waiters in the database, so a scheduled job waiting on a lock would read as the edit.
+    await stopBackgroundJobs(pool);
+    await assertProxmoxConnections(pool, checks);
+    await assertProxmoxConnectionWrites(pool, checks);
+    await assertProxmoxConcurrentEdit(pool, checks);
     checks.report();
   } finally {
     await pool.end();

@@ -53,7 +53,26 @@ describe('ProxmoxStateBroadcastService', () => {
     await waitForCondition(() => received.length === 2);
 
     expect(states(received)).toEqual(['unreachable', 'collecting']);
-    expect(fake.listened()).toEqual(['LISTEN proxmox_state_change']);
+    expect(fake.listened()).toEqual(['LISTEN proxmox_state_change', 'LISTEN proxmox_connections_change']);
+    await service.stop();
+  });
+
+  it('reloads when a connection is saved or removed, so the page leaves "not set up" without the worker', async () => {
+    const fake = fakeListenerConnection();
+    let stored: ProxmoxStateSnapshot = { connections: [] };
+    const service = new ProxmoxStateBroadcastService({
+      connect: () => Promise.resolve(fake.connection),
+      loadSnapshot: () => Promise.resolve(stored),
+    });
+
+    const received: ProxmoxStateSnapshot[] = [];
+    service.subscribe((s) => received.push(s));
+    await waitForCondition(() => received.length === 1);
+    stored = snapshot('collecting');
+    fake.notify('proxmox_connections_change');
+    await waitForCondition(() => received.length === 2);
+
+    expect(received[1]).toEqual(snapshot('collecting'));
     await service.stop();
   });
 
@@ -102,7 +121,7 @@ describe('ProxmoxStateBroadcastService', () => {
 
     expect(states(a)).toEqual(['collecting', 'unreachable']);
     expect(states(b)).toEqual(['collecting', 'unreachable']);
-    expect(second.listened()).toEqual(['LISTEN proxmox_state_change']);
+    expect(second.listened()).toEqual(['LISTEN proxmox_state_change', 'LISTEN proxmox_connections_change']);
     await service.stop();
   });
 });
@@ -140,7 +159,7 @@ describe('proxmoxStateBroadcastService', () => {
 
       expect(received).toEqual([snapshot('unreachable')]);
       expect(repoPools).toEqual([pool]);
-      expect(client.query.mock.calls.map(([sql]) => sql)).toEqual(['LISTEN proxmox_state_change']);
+      expect(client.query.mock.calls.map(([sql]) => sql)).toEqual(['LISTEN proxmox_state_change', 'LISTEN proxmox_connections_change']);
     } finally {
       await proxmoxStateBroadcastService.stop();
     }

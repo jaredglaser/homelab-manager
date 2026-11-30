@@ -1,5 +1,6 @@
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
 import { PROXMOX_STATE_NOTIFY_CHANNEL } from '@/lib/database/repositories/proxmox-state-repository';
+import { PROXMOX_CONNECTIONS_NOTIFY_CHANNEL } from '@/lib/database/repositories/proxmox-connection-repository';
 import {
   SnapshotBroadcaster,
   connectServerListener,
@@ -26,7 +27,12 @@ async function loadProxmoxStateSnapshot(): Promise<ProxmoxStateSnapshot> {
 
 export class ProxmoxStateBroadcastService extends SnapshotBroadcaster<ProxmoxStateSnapshot> {
   constructor(deps: ProxmoxStateBroadcastServiceDeps) {
-    super({ name: 'ProxmoxStateBroadcastService', channels: [PROXMOX_STATE_NOTIFY_CHANNEL], ...deps });
+    super({
+      name: 'ProxmoxStateBroadcastService',
+      // A connection saved while the worker is down must still replace "not set up" on the page.
+      channels: [PROXMOX_STATE_NOTIFY_CHANNEL, PROXMOX_CONNECTIONS_NOTIFY_CHANNEL],
+      ...deps,
+    });
   }
 }
 

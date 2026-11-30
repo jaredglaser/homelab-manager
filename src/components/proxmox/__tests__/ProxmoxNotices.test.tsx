@@ -1,8 +1,16 @@
 import { describe, it, expect } from 'bun:test';
 import { render, screen } from '@testing-library/react';
-import {
+import { mockModule } from '@/lib/test/mock-module';
+
+mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({
+  ...real,
+  Link: ({ children, to, hash, ...rest }: { children: React.ReactNode; to: string; hash?: string; [key: string]: unknown }) => (
+    <a href={hash ? `${to}#${hash}` : to} {...rest}>{children}</a>
+  ),
+}));
+
+const {
   PROXMOX_CERTIFICATE_REFUSED,
-  PROXMOX_COLLECTOR_OFF,
   PROXMOX_LIVE_CONNECTION_LOST,
   PROXMOX_NOT_SET_UP,
   PROXMOX_TOKEN_REJECTED,
@@ -10,8 +18,9 @@ import {
   formatClockTime,
   proxmoxDataExpected,
   proxmoxStateNotices,
+  proxmoxKeyUnreadable,
   unreachableMessage,
-} from '../ProxmoxNotices';
+} = await import('../ProxmoxNotices');
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
 
 const at1042 = new Date(2026, 10, 27, 10, 42).getTime();
@@ -31,9 +40,6 @@ function connection(overrides: Partial<ProxmoxCollectorStateView>): ProxmoxColle
 describe('Proxmox notice copy', () => {
   it('pins the accepted messages word for word', () => {
     expect(PROXMOX_NOT_SET_UP).toBe("Proxmox isn't set up. Add your cluster in Settings, under Proxmox.");
-    expect(PROXMOX_COLLECTOR_OFF).toBe(
-      "The worker isn't collecting Proxmox stats. Set WORKER_PROXMOX_ENABLED=true on the worker container and restart it.",
-    );
     expect(unreachableMessage(connection({}), false, true)).toBe(
       "Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42.",
     );
@@ -44,6 +50,12 @@ describe('Proxmox notice copy', () => {
       "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate.",
     );
     expect(PROXMOX_LIVE_CONNECTION_LOST).toBe('Lost the live connection. Reconnecting…');
+  });
+
+  it('names the address and port, and the master key to check, in the key_unreadable notice', () => {
+    expect(proxmoxKeyUnreadable({ host: 'pve.lan', port: 8006 })).toBe(
+      "Homelab Manager can't read the saved token secret for pve.lan:8006, so collection stopped. Check that the worker has the master key the secret was saved with.",
+    );
   });
 
   it('fills in the address, port and time of w3, and leaves the time out when nothing ever arrived', () => {
@@ -66,15 +78,17 @@ describe('proxmoxStateNotices', () => {
   });
 
   it('reads no connection at all as not set up', () => {
-    expect(proxmoxStateNotices({ connections: [] }, true, false)).toEqual([{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP }]);
+    expect(proxmoxStateNotices({ connections: [] }, true, false)).toEqual([
+      { key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Settings', hash: 'proxmox' } },
+    ]);
   });
 
   it.each([
     ['collecting', []],
-    ['collector_off', [PROXMOX_COLLECTOR_OFF]],
     ['unreachable', ["Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42 AM."]],
     ['token_rejected', [PROXMOX_TOKEN_REJECTED]],
     ['certificate_refused', [PROXMOX_CERTIFICATE_REFUSED]],
+    ['key_unreadable', [proxmoxKeyUnreadable(connection({}))]],
   ] as const)('maps %s to its message', (state, texts) => {
     expect(proxmoxStateNotices({ connections: [connection({ state })] }, true, true).map((n) => n.text)).toEqual([...texts]);
   });
@@ -110,7 +124,8 @@ describe('proxmoxDataExpected', () => {
     expect(proxmoxDataExpected(null)).toBe(true);
     expect(proxmoxDataExpected({ connections: [connection({})] })).toBe(true);
     expect(proxmoxDataExpected({ connections: [] })).toBe(false);
-    expect(proxmoxDataExpected({ connections: [connection({ state: 'collector_off' })] })).toBe(false);
+    expect(proxmoxDataExpected({ connections: [connection({ state: 'token_rejected' })] })).toBe(false);
+    expect(proxmoxDataExpected({ connections: [connection({ state: 'key_unreadable' })] })).toBe(false);
   });
 });
 
@@ -120,5 +135,21 @@ describe('ProxmoxNoticeList', () => {
     expect(container.innerHTML).toBe('');
     rerender(<ProxmoxNoticeList notices={[{ key: 'x', text: PROXMOX_NOT_SET_UP }]} />);
     expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
+  });
+
+  it('renders a notice link inside the unchanged text', () => {
+    render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
+    expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
+    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#proxmox');
+  });
+
+  it('keeps the linked notice one paragraph, so the grid description does not split it into rows', () => {
+    render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
+    const description = screen.getByRole('alert').querySelector('[data-slot="alert-description"]')!;
+    const link = screen.getByRole('link', { name: 'Settings' });
+
+    expect(description.childNodes).toHaveLength(1);
+    expect(link.parentElement?.parentElement === description).toBe(true);
+    expect(link.parentElement?.textContent).toBe(PROXMOX_NOT_SET_UP);
   });
 });
