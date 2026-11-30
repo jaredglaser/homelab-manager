@@ -4,9 +4,10 @@
  *
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema
- *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
- *               scheduler stopped, refresh the rollups and run every policy job itself, assert
- *               nothing was lost and the aggregation rules and retention still hold
+ *   upgrade     apply the merge-base migrations, seed data, stop the job scheduler, fill the
+ *               rollups, apply the rest, assert every rolled-up row survived, refresh the rollups
+ *               and run every policy job itself, assert nothing was lost and the aggregation rules
+ *               and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -46,6 +47,7 @@ import {
   assertProxmoxConnectionWrites,
   assertProxmoxConcurrentEdit,
   assertRollupsMaterialized,
+  assertRollupRowsPreserved,
   assertRowCountsPreserved,
   assertSchema,
   assertServiceKeyBackfill,
@@ -57,6 +59,7 @@ import {
   assertServiceKeyUnification,
   assertTierColumnCoverage,
   assertWeightedRollup,
+  captureRollupRows,
   captureRowCounts,
 } from './assertions';
 import { Checks } from './checks';
@@ -74,6 +77,11 @@ const DB_PREFIX = process.env.MIGRATION_DB_PREFIX ?? 'migverify';
  * list is all that separates a deliberate deletion from an accidental one.
  */
 const ACKNOWLEDGED_REMOVALS = ['013_stack_status.sql', '019_drop_stack_status.sql'];
+
+/** Migrations that drop and recreate a rollup, discarding its history on purpose, with the tiers each one rebuilds. */
+const ROLLUP_REBUILDS: Record<string, string[]> = {
+  '052_proxmox_rates_and_collector_state.sql': ['proxmox_stats_1m', 'proxmox_stats_1h'],
+};
 
 async function main(): Promise<void> {
   const scenario = process.argv[2];
@@ -160,6 +168,8 @@ async function runUpgrade(): Promise<void> {
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
+    await refreshRollups(pool);
+    const rollupsBefore = await captureRollupRows(pool);
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -171,6 +181,13 @@ async function runUpgrade(): Promise<void> {
 
     const after = await captureRowCounts(pool);
     assertRowCountsPreserved(before, after, checks);
+    // Before the refresh below, which would refill a tier the migrations emptied.
+    assertRollupRowsPreserved(
+      rollupsBefore,
+      await captureRollupRows(pool),
+      added.flatMap(file => ROLLUP_REBUILDS[file] ?? []),
+      checks
+    );
     await assertCompressedProxmoxChunk(pool, checks);
 
     await assertSchema(pool, checks);

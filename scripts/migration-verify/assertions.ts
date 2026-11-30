@@ -615,6 +615,59 @@ export function assertRowCountsPreserved(
   }
 }
 
+export type RollupSnapshot = Record<string, Map<string, Record<string, unknown>>>;
+
+/** Reads the materialization hypertable, since a real-time view recomputes a dropped region from raw and hides the loss. */
+export async function captureRollupRows(pool: Pool): Promise<RollupSnapshot> {
+  const snapshot: RollupSnapshot = {};
+  for (const tier of AGGREGATE_TIERS) {
+    const rows = new Map<string, Record<string, unknown>>();
+    const mat = await selectRow<{ name: string }>(
+      pool,
+      `SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS name
+       FROM timescaledb_information.continuous_aggregates WHERE view_name = $1`,
+      [tier.view]
+    );
+    if (mat) {
+      const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat.name} m`);
+      for (const { row } of result.rows) {
+        rows.set(JSON.stringify(['time', ...tier.keyColumns].map(column => row[column])), row);
+      }
+    }
+    snapshot[tier.view] = rows;
+  }
+  return snapshot;
+}
+
+export function assertRollupRowsPreserved(
+  before: RollupSnapshot,
+  after: RollupSnapshot,
+  rebuilt: readonly string[],
+  checks: Checks
+): void {
+  for (const [view, rows] of Object.entries(before)) {
+    const kept = after[view] ?? new Map<string, Record<string, unknown>>();
+    checks.equal(`${view} held rolled-up rows before the migrations`, rows.size > 0, true);
+    if (rebuilt.includes(view)) {
+      checks.equal(`${view} is empty after the migration that rebuilds it`, kept.size, 0);
+      continue;
+    }
+    let missing = 0;
+    let changed = 0;
+    for (const [key, row] of rows) {
+      const match = kept.get(key);
+      if (!match) missing += 1;
+      else if (Object.keys(row).some(column => JSON.stringify(row[column]) !== JSON.stringify(match[column]))) changed += 1;
+    }
+    checks.record(
+      `${view} kept every rolled-up row`,
+      missing === 0 && changed === 0,
+      `${missing} of ${rows.size} rows missing, ${changed} changed` +
+        (missing + changed > 0 ? '. A migration that rebuilds this tier on purpose belongs in ROLLUP_REBUILDS in run.ts' : '')
+    );
+  }
+}
+
 /**
  * Docker history reads resolve identity with `last(container_name, time)` over
  * whichever tier `resolveStatsTier` picks, and the retention cascade carries both
