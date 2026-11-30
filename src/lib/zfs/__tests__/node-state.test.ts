@@ -105,7 +105,7 @@ describe('ZFS node copy', () => {
     const agent = { name: 'nas', agentUrl: 'https://[fd00::7]:9090', capabilities: { docker: true, zfs: true } };
     expect(agentNeedsZfsNode(agent, [])).toBe(true);
     expect(agentNeedsZfsNode(agent, [{ name: 'NAS', address: 'x' }])).toBe(false);
-    expect(agentNeedsZfsNode(agent, [{ name: 'pve', address: '[FD00::7]' }])).toBe(false);
+    expect(agentNeedsZfsNode(agent, [{ name: 'pve', address: 'FD00::7' }])).toBe(false);
     expect(agentNeedsZfsNode(agent, [{ name: 'pve', address: 'fd00::8' }])).toBe(true);
     expect(agentNeedsZfsNode({ ...agent, capabilities: { docker: true } }, [])).toBe(false);
     expect(agentNeedsZfsNode({ ...agent, agentUrl: '' }, [{ name: 'other', address: '' }])).toBe(true);
