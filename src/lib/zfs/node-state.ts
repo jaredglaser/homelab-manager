@@ -109,5 +109,5 @@ export function agentNeedsZfsNode(
   }
   return !nodes.some((node) =>
     node.name.toLowerCase() === agent.name.toLowerCase()
-    || (agentHost !== null && node.address.replace(/^\[(.*)\]$/, '$1').toLowerCase() === agentHost));
+    || (agentHost !== null && node.address.toLowerCase() === agentHost));
 }

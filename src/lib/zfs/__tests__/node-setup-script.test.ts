@@ -31,6 +31,15 @@ function fakeBinary(name: string): string {
   return path;
 }
 
+/** A zombie counts as ended, since only its exit status is left for its parent to reap. */
+function isRunning(pid: number): boolean {
+  try {
+    return !readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/^.*\) /s, '').startsWith('Z');
+  } catch {
+    return false;
+  }
+}
+
 function run(script: string, command: string | undefined) {
   const env: Record<string, string> = { PATH: '/usr/bin:/bin' };
   if (command !== undefined) env.SSH_ORIGINAL_COMMAND = command;
@@ -100,25 +109,40 @@ describe('dispatcher', () => {
     }
   });
 
-  test.each([
-    ['a command that hangs', 'exec sleep 5', DISPATCH_EXIT_TIMEOUT],
-    ['a command that ignores SIGTERM, killing its process group', "trap '' TERM\nexec sleep 5", null],
-  ] as [string, string, number | null][])('ends %s on the node, so a hung read cannot pile up processes there', (_label, body, code) => {
-    const hanging = join(dir, `hang-${String(code)}`);
-    writeFileSync(hanging, `#!/bin/sh\n${body}\n`);
-    chmodSync(hanging, 0o755);
-    const limited = join(dir, `dispatch-limited-${String(code)}`);
-    writeFileSync(limited, buildDispatcherScript({ influxdb: [hanging], zpool: [hanging] }, { timeoutSeconds: 0.1, killAfterSeconds: 0.1 }));
-    for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
-      const startedAt = performance.now();
-      expect<number | null>(run(limited, command).code).toBe(code);
-      expect(performance.now() - startedAt).toBeLessThan(1000);
-    }
+  const timeouts = ['/usr/bin/timeout', '/usr/bin/gnutimeout', '/usr/lib/cargo/bin/coreutils/timeout']
+    .filter((path) => existsSync(path))
+    .map((path) => ({ path, version: Bun.spawnSync([path, '--version']).stdout.toString().split('\n')[0] }));
+
+  test('finds a timeout to run the dispatcher under', () => {
+    expect(timeouts.length).toBeGreaterThan(0);
+  });
+
+  describe.each(timeouts)('under $version ($path)', ({ path }) => {
+    test.each([
+      ['a command that hangs', 'exec sleep 5'],
+      ['a command that ignores SIGTERM', "trap '' TERM\nexec sleep 5"],
+    ])('ends %s on the node as a timeout, so a hung read cannot pile up processes there', (label, body) => {
+      const caseDir = mkdtempSync(join(dir, 'timeout-'));
+      mkdirSync(join(caseDir, 'bin'));
+      symlinkSync(path, join(caseDir, 'bin', 'timeout'));
+      const pidFile = join(caseDir, 'pid');
+      const hanging = join(caseDir, 'hang');
+      writeFileSync(hanging, `#!/bin/sh\necho $$ > ${pidFile}\n${body}\n`);
+      chmodSync(hanging, 0o755);
+      const limited = join(caseDir, 'dispatch');
+      writeFileSync(limited, buildDispatcherScript({ influxdb: [hanging], zpool: [hanging] }, { timeoutSeconds: 0.1, killAfterSeconds: 0.1 }));
+      for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
+        const startedAt = performance.now();
+        const result = Bun.spawnSync(['/bin/sh', limited], { env: { PATH: `${join(caseDir, 'bin')}:/usr/bin:/bin`, SSH_ORIGINAL_COMMAND: command } });
+        expect({ label, code: result.exitCode }).toEqual({ label, code: DISPATCH_EXIT_TIMEOUT });
+        expect(performance.now() - startedAt).toBeLessThan(1000);
+        expect(isRunning(Number(readFileSync(pidFile, 'utf8')))).toBe(false);
+      }
+    });
   });
 
   test('gives each command longer on the node than the app waits for it', () => {
-    expect(buildDispatcherScript()).toContain(`exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k 5 15 "$bin" --no-histograms`);
-    expect(buildDispatcherScript()).toContain(`exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k 5 15 "$bin" status -j --json-int`);
+    expect(buildDispatcherScript()).toContain(`timeout -k 5 15 /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"`);
   });
 
   test('exits with the missing status when zpool_influxdb is not installed', () => {
