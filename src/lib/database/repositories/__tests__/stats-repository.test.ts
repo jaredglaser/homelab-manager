@@ -5,7 +5,6 @@ import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 
 const NOW_MS = Date.now();
 
-/** The bound cutoff a history read of `seconds` passes when the clock stands at NOW_MS. */
 function cutoffFor(seconds: number): Date {
   return new Date(NOW_MS - seconds * 1000);
 }
