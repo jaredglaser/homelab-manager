@@ -36,12 +36,14 @@ let confirmResult: VerifyZfsNodeResult
 let verifyResult: VerifyZfsNodeResult
 const calls: { fn: string; data: unknown }[] = []
 const failing = new Set<string>()
+const hanging = new Set<string>()
 const refusals = new Map<string, Error>()
 const record = <T,>(fn: string, value: () => T) => (args?: { data?: unknown }) => {
   calls.push({ fn, data: args?.data })
   const refusal = refusals.get(fn)
   if (refusal) return Promise.reject(refusal)
   if (failing.has(fn)) return Promise.reject(new Error(`${fn} failed on the server`))
+  if (hanging.has(fn)) return new Promise<T>(() => {})
   return Promise.resolve(value())
 }
 
@@ -76,6 +78,7 @@ beforeEach(() => {
   setupScriptGone = false
   calls.length = 0
   failing.clear()
+  hanging.clear()
   refusals.clear()
   showToast.mockClear()
   createResult = { ok: true, node: makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null }), setupScript: '#!/bin/sh\necho setup\n' }
@@ -313,9 +316,8 @@ describe('ZfsNodesCard', () => {
     const rowText = () => screen.getByTestId('zfs-node-row-pve1').textContent
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
 
-    nodes = [makeNode({ state: 'unreachable', lastSuccessAt: lastData + 60_000 })]
+    await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
     await poll()
-    await waitFor(() => expect(rowText()).toContain(formatNoticeTime(lastData + 60_000, DEFAULT_SETTINGS.general.use12HourTime)))
     expect(statusLine()?.textContent).toBe("Can't reach pve1 over SSH on port 22.")
 
     nodes = [makeNode({ state: 'ok' })]
@@ -327,6 +329,55 @@ describe('ZfsNodesCard', () => {
     await poll()
     await waitFor(() => expect(rowText()).toContain('Unreachable'))
     expect(statusLine()).toBeNull()
+  })
+
+  it('drops a failed Check result once the node shows a read newer than the check, even with its state unchanged', async () => {
+    nodes = [makeNode({ state: 'ok' })]
+    verifyResult = { ok: false, failure: 'unreachable', fingerprint: null }
+    const { poll } = await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Check pve1 again'))
+    const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
+    await poll()
+    expect(statusLine()?.textContent).toBe("Can't reach pve1 over SSH on port 22.")
+
+    nodes = [makeNode({ state: 'ok', lastSuccessAt: lastData + 5_000 })]
+    await poll()
+    await waitFor(() => expect(statusLine()?.textContent).toBeUndefined())
+    expect(screen.getByTestId('zfs-node-row-pve1').textContent).toContain('Connected')
+  })
+
+  it('keeps a Check result that changed the node, by the state the list shows after the check, until the node changes again', async () => {
+    nodes = [makeNode({ state: 'unreachable' })]
+    const { poll } = await renderCard()
+    await screen.findByText('Unreachable')
+    nodes = [makeNode({ state: 'ok' })]
+    const user = setupUser()
+    await user.click(screen.getByLabelText('Check pve1 again'))
+    const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
+    await waitFor(() => expect(screen.getByTestId('zfs-node-row-pve1').textContent).toContain('Connected'))
+    expect(statusLine()?.textContent).toBe('Connected to pve1. Found 2 pools: rpool, tank.')
+    await poll()
+    expect(statusLine()?.textContent).toBe('Connected to pve1. Found 2 pools: rpool, tank.')
+
+    nodes = [makeNode({ state: 'unreachable' })]
+    await poll()
+    await waitFor(() => expect(statusLine()?.textContent).toBeUndefined())
+  })
+
+  it('settles the Check button with the check, while the node list is still refreshing', async () => {
+    nodes = [makeNode({ state: 'unreachable' })]
+    verifyResult = { ok: false, failure: 'unreachable', fingerprint: null }
+    await renderCard()
+    const check = await screen.findByLabelText('Check pve1 again')
+    hanging.add('listZfsNodes')
+    const user = setupUser()
+    await user.click(check)
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    await waitFor(() => expect((screen.getByLabelText('Check pve1 again') as HTMLButtonElement).disabled).toBe(false))
+    expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2)
   })
 
   it('lets an operator check a node again', async () => {
