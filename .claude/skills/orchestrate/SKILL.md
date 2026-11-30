@@ -28,7 +28,8 @@ A PR is approval-ready only when every acceptance criterion has a recorded resul
 ## 0. Start of session
 - **When you load this skill after a compaction:** read the handoff before anything else. It is the record, and the compaction summary is a note. For each PR, compare its current head commit with the one the handoff records. Where they differ, read the diff between the two before acting on that PR.
 - **Base clone:** the session's checkout of this repo. A session with more than one repository starts in their parent directory and does not run this repo's SessionStart hook, so do not rely on the working directory or on Docker already running. Find the checkout (`git rev-parse --show-toplevel`, or the directory that holds this skill's `.claude/`) and `cd` into it.
-- **Decisions:** read the decisions page's answers first (link and store are in `handoff.md`). After a restart, read a finished agent's report from its task transcript before re-dispatching anything.
+- **Decisions:** read the page's answers first (`ArtifactData` `list`, collection `answers`; link in `handoff.md`).
+- **After a restart:** read a finished agent's report from its task transcript before re-dispatching anything.
 - `mkdir -p /home/claude/work`, then start Docker and check the box from the base clone: `bash scripts/cloud/session-start.sh && bash scripts/cloud/env-check.sh`. The check reports the Bun pin, Docker, which stack images are cached, and which hosts are reachable. The proof types the box can produce today follow from it (section 2).
 - Run `nproc` and `free -g`. The memory rules in sections 4 and 5 assume a small box. Loosen them only if the box clearly has room.
 - **Records clone:** a separate records repo holds the handoff, criteria and evidence (section 9). The environment variable `HLM_RECORDS_REPO` names it as `owner/name`. Use the session's checkout of it, or clone it to `/home/claude/work/records`. If the session cannot reach the repo and has a tool for adding a repository to the session, add it with push access. If the variable is unset or the repo is still unreachable, stop and ask the maintainer where records go before doing anything else.
@@ -153,8 +154,8 @@ The maintainer reviews the evidence, not a summary of it.
 - Before the wrap-up, read every open PR's merge state and check runs at its head commit with the GitHub tools, and quote them. A PR that is behind, conflicted, or has a check that is not a success is not ready.
 
 ## 8. Talking to the maintainer
-- Relay each agent report as a short summary: state, what changed, open risks, and questions with options plus a recommendation.
-- **Decisions page:** every open decision goes on one standing page per session, never in the question tool. Copy `decisions.html` from this folder, fill its `Q` with the context, the options (what each changes, costs and locks in) and a recommendation, and publish it with the Artifact tool and `capabilities: {db: {}, user: {}}`. Add new questions to the same file and republish it. Chat names each question in one line with the link. Read the answers from the page's db (`ArtifactData` `list`, collection `answers`) and copy each word for word, dated, into the matching criteria file. Keep the merge order in `handoff.md`.
+- Relay each agent report as a short summary: state, what changed and open risks. Its questions go on the decisions page.
+- **Decisions page:** every open decision goes on one page per session, never in the question tool or in chat with options. Copy `decisions.html`, fill `Q` (never reuse an id; `rec:1` marks the recommendation) and publish it as `<repo> decisions` with `capabilities: {db: {}, user: {}}`. Add questions, or republish after a restart, to the same file and URL. Answered ones stay until the wrap-up; an empty `pick` is unanswered. Chat names each question in one line. Copy the answers (`ArtifactData` `list`, collection `answers`; a chat answer is also `set` on `answers/<id>`) word for word, dated, into the criteria file.
 - Propose a change to the cloud environment, such as an allowed host, with the environment tool. Repo settings such as rulesets cannot be changed from the session: give the maintainer the steps.
 - The maintainer reviews everything at once at the end. Get all PRs approval-ready, then send one wrap-up. For each PR the wrap-up leads with the criteria that are `fail` or `not run`, then links the evidence.
 
@@ -173,7 +174,7 @@ designs/                          design plans and the decisions made on them
 
 - The first line of `handoff.md` is the status line: `ACTIVE: <session URL>, since <date>` or `IDLE`.
 - Run `git pull --ff-only` before every write. Commit straight to `main` and push. If the pull shows that another session changed `handoff.md` while this one holds the role, stop and tell the maintainer.
-- Keep `handoff.md` current throughout, so a new session can resume without the old context. It carries the task, the merge order, the decisions page's link and where its answers are stored (its db, collection `answers`, one document per question id), each PR's tier, head commit, criteria and current results, open questions for the maintainer, and links to the evidence.
+- Keep `handoff.md` current throughout, so a new session can resume without the old context. It carries the task, the merge order, the decisions page's link (open questions live only there), each PR's tier, head commit, criteria and current results, and links to the evidence.
 - At the wrap-up, copy `handoff.md` to `archive/`, then set its status line to `IDLE`.
 - Questions and findings go to the maintainer in the session first. For a decision, a follow-up or an environment problem that is still open when the session ends, open an issue in the records repo from its matching template and link it from `handoff.md`.
 - Check `designs/` for a plan that covers the work before writing criteria for it.

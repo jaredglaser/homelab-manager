@@ -1,13 +1,7 @@
-<title>Open decisions</title>
+<title>Decisions</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;500;600&display=swap">
 <style>
-/* VOICE work
-   IDEA a decision docket: each item a filed card with its own tick box, the strip at top shows what is still open
-   PICTURE the docket strip of one cell per question, filled as each is answered, with the count
-   COLOUR white ground, ink #121212, red #e3120b for open items, slate #2e6f8e for answered, pale #e3ecf0 panels
-   TYPE Source Serif 4 600 display + Inter
-   LAYOUT title and strip across the top; cards in one column of max 860px, options side by side inside each */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e8eef1);--mut:light-dark(#4d5a61,#a3b1b8);--line:light-dark(#d5dde1,#2a3a42);--panel:light-dark(#eef3f5,#16242b);--red:light-dark(#c40f08,#ff6a5f);--slate:light-dark(#2e6f8e,#7cc0de);--pick:light-dark(#e3ecf0,#1d3440)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -17,10 +11,10 @@ body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-s
 h1{font:600 clamp(32px,5vw,46px)/1.05 "Source Serif 4",Georgia,serif;letter-spacing:-.02em;margin:0 0 10px}
 .lede{color:var(--mut);max-width:62ch;margin:0}
 .tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:13px;padding:3px 10px;margin-bottom:14px}
-.strip{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:6px;margin-top:22px}
+.strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px;margin-top:22px}
 .cell{border:1px solid var(--line);padding:8px 6px 6px;text-decoration:none;color:var(--ink);font-size:13px;display:flex;flex-direction:column;gap:6px;min-height:64px}
 .cell b{font:600 20px/1 "Source Serif 4",Georgia,serif}
-.cell i{font-style:normal;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell i{font-style:normal;color:var(--mut);font-size:12px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .cell.open{border-top:4px solid var(--red)}.cell.done{border-top:4px solid var(--slate);background:var(--pick)}
 .count{margin-top:12px;font-size:15px}.count b{font-variant-numeric:tabular-nums}
 .status{color:var(--mut);font-size:13px;margin-top:4px}
@@ -42,14 +36,13 @@ h1{font:600 clamp(32px,5vw,46px)/1.05 "Source Serif 4",Georgia,serif;letter-spac
 .od{font-size:14px;color:var(--mut)}
 textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);padding:8px 10px;width:100%;min-height:44px;margin-top:10px;resize:vertical}
 .foot{color:var(--mut);font-size:13px;margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
-@media(max-width:600px){.strip{grid-template-columns:repeat(5,minmax(0,1fr))}.cell i{display:none}}
-@media(max-width:900px) and (min-width:601px){.strip{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@media(max-width:600px){.cell i{display:none}}
 </style>
 
 <div class="band"><div class="wrap">
   <span class="tab">homelab-manager</span>
-  <h1 id="title">Decisions waiting on you</h1>
-  <p class="lede">Each card has the context, the options with what they change and cost, and my pick. Click an option and it is saved here; add a note if you want something else. Work continues on everything that does not depend on an answer.</p>
+  <h1 id="title">Decisions for this session</h1>
+  <p class="lede">Each card has the context, the options with what they change and cost, and my pick. Click an option and it is saved here; add a note if you want something else. Answered questions stay here until the session ends. Work continues on everything that does not depend on an answer.</p>
   <div class="strip" id="strip"></div>
   <div class="count" id="count"></div>
   <div class="status" id="status">Answers are kept in this browser until the page connects.</div>
@@ -59,37 +52,38 @@ textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);borde
 <script>
 {
 const Q = [
- {id:'q1',                                   /* stable id, also the answers document id: q1, q2, ... never reused */
-  pr:'#123',                                 /* PR the question belongs to, or "new PR" or "session" */
-  short:'Three-word label',                  /* shown in the strip at the top */
+ {id:'q1',                                   /* never reuse an id */
+  pr:'#123',
+  short:'Three-word label',
   q:'The question, in one sentence, ending in a question mark.',
   ctx:'What the maintainer needs to decide: the situation, what was found, and what each answer would affect. Self-contained.',
   opts:[
-   {k:'A',                                   /* option key, saved as the answer */
+   {k:'A',
     t:'Short option title',
     d:'What this option changes, what it costs and what it locks in.',
-    rec:1},                                  /* rec:1 marks the recommended option; omit it on the others */
+    rec:1},
    {k:'B',t:'Short option title',d:'What this option changes, what it costs and what it locks in.'}
   ]}
 ];
 
-const state={};
+const state={},touched={};
 let db=null;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function load(){try{Object.assign(state,JSON.parse(localStorage.getItem('open-decisions')||'{}'))}catch(e){}}
 function keep(){try{localStorage.setItem('open-decisions',JSON.stringify(state))}catch(e){}}
 function render(){
+  const a=document.activeElement,fid=a&&a.dataset&&a.dataset.note,ss=fid?a.selectionStart:0,se=fid?a.selectionEnd:0;
   const done=Q.filter(q=>state[q.id]&&state[q.id].pick).length;
   $('strip').innerHTML=Q.map((q,i)=>{const s=state[q.id];const ok=s&&s.pick;return `<a class="cell ${ok?'done':'open'}" href="#${q.id}"><b>${i+1}</b><i>${ok?esc(s.pick)+' · ':''}${esc(q.short)}</i></a>`}).join('');
-  $('title').textContent=Q.length===1?'One decision waiting on you':Q.length+' decisions waiting on you';
-  $('count').innerHTML=`<b>${done}</b> of ${Q.length} answered`;
+  $('count').innerHTML=`<b>${Q.length-done}</b> open, <b>${done}</b> answered`;
   $('cards').innerHTML=Q.map((q,i)=>{const s=state[q.id]||{};return `<section class="card" id="${q.id}">
     <div class="meta"><span class="n">${i+1}</span><span class="pill">${esc(q.pr)}</span><span class="pill ${s.pick?'ok':'todo'}">${s.pick?'Answered: '+esc(s.pick):'Open'}</span></div>
     <h2>${esc(q.q)}</h2><p class="ctx">${esc(q.ctx)}</p>
     <div class="opts">${q.opts.map(o=>`<button type="button" class="opt" data-q="${q.id}" data-k="${o.k}" aria-pressed="${s.pick===o.k}"><span class="oh"><span class="ok2">${o.k}</span><span>${esc(o.t)}</span>${o.rec?'<span class="rec">my pick</span>':''}</span><span class="od">${esc(o.d)}</span></button>`).join('')}</div>
     <textarea id="note-${q.id}" data-note="${q.id}" placeholder="A note, a condition or different wording (optional)" aria-label="Note for decision ${i+1}">${esc(s.note||'')}</textarea>
   </section>`}).join('');
+  if(fid){const t=$('note-'+fid);if(t){t.focus();t.setSelectionRange(ss,se)}}
 }
 let timers={};
 function save(id){
@@ -104,13 +98,13 @@ function save(id){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('.opt');if(!b)return;
-  const id=b.dataset.q,k=b.dataset.k;state[id]=state[id]||{};
+  const id=b.dataset.q,k=b.dataset.k;state[id]=state[id]||{};touched[id]=1;
   state[id].pick=state[id].pick===k?'':k;
   const y=window.scrollY;render();window.scrollTo(0,y);save(id);
 });
 document.addEventListener('input',e=>{
   const id=e.target.dataset&&e.target.dataset.note;if(!id)return;
-  state[id]=state[id]||{};state[id].note=e.target.value;save(id);
+  state[id]=state[id]||{};touched[id]=1;state[id].note=e.target.value;save(id);
 });
 load();render();
 if(window.claude&&typeof window.claude.use==='function'){
@@ -120,8 +114,8 @@ if(window.claude&&typeof window.claude.use==='function'){
     db=d;
     return d.collection('answers').get().then(snap=>{
       clearTimeout(t);
-      (snap.docs||[]).forEach(doc=>{const v=doc.data();state[doc.id]={pick:v.pick||'',note:v.note||''}});
-      keep();render();$('status').textContent='Your answers save to this page.';
+      (snap.docs||[]).forEach(doc=>{if(touched[doc.id])return;const v=doc.data();state[doc.id]={pick:v.pick||'',note:v.note||''}});
+      keep();render();Object.keys(touched).forEach(save);$('status').textContent='Your answers save to this page.';
     });
   }).catch(()=>{clearTimeout(t);$('status').textContent='Kept in this browser only.'});
 }
