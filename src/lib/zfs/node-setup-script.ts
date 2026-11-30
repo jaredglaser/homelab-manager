@@ -8,8 +8,10 @@ export const ZFS_STATUS_COMMAND = 'zpool status -j --json-int';
 
 export const DISPATCH_EXIT_MISSING = 127;
 export const DISPATCH_EXIT_REFUSED = 126;
-/** The dispatcher exits with this, and only this, when its timeout stopped the command. */
+/** Its timeout ending the command, a 125 or 137 from any cause, or the command's own 124: the collector reads each as a hung read. */
 export const DISPATCH_EXIT_TIMEOUT = 124;
+/** Not 127, which the app reads as zpool_influxdb missing. */
+export const DISPATCH_EXIT_NO_TIMEOUT = 69;
 
 export interface DispatcherLimits {
   /** The collector sets no timeout of its own, so this is what ends its hung reads. The probe gives up first, at 10 s. */
@@ -27,11 +29,13 @@ export interface DispatcherPaths {
   /** Proxmox links it into /bin. Upstream packages install it under /usr/lib/zfs-linux. */
   influxdb: readonly string[];
   zpool: readonly string[];
+  timeout: readonly string[];
 }
 
 export const DEFAULT_DISPATCHER_PATHS: DispatcherPaths = {
   influxdb: ['/bin/zpool_influxdb', '/usr/lib/zfs-linux/zpool_influxdb'],
   zpool: ['/usr/sbin/zpool', '/sbin/zpool'],
+  timeout: ['/usr/bin/timeout', '/bin/timeout'],
 };
 
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/;
@@ -48,11 +52,17 @@ export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHE
   return `#!/bin/sh
 # Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user and refuses the rest.
 run_read() {
-  timeout -k ${limits.killAfterSeconds} ${limits.timeoutSeconds} /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"
-  status=$?
-  # GNU timeout dies by its own SIGKILL (137), uutils exits 137, and uutils 0.2 (Ubuntu 25.10) exits 125 when -k ends a command.
-  case $status in 125|137) exit ${DISPATCH_EXIT_TIMEOUT} ;; esac
-  exit $status
+  for limit in ${pathList(paths.timeout)}; do
+    if [ -x "$limit" ]; then
+      "$limit" -k ${limits.killAfterSeconds} ${limits.timeoutSeconds} /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"
+      status=$?
+      # GNU timeout dies by its own SIGKILL (137), uutils 0.10 exits 137, and uutils 0.0.24 and 0.2.2 exit 125 when -k is given and the command obeyed SIGTERM.
+      case $status in 125|137) exit ${DISPATCH_EXIT_TIMEOUT} ;; esac
+      exit $status
+    fi
+  done
+  echo 'timeout is not installed on this node.' >&2
+  exit ${DISPATCH_EXIT_NO_TIMEOUT}
 }
 case "\${SSH_ORIGINAL_COMMAND-}" in
   '${ZFS_INFLUXDB_COMMAND}')
