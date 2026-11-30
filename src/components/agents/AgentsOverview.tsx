@@ -47,7 +47,8 @@ export type AgentsOverviewProps = {
   feedbackByHost: Record<number, AgentRowFeedback>
   onUpdate: (hostId: number) => void
   onRetry: () => void
-  zfsNodes?: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[]
+  /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
+  zfsNodes?: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
 }
 
 const STATUS_BADGE: Record<AgentInventoryEntry['status'], { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
@@ -241,7 +242,7 @@ export function AgentsOverviewView({
           agent={agent}
           busy={busyByHost[agent.id]}
           feedback={feedbackByHost[agent.id]}
-          needsZfsNode={agentNeedsZfsNode(agent, zfsNodes)}
+          needsZfsNode={zfsNodes !== null && agentNeedsZfsNode(agent, zfsNodes)}
           onUpdate={() => onUpdate(agent.id)}
         />
       ))}
@@ -318,7 +319,7 @@ export default function AgentsOverview() {
     })
   }, [])
 
-  const { data: zfsNodes = [] } = useZfsNodes()
+  const { data: zfsNodes } = useZfsNodes()
   const { data: agents = [], isLoading, isError } = useQuery({
     queryKey: AGENTS_INVENTORY_QUERY_KEY,
     queryFn: async () => {
@@ -411,7 +412,7 @@ export default function AgentsOverview() {
         feedbackByHost={feedbackByHost}
         onUpdate={(hostId) => updateMutation.mutate(hostId)}
         onRetry={() => void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })}
-        zfsNodes={zfsNodes}
+        zfsNodes={zfsNodes ?? null}
       />
     </div>
   )
