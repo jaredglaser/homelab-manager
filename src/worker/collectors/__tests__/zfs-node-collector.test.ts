@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
 import { createZfsNodeSchema } from '@/data/zfs/schemas';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
+import { DISPATCH_EXIT_TIMEOUT } from '@/lib/zfs/node-setup-script';
 import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '@/lib/zfs/ssh-transport';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTicker } from '@/lib/test/fake-zfs-ssh';
 import { mockSetTimeout, type CapturedTimer, type TimerMock } from '@/lib/test/mock-timers';
@@ -630,6 +631,53 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures).toHaveLength(0);
     expect(transport.sessions).toHaveLength(1);
     expect(transport.sessions[0].statusCalls).toBe(2);
+  });
+
+  test('shows a hung read, not a failed one, when the node stops a zpool_influxdb run at its time limit', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const transport = new FakeZfsTransport({
+      status: OK(TANK_STATUS),
+      influx: (run) => ({ code: DISPATCH_EXIT_TIMEOUT, stdout: poolLine('tank', run + 1, run), stderr: '' }),
+    });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await h.steps(4);
+    await waitForCondition(() => h.samples.length >= 3);
+    h.controller.abort();
+    await run;
+    const logged = errors.mock.calls.filter(([message]) => String(message).includes('ran past the time limit on the node'));
+    errors.mockRestore();
+
+    expect(h.failures).toEqual([['timeout', null]]);
+    expect(h.samples.every((rows) => pool(rows)?.readOpsPerSec === null && pool(rows)?.state === 'ONLINE')).toBe(true);
+    expect(logged).toHaveLength(1);
+  });
+
+  test('keeps the session and the last layout when the node stops a zpool status run at its time limit', async () => {
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (run) => poolLine('tank', run + 1, run) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    await waitForCondition(() => transport.sessions[0]?.statusCalls === 1);
+    transport.behaviour.status = { code: DISPATCH_EXIT_TIMEOUT, stdout: '', stderr: '' };
+    await h.steps(7);
+    await waitForCondition(() => h.samples.length >= 6 && transport.sessions[0].statusCalls === 2);
+    h.controller.abort();
+    await run;
+
+    expect(h.failures).toHaveLength(0);
+    expect(transport.sessions).toHaveLength(1);
+    expect(pool(h.samples.at(-1)!)).toMatchObject({ readOpsPerSec: 1, state: 'ONLINE' });
+  });
+
+  test('tells a node on OpenZFS 2.2 or older that it needs 2.3, and retries it slowly', async () => {
+    const transport = new FakeZfsTransport({ status: { code: 2, stdout: '', stderr: "invalid option 'j'\nusage:\n" }, influx: () => poolLine('tank', 1, 1) });
+    const h = harness(transport);
+    const failed = h.nextFailure();
+    const timer = await captureBackoff(() => void h.collector.run());
+    await failed;
+    expect(h.failures[0]).toEqual(['openzfs_too_old', null]);
+    expect(timer.delayMs).toBe(ZFS_SLOW_RETRY_MS);
+    h.controller.abort();
   });
 
   test('ends a session whose zpool_influxdb prints past the output cap', async () => {
