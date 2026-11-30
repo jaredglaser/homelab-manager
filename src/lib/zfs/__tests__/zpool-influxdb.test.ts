@@ -8,7 +8,7 @@ const FIXTURES = join(import.meta.dir, 'fixtures');
 function fixture(version: string, sample: number): string[] {
   return readFileSync(join(FIXTURES, `zpool-influxdb-${version}-sample${sample}.txt`), 'utf-8')
     .split('\n')
-    .filter((line) => line !== '' && !line.startsWith('#'));
+    .filter((line) => line !== '');
 }
 
 function stats(raw: string): ZpoolStatsLine {
@@ -27,7 +27,7 @@ const COUNTERS = 'alloc=10u,free=20u,size=30u,read_bytes=40u,read_errors=1u,read
 describe('parseInfluxLine', () => {
   test('reads a leaf line with escaped tags and exact 64-bit counters', () => {
     expect(parseInfluxLine(
-      'zpool_stats,name=my\\ pool,state=ONLINE,path=/dev/a\\,b\\=c\\\\d,vdev=root/mirror-0/disk-1 alloc=0u,free=0u,size=0u,read_bytes=18446744073709551615u,read_errors=1u,read_ops=2u,write_bytes=3u,write_errors=4u,write_ops=5u,checksum_errors=6u,fragmentation=0u,slow_ios=9u 1764240000000000000',
+      'zpool_stats,name=my\\ pool,state=ONLINE,path=/dev/a\\,b\\=c\\\\d,vdev=root/mirror-0/disk-1 alloc=0u,free=0u,size=0u,read_bytes=18446744073709551615u,read_errors=1u,read_ops=2u,write_bytes=3u,write_errors=4u,write_ops=5u,checksum_errors=6u,fragmentation=0u,slow_ios=9u 1764240000123456789',
     )).toEqual({
       kind: 'stats',
       line: {
@@ -35,7 +35,7 @@ describe('parseInfluxLine', () => {
         vdev: 'root/mirror-0/disk-1',
         path: '/dev/a,b=c\\d',
         state: 'ONLINE',
-        timestampNs: 1764240000000000000n,
+        timestampNs: 1764240000123456789n,
         allocBytes: 0n,
         freeBytes: 0n,
         readOps: 2n,
@@ -61,12 +61,14 @@ describe('parseInfluxLine', () => {
   test('passes over measurements it does not use', () => {
     expect(parseInfluxLine('zpool_scan_stats,function=scrub,name=tank,state=finished pct_done=100.00 1')).toEqual({ kind: 'other' });
     expect(parseInfluxLine('zpool_latency,name=tank,vdev=root total_read_1us=0u 1')).toEqual({ kind: 'other' });
+    expect(parseInfluxLine(`zpool_stats_extra,name=tank,state=ONLINE,vdev=root ${COUNTERS} 1`)).toEqual({ kind: 'other' });
   });
 
   test.each([
     ['one section', 'garbage', 'expected 3 sections, found 1'],
     ['a line cut short', 'zpool_stats,name=tank,state=ONLINE,vdev=root alloc=1u', 'expected 3 sections, found 2'],
     ['a tag without a value', `zpool_stats,name,state=ONLINE,vdev=root ${COUNTERS} 1`, 'unreadable tag'],
+    ['a tag with a second unescaped =', `zpool_stats,name=tank=x,state=ONLINE,vdev=root ${COUNTERS} 1`, 'unreadable tag'],
     ['a field without a value', 'zpool_stats,name=tank,state=ONLINE,vdev=root alloc 1', 'unreadable field'],
     ['a timestamp that is not a number', `zpool_stats,name=tank,state=ONLINE,vdev=root ${COUNTERS} notatime`, 'unreadable timestamp'],
     ['no pool name', `zpool_stats,state=ONLINE,vdev=root ${COUNTERS} 1`, 'missing name, vdev or state tag'],

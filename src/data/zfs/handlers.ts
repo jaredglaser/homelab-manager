@@ -1,9 +1,9 @@
 import type { NewZfsNode, ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
-import { ZfsNodeNameTakenError } from '@/lib/database/repositories/zfs-node-repository';
+import { ZfsNodeNameTakenError, zfsNodeSshTarget } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure, ZfsNodeSummary } from '@/lib/zfs/node-state';
 import { buildSetupScript } from '@/lib/zfs/node-setup-script';
 import { scanHostKey, verifyNode } from '@/lib/zfs/node-probe';
-import type { ZfsSshTarget, ZfsSshTransport, ZfsTimer } from '@/lib/zfs/ssh-transport';
+import type { ZfsSshTransport, ZfsTimer } from '@/lib/zfs/ssh-transport';
 
 export interface ZfsNodeRepo {
   list(): Promise<ZfsNodeSummary[]>;
@@ -38,10 +38,6 @@ export type VerifyZfsNodeResult =
   | { ok: true; pools: string[] }
   | { ok: false; failure: ZfsNodeFailure | 'not_found' | 'not_confirmed'; fingerprint: string | null };
 
-function target(node: ZfsNodeConnection): ZfsSshTarget {
-  return { host: node.address.replace(/^\[(.*)\]$/, '$1'), port: node.port, username: node.username, privateKey: node.privateKey };
-}
-
 export async function handleListZfsNodes(deps: Pick<ZfsNodeHandlerDeps, 'repo'>): Promise<ZfsNodeSummary[]> {
   return deps.repo.list();
 }
@@ -71,7 +67,7 @@ export async function handleGetZfsNodeSetupScript(deps: Pick<ZfsNodeHandlerDeps,
 export async function handleScanZfsNodeHostKey(deps: ZfsNodeHandlerDeps, data: { id: number }): Promise<ScanZfsNodeResult> {
   const node = await deps.repo.getConnection(data.id);
   if (!node) return { ok: false, failure: 'not_found' };
-  const scan = await scanHostKey(deps.transport, target(node));
+  const scan = await scanHostKey(deps.transport, zfsNodeSshTarget(node));
   if (!scan.ok && scan.failure === 'no_ed25519_key' && node.hostKeyFingerprint !== null) return { ok: false, failure: 'host_key_changed' };
   if (!scan.ok) return scan;
   if (scan.fingerprint === node.hostKeyFingerprint) return { ok: true, fingerprint: scan.fingerprint, confirmed: true };
@@ -85,7 +81,7 @@ export async function handleScanZfsNodeHostKey(deps: ZfsNodeHandlerDeps, data: {
  */
 async function verify(deps: ZfsNodeHandlerDeps, node: ZfsNodeConnection, recordFailure: boolean): Promise<VerifyZfsNodeResult> {
   if (node.hostKeyFingerprint === null) return { ok: false, failure: 'not_confirmed', fingerprint: null };
-  const result = await verifyNode(deps.transport, target(node), node.hostKeyFingerprint, deps.probeTimer);
+  const result = await verifyNode(deps.transport, zfsNodeSshTarget(node), node.hostKeyFingerprint, deps.probeTimer);
   if (result.ok) {
     await deps.repo.recordVerified(node.id);
     return result;

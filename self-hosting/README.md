@@ -150,7 +150,7 @@ All configuration is done via environment variables in your `.env` file. The com
 | `POSTGRES_DB` | Database name |
 | `POSTGRES_USER` | Database user |
 | `POSTGRES_PASSWORD` | Database password |
-| `MASTER_KEY` or `MASTER_KEY_FILE` | Base64-encoded 256-bit key for at-rest encryption of stack secrets, agent keypairs, git tokens and Proxmox token secrets. Set exactly one. Generate with `openssl rand -base64 32`. `MASTER_KEY_FILE` points at a file *inside the container*, so it also requires adding a matching volume mount to the `worker` and `web` services in the compose file. See [Master Key Rotation](#master-key-rotation) and [Backup and Restore](#backup-and-restore) before you rely on it: losing this key permanently orphans everything encrypted with it. |
+| `MASTER_KEY` or `MASTER_KEY_FILE` | Base64-encoded 256-bit key for at-rest encryption of stack secrets, agent keypairs, git tokens, Proxmox token secrets and ZFS node keys. Set exactly one. Generate with `openssl rand -base64 32`. `MASTER_KEY_FILE` points at a file *inside the container*, so it also requires adding a matching volume mount to the `worker` and `web` services in the compose file. See [Master Key Rotation](#master-key-rotation) and [Backup and Restore](#backup-and-restore) before you rely on it: losing this key permanently orphans everything encrypted with it. |
 
 ### Web Server
 

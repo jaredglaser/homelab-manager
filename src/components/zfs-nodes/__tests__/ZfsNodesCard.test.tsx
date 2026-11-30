@@ -104,6 +104,20 @@ describe('ZfsNodesCard', () => {
     expect(screen.queryByLabelText('Confirm host key of pve4')).toBeNull()
   })
 
+  it('shows an IPv6 address in brackets before its port, and a host name without them', async () => {
+    nodes = [makeNode({ address: 'fd00::5' }), makeNode({ id: 2, name: 'pve2', address: 'pve2.lan', port: 2222 })]
+    await renderCard()
+    expect(await screen.findByText('[fd00::5]:22')).toBeDefined()
+    expect(screen.getByText('pve2.lan:2222')).toBeDefined()
+  })
+
+  it('marks a node on OpenZFS 2.2 or older with its own badge and notice', async () => {
+    nodes = [makeNode({ state: 'openzfs_too_old', lastSuccessAt: null })]
+    await renderCard()
+    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe('pve1 runs OpenZFS 2.2 or older. Reading it needs OpenZFS 2.3 or later (Proxmox VE 9).')
+    expect(screen.getByText('OpenZFS too old')).toBeDefined()
+  })
+
   it('walks through adding a node: details, setup script, host key confirm, connected', async () => {
     await renderCard()
     const user = setupUser()

@@ -9,6 +9,7 @@ export const ZFS_NODE_STATES = [
   'error',
   'key_unreadable',
   'no_ed25519_key',
+  'openzfs_too_old',
 ] as const;
 export type ZfsNodeState = (typeof ZFS_NODE_STATES)[number];
 
@@ -73,6 +74,8 @@ function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>): st
       return `Reading ZFS on ${name} failed. Run the setup script on the node again, then check the worker logs if it keeps failing.`;
     case 'no_ed25519_key':
       return `${name} has no ed25519 SSH host key, which the app needs. Run \`ssh-keygen -A\` on the node as root, then run the setup script again.`;
+    case 'openzfs_too_old':
+      return `${name} runs OpenZFS 2.2 or older. Reading it needs OpenZFS 2.3 or later (Proxmox VE 9).`;
     case 'key_unreadable':
       return `The app can't read its saved key for ${name}, so collection stopped. Check that the worker has the master key the key was saved with.`;
   }

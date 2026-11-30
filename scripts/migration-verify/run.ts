@@ -9,9 +9,10 @@
  *               nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
- *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
- *               window and waits on them, delete that window row in a second transaction, apply
- *               the new migrations, and commit the delete once they wait on it
+ *               aggregates' locks, start the refresh policy of every `_1m` rollup the new
+ *               migrations drop so each registers its window and waits on them, delete those
+ *               window rows in a second transaction, apply the new migrations, and commit the
+ *               delete once they wait on it
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if

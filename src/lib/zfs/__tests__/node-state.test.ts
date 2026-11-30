@@ -94,6 +94,7 @@ describe('ZFS node copy', () => {
       'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing.',
     );
     expect(notice('pending', null)).toBe(ZFS_NODE_PENDING_MESSAGE);
+    expect(notice('openzfs_too_old', null)).toBe('pve1 runs OpenZFS 2.2 or older. Reading it needs OpenZFS 2.3 or later (Proxmox VE 9).');
     expect(notice('no_ed25519_key', null)).toBe(notice('no_ed25519_key'));
     expect(notice('no_ed25519_key')).toBe(
       'pve1 has no ed25519 SSH host key, which the app needs. Run `ssh-keygen -A` on the node as root, then run the setup script again.',

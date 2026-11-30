@@ -3,12 +3,18 @@ import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { decryptValue, encryptValue } from '@/lib/crypto/encrypted-value';
 import { parseRowEnum } from '@/lib/database/repositories/row-enum';
 import { ZFS_NODE_STATES, type ZfsNodeFailure, type ZfsNodeSummary } from '@/lib/zfs/node-state';
+import type { ZfsSshTarget } from '@/lib/zfs/ssh-transport';
 
 export const ZFS_NODES_NOTIFY_CHANNEL = 'zfs_nodes_change';
 
 export interface ZfsNodeConnection extends ZfsNodeSummary {
   username: string;
   privateKey: string;
+}
+
+/** The stored address is what ssh2 connects to: the schema stores an IPv6 address without its brackets. */
+export function zfsNodeSshTarget(node: Pick<ZfsNodeConnection, 'address' | 'port' | 'username' | 'privateKey'>): ZfsSshTarget {
+  return { host: node.address, port: node.port, username: node.username, privateKey: node.privateKey };
 }
 
 export interface NewZfsNode {

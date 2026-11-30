@@ -24,6 +24,7 @@ const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'd
   error: { label: 'Read failed', variant: 'destructive' },
   key_unreadable: { label: 'Key unreadable', variant: 'destructive' },
   no_ed25519_key: { label: 'No ed25519 host key', variant: 'destructive' },
+  openzfs_too_old: { label: 'OpenZFS too old', variant: 'destructive' },
 }
 
 export const ZFS_NODE_REMOVE_FAILED_MESSAGE = "Couldn't remove the node. Reload the page and try again."
@@ -62,7 +63,7 @@ function NodeRow({
             <p className="text-sm font-semibold truncate">{node.name}</p>
             <Badge variant={badge.variant} className="text-[10px]">{badge.label}</Badge>
           </div>
-          <span className="text-xs font-mono text-muted-foreground block truncate">{node.address}:{node.port}</span>
+          <span className="text-xs font-mono text-muted-foreground block truncate">{node.address.includes(':') ? `[${node.address}]` : node.address}:{node.port}</span>
           {node.hostKeyFingerprint && (
             <span className="text-[11px] font-mono text-muted-foreground block truncate" title="Confirmed host key">{node.hostKeyFingerprint}</span>
           )}
