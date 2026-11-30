@@ -6,6 +6,8 @@ import { DeployRepository } from '@/lib/database/repositories/deploy-repository'
 import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
 import { StatsRepository } from '@/lib/database/repositories/stats-repository';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
+import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
+import { ProxmoxConnectionLimitError, ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import {
   ACTIVE_CONTAINER,
   TLS_HOST,
@@ -21,6 +23,11 @@ import {
   PROXMOX_CLUSTER_ENTITY,
   PROXMOX_HOST,
   PROXMOX_STORAGE_ENTITY,
+  RATE_COLUMNS,
+  RATE_GUEST,
+  rateCountColumn,
+  COMPRESSED_PROXMOX,
+  PROXMOX_STATE_PROBE_ID,
   REMOVED_COLUMNS,
   SPARSE_HOUR,
   ZFS_ENTITIES,
@@ -228,6 +235,11 @@ export interface TierProbe {
   key: string[];
   weightedAverageColumns: string[];
   lastValueColumns: string[];
+  /**
+   * The tier column counting the rows that carry this probe's weighted columns, when those columns
+   * can be NULL on rows that still count in `sample_count`. The hourly tier weights by it instead.
+   */
+  weightColumn?: string;
 }
 
 /**
@@ -298,8 +310,6 @@ const PROXMOX_PROBES: TierProbe[] = [
       'max_disk',
       'uptime',
       'vmid',
-      'netin',
-      'netout',
     ],
   },
   {
@@ -312,6 +322,12 @@ const PROXMOX_PROBES: TierProbe[] = [
     weightedAverageColumns: [],
     lastValueColumns: ['cluster_version'],
   },
+  ...RATE_COLUMNS.map((column): TierProbe => ({
+    key: [RATE_GUEST.host, RATE_GUEST.entityType, RATE_GUEST.entityId],
+    weightedAverageColumns: [column],
+    lastValueColumns: [],
+    weightColumn: rateCountColumn(column),
+  })),
 ];
 
 export const AGGREGATE_TIERS: AggregateTier[] = [
@@ -370,6 +386,11 @@ export const AGGREGATE_TIERS: AggregateTier[] = [
     probes: PROXMOX_PROBES,
   },
 ];
+
+/** What one source row weighs for this probe: raw rows count once, `_1m` rows carry the probe's count. */
+function probeSourceWeight(tier: AggregateTier, probe: TierProbe): string {
+  return tier.sourceWeight === '1' ? '1' : (probe.weightColumn ?? tier.sourceWeight);
+}
 
 function viewColumnFor(tier: AggregateTier, column: string): string {
   return tier.weightedColumnShape === 'weighted_sum' ? `${column}_sum` : column;
@@ -495,7 +516,7 @@ export async function assertSchema(pool: Pool, checks: Checks): Promise<void> {
   );
 
   await assertCompressionSettings(pool, checks);
-  await assertNoRetentionPolicies(pool, checks);
+  await assertStatsPolicies(pool, checks);
 }
 
 async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<void> {
@@ -511,22 +532,30 @@ async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<vo
   }
 }
 
-/**
- * Migration 007 removed the 7-day retention policies. A policy reintroduced by
- * accident would silently delete the 31-day-old idle-container rows this
- * fixture depends on, which is the failure this check exists to catch.
- */
-async function assertNoRetentionPolicies(pool: Pool, checks: Checks): Promise<void> {
-  const withRetention = await selectColumn<string>(
-    pool,
-    `SELECT hypertable_name FROM timescaledb_information.jobs
-     WHERE proc_name = 'policy_retention' AND hypertable_name IS NOT NULL`
+/** Each refresh window has to sit inside its source's retention, or a refresh deletes rolled-up history. */
+async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
+  const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
+    `SELECT
+       j.proc_name,
+       COALESCE(ca.view_name, j.hypertable_name) AS target,
+       (j.config->>'drop_after')::interval::text AS drop_after,
+       (j.config->>'start_offset')::interval::text AS start_offset
+     FROM timescaledb_information.jobs j
+     LEFT JOIN timescaledb_information.continuous_aggregates ca
+       ON ca.materialization_hypertable_schema = j.hypertable_schema
+      AND ca.materialization_hypertable_name = j.hypertable_name
+     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
-  checks.equal(
-    'no retention policy on stats hypertables',
-    withRetention.filter(name => EXPECTED_HYPERTABLES.includes(name)).join(',') || 'none',
-    'none'
-  );
+  const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
+    policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
+
+  for (const source of ROLLUP_SOURCES) {
+    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
+    checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
+    checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
+    checks.equal(`${source}_1m refreshes 6 hours back`, setting('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
+    checks.equal(`${source}_1h refreshes 3 days back`, setting('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
+  }
 }
 
 export interface RowCountSnapshot {
@@ -560,6 +589,11 @@ export async function captureRowCounts(pool: Pool): Promise<RowCountSnapshot> {
     pool,
     'SELECT count(*) FROM proxmox_stats WHERE host = $1',
     [PROXMOX_HOST]
+  );
+  snapshot['proxmox_stats/compressed'] = await count(
+    pool,
+    'SELECT count(*) FROM proxmox_stats WHERE host = $1',
+    [COMPRESSED_PROXMOX.host]
   );
   snapshot['managed_hosts'] = await count(pool, 'SELECT count(*) FROM managed_hosts');
   snapshot['entity_metadata'] = await count(pool, 'SELECT count(*) FROM entity_metadata WHERE value IS NOT NULL');
@@ -618,109 +652,12 @@ export async function assertIdleContainerIdentity(pool: Pool, checks: Checks): P
   );
 }
 
-/**
- * `runStatsRollupBackfill` swallows a per-source failure and only skips that source's retention,
- * so an empty view or a missing policy is how a failed refresh surfaces.
- */
-export async function assertRollupBackfill(pool: Pool, checks: Checks): Promise<void> {
+/** An empty tier would let every value comparison below pass against nothing. */
+export async function assertRollupsMaterialized(pool: Pool, checks: Checks): Promise<void> {
   for (const tier of AGGREGATE_TIERS) {
     const rows = await count(pool, `SELECT count(*) FROM ${tier.view}`);
-    checks.equal(`${tier.view} was materialized by the backfill`, rows > 0, true);
+    checks.equal(`${tier.view} holds rolled-up rows`, rows > 0, true);
   }
-
-  await assertBackfillReachedFullHistory(pool, checks);
-  await assertNoFailedRetentionJobs(pool, checks);
-
-  const policies = await pool.query<{ target: string; drop_after: string }>(
-    `SELECT
-       COALESCE(ca.view_name, j.hypertable_name) AS target,
-       CASE
-         WHEN (j.config->>'drop_after')::interval = INTERVAL '24 hours' THEN '24 hours'
-         WHEN (j.config->>'drop_after')::interval = INTERVAL '30 days' THEN '30 days'
-         ELSE COALESCE(j.config->>'drop_after', 'unset')
-       END AS drop_after
-     FROM timescaledb_information.jobs j
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE j.proc_name = 'policy_retention'`
-  );
-  const dropAfter = new Map(policies.rows.map(row => [row.target, row.drop_after]));
-
-  for (const source of ROLLUP_SOURCES) {
-    checks.equal(
-      `${source} raw rows are dropped after 24 hours`,
-      dropAfter.get(source) ?? 'none',
-      '24 hours'
-    );
-    checks.equal(
-      `${source}_1m rows are dropped after 30 days`,
-      dropAfter.get(`${source}_1m`) ?? 'none',
-      '30 days'
-    );
-    checks.equal(`${source}_1h keeps its rows forever`, dropAfter.has(`${source}_1h`), false);
-  }
-}
-
-/**
- * `refreshWindows` walks the whole history in fixed-size windows, so a bug in its loop bound leaves
- * recent buckets present and old ones missing. The idle container's 96 samples sit 31 days back,
- * past every window but the first. Read from `_1h`, which carries no retention policy: the same
- * buckets in `_1m` are older than the 30-day policy the backfill has just installed, and a
- * scheduler run could drop them mid-assertion.
- */
-async function assertBackfillReachedFullHistory(pool: Pool, checks: Checks): Promise<void> {
-  const row = await selectRow<{ hourly_samples: string | null; oldest_age_days: string | null }>(
-    pool,
-    `SELECT
-       sum(sample_count) AS hourly_samples,
-       EXTRACT(EPOCH FROM (now() - min(time))) / 86400 AS oldest_age_days
-     FROM docker_stats_1h WHERE host = $1 AND container_id = $2`,
-    [DOCKER_HOST, IDLE_CONTAINER.id]
-  );
-
-  checks.equal(
-    'the backfill rolled up every idle-container sample from 31 days back',
-    Number(row?.hourly_samples),
-    IDLE_CONTAINER.samples
-  );
-  checks.equal(
-    'docker_stats_1h reaches past the raw retention window',
-    Number(row?.oldest_age_days) > IDLE_CONTAINER.newestAgeDays,
-    true
-  );
-}
-
-/**
- * The verification databases run at `log_min_messages = 'fatal'`, which hides the server-side ERROR
- * a failed background job leaves behind, so the harness has to read the job status itself.
- *
- * Retention only. The runner is short enough on background workers that a refresh or compression
- * policy regularly loses its slot ("out of background workers"), and neither one's run status is
- * load-bearing here: the harness drives every refresh itself through `runStatsRollupBackfill` and
- * checks the resulting numbers directly. Retention is the one policy nothing else re-derives.
- */
-async function assertNoFailedRetentionJobs(pool: Pool, checks: Checks): Promise<void> {
-  const available = await selectRow<{ present: boolean }>(
-    pool,
-    `SELECT to_regclass('timescaledb_information.job_stats') IS NOT NULL AS present`
-  );
-  if (available?.present !== true) {
-    checks.record('background job status is readable', false, 'job_stats view is missing');
-    return;
-  }
-
-  const failed = await selectColumn<string>(
-    pool,
-    `SELECT j.proc_name || ' on ' || COALESCE(ca.view_name, j.hypertable_name, 'unknown')
-     FROM timescaledb_information.job_stats s
-     JOIN timescaledb_information.jobs j ON j.job_id = s.job_id
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE s.last_run_status = 'Failed' AND j.proc_name = 'policy_retention'`
-  );
-  checks.equal('no retention job has failed', failed.join(', ') || 'none', 'none');
 }
 
 /**
@@ -818,83 +755,81 @@ export async function assertWeightedRollup(pool: Pool, checks: Checks): Promise<
 }
 
 /**
- * Proxmox reports netin/netout/uptime as cumulative totals with no delta applied downstream, so
+ * Proxmox reports uptime as a cumulative total with no delta applied downstream, so
  * `proxmox_stats_1m` has to carry each bucket's LAST value. The mean of a monotonic counter is the
  * bucket midpoint: plausible-looking and wrong.
  */
 export async function assertCumulativeCounters(pool: Pool, checks: Checks): Promise<void> {
   const params = [PROXMOX_HOST, COUNTER_GUEST.entityId, COUNTER_GUEST.entityType];
 
-  for (const column of ['netin', 'netout', 'uptime']) {
-    const violations = await count(
-      pool,
-      `SELECT count(*) FROM (
-         SELECT ${column} AS value,
-                lag(${column}) OVER (ORDER BY time) AS previous
-         FROM proxmox_stats
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-       ) ordered
-       WHERE previous IS NOT NULL AND value < previous`,
-      params
-    );
-    checks.equal(`proxmox_stats.${column} is monotonically increasing`, violations, 0);
+  const violations = await count(
+    pool,
+    `SELECT count(*) FROM (
+       SELECT uptime AS value,
+              lag(uptime) OVER (ORDER BY time) AS previous
+       FROM proxmox_stats
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+     ) ordered
+     WHERE previous IS NOT NULL AND value < previous`,
+    params
+  );
+  checks.equal('proxmox_stats.uptime is monotonically increasing', violations, 0);
 
-    const row = await selectRow<{
-      tier_value: string | null;
-      raw_last: string | null;
-      raw_avg: string | null;
-      bucket_samples: string;
-    }>(
-      pool,
-      `WITH probe AS (
-         SELECT max(time) AS bucket FROM proxmox_stats_1m
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-           AND time < date_trunc('minute', now())
-       ),
-       raw_bucket AS (
-         SELECT time, ${column} AS value
-         FROM proxmox_stats, probe
-         WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-           AND time >= probe.bucket AND time < probe.bucket + INTERVAL '1 minute'
-       )
-       SELECT
-         (SELECT ${column} FROM proxmox_stats_1m, probe
-          WHERE host = $1 AND entity_id = $2 AND entity_type = $3
-            AND time = probe.bucket) AS tier_value,
-         (SELECT value FROM raw_bucket ORDER BY time DESC LIMIT 1) AS raw_last,
-         (SELECT avg(value) FROM raw_bucket) AS raw_avg,
-         (SELECT count(*) FROM raw_bucket) AS bucket_samples`,
-      params
-    );
+  const row = await selectRow<{
+    tier_value: string | null;
+    raw_last: string | null;
+    raw_avg: string | null;
+    bucket_samples: string;
+  }>(
+    pool,
+    `WITH probe AS (
+       SELECT max(time) AS bucket FROM proxmox_stats_1m
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+         AND time < date_trunc('minute', now())
+     ),
+     raw_bucket AS (
+       SELECT time, uptime AS value
+       FROM proxmox_stats, probe
+       WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+         AND time >= probe.bucket AND time < probe.bucket + INTERVAL '1 minute'
+     )
+     SELECT
+       (SELECT uptime FROM proxmox_stats_1m, probe
+        WHERE host = $1 AND entity_id = $2 AND entity_type = $3
+          AND time = probe.bucket) AS tier_value,
+       (SELECT value FROM raw_bucket ORDER BY time DESC LIMIT 1) AS raw_last,
+       (SELECT avg(value) FROM raw_bucket) AS raw_avg,
+       (SELECT count(*) FROM raw_bucket) AS bucket_samples`,
+    params
+  );
 
-    checks.equal(
-      `${column} probe bucket is a whole minute of samples`,
-      Number(row?.bucket_samples),
-      COUNTER_BUCKET_SAMPLES
+  checks.equal(
+    'uptime probe bucket is a whole minute of samples',
+    Number(row?.bucket_samples),
+    COUNTER_BUCKET_SAMPLES
+  );
+  if (row?.tier_value == null || row.raw_last == null || row.raw_avg == null) {
+    checks.record(
+      'proxmox_stats_1m holds an uptime bucket to compare',
+      false,
+      `tier=${row?.tier_value} raw_last=${row?.raw_last} raw_avg=${row?.raw_avg}`
     );
-    if (row?.tier_value == null || row.raw_last == null || row.raw_avg == null) {
-      checks.record(
-        `proxmox_stats_1m holds a ${column} bucket to compare`,
-        false,
-        `tier=${row?.tier_value} raw_last=${row?.raw_last} raw_avg=${row?.raw_avg}`
-      );
-      continue;
-    }
-
-    const rawAvg = Number(row.raw_avg);
-    const tierValue = Number(row.tier_value);
-    checks.equal(
-      `proxmox_stats_1m.${column} carries the bucket LAST value`,
-      tierValue,
-      Number(row.raw_last)
-    );
-    checks.differsBy(
-      `proxmox_stats_1m.${column} is not the bucket average`,
-      tierValue,
-      rawAvg,
-      COUNTER_AVG_MIN_SEPARATION
-    );
+    return;
   }
+
+  const rawAvg = Number(row.raw_avg);
+  const tierValue = Number(row.tier_value);
+  checks.equal(
+    'proxmox_stats_1m.uptime carries the bucket LAST value',
+    tierValue,
+    Number(row.raw_last)
+  );
+  checks.differsBy(
+    'proxmox_stats_1m.uptime is not the bucket average',
+    tierValue,
+    rawAvg,
+    COUNTER_AVG_MIN_SEPARATION
+  );
 }
 
 /**
@@ -1023,6 +958,7 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
       for (const column of probe.lastValueColumns) {
         claimed.add(column);
       }
+      if (probe.weightColumn) claimed.add(probe.weightColumn);
     }
 
     checks.sameSet(`every ${tier.view} column is claimed by a tier probe`, columns, [...claimed]);
@@ -1058,7 +994,7 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Prom
           `WITH ${probeCte}
            SELECT
              (SELECT ${column} FROM ${avgView}, probe WHERE ${where}) AS view_value,
-             (SELECT ${column}_sum / NULLIF(sample_count, 0) FROM ${tier.view}, probe
+             (SELECT ${column}_sum / NULLIF(${probe.weightColumn ?? 'sample_count'}, 0) FROM ${tier.view}, probe
               WHERE ${where}) AS expected`,
           probe.key
         );
@@ -1075,7 +1011,7 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Prom
         checks.equal(`${label} arrives as a JS number, not numeric text`, typeof row.view_value, 'number');
         const expected = Number(row.expected);
         checks.closeTo(
-          `${label} divides the weighted sum by sample_count`,
+          `${label} divides the weighted sum by ${probe.weightColumn ?? 'sample_count'}`,
           Number(row.view_value),
           expected,
           toleranceFor(expected)
@@ -1150,6 +1086,24 @@ async function assertTierProbe(
     );
   }
 
+  if (probe.weightColumn && probe.weightedAverageColumns.length > 0) {
+    const carrier = probe.weightedAverageColumns[0];
+    const rowFilter = tier.sourceWeight === '1' ? ` AND ${carrier} IS NOT NULL` : '';
+    const weights = await selectRow<{ view_value: string | null; expected: string | null }>(
+      pool,
+      `WITH ${probeCte}
+       SELECT
+         (SELECT ${probe.weightColumn} FROM ${viewFrom} WHERE ${viewWhere}) AS view_value,
+         (SELECT sum(${probeSourceWeight(tier, probe)}) FROM ${sourceFrom} WHERE ${sourceWhere}${rowFilter}) AS expected`,
+      probe.key
+    );
+    checks.equal(
+      `${tier.view}.${probe.weightColumn} ${suffix} counts the source rows that carry a value`,
+      Number(weights?.view_value),
+      Number(weights?.expected)
+    );
+  }
+
   const weightedSum = tier.weightedColumnShape === 'weighted_sum';
   for (const column of probe.weightedAverageColumns) {
     const viewColumn = viewColumnFor(tier, column);
@@ -1158,7 +1112,7 @@ async function assertTierProbe(
       pool,
       `WITH ${probeCte},
        source_rows AS (
-         SELECT ${column} AS value, ${tier.sourceWeight} AS weight
+         SELECT ${column} AS value, ${probeSourceWeight(tier, probe)} AS weight
          FROM ${sourceFrom} WHERE ${sourceWhere} AND ${column} IS NOT NULL
        )
        SELECT
@@ -1763,5 +1717,247 @@ export async function assertZfsLastSample(pool: Pool, checks: Checks): Promise<v
   } finally {
     await client.query('ROLLBACK').catch(() => undefined);
     client.release();
+  }
+}
+
+/**
+ * End to end over the cascade: the hourly rate a history read gets from `proxmox_stats_1h_avg`
+ * equals the plain mean of the raw rates the live page showed in that hour. Rows with no rate (the
+ * first point, a stopped minute) take no part in either side.
+ */
+export async function assertRateRollupMatchesRaw(pool: Pool, checks: Checks): Promise<void> {
+  for (const column of RATE_COLUMNS) {
+    const row = await selectRow<{ hourly: number | null; raw: string | null; diluted: string | null }>(
+      pool,
+      `WITH bucket AS (
+         SELECT date_trunc('hour', min(time)) AS lo FROM proxmox_stats
+         WHERE host = $1 AND entity_type = $2 AND entity_id = $3
+       )
+       SELECT
+         (SELECT ${column} FROM proxmox_stats_1h_avg, bucket
+          WHERE host = $1 AND entity_type = $2 AND entity_id = $3 AND time = bucket.lo) AS hourly,
+         (SELECT avg(${column}) FROM proxmox_stats, bucket
+          WHERE host = $1 AND entity_type = $2 AND entity_id = $3
+            AND time >= bucket.lo AND time < bucket.lo + INTERVAL '1 hour') AS raw,
+         (SELECT sum(${column}) / count(*) FROM proxmox_stats, bucket
+          WHERE host = $1 AND entity_type = $2 AND entity_id = $3
+            AND time >= bucket.lo AND time < bucket.lo + INTERVAL '1 hour') AS diluted`,
+      [RATE_GUEST.host, RATE_GUEST.entityType, RATE_GUEST.entityId]
+    );
+    if (row?.hourly == null || row.raw == null || row.diluted == null) {
+      checks.record(`${column} hourly and raw rates are both populated`, false, `hourly=${row?.hourly} raw=${row?.raw}`);
+      continue;
+    }
+    const raw = Number(row.raw);
+    checks.closeTo(`proxmox_stats_1h_avg.${column} matches the raw rates the page showed`, Number(row.hourly), raw, toleranceFor(raw));
+    checks.equal(
+      `the ${column} fixture tells a weighted rate from one diluted by rows with no rate`,
+      Math.abs(raw - Number(row.diluted)) > toleranceFor(raw),
+      true
+    );
+  }
+}
+
+/**
+ * 052 adds columns to proxmox_stats while a chunk of it is compressed. The seeded chunk has to stay
+ * compressed and its rows readable through the new columns, which read as NULL.
+ */
+export async function assertCompressedProxmoxChunk(pool: Pool, checks: Checks): Promise<void> {
+  const row = await selectRow<{ compressed_chunks: string; rows_without_rate: string }>(
+    pool,
+    `SELECT
+       (SELECT count(*) FROM timescaledb_information.chunks
+        WHERE hypertable_name = 'proxmox_stats' AND is_compressed) AS compressed_chunks,
+       (SELECT count(*) FROM proxmox_stats WHERE host = $1 AND net_in_bytes_per_sec IS NULL) AS rows_without_rate`,
+    [COMPRESSED_PROXMOX.host]
+  );
+  checks.equal('a raw proxmox_stats chunk is still compressed after 052', Number(row?.compressed_chunks) > 0, true);
+  checks.equal(
+    'rows in the compressed chunk read through the new rate columns',
+    Number(row?.rows_without_rate),
+    COMPRESSED_PROXMOX.samples
+  );
+}
+
+const NOTIFY_TIMEOUT_MS = 5000;
+
+/** The page learns of a new worker state only through this NOTIFY, so a write that sends none leaves it stale. */
+export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Promise<void> {
+  const listener = await pool.connect();
+  const payloads: string[] = [];
+  let wake: (() => void) | null = null;
+  listener.on('notification', (msg) => {
+    if (msg.channel !== 'proxmox_state_change') return;
+    payloads.push(msg.payload ?? '');
+    wake?.();
+  });
+  const next = (count: number) => new Promise<boolean>((resolve) => {
+    if (payloads.length >= count) return resolve(true);
+    const timer = setTimeout(() => resolve(false), NOTIFY_TIMEOUT_MS);
+    wake = () => {
+      if (payloads.length < count) return;
+      clearTimeout(timer);
+      resolve(true);
+    };
+  });
+  try {
+    await listener.query('LISTEN proxmox_state_change');
+    await pool.query(
+      `INSERT INTO proxmox_collector_state (connection_id, host, port, state)
+       VALUES ($1, 'ci-notify.lan', 8006, 'unreachable')`,
+      [PROXMOX_STATE_PROBE_ID]
+    );
+    checks.equal('a proxmox_collector_state insert sends proxmox_state_change', await next(1), true);
+    await pool.query("UPDATE proxmox_collector_state SET state = 'collecting' WHERE connection_id = $1", [PROXMOX_STATE_PROBE_ID]);
+    checks.equal('a proxmox_collector_state update sends proxmox_state_change', await next(2), true);
+    await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [PROXMOX_STATE_PROBE_ID]);
+    checks.equal('a proxmox_collector_state delete sends proxmox_state_change', await next(3), true);
+    checks.sameSet(
+      'every proxmox_state_change carries the connection id',
+      [...new Set(payloads)],
+      [PROXMOX_STATE_PROBE_ID]
+    );
+  } finally {
+    await listener.query('UNLISTEN proxmox_state_change').catch(() => undefined);
+    listener.release();
+  }
+}
+
+/** The page lists saved connections, reading an unreported one as collecting, and a removed one's late state write is cleared. */
+export async function assertProxmoxConnections(pool: Pool, checks: Checks): Promise<void> {
+  const repo = new ProxmoxStateRepository(pool);
+  const ids: number[] = [];
+  try {
+    const { rows } = await pool.query<{ id: number }>(
+      `INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe)
+       VALUES ('ci-a.lan', 'ci-a.lan', 'root@pam!ci', 'not-a-real-jwe') RETURNING id`
+    );
+    ids.push(rows[0].id);
+    const id = String(rows[0].id);
+
+    const unreported = (await repo.list()).find((c) => c.connectionId === id);
+    checks.equal('an unreported connection lists as collecting', unreported?.state, 'collecting');
+    checks.equal('an unreported connection lists its saved address', unreported?.host, 'ci-a.lan');
+
+    await repo.record({ connectionId: id, host: 'ci-a.lan', port: 8006, state: 'token_rejected', reason: 'HTTP 401', lastSuccessAt: null });
+    await repo.record({ connectionId: 'ci-removed', host: 'gone.lan', port: 8006, state: 'unreachable', reason: null, lastSuccessAt: null });
+
+    const listed = new Map((await repo.list()).map((c) => [c.connectionId, c]));
+    checks.equal('a reported connection lists its recorded state', listed.get(id)?.state, 'token_rejected');
+    checks.equal('a state row without a saved connection is not listed', listed.has('ci-removed'), false);
+
+    await repo.removeOrphans();
+    const { rows: left } = await pool.query<{ connection_id: string }>('SELECT connection_id FROM proxmox_collector_state');
+    checks.sameSet('removeOrphans keeps only the rows of saved connections', left.map((r) => r.connection_id), [id]);
+
+    const refused = await pool.query(
+      "INSERT INTO proxmox_collector_state (connection_id, host, port, state) VALUES ('ci-off', 'x.lan', 8006, 'collector_off')"
+    ).then(() => false, (err: { code?: string }) => err.code === FAILURE_CHECK_VIOLATION);
+    checks.equal('proxmox_collector_state refuses the removed collector_off state', refused, true);
+
+    const second = await pool.query(
+      "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('second', 'ci-b.lan', 'root@pam!ci', 'x')"
+    ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
+    checks.equal('proxmox_connections refuses a second connection', second, 'proxmox_connections_single_key');
+
+    const duplicate = await pool.query(
+      "INSERT INTO proxmox_connections (name, address, token_id, token_secret_jwe) VALUES ('dup', 'CI-A.lan', 'root@pam!ci', 'x')"
+    ).then(() => null, (err: { code?: string; constraint?: string }) => (err.code === '23505' ? err.constraint : null));
+    checks.equal('a second connection to the same address, in any case, is refused by the address index first', duplicate, 'proxmox_connections_address_key');
+  } finally {
+    await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = ANY($1::text[])', [[...ids.map(String), 'ci-removed']]);
+    await pool.query('DELETE FROM proxmox_connections WHERE id = ANY($1::int[])', [ids]);
+  }
+}
+
+/** The repository's own SQL against the real schema: the kept secret, the re-entry rule, the one-connection limit and the state cleared by an address change. */
+export async function assertProxmoxConnectionWrites(pool: Pool, checks: Checks): Promise<void> {
+  const key = await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const keyring = { activeKid: 'v1', keys: new Map([['v1', key]]) };
+  const repo = new ProxmoxConnectionRepository(pool, keyring);
+  const states = new ProxmoxStateRepository(pool);
+  const input = { name: 'ci', address: 'ci-writes.lan', port: 8006, tokenId: 'root@pam!ci', allowSelfSignedCerts: true };
+  const storedJwe = async (id: number) =>
+    (await pool.query<{ token_secret_jwe: string }>('SELECT token_secret_jwe FROM proxmox_connections WHERE id = $1', [id])).rows[0]?.token_secret_jwe;
+  let id: number | null = null;
+  try {
+    const raced = await Promise.allSettled([repo.create(input, 'secret-a'), repo.create({ ...input, address: 'ci-other.lan' }, 'secret-b')]);
+    const created = raced.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    const refused = raced.flatMap((r): unknown[] => (r.status === 'rejected' ? [r.reason] : []));
+    checks.equal('two concurrent creates store exactly one connection', created.length, 1);
+    checks.equal('the second create is refused by the one-connection limit', refused[0] instanceof ProxmoxConnectionLimitError, true);
+    const saved = created.at(0);
+    if (!saved) return;
+    id = saved.id;
+    const first = await storedJwe(id);
+
+    const kept = await repo.update(id, { ...input, address: saved.address, name: 'renamed', allowSelfSignedCerts: false }, null);
+    checks.equal('an edit with a blank secret and the same address, port and token ID saves', kept.status, 'updated');
+    checks.equal('that edit keeps the stored secret', await storedJwe(id), first);
+    checks.equal('the kept secret still decrypts to the saved one', (await repo.getConnection(id))?.tokenSecret, saved.address === input.address ? 'secret-a' : 'secret-b');
+
+    for (const [field, change] of [['address', { address: 'ci-moved.lan' }], ['port', { port: 8007 }], ['token ID', { tokenId: 'Root@pam!ci' }]] as const) {
+      const refusedEdit = await repo.update(id, { ...input, address: saved.address, ...change }, null);
+      checks.equal(`a blank secret with a changed ${field} is refused`, refusedEdit.status, 'secret_required');
+    }
+    checks.equal('the refused edits change nothing', (await repo.list())[0]?.port, 8006);
+
+    await states.record({ connectionId: String(id), host: saved.address, port: 8006, state: 'token_rejected', reason: null, lastSuccessAt: null });
+    const moved = await repo.update(id, { ...input, address: 'ci-moved.lan' }, 'secret-c');
+    checks.equal('a changed address with a new secret saves', moved.status, 'updated');
+    checks.equal('the new secret replaces the stored one', (await repo.getConnection(id))?.tokenSecret, 'secret-c');
+    const after = await pool.query('SELECT 1 FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+    checks.equal('an address change clears the state recorded for the old address', after.rows.length, 0);
+
+    await states.record({ connectionId: String(id), host: 'ci-old.lan', port: 8006, state: 'unreachable', reason: null, lastSuccessAt: null });
+    checks.equal('a late state write for an old address lists as collecting', (await states.list()).find((s) => s.connectionId === String(id))?.state, 'collecting');
+    await states.record({ connectionId: String(id), host: 'ci-moved.lan', port: 8006, state: 'key_unreadable', reason: null, lastSuccessAt: null });
+    checks.equal('proxmox_collector_state takes key_unreadable', (await states.list()).find((s) => s.connectionId === String(id))?.state, 'key_unreadable');
+
+    checks.equal('an edit of a missing connection answers not_found', (await repo.update(id + 1000, input, null)).status, 'not_found');
+  } finally {
+    if (id !== null) {
+      await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+      await pool.query('DELETE FROM proxmox_connections WHERE id = $1', [id]);
+    }
+  }
+}
+
+/** An edit that waits on another edit's row lock compares against what that edit committed, so it clears the state recorded for it. */
+export async function assertProxmoxConcurrentEdit(pool: Pool, checks: Checks): Promise<void> {
+  const key = await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const repo = new ProxmoxConnectionRepository(pool, { activeKid: 'v1', keys: new Map([['v1', key]]) });
+  const input = { name: 'ci', address: 'ci-x.lan', port: 8006, tokenId: 'root@pam!ci', allowSelfSignedCerts: true };
+  const created = await repo.create(input, 'secret-a');
+  const id = String(created.id);
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query(`UPDATE proxmox_connections SET address = 'ci-y.lan' WHERE id = $1`, [created.id]);
+    const waiting = repo.update(created.id, input, 'secret-b');
+    const deadline = Date.now() + 10_000;
+    let blocked = false;
+    while (!blocked && Date.now() < deadline) {
+      const { rows } = await pool.query<{ waiting: string }>(
+        `SELECT count(*) AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
+      );
+      blocked = Number(rows[0].waiting) > 0;
+      if (!blocked) await Bun.sleep(20);
+    }
+    checks.equal('the second edit waits on the first edit\'s row lock', blocked, true);
+    await holder.query(
+      `INSERT INTO proxmox_collector_state (connection_id, host, port, state, last_success_at) VALUES ($1, 'ci-y.lan', 8006, 'collecting', now())`,
+      [id],
+    );
+    await holder.query('COMMIT');
+    const result = await waiting;
+    checks.equal('the waiting edit saves', result.status, 'updated');
+    const { rows: left } = await pool.query('SELECT host FROM proxmox_collector_state WHERE connection_id = $1', [id]);
+    checks.equal('the waiting edit clears the state recorded for the address the first edit committed', left.length, 0);
+  } finally {
+    await holder.query('ROLLBACK').catch(() => undefined);
+    holder.release();
+    await pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [id]);
+    await pool.query('DELETE FROM proxmox_connections WHERE id = $1', [created.id]);
   }
 }

@@ -5,6 +5,8 @@ import { render, screen, waitFor, act, fireEvent, within } from '@testing-librar
 import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
+import { DASHBOARD_UNREACHABLE_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
@@ -61,6 +63,7 @@ let createPendingHostResult: Promise<CreatePendingHostResult> = Promise.resolve(
   publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'wizard-key-x' },
 })
 let createPendingHostCalls: Array<{ name: string }> = []
+let createPendingHostResumeIds: Array<number | undefined> = []
 
 // What listHosts serves. Creating a pending host lands its row in this list with
 // the response status, like the real server, so the card's live-status checks see it.
@@ -69,8 +72,9 @@ let listHostsGate: Promise<HostListItem[]> | null = null
 const listHostsQueue: Array<Promise<HostListItem[]>> = []
 const listHosts = (): Promise<HostListItem[]> => listHostsQueue.shift() ?? listHostsGate ?? Promise.resolve(hostsRows)
 
-const createPendingHost = (data: { data: { name: string; capabilities?: { docker?: boolean; zfs?: boolean } } }): Promise<CreatePendingHostResult> => {
+const createPendingHost = (data: { data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean } } }): Promise<CreatePendingHostResult> => {
   createPendingHostCalls.push({ name: data.data.name })
+  createPendingHostResumeIds.push(data.data.resumeHostId)
   return createPendingHostResult.then((res) => {
     hostsRows = hostsRows.map((h) => (h.id === res.host.id ? res.host : h))
     return res
@@ -170,6 +174,7 @@ beforeEach(() => {
   healthCheckCalls.length = 0
   updateHostCalls.length = 0
   createPendingHostCalls.length = 0
+  createPendingHostResumeIds = []
   toasts.length = 0
   hostsRows = [makeHost()]
   rotateTlsResult = Promise.resolve({ ok: true, hostId: 1, agentUrl: 'https://server1:9090' })
@@ -511,13 +516,29 @@ describe('ManagedHostsCardConnected row actions', () => {
       expect(updateHostCalls).toEqual([{ hostId: 1, agentUrl: 'http://10.0.0.9:9090' }])
     })
 
-    it('shows the server message when the update fails', async () => {
+    it('words a failed update for the user, without the server text', async () => {
       const user = setupUser()
       updateHostError = new Error('Agent URL is not reachable')
       await saveEdit(user)
       await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Agent URL is not reachable', severity: 'error' }])
+        expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }])
       })
+    })
+
+    it('puts an Agent URL the server refused under the field and focuses it, instead of a toast', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        const user = setupUser()
+        updateHostError = new TaggedServerError('invalid_input', 'The value for "agentUrl" was not accepted. Check it and try again.', 'agentUrl')
+        await saveEdit(user)
+        const message = await screen.findByText('The value for "Agent URL" was not accepted. Check it and try again.')
+        expect(message.closest('[data-slot="field"]')).not.toBeNull()
+        expect(toasts).toEqual([])
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Edit Agent URL')))
+      } finally {
+        errorSpy.mockRestore()
+      }
     })
 
     it('falls back to a plain message when the update fails without an Error', async () => {
@@ -525,7 +546,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       updateHostError = 'boom'
       await saveEdit(user)
       await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Failed to update host', severity: 'error' }])
+        expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }])
       })
     })
 
@@ -614,7 +635,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
       await act(() => Promise.resolve(rejectUpdate(new Error('Agent URL is not reachable'))))
-      await waitFor(() => expect(toasts).toEqual([{ message: 'Agent URL is not reachable', severity: 'error' }]))
+      await waitFor(() => expect(toasts).toEqual([{ message: 'The host could not be updated. Try again.', severity: 'error' }]))
       await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').disabled).toBe(false))
       await user.keyboard('{Escape}')
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
@@ -625,7 +646,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       expect(updateHostCalls).toHaveLength(2)
       expect(toasts).toEqual([
-        { message: 'Agent URL is not reachable', severity: 'error' },
+        { message: 'The host could not be updated. Try again.', severity: 'error' },
         { message: 'Host updated', severity: 'success' },
       ])
     })
@@ -834,7 +855,8 @@ describe('ManagedHostsCardConnected host updates across card instances', () => {
   function silenceTwoModalReport() {
     const spy = spyOn(console, 'error').mockImplementation(() => undefined)
     return () => {
-      for (const [message] of spy.mock.calls) expect(String(message)).toStartWith('Two modals are open at once')
+      const reports = spy.mock.calls.filter(([message]) => !(message instanceof Error))
+      for (const [message] of reports) expect(String(message)).toStartWith('Two modals are open at once')
       spy.mockRestore()
     }
   }
@@ -892,7 +914,7 @@ describe('ManagedHostsCardConnected host updates across card instances', () => {
       expect(firstDialog.isConnected).toBe(true)
       expect(within(firstDialog).getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe(firstUrl)
       expect(toasts).toEqual([
-        { message: 'Agent URL is not reachable', severity: 'error' },
+        { message: 'The host could not be updated. Try again.', severity: 'error' },
         { message: 'Host updated', severity: 'success' },
       ])
     } finally {
@@ -974,6 +996,52 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       expect(screen.getByTestId('step-compose').textContent).toContain('AGENT_TRUSTED_PUBKEY: ${AGENT_TRUSTED_PUBKEY}')
     })
     expect(createPendingHostCalls).toEqual([{ name: 'newhost' }])
+  })
+
+  it('puts a host name the server says is taken under the name field, without the server text', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      createPendingHostResult = Promise.reject(new TaggedServerError('name_taken', 'A host named "server1" already exists. Choose another name.', 'name'))
+      createPendingHostResult.catch(() => null)
+      const user = setupUser()
+      renderCard()
+      await user.type(screen.getByLabelText('Host Name'), 'server1')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() => expect(screen.getByTestId('step-host-name')).toBeDefined())
+      expect(screen.getByText('A host with this name already exists. Choose another name.').getAttribute('role')).toBe('alert')
+      expect(screen.queryByText(/A host named "server1"/)).toBeNull()
+      expect(screen.getByLabelText('Host Name').getAttribute('aria-invalid')).toBe('true')
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('puts the field the server input check refused under that field on the first step, by its label', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      createPendingHostResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "name" was not accepted. Check it and try again.', 'name'))
+      createPendingHostResult.catch(() => null)
+      const user = setupUser()
+      renderCard()
+      await user.type(screen.getByLabelText('Host Name'), 'newhost')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect((await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).closest('[data-testid="step-host-name"]')).not.toBeNull()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('resumes the host this wizard created when the same name is sent again', async () => {
+    const user = setupUser()
+    renderCard()
+    await user.type(screen.getByLabelText('Host Name'), 'server1')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitForPendingHost()
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(createPendingHostResumeIds).toHaveLength(2))
+    expect(createPendingHostResumeIds[0]).toBeUndefined()
+    expect(createPendingHostResumeIds[1]).toBe(1)
   })
 
   it('creates the host and bakes AGENT_HOST_NAME into the compose under the same trimmed name', async () => {
@@ -1093,7 +1161,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     rotateTlsResult = Promise.resolve({ ok: false, code: 'unexpected_agent_response', message: 'the agent answered with something unrecognised' })
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await waitFor(() => {
-      expect(screen.getByText(/Use Re-run provisioning below to try again/)).toBeDefined()
+      expect(screen.getByText(/Use Re-run provisioning below\./)).toBeDefined()
     })
   })
 
@@ -1194,34 +1262,78 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(toasts).toEqual([])
   })
 
-  it('restores the original pending host when the rename stale removal fails', async () => {
-    const user = setupUser()
-    // A distinctive keypair makes the restored host-a record observable in the
-    // rendered .env: a duplicated creation would carry a different publicJwk.
-    createPendingHostResult = Promise.resolve({
-      host: makeHost({ status: 'pending' }),
-      publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
-    })
-    renderCard()
-    await user.type(screen.getByLabelText('Host Name'), 'host-a')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    await user.click(screen.getByRole('button', { name: 'Back' }))
-    removeHostError = new Error('remove failed: connection reset by peer')
-    await user.clear(screen.getByLabelText('Host Name'))
-    await user.type(screen.getByLabelText('Host Name'), 'host-b')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
-    })
-    expect(createPendingHostCalls).toEqual([{ name: 'host-a' }])
-    expect(removeHostCalls).toEqual([1])
-    // The wizard renders the restored pending state: advancing past the Compose
-    // step shows the .env carrying host-a's original keypair.
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => {
-      expect(screen.getByTestId('step-env').textContent).toContain('host-a-key')
-    })
+  it('keeps the renamed host and tells the operator when the stale removal fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      createPendingHostResult = Promise.resolve({
+        host: makeHost({ name: 'host-a', status: 'pending' }),
+        publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
+      })
+      renderCard()
+      await user.type(screen.getByLabelText('Host Name'), 'host-a')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitForPendingHost()
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      removeHostError = new Error('remove failed: connection reset by peer')
+      createPendingHostResult = Promise.resolve({
+        host: makeHost({ id: 2, name: 'host-b', status: 'pending' }),
+        publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-b-key' },
+      })
+      await user.clear(screen.getByLabelText('Host Name'))
+      await user.type(screen.getByLabelText('Host Name'), 'host-b')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
+      })
+      expect(createPendingHostCalls).toEqual([{ name: 'host-a' }, { name: 'host-b' }])
+      expect(removeHostCalls).toEqual([1])
+      expect(toasts).toEqual([
+        { message: 'The old pending host "host-a" could not be removed. Remove it from the host list.', severity: 'warning' },
+      ])
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() => {
+        expect(screen.getByTestId('step-env').textContent).toContain('host-b-key')
+      })
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('keeps the original pending host when the server refuses the new name', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      createPendingHostResult = Promise.resolve({
+        host: makeHost({ name: 'host-a', status: 'pending' }),
+        publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
+      })
+      renderCard()
+      await user.type(screen.getByLabelText('Host Name'), 'host-a')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitForPendingHost()
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      createPendingHostResult = Promise.reject(new TaggedServerError('name_taken', 'A host named "host-b" already exists.', 'name'))
+      createPendingHostResult.catch(() => null)
+      await user.clear(screen.getByLabelText('Host Name'))
+      await user.type(screen.getByLabelText('Host Name'), 'host-b')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(await screen.findByText('A host with this name already exists. Choose another name.')).toBeDefined()
+      expect(removeHostCalls).toEqual([])
+
+      createPendingHostResult = Promise.resolve({
+        host: makeHost({ name: 'host-a', status: 'pending' }),
+        publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
+      })
+      await user.clear(screen.getByLabelText('Host Name'))
+      await user.type(screen.getByLabelText('Host Name'), 'host-a')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitForPendingHost()
+      expect(createPendingHostResumeIds).toEqual([undefined, undefined, 1])
+      expect(removeHostCalls).toEqual([])
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 
   it('Reset removes the wizard-created pending host', async () => {
@@ -1315,6 +1427,39 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     })
   }
 
+  it('puts an agent address the server refused under the agent host field, in the field\'s own words', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "agentUrl" was not accepted. Check it and try again.', 'agentUrl'))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('The value for "Agent host or IP" was not accepted. Check it and try again.')
+      expect(message.closest('[data-slot="field"]')).not.toBeNull()
+      expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
+      expect(screen.queryByText(/"agentUrl"/)).toBeNull()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('puts a refused verify with no field in the step alert, without the server text', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "hostId" was not accepted. Check it and try again.', null))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('One of the values was not accepted. Check what you entered and try again.')
+      expect(message.closest('[data-slot="alert"]')).not.toBeNull()
+      expect(screen.queryByText(/"hostId"/)).toBeNull()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   it('asks for confirmation before enrolling over plain HTTP, then sends the consent and clears it on success', async () => {
     const user = setupUser()
     await startVerify(user)
@@ -1382,23 +1527,60 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     rotateTlsGate = new Promise<RotateTlsResult>(() => undefined)
     await user.click(screen.getByTestId('rerun-provisioning'))
     await waitFor(() => expect(screen.getByTestId('cancel-provisioning')).toBeDefined())
-    expect(screen.getByRole('alert')).toBeDefined()
+    expect(screen.queryAllByRole('alert').length).toBe(0)
 
     await user.click(screen.getByTestId('cancel-provisioning'))
     await waitFor(() => expect(screen.queryAllByTestId('cancel-provisioning').length).toBe(0))
     expect(screen.queryAllByRole('alert').length).toBe(0)
+    expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false)
   })
 
-  it('shows the error message when provisioning throws', async () => {
+  it('drops an earlier verify failure when the next run is refused on the agent address', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      await startVerify(user)
+      rotateTlsResult = Promise.resolve({ ok: false, code: 'agent_unreachable', message: 'unreachable' })
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await waitFor(() => expect(screen.getByTestId('rerun-provisioning')).toBeDefined())
+
+      rotateTlsResult = Promise.reject(new TaggedServerError('invalid_input', 'server copy', 'agentUrl'))
+      rotateTlsResult.catch(() => null)
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const message = await screen.findByText('The value for "Agent host or IP" was not accepted. Check it and try again.')
+      expect(screen.getAllByRole('alert')).toEqual([message])
+      expect(screen.queryByTestId('rerun-provisioning')).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Agent host or IP')))
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('frees Verify Connection as soon as a run is cancelled, before the abandoned request settles', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    rotateTlsGate = new Promise<RotateTlsResult>(() => undefined)
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(screen.getByTestId('cancel-provisioning')).toBeDefined())
+    await user.click(screen.getByTestId('cancel-provisioning'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false))
+    rotateTlsGate = null
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(rotateTlsCalls).toHaveLength(2))
+  })
+
+  it('words a thrown provisioning failure for the user, without the server text', async () => {
     const user = setupUser()
     await startVerify(user)
     rotateTlsGate = Promise.reject(new Error('Session expired'))
     rotateTlsGate.catch(() => null)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await waitFor(() => {
-      expect(screen.getByText('Session expired')).toBeDefined()
+      expect(screen.getByText('The connection to the agent could not be verified.')).toBeDefined()
     })
-    expect(screen.getByText('Use Re-run provisioning below to try again.')).toBeDefined()
+    expect(screen.queryByText('Session expired')).toBeNull()
+    expect(screen.getByText('Use Re-run provisioning below.')).toBeDefined()
+    expect(screen.queryByText(/Try again\./)).toBeNull()
   })
 
   it('discards a throw that arrives after the operator cancelled', async () => {
@@ -1418,7 +1600,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(screen.queryAllByRole('alert').length).toBe(0)
   })
 
-  it('shows the server message when creating the pending host fails', async () => {
+  it('words a failed create for the user, without the server text', async () => {
     const user = setupUser()
     createPendingHostResult = Promise.reject(new Error('Host name is already taken'))
     createPendingHostResult.catch(() => null)
@@ -1426,8 +1608,9 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
-      expect(screen.getByText('Host name is already taken')).toBeDefined()
+      expect(screen.getByText('The host could not be added. Try again.')).toBeDefined()
     })
+    expect(screen.queryByText('Host name is already taken')).toBeNull()
   })
 
   it('falls back to a plain message when creating the pending host fails without an Error', async () => {
@@ -1438,7 +1621,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
-      expect(screen.getByText('Failed to create the pending host')).toBeDefined()
+      expect(screen.getByText('The host could not be added. Try again.')).toBeDefined()
     })
   })
 
@@ -1460,7 +1643,8 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(removeHostCalls).toEqual([])
   })
 
-  it('tells the operator when the pending host could not be removed on Reset', async () => {
+  it('tells the operator in user words when the pending host could not be removed on Reset', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     const user = setupUser()
     renderCard()
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
@@ -1469,11 +1653,28 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = new Error('database is locked')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'database is locked', severity: 'error' }])
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
+    expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'database is locked' }))
+    errorSpy.mockRestore()
   })
 
-  it('falls back to a plain message when Reset fails without an Error', async () => {
+  it('words a Reset whose removal the server refused as input the same way, not as a value the user entered', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = setupUser()
+    renderCard()
+    await user.type(screen.getByLabelText('Host Name'), 'newhost')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitForPendingHost()
+    removeHostError = new TaggedServerError('invalid_input', 'server copy', 'hostId')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => {
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
+    })
+    errorSpy.mockRestore()
+  })
+
+  it('words a Reset that fails without an Error the same way', async () => {
     const user = setupUser()
     renderCard()
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
@@ -1482,7 +1683,22 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     removeHostError = 'boom'
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'Failed to remove host', severity: 'error' }])
+      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
     })
+  })
+
+  it('still says the dashboard could not be reached when the Reset removal fails in the browser', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    const user = setupUser()
+    renderCard()
+    await user.type(screen.getByLabelText('Host Name'), 'newhost')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitForPendingHost()
+    removeHostError = new TypeError('Failed to fetch')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() => {
+      expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'warning' }])
+    })
+    errorSpy.mockRestore()
   })
 })

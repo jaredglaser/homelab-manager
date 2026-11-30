@@ -3,7 +3,7 @@
  * Master key migration CLI.
  *
  * Re-encrypts all JWE-encrypted values in stack_secrets, agent_keypairs,
- * git_tokens and zfs_nodes from one key version (--from <kid>) to another (--to <kid>).
+ * git_tokens, proxmox_connections and zfs_nodes from one key version (--from <kid>) to another (--to <kid>).
  * Session rows (sessions.encrypted_oidc) are deliberately excluded: they
  * expire on their own TTL and an undecryptable session only forces a re-login.
  *
@@ -132,7 +132,8 @@ async function main(): Promise<void> {
     const keys: KeyContext = { fromKid, toKid, fromKey, toKey };
 
     const counts = await migrateAllTables(pool, keys);
-    console.info(`Migration complete: ${Object.entries(counts).map(([table, count]) => `${count} row(s) in ${table}`).join(', ')}.`);
+    const summary = Object.entries(counts).map(([table, count]) => `${table} ${count}`).join(', ');
+    console.info(`Migration complete, rows re-encrypted: ${summary}.`);
   } catch (err) {
     console.error('Migration failed:', err);
     process.exit(1);

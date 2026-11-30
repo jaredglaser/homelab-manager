@@ -5,6 +5,7 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockModule } from '@/lib/test/mock-module';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 const mockNavigate = mock(() => {});
 const mockCreateStack = mock(() => Promise.resolve({}));
@@ -119,27 +120,44 @@ describe('StacksOverview', () => {
     expect(screen.getByLabelText('Stack Name')).toBeDefined();
   });
 
-  it('openDialog clears a prior error before reopening', async () => {
+  it('drops a prior error when the dialog is closed and opened again', async () => {
     mockCreateStack.mockRejectedValueOnce(new Error('stack already exists'));
-    const { container } = render(<StacksOverview />, { wrapper: createWrapper() });
+    render(<StacksOverview />, { wrapper: createWrapper() });
 
     fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
     fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
-    await waitFor(() => expect(screen.getByText('stack already exists')).toBeDefined());
+    await waitFor(() => expect(screen.getByText('The stack could not be created. Try again.')).toBeDefined());
 
-    // MUI Modal sets aria-hidden on background content while the dialog is open, so getByRole
-    // can't reach the background "New stack" button. Use querySelector to call openDialog()
-    // and verify it resets createError to null.
-    const bgBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('New stack'),
-    );
-    fireEvent.click(bgBtn!);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
 
-    expect(screen.queryByText('stack already exists')).toBeNull();
+    expect(await screen.findByLabelText('Stack Name')).toBeDefined();
+    expect(screen.queryByText('The stack could not be created. Try again.')).toBeNull();
   });
 
-  it('shows mutation error message in the dialog', async () => {
+  it('puts a stack name the server says is taken under the name field, without the server text', async () => {
+    mockCreateStack.mockRejectedValueOnce(new TaggedServerError('name_taken', 'A stack named "mystack" already exists. Choose another name.', 'stackName'));
+    render(<StacksOverview />, { wrapper: createWrapper() });
+    fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
+    fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
+    const message = await screen.findByText('A stack with this name already exists. Choose another name.');
+    expect(message.id).toBe(screen.getByLabelText('Stack Name').getAttribute('aria-describedby') ?? '');
+    expect(screen.queryByText(/A stack named "mystack"/)).toBeNull();
+  });
+
+  it('names the field the server input check refused, by its label', async () => {
+    mockCreateStack.mockRejectedValueOnce(new TaggedServerError('invalid_input', 'The value for "stackName" was not accepted. Check it and try again.', 'stackName'));
+    render(<StacksOverview />, { wrapper: createWrapper() });
+    fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
+    fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
+    expect(await screen.findByText('The value for "Stack name" was not accepted. Check it and try again.')).toBeDefined();
+  });
+
+  it('words a failed create for the user in the dialog, without the server text', async () => {
     mockCreateStack.mockRejectedValueOnce(new Error('network error'));
     render(<StacksOverview />, { wrapper: createWrapper() });
 
@@ -147,10 +165,11 @@ describe('StacksOverview', () => {
     fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
 
-    await waitFor(() => expect(screen.getByText('network error')).toBeDefined());
+    await waitFor(() => expect(screen.getByText('The stack could not be created. Try again.')).toBeDefined());
+    expect(screen.queryByText('network error')).toBeNull();
   });
 
-  it('converts non-Error rejections to string for display', async () => {
+  it('words a non-Error rejection the same way', async () => {
     mockCreateStack.mockRejectedValueOnce('plain string error');
     render(<StacksOverview />, { wrapper: createWrapper() });
 
@@ -158,7 +177,7 @@ describe('StacksOverview', () => {
     fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'mystack' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
 
-    await waitFor(() => expect(screen.getByText('plain string error')).toBeDefined());
+    await waitFor(() => expect(screen.getByText('The stack could not be created. Try again.')).toBeDefined());
   });
 
   it('navigates to the new stack on successful creation', async () => {

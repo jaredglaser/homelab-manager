@@ -4,9 +4,6 @@ const WorkerConfigSchema = z.object({
   docker: z.object({
     enabled: z.boolean(),
   }),
-  proxmox: z.object({
-    enabled: z.boolean(),
-  }),
   collection: z.object({
     interval: z.number().int().min(100).max(60000),
   }),
@@ -31,9 +28,6 @@ export function loadWorkerConfig(): WorkerConfig {
   const config = {
     docker: {
       enabled: process.env.WORKER_DOCKER_ENABLED === 'true',
-    },
-    proxmox: {
-      enabled: process.env.WORKER_PROXMOX_ENABLED === 'true',
     },
     collection: {
       interval: parseInt(process.env.WORKER_COLLECTION_INTERVAL_MS || '1000', 10),

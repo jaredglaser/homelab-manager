@@ -1,0 +1,108 @@
+import type { Pool } from 'pg';
+import { connectPooledListener, listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+
+export type SnapshotCallback<T> = (snapshot: T) => void;
+
+export interface SnapshotBroadcasterDeps<T> {
+  connect: () => Promise<ListenerConnection>;
+  loadSnapshot: () => Promise<T>;
+}
+
+export interface SnapshotBroadcasterOptions<T> extends SnapshotBroadcasterDeps<T> {
+  name: string;
+  channels: readonly string[];
+}
+
+export async function getServerPool(): Promise<Pool> {
+  const { loadDatabaseConfig } = await import('@/lib/config/database-config');
+  const { databaseConnectionManager } = await import('@/lib/clients/database-client');
+  const client = await databaseConnectionManager.getClient(loadDatabaseConfig());
+  return client.getPool();
+}
+
+export async function connectServerListener(): Promise<ListenerConnection> {
+  return await connectPooledListener(await getServerPool());
+}
+
+interface Subscription<T> {
+  callback: SnapshotCallback<T>;
+  /** Sequence of the newest load this subscription was sent. */
+  delivered: number;
+}
+
+/**
+ * Sends each subscriber the current snapshot when it subscribes, and every subscriber a fresh one on each
+ * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
+ */
+export class SnapshotBroadcaster<T> {
+  private readonly subscriptions = new Set<Subscription<T>>();
+  private listening: AbortController | null = null;
+  private loadSeq = 0;
+
+  constructor(private readonly options: SnapshotBroadcasterOptions<T>) {}
+
+  subscribe(callback: SnapshotCallback<T>): () => void {
+    const subscription: Subscription<T> = { callback, delivered: 0 };
+    this.subscriptions.add(subscription);
+
+    if (this.listening === null) {
+      this.startListening();
+    } else {
+      this.deliver(() => [subscription]);
+    }
+
+    return () => {
+      this.subscriptions.delete(subscription);
+      if (this.subscriptions.size === 0) this.stopListening();
+    };
+  }
+
+  stop(): Promise<void> {
+    this.stopListening();
+    this.subscriptions.clear();
+    return Promise.resolve();
+  }
+
+  private startListening(): void {
+    const controller = new AbortController();
+    this.listening = controller;
+    const deliverToAll = () => this.deliver(() => this.subscriptions);
+    listenWithReconnect({
+      name: this.options.name,
+      channels: this.options.channels,
+      connect: this.options.connect,
+      onNotification: deliverToAll,
+      onListening: deliverToAll,
+      signal: controller.signal,
+    });
+  }
+
+  private stopListening(): void {
+    this.listening?.abort();
+    this.listening = null;
+  }
+
+  /**
+   * Loads run independently, so one that never settles (a half-open connection) blocks nothing.
+   * A subscription skips a load older than one it was sent, and every other target still gets it.
+   */
+  private deliver(targets: () => Iterable<Subscription<T>>): void {
+    const seq = ++this.loadSeq;
+    void this.options.loadSnapshot().then(
+      (snapshot) => {
+        for (const subscription of [...targets()]) {
+          if (!this.subscriptions.has(subscription) || seq < subscription.delivered) continue;
+          subscription.delivered = seq;
+          try {
+            subscription.callback(snapshot);
+          } catch (err) {
+            console.error(`[${this.options.name}] Subscriber callback failed:`, err);
+          }
+        }
+      },
+      (err: unknown) => {
+        console.error(`[${this.options.name}] Failed to load snapshot:`, err);
+      },
+    );
+  }
+}

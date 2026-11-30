@@ -1,27 +1,21 @@
+import { useFormContext } from 'react-hook-form'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
+import type { HostNameStepValues } from '@/components/settings/add-host-form'
 
-interface HostNameStepProps {
-  name: string
-  onNameChange: (value: string) => void
-}
+export default function HostNameStep() {
+  const { register, formState: { errors } } = useFormContext<HostNameStepValues>()
 
-export default function HostNameStep({ name, onNameChange }: HostNameStepProps) {
   return (
     <div className="flex flex-col gap-3" data-testid="step-host-name">
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="wizard-host-name">Host Name</Label>
-        <Input
-          id="wizard-host-name"
-          value={name}
-          onChange={(e) => onNameChange(e.target.value)}
-          placeholder="dev-machine"
-          aria-label="Host Name"
-        />
-        <p className="text-xs text-muted-foreground">
-          Used as the agent's <code>AGENT_HOST_NAME</code>; baked into the compose snippet below.
-        </p>
-      </div>
+      <Field
+        id="wizard-host-name"
+        label="Host Name"
+        error={errors.name?.message}
+        hint={<>Used as the agent's <code>AGENT_HOST_NAME</code>, so it goes into the files in the next steps.</>}
+      >
+        {(fieldControl) => <Input {...fieldControl} placeholder="dev-machine" {...register('name')} />}
+      </Field>
       <p className="text-xs text-muted-foreground">
         The agent manages Docker on this host. To read a machine's ZFS pools, add it under ZFS nodes on the Hosts page.
       </p>

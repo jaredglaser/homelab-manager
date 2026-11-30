@@ -93,6 +93,7 @@ describe('processPostReceive (pipeline paths)', () => {
 
   const mockPool = {};
   const mockDbClient = { getPool: () => mockPool };
+  const deps = { deployRepo: new DeployRepository(mockPool as never) };
 
   beforeEach(async () => {
     testDir = mkdtempSync(join(getTestTmpDir(), 'git-handler-pipeline-'));
@@ -189,7 +190,7 @@ describe('processPostReceive (pipeline paths)', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[PostReceive] Failed to read compose file for stack "plex"'),
@@ -218,7 +219,7 @@ describe('processPostReceive (pipeline paths)', () => {
     try {
       const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-      await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
       // Pipeline never initialized
       expect(getClientSpy).not.toHaveBeenCalled();
@@ -230,7 +231,7 @@ describe('processPostReceive (pipeline paths)', () => {
   it('executes the pipeline and logs success result', async () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     // Pipeline was set up; DB was accessed
     expect(getClientSpy).toHaveBeenCalledTimes(1);
@@ -250,7 +251,7 @@ describe('processPostReceive (pipeline paths)', () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
     try {
-      await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
       expect(executeSpy).toHaveBeenCalledWith({
         stack: 'plex',
@@ -278,7 +279,7 @@ describe('processPostReceive (pipeline paths)', () => {
       insertDeployIfNoActiveSpy.mockResolvedValueOnce(null as never);
       const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-      await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
       expect(enqueueSpy).toHaveBeenCalledTimes(1);
       expect(agentDeploySpy).not.toHaveBeenCalled();
@@ -295,7 +296,7 @@ describe('processPostReceive (pipeline paths)', () => {
 
     getClientSpy.mockRejectedValueOnce(new Error('DB connection refused'));
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     expect(errorSpy).toHaveBeenCalledWith(
       '[PostReceive] Failed to initialize deploy pipeline:',
@@ -333,7 +334,7 @@ describe('processPostReceive (pipeline paths)', () => {
       .mockRejectedValueOnce(new Error('host lookup failed'))
       .mockResolvedValueOnce(TEST_HOST as never);
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[PostReceive] Deploy pipeline failed for stack'),
@@ -344,7 +345,7 @@ describe('processPostReceive (pipeline paths)', () => {
   it('resolves agent keypair for token resolution and completes deploy', async () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     // tokenResolver resolved the keypair
     expect(getPrivateKeyForHostSpy).toHaveBeenCalledWith('homeserver');
@@ -384,7 +385,7 @@ describe('processPostReceive (pipeline paths)', () => {
         author: { name: 'test', email: 'test@test.com' },
       }));
 
-      await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
       // secretResolver.resolve was called with the extracted variable names
       expect(getSecretSpy).toHaveBeenCalledWith('plex', 'API_TOKEN');
@@ -405,7 +406,7 @@ describe('processPostReceive (pipeline paths)', () => {
 
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
     // Deploy result was logged (failed status, not an exception)
     expect(infoSpy).toHaveBeenCalledWith(
@@ -442,7 +443,7 @@ describe('processPostReceive (pipeline paths)', () => {
         author: { name: 'test', email: 'test@test.com' },
       }));
 
-      await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
 
       // Pipeline ran (resolve was called with variables but returned {} because repo had nothing)
       expect(insertDeployIfNoActiveSpy).toHaveBeenCalledTimes(1);

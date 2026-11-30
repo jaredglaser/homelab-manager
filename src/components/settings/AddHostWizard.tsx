@@ -1,5 +1,10 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { FormProvider, useForm, type FieldValues, type UseFormReturn } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
+import { useFocusRefusedField } from '@/components/ui/field'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -10,6 +15,15 @@ import HostNameStep from '@/components/settings/wizard-steps/HostNameStep'
 import ComposeFileStep from '@/components/settings/wizard-steps/ComposeFileStep'
 import ConfigurationStep from '@/components/settings/wizard-steps/ConfigurationStep'
 import VerifyConnectionStep from '@/components/settings/wizard-steps/VerifyConnectionStep'
+import {
+  ADD_HOST_FORM_DEFAULTS,
+  firstContactAgentUrl,
+  hostNameStepSchema,
+  verifyStepSchema,
+  type AddHostFormValues,
+  type HostNameStepValues,
+  type VerifyStepValues,
+} from '@/components/settings/add-host-form'
 
 const WIZARD_STEPS = ['Host', 'Compose File', 'Configuration', 'Verify Connection'] as const
 
@@ -23,19 +37,33 @@ export interface PendingHostState {
 interface AddHostWizardProps {
   isCreating: boolean
   isProvisioning: boolean
-  createError: string | null
   provisionError: TlsFailureGuidance | null
   pendingHost: PendingHostState | null
-  onCreateHost: (name: string, capabilities: { docker: boolean }) => void
-  onVerify: (hostId: number, agentUrl: string) => void
+  /** Settles with the server's refusal, or null once the pending host exists. */
+  onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
+  /** Settles with a refusal of the agent address, or null. Every other failure arrives as `provisionError`. */
+  onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
+}
+
+function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
+  form: UseFormReturn<T, unknown, T>
+  onSubmit: (values: T) => Promise<void> | void
+  children: ReactNode
+}>) {
+  return (
+    <FormProvider {...form}>
+      <form noValidate className="flex flex-col gap-4" onSubmit={(event) => { void form.handleSubmit(onSubmit)(event) }}>
+        {children}
+      </form>
+    </FormProvider>
+  )
 }
 
 export default function AddHostWizard({
   isCreating,
   isProvisioning,
-  createError,
   provisionError,
   pendingHost,
   onCreateHost,
@@ -44,16 +72,29 @@ export default function AddHostWizard({
   onDiscard,
 }: AddHostWizardProps) {
   const [activeStep, setActiveStep] = useState(0)
-  const [name, setName] = useState('')
-  const [agentHost, setAgentHost] = useState('')
-  const [agentPort, setAgentPort] = useState('9090')
+  // What each step's Next accepted, which the files in the later steps are made from.
+  const [values, setValues] = useState<AddHostFormValues>(ADD_HOST_FORM_DEFAULTS)
+  const [createRefusal, setCreateRefusal] = useState<ServerFailureCopy | null>(null)
+  const { name } = values
 
-  const visibleSteps = WIZARD_STEPS
+  // The step forms live here rather than in the steps, so a step left and returned to keeps its values, messages and submitted state.
+  const hostNameForm = useForm<HostNameStepValues, unknown, HostNameStepValues>({
+    mode: 'onTouched',
+    resolver: zodResolver(hostNameStepSchema),
+    defaultValues: { name: ADD_HOST_FORM_DEFAULTS.name },
+  })
+  const verifyForm = useForm<VerifyStepValues, unknown, VerifyStepValues>({
+    mode: 'onTouched',
+    resolver: zodResolver(verifyStepSchema),
+    defaultValues: { agentHost: ADD_HOST_FORM_DEFAULTS.agentHost, agentPort: ADD_HOST_FORM_DEFAULTS.agentPort },
+  })
+  useFocusRefusedField(verifyForm, isProvisioning)
 
-  const currentStepName = visibleSteps[activeStep]
+  const currentStepName = WIZARD_STEPS[activeStep]
+  const busy = isCreating || isProvisioning
 
   const agentStackConfig = useMemo(() => ({
-    hostName: name.trim(),
+    hostName: name,
     agentTrustedPubkey: pendingHost ? JSON.stringify(pendingHost.publicJwk) : '',
     agentImage: getAgentImage(),
     capabilities: { docker: true },
@@ -77,122 +118,129 @@ export default function AddHostWizard({
     }
   }, [agentStackConfig, pendingHost])
 
-  function handleNext() {
-    const targetStep = visibleSteps[activeStep + 1]
-    if (targetStep === 'Compose File') {
-      onCreateHost(name.trim(), { docker: true })
+  async function advance(next: AddHostFormValues) {
+    setValues(next)
+    setActiveStep(activeStep + 1)
+    if (WIZARD_STEPS[activeStep + 1] !== 'Compose File') return
+    setCreateRefusal(null)
+    const refusal = await onCreateHost(next.name, { docker: true })
+    if (!refusal) return
+    if (refusal.field === 'name') {
+      // The name field must be on screen before setError can focus it.
+      flushSync(() => setActiveStep(0))
+      hostNameForm.setError('name', { type: 'server', message: refusal.message }, { shouldFocus: true })
+    } else {
+      setCreateRefusal(refusal)
     }
-    setActiveStep((prev) => Math.min(prev + 1, visibleSteps.length - 1))
   }
 
-  function handleBack() {
-    setActiveStep((prev) => Math.max(prev - 1, 0))
-  }
-
-  function handleVerify() {
-    if (!pendingHost || !canVerify || isProvisioning) return
-    onVerify(pendingHost.id, `http://${agentHost.trim()}:${portNumber}`)
+  async function handleVerify(step: VerifyStepValues) {
+    if (!pendingHost || isProvisioning) return
+    const refusal = await onVerify(pendingHost.id, firstContactAgentUrl(step))
+    if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
   function handleReset() {
     onDiscard()
     setActiveStep(0)
-    setName('')
-    setAgentHost('')
-    setAgentPort('9090')
+    setValues(ADD_HOST_FORM_DEFAULTS)
+    setCreateRefusal(null)
+    hostNameForm.reset()
+    verifyForm.reset()
   }
 
-  const canProceedFromHostName = name.trim().length > 0
-
-  // First contact is always plain HTTP: the scheme is not an operator choice, so the URL is composed here.
-  // Bracketed IPv6 literals are accepted and stay bracketed in the URL so new URL() parses the host.
-  const AGENT_HOST_PATTERN = /^[a-zA-Z0-9._-]+$/
-  const AGENT_HOST_IPV6_PATTERN = /^\[[0-9a-fA-F:.]+\]$/
-  const isValidAgentHost = (host: string) => AGENT_HOST_PATTERN.test(host) || AGENT_HOST_IPV6_PATTERN.test(host)
-  const portNumber = Number(agentPort.trim())
-  const canVerify = !!pendingHost
-    && agentHost.trim().length > 0
-    && isValidAgentHost(agentHost.trim())
-    && Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
-
-  return (
-    <div className="flex flex-col gap-4 pt-4 border-t border-border">
-      <p className="text-sm font-medium">Add Host</p>
-
-      <Stepper steps={visibleSteps} activeStep={activeStep} />
-
-      <div className="min-h-[200px]">
-        {currentStepName === 'Host' && (
-          <HostNameStep name={name} onNameChange={setName} />
-        )}
-
-        {currentStepName === 'Compose File' && (
-          <div className="flex flex-col gap-2">
-            {createError && (
-              <Alert variant="error">
-                <AlertDescription>{createError}</AlertDescription>
-              </Alert>
-            )}
-            {isCreating ? (
-              <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="size-3.5" />
-                Generating this host's keypair…
-              </div>
-            ) : composeYaml ? (
-              <ComposeFileStep composeYaml={composeYaml} />
-            ) : !createError ? (
-              <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
-            ) : null}
-          </div>
-        )}
-
-        {currentStepName === 'Configuration' && (
-          <ConfigurationStep envFile={envFile ?? ''} />
-        )}
-
-        {currentStepName === 'Verify Connection' && (
-          <VerifyConnectionStep
-            agentHost={agentHost}
-            agentPort={agentPort}
-            isProvisioning={isProvisioning}
-            canVerify={canVerify}
-            error={provisionError}
-            onAgentHostChange={setAgentHost}
-            onAgentPortChange={setAgentPort}
-            onVerify={handleVerify}
-            onCancel={onCancelVerify}
-          />
-        )}
-      </div>
-
-      <div className="flex justify-between">
-        <div>
+  function footer(next: 'submit' | (() => void) | null, submitting = false) {
+    return (
+      <div className="flex items-start justify-between gap-2">
+        <div className="shrink-0">
           {activeStep > 0 && (
-            <Button size="sm" variant="ghost" className="text-foreground" onClick={handleBack} disabled={isCreating || isProvisioning}>
+            <Button size="sm" variant="ghost" className="text-foreground" onClick={() => setActiveStep(activeStep - 1)} disabled={busy}>
               Back
             </Button>
           )}
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="ghost" className="text-foreground" onClick={handleReset} disabled={isCreating || isProvisioning}>
+        <div className="flex min-w-0 items-start gap-2">
+          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
             Reset
           </Button>
-          {currentStepName !== 'Verify Connection' && (
+          {next !== null && (
             <Button
               requires="admin"
               size="sm"
-              onClick={handleNext}
-              disabled={
-                isCreating
-                || (currentStepName === 'Host' && !canProceedFromHostName)
-                || (currentStepName === 'Compose File' && !pendingHost)
-              }
+              className="shrink-0"
+              type={next === 'submit' ? 'submit' : 'button'}
+              onClick={next === 'submit' ? undefined : next}
+              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
             >
               Next
             </Button>
           )}
         </div>
       </div>
+    )
+  }
+
+  let step: ReactNode
+  if (currentStepName === 'Host') {
+    step = (
+      <StepForm form={hostNameForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
+        <div className="min-h-[200px]"><HostNameStep /></div>
+        {footer('submit', hostNameForm.formState.isSubmitting)}
+      </StepForm>
+    )
+  } else if (currentStepName === 'Verify Connection') {
+    step = (
+      <StepForm form={verifyForm} onSubmit={handleVerify}>
+        <div className="min-h-[200px]">
+          <VerifyConnectionStep
+            isProvisioning={isProvisioning}
+            isSubmitting={verifyForm.formState.isSubmitting}
+            canVerify={!!pendingHost}
+            error={provisionError}
+            onCancel={onCancelVerify}
+          />
+        </div>
+        {footer(null)}
+      </StepForm>
+    )
+  } else {
+    step = (
+      <div className="flex flex-col gap-4">
+        <div className="min-h-[200px]">
+          {currentStepName === 'Compose File' && (
+            <div className="flex flex-col gap-2">
+              {createRefusal && (
+                <Alert variant="error">
+                  <AlertDescription>{createRefusal.message}</AlertDescription>
+                </Alert>
+              )}
+              {isCreating ? (
+                <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  Generating this host's keypair…
+                </div>
+              ) : composeYaml ? (
+                <ComposeFileStep composeYaml={composeYaml} />
+              ) : createRefusal ? null : (
+                <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
+              )}
+            </div>
+          )}
+
+          {currentStepName === 'Configuration' && (
+            <ConfigurationStep envFile={envFile ?? ''} />
+          )}
+        </div>
+        {footer(() => setActiveStep(activeStep + 1))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4 pt-4 border-t border-border">
+      <p className="text-sm font-medium">Add Host</p>
+      <Stepper steps={WIZARD_STEPS} activeStep={activeStep} />
+      {step}
     </div>
   )
 }

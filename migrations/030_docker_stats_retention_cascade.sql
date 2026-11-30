@@ -7,11 +7,6 @@
 --      from the minute tier buys 30 days of slack instead of raw's 24 hours.
 --   2. Every refresh window sits strictly inside its source's retention: _1m's
 --      start_offset (6h) < raw retention (24h), _1h's start_offset (3d) < _1m retention (30d).
---
--- The initial backfill and the retention policies are NOT here: they run as a startup task
--- (src/lib/database/stats-rollup-backfill.ts), which can issue each
--- refresh_continuous_aggregate on its own connection outside a transaction block and only
--- adds retention once the backfill for that source has actually succeeded.
 
 -- 1-hour raw chunks: retention drops whole chunks only, so a 24-hour policy against
 -- 1-day chunks would hold nearly 48 hours of raw data before reclaiming anything.

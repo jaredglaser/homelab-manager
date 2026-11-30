@@ -1,6 +1,5 @@
 -- Multi-tier retention cascade for proxmox_stats: raw (24h) -> _1m (30d) -> _1h (forever).
--- Same invariants as 030_docker_stats_retention_cascade.sql, including where the backfill
--- and the retention policies live.
+-- Same invariants as 030_docker_stats_retention_cascade.sql.
 --
 -- Only cpu, mem, disk and storage_avail are true gauges and get averaged. netin/netout
 -- are cumulative byte counters straight from the Proxmox API and uptime is monotonic;

@@ -1,9 +1,27 @@
 import { createServerFn } from '@tanstack/react-start';
-import type { ProxmoxStatsRow } from '@/types/proxmox';
+import type { Pool } from 'pg';
+import type { ProxmoxConnectionSummary, ProxmoxStatsRow } from '@/types/proxmox';
 import { databaseMiddleware } from '@/middleware/database-middleware';
 import { authMiddleware } from '@/middleware/auth-middleware';
 import { roleMiddleware } from '@/lib/auth/role-middleware';
-import { getHistoricalProxmoxStatsSchema } from '@/data/proxmox/schemas';
+import {
+  getHistoricalProxmoxStatsSchema,
+  removeProxmoxConnectionSchema,
+  saveProxmoxConnectionSchema,
+  testProxmoxConnectionSchema,
+} from '@/data/proxmox/schemas';
+import {
+  createProxmoxConnectionDeps,
+  handleListProxmoxConnections,
+  handleRemoveProxmoxConnection,
+  handleSaveProxmoxConnection,
+  handleTestProxmoxConnection,
+  type ProxmoxConnectionDeps,
+  type SaveProxmoxConnectionResult,
+  type TestProxmoxConnectionResult,
+} from '@/data/proxmox/connection-handlers';
+
+export type { SaveProxmoxConnectionResult, TestProxmoxConnectionResult } from '@/data/proxmox/connection-handlers';
 
 /**
  * Fetch historical Proxmox stats rows from the database.
@@ -26,35 +44,34 @@ export const getHistoricalProxmoxStats = createServerFn()
     }
   });
 
-/**
- * Test the Proxmox API connection.
- */
-export const testProxmoxConnection = createServerFn()
-  .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
-  .handler(async (): Promise<{ connected: boolean; error?: string }> => {
-    try {
-      const { isProxmoxConfigured, loadProxmoxConfig } = await import(
-        '@/lib/config/proxmox-config'
-      );
+async function loadConnectionDeps(pool: Pool): Promise<ProxmoxConnectionDeps> {
+  const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
+  return createProxmoxConnectionDeps(pool, await loadMasterKeyring());
+}
 
-      if (!isProxmoxConfigured()) {
-        return { connected: false, error: 'Proxmox is not configured. Set PROXMOX_HOST, PROXMOX_TOKEN_ID, and PROXMOX_TOKEN_SECRET environment variables.' };
-      }
+export const listProxmoxConnections = createServerFn()
+  .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
+  .handler(async ({ context }): Promise<ProxmoxConnectionSummary[]> => {
+    return await handleListProxmoxConnections(await loadConnectionDeps(context.pool));
+  });
 
-      const { proxmoxConnectionManager } = await import(
-        '@/lib/clients/proxmox-client'
-      );
+export const saveProxmoxConnection = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware, roleMiddleware('admin'), databaseMiddleware])
+  .validator(saveProxmoxConnectionSchema)
+  .handler(async ({ context, data }): Promise<SaveProxmoxConnectionResult> => {
+    return await handleSaveProxmoxConnection(await loadConnectionDeps(context.pool), data);
+  });
 
-      const config = loadProxmoxConfig();
-      const client = proxmoxConnectionManager.getClient(config);
-      const connected = await client.testConnection();
+export const testProxmoxConnection = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware, roleMiddleware('admin'), databaseMiddleware])
+  .validator(testProxmoxConnectionSchema)
+  .handler(async ({ context, data }): Promise<TestProxmoxConnectionResult> => {
+    return await handleTestProxmoxConnection(await loadConnectionDeps(context.pool), data);
+  });
 
-      return connected
-        ? { connected: true }
-        : { connected: false, error: 'Failed to connect to Proxmox API' };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error('[testProxmoxConnection] Failed:', message);
-      return { connected: false, error: message };
-    }
+export const removeProxmoxConnection = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware, roleMiddleware('admin'), databaseMiddleware])
+  .validator(removeProxmoxConnectionSchema)
+  .handler(async ({ context, data }): Promise<{ removed: boolean }> => {
+    return await handleRemoveProxmoxConnection(await loadConnectionDeps(context.pool), data);
   });

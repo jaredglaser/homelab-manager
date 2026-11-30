@@ -1,13 +1,5 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
-import { isProxmoxConfigured, loadProxmoxConfig } from '@/lib/config/proxmox-config';
-import type { WorkerConfig } from '@/lib/config/worker-config';
-import type { BaseCollector } from './collectors/base-collector';
-import { ProxmoxCollector } from './collectors/proxmox-collector';
-
-export interface CollectorFactoryResult {
-  collectors: BaseCollector[];
-  runners: Promise<void>[];
-}
+import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 
 /**
  * Rewrite localhost agent URLs so the worker container can reach agents
@@ -21,37 +13,18 @@ export function resolveAgentUrl(url: string): string {
   return url.replace(/:\/\/(\[?::1\]?|localhost|127\.0\.0\.1):/, `://${dockerHost}:`);
 }
 
-/**
- * Create and register enabled collectors based on the provided worker configuration.
- *
- * @param proxmoxPollIntervalMs - Optional poll interval in milliseconds for the Proxmox collector; when omitted a default of 10000 ms is used
- * @returns An object with `collectors` - the created collector instances, and `runners` - an array of each collector's run promise
- */
-export function createCollectors(
-  db: DatabaseClient,
-  workerConfig: WorkerConfig,
-  shutdownController: AbortController,
-  stack: AsyncDisposableStack,
-  proxmoxPollIntervalMs?: number,
-): CollectorFactoryResult {
-  const collectors: BaseCollector[] = [];
-  const runners: Promise<void>[] = [];
+export interface DatabaseStartupDeps {
+  db: DatabaseClient;
+  stateStore: Pick<ProxmoxStateRepository, 'removeOrphans'>;
+  runMigrations: (db: DatabaseClient) => Promise<void>;
+}
 
-  if (workerConfig.proxmox.enabled) {
-    if (!isProxmoxConfigured()) {
-      console.info('[Worker] Proxmox enabled but not configured');
-    } else {
-      const proxmoxConfig = loadProxmoxConfig();
-      console.info(`[Worker] Starting Proxmox collector for ${proxmoxConfig.host}`);
-      const collector = stack.use(
-        new ProxmoxCollector(db, workerConfig, proxmoxConfig, proxmoxPollIntervalMs ?? 10_000, shutdownController)
-      );
-      collectors.push(collector);
-      runners.push(collector.run());
-    }
-  } else {
-    console.info('[Worker] Proxmox collector disabled');
+/** The state table is created by the migrations, so the sweep of state left by removed connections cannot go first. */
+export async function migrateThenClearOrphanStates(deps: DatabaseStartupDeps): Promise<void> {
+  await deps.runMigrations(deps.db);
+  try {
+    await deps.stateStore.removeOrphans();
+  } catch (err) {
+    console.error('[Worker] Failed to clear the state of removed Proxmox connections:', err instanceof Error ? err.message : err);
   }
-
-  return { collectors, runners };
 }

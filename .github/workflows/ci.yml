@@ -449,6 +449,11 @@ jobs:
       - name: Re-run idempotency
         run: bun scripts/migration-verify/run.ts idempotent
 
+      - name: New migrations with a refresh policy running
+        run: bun scripts/migration-verify/run.ts refresh-race
+        env:
+          MIGRATION_BASE_ROOT: ${{ steps.base.outputs.root }}
+
       # Needs this job's database service: it migrates a scratch database and asserts every query<Row> interface against it.
       - name: Check row wire types
         run: bun run check:row-types

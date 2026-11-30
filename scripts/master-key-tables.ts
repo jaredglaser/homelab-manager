@@ -10,7 +10,7 @@ async function decryptJwe(jwe: string, key: CryptoKey): Promise<string> {
 }
 
 async function encryptJwe(plaintext: string, kid: string, key: CryptoKey): Promise<string> {
-  return new CompactEncrypt(new TextEncoder().encode(plaintext))
+  return await new CompactEncrypt(new TextEncoder().encode(plaintext))
     .setProtectedHeader({ alg: KEY_ALG, enc: ENC_ALG, kid })
     .encrypt(key);
 }
@@ -138,7 +138,21 @@ export const ZFS_NODES: TableMigration<{ id: number; private_key_jwe: string }> 
     ),
 };
 
-export const TABLE_MIGRATIONS = [STACK_SECRETS, AGENT_KEYPAIRS, GIT_TOKENS, ZFS_NODES] as const;
+export const PROXMOX_CONNECTIONS: TableMigration<{ id: number; token_secret_jwe: string }> = {
+  table: 'proxmox_connections',
+  select: 'SELECT id, token_secret_jwe FROM proxmox_connections',
+  ciphertextOf: row => row.token_secret_jwe,
+  describe: row => String(row.id),
+  update: (client, row, newJwe) =>
+    client.query(
+      `UPDATE proxmox_connections
+          SET token_secret_jwe = $1
+        WHERE id = $2`,
+      [newJwe, row.id],
+    ),
+};
+
+export const TABLE_MIGRATIONS = [STACK_SECRETS, AGENT_KEYPAIRS, GIT_TOKENS, PROXMOX_CONNECTIONS, ZFS_NODES] as const;
 
 export async function migrateAllTables(pool: Pool, keys: KeyContext): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};

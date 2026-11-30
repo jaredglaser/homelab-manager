@@ -6,6 +6,12 @@ import { initBareRepo, commitFiles } from '@/lib/git/repo';
 import { processPostReceive } from '../post-receive-handler';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 
+const noopRepo = {
+  insertDeploy: mock(async () => 1),
+  updateStatus: mock(async () => {}),
+  notifyStackChange: mock(async () => {}),
+} as unknown as DeployRepository;
+
 describe('processPostReceive', () => {
   let testDir: string;
   let repoPath: string;
@@ -43,7 +49,7 @@ describe('processPostReceive', () => {
     }));
 
     // processPostReceive catches all pipeline errors internally, so it should always resolve
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, { deployRepo: noopRepo })).resolves.toBeUndefined();
 
     expect(infoSpy).toHaveBeenCalledWith(
       expect.stringContaining('[PostReceive] Deploy request: deploy plex on homeserver (auto=true)'),
@@ -68,7 +74,7 @@ describe('processPostReceive', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).resolves.toBeUndefined();
+    await expect(processPostReceive(repoPath, sha1, sha2, { deployRepo: noopRepo })).resolves.toBeUndefined();
 
     // No deploy requests should be generated for manifest-only changes
     const deployCalls = infoSpy.mock.calls.filter(
@@ -90,7 +96,7 @@ describe('processPostReceive', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await expect(processPostReceive(repoPath, sha1, sha2)).rejects.toThrow();
+    await expect(processPostReceive(repoPath, sha1, sha2, { deployRepo: noopRepo })).rejects.toThrow();
   });
 
   it('should exclude stacks whose compose file is missing from results', async () => {
@@ -111,7 +117,7 @@ describe('processPostReceive', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await processPostReceive(repoPath, sha1, sha2);
+    await processPostReceive(repoPath, sha1, sha2, { deployRepo: noopRepo });
     // plex changed but has no docker-compose.yml: should be excluded (logged as error)
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('[PostReceive] Failed to read compose file'),
@@ -120,14 +126,18 @@ describe('processPostReceive', () => {
 
   });
 
-  it('should insert a failed deploy record when compose file is missing and deployRepo is provided', async () => {
+  it('should insert a failed deploy record when the compose file is missing', async () => {
 
     const insertedDeploys: unknown[] = [];
+    const notifyStackChange = mock(async (..._args: unknown[]) => {});
+    const updateStatus = mock(async (..._args: unknown[]) => {});
     const deployRepo = {
       insertDeploy: mock(async (params: unknown) => {
         insertedDeploys.push(params);
-        return 1;
+        return 7;
       }),
+      updateStatus,
+      notifyStackChange,
     } as unknown as DeployRepository;
 
     const sha1 = await commitFiles(repoPath, () => ({
@@ -145,11 +155,33 @@ describe('processPostReceive', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await processPostReceive(repoPath, sha1, sha2, deployRepo);
+    await processPostReceive(repoPath, sha1, sha2, { deployRepo });
     expect(insertedDeploys).toHaveLength(1);
     expect((insertedDeploys[0] as Record<string, unknown>).stack).toBe('plex');
     expect((insertedDeploys[0] as Record<string, unknown>).status).toBe('failed');
-    expect((insertedDeploys[0] as Record<string, unknown>).trigger).toBe('git_push');
+    expect(insertedDeploys[0]).toEqual({
+      stack: 'plex',
+      host: 'homeserver',
+      commitSha: sha2,
+      composeHash: '',
+      envHash: '',
+      status: 'failed',
+      trigger: 'git_push',
+      action: 'deploy',
+    });
+    expect(updateStatus).toHaveBeenCalledWith(
+      7,
+      'failed',
+      expect.stringContaining('plex/docker-compose.yml'),
+    );
+    expect(notifyStackChange).toHaveBeenCalledTimes(1);
+    expect(notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
+      deployId: 7,
+      status: 'failed',
+      action: 'deploy',
+      trigger: 'git_push',
+      message: expect.stringContaining('plex/docker-compose.yml'),
+    });
 
   });
 
@@ -170,7 +202,7 @@ describe('processPostReceive', () => {
       author: { name: 'test', email: 'test@test.com' },
     }));
 
-    await processPostReceive(repoPath, sha1, sha2);
+    await processPostReceive(repoPath, sha1, sha2, { deployRepo: noopRepo });
 
     // The second argument to console.error should be the Error object itself, not a string
     const calls = errorSpy.mock.calls as unknown[][];
@@ -186,6 +218,8 @@ describe('processPostReceive', () => {
 
     const deployRepo = {
       insertDeploy: mock(async () => { throw new Error('DB unavailable'); }),
+      updateStatus: mock(async () => {}),
+      notifyStackChange: mock(async () => {}),
     } as unknown as DeployRepository;
 
     const sha1 = await commitFiles(repoPath, () => ({
@@ -204,7 +238,7 @@ describe('processPostReceive', () => {
     }));
 
     // Should resolve (not throw), even though deployRepo.insertDeploy throws
-    await processPostReceive(repoPath, sha1, sha2, deployRepo);
+    await processPostReceive(repoPath, sha1, sha2, { deployRepo });
     // The DB failure should itself be logged
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining('Failed to insert failed deploy record'),
