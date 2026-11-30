@@ -162,9 +162,10 @@ describe('DatabaseClient', () => {
 
         expect(client.isConnected()).toBe(true);
         expect(client.getPool()).toBe(pool);
-        poolInstances[0]._queryFn.mockResolvedValueOnce({ rows: [{ ok: 1 }] });
+        const answered = { rows: [{ ok: 1 }], command: 'SELECT', rowCount: 1, oid: 0, fields: [] };
+        poolInstances[0]._queryFn.mockResolvedValueOnce(answered);
         const checkedOut = await client.getPool().connect();
-        expect(await checkedOut.query('SELECT 1 AS ok')).toEqual({ rows: [{ ok: 1 }] });
+        expect(await checkedOut.query('SELECT 1 AS ok')).toEqual(answered);
       } finally {
         console.error = originalError;
       }

@@ -942,7 +942,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
         if (insertCallCount === 1) throw new Error('Connection terminated unexpectedly');
         inserted.push(event);
         abortController.abort(new DOMException('Shutdown', 'AbortError'));
-        return makeRow({ eventType: 'upsert', state: event.state, containerId: event.containerId });
+        return makeRow({ containerId: event.containerId });
       }),
       getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
     } as unknown as DockerContainerEventRepository;
@@ -967,7 +967,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     await collector.run();
 
     expect(connectCount).toBe(2);
-    expect(inserted.map((e) => [e.containerId, e.state])).toEqual([['abc123', 'exited']]);
+    expect(inserted).toEqual([expect.objectContaining({ containerId: 'abc123', eventType: 'upsert', state: 'exited' })]);
     expect(errorSpy.mock.calls.some((args) =>
       args.some((a) => typeof a === 'string' && a.includes('cycle aborted to force reconnect')),
     )).toBe(true);
