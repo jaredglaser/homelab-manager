@@ -336,6 +336,58 @@ describe('SettingsBroadcastService scoped by user', () => {
     await service.stop();
   });
 
+  it("fails a resync only once every user's load has finished, so its retry never overlaps a load", async () => {
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let runningLoadsOfTwo = 0;
+    let overlapped = false;
+    let failedOne = false;
+    let releaseTwo: (() => void) | undefined;
+    const two: SettingsWireMessage[] = [];
+    let framesToTwoAtFailure: number | undefined;
+    errorSpy.mockImplementation((line: unknown) => {
+      if (!String(line).includes('Resync after LISTEN failed')) return;
+      framesToTwoAtFailure ??= two.length;
+      releaseTwo?.();
+    });
+    const { service, current } = setup<number>({
+      channel: 'user_settings_change',
+      parseNotification: (payload) => ({ scope: Number(payload), key: 'general/use12HourTime' }),
+      loadSingleSetting: () => Promise.resolve('true'),
+      loadAllSettings: async (userId) => {
+        if (userId === 1 && !failedOne) {
+          failedOne = true;
+          current().notify('user_settings_change', '1');
+          throw new Error('timeout exceeded when trying to connect');
+        }
+        if (userId === 2) {
+          overlapped ||= runningLoadsOfTwo > 0;
+          runningLoadsOfTwo++;
+          if (releaseTwo === undefined) {
+            await new Promise<void>((resolve) => {
+              releaseTwo = resolve;
+            });
+          }
+          runningLoadsOfTwo--;
+        }
+        return new Map(stored.get(userId));
+      },
+    });
+    let changesToOne = 0;
+    service.subscribe((m) => {
+      if (m.type !== 'change') return;
+      // Ten round trips give a resync that fails early time to log before user 2's load finishes.
+      if (++changesToOne < 10) current().notify('user_settings_change', '1');
+      else releaseTwo?.();
+    }, 1);
+    service.subscribe((m) => two.push(m), 2);
+    await waitForCondition(() => two.length === 2);
+
+    expect(framesToTwoAtFailure).toBe(1);
+    expect(overlapped).toBe(false);
+    debugSpy.mockRestore();
+    await service.stop();
+  });
+
   it("loads again for a tab whose first load failed, and sends it that user's settings", async () => {
     const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
     let failing = 0;

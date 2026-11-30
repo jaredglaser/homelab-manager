@@ -123,7 +123,9 @@ export class SettingsBroadcastService<Scope = void> {
       if (group) group.push(subscriber);
       else byScope.set(subscriber.meta, [subscriber]);
     }
-    await Promise.all([...byScope].map(([scope, targets]) => this.sendInit(scope, targets)));
+    const loads = await Promise.allSettled([...byScope].map(([scope, targets]) => this.sendInit(scope, targets)));
+    const failed = loads.find((load): load is PromiseRejectedResult => load.status === 'rejected');
+    if (failed) throw failed.reason;
   }
 
   private async handleChange(payload: string): Promise<void> {
