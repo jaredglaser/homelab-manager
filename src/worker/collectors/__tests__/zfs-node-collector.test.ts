@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
+import { createZfsNodeSchema } from '@/data/zfs/schemas';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '@/lib/zfs/ssh-transport';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTicker } from '@/lib/test/fake-zfs-ssh';
@@ -36,7 +37,7 @@ const NODE = {
   hostKeyFingerprint: 'SHA256:node-key',
 };
 
-function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
+function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, insertFails: () => boolean = () => false) {
   const ticker = new ManualTicker();
   const samples: NewZFSStat[][] = [];
   const failures: [ZfsNodeFailure, string | null | undefined][] = [];
@@ -65,6 +66,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0) {
         },
       },
       insertRows: async (rows) => {
+        if (insertFails()) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
         samples.push(rows);
         ticker.clock += insertTakesMs;
       },
@@ -124,6 +126,41 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions).toHaveLength(1);
     expect(h.successes.length).toBeGreaterThanOrEqual(1);
     expect(transport.sessions[0].closed).toBe(true);
+  });
+
+  test('connects to an IPv6 node by the address the schema stored, without brackets', async () => {
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => poolLine('tank', 1, 10) });
+    const h = harness(transport, { ...NODE, address: createZfsNodeSchema.parse({ name: 'pve1', address: '[fd00::5]' }).address });
+    const run = h.collector.run();
+    await waitForCondition(() => transport.sessions.length === 1);
+    h.controller.abort();
+    await run;
+    expect(transport.attempts.map((attempt) => attempt.target.host)).toEqual(['fd00::5']);
+  });
+
+  test('logs a database outage once while it lasts and once when writing works again', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {});
+    const infos = spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      let failing = true;
+      let ops = 0;
+      const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
+      const h = harness(transport, NODE, 0, () => failing);
+      const run = h.collector.run();
+      await waitForCondition(() => transport.sessions[0]?.influxRuns === 1);
+      await h.steps(4);
+      await waitForCondition(() => transport.sessions[0].influxRuns >= 4);
+      failing = false;
+      await h.steps(2);
+      await waitForCondition(() => h.samples.length >= 1);
+      h.controller.abort();
+      await run;
+      expect(errors.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples failed, skipping them until the database answers:', 'connect ECONNREFUSED 127.0.0.1:5432']]);
+      expect(infos.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples works again']]);
+    } finally {
+      errors.mockRestore();
+      infos.mockRestore();
+    }
   });
 
   test('records every sample with rates as the last success, at the sample\'s own time, and reaches ok on the blank first one without moving it', async () => {

@@ -1,5 +1,5 @@
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
-import type { ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
+import { zfsNodeSshTarget, type ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
 import { DISPATCH_EXIT_MISSING, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import { failureFromError } from '@/lib/zfs/node-probe';
@@ -58,6 +58,8 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly loggedRunEnds = new Set<string>();
   /** The notice this session has recorded while its samples are not whole, so it is written once. */
   private recordedDegraded: ZfsNodeFailure | null = null;
+  /** During a database outage every sample fails, so only the first failure and the recovery are logged. */
+  private insertFailing = false;
 
   constructor(
     private readonly node: Target,
@@ -104,7 +106,7 @@ export class ZfsNodeCollector extends BaseCollector {
     const pinned = this.node.hostKeyFingerprint;
     try {
       return await this.deps.transport.connect(
-        { host: this.node.address, port: this.node.port, username: this.node.username, privateKey: this.node.privateKey },
+        zfsNodeSshTarget(this.node),
         { acceptHostKey: (fingerprint) => pinned !== null && fingerprint === pinned, timeoutMs: ZFS_CONNECT_TIMEOUT_MS, signal: this.signal },
       );
     } catch (err) {
@@ -292,9 +294,12 @@ export class ZfsNodeCollector extends BaseCollector {
     try {
       await this.deps.insertRows(rows);
     } catch (err) {
-      console.error(`[${this.name}] writing ${rows.length} row(s) failed:`, err instanceof Error ? err.message : err);
+      if (!this.insertFailing) console.error(`[${this.name}] writing samples failed, skipping them until the database answers:`, err instanceof Error ? err.message : err);
+      this.insertFailing = true;
       return;
     }
+    if (this.insertFailing) console.info(`[${this.name}] writing samples works again`);
+    this.insertFailing = false;
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
     const ratedAt = rows.some(hasRates) ? time : null;
     if (!hung) {
