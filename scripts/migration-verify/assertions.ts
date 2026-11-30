@@ -617,22 +617,21 @@ export function assertRowCountsPreserved(
 
 export type RollupSnapshot = Record<string, Map<string, Record<string, unknown>>>;
 
-/** Reads the materialization hypertable, since a real-time view recomputes a dropped region from raw and hides the loss. */
+/** Reads the materialization hypertable, so a migration that turns on real-time aggregation cannot fill a dropped region from raw. */
 export async function captureRollupRows(pool: Pool): Promise<RollupSnapshot> {
   const snapshot: RollupSnapshot = {};
   for (const tier of AGGREGATE_TIERS) {
-    const rows = new Map<string, Record<string, unknown>>();
     const mat = await selectRow<{ name: string }>(
       pool,
       `SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS name
        FROM timescaledb_information.continuous_aggregates WHERE view_name = $1`,
       [tier.view]
     );
-    if (mat) {
-      const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat.name} m`);
-      for (const { row } of result.rows) {
-        rows.set(JSON.stringify(['time', ...tier.keyColumns].map(column => row[column])), row);
-      }
+    if (!mat) continue;
+    const rows = new Map<string, Record<string, unknown>>();
+    const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat.name} m`);
+    for (const { row } of result.rows) {
+      rows.set(JSON.stringify(['time', ...tier.keyColumns].map(column => row[column])), row);
     }
     snapshot[tier.view] = rows;
   }
@@ -645,6 +644,9 @@ export function assertRollupRowsPreserved(
   rebuilt: readonly string[],
   checks: Checks
 ): void {
+  for (const view of Object.keys(after).filter(view => !(view in before))) {
+    checks.record(`${view} is new since the merge base, so it has no rolled-up rows to keep`, true);
+  }
   for (const [view, rows] of Object.entries(before)) {
     const kept = after[view] ?? new Map<string, Record<string, unknown>>();
     checks.equal(`${view} held rolled-up rows before the migrations`, rows.size > 0, true);
