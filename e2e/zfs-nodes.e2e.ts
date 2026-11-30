@@ -116,7 +116,7 @@ test('fits every node row at phone width, with each button inside its row and no
   }
   const overflowing = await page.getByTestId('zfs-node-row-pve-host_key_changed').evaluate((row) => {
     const wide: string[] = [];
-    for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+    for (let el: Element | null = row; el; el = el.parentElement) {
       if (el.scrollWidth > el.clientWidth + 1) wide.push(`${el.tagName} ${el.scrollWidth} > ${el.clientWidth}`);
     }
     return wide;
