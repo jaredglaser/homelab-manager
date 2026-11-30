@@ -111,6 +111,30 @@ describe('listenWithReconnect', () => {
     await done;
   });
 
+  it('resyncs only once every LISTEN is in place, on the first connection and after a reconnect', async () => {
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
+    const queue = [...connections];
+    const listenedAtResync: string[][] = [];
+    let current: FakeListenerConnection | undefined;
+    const { controller, done } = start(
+      () => {
+        current = queue.shift()!;
+        return Promise.resolve(current.connection);
+      },
+      { onListening: () => { listenedAtResync.push(current!.listened()); } },
+    );
+    await waitForCondition(() => listenedAtResync.length === 1);
+    connections[0].fail();
+    await waitForCondition(() => listenedAtResync.length === 2);
+
+    expect(listenedAtResync).toEqual([
+      ['LISTEN alpha_change', 'LISTEN beta_change'],
+      ['LISTEN alpha_change', 'LISTEN beta_change'],
+    ]);
+    controller.abort();
+    await done;
+  });
+
   it('closes a lost connection, listens again on a new one and resyncs again', async () => {
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     const queue = [...connections];
