@@ -112,6 +112,30 @@ describe('connectAgentSseStream', () => {
     }
   });
 
+  it.each([
+    ['a non-ok response', 503],
+    ['a redirect', 302],
+  ])('closes the response body when it refuses %s', async (_label, status) => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchFn: FetchFn = mock(async () => new Response(body, { status }));
+
+    await expect(
+      connectAgentSseStream({
+        agentUrl: 'http://host:9090',
+        path: '/stats/stream',
+        signer: async () => 'tok',
+        signal: new AbortController().signal,
+        fetchFn,
+      }),
+    ).rejects.toBeInstanceOf(AgentSseStreamError);
+    expect(cancelled).toBe(true);
+  });
+
   it('throws AgentSseStreamError when the response has no body', async () => {
     const fetchFn: FetchFn = mock(async () => {
       const response = new Response(null, { status: 200 });
@@ -284,6 +308,37 @@ describe('connectAgentSseStream', () => {
     } finally {
       console.error = origError;
     }
+  });
+
+  it('closes the response body when the consumer stops reading early', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"n":1}\n\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchFn: FetchFn = mock(async () =>
+      new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+
+    const stream = await connectAgentSseStream({
+      agentUrl: 'http://192.168.1.10:9090',
+      path: '/zfs/stats/stream',
+      signer: async () => 'tok',
+      signal: new AbortController().signal,
+      fetchFn,
+    });
+
+    const consume = async () => {
+      for await (const frame of stream) {
+        throw new Error(`write failed for ${JSON.stringify(frame)}`);
+      }
+    };
+    await expect(consume()).rejects.toThrow('write failed');
+    expect(cancelled).toBe(true);
   });
 
   it('stops yielding once the abort signal fires', async () => {
