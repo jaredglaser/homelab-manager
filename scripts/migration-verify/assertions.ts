@@ -618,21 +618,28 @@ export function assertRowCountsPreserved(
 export type RollupSnapshot = Record<string, Map<string, Record<string, unknown>>>;
 
 /**
- * Captures every continuous aggregate in the database, not only head's tiers, so a base rollup that a
- * migration renames or drops is still compared. Reads the materialization hypertable, so a migration
- * that turns on real-time aggregation cannot fill a dropped region from raw.
+ * Captures every continuous aggregate and its `<view>_avg` read view, plus any read view `earlier` holds whose
+ * aggregate was renamed. Reads the materialization hypertable, so a migration that turns on real-time aggregation
+ * cannot fill a dropped region from raw.
  */
-export async function captureRollupRows(pool: Pool): Promise<RollupSnapshot> {
+export async function captureRollupRows(pool: Pool, earlier: RollupSnapshot = {}): Promise<RollupSnapshot> {
   const snapshot: RollupSnapshot = {};
-  const rollups = await pool.query<{ view: string; mat: string }>(
-    `SELECT view_name AS view,
-       format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS mat
-     FROM timescaledb_information.continuous_aggregates`
+  const rollups = await pool.query<{ view: string; relation: string; key_view: string }>(
+    `SELECT view_name AS view, view_name AS key_view,
+       format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS relation
+     FROM timescaledb_information.continuous_aggregates
+     UNION ALL
+     SELECT viewname, regexp_replace(viewname, '_avg$', ''), format('%I.%I', schemaname, viewname)
+     FROM pg_views
+     WHERE schemaname = 'public' AND viewname LIKE '%\\_avg' AND (
+       viewname = ANY($1::text[])
+       OR regexp_replace(viewname, '_avg$', '') IN (SELECT view_name FROM timescaledb_information.continuous_aggregates))`,
+    [Object.keys(earlier)]
   );
-  for (const { view, mat } of rollups.rows) {
-    const keyColumns = AGGREGATE_TIERS.find(tier => tier.view === view)?.keyColumns;
+  for (const { view, relation, key_view: keyView } of rollups.rows) {
+    const keyColumns = AGGREGATE_TIERS.find(tier => tier.view === keyView)?.keyColumns;
     const rows = new Map<string, Record<string, unknown>>();
-    const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat} m`);
+    const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${relation} m`);
     for (const { row } of result.rows) {
       rows.set(JSON.stringify(keyColumns ? ['time', ...keyColumns].map(column => row[column]) : row), row);
     }
@@ -641,7 +648,7 @@ export async function captureRollupRows(pool: Pool): Promise<RollupSnapshot> {
   return snapshot;
 }
 
-/** A rollup listed in `rebuilt` passes when it holds no rows after the migrations, whether recreated empty or dropped. */
+/** A relation listed in `rebuilt` passes when it holds no rows after the migrations, whether recreated empty or dropped. */
 export function assertRollupRowsPreserved(
   before: RollupSnapshot,
   after: RollupSnapshot,

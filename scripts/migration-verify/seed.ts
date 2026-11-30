@@ -12,7 +12,7 @@ import {
   PROXMOX_SUPPORTING_GAP_MINUTES,
   PROXMOX_SUPPORTING_SAMPLES,
   RATE_GUEST,
-  ROLLUP_SPREAD,
+  ROLLUP_HISTORY,
   COMPRESSED_PROXMOX,
   SPARSE_HOUR,
   ZFS_DECIMATED_GAP_MINUTES,
@@ -429,25 +429,28 @@ async function seedCompressedProxmoxChunk(pool: Pool): Promise<void> {
   );
 }
 
-export async function seedRollupChunkSpread(pool: Pool): Promise<void> {
+export async function seedRollupHistory(pool: Pool): Promise<void> {
+  const bursts = `generate_series(0, $3::int - 1) AS s, unnest($4::int[]) AS age`;
+  const burstTime = `date_trunc('hour', now()) - make_interval(days => age) + make_interval(mins => s)`;
+  await pool.query(
+    `INSERT INTO docker_stats ${DOCKER_COLUMNS}
+     SELECT ${burstTime}, $1, $2, $2, 'ci/history:1', 3 + (s % 5), ${DOCKER_METRICS}
+     FROM ${bursts}`,
+    [ROLLUP_HISTORY.dockerHost, ROLLUP_HISTORY.dockerContainerId, ROLLUP_HISTORY.samples, ROLLUP_HISTORY.ageDays]
+  );
   await pool.query(
     `INSERT INTO zfs_stats ${ZFS_COLUMNS}
-     SELECT
-       date_trunc('hour', now()) - make_interval(days => $3::int) + make_interval(mins => s),
-       $1, $2, $2, 'pool', 0,
-       ${ZFS_METRICS}
-     FROM generate_series(0, $4::int - 1) AS s`,
-    [ROLLUP_SPREAD.zfsHost, ROLLUP_SPREAD.zfsPool, ROLLUP_SPREAD.ageDays, ROLLUP_SPREAD.samples]
+     SELECT ${burstTime}, $1, $2, $2, 'pool', 0, ${ZFS_METRICS}
+     FROM ${bursts}`,
+    [ROLLUP_HISTORY.zfsHost, ROLLUP_HISTORY.zfsPool, ROLLUP_HISTORY.samples, ROLLUP_HISTORY.ageDays]
   );
   await pool.query(
     `INSERT INTO proxmox_stats ${PROXMOX_COLUMNS}
-     SELECT
-       date_trunc('hour', now()) - make_interval(days => $3::int) + make_interval(mins => s),
-       $1, 'node', $2, $2, $2, 'online',
+     SELECT ${burstTime}, $1, 'node', $2, $2, $2, 'online',
        0.5, 4, 1073741824, 4294967296, 1073741824, 10737418240, 3600 + s,
        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
-     FROM generate_series(0, $4::int - 1) AS s`,
-    [ROLLUP_SPREAD.proxmoxHost, ROLLUP_SPREAD.proxmoxEntityId, ROLLUP_SPREAD.ageDays, ROLLUP_SPREAD.samples]
+     FROM ${bursts}`,
+    [ROLLUP_HISTORY.proxmoxHost, ROLLUP_HISTORY.proxmoxEntityId, ROLLUP_HISTORY.samples, ROLLUP_HISTORY.ageDays]
   );
 }
 

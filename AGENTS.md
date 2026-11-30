@@ -246,7 +246,7 @@ Each stats hypertable has three tiers: raw (1-hour chunks, compress after 6h, dr
 
 Read routing lives in `resolveStatsTier` (`stats-repository.ts`), which picks the coarser of two tiers: by span (<= 30 min raw, <= 2 days `_1m`, longer `_1h_avg`) and by how far back the window starts (< 24h raw, <= 30 days `_1m`, older `_1h_avg`). Span alone would send a one-hour chart panned three months back to raw, where the data no longer exists; age alone would read a month-long window a second at a time. The bucket size is floored at the chosen tier's resolution. Retention values are not user-settable, since the refresh offsets are sized against them; the Settings sliders display them read-only.
 
-The migration-verify upgrade scenario fails when a migration added since the merge base loses or changes a row of any rollup that exists at the merge base, renaming or dropping it included, unless `ROLLUP_REBUILDS` (`scripts/migration-verify/run.ts`) lists that migration with the rollups it rebuilds, which must then be empty or gone after the migrations.
+The migration-verify upgrade scenario rolls up a fixture reaching 105 days back and fails when a migration added since the merge base loses or changes any of those rows in a rollup that exists at the merge base or in its `<rollup>_avg` view, renamed or dropped ones included, unless that migration's `ROLLUP_REBUILDS` entry (`scripts/migration-verify/run.ts`) names the rollup, its SQL drops or creates it, and the rollup is empty or gone after the migrations.
 
 ### Key Rotation
 

@@ -61,11 +61,12 @@ import {
   assertWeightedRollup,
   captureRollupRows,
   captureRowCounts,
+  type RollupSnapshot,
 } from './assertions';
 import { Checks } from './checks';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
-import { seed, seedProxmoxRates, seedRollupChunkSpread } from './seed';
+import { seed, seedProxmoxRates, seedRollupHistory } from './seed';
 
 type MigrationRunner = (db: DatabaseClient) => Promise<void>;
 
@@ -82,6 +83,41 @@ const ACKNOWLEDGED_REMOVALS = ['013_stack_status.sql', '019_drop_stack_status.sq
 const ROLLUP_REBUILDS: Record<string, string[]> = {
   '052_proxmox_rates_and_collector_state.sql': ['proxmox_stats_1m', 'proxmox_stats_1h'],
 };
+
+const ROLLUP_STATEMENT = /\b(CREATE|DROP)\s+MATERIALIZED\s+VIEW\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?:public\.)?"?(\w+)"?/gi;
+
+function rollupStatements(file: string): Array<{ create: boolean; view: string }> {
+  const sql = readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8').replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, '');
+  return [...sql.matchAll(ROLLUP_STATEMENT)].map(match => ({
+    create: match[1].toUpperCase() === 'CREATE',
+    view: match[2].toLowerCase(),
+  }));
+}
+
+function invalidRollupRebuilds(headFiles: string[], added: string[], atBase: RollupSnapshot): string[] {
+  const everCreated = new Set(headFiles.flatMap(rollupStatements).filter(statement => statement.create).map(statement => statement.view));
+  return Object.entries(ROLLUP_REBUILDS).flatMap(([file, views]) => {
+    if (!headFiles.includes(file)) return [`${file} is not a migration`];
+    const touched = new Set(rollupStatements(file).map(statement => statement.view));
+    return views.flatMap(view => [
+      ...(everCreated.has(view) ? [] : [`${view} (${file}) is not a rollup any migration creates`]),
+      ...(touched.has(view) ? [] : [`${file} neither drops nor creates ${view}`]),
+      // Only an added migration's views are checked against the base: a tier dropped for good is a rollup at no later base.
+      ...(added.includes(file) && !(view in atBase) ? [`${view} (${file}) is not a rollup at the merge base`] : []),
+    ]);
+  });
+}
+
+/** A renamed or dropped view fails its assertion as a check, so the run still reports the rollup comparison that names it. */
+async function failOnMissingRelation(checks: Checks, name: string, run: () => Promise<void>): Promise<void> {
+  try {
+    await run();
+  } catch (err) {
+    const code = (err as { code?: unknown }).code;
+    if (code !== '42P01' && code !== '42703') throw err;
+    checks.record(`${name} finds every relation and column it reads`, false, (err as Error).message);
+  }
+}
 
 async function main(): Promise<void> {
   const scenario = process.argv[2];
@@ -168,18 +204,12 @@ async function runUpgrade(): Promise<void> {
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
-    await seedRollupChunkSpread(pool);
-    await refreshRollups(pool);
+    await seedRollupHistory(pool);
+    await refreshRollups(pool, checks);
     await compressOldestRollupChunks(pool, checks);
     const rollupsBefore = await captureRollupRows(pool);
-    // Only an added migration's entry is checked against the base: a tier dropped for good is a rollup at no later base.
-    const unknownRebuilds = Object.entries(ROLLUP_REBUILDS).flatMap(([file, views]) => [
-      ...(headFiles.includes(file) ? [] : [`${file} is not a migration`]),
-      ...(added.includes(file) ? views.filter(view => !(view in rollupsBefore)) : []).map(
-        view => `${view} (${file}) is not a rollup at the merge base`
-      ),
-    ]);
-    checks.record('every ROLLUP_REBUILDS entry names a migration and a rollup', unknownRebuilds.length === 0, unknownRebuilds.join('; '));
+    const badRebuilds = invalidRollupRebuilds(headFiles, added, rollupsBefore);
+    checks.record('every ROLLUP_REBUILDS entry names a migration that drops or creates that rollup', badRebuilds.length === 0, badRebuilds.join('; '));
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -194,61 +224,63 @@ async function runUpgrade(): Promise<void> {
     // Before the refresh below, which would refill a tier the migrations emptied.
     assertRollupRowsPreserved(
       rollupsBefore,
-      await captureRollupRows(pool),
-      added.flatMap(file => ROLLUP_REBUILDS[file] ?? []),
+      await captureRollupRows(pool, rollupsBefore),
+      added.flatMap(file => ROLLUP_REBUILDS[file] ?? []).flatMap(view => [view, `${view}_avg`]),
       checks
     );
-    await assertCompressedProxmoxChunk(pool, checks);
+    const guarded = (assert: (db: Pool, results: Checks) => Promise<void>) =>
+      failOnMissingRelation(checks, assert.name, () => assert(pool, checks));
+    await guarded(assertCompressedProxmoxChunk);
 
-    await assertSchema(pool, checks);
-    await assertReadInvariantConstraints(pool, checks);
+    await guarded(assertSchema);
+    await guarded(assertReadInvariantConstraints);
     if (before[LEGACY_RESTART_DEPLOY.countLabel] !== undefined) {
-      await assertLegacyRestartDeploy(pool, checks);
+      await guarded(assertLegacyRestartDeploy);
     }
     if (before[NULL_INVARIANT_ROWS.countLabel] !== undefined) {
-      await assertNullInvariantRepair(pool, checks);
+      await guarded(assertNullInvariantRepair);
     }
-    await assertIdleContainerIdentity(pool, checks);
+    await guarded(assertIdleContainerIdentity);
 
     // Seeded only now: the base schema has no rate columns. After the row-count snapshot, so the
     // preserved-row checks compare like with like.
     await seedProxmoxRates(pool);
 
-    await refreshRollups(pool);
+    await refreshRollups(pool, checks);
 
-    // Registry and column coverage first: they name the views every later assertion queries by
-    // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
-    await assertAggregateRegistry(pool, checks);
-    await assertTierColumnCoverage(pool, checks);
-    await assertRollupsMaterialized(pool, checks);
-    await assertWeightedRollup(pool, checks);
-    await assertCumulativeCounters(pool, checks);
-    await assertNullMetricDilution(pool, checks);
-    await assertAggregateTierValues(pool, checks);
-    await assertHourlyAverageViews(pool, checks);
-    await assertRateRollupMatchesRaw(pool, checks);
-    await assertProxmoxStateNotify(pool, checks);
+    await guarded(assertAggregateRegistry);
+    await guarded(assertTierColumnCoverage);
+    await guarded(assertRollupsMaterialized);
+    await guarded(assertWeightedRollup);
+    await guarded(assertCumulativeCounters);
+    await guarded(assertNullMetricDilution);
+    await guarded(assertAggregateTierValues);
+    await guarded(assertHourlyAverageViews);
+    await guarded(assertRateRollupMatchesRaw);
+    await guarded(assertProxmoxStateNotify);
 
     const backfillSql = readFileSync(
       join(REPO_ROOT, 'migrations', '037_backfill_container_service_keys.sql'),
       'utf-8'
     );
-    await assertServiceKeyBackfill(pool, checks, backfillSql);
+    await failOnMissingRelation(checks, 'assertServiceKeyBackfill', () => assertServiceKeyBackfill(pool, checks, backfillSql));
 
     const unifySql = readFileSync(
       join(REPO_ROOT, 'migrations', '038_unify_container_service_keys.sql'),
       'utf-8'
     );
-    await assertServiceKeyUnification(pool, checks, unifySql);
-    await assertAgentTlsCertificates(pool, checks);
+    await failOnMissingRelation(checks, 'assertServiceKeyUnification', () => assertServiceKeyUnification(pool, checks, unifySql));
+    await guarded(assertAgentTlsCertificates);
     // A base predating 042 seeds no image_update_checks rows, so there is no
     // expansion to assert. Every later base seeds rows the assertion reads.
     if (baseFiles.includes('042_image_update_checks.sql')) {
-      await assertImageUpdateCheckExpansion(pool, checks);
+      await guarded(assertImageUpdateCheckExpansion);
     }
-    const beforeRetention = await countOldRows(pool);
-    await runPolicyJobs(pool, checks);
-    assertRetentionOutcome(beforeRetention, await countOldRows(pool), checks);
+    await failOnMissingRelation(checks, 'retention', async () => {
+      const beforeRetention = await countOldRows(pool);
+      await runPolicyJobs(pool, checks);
+      assertRetentionOutcome(beforeRetention, await countOldRows(pool), checks);
+    });
     checks.report();
   } finally {
     await pool.end();
@@ -430,13 +462,16 @@ async function migrationWaitsOn(
 }
 
 /** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
-async function refreshRollups(pool: Pool): Promise<void> {
+async function refreshRollups(pool: Pool, checks: Checks): Promise<void> {
   // Depth orders each rollup after the one it reads, or a hierarchical tier rolls up an empty source.
-  const rollups = await pool.query<{ view: string; source: string }>(
+  const rollups = await pool.query<{ view: string; source: string; time_column: string | null }>(
     `WITH RECURSIVE ca AS (
        SELECT view_name, format('%I.%I', hypertable_schema, hypertable_name) AS source,
+         (SELECT format('%I', d.column_name) FROM timescaledb_information.dimensions d
+          WHERE d.hypertable_schema = c.hypertable_schema AND d.hypertable_name = c.hypertable_name
+            AND d.dimension_type = 'Time' ORDER BY d.dimension_number LIMIT 1) AS time_column,
          hypertable_schema, hypertable_name, materialization_hypertable_schema, materialization_hypertable_name
-       FROM timescaledb_information.continuous_aggregates
+       FROM timescaledb_information.continuous_aggregates c
      ), tiers AS (
        SELECT ca.*, 0 AS depth FROM ca
        WHERE NOT EXISTS (
@@ -448,10 +483,14 @@ async function refreshRollups(pool: Pool): Promise<void> {
        JOIN tiers ON ca.hypertable_schema = tiers.materialization_hypertable_schema
          AND ca.hypertable_name = tiers.materialization_hypertable_name
      )
-     SELECT view_name AS view, source FROM tiers ORDER BY depth, view_name`
+     SELECT view_name AS view, source, time_column FROM tiers ORDER BY depth, view_name`
   );
-  for (const { view, source } of rollups.rows) {
-    const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${source}`);
+  for (const { view, source, time_column: timeColumn } of rollups.rows) {
+    if (!timeColumn) {
+      checks.record(`${view} reads a source with a time dimension to refresh from`, false, `${source} has none`);
+      continue;
+    }
+    const start = await pool.query<{ start: Date | null }>(`SELECT min(${timeColumn}) AS start FROM ${source}`);
     const startAt = start.rows[0]?.start;
     if (!startAt) continue;
     // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
@@ -462,12 +501,14 @@ async function refreshRollups(pool: Pool): Promise<void> {
 interface RollupChunk {
   chunk: string;
   compressed: boolean;
+  pastSixtyDays: boolean;
   rows: number;
 }
 
 async function rollupChunks(pool: Pool, view: string): Promise<RollupChunk[]> {
-  const chunks = await pool.query<{ chunk: string; compressed: boolean }>(
-    `SELECT format('%I.%I', c.chunk_schema, c.chunk_name) AS chunk, c.is_compressed AS compressed
+  const chunks = await pool.query<{ chunk: string; compressed: boolean; past_sixty_days: boolean }>(
+    `SELECT format('%I.%I', c.chunk_schema, c.chunk_name) AS chunk, c.is_compressed AS compressed,
+       c.range_end <= now() - INTERVAL '60 days' AS past_sixty_days
      FROM timescaledb_information.continuous_aggregates ca
      JOIN timescaledb_information.chunks c
        ON c.hypertable_schema = ca.materialization_hypertable_schema
@@ -477,9 +518,9 @@ async function rollupChunks(pool: Pool, view: string): Promise<RollupChunk[]> {
     [view]
   );
   const result: RollupChunk[] = [];
-  for (const { chunk, compressed } of chunks.rows) {
+  for (const { chunk, compressed, past_sixty_days: pastSixtyDays } of chunks.rows) {
     const rows = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${chunk}`);
-    result.push({ chunk, compressed, rows: Number(rows.rows[0]?.rows) });
+    result.push({ chunk, compressed, pastSixtyDays, rows: Number(rows.rows[0]?.rows) });
   }
   return result;
 }
@@ -489,28 +530,32 @@ async function compressOldestRollupChunks(pool: Pool, checks: Checks): Promise<v
     'SELECT view_name AS view, compression_enabled AS compression FROM timescaledb_information.continuous_aggregates ORDER BY view_name'
   );
   for (const { view, compression } of rollups.rows) {
+    const oldest = (await rollupChunks(pool, view)).at(0);
     if (!compression) {
       checks.record(`${view} has compression off at the merge base, so none of its chunks is compressed`, true);
-      continue;
-    }
-    const oldest = (await rollupChunks(pool, view)).at(0);
-    if (oldest) {
+    } else if (oldest) {
       try {
         await pool.query(`SELECT compress_chunk('${oldest.chunk}'::regclass, if_not_compressed => true)`);
       } catch (err) {
         checks.record(`${view} compresses its oldest chunk`, false, err instanceof Error ? err.message : String(err));
-        continue;
       }
     }
     const chunks = await rollupChunks(pool, view);
-    checks.equal(
-      `${view} holds rows in a compressed chunk before the migrations`,
-      chunks.some(chunk => chunk.compressed && chunk.rows > 0),
-      true
-    );
+    if (compression) {
+      checks.equal(
+        `${view} holds rows in a compressed chunk before the migrations`,
+        chunks.some(chunk => chunk.compressed && chunk.rows > 0),
+        true
+      );
+    }
     checks.equal(
       `${view} holds rows in an uncompressed chunk before the migrations`,
       chunks.some(chunk => !chunk.compressed && chunk.rows > 0),
+      true
+    );
+    checks.equal(
+      `${view} holds rows in a whole chunk older than 60 days before the migrations`,
+      chunks.some(chunk => chunk.pastSixtyDays && chunk.rows > 0),
       true
     );
   }
