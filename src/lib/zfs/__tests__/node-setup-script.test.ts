@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import {
   DISPATCH_ENV_PATH,
   DISPATCH_EXIT_MISSING,
+  DISPATCH_EXIT_NO_TIMEOUT,
   DISPATCH_EXIT_REFUSED,
   DISPATCH_EXIT_TIMEOUT,
+  DEFAULT_DISPATCHER_PATHS,
   ZFS_DISPATCH_PATH,
   ZFS_INFLUXDB_COMMAND,
   ZFS_STATUS_COMMAND,
@@ -24,6 +26,7 @@ const PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3uexample';
 let dir: string;
 let dispatcher: string;
 let missingDispatcher: string;
+const { timeout } = DEFAULT_DISPATCHER_PATHS;
 
 function fakeBinary(name: string): string {
   const path = join(dir, name);
@@ -53,9 +56,9 @@ beforeAll(() => {
   const influxdb = fakeBinary('zpool_influxdb');
   const zpool = fakeBinary('zpool');
   dispatcher = join(dir, 'dispatch');
-  writeFileSync(dispatcher, buildDispatcherScript({ influxdb: [join(dir, 'absent'), influxdb], zpool: [zpool] }));
+  writeFileSync(dispatcher, buildDispatcherScript({ influxdb: [join(dir, 'absent'), influxdb], zpool: [zpool], timeout }));
   missingDispatcher = join(dir, 'dispatch-missing');
-  writeFileSync(missingDispatcher, buildDispatcherScript({ influxdb: [join(dir, 'absent')], zpool: [join(dir, 'absent')] }));
+  writeFileSync(missingDispatcher, buildDispatcherScript({ influxdb: [join(dir, 'absent')], zpool: [join(dir, 'absent')], timeout }));
 });
 
 afterAll(() => {
@@ -100,7 +103,7 @@ describe('dispatcher', () => {
     writeFileSync(envBinary, '#!/bin/sh\nenv\n');
     chmodSync(envBinary, 0o755);
     const envDispatcher = join(dir, 'dispatch-env');
-    writeFileSync(envDispatcher, buildDispatcherScript({ influxdb: [envBinary], zpool: [envBinary] }));
+    writeFileSync(envDispatcher, buildDispatcherScript({ influxdb: [envBinary], zpool: [envBinary], timeout }));
     for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
       const result = Bun.spawnSync(['/bin/sh', envDispatcher], {
         env: { PATH: '/usr/bin:/bin', SSH_ORIGINAL_COMMAND: command, LANG: 'de_DE.UTF-8', LC_ALL: 'C', LD_PRELOAD: '/tmp/x.so' },
@@ -124,20 +127,23 @@ describe('dispatcher', () => {
       ['a command that ignores SIGTERM', "trap '' TERM\nexec sleep 5"],
     ])('ends %s on the node as a timeout, so a hung read cannot pile up processes there', async (label, body) => {
       const caseDir = mkdtempSync(join(dir, 'timeout-'));
-      mkdirSync(join(caseDir, 'bin'));
-      symlinkSync(path, join(caseDir, 'bin', 'timeout'));
-      const pidFile = join(caseDir, 'pid');
-      const hanging = join(caseDir, 'hang');
-      writeFileSync(hanging, `#!/bin/sh\necho $$ > ${pidFile}\n${body}\n`);
-      chmodSync(hanging, 0o755);
+      const hanging = (name: string) => {
+        const script = join(caseDir, name);
+        writeFileSync(script, `#!/bin/sh\necho $$ > ${script}.pid\n${body}\n`);
+        chmodSync(script, 0o755);
+        return script;
+      };
+      const influxdb = hanging('influxdb');
+      const zpool = hanging('zpool');
       const limited = join(caseDir, 'dispatch');
-      writeFileSync(limited, buildDispatcherScript({ influxdb: [hanging], zpool: [hanging] }, { timeoutSeconds: 0.1, killAfterSeconds: 0.1 }));
-      for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
+      writeFileSync(limited, buildDispatcherScript({ influxdb: [influxdb], zpool: [zpool], timeout: [path] }, { timeoutSeconds: 0.1, killAfterSeconds: 0.1 }));
+      for (const [command, script] of [[ZFS_INFLUXDB_COMMAND, influxdb], [ZFS_STATUS_COMMAND, zpool]] as const) {
         const startedAt = performance.now();
-        const result = Bun.spawnSync(['/bin/sh', limited], { env: { PATH: `${join(caseDir, 'bin')}:/usr/bin:/bin`, SSH_ORIGINAL_COMMAND: command } });
+        const result = Bun.spawnSync(['/bin/sh', limited], { env: { PATH: '/usr/bin:/bin', SSH_ORIGINAL_COMMAND: command } });
         expect({ label, code: result.exitCode }).toEqual({ label, code: DISPATCH_EXIT_TIMEOUT });
         expect(performance.now() - startedAt).toBeLessThan(1000);
-        const pid = Number(readFileSync(pidFile, 'utf8'));
+        expect({ label, command, started: existsSync(`${script}.pid`) }).toEqual({ label, command, started: true });
+        const pid = Number(readFileSync(`${script}.pid`, 'utf8'));
         // GNU timeout's group SIGKILL can end timeout itself before the command, which then exits a few ms after the dispatcher returns.
         await waitForCondition(() => !isRunning(pid), { timeoutMs: 1000, message: `${label}: process ${pid} still running 1 s after the dispatcher returned` });
       }
@@ -145,7 +151,24 @@ describe('dispatcher', () => {
   });
 
   test('gives each command longer on the node than the app waits for it', () => {
-    expect(buildDispatcherScript()).toContain(`timeout -k 5 15 /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"`);
+    expect(buildDispatcherScript()).toContain(`"$limit" -k 5 15 /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"`);
+  });
+
+  test('finds timeout at a fixed path, not on the PATH sshd passes, and exits with its own status when it is missing', () => {
+    const shadowDir = join(dir, 'shadow-bin');
+    mkdirSync(shadowDir);
+    writeFileSync(join(shadowDir, 'timeout'), '#!/bin/sh\nshift 3\nexec "$@"\n');
+    chmodSync(join(shadowDir, 'timeout'), 0o755);
+    const noTimeout = join(dir, 'dispatch-no-timeout');
+    writeFileSync(noTimeout, buildDispatcherScript({ influxdb: [fakeBinary('zpool_influxdb')], zpool: [fakeBinary('zpool')], timeout: [join(dir, 'absent')] }));
+    for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
+      const result = Bun.spawnSync(['/bin/sh', noTimeout], { env: { PATH: `${shadowDir}:/usr/bin:/bin`, SSH_ORIGINAL_COMMAND: command } });
+      expect({ code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() }).toEqual({
+        code: DISPATCH_EXIT_NO_TIMEOUT,
+        stdout: '',
+        stderr: 'timeout is not installed on this node.\n',
+      });
+    }
   });
 
   test('exits with the missing status when zpool_influxdb is not installed', () => {
@@ -154,7 +177,7 @@ describe('dispatcher', () => {
   });
 
   test('rejects a candidate path a shell would read as more than a path', () => {
-    expect(() => buildDispatcherScript({ influxdb: ['/bin/zpool_influxdb; id'], zpool: ['/sbin/zpool'] })).toThrow();
+    expect(() => buildDispatcherScript({ influxdb: ['/bin/zpool_influxdb; id'], zpool: ['/sbin/zpool'], timeout })).toThrow();
   });
 });
 
