@@ -60,6 +60,7 @@ describe('the ZFS node schemas', () => {
     [{ address: 'fd00:::1' }, 'Enter a host name or IP address.'],
     [{ address: 'fe80::1%eth0' }, 'Leave out the zone ID (the % and what follows it), or use a host name.'],
     [{ address: '[fe80::1%eth0]' }, 'Leave out the zone ID (the % and what follows it), or use a host name.'],
+    [{ address: '[::1]%eth0' }, 'Leave out the zone ID (the % and what follows it), or use a host name.'],
   ])('refuses %p on the server in words a user can act on', (override, message) => {
     expect(firstMessage(createZfsNodeSchema.safeParse({ name: 'pve1', address: 'pve1.lan', ...override }))).toBe(message);
   });

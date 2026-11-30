@@ -215,7 +215,7 @@ export class ZfsNodeCollector extends BaseCollector {
         const arrived = answer;
         if (arrived) {
           answer = null;
-          if (arrived.code !== DISPATCH_EXIT_TIMEOUT && influxHung) {
+          if (arrived.code === 0 && influxHung) {
             influxHung = false;
             console.info(`[${this.name}] zpool_influxdb answers again`);
           }
