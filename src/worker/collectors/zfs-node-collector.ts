@@ -170,9 +170,10 @@ export class ZfsNodeCollector extends BaseCollector {
         statusStartedAt = this.now();
         try {
           const result = await session.exec(ZFS_STATUS_COMMAND, null);
-          if (result.code === null || result.code === DISPATCH_EXIT_TIMEOUT) return;
+          if (result.code === DISPATCH_EXIT_TIMEOUT) return;
           if (result.code !== 0) {
-            end(new ZfsNodeReadError(statusExitFailure(result.stderr), `zpool status exited with ${result.code}: ${printableNodeText(result.stderr.trim())}`));
+            const ending = result.code === null ? 'ended without an exit status' : `exited with ${result.code}`;
+            end(new ZfsNodeReadError(statusExitFailure(result.stderr), `zpool status ${ending}: ${printableNodeText(result.stderr.trim())}`));
             return;
           }
           layout = readZpoolStatus(result.stdout);
@@ -214,7 +215,10 @@ export class ZfsNodeCollector extends BaseCollector {
         const arrived: ZfsExecResult | null = answer;
         if (arrived) {
           answer = null;
-          influxHung = false;
+          if (arrived.code !== DISPATCH_EXIT_TIMEOUT && influxHung) {
+            influxHung = false;
+            console.info(`[${this.name}] zpool_influxdb answers again`);
+          }
           await this.writeAnswer(arrived, layout, tracker, statusHung, sessionStartedAt);
         } else if (influxStartedAt !== null && this.now() >= nextLivenessAt) {
           const responsive = await session.isResponsive(ZFS_LIVENESS_TIMEOUT_MS);
