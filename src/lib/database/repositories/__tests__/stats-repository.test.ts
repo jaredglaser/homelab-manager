@@ -1,9 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn, jest } from 'bun:test';
 import { StatsRepository, resolveStatsTier } from '../stats-repository';
 import { createMockPool } from '@/lib/test/mock-pool';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 
 const NOW_MS = Date.now();
+
+/** The bound cutoff a history read of `seconds` passes when the clock stands at NOW_MS. */
+function cutoffFor(seconds: number): Date {
+  return new Date(NOW_MS - seconds * 1000);
+}
 
 /** Window of `seconds` ending now, so tier routing sees data that is still on raw. */
 function recentWindow(seconds: number): { from: Date; to: Date } {
@@ -22,6 +27,7 @@ describe('StatsRepository', () => {
   let consoleErrorSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
+    jest.useFakeTimers({ now: NOW_MS });
     resetDegradedRowEnums();
     mockPool = createMockPool();
     repo = new StatsRepository(mockPool.pool);
@@ -29,6 +35,7 @@ describe('StatsRepository', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     consoleErrorSpy.mockRestore();
   });
 
@@ -333,7 +340,7 @@ describe('StatsRepository', () => {
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('docker_stats');
       expect(mockPool.queries[0].sql).toContain('time_bucket');
-      expect(mockPool.queries[0].params).toEqual([60, 1]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(60), 1]);
     });
 
     it('should jump to 2s bucket at the 301s boundary', async () => {
@@ -343,7 +350,7 @@ describe('StatsRepository', () => {
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('time_bucket');
       expect(mockPool.queries[0].sql).toContain('docker_stats');
-      expect(mockPool.queries[0].params).toEqual([301, 2]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(301), 2]);
     });
 
     it('should use larger bucket for long windows to cap at ~300 data points', async () => {
@@ -352,7 +359,7 @@ describe('StatsRepository', () => {
       // bucketSeconds = Math.max(1, Math.ceil(1800 / 300)) = 6
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('time_bucket');
-      expect(mockPool.queries[0].params).toEqual([1800, 6]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(1800), 6]);
     });
   });
 
@@ -363,7 +370,7 @@ describe('StatsRepository', () => {
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('zfs_stats');
       expect(mockPool.queries[0].sql).toContain('time_bucket');
-      expect(mockPool.queries[0].params).toEqual([120, 1]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(120), 1]);
     });
 
     it('should use larger bucket for long windows to cap at ~300 data points', async () => {
@@ -372,7 +379,7 @@ describe('StatsRepository', () => {
       // bucketSeconds = Math.max(1, Math.ceil(1800 / 300)) = 6
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('time_bucket');
-      expect(mockPool.queries[0].params).toEqual([1800, 6]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(1800), 6]);
     });
 
     it('should return rows set via setDefault', async () => {
@@ -844,13 +851,13 @@ describe('StatsRepository', () => {
   });
 
   describe('getProxmoxStatsHistory', () => {
-    it('should query with seconds parameter', async () => {
+    it('should query with a bound cutoff parameter', async () => {
       await repo.getProxmoxStatsHistory(120);
 
       expect(mockPool.queries).toHaveLength(1);
       expect(mockPool.queries[0].sql).toContain('proxmox_stats');
-      expect(mockPool.queries[0].sql).toContain('make_interval');
-      expect(mockPool.queries[0].params).toEqual([120]);
+      expect(mockPool.queries[0].sql).toContain('WHERE time > $1');
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(120)]);
     });
 
     it('should return rows from query result, converting time to epoch ms', async () => {
@@ -872,12 +879,54 @@ describe('StatsRepository', () => {
     });
   });
 
+  describe('history reads bind their cutoff', () => {
+    const DAY_SECONDS = 24 * 60 * 60;
+    const windows = [
+      ['30 minutes', 1800],
+      ['2 days', 2 * DAY_SECONDS],
+      ['30 days', 30 * DAY_SECONDS],
+    ] as const;
+    const reads = {
+      docker: (seconds: number) => repo.getDockerStatsHistory(seconds),
+      zfs: (seconds: number) => repo.getZFSStatsHistory(seconds),
+      proxmox: (seconds: number) => repo.getProxmoxStatsHistory(seconds),
+    };
+
+    for (const [source, read] of Object.entries(reads)) {
+      it(`${source} keeps NOW() and make_interval out of the window filter`, async () => {
+        await read(1800);
+
+        const sql = mockPool.queries[0].sql;
+        expect(sql).toContain('WHERE time > $1\n');
+        expect(sql).not.toMatch(/NOW\(\)/i);
+        expect(mockPool.queries[0].params[0]).toBeInstanceOf(Date);
+      });
+
+      for (const [label, seconds] of windows) {
+        it(`${source} filters a ${label} window at exactly now minus the window`, async () => {
+          await read(seconds);
+
+          expect((mockPool.queries[0].params[0] as Date).getTime()).toBe(NOW_MS - seconds * 1000);
+        });
+      }
+    }
+
+    it('keeps the tier and bucket for each window', async () => {
+      for (const [, seconds] of windows) await repo.getDockerStatsHistory(seconds);
+
+      expect(mockPool.queries.map((q) => q.params[1])).toEqual([6, 576, 8640]);
+      expect(mockPool.queries[0].sql).toContain('FROM docker_stats\n');
+      expect(mockPool.queries[1].sql).toContain('FROM docker_stats_1m');
+      expect(mockPool.queries[2].sql).toContain('FROM docker_stats_1h_avg');
+    });
+  });
+
   describe('retention tier routing', () => {
     it('serves a 30-minute window from raw docker_stats', async () => {
       await repo.getDockerStatsHistory(1800);
 
       expect(mockPool.queries[0].sql).toContain('FROM docker_stats\n');
-      expect(mockPool.queries[0].params).toEqual([1800, 6]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(1800), 6]);
     });
 
     it('crosses to docker_stats_1m one second past 30 minutes', async () => {
@@ -885,21 +934,21 @@ describe('StatsRepository', () => {
 
       expect(mockPool.queries[0].sql).toContain('FROM docker_stats_1m');
       // Bucket floors at the tier's own 60s resolution instead of ceil(1801 / 300) = 7.
-      expect(mockPool.queries[0].params).toEqual([1801, 60]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(1801), 60]);
     });
 
     it('stays on docker_stats_1m at exactly 2 days', async () => {
       await repo.getDockerStatsHistory(172800);
 
       expect(mockPool.queries[0].sql).toContain('FROM docker_stats_1m');
-      expect(mockPool.queries[0].params).toEqual([172800, 576]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(172800), 576]);
     });
 
     it('crosses to the hourly averaged view one second past 2 days', async () => {
       await repo.getDockerStatsHistory(172801);
 
       expect(mockPool.queries[0].sql).toContain('FROM docker_stats_1h_avg');
-      expect(mockPool.queries[0].params).toEqual([172801, 3600]);
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(172801), 3600]);
     });
 
     it('routes zfs windows across the same three boundaries', async () => {
@@ -912,8 +961,8 @@ describe('StatsRepository', () => {
       expect(mockPool.queries[1].sql).toContain('FROM zfs_stats_1m');
       expect(mockPool.queries[2].sql).toContain('FROM zfs_stats_1m');
       expect(mockPool.queries[3].sql).toContain('FROM zfs_stats_1h_avg');
-      expect(mockPool.queries[1].params).toEqual([1801, 60]);
-      expect(mockPool.queries[3].params).toEqual([172801, 3600]);
+      expect(mockPool.queries[1].params).toEqual([cutoffFor(1801), 60]);
+      expect(mockPool.queries[3].params).toEqual([cutoffFor(172801), 3600]);
     });
 
     it('routes proxmox windows across the same three boundaries', async () => {
