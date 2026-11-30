@@ -4,12 +4,11 @@
 
 REPO="${HLM_REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 TOOLS="${HLM_TOOLS_DIR:-$HOME/.hlm-tools}"
-DOCKERD_LOG="${HLM_DOCKERD_LOG:-/tmp/dockerd.log}"
-DOCKER_RUN_DIR="${HLM_DOCKER_RUN_DIR:-/var/run}"
 # Below the hook's 120 second limit, so a cut-short install still leaves time to print the status line.
 BUDGET_MS="${HLM_START_BUDGET_MS:-100000}"
-DOCKER_WAIT_MS="${HLM_DOCKER_WAIT_MS:-30000}"
 PIN="$(cat "$REPO/.bun-version")"
+
+source "$(dirname "${BASH_SOURCE[0]}")/docker-start.sh"
 
 # The hook adds stdout to the session's context, so only the status line may reach it.
 exec 3>&1 >"${HLM_START_LOG:-/tmp/hlm-session-start.log}" 2>&1
@@ -21,18 +20,10 @@ bounded() {
   [ "$ms" -gt 0 ] || return 124
   timeout -k 2 "$(printf '%d.%03d' $(( ms / 1000 )) $(( ms % 1000 )))" "$@"
 }
-docker_up() { docker info >/dev/null 2>&1; }
 bun_version() { bun --version 2>/dev/null; }
 lock_hash() { cat "$1/package.json" "$1/bun.lock" | sha256sum | cut -d' ' -f1; }
 
-if ! docker_up && ! pgrep -x dockerd >/dev/null; then
-  # A restored snapshot can hold the pid file of a dockerd that no longer exists. If another
-  # process now has that pid, dockerd refuses to start.
-  rm -f "$DOCKER_RUN_DIR/docker.pid" "$DOCKER_RUN_DIR/docker/containerd/containerd.pid"
-  # Anonymous Docker Hub pulls from a shared cloud address hit its rate limit (429), so try a mirror first.
-  # fd 3 is closed for dockerd: the hook waits for every holder of its stdout to exit.
-  nohup dockerd --registry-mirror=https://mirror.gcr.io </dev/null >"$DOCKERD_LOG" 2>&1 3>&- &
-fi
+hlm_start_dockerd
 
 BUN_BEFORE="$(bun_version)"
 if [ "$BUN_BEFORE" != "$PIN" ]; then
@@ -61,13 +52,7 @@ for dir in "$REPO" "$REPO/agent"; do
 done
 
 docker_ok=false
-wait_until=$(( $(now_ms) + DOCKER_WAIT_MS ))
-[ "$wait_until" -lt "$DEADLINE" ] || wait_until=$DEADLINE
-while :; do
-  if docker_up; then docker_ok=true; break; fi
-  [ "$(now_ms)" -lt "$wait_until" ] || break
-  sleep 0.5
-done
+hlm_wait_docker "$DEADLINE" && docker_ok=true
 
 if [ "$BUN_NOW" != "$PIN" ]; then
   echo "Box not ready: Bun is ${BUN_NOW:-not installed} and the pin is $PIN. Test failures here may come from the version, not from the change." >&3

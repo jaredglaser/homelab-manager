@@ -53,6 +53,7 @@ exit 0
 `,
   dockerd: `#!/bin/bash
 echo "$*" >>"$FAKE_STATE/dockerd"
+[ -f "$FAKE_STATE/dockerd-hangs" ] && exec sleep 3
 [ -f "$FAKE_STATE/dockerd-fails" ] || touch "$FAKE_STATE/docker-up"
 `,
   pgrep: '#!/bin/bash\nexit 1\n',
@@ -248,7 +249,7 @@ describe('session-start.sh', () => {
     expect(readFileSync(join(state, 'npm'), 'utf-8')).toContain(`bun@${PIN}`);
   });
 
-  test('starts dockerd after clearing stale pid files and reports when it does not come up', () => {
+  test('starts dockerd after clearing stale pid files and reports when it does not come up', async () => {
     markInstalled(repo);
     markInstalled(join(repo, 'agent'));
     rmSync(join(state, 'docker-up'));
@@ -261,6 +262,7 @@ describe('session-start.sh', () => {
     expect(stdout).toBe(
       `Box partly ready: Docker did not start (see ${join(dir, 'dockerd.log')}). Checks that need the local stack cannot run.\n`,
     );
+    await waitForCondition(() => existsSync(join(state, 'dockerd')));
     expect(readFileSync(join(state, 'dockerd'), 'utf-8')).toContain('--registry-mirror=https://mirror.gcr.io');
     expect(existsSync(join(dir, 'run', 'docker.pid'))).toBe(false);
     expect(existsSync(join(dir, 'run', 'docker', 'containerd', 'containerd.pid'))).toBe(false);
@@ -278,6 +280,116 @@ describe('session-start.sh', () => {
 });
 
 describe('heavy.sh', () => {
+  beforeEach(() => writeFileSync(join(state, 'docker-up'), ''));
+
+  test('starts Docker before the command when it is down', async () => {
+    rmSync(join(state, 'docker-up'));
+
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '5000' });
+
+    expect(result).toEqual({ code: 0, stdout: '', stderr: '' });
+    expect(readFileSync(join(state, 'dockerd'), 'utf-8')).toContain('--registry-mirror=https://mirror.gcr.io');
+  });
+
+  test('gives up at once when the dockerd it started dies', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-fails'), '');
+
+    const began = Date.now();
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(Date.now() - began).toBeLessThan(1500);
+    expect(result.stderr).toContain('Docker did not start');
+    expect(readFileSync(join(dir, 'dockerd.log.failed'), 'utf-8')).toMatch(/^\d+\n$/);
+  });
+
+  test('skips the start for a few minutes after a failed one', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(dir, 'dockerd.log.failed'), `${Math.floor(Date.now() / 1000)}\n`);
+
+    const result = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(result.stderr).toContain('Docker did not start');
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('skips the next call after a wait runs out on a dockerd that never answers', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-hangs'), '');
+
+    const first = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '300' });
+    const began = Date.now();
+    const second = await heavy(['true'], { HLM_DOCKER_WAIT_MS: '30000' });
+
+    expect(first.stderr).toContain('Docker did not start');
+    expect(second.stderr).toContain('Docker did not start');
+    expect(Date.now() - began).toBeLessThan(1000);
+    await waitForCondition(() => existsSync(join(state, 'dockerd')));
+    expect(readFileSync(join(state, 'dockerd'), 'utf-8').trim().split('\n')).toHaveLength(1);
+  });
+
+  test('looks for the pid file next to the socket when only the socket is overridden', async () => {
+    rmSync(join(state, 'docker-up'));
+    const socketDir = join(dir, 'private');
+    mkdirSync(socketDir, { recursive: true });
+    Bun.spawnSync(['cp', process.execPath, join(socketDir, 'dockerd')]);
+    const running = Bun.spawn([join(socketDir, 'dockerd'), '-e', 'setTimeout(() => {}, 30000)']);
+    writeFileSync(join(socketDir, 'docker.pid'), `${running.pid}\n`);
+    const rest: Record<string, string> = env();
+    delete rest.HLM_DOCKER_RUN_DIR;
+
+    const proc = Bun.spawn(['bash', join(cloud, 'heavy.sh'), 'true'], {
+      cwd: dir,
+      env: { ...rest, HLM_DOCKER_SOCK: join(socketDir, 'docker.sock'), HLM_DOCKER_WAIT_MS: '300' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    await proc.exited;
+    running.kill();
+
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('keeps the log of an earlier attempt', async () => {
+    rmSync(join(state, 'docker-up'));
+    const log = join(dir, 'dockerd.log');
+    writeFileSync(log, 'earlier failure\n');
+
+    await heavy(['true'], { HLM_DOCKER_WAIT_MS: '5000' });
+
+    expect(readFileSync(log, 'utf-8')).toMatch(/^earlier failure\n== .* starting dockerd\n/);
+  });
+
+  test('starts dockerd when the pid file names another process', async () => {
+    rmSync(join(state, 'docker-up'));
+    const other = Bun.spawn(['sleep', '30']);
+    writeFileSync(join(dir, 'run', 'docker.pid'), `${other.pid}\n`);
+
+    const result = await heavy(['true'], { HLM_DOCKER_SOCK: join(dir, 'docker.sock'), HLM_DOCKER_WAIT_MS: '5000' });
+    other.kill();
+
+    expect(result.stderr).toBe('');
+    expect(existsSync(join(state, 'dockerd'))).toBe(true);
+  });
+
+  test('does not start Docker when it is already up', async () => {
+    const result = await heavy(['true']);
+
+    expect(result.code).toBe(0);
+    expect(existsSync(join(state, 'dockerd'))).toBe(false);
+  });
+
+  test('runs the command and names the dockerd log when Docker will not start', async () => {
+    rmSync(join(state, 'docker-up'));
+    writeFileSync(join(state, 'dockerd-fails'), '');
+
+    const result = await heavy(['echo', 'ran']);
+
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe('ran\n');
+    expect(result.stderr).toBe(`Docker did not start (see ${join(dir, 'dockerd.log')}). Running the command anyway.\n`);
+  });
+
   test('runs one command at a time while the others wait their turn', async () => {
     const log = join(dir, 'runs.log');
     const command = `echo "start $(date +%s%N)" >>${log}; sleep 0.15; echo "end $(date +%s%N)" >>${log}`;
