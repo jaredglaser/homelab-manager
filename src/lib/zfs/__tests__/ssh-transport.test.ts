@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { Server, utils, type Connection, type ServerChannel } from 'ssh2';
+import { generateEd25519KeyPair } from '@/lib/zfs/node-key';
 import { ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import {
   LIVENESS_COMMAND,
@@ -17,9 +18,13 @@ import {
 import { ManualTimer } from '@/lib/test/fake-zfs-ssh';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 
-const hostKey = utils.generateKeyPairSync('ed25519');
-const clientKey = utils.generateKeyPairSync('ed25519');
-const strangerKey = utils.generateKeyPairSync('ed25519');
+const ed25519 = () => {
+  const pair = generateEd25519KeyPair();
+  return { private: pair.privateKey, public: pair.publicKey };
+};
+const hostKey = ed25519();
+const clientKey = ed25519();
+const strangerKey = ed25519();
 const rsaHostKey = utils.generateKeyPairSync('rsa', { bits: 2048 });
 const allowed = utils.parseKey(clientKey.public);
 if (allowed instanceof Error) throw allowed;
@@ -33,6 +38,8 @@ const openChannels = new Set<ServerChannel>();
 let authAttempts = 0;
 let stallSessions = false;
 let dropOnLiveness = false;
+let hangsStarted = 0;
+let sessionRequests: 'accept' | 'stall' | 'refuse' | 'drop' = 'accept';
 
 function handleExec(command: string, channel: ServerChannel, connection: Connection): void {
   openChannels.add(channel);
@@ -43,7 +50,10 @@ function handleExec(command: string, channel: ServerChannel, connection: Connect
     channel.end();
     return;
   }
-  if (command === 'hang') return;
+  if (command === 'hang') {
+    hangsStarted++;
+    return;
+  }
   if (command === 'flood') {
     const block = 'y'.repeat(64 * 1024);
     const pump = () => {
@@ -61,7 +71,19 @@ function handleExec(command: string, channel: ServerChannel, connection: Connect
     channel.end();
     return;
   }
-  if (command === LIVENESS_COMMAND && dropOnLiveness) {
+  if (command === 'killed') {
+    channel.write('partial');
+    channel.exit('KILL');
+    channel.end();
+    return;
+  }
+  if (command === 'exit-then-drop') {
+    channel.write('partial');
+    channel.exit(3);
+    connection.end();
+    return;
+  }
+  if (command === 'drop' || (command === LIVENESS_COMMAND && dropOnLiveness)) {
     connection.end();
     return;
   }
@@ -89,8 +111,10 @@ beforeAll(async () => {
       ctx.accept();
     });
     client.on('ready', () => {
-      client.on('session', (accept) => {
-        if (stallSessions) return;
+      client.on('session', (accept, reject) => {
+        if (stallSessions || sessionRequests === 'stall') return;
+        if (sessionRequests === 'refuse') return reject();
+        if (sessionRequests === 'drop') return client.end();
         accept().on('exec', (acceptExec, _reject, info) => handleExec(info.command, acceptExec(), client));
       });
     });
@@ -149,17 +173,70 @@ describe('ssh2 transport', () => {
     await closed;
   });
 
+  test('fails the other commands on a session that a timeout ends, instead of answering them with no output', async () => {
+    const timer = new ManualTimer();
+    const session = await createSsh2Transport(timer.timer).connect(target(), trustPinned);
+    const started = hangsStarted;
+    const waiting = failure(session.exec('hang', null));
+    const hung = failure(session.exec('hang', 10_000));
+    await waitForCondition(() => timer.count === 1 && hangsStarted === started + 2);
+    timer.fireAll();
+    expect((await hung).kind).toBe('timeout');
+    const other = await waiting;
+    expect({ kind: other.kind, message: other.message }).toEqual({ kind: 'unreachable', message: 'The SSH connection closed before hang finished' });
+  });
+
+  test('fails a running command when the node drops the connection', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    expect((await failure(session.exec('drop', null))).kind).toBe('unreachable');
+  });
+
+  test('answers a command killed by a signal with no exit status while the session stays up', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    expect(await session.exec('killed', null)).toEqual({ code: null, stdout: 'partial', stderr: '' });
+    session.close();
+  });
+
+  test('keeps the exit status of a command that finished just before the connection dropped', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    expect(await session.exec('exit-then-drop', null)).toEqual({ code: 3, stdout: 'partial', stderr: '' });
+  });
+
+  test.each([
+    ['refuses to open its channel', 'refuse', 'error'],
+    ['drops the connection while its channel opens', 'drop', 'unreachable'],
+  ] as const)('fails a command when the node %s', async (_label, mode, kind) => {
+    const session = await transport.connect(target(), trustPinned);
+    sessionRequests = mode;
+    try {
+      expect((await failure(session.exec(ZFS_STATUS_COMMAND, null))).kind).toBe(kind);
+    } finally {
+      sessionRequests = 'accept';
+      session.close();
+    }
+  });
+
+  test('fails a running command when the caller closes the session', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    const started = hangsStarted;
+    const running = failure(session.exec('hang', null));
+    await waitForCondition(() => hangsStarted === started + 1);
+    session.close();
+    expect((await running).kind).toBe('unreachable');
+  });
+
   test('waits for a command with no timeout', async () => {
     const timer = new ManualTimer();
     const session = await createSsh2Transport(timer.timer).connect(target(), trustPinned);
     let settled = false;
-    void session.exec('hang', null).finally(() => {
+    const running = failure(session.exec('hang', null)).finally(() => {
       settled = true;
     });
     expect(await session.isResponsive(5000)).toBe(true);
     expect(timer.count).toBe(0);
     expect(settled).toBe(false);
     session.close();
+    expect((await running).kind).toBe('unreachable');
   });
 
   test('times out a command whose channel never opens', async () => {

@@ -85,8 +85,8 @@ describe('readZpoolStatus', () => {
         groups: [
           ['special', [['mirror-2', '2', null, 'ONLINE', NO_ERRORS, ['10737418240', '498216206336'], [leaf('nvme-META_C', 'nvme-META_C-part1'), leaf('nvme-META_D', 'nvme-META_D-part1')]]]],
           ['dedup', [['nvme-DDT', null, '/dev/disk/by-id/nvme-DDT-part1', 'ONLINE', NO_ERRORS, ['1073741824', '128043712512'], []]]],
-          ['logs', [['nvme-LOG_C', null, '/dev/disk/by-id/nvme-LOG_C-part1', 'ONLINE', NO_ERRORS, ['0', '16106127360'], []]]],
-          ['cache', [['nvme-CACHE_B', null, '/dev/disk/by-id/nvme-CACHE_B-part1', 'ONLINE', NO_ERRORS, ['0', '256060514304'], []]]],
+          ['logs', [['nvme-LOG_C', null, '/dev/disk/by-id/nvme-LOG_C-part1', 'ONLINE', NO_ERRORS, [null, '16106127360'], []]]],
+          ['cache', [['nvme-CACHE_B', null, '/dev/disk/by-id/nvme-CACHE_B-part1', 'ONLINE', NO_ERRORS, [null, '256060514304'], []]]],
           ['spares', [['ata-HDD_SPARE2', null, '/dev/disk/by-id/ata-HDD_SPARE2-part1', 'AVAIL', [null, null, null], [null, null], []]]],
         ],
       },
@@ -104,11 +104,15 @@ describe('readZpoolStatus', () => {
     ]);
   });
 
-  test('names a device by its name field, by its key when it has none, and gives a non-leaf without an id suffix no child id', () => {
-    const vdevs = { 'odd-vdev': { vdevs: { sda: {} } }, key: { name: 'mirror-3', vdevs: { sdb: {} } } };
+  test('names a device by its name field, by its key when it has none, and gives a leaf, or a non-leaf without a -<id> suffix, no child id', () => {
+    const vdevs = { 'odd-vdev': { vdevs: { 'disk-4': {} } }, key: { name: 'mirror-3', vdevs: { sdb: {} } }, vdev7: { vdevs: { sdc: {} } } };
     const pools = readZpoolStatus(JSON.stringify({ pools: { tank: { name: 'tank', vdevs: { tank: { vdevs } } } } }));
     const bare = (name: string, childId: string | null, children: Tree[]): Tree => [name, childId, null, null, [null, null, null], [null, null], children];
-    expect(pools[0].devices.map(tree)).toEqual([bare('odd-vdev', null, [bare('sda', null, [])]), bare('mirror-3', '3', [bare('sdb', null, [])])]);
+    expect(pools[0].devices.map(tree)).toEqual([
+      bare('odd-vdev', null, [bare('disk-4', null, [])]),
+      bare('mirror-3', '3', [bare('sdb', null, [])]),
+      bare('vdev7', null, [bare('sdc', null, [])]),
+    ]);
   });
 
   test('prints counts past 2^53 as whole digits, never in exponent form', () => {
