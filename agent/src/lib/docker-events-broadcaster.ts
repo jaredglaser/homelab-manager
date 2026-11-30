@@ -442,8 +442,9 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
 /**
  * Subscribe to all Docker container lifecycle events.
  *
- * The callback immediately receives an `init` event with the current container
- * snapshot, then receives `upsert` and `destroy` events as containers change.
+ * The callback receives an `init` event with the current container snapshot,
+ * then `upsert` and `destroy` events as containers change. The first subscriber
+ * can get an `upsert` before its `init` for a change made while the snapshot is listed.
  *
  * Returns an unsubscribe function. When all subscribers unsubscribe, the shared
  * Docker events stream is torn down automatically.
@@ -457,6 +458,11 @@ export async function subscribe(
   const isFirst = state.subscribers.size === 0;
   state.subscribers.add(callback);
   state.docker = docker;
+
+  // The stream starts before the list so a change made while the list runs is not missed.
+  if (!state.eventsStream && !state.reconnecting) {
+    await startEventsSubscription(docker);
+  }
 
   if (isFirst) {
     try {
@@ -473,11 +479,6 @@ export async function subscribe(
   }
 
   callback({ op: 'init', containers: [...state.containers.values()] });
-
-  // Start the shared Docker events stream if not already running.
-  if (!state.eventsStream && !state.reconnecting) {
-    await startEventsSubscription(docker);
-  }
 
   return function unsubscribe(): void {
     state.subscribers.delete(callback);

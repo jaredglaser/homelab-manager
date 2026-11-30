@@ -569,6 +569,43 @@ describe('subscribe: state between subscribers', () => {
 
     expect(lastStateOf(received, 'c1')).toBe('exited');
   });
+
+  test('a container that stops while the first subscriber is being listed is not missed', async () => {
+    const container = makeContainer('c1', 'app1', 'running');
+    const eventsEmitter = new EventEmitter();
+    const docker = makeDocker([container], eventsEmitter);
+    let releaseInitInspect!: () => void;
+    const initInspectGate = new Promise<void>((resolve) => { releaseInitInspect = resolve; });
+    let inspectCalls = 0;
+    docker.getContainer = mock(() => ({
+      inspect: mock(async () => {
+        inspectCalls++;
+        const snapshot = { State: container.State };
+        if (inspectCalls === 1) await initInspectGate;
+        return {
+          Id: container.Id,
+          Name: container.Names[0],
+          Image: `sha256:${container.Id.padEnd(64, '0')}`,
+          State: { Status: snapshot.State },
+          Config: { Image: container.Image, Labels: container.Labels },
+        };
+      }),
+    }));
+
+    const received: BroadcasterEvent[] = [];
+    const subscribed = subscribe(docker as any, (e) => received.push(e));
+    await waitForCondition(() => inspectCalls === 1);
+
+    container.State = 'exited';
+    eventsEmitter.emit('data', Buffer.from(JSON.stringify({
+      Type: 'container', Action: 'stop', Actor: { ID: 'c1' },
+    }) + '\n'));
+    releaseInitInspect();
+
+    const unsub = await subscribed;
+    await waitForCondition(() => lastStateOf(received, 'c1') === 'exited');
+    unsub();
+  });
 });
 
 describe('subscribe: error handling', () => {
