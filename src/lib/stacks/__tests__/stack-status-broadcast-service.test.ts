@@ -3,6 +3,7 @@ import { StackStatusBroadcastService } from '../stack-status-broadcast-service';
 import type { StackBroadcastEvent } from '../stack-status-broadcast-service';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import { EventEmitter } from 'node:events';
+import * as pgListener from '@/lib/database/pg-listener';
 import type { ListenerConnection } from '@/lib/database/pg-listener';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -1105,6 +1106,58 @@ describe('StackStatusBroadcastService', () => {
 
     expect(loads).toBe(2);
     expect(later[0].type === 'status' && later[0].entries.map((e) => e.stack)).toEqual(['media']);
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await recovering.stop();
+  });
+
+  it('asks for no second load for a subscriber that joins while the retried load is running', async () => {
+    const backoffs: number[] = [];
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= 500) backoffs.push(ms);
+      else queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    const resyncRequests: string[] = [];
+    const listenWithReconnect = pgListener.listenWithReconnect;
+    const listen = spyOn(pgListener, 'listenWithReconnect').mockImplementation((options) => {
+      const listener = listenWithReconnect(options);
+      return {
+        ...listener,
+        requestResync: () => {
+          resyncRequests.push('requested');
+          listener.requestResync();
+        },
+      };
+    });
+    let loads = 0;
+    let release!: () => void;
+    const recovering = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return [composeContainer1];
+      },
+    });
+    const first: StackBroadcastEvent[] = [];
+    recovering.subscribe((e) => first.push(e));
+    await waitForCondition(() => backoffs.length === 1);
+    recovering.subscribe(() => undefined);
+    await waitForCondition(() => release !== undefined);
+    recovering.subscribe(() => undefined);
+
+    expect(resyncRequests).toEqual(['requested']);
+    release();
+    await waitForCondition(() => first.length === 1);
+    expect(loads).toBe(2);
+    listen.mockRestore();
     timers.mockRestore();
     errors.mockRestore();
     debug.mockRestore();

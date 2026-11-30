@@ -160,6 +160,7 @@ export class StackStatusBroadcastService {
 
   private async reload(controller: AbortController): Promise<void> {
     if (this.listening !== controller) return;
+    this.lastReloadFailed = false;
     const arrived: Record<string, unknown>[] = [];
     this.arrivedDuringReload = arrived;
     let containers: DockerInventorySnapshotContainer[];
@@ -172,7 +173,6 @@ export class StackStatusBroadcastService {
       if (this.arrivedDuringReload === arrived) this.arrivedDuringReload = null;
     }
     if (this.listening !== controller) return;
-    this.lastReloadFailed = false;
 
     const before = [...this.stackContainers.keys()];
     this.rebuildFromSnapshot(containers);
