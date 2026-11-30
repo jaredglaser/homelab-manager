@@ -21,12 +21,17 @@ interface CounterSample {
 
 /** A device's first sample, and any whose counters went backwards (reboot, export and import), is blank. */
 export class ZfsCounterTracker {
-  private readonly previous = new Map<string, CounterSample>();
+  private readonly previous = new Map<string, Map<string, CounterSample>>();
 
   rates(line: ZpoolStatsLine): Rates | null {
-    const key = `${line.pool}\u0000${line.vdev}\u0000${line.path ?? ''}`;
-    const prev = this.previous.get(key);
-    this.previous.set(key, line);
+    let pool = this.previous.get(line.pool);
+    if (!pool) {
+      pool = new Map();
+      this.previous.set(line.pool, pool);
+    }
+    const key = `${line.vdev}\u0000${line.path ?? ''}`;
+    const prev = pool.get(key);
+    pool.set(key, line);
     if (!prev) return null;
     const elapsedNs = line.timestampNs - prev.timestampNs;
     if (elapsedNs <= 0n) return null;
@@ -40,6 +45,13 @@ export class ZfsCounterTracker {
     const seconds = Number(elapsedNs) / 1e9;
     const [readOps, writeOps, readBytes, writeBytes] = deltas.map((delta) => Number(delta) / seconds);
     return { readOpsPerSec: readOps, writeOpsPerSec: writeOps, readBytesPerSec: readBytes, writeBytesPerSec: writeBytes };
+  }
+
+  /** A re-imported pool counts from zero again, which can still be above the old values, so a pool missing from a sample starts over. */
+  keepOnly(pools: ReadonlySet<string>): void {
+    for (const name of this.previous.keys()) {
+      if (!pools.has(name)) this.previous.delete(name);
+    }
   }
 }
 
@@ -164,6 +176,7 @@ export function buildZfsSampleRows({ host, time, lines, layout, tracker }: ZfsSa
     if (poolLines) poolLines.push(line);
     else linesByPool.set(line.pool, [line]);
   }
+  tracker.keepOnly(new Set(linesByPool.keys()));
   if (linesByPool.size === 0 && (layout ?? []).length === 0) return [row({ time, host, pool: '' }, '', 'host', 0)];
 
   const rows: NewZFSStat[] = [];

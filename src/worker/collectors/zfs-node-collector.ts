@@ -1,8 +1,8 @@
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
-import type { ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
+import { zfsNodeSshTarget, type ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
-import { DISPATCH_EXIT_MISSING, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
-import { failureFromError } from '@/lib/zfs/node-probe';
+import { DISPATCH_EXIT_MISSING, DISPATCH_EXIT_TIMEOUT, ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
+import { failureFromError, statusExitFailure } from '@/lib/zfs/node-probe';
 import { ZfsSshError, printableNodeText, type ZfsExecResult, type ZfsSshSession, type ZfsSshTransport } from '@/lib/zfs/ssh-transport';
 import { parseInfluxLine, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
 import { readZpoolStatus, type StatusPool } from '@/lib/zfs/zpool-status';
@@ -58,6 +58,8 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly loggedRunEnds = new Set<string>();
   /** The notice this session has recorded while its samples are not whole, so it is written once. */
   private recordedDegraded: ZfsNodeFailure | null = null;
+  /** During a database outage every sample fails, so only the first failure and the recovery are logged. */
+  private insertFailing = false;
 
   constructor(
     private readonly node: Target,
@@ -71,7 +73,7 @@ export class ZfsNodeCollector extends BaseCollector {
   }
 
   protected override retryFloorMs(err: unknown): number {
-    if (err instanceof ZfsNodeReadError && err.state === 'host_key_changed') return ZFS_SLOW_RETRY_MS;
+    if (err instanceof ZfsNodeReadError && (err.state === 'host_key_changed' || err.state === 'openzfs_too_old')) return ZFS_SLOW_RETRY_MS;
     if (err instanceof ZfsSshError && err.kind === 'key_refused') return ZFS_SLOW_RETRY_MS;
     return 0;
   }
@@ -104,7 +106,7 @@ export class ZfsNodeCollector extends BaseCollector {
     const pinned = this.node.hostKeyFingerprint;
     try {
       return await this.deps.transport.connect(
-        { host: this.node.address, port: this.node.port, username: this.node.username, privateKey: this.node.privateKey },
+        zfsNodeSshTarget(this.node),
         { acceptHostKey: (fingerprint) => pinned !== null && fingerprint === pinned, timeoutMs: ZFS_CONNECT_TIMEOUT_MS, signal: this.signal },
       );
     } catch (err) {
@@ -168,9 +170,9 @@ export class ZfsNodeCollector extends BaseCollector {
         statusStartedAt = this.now();
         try {
           const result = await session.exec(ZFS_STATUS_COMMAND, null);
-          if (result.code === null) return;
+          if (result.code === null || result.code === DISPATCH_EXIT_TIMEOUT) return;
           if (result.code !== 0) {
-            end(new ZfsNodeReadError('error', `zpool status exited with ${result.code}: ${printableNodeText(result.stderr.trim())}`));
+            end(new ZfsNodeReadError(statusExitFailure(result.stderr), `zpool status exited with ${result.code}: ${printableNodeText(result.stderr.trim())}`));
             return;
           }
           layout = readZpoolStatus(result.stdout);
@@ -263,9 +265,12 @@ export class ZfsNodeCollector extends BaseCollector {
     sessionStartedAt: number,
   ): Promise<void> {
     const lines: ZpoolStatsLine[] = [];
+    const stoppedOnNode = result.code === DISPATCH_EXIT_TIMEOUT;
     if (result.code === 0) this.loggedRunEnds.clear();
     if (result.code === null) {
       this.logRunEndOnce('no-exit', `zpool_influxdb ended without an exit status, likely on a signal: ${printableNodeText(result.stderr.trim(), 200)}`);
+    } else if (stoppedOnNode) {
+      this.logRunEndOnce('node-timeout', 'zpool_influxdb ran past the time limit on the node and was stopped there');
     } else {
       for (const line of result.stdout.split('\n')) {
         if (line.trim() === '') continue;
@@ -277,7 +282,7 @@ export class ZfsNodeCollector extends BaseCollector {
     }
     const readNothing = result.code !== 0 && lines.length === 0;
     if (!readNothing || (layout ?? []).length > 0) await this.writeSample(lines, layout, tracker, statusHung || readNothing, sessionStartedAt);
-    if (readNothing) await this.markDegraded('error');
+    if (readNothing) await this.markDegraded(stoppedOnNode ? 'timeout' : 'error');
   }
 
   private async writeSample(
@@ -292,9 +297,12 @@ export class ZfsNodeCollector extends BaseCollector {
     try {
       await this.deps.insertRows(rows);
     } catch (err) {
-      console.error(`[${this.name}] writing ${rows.length} row(s) failed:`, err instanceof Error ? err.message : err);
+      if (!this.insertFailing) console.error(`[${this.name}] writing samples failed, skipping them until the database answers:`, err instanceof Error ? err.message : err);
+      this.insertFailing = true;
       return;
     }
+    if (this.insertFailing) console.info(`[${this.name}] writing samples works again`);
+    this.insertFailing = false;
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
     const ratedAt = rows.some(hasRates) ? time : null;
     if (!hung) {

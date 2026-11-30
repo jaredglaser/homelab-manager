@@ -98,6 +98,10 @@ export function classifyConnectError(err: unknown): ZfsSshFailureKind {
   return 'error';
 }
 
+function endedBefore(command: string): ZfsSshError {
+  return new ZfsSshError('unreachable', `The SSH connection closed before ${command} finished`);
+}
+
 function channelSession(channel: ClientChannel): CommandChannel {
   channel.setEncoding('utf8');
   channel.stderr.setEncoding('utf8');
@@ -190,10 +194,6 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
           signal?.removeEventListener('abort', onAbort);
           resolve({
             exec: (command, execTimeoutMs) => new Promise<ZfsExecResult>((resolveExec, rejectExec) => {
-              if (closed) {
-                rejectExec(new ZfsSshError('unreachable', 'The SSH connection is closed'));
-                return;
-              }
               let stdout = '';
               let stdoutBytes = 0;
               let failed = false;
@@ -207,14 +207,10 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
                 client.exec(command, (err, channel) => {
                   if (err) {
                     cancelTimeout();
-                    if (!failed) rejectExec(new ZfsSshError('error', printableNodeText(err.message)));
+                    rejectExec(closed ? endedBefore(command) : new ZfsSshError('error', printableNodeText(err.message)));
                     return;
                   }
                   const open = channelSession(channel);
-                  if (failed) {
-                    open.close();
-                    return;
-                  }
                   open.onData((chunk) => {
                     if (failed) return;
                     stdout += chunk;
@@ -228,7 +224,8 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
                   });
                   open.onClose((code, stderr) => {
                     cancelTimeout();
-                    if (!failed) resolveExec({ code, stdout, stderr });
+                    if (code === null && closed) rejectExec(endedBefore(command));
+                    else resolveExec({ code, stdout, stderr });
                   });
                 });
               } catch (err) {
@@ -250,8 +247,8 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
                   }
                   const probe = channelSession(channel);
                   probe.onData(() => {});
-                  // ssh2 closes every open channel when the connection drops, so only an exit status shows the node answered.
-                  probe.onClose((code) => answer(code !== null && !closed));
+                  // ssh2 emits the connection's close before it closes the open channels, so a drop mid-check reads as dead.
+                  probe.onClose(() => answer(!closed));
                 });
               } catch {
                 answer(false);

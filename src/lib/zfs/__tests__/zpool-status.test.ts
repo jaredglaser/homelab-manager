@@ -104,11 +104,21 @@ describe('readZpoolStatus', () => {
     ]);
   });
 
-  test('names a device by its name field, by its key when it has none, and gives a non-leaf without an id suffix no child id', () => {
-    const vdevs = { 'odd-vdev': { vdevs: { sda: {} } }, key: { name: 'mirror-3', vdevs: { sdb: {} } } };
+  test('names a device by its name field, by its key when it has none, and gives a leaf, or a non-leaf without a -<id> suffix, no child id', () => {
+    const vdevs = { 'odd-vdev': { vdevs: { 'disk-4': {} } }, key: { name: 'mirror-3', vdevs: { sdb: {} } }, vdev7: { vdevs: { sdc: {} } } };
     const pools = readZpoolStatus(JSON.stringify({ pools: { tank: { name: 'tank', vdevs: { tank: { vdevs } } } } }));
     const bare = (name: string, childId: string | null, children: Tree[]): Tree => [name, childId, null, null, [null, null, null], [null, null], children];
-    expect(pools[0].devices.map(tree)).toEqual([bare('odd-vdev', null, [bare('sda', null, [])]), bare('mirror-3', '3', [bare('sdb', null, [])])]);
+    expect(pools[0].devices.map(tree)).toEqual([
+      bare('odd-vdev', null, [bare('disk-4', null, [])]),
+      bare('mirror-3', '3', [bare('sdb', null, [])]),
+      bare('vdev7', null, [bare('sdc', null, [])]),
+    ]);
+  });
+
+  test('reads an alloc_space left out next to a total_space as 0, and leaves both out of a device that has neither', () => {
+    const pools = readZpoolStatus(JSON.stringify({ pools: { tank: { name: 'tank', vdevs: { tank: { total_space: 10, vdevs: { sda: {} } } } } } }));
+    expect([pools[0].allocBytes, pools[0].totalBytes]).toEqual(['0', '10']);
+    expect([pools[0].devices[0].allocBytes, pools[0].devices[0].totalBytes]).toEqual([null, null]);
   });
 
   test('prints counts past 2^53 as whole digits, never in exponent form', () => {

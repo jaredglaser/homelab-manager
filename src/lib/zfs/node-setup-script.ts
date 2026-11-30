@@ -8,6 +8,17 @@ export const ZFS_STATUS_COMMAND = 'zpool status -j --json-int';
 
 export const DISPATCH_EXIT_MISSING = 127;
 export const DISPATCH_EXIT_REFUSED = 126;
+/** coreutils `timeout` exits with this when it stopped the command. */
+export const DISPATCH_EXIT_TIMEOUT = 124;
+
+export interface DispatcherLimits {
+  /** Longer than the app's own 10 s wait, so the app gives up first and the node still ends a command nobody waits for. */
+  timeoutSeconds: number;
+  /** A command that ignores SIGTERM gets SIGKILL this long after it. */
+  killAfterSeconds: number;
+}
+
+export const DEFAULT_DISPATCHER_LIMITS: DispatcherLimits = { timeoutSeconds: 15, killAfterSeconds: 5 };
 
 /** The only variable the ZFS commands get, so none the client sends (LANG, LC_*) reaches them. */
 export const DISPATCH_ENV_PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
@@ -33,20 +44,21 @@ function pathList(paths: readonly string[]): string {
 }
 
 /** It never echoes the command back, so a crafted command cannot write escapes to the caller's terminal. */
-export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHER_PATHS): string {
+export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHER_PATHS, limits: DispatcherLimits = DEFAULT_DISPATCHER_LIMITS): string {
+  const run = `exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k ${limits.killAfterSeconds} ${limits.timeoutSeconds}`;
   return `#!/bin/sh
 # Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user and refuses the rest.
 case "\${SSH_ORIGINAL_COMMAND-}" in
   '${ZFS_INFLUXDB_COMMAND}')
     for bin in ${pathList(paths.influxdb)}; do
-      if [ -x "$bin" ]; then exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$bin" --no-histograms; fi
+      if [ -x "$bin" ]; then ${run} "$bin" --no-histograms; fi
     done
     echo 'zpool_influxdb is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
     ;;
   '${ZFS_STATUS_COMMAND}')
     for bin in ${pathList(paths.zpool)}; do
-      if [ -x "$bin" ]; then exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$bin" status -j --json-int; fi
+      if [ -x "$bin" ]; then ${run} "$bin" status -j --json-int; fi
     done
     echo 'zpool is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
@@ -136,6 +148,9 @@ export function buildSetupScript(input: SetupScriptInput): string {
   return `#!/bin/sh
 # homelab-manager: read-only ZFS access for ${input.nodeName}. Run as root.
 set -eu
+# A root shell from a plain su keeps the user's PATH, which has no sbin, so sshd, useradd and usermod would not be found.
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
 # Every file starts private to root and gets its final mode after it is written, so no other user can open it in between.
 umask 077
 fail() {
@@ -150,6 +165,7 @@ if getent passwd ${user} >/dev/null; then
   [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] || fail 'A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.'
 fi
 ${buildPathGuard(['/usr/local', '/usr/local/libexec', dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
+command -v sshd >/dev/null || fail 'sshd is not installed on this node. Install the openssh-server package, then run this script again.'
 sshd -t || fail 'The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.'
 install -d -o root -g root -m 0755 ${dispatchDir}
 rm -f ${ZFS_DISPATCH_PATH}.new

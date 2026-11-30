@@ -91,6 +91,11 @@ function countText(value: number | undefined): string | null {
   return BigInt(Math.trunc(value)).toString();
 }
 
+/** zpool status leaves alloc_space out when it is 0, as on an empty cache or log device, but always prints total_space with it. */
+function allocText(raw: RawDevice): string | null {
+  return countText(raw.alloc_space ?? (raw.total_space === undefined ? undefined : 0));
+}
+
 function readDevice(key: string, raw: RawDevice): StatusDevice {
   const children = Object.entries(raw.vdevs ?? {}).map(([childKey, child]) => readDevice(childKey, child));
   const name = raw.name ?? key;
@@ -102,7 +107,7 @@ function readDevice(key: string, raw: RawDevice): StatusDevice {
     childId: hasChildren && idMatch ? idMatch[1] : null,
     path: raw.path ?? null,
     state: raw.state ?? null,
-    allocBytes: countText(raw.alloc_space),
+    allocBytes: allocText(raw),
     totalBytes: countText(raw.total_space),
     readErrors: countText(raw.read_errors),
     writeErrors: countText(raw.write_errors),
@@ -144,7 +149,7 @@ export function readZpoolStatus(stdout: string): StatusPool[] {
     return {
       name: raw.name,
       state: raw.state ?? null,
-      allocBytes: countText(root?.alloc_space),
+      allocBytes: root ? allocText(root) : null,
       totalBytes: countText(root?.total_space),
       devices: root ? readDevices(root.vdevs) : [],
       groups,

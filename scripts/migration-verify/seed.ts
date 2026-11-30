@@ -292,7 +292,7 @@ async function seedZfs(pool: Pool): Promise<void> {
   }
 }
 
-/** Whole minutes in the past, so the backfill materializes every one of them into `_1m`. */
+/** Whole minutes in the past, so the refresh materializes every one of them into `_1m`. Compressed, since entity is a segmentby column 054 rewrites. */
 async function seedZfsLegacyEntities(pool: Pool): Promise<void> {
   for (const row of ZFS_LEGACY.rows) {
     await pool.query(
@@ -305,6 +305,12 @@ async function seedZfsLegacyEntities(pool: Pool): Promise<void> {
       [ZFS_LEGACY.host, row.pool, row.entity, row.entityType, row.alloc, row.free, ZFS_LEGACY.samples]
     );
   }
+  const compressed = await pool.query(
+    `SELECT compress_chunk(c, if_not_compressed => true)
+     FROM show_chunks('zfs_stats', newer_than => now() - make_interval(mins => $1::int + 60)) AS c`,
+    [ZFS_LEGACY.samples]
+  );
+  if (compressed.rowCount === 0) throw new Error('seedZfsLegacyEntities: no zfs_stats chunk holds the legacy rows to compress');
 }
 
 const PROXMOX_COLUMNS = `(

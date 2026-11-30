@@ -1,4 +1,3 @@
-# Built from the OpenZFS 2.3.3 (Proxmox VE 9.0) source of cmd/zpool_influxdb and cmd/zpool (zpool status -j --json-int). Not captured from a real node.
 zpool_stats,name=rpool,state=ONLINE,vdev=root alloc=32212254720u,free=466003951616u,size=498216206336u,read_bytes=41369600u,read_errors=0u,read_ops=10100u,write_bytes=82739200u,write_errors=0u,write_ops=20200u,checksum_errors=0u,fragmentation=3u 1764240001000000000
 zpool_stats,name=rpool,state=ONLINE,vdev=root/mirror-0 alloc=32212254720u,free=466003951616u,size=498216206336u,read_bytes=6619136u,read_errors=0u,read_ops=1616u,write_bytes=13238272u,write_errors=0u,write_ops=3232u,checksum_errors=0u,fragmentation=3u 1764240001000000000
 zpool_stats,name=rpool,state=ONLINE,path=/dev/disk/by-id/ata-SSD_A-part3,vdev=root/mirror-0/disk-0 alloc=0u,free=0u,size=0u,read_bytes=241184768u,read_errors=0u,read_ops=58883u,write_bytes=482369536u,write_errors=0u,write_ops=117766u,checksum_errors=0u,fragmentation=3u 1764240001000000000

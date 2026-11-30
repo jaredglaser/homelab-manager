@@ -1,8 +1,8 @@
 -- migrations/054_zfs_ssh_nodes.sql
 -- ZFS is read from each node over SSH. Rows the Docker agent wrote keep their host name, with the agent
 -- address dropped from the entity, so a node added under that name continues their history.
--- The aggregates are rebuilt empty: runStatsRollupBackfill fills them from raw on the next start,
--- so history older than raw retention is lost.
+-- The aggregates are rebuilt empty, and each refresh policy refills only its own window (6 hours for
+-- zfs_stats_1m), so ZFS rollup history older than that at upgrade is lost.
 
 CREATE TABLE zfs_nodes (
   id                        SERIAL PRIMARY KEY,
@@ -16,7 +16,7 @@ CREATE TABLE zfs_nodes (
   host_key_fingerprint      TEXT,
   seen_host_key_fingerprint TEXT,
   state                     TEXT NOT NULL DEFAULT 'pending' CHECK (state IN (
-    'pending', 'ok', 'unreachable', 'host_key_changed', 'key_refused', 'influxdb_missing', 'timeout', 'error', 'key_unreadable', 'no_ed25519_key'
+    'pending', 'ok', 'unreachable', 'host_key_changed', 'key_refused', 'influxdb_missing', 'timeout', 'error', 'key_unreadable', 'no_ed25519_key', 'openzfs_too_old'
   )),
   state_changed_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_success_at           TIMESTAMPTZ,

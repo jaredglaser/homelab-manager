@@ -54,16 +54,13 @@ async function loadZfsNodeDeps(): Promise<ZfsNodeHandlerDeps> {
   const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
   const { ZfsNodeRepository } = await import('@/lib/database/repositories/zfs-node-repository');
   const { createSsh2Transport } = await import('@/lib/zfs/ssh-transport');
-  const { utils } = await import('ssh2');
+  const { generateEd25519KeyPair } = await import('@/lib/zfs/node-key');
   const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
   const keyring = await loadMasterKeyring();
   return {
     repo: new ZfsNodeRepository(dbClient.getPool(), keyring),
     transport: createSsh2Transport(),
-    generateKeyPair: () => {
-      const pair = utils.generateKeyPairSync('ed25519');
-      return { privateKey: pair.private, publicKey: pair.public.split(' ').slice(0, 2).join(' ') };
-    },
+    generateKeyPair: () => generateEd25519KeyPair(),
   };
 }
 

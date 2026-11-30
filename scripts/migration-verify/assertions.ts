@@ -4,6 +4,7 @@ import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/error
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
+import { ZFS_NODE_STATES } from '@/lib/zfs/node-state';
 import { StatsRepository } from '@/lib/database/repositories/stats-repository';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
@@ -1630,7 +1631,7 @@ export async function assertNullInvariantRepair(pool: Pool, checks: Checks): Pro
   );
 }
 
-/** Runs after the rollup backfill, so `_1m` shows whether the rebuilt aggregate holds the rewritten entities. */
+/** Runs after the rollup refresh, so `_1m` shows whether the rebuilt aggregate holds the rewritten entities. */
 export async function assertZfsLegacyEntities(pool: Pool, checks: Checks): Promise<void> {
   const entities = async (relation: string): Promise<string[]> => {
     const result = await pool.query<{ entity: string }>(
@@ -1654,10 +1655,22 @@ export async function assertZfsNodeVerify(pool: Pool, checks: Checks): Promise<v
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const inserted = await client.query(
+    const inserted = await client.query<{ id: number }>(
       `INSERT INTO zfs_nodes (name, address, private_key_jwe, public_key) VALUES ('verify-check', 'node.lan', 'jwe', 'ssh-ed25519 AAAA') RETURNING id`
     );
-    const id = Number((inserted.rows[0] as { id: number }).id);
+    const id = inserted.rows[0].id;
+    const accepted: string[] = [];
+    for (const state of [...ZFS_NODE_STATES, 'not_a_state']) {
+      await client.query('SAVEPOINT state_check');
+      try {
+        await client.query('UPDATE zfs_nodes SET state = $2 WHERE id = $1', [id, state]);
+        accepted.push(state);
+      } catch {
+        // The CHECK constraint refuses it, which is what not_a_state expects.
+      }
+      await client.query('ROLLBACK TO SAVEPOINT state_check');
+    }
+    checks.sameSet('zfs_nodes.state takes every node state the app writes, and nothing else', accepted, [...ZFS_NODE_STATES]);
     const repo = new ZfsNodeRepository(
       { query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool,
       { activeKid: 'v1', keys: new Map() } as MasterKeyring
