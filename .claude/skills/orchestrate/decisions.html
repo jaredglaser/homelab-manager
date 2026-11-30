@@ -1,0 +1,129 @@
+<title>Open decisions</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* VOICE work
+   IDEA a decision docket: each item a filed card with its own tick box, the strip at top shows what is still open
+   PICTURE the docket strip of one cell per question, filled as each is answered, with the count
+   COLOUR white ground, ink #121212, red #e3120b for open items, slate #2e6f8e for answered, pale #e3ecf0 panels
+   TYPE Source Serif 4 600 display + Inter
+   LAYOUT title and strip across the top; cards in one column of max 860px, options side by side inside each */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e8eef1);--mut:light-dark(#4d5a61,#a3b1b8);--line:light-dark(#d5dde1,#2a3a42);--panel:light-dark(#eef3f5,#16242b);--red:light-dark(#c40f08,#ff6a5f);--slate:light-dark(#2e6f8e,#7cc0de);--pick:light-dark(#e3ecf0,#1d3440)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,4vw,48px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:900px;margin:0 auto}
+h1{font:600 clamp(32px,5vw,46px)/1.05 "Source Serif 4",Georgia,serif;letter-spacing:-.02em;margin:0 0 10px}
+.lede{color:var(--mut);max-width:62ch;margin:0}
+.tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;font-size:13px;padding:3px 10px;margin-bottom:14px}
+.strip{display:grid;grid-template-columns:repeat(11,minmax(0,1fr));gap:6px;margin-top:22px}
+.cell{border:1px solid var(--line);padding:8px 6px 6px;text-decoration:none;color:var(--ink);font-size:13px;display:flex;flex-direction:column;gap:6px;min-height:64px}
+.cell b{font:600 20px/1 "Source Serif 4",Georgia,serif}
+.cell i{font-style:normal;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell.open{border-top:4px solid var(--red)}.cell.done{border-top:4px solid var(--slate);background:var(--pick)}
+.count{margin-top:12px;font-size:15px}.count b{font-variant-numeric:tabular-nums}
+.status{color:var(--mut);font-size:13px;margin-top:4px}
+.card{border-top:1px solid var(--ink);padding-top:18px;margin-top:34px;scroll-margin-top:16px}
+.card h2{font:600 clamp(21px,2.6vw,26px)/1.2 "Source Serif 4",Georgia,serif;margin:6px 0 10px;letter-spacing:-.01em}
+.meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--mut)}
+.meta .n{font-weight:600;color:var(--ink)}
+.pill{border:1px solid var(--line);padding:1px 8px}
+.pill.ok{border-color:var(--slate);color:var(--slate)}.pill.todo{border-color:var(--red);color:var(--red)}
+.ctx{margin:0 0 14px;max-width:70ch}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:10px}
+.opt{text-align:left;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.opt:hover{border-color:var(--slate)}
+.opt:focus-visible{outline:2px solid var(--slate);outline-offset:2px}
+.opt[aria-pressed=true]{background:var(--pick);border-color:var(--slate);box-shadow:inset 0 0 0 1px var(--slate)}
+.oh{display:flex;gap:8px;align-items:baseline;font-weight:600}
+.ok2{color:var(--slate);font-weight:600}
+.rec{font-size:12px;font-weight:600;color:var(--red);border:1px solid var(--red);padding:0 6px}
+.od{font-size:14px;color:var(--mut)}
+textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);padding:8px 10px;width:100%;min-height:44px;margin-top:10px;resize:vertical}
+.foot{color:var(--mut);font-size:13px;margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
+@media(max-width:600px){.strip{grid-template-columns:repeat(5,minmax(0,1fr))}.cell i{display:none}}
+@media(max-width:900px) and (min-width:601px){.strip{grid-template-columns:repeat(6,minmax(0,1fr))}}
+</style>
+
+<div class="band"><div class="wrap">
+  <span class="tab">homelab-manager</span>
+  <h1 id="title">Decisions waiting on you</h1>
+  <p class="lede">Each card has the context, the options with what they change and cost, and my pick. Click an option and it is saved here; add a note if you want something else. Work continues on everything that does not depend on an answer.</p>
+  <div class="strip" id="strip"></div>
+  <div class="count" id="count"></div>
+  <div class="status" id="status">Answers are kept in this browser until the page connects.</div>
+  <div id="cards"></div>
+</div></div>
+
+<script>
+{
+const Q = [
+ {id:'q1',                                   /* stable id, also the answers document id: q1, q2, ... never reused */
+  pr:'#123',                                 /* PR the question belongs to, or "new PR" or "session" */
+  short:'Three-word label',                  /* shown in the strip at the top */
+  q:'The question, in one sentence, ending in a question mark.',
+  ctx:'What the maintainer needs to decide: the situation, what was found, and what each answer would affect. Self-contained.',
+  opts:[
+   {k:'A',                                   /* option key, saved as the answer */
+    t:'Short option title',
+    d:'What this option changes, what it costs and what it locks in.',
+    rec:1},                                  /* rec:1 marks the recommended option; omit it on the others */
+   {k:'B',t:'Short option title',d:'What this option changes, what it costs and what it locks in.'}
+  ]}
+];
+
+const state={};
+let db=null;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function load(){try{Object.assign(state,JSON.parse(localStorage.getItem('open-decisions')||'{}'))}catch(e){}}
+function keep(){try{localStorage.setItem('open-decisions',JSON.stringify(state))}catch(e){}}
+function render(){
+  const done=Q.filter(q=>state[q.id]&&state[q.id].pick).length;
+  $('strip').innerHTML=Q.map((q,i)=>{const s=state[q.id];const ok=s&&s.pick;return `<a class="cell ${ok?'done':'open'}" href="#${q.id}"><b>${i+1}</b><i>${ok?esc(s.pick)+' · ':''}${esc(q.short)}</i></a>`}).join('');
+  $('title').textContent=Q.length===1?'One decision waiting on you':Q.length+' decisions waiting on you';
+  $('count').innerHTML=`<b>${done}</b> of ${Q.length} answered`;
+  $('cards').innerHTML=Q.map((q,i)=>{const s=state[q.id]||{};return `<section class="card" id="${q.id}">
+    <div class="meta"><span class="n">${i+1}</span><span class="pill">${esc(q.pr)}</span><span class="pill ${s.pick?'ok':'todo'}">${s.pick?'Answered: '+esc(s.pick):'Open'}</span></div>
+    <h2>${esc(q.q)}</h2><p class="ctx">${esc(q.ctx)}</p>
+    <div class="opts">${q.opts.map(o=>`<button type="button" class="opt" data-q="${q.id}" data-k="${o.k}" aria-pressed="${s.pick===o.k}"><span class="oh"><span class="ok2">${o.k}</span><span>${esc(o.t)}</span>${o.rec?'<span class="rec">my pick</span>':''}</span><span class="od">${esc(o.d)}</span></button>`).join('')}</div>
+    <textarea id="note-${q.id}" data-note="${q.id}" placeholder="A note, a condition or different wording (optional)" aria-label="Note for decision ${i+1}">${esc(s.note||'')}</textarea>
+  </section>`}).join('');
+}
+let timers={};
+function save(id){
+  keep();
+  if(!db){$('status').textContent='Kept in this browser only.';return}
+  clearTimeout(timers[id]);
+  timers[id]=setTimeout(()=>{
+    const v=state[id]||{};
+    db.doc('answers/'+id).set({pick:v.pick||'',note:v.note||'',updatedAt:new Date().toISOString()})
+      .then(()=>{$('status').textContent='Saved. Claude reads these answers from the page.'},()=>{$('status').textContent='Could not save to the page; kept in this browser.'});
+  },500);
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('.opt');if(!b)return;
+  const id=b.dataset.q,k=b.dataset.k;state[id]=state[id]||{};
+  state[id].pick=state[id].pick===k?'':k;
+  const y=window.scrollY;render();window.scrollTo(0,y);save(id);
+});
+document.addEventListener('input',e=>{
+  const id=e.target.dataset&&e.target.dataset.note;if(!id)return;
+  state[id]=state[id]||{};state[id].note=e.target.value;save(id);
+});
+load();render();
+if(window.claude&&typeof window.claude.use==='function'){
+  const t=setTimeout(()=>{$('status').textContent='Kept in this browser only.'},10000);
+  window.claude.use('db').then(d=>{
+    if(!d){clearTimeout(t);$('status').textContent='Kept in this browser only.';return}
+    db=d;
+    return d.collection('answers').get().then(snap=>{
+      clearTimeout(t);
+      (snap.docs||[]).forEach(doc=>{const v=doc.data();state[doc.id]={pick:v.pick||'',note:v.note||''}});
+      keep();render();$('status').textContent='Your answers save to this page.';
+    });
+  }).catch(()=>{clearTimeout(t);$('status').textContent='Kept in this browser only.'});
+}
+}
+</script>
