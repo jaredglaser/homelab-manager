@@ -85,8 +85,8 @@ describe('readZpoolStatus', () => {
         groups: [
           ['special', [['mirror-2', '2', null, 'ONLINE', NO_ERRORS, ['10737418240', '498216206336'], [leaf('nvme-META_C', 'nvme-META_C-part1'), leaf('nvme-META_D', 'nvme-META_D-part1')]]]],
           ['dedup', [['nvme-DDT', null, '/dev/disk/by-id/nvme-DDT-part1', 'ONLINE', NO_ERRORS, ['1073741824', '128043712512'], []]]],
-          ['logs', [['nvme-LOG_C', null, '/dev/disk/by-id/nvme-LOG_C-part1', 'ONLINE', NO_ERRORS, [null, '16106127360'], []]]],
-          ['cache', [['nvme-CACHE_B', null, '/dev/disk/by-id/nvme-CACHE_B-part1', 'ONLINE', NO_ERRORS, [null, '256060514304'], []]]],
+          ['logs', [['nvme-LOG_C', null, '/dev/disk/by-id/nvme-LOG_C-part1', 'ONLINE', NO_ERRORS, ['0', '16106127360'], []]]],
+          ['cache', [['nvme-CACHE_B', null, '/dev/disk/by-id/nvme-CACHE_B-part1', 'ONLINE', NO_ERRORS, ['0', '256060514304'], []]]],
           ['spares', [['ata-HDD_SPARE2', null, '/dev/disk/by-id/ata-HDD_SPARE2-part1', 'AVAIL', [null, null, null], [null, null], []]]],
         ],
       },
@@ -113,6 +113,12 @@ describe('readZpoolStatus', () => {
       bare('mirror-3', '3', [bare('sdb', null, [])]),
       bare('vdev7', null, [bare('sdc', null, [])]),
     ]);
+  });
+
+  test('reads an alloc_space left out next to a total_space as 0, and leaves both out of a device that has neither', () => {
+    const pools = readZpoolStatus(JSON.stringify({ pools: { tank: { name: 'tank', vdevs: { tank: { total_space: 10, vdevs: { sda: {} } } } } } }));
+    expect([pools[0].allocBytes, pools[0].totalBytes]).toEqual(['0', '10']);
+    expect([pools[0].devices[0].allocBytes, pools[0].devices[0].totalBytes]).toEqual([null, null]);
   });
 
   test('prints counts past 2^53 as whole digits, never in exponent form', () => {
