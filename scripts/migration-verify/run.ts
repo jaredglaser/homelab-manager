@@ -6,7 +6,8 @@
  *   fresh       apply every migration to an empty database, assert the schema
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
- *               nothing was lost and the aggregation rules and retention still hold
+ *               nothing was lost and the aggregation rules and retention still hold, and that no
+ *               migration numbered 056 or later rebuilt a stats rollup
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -60,6 +61,7 @@ import {
   captureRowCounts,
 } from './assertions';
 import { Checks } from './checks';
+import { applyBeforeRule, assertRollupRule, captureRollups, migrationNumber, ROLLUP_RULE_STARTS_AT } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
@@ -160,7 +162,12 @@ async function runUpgrade(): Promise<void> {
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
+    if (added.some(file => migrationNumber(file) >= ROLLUP_RULE_STARTS_AT)) {
+      await applyBeforeRule(REPO_ROOT, headFiles, asDatabaseClient(pool));
+    }
+    const rollupsBefore = await captureRollups(pool);
     await runMigrations(asDatabaseClient(pool));
+    if (!(await assertRollupRule(pool, checks, rollupsBefore, added, REPO_ROOT))) checks.report();
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
     checks.sameSet(
