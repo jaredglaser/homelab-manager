@@ -156,9 +156,8 @@ export class ContainerInventoryCollector extends BaseCollector {
         await this.handleEvent(parsed.data);
       }
 
-      // Aborted by triggerReconnect(), not the lifecycle: throw so run() drives reconnect.
       if (cycleAbort.signal.aborted && !this.signal.aborted) {
-        throw new Error(`[ContainerInventoryCollector] ${this.host.name} cycle aborted to force reconnect`);
+        throw this.reconnectError();
       }
     } catch (err) {
       // Drop pending flap-window timers so stale pre-error state doesn't fire after reconnect.
@@ -166,11 +165,17 @@ export class ContainerInventoryCollector extends BaseCollector {
         clearTimeout(timer);
       }
       this.pendingWrites.clear();
+      // A read cut short by triggerReconnect() rejects with an AbortError, so report it as the reconnect it is.
+      if (cycleAbort.signal.aborted && !this.signal.aborted) throw this.reconnectError();
       throw err;
     } finally {
       this.signal.removeEventListener('abort', onLifecycleAbort);
       if (this.collectAbort === cycleAbort) this.collectAbort = null;
     }
+  }
+
+  private reconnectError(): Error {
+    return new Error(`[ContainerInventoryCollector] ${this.host.name} cycle aborted to force reconnect`);
   }
 
   /** Tears down the current cycle and reconnects; reconcileInit re-syncs state from the agent. */

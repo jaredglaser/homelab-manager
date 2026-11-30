@@ -1,7 +1,7 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import { StatsRepository } from '@/lib/database/repositories/stats-repository';
-import { abortableSleep, isAbortError } from '@/lib/utils/abortable-sleep';
+import { abortableSleep } from '@/lib/utils/abortable-sleep';
 import { backoffDelayMs } from '@/lib/utils/backoff';
 
 const MAX_BACKOFF_EXPONENT = 5; // max 32s
@@ -81,7 +81,8 @@ export abstract class BaseCollector implements AsyncDisposable {
           if (!(await this.backoffSleep())) break;
         }
       } catch (err) {
-        if (isAbortError(err) || this.signal.aborted) {
+        // Only the lifecycle signal ends run(): a cycle a subclass aborts to reconnect also throws an AbortError.
+        if (this.signal.aborted) {
           break;
         }
 

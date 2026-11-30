@@ -929,6 +929,54 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     errorSpy.mockRestore();
   });
 
+  it('keeps recording after a failed write when the aborted read rejects with an AbortError', async () => {
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+
+    let insertCallCount = 0;
+    const inserted: NewContainerEvent[] = [];
+    const repo = {
+      insert: mock(async (event: NewContainerEvent) => {
+        insertCallCount++;
+        if (insertCallCount === 1) throw new Error('Connection terminated unexpectedly');
+        inserted.push(event);
+        abortController.abort(new DOMException('Shutdown', 'AbortError'));
+        return makeRow({ eventType: 'upsert', state: event.state, containerId: event.containerId });
+      }),
+      getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
+    } as unknown as DockerContainerEventRepository;
+
+    let connectCount = 0;
+    const streamConnector = async function* (options: { signal: AbortSignal }) {
+      connectCount++;
+      if (connectCount === 1) {
+        yield { op: 'upsert', container: makeContainer({ state: 'exited', exitCode: 0 }) };
+        await new Promise<never>((_resolve, reject) => {
+          options.signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      yield { op: 'init', containers: [makeContainer({ state: 'exited', exitCode: 0 })] };
+    } as unknown as StreamConnector;
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector.run();
+
+    expect(connectCount).toBe(2);
+    expect(inserted.map((e) => [e.containerId, e.state])).toEqual([['abc123', 'exited']]);
+    expect(errorSpy.mock.calls.some((args) =>
+      args.some((a) => typeof a === 'string' && a.includes('cycle aborted to force reconnect')),
+    )).toBe(true);
+
+    timers.restore();
+    errorSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
   it('DB-write failure from a destroy timer also triggers reconnect', async () => {
     const timers = mockSetTimeout();
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
