@@ -48,12 +48,10 @@ export class DatabaseClient implements StreamingClient {
 
     this.pool = new Pool(poolConfig);
 
-    // Mark as disconnected when idle pool connections are lost (e.g. DB container stops).
-    // Without this handler pg emits an unhandled error; with it, the next getClient()
-    // call sees isConnected()=false and creates a fresh connection.
+    // Without a handler pg throws the error. The pool drops the dead client and opens a new
+    // one on the next checkout, so the client stays usable and holders of the pool keep it.
     this.pool.on('error', (err) => {
       console.error('[DatabaseClient] Pool error on idle client:', err.message);
-      this.connected = false;
     });
   }
 
@@ -110,10 +108,6 @@ class DatabaseConnectionManager {
     let client = this.connections.get(key);
 
     if (!client || !client.isConnected()) {
-      // Drop the stale pool before replacing it. Without this, every DB
-      // restart cycle (pool 'error' flips isConnected to false) orphans a
-      // Pool that still holds sockets, an error listener, and a connection
-      // timer for the life of the process.
       if (client) {
         this.connections.delete(key);
         await client.close().catch(() => {});

@@ -149,18 +149,22 @@ describe('DatabaseClient', () => {
   });
 
   describe('pool error handler', () => {
-    it('marks client as disconnected when pool emits an error', async () => {
+    it('keeps the pool usable after an idle client errors, so a query succeeds once the database answers', async () => {
       const originalError = console.error;
       console.error = mock(() => {});
 
       try {
         const client = new DatabaseClient(TEST_CONFIG);
         await client.connect();
+        const pool = client.getPool();
+
+        poolInstances[0].emit('error', new Error('terminating connection due to administrator command'));
+
         expect(client.isConnected()).toBe(true);
-
-        poolInstances[0].emit('error', new Error('idle client terminated'));
-
-        expect(client.isConnected()).toBe(false);
+        expect(client.getPool()).toBe(pool);
+        poolInstances[0]._queryFn.mockResolvedValueOnce({ rows: [{ ok: 1 }] });
+        const checkedOut = await client.getPool().connect();
+        expect(await checkedOut.query('SELECT 1 AS ok')).toEqual({ rows: [{ ok: 1 }] });
       } finally {
         console.error = originalError;
       }
@@ -203,22 +207,19 @@ describe('DatabaseConnectionManager', () => {
       expect(poolInstances).toHaveLength(2);
     });
 
-    it('ends the stale pool when replacing a client that lost its connection', async () => {
+    it('keeps the same client and pool after an idle client errors', async () => {
       const originalError = console.error;
       console.error = mock(() => {});
       try {
         const client1 = await databaseConnectionManager.getClient(TEST_CONFIG);
-        // Simulate idle-connection loss: the pool 'error' handler flips isConnected.
         poolInstances[0].emit('error', new Error('connection terminated'));
-        expect(client1.isConnected()).toBe(false);
 
         const client2 = await databaseConnectionManager.getClient(TEST_CONFIG);
 
-        expect(client2).not.toBe(client1);
-        expect(client2.isConnected()).toBe(true);
-        // Old pool must be ended, not orphaned.
-        expect(poolInstances[0]._endFn).toHaveBeenCalled();
-        expect(poolInstances).toHaveLength(2);
+        expect(client2).toBe(client1);
+        expect(client2.getPool()).toBe(client1.getPool());
+        expect(poolInstances[0]._endFn).not.toHaveBeenCalled();
+        expect(poolInstances).toHaveLength(1);
       } finally {
         console.error = originalError;
       }
