@@ -12,10 +12,18 @@ export type SettingChangeHandler = (key: string, value: string | null) => void;
 
 const SETTINGS_CHANNEL = 'settings_change';
 
+interface UnreadKey {
+  key: string;
+  err: unknown;
+}
+
+const describe = (err: unknown) => (err instanceof Error ? err.message : err);
+
 /**
  * Listens for PostgreSQL NOTIFY on 'settings_change' and calls `onChange` when a watched key
  * changes, with the value read from the database. After every (re)LISTEN it reads every watched
- * key again, so a change made while the connection was down is still applied.
+ * key again, so a change made while the connection was down is still applied, and retries that
+ * read with backoff while any key could not be read.
  *
  * Implements AsyncDisposable for use with `await using` / AsyncDisposableStack.
  */
@@ -48,9 +56,20 @@ export class SettingsListener implements AsyncDisposable {
       channels: [SETTINGS_CHANNEL],
       connect: this.connect,
       onNotification: (_channel, key) => {
-        if (key && this.watchKeys.includes(key)) void this.read([key]);
+        if (!key || !this.watchKeys.includes(key)) return;
+        void this.read([key]).then((unread) => {
+          for (const { key: unreadKey, err } of unread) {
+            console.error(`[SettingsListener] Could not read ${unreadKey}, keeping its current value:`, describe(err));
+          }
+        });
       },
-      onListening: () => this.read(this.watchKeys),
+      onListening: async () => {
+        const unread = await this.read(this.watchKeys);
+        if (unread.length > 0) {
+          const keys = unread.map(({ key }) => key).join(', ');
+          throw new Error(`Could not read ${keys}, keeping the current values: ${describe(unread[0].err)}`);
+        }
+      },
       signal: this.controller.signal,
     });
     await this.listener.firstListen.catch((err: unknown) => {
@@ -59,28 +78,30 @@ export class SettingsListener implements AsyncDisposable {
     await this.reads;
   }
 
-  private read(keys: readonly string[]): Promise<void> {
+  private read(keys: readonly string[]): Promise<UnreadKey[]> {
     const run = this.reads.then(() => this.apply(keys));
-    this.reads = run;
+    this.reads = run.then(() => undefined);
     return run;
   }
 
-  private async apply(keys: readonly string[]): Promise<void> {
+  private async apply(keys: readonly string[]): Promise<UnreadKey[]> {
+    const unread: UnreadKey[] = [];
     for (const key of keys) {
-      if (this.controller.signal.aborted) return;
+      if (this.controller.signal.aborted) break;
       let value: string | null;
       try {
         value = await this.settingsRepo.get(key);
       } catch (err) {
-        console.error(`[SettingsListener] Could not read ${key}, keeping its current value:`, err instanceof Error ? err.message : err);
+        unread.push({ key, err });
         continue;
       }
       try {
         this.onChange(key, value);
       } catch (err) {
-        console.error(`[SettingsListener] Applying ${key} failed:`, err instanceof Error ? err.message : err);
+        console.error(`[SettingsListener] Applying ${key} failed:`, describe(err));
       }
     }
+    return unread;
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

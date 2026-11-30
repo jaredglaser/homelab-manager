@@ -162,7 +162,8 @@ export class HostCollectorManager implements AsyncDisposable {
    * table contents. Adds collectors for new hosts, disposes them for
    * removed hosts, and recreates them for hosts whose `agentUrl`,
    * capabilities, or pinned certificate changed. Signer-resolution failures
-   * are logged and the host is skipped (matches startup behavior).
+   * are logged and the host is skipped (matches startup behavior). Rejects,
+   * leaving the collectors as they are, when the hosts cannot be listed.
    */
   reconcile(): Promise<void> {
     const next = this.reconcileChain.then(() => this.reconcileOnce());
@@ -177,8 +178,7 @@ export class HostCollectorManager implements AsyncDisposable {
     try {
       desired = await this.findAllHosts();
     } catch (err) {
-      console.error('[HostCollectorManager] findAllHosts failed:', err instanceof Error ? err.message : err);
-      return;
+      throw new Error(`Could not list the managed hosts: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
 
     // A pending host has an empty agentUrl and is skipped unconditionally. A plain

@@ -104,7 +104,32 @@ describe('HostsListener', () => {
     await waitForCondition(() => errorSpy.mock.calls.length === 1);
 
     expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed:', 'reconcile failed']);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(delays).toEqual([]);
     await listener[Symbol.asyncDispose]();
+  });
+
+  it('retries a reconcile that fails after a reconnect, so a host added while it was down still gets its collectors', async () => {
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
+    const queue = [...connections];
+    const handler = mock((_payload: HostChangePayload | null) => {
+      if (handler.mock.calls.length === 1) throw new Error('Could not list the managed hosts: timeout');
+    });
+    const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
+    await listener.start();
+
+    connections[0].fail();
+    await waitForCondition(() => handler.mock.calls.length === 2);
+
+    expect(handler.mock.calls).toEqual([[null], [null]]);
+    expect(delays).toEqual([500, 500]);
+    expect(errorSpy.mock.calls.slice(1)).toEqual([
+      ['[HostsListener managed_hosts_change] Resync after LISTEN failed, retrying: Could not list the managed hosts: timeout'],
+    ]);
+    await listener[Symbol.asyncDispose]();
+    debugSpy.mockRestore();
   });
 
   it('rejects start when the first attempt fails', async () => {

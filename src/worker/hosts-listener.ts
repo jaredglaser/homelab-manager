@@ -21,7 +21,8 @@ export type HostChangeHandler = (payload: HostChangePayload | null) => void | Pr
  * changes (and dropped notifies) are tolerated.
  *
  * After every reconnect it dispatches a null payload so the worker runs a full reconcile and
- * catches up on changes made while the connection was down.
+ * catches up on changes made while the connection was down. A failed reconcile after a reconnect
+ * is retried with backoff, and a failed one after a notify is logged.
  *
  * Implements AsyncDisposable for use with `await using` / AsyncDisposableStack.
  */
@@ -52,7 +53,9 @@ export class HostsListener implements AsyncDisposable {
       channels: [this.channel],
       connect: this.connect,
       onNotification: (_channel, payload) => {
-        void this.dispatch(payload ?? null);
+        this.dispatch(payload ?? null).catch((err: unknown) => {
+          console.error('[HostsListener] onChange failed:', err instanceof Error ? err.message : err);
+        });
       },
       onListening: async () => {
         if (!listenedBefore) {
@@ -84,11 +87,7 @@ export class HostsListener implements AsyncDisposable {
         // miss a change due to one bad notify.
       }
     }
-    try {
-      await this.onChange(parsed);
-    } catch (err) {
-      console.error('[HostsListener] onChange failed:', err instanceof Error ? err.message : err);
-    }
+    await this.onChange(parsed);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

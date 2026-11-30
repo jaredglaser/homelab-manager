@@ -160,7 +160,9 @@ async function main() {
         ),
       );
       await hostsListener.start();
-      await hostManager.reconcile();
+      await hostManager.reconcile().catch((err: unknown) => {
+        console.error('[Worker] Initial host reconcile failed:', err instanceof Error ? err.message : err);
+      });
 
       // Worker stays alive even with zero collectors initially: a host added
       // through the wizard later will spin up its collectors via the listener.

@@ -38,6 +38,17 @@ afterEach(() => {
   infoSpy.mockRestore();
 });
 
+function holdBackoffTimers(): { ms: number; fire: () => void }[] {
+  timeoutSpy.mockRestore();
+  const held: { ms: number; fire: () => void }[] = [];
+  timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+    if (ms !== undefined && ms >= 500) held.push({ ms, fire: fn });
+    else queueMicrotask(fn);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout);
+  return held;
+}
+
 function setup(stored: Record<string, string | null>, connect?: () => Promise<FakeListenerConnection['connection']>) {
   const controller = new AbortController();
   const applied: [string, string | null][] = [];
@@ -141,13 +152,40 @@ describe('SettingsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
-  it('keeps the current value of a key it cannot read', async () => {
-    const { listener, applied, repo } = setup({ [DEBUG]: 'true' });
+  it('keeps the current value of a key it cannot read, and reads every key again with backoff', async () => {
+    const held = holdBackoffTimers();
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
+    const { listener, applied, repo } = setup({ [INTERVAL]: '30', [DEBUG]: 'true' });
     repo.get.mockImplementationOnce(() => Promise.reject(new Error('db down')));
     await listener.start();
 
     expect(applied).toEqual([[DEBUG, 'true']]);
-    expect(String(errorSpy.mock.calls[0]?.[0])).toContain(`Could not read ${INTERVAL}`);
+    await waitForCondition(() => held.length === 1);
+    expect(errorSpy.mock.calls).toEqual([
+      [`[SettingsListener] Resync after LISTEN failed, retrying: Could not read ${INTERVAL}, keeping the current values: db down`],
+    ]);
+    held[0].fire();
+    await waitForCondition(() => applied.length === 3);
+
+    expect(applied).toEqual([[DEBUG, 'true'], [INTERVAL, '30'], [DEBUG, 'true']]);
+    expect(held.map(({ ms }) => ms)).toEqual([500]);
+    await listener[Symbol.asyncDispose]();
+    debugSpy.mockRestore();
+  });
+
+  it('logs a key it cannot read after a change and keeps its value, without a retry', async () => {
+    const held = holdBackoffTimers();
+    const { listener, applied, connections, repo } = setup({ [INTERVAL]: '30' });
+    await listener.start();
+    applied.length = 0;
+    repo.get.mockImplementationOnce(() => Promise.reject(new Error('db down')));
+
+    connections[0].notify('settings_change', INTERVAL);
+    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+
+    expect(errorSpy.mock.calls[0]).toEqual([`[SettingsListener] Could not read ${INTERVAL}, keeping its current value:`, 'db down']);
+    expect(applied).toEqual([]);
+    expect(held).toEqual([]);
     await listener[Symbol.asyncDispose]();
   });
 
