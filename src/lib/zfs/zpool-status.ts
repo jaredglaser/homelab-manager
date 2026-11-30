@@ -6,7 +6,7 @@ export interface StatusDevice {
   name: string;
   /** False for leaf devices (disks, files). */
   hasChildren: boolean;
-  /** `<type>-<id>` suffix of a non-leaf vdev, which `zpool_influxdb` names it by. Null for a leaf. */
+  /** The id digits at the end of a non-leaf vdev name (`0` for `mirror-0`), which `zpool_influxdb` names it by. Null for a leaf. */
   childId: string | null;
   path: string | null;
   state: string | null;
