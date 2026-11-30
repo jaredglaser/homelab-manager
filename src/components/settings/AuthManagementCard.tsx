@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -9,14 +12,16 @@ import {
   DialogBody,
   DialogFooter,
 } from '@/components/ui/dialog'
+import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, EMPTY_CELL } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { HelpCircle, Trash2 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { listUsers, listSessions, revokeSession, revokeAllUserSessions, getRoleMapping } from '@/data/auth.functions'
 import { listGitTokens, createGitToken, revokeGitToken } from '@/data/git-tokens.functions'
+import { createGitTokenSchema } from '@/data/git-tokens.schemas'
+import { serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 import CopyButton from '@/components/settings/CopyButton'
 import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog'
@@ -251,67 +256,81 @@ function SessionsTable() {
 interface GenerateTokenDialogProps {
   open: boolean
   onClose: () => void
-  onGenerate: (label: string) => void
+  /** Settles with the server's refusal, or null once the token exists. */
+  onGenerate: (label: string) => Promise<ServerFailureCopy | null>
   isGenerating: boolean
   newToken: string | null
 }
 
-function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken }: GenerateTokenDialogProps) {
-  const [label, setLabel] = useState('')
+const generateTokenFormSchema = z.object({ label: z.string().trim().pipe(createGitTokenSchema.shape.label) })
+type GenerateTokenFormValues = z.infer<typeof generateTokenFormSchema>
 
-  function handleGenerate() {
-    if (!label.trim() || isGenerating) return
-    onGenerate(label.trim())
-  }
+export function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, newToken }: GenerateTokenDialogProps) {
+  const form = useForm<GenerateTokenFormValues>({
+    mode: 'onTouched',
+    defaultValues: { label: '' },
+    resolver: zodResolver(generateTokenFormSchema),
+  })
+  const { errors, isSubmitting } = form.formState
+  const busy = isGenerating || isSubmitting
+  useFocusRefusedField(form, busy)
+
+  const handleGenerate = form.handleSubmit(async ({ label }) => {
+    if (busy) return
+    const refusal = await onGenerate(label)
+    if (refusal) form.setError(refusal.field === 'label' ? 'label' : 'root.server', { type: 'server', message: refusal.message })
+  })
 
   function handleClose() {
-    setLabel('')
+    form.reset({ label: '' })
     onClose()
   }
 
   return (
-    <Dialog open={open} busy={isGenerating} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
+    <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
       <DialogContent>
         <DialogTitle>Generate Git Token</DialogTitle>
-        <DialogBody className="flex flex-col gap-4 pt-1">
-          {newToken ? (
-            <>
-              <Alert variant="warning">
-                <AlertDescription>Copy this token now. It will not be shown again.</AlertDescription>
-              </Alert>
-              <div className="p-3 rounded bg-level1 flex items-start justify-between gap-2">
-                <p className="text-sm font-mono break-all">{newToken}</p>
-                <CopyButton text={newToken} label="token" />
-              </div>
-            </>
-          ) : (
-            <>
-              <DialogDescription className="px-0">Enter a label to identify this token.</DialogDescription>
-              <div className="flex flex-col gap-1">
-                <Label htmlFor="git-token-label">Label</Label>
-                <Input
-                  id="git-token-label"
-                  value={label}
-                  onChange={(e) => setLabel(e.target.value)}
-                  disabled={isGenerating}
-                  aria-label="Token label"
-                />
-              </div>
-            </>
-          )}
-        </DialogBody>
-        <DialogFooter>
-          {newToken ? (
-            <Button variant="ghost" onClick={handleClose}>Done</Button>
-          ) : (
-            <>
-              <Button variant="ghost" onClick={handleClose}>Cancel</Button>
-              <Button onClick={handleGenerate} disabled={!label.trim()}>
-                {isGenerating ? <Spinner className="size-4" /> : 'Generate'}
-              </Button>
-            </>
-          )}
-        </DialogFooter>
+        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleGenerate(event) }}>
+          <DialogBody className="flex flex-col gap-4 pt-1">
+            {newToken ? (
+              <>
+                <Alert variant="warning">
+                  <AlertDescription>Copy this token now. It will not be shown again.</AlertDescription>
+                </Alert>
+                <div className="p-3 rounded bg-level1 flex items-start justify-between gap-2">
+                  <p className="text-sm font-mono break-all">{newToken}</p>
+                  <CopyButton text={newToken} label="token" />
+                </div>
+              </>
+            ) : (
+              <>
+                <DialogDescription className="px-0">Enter a label to identify this token.</DialogDescription>
+                {errors.root?.server && (
+                  <Alert variant="error">
+                    <AlertDescription>{errors.root.server.message}</AlertDescription>
+                  </Alert>
+                )}
+                <Field id="git-token-label" label="Label" error={errors.label?.message}>
+                  {(control) => (
+                    <Input {...control} disabled={busy} aria-label="Token label" {...form.register('label')} />
+                  )}
+                </Field>
+              </>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            {newToken ? (
+              <Button variant="ghost" onClick={handleClose}>Done</Button>
+            ) : (
+              <>
+                <Button variant="ghost" className="shrink-0" onClick={handleClose}>Cancel</Button>
+                <Button type="submit" className="shrink-0">
+                  {busy ? <Spinner className="size-4" /> : 'Generate'}
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
@@ -423,7 +442,10 @@ export function GitTokensSection() {
       <GenerateTokenDialog
         open={generateDialogOpen}
         onClose={handleDialogClose}
-        onGenerate={(label) => generateMutation.mutate(label)}
+        onGenerate={(label) => generateMutation.mutateAsync(label).then(
+          () => null,
+          (err: unknown) => serverFailureCopy(err, { labels: { label: 'Label' }, fallback: 'The token could not be generated. Try again.' }),
+        )}
         isGenerating={generateMutation.isPending}
         newToken={newToken}
       />

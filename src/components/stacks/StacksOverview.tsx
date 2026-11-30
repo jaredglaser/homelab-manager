@@ -9,6 +9,7 @@ import StackDriftSummary from '@/components/stacks/StackDriftSummary'
 import { createStack, scanDrift } from '@/data/stacks/functions'
 import { useCanWrite } from '@/hooks/useAuth'
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys'
+import { STACK_CREATE_FAILED_MESSAGE, STACK_NAME_TAKEN_MESSAGE, serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 
 export default function StacksOverview() {
   const { stacks, hosts, isLoading } = useStackListContext()
@@ -16,7 +17,6 @@ export default function StacksOverview() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [createError, setCreateError] = useState<string | null>(null)
 
   const canWrite = useCanWrite()
 
@@ -53,17 +53,19 @@ export default function StacksOverview() {
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
       setDialogOpen(false)
-      setCreateError(null)
       navigate({ to: '/stacks/$stackName', params: { stackName: variables.stackName } })
-    },
-    onError: (err) => {
-      console.error('Stack creation failed:', err)
-      setCreateError(err instanceof Error ? err.message : String(err))
     },
   })
 
+  function createStackOrRefusal(input: { stackName: string; host: string; autoDeploy: boolean }): Promise<ServerFailureCopy | null> {
+    return createMutation.mutateAsync(input).then(() => null, (err: unknown) => serverFailureCopy(err, {
+      labels: { stackName: 'Stack name', host: 'Target host', autoDeploy: 'Deploy mode' },
+      taken: STACK_NAME_TAKEN_MESSAGE,
+      fallback: STACK_CREATE_FAILED_MESSAGE,
+    }))
+  }
+
   function openDialog() {
-    setCreateError(null)
     setDialogOpen(true)
   }
 
@@ -71,10 +73,9 @@ export default function StacksOverview() {
     <CreateStackDialog
       open={dialogOpen}
       onClose={() => setDialogOpen(false)}
-      onSubmit={(input) => createMutation.mutate(input)}
+      onSubmit={createStackOrRefusal}
       hosts={hosts}
       isLoading={createMutation.isPending}
-      error={createError}
     />
   )
 
