@@ -8,11 +8,11 @@ export const ZFS_STATUS_COMMAND = 'zpool status -j --json-int';
 
 export const DISPATCH_EXIT_MISSING = 127;
 export const DISPATCH_EXIT_REFUSED = 126;
-/** coreutils `timeout` exits with this when it stopped the command. */
+/** The dispatcher exits with this, and only this, when its timeout stopped the command. */
 export const DISPATCH_EXIT_TIMEOUT = 124;
 
 export interface DispatcherLimits {
-  /** Longer than the app's own 10 s wait, so the app gives up first and the node still ends a command nobody waits for. */
+  /** The collector sets no timeout of its own, so this is what ends its hung reads. The probe gives up first, at 10 s. */
   timeoutSeconds: number;
   /** A command that ignores SIGTERM gets SIGKILL this long after it. */
   killAfterSeconds: number;
@@ -45,20 +45,26 @@ function pathList(paths: readonly string[]): string {
 
 /** It never echoes the command back, so a crafted command cannot write escapes to the caller's terminal. */
 export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHER_PATHS, limits: DispatcherLimits = DEFAULT_DISPATCHER_LIMITS): string {
-  const run = `exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} timeout -k ${limits.killAfterSeconds} ${limits.timeoutSeconds}`;
   return `#!/bin/sh
 # Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user and refuses the rest.
+run_read() {
+  timeout -k ${limits.killAfterSeconds} ${limits.timeoutSeconds} /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"
+  status=$?
+  # GNU timeout dies by its own SIGKILL (137), uutils exits 137, and uutils 0.2 (Ubuntu 25.10) exits 125 when -k ends a command.
+  case $status in 125|137) exit ${DISPATCH_EXIT_TIMEOUT} ;; esac
+  exit $status
+}
 case "\${SSH_ORIGINAL_COMMAND-}" in
   '${ZFS_INFLUXDB_COMMAND}')
     for bin in ${pathList(paths.influxdb)}; do
-      if [ -x "$bin" ]; then ${run} "$bin" --no-histograms; fi
+      if [ -x "$bin" ]; then run_read "$bin" --no-histograms; fi
     done
     echo 'zpool_influxdb is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
     ;;
   '${ZFS_STATUS_COMMAND}')
     for bin in ${pathList(paths.zpool)}; do
-      if [ -x "$bin" ]; then ${run} "$bin" status -j --json-int; fi
+      if [ -x "$bin" ]; then run_read "$bin" status -j --json-int; fi
     done
     echo 'zpool is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
