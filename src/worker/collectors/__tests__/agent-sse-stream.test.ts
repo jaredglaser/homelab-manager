@@ -286,6 +286,37 @@ describe('connectAgentSseStream', () => {
     }
   });
 
+  it('closes the response body when the consumer stops reading early', async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"n":1}\n\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchFn: FetchFn = mock(async () =>
+      new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+
+    const stream = await connectAgentSseStream({
+      agentUrl: 'http://192.168.1.10:9090',
+      path: '/zfs/stats/stream',
+      signer: async () => 'tok',
+      signal: new AbortController().signal,
+      fetchFn,
+    });
+
+    const consume = async () => {
+      for await (const frame of stream) {
+        throw new Error(`write failed for ${JSON.stringify(frame)}`);
+      }
+    };
+    await expect(consume()).rejects.toThrow('write failed');
+    expect(cancelled).toBe(true);
+  });
+
   it('stops yielding once the abort signal fires', async () => {
     const encoder = new TextEncoder();
     const abortController = new AbortController();

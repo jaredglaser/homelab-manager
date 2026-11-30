@@ -134,6 +134,8 @@ async function* readFrames(
       }
     }
   } finally {
+    // Without the cancel, a consumer that throws mid-stream leaves the fetch open until GC, one more per retry.
+    reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
