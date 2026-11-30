@@ -617,27 +617,31 @@ export function assertRowCountsPreserved(
 
 export type RollupSnapshot = Record<string, Map<string, Record<string, unknown>>>;
 
-/** Reads the materialization hypertable, so a migration that turns on real-time aggregation cannot fill a dropped region from raw. */
+/**
+ * Captures every continuous aggregate in the database, not only head's tiers, so a base rollup that a
+ * migration renames or drops is still compared. Reads the materialization hypertable, so a migration
+ * that turns on real-time aggregation cannot fill a dropped region from raw.
+ */
 export async function captureRollupRows(pool: Pool): Promise<RollupSnapshot> {
   const snapshot: RollupSnapshot = {};
-  for (const tier of AGGREGATE_TIERS) {
-    const mat = await selectRow<{ name: string }>(
-      pool,
-      `SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS name
-       FROM timescaledb_information.continuous_aggregates WHERE view_name = $1`,
-      [tier.view]
-    );
-    if (!mat) continue;
+  const rollups = await pool.query<{ view: string; mat: string }>(
+    `SELECT view_name AS view,
+       format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS mat
+     FROM timescaledb_information.continuous_aggregates`
+  );
+  for (const { view, mat } of rollups.rows) {
+    const keyColumns = AGGREGATE_TIERS.find(tier => tier.view === view)?.keyColumns;
     const rows = new Map<string, Record<string, unknown>>();
-    const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat.name} m`);
+    const result = await pool.query<{ row: Record<string, unknown> }>(`SELECT to_jsonb(m) AS row FROM ${mat} m`);
     for (const { row } of result.rows) {
-      rows.set(JSON.stringify(['time', ...tier.keyColumns].map(column => row[column])), row);
+      rows.set(JSON.stringify(keyColumns ? ['time', ...keyColumns].map(column => row[column]) : row), row);
     }
-    snapshot[tier.view] = rows;
+    snapshot[view] = rows;
   }
   return snapshot;
 }
 
+/** A rollup listed in `rebuilt` passes when it holds no rows after the migrations, whether recreated empty or dropped. */
 export function assertRollupRowsPreserved(
   before: RollupSnapshot,
   after: RollupSnapshot,
@@ -648,24 +652,25 @@ export function assertRollupRowsPreserved(
     checks.record(`${view} is new since the merge base, so it has no rolled-up rows to keep`, true);
   }
   for (const [view, rows] of Object.entries(before)) {
-    const kept = after[view] ?? new Map<string, Record<string, unknown>>();
+    const kept = view in after ? after[view] : undefined;
     checks.equal(`${view} held rolled-up rows before the migrations`, rows.size > 0, true);
     if (rebuilt.includes(view)) {
-      checks.equal(`${view} is empty after the migration that rebuilds it`, kept.size, 0);
+      checks.equal(`${view} holds no rows after the migration that rebuilds or drops it`, kept?.size ?? 0, 0);
       continue;
     }
     let missing = 0;
     let changed = 0;
     for (const [key, row] of rows) {
-      const match = kept.get(key);
+      const match = kept?.get(key);
       if (!match) missing += 1;
       else if (Object.keys(row).some(column => JSON.stringify(row[column]) !== JSON.stringify(match[column]))) changed += 1;
     }
     checks.record(
       `${view} kept every rolled-up row`,
       missing === 0 && changed === 0,
-      `${missing} of ${rows.size} rows missing, ${changed} changed` +
-        (missing + changed > 0 ? '. A migration that rebuilds this tier on purpose belongs in ROLLUP_REBUILDS in run.ts' : '')
+      (kept ? '' : 'the rollup no longer exists, ') +
+        `${missing} of ${rows.size} rows missing, ${changed} changed` +
+        (missing + changed > 0 ? '. A migration that rebuilds or drops this tier on purpose belongs in ROLLUP_REBUILDS in run.ts' : '')
     );
   }
 }

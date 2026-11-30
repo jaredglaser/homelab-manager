@@ -239,6 +239,19 @@ export const COMPRESSED_PROXMOX = {
   ageDays: 3,
 } as const;
 
+/**
+ * Gives every ZFS and Proxmox rollup an old chunk besides the recent one (Docker's comes from IDLE_CONTAINER).
+ * Starts on a whole hour because a refresh skips the bucket its window, starting at min(time), only partly covers.
+ */
+export const ROLLUP_SPREAD = {
+  zfsHost: 'ci-zfs-spread',
+  zfsPool: 'ci-spread',
+  proxmoxHost: 'ci-proxmox-spread',
+  proxmoxEntityId: 'ci-spread-node',
+  samples: 5,
+  ageDays: 9,
+} as const;
+
 export const PROXMOX_STATE_PROBE_ID = 'ci-notify-probe';
 
 export const PROXMOX_SUPPORTING_SAMPLES = 60;

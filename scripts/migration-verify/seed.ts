@@ -12,6 +12,7 @@ import {
   PROXMOX_SUPPORTING_GAP_MINUTES,
   PROXMOX_SUPPORTING_SAMPLES,
   RATE_GUEST,
+  ROLLUP_SPREAD,
   COMPRESSED_PROXMOX,
   SPARSE_HOUR,
   ZFS_DECIMATED_GAP_MINUTES,
@@ -425,6 +426,28 @@ async function seedCompressedProxmoxChunk(pool: Pool): Promise<void> {
     `SELECT compress_chunk(c, if_not_compressed => true)
      FROM show_chunks('proxmox_stats', older_than => make_interval(days => $1::int - 1)) AS c`,
     [COMPRESSED_PROXMOX.ageDays]
+  );
+}
+
+export async function seedRollupChunkSpread(pool: Pool): Promise<void> {
+  await pool.query(
+    `INSERT INTO zfs_stats ${ZFS_COLUMNS}
+     SELECT
+       date_trunc('hour', now()) - make_interval(days => $3::int) + make_interval(mins => s),
+       $1, $2, $2, 'pool', 0,
+       ${ZFS_METRICS}
+     FROM generate_series(0, $4::int - 1) AS s`,
+    [ROLLUP_SPREAD.zfsHost, ROLLUP_SPREAD.zfsPool, ROLLUP_SPREAD.ageDays, ROLLUP_SPREAD.samples]
+  );
+  await pool.query(
+    `INSERT INTO proxmox_stats ${PROXMOX_COLUMNS}
+     SELECT
+       date_trunc('hour', now()) - make_interval(days => $3::int) + make_interval(mins => s),
+       $1, 'node', $2, $2, $2, 'online',
+       0.5, 4, 1073741824, 4294967296, 1073741824, 10737418240, 3600 + s,
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+     FROM generate_series(0, $4::int - 1) AS s`,
+    [ROLLUP_SPREAD.proxmoxHost, ROLLUP_SPREAD.proxmoxEntityId, ROLLUP_SPREAD.ageDays, ROLLUP_SPREAD.samples]
   );
 }
 

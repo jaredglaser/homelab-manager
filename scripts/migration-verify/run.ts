@@ -5,9 +5,9 @@
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema
  *   upgrade     apply the merge-base migrations, seed data, stop the job scheduler, fill the
- *               rollups and compress a chunk of each, apply the rest, assert every rolled-up row
- *               survived, refresh the rollups and run every policy job itself, assert nothing was
- *               lost and the aggregation rules and retention still hold
+ *               rollups and compress the oldest chunk of each, apply the rest, assert every
+ *               rolled-up row survived, refresh the rollups and run every policy job itself,
+ *               assert nothing was lost and the aggregation rules and retention still hold
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -34,7 +34,6 @@ import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { runMigrations } from '@/lib/database/migrate';
 import {
-  AGGREGATE_TIERS,
   assertAggregateRegistry,
   assertAggregateTierValues,
   assertCumulativeCounters,
@@ -66,7 +65,7 @@ import {
 import { Checks } from './checks';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
-import { seed, seedProxmoxRates } from './seed';
+import { seed, seedProxmoxRates, seedRollupChunkSpread } from './seed';
 
 type MigrationRunner = (db: DatabaseClient) => Promise<void>;
 
@@ -79,7 +78,7 @@ const DB_PREFIX = process.env.MIGRATION_DB_PREFIX ?? 'migverify';
  */
 const ACKNOWLEDGED_REMOVALS = ['013_stack_status.sql', '019_drop_stack_status.sql'];
 
-/** A migration that drops and recreates a rollup on purpose needs an entry, or the upgrade scenario fails on the lost history. */
+/** A migration that rebuilds or drops a rollup on purpose needs an entry, or the upgrade scenario fails on the lost history. */
 const ROLLUP_REBUILDS: Record<string, string[]> = {
   '052_proxmox_rates_and_collector_state.sql': ['proxmox_stats_1m', 'proxmox_stats_1h'],
 };
@@ -151,14 +150,6 @@ async function runUpgrade(): Promise<void> {
       console.info('[upgrade] MIGRATION_BASE_ROOT unset, base and head are the same revision');
     }
 
-    const unknownRebuilds = Object.entries(ROLLUP_REBUILDS).flatMap(([file, views]) => [
-      ...(headFiles.includes(file) ? [] : [`${file} is not a migration`]),
-      ...views
-        .filter(view => !AGGREGATE_TIERS.some(tier => tier.view === view))
-        .map(view => `${view} (${file}) is not a rollup`),
-    ]);
-    checks.record('every ROLLUP_REBUILDS entry names a migration and a rollup', unknownRebuilds.length === 0, unknownRebuilds.join('; '));
-
     checks.sameSet(
       'every removed migration is acknowledged',
       removed.filter(file => !ACKNOWLEDGED_REMOVALS.includes(file)),
@@ -177,9 +168,18 @@ async function runUpgrade(): Promise<void> {
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
+    await seedRollupChunkSpread(pool);
     await refreshRollups(pool);
     await compressOldestRollupChunks(pool, checks);
     const rollupsBefore = await captureRollupRows(pool);
+    // Only an added migration's entry is checked against the base: a tier dropped for good is a rollup at no later base.
+    const unknownRebuilds = Object.entries(ROLLUP_REBUILDS).flatMap(([file, views]) => [
+      ...(headFiles.includes(file) ? [] : [`${file} is not a migration`]),
+      ...(added.includes(file) ? views.filter(view => !(view in rollupsBefore)) : []).map(
+        view => `${view} (${file}) is not a rollup at the merge base`
+      ),
+    ]);
+    checks.record('every ROLLUP_REBUILDS entry names a migration and a rollup', unknownRebuilds.length === 0, unknownRebuilds.join('; '));
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -431,9 +431,27 @@ async function migrationWaitsOn(
 
 /** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
 async function refreshRollups(pool: Pool): Promise<void> {
-  const existing = await existingRollups(pool);
-  for (const { view, sourceTable } of AGGREGATE_TIERS.filter(tier => existing.includes(tier.view))) {
-    const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${sourceTable}`);
+  // Depth orders each rollup after the one it reads, or a hierarchical tier rolls up an empty source.
+  const rollups = await pool.query<{ view: string; source: string }>(
+    `WITH RECURSIVE ca AS (
+       SELECT view_name, format('%I.%I', hypertable_schema, hypertable_name) AS source,
+         hypertable_schema, hypertable_name, materialization_hypertable_schema, materialization_hypertable_name
+       FROM timescaledb_information.continuous_aggregates
+     ), tiers AS (
+       SELECT ca.*, 0 AS depth FROM ca
+       WHERE NOT EXISTS (
+         SELECT 1 FROM ca parent
+         WHERE parent.materialization_hypertable_schema = ca.hypertable_schema
+           AND parent.materialization_hypertable_name = ca.hypertable_name)
+       UNION ALL
+       SELECT ca.*, tiers.depth + 1 FROM ca
+       JOIN tiers ON ca.hypertable_schema = tiers.materialization_hypertable_schema
+         AND ca.hypertable_name = tiers.materialization_hypertable_name
+     )
+     SELECT view_name AS view, source FROM tiers ORDER BY depth, view_name`
+  );
+  for (const { view, source } of rollups.rows) {
+    const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${source}`);
     const startAt = start.rows[0]?.start;
     if (!startAt) continue;
     // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
@@ -441,34 +459,60 @@ async function refreshRollups(pool: Pool): Promise<void> {
   }
 }
 
-async function existingRollups(pool: Pool): Promise<string[]> {
-  const result = await pool.query<{ view_name: string }>('SELECT view_name FROM timescaledb_information.continuous_aggregates');
-  return result.rows.map(row => row.view_name);
+interface RollupChunk {
+  chunk: string;
+  compressed: boolean;
+  rows: number;
+}
+
+async function rollupChunks(pool: Pool, view: string): Promise<RollupChunk[]> {
+  const chunks = await pool.query<{ chunk: string; compressed: boolean }>(
+    `SELECT format('%I.%I', c.chunk_schema, c.chunk_name) AS chunk, c.is_compressed AS compressed
+     FROM timescaledb_information.continuous_aggregates ca
+     JOIN timescaledb_information.chunks c
+       ON c.hypertable_schema = ca.materialization_hypertable_schema
+      AND c.hypertable_name = ca.materialization_hypertable_name
+     WHERE ca.view_name = $1
+     ORDER BY c.range_start`,
+    [view]
+  );
+  const result: RollupChunk[] = [];
+  for (const { chunk, compressed } of chunks.rows) {
+    const rows = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${chunk}`);
+    result.push({ chunk, compressed, rows: Number(rows.rows[0]?.rows) });
+  }
+  return result;
 }
 
 async function compressOldestRollupChunks(pool: Pool, checks: Checks): Promise<void> {
-  const existing = await existingRollups(pool);
-  for (const { view } of AGGREGATE_TIERS.filter(tier => existing.includes(tier.view))) {
-    const chunk = await pool.query<{ chunk: string }>(
-      `SELECT format('%I.%I', c.chunk_schema, c.chunk_name) AS chunk
-       FROM timescaledb_information.continuous_aggregates ca
-       JOIN timescaledb_information.chunks c
-         ON c.hypertable_schema = ca.materialization_hypertable_schema
-        AND c.hypertable_name = ca.materialization_hypertable_name
-       WHERE ca.view_name = $1
-       ORDER BY c.range_start
-       LIMIT 1`,
-      [view]
-    );
-    const label = `${view} holds rows in a compressed chunk before the migrations`;
-    const name = chunk.rows[0]?.chunk;
-    if (!name) {
-      checks.record(label, false, 'the tier has no chunk');
+  const rollups = await pool.query<{ view: string; compression: boolean }>(
+    'SELECT view_name AS view, compression_enabled AS compression FROM timescaledb_information.continuous_aggregates ORDER BY view_name'
+  );
+  for (const { view, compression } of rollups.rows) {
+    if (!compression) {
+      checks.record(`${view} has compression off at the merge base, so none of its chunks is compressed`, true);
       continue;
     }
-    await pool.query(`SELECT compress_chunk('${name}'::regclass, if_not_compressed => true)`);
-    const rows = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${name}`);
-    checks.equal(label, Number(rows.rows[0]?.rows) > 0, true);
+    const oldest = (await rollupChunks(pool, view)).at(0);
+    if (oldest) {
+      try {
+        await pool.query(`SELECT compress_chunk('${oldest.chunk}'::regclass, if_not_compressed => true)`);
+      } catch (err) {
+        checks.record(`${view} compresses its oldest chunk`, false, err instanceof Error ? err.message : String(err));
+        continue;
+      }
+    }
+    const chunks = await rollupChunks(pool, view);
+    checks.equal(
+      `${view} holds rows in a compressed chunk before the migrations`,
+      chunks.some(chunk => chunk.compressed && chunk.rows > 0),
+      true
+    );
+    checks.equal(
+      `${view} holds rows in an uncompressed chunk before the migrations`,
+      chunks.some(chunk => !chunk.compressed && chunk.rows > 0),
+      true
+    );
   }
 }
 
