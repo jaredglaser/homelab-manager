@@ -619,18 +619,53 @@ describe('ZfsNodeCollector', () => {
     expect(h.samples).toHaveLength(0);
   });
 
-  test('keeps the session when zpool status ends without an exit status, and asks again later', async () => {
+  test('ends the session as a failed read when zpool status ends without an exit status', async () => {
     const transport = new FakeZfsTransport({ status: { code: null, stdout: '', stderr: '' }, influx: (run) => poolLine('tank', run + 1, run) });
     const h = harness(transport);
     const run = h.collector.run();
-    await h.steps(7);
-    await waitForCondition(() => h.samples.length >= 6);
+    await waitForCondition(() => h.failures.length === 1);
     h.controller.abort();
     await run;
 
-    expect(h.failures).toHaveLength(0);
-    expect(transport.sessions).toHaveLength(1);
-    expect(transport.sessions[0].statusCalls).toBe(2);
+    expect(h.failures).toEqual([['error', null]]);
+    expect(transport.sessions[0].closed).toBe(true);
+  });
+
+  test('logs a zpool_influxdb hang once while the node keeps stopping it at its time limit, and once when it answers again', async () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const infos = spyOn(console, 'info').mockImplementation(() => undefined);
+    let blocked = true;
+    const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (run) => (blocked ? null : poolLine('tank', run + 1, run)) });
+    const h = harness(transport);
+    const run = h.collector.run();
+    const hangLines = () => errors.mock.calls.filter(([message]) => String(message).includes('zpool_influxdb gave no answer'));
+    const answerLines = () => infos.mock.calls.filter(([message]) => String(message).includes('zpool_influxdb answers again'));
+    try {
+      await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+      await waitForCondition(() => hangLines().length === 1);
+      const session = transport.sessions[0];
+      for (let hang = 0; hang < 3; hang++) {
+        const checks = session.livenessChecks;
+        session.releaseInflux({ code: DISPATCH_EXIT_TIMEOUT, stdout: '', stderr: '' });
+        await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+        await waitForCondition(() => session.livenessChecks > checks && session.influxOutstanding === 1);
+      }
+      expect(session.influxRuns).toBe(4);
+      expect(hangLines()).toHaveLength(1);
+      expect(answerLines()).toHaveLength(0);
+
+      blocked = false;
+      session.releaseInflux(poolLine('tank', 1, 0));
+      await h.steps(3);
+      await waitForCondition(() => h.successes.length >= 1);
+      expect(answerLines()).toHaveLength(1);
+      expect(hangLines()).toHaveLength(1);
+      h.controller.abort();
+      await run;
+    } finally {
+      errors.mockRestore();
+      infos.mockRestore();
+    }
   });
 
   test('shows a hung read, not a failed one, when the node stops a zpool_influxdb run at its time limit', async () => {

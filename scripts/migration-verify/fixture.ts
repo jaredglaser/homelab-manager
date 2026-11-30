@@ -138,6 +138,8 @@ export const ZFS_LEGACY = {
     { pool: 'legacy-tank', entity: '10.0.0.5:9090/legacy-tank/mirror-0', entityType: 'vdev', alloc: 1000, free: 1000, expected: 'legacy-tank/mirror-0' },
     { pool: 'legacy-tank', entity: '10.0.0.5:9090/legacy-tank/mirror-0/sda', entityType: 'disk', alloc: 0, free: 0, expected: 'legacy-tank/mirror-0/sda' },
     { pool: 'legacy-tank', entity: 'legacy-tank/mirror-0/sdb', entityType: 'disk', alloc: 0, free: 0, expected: 'legacy-tank/mirror-0/sdb' },
+    { pool: 'legacy-tank', entity: 'other/legacy-tankx', entityType: 'disk', alloc: 0, free: 0, expected: 'other/legacy-tankx' },
+    { pool: 'legacy-tank', entity: 'other/mirror-9', entityType: 'disk', alloc: 0, free: 0, expected: 'other/mirror-9' },
     { pool: 'special', entity: '10.0.0.5:9090/special', entityType: 'pool', alloc: 0, free: 0, expected: null },
     { pool: 'special', entity: '10.0.0.5:9090/special/mirror-1', entityType: 'vdev', alloc: 100, free: 900, expected: null },
     { pool: 'cache', entity: 'nas.lan:9443/cache', entityType: 'pool', alloc: 10, free: 10, expected: 'cache' },

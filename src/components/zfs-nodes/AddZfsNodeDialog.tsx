@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -57,7 +57,7 @@ interface AddZfsNodeDialogProps {
   open: boolean
   onClose: () => void
   onChanged: () => void
-  /** Opens at the verify step for a node already added, to confirm a changed host key. */
+  /** Opens at the verify step for a node already added: a pending node, or one whose host key changed. */
   resumeNode?: ZfsNodeSummary | null
 }
 
@@ -65,12 +65,10 @@ export function SetupScript({ script }: { script: string }) {
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm" data-testid="zfs-setup-intro">{SETUP_SCRIPT_INTRO}</p>
-      <div className="relative">
-        <pre className="text-xs font-mono bg-level1 border border-border rounded p-2 max-h-64 overflow-auto whitespace-pre" data-testid="zfs-setup-script">{script}</pre>
-        <div className="absolute top-1 right-1">
-          <CopyButton text={script} label="setup script" />
-        </div>
+      <div className="flex justify-end">
+        <CopyButton text={script} label="setup script" />
       </div>
+      <pre className="text-xs font-mono bg-level1 border border-border rounded p-2 max-h-64 overflow-auto whitespace-pre" data-testid="zfs-setup-script">{script}</pre>
     </div>
   )
 }
@@ -85,6 +83,9 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
     defaultValues: ZFS_NODE_FORM_DEFAULTS,
   })
   const { errors } = form.formState
+  useLayoutEffect(() => {
+    if (open) form.reset(ZFS_NODE_FORM_DEFAULTS)
+  }, [open, form])
   const [formError, setFormError] = useState<string | null>(null)
   const [scan, setScan] = useState<ScanZfsNodeResult | null>(null)
   const [verify, setVerify] = useState<VerifyZfsNodeResult | null>(null)
@@ -277,7 +278,7 @@ function VerifyStep({ node, scan, verify, callError, scanning, confirming, onSca
     <>
       <DialogBody className="pt-1 flex flex-col gap-3">{body}</DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>{verify?.ok ? 'Close' : 'Cancel'}</Button>
+        {!verify?.ok && <Button variant="ghost" onClick={onClose}>Cancel</Button>}
         {primary}
       </DialogFooter>
     </>
