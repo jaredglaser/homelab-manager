@@ -53,6 +53,22 @@ test('adds a ZFS node: setup script, host key confirm, connected', async ({ page
   await expect(page.getByTestId('zfs-node-connected')).toHaveText(W3);
 });
 
+for (const width of [390, 1200]) {
+  test(`puts Copy above the setup script at ${width} px, not over it`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/hosts');
+    await page.getByRole('button', { name: 'Add ZFS node' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('pve1');
+    await page.getByLabel('Address', { exact: true }).fill('192.168.1.40');
+    await page.getByRole('button', { name: 'Next' }).click();
+    const script = page.getByTestId('zfs-setup-script');
+    await expect(script).toBeVisible();
+    const copyBox = (await page.getByRole('button', { name: 'Copy setup script' }).boundingBox())!;
+    const scriptBox = (await script.boundingBox())!;
+    expect(copyBox.y + copyBox.height).toBeLessThanOrEqual(scriptBox.y);
+  });
+}
+
 for (const [state, message, onHostsPage, command] of [
   ['unreachable', W4, true, null],
   ['host_key_changed', W5, true, null],
@@ -122,6 +138,27 @@ test('fits every node row at phone width, with each button inside its row and no
     return wide;
   });
   expect(overflowing).toEqual([]);
+});
+
+test('keeps Remove on the line of Setup script when a row with a long name and IPv6 address wraps at phone width', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const states: ZfsNodeState[] = ['pending', 'host_key_changed', 'ok'];
+  const name = (state: ZfsNodeState) => `pve-${state}-with-a-really-long-node-name`;
+  await overrideServerFn(page, 'listZfsNodes', states.map((state, index) => ({
+    ...node(state),
+    id: index + 1,
+    name: name(state),
+    address: '2001:0db8:85a3:0000:0000:8a2e:0370:7334',
+    hostKeyFingerprint: state === 'pending' ? null : MOCK_HOST_KEY_FINGERPRINT,
+  })));
+  await page.goto('/hosts');
+  for (const state of states) {
+    const row = page.getByTestId(`zfs-node-row-${name(state)}`);
+    await expect(row).toBeVisible();
+    const remove = (await row.getByRole('button', { name: `Remove ${name(state)}` }).boundingBox())!;
+    const script = (await row.getByRole('button', { name: `Show setup script for ${name(state)}` }).boundingBox())!;
+    expect({ state, removeTop: remove.y }).toEqual({ state, removeTop: script.y });
+  }
 });
 
 test('tells the user to add a ZFS node for an agent that still has ZFS turned on', async ({ page }) => {

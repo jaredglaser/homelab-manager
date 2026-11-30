@@ -631,7 +631,7 @@ describe('ZfsNodeCollector', () => {
     expect(transport.sessions[0].closed).toBe(true);
   });
 
-  test('logs a zpool_influxdb hang once while the node keeps stopping it at its time limit, and once when it answers again', async () => {
+  test('logs a zpool_influxdb hang once while the node keeps stopping it at its time limit or it fails, and once when it reads again', async () => {
     const errors = spyOn(console, 'error').mockImplementation(() => undefined);
     const infos = spyOn(console, 'info').mockImplementation(() => undefined);
     let blocked = true;
@@ -653,6 +653,14 @@ describe('ZfsNodeCollector', () => {
       expect(session.influxRuns).toBe(4);
       expect(hangLines()).toHaveLength(1);
       expect(answerLines()).toHaveLength(0);
+
+      const checks = session.livenessChecks;
+      session.releaseInflux({ code: 1, stdout: '', stderr: 'Unable to open /dev/zfs' });
+      await h.steps(ZFS_SAMPLE_TIMEOUT_MS / 1000 + 2);
+      await waitForCondition(() => session.livenessChecks > checks && session.influxOutstanding === 1);
+      expect(session.influxRuns).toBe(5);
+      expect(answerLines()).toHaveLength(0);
+      expect(hangLines()).toHaveLength(1);
 
       blocked = false;
       session.releaseInflux(poolLine('tank', 1, 0));

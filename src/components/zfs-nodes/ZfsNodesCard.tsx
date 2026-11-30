@@ -32,10 +32,15 @@ export const ZFS_NODE_SCRIPT_FAILED_MESSAGE = "Couldn't load the setup script. R
 export const ZFS_NODES_LOAD_FAILED_MESSAGE = 'The ZFS node list could not be fetched. Check the server logs and reload the page.'
 export const ZFS_NODES_REFRESH_FAILED_MESSAGE = "Couldn't refresh the ZFS node list, so it may be out of date. It refreshes again once the server answers."
 
-/** A Check result holds only while the node keeps the state the list showed right after the check. */
+/** A Check result holds only while the node keeps the state and last read the list showed right after the check's own refetch. */
 interface CheckFeedback {
   text: string
-  state: ZfsNodeState
+  seen: Pick<ZfsNodeSummary, 'state' | 'lastSuccessAt'> | null
+}
+
+function outlived(entry: CheckFeedback, node: ZfsNodeSummary | undefined): boolean {
+  if (!node) return true
+  return entry.seen !== null && (node.state !== entry.seen.state || node.lastSuccessAt !== entry.seen.lastSuccessAt)
 }
 
 export function removeZfsNodeMessage(name: string): string {
@@ -83,19 +88,21 @@ function NodeRow({
               <span className="ml-1">{node.state === 'pending' ? 'Confirm key' : 'Confirm new key'}</span>
             </Button>
           )}
-          <Button requires="admin" size="sm" variant="outline" onClick={onShowScript} aria-label={`Show setup script for ${node.name}`}>
-            <ScrollText size={14} />
-            <span className="ml-1">Setup script</span>
-          </Button>
-          {node.hostKeyFingerprint && (
-            <Button requires="write" size="sm" variant="outline" onClick={onCheck} disabled={checking} aria-label={`Check ${node.name} again`}>
-              {checking ? <Spinner className="size-3.5" /> : <RefreshCw size={14} />}
-              <span className="ml-1">Check</span>
+          <div className="flex items-center gap-2">
+            <Button requires="admin" size="sm" variant="outline" onClick={onShowScript} aria-label={`Show setup script for ${node.name}`}>
+              <ScrollText size={14} />
+              <span className="ml-1">Setup script</span>
             </Button>
-          )}
-          <Button requires="admin" size="sm" variant="ghost" className="text-destructive" onClick={onRemove} aria-label={`Remove ${node.name}`}>
-            <Trash2 size={14} />
-          </Button>
+            {node.hostKeyFingerprint && (
+              <Button requires="write" size="sm" variant="outline" onClick={onCheck} disabled={checking} aria-label={`Check ${node.name} again`}>
+                {checking ? <Spinner className="size-3.5" /> : <RefreshCw size={14} />}
+                <span className="ml-1">Check</span>
+              </Button>
+            )}
+            <Button requires="admin" size="sm" variant="ghost" className="text-destructive" onClick={onRemove} aria-label={`Remove ${node.name}`}>
+              <Trash2 size={14} />
+            </Button>
+          </div>
         </div>
       </div>
       {notice && <p className="text-xs text-muted-foreground mt-1.5 break-words" data-testid={`zfs-node-notice-${node.name}`}><CommandText text={notice} /></p>}
@@ -158,7 +165,7 @@ export default function ZfsNodesCard() {
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
   const [removing, setRemoving] = useState<ZfsNodeSummary | null>(null)
   const [feedback, setFeedback] = useState<Record<number, CheckFeedback>>({})
-  const staleFeedback = Object.keys(feedback).map(Number).filter((id) => nodes.find((node) => node.id === id)?.state !== feedback[id].state)
+  const staleFeedback = Object.keys(feedback).map(Number).filter((id) => outlived(feedback[id], nodes.find((node) => node.id === id)))
   if (data && staleFeedback.length > 0) {
     setFeedback((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleFeedback.includes(Number(id)))))
   }
@@ -167,11 +174,16 @@ export default function ZfsNodesCard() {
 
   const check = useMutation({
     mutationFn: (node: ZfsNodeSummary) => verifyZfsNode({ data: { id: node.id } }),
-    onSuccess: async (result, node) => {
-      const text = result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure)
-      await queryClient.refetchQueries({ queryKey: ZFS_NODES_QUERY_KEY })
-      const state = queryClient.getQueryData<ZfsNodeSummary[]>(ZFS_NODES_QUERY_KEY)?.find((listed) => listed.id === node.id)?.state
-      if (state !== undefined) setFeedback((prev) => ({ ...prev, [node.id]: { text, state } }))
+    onSuccess: (result, node) => {
+      const entry: CheckFeedback = { text: result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure), seen: null }
+      setFeedback((prev) => ({ ...prev, [node.id]: entry }))
+      void queryClient.refetchQueries({ queryKey: ZFS_NODES_QUERY_KEY }).then(() => {
+        const listed = queryClient.getQueryData<ZfsNodeSummary[]>(ZFS_NODES_QUERY_KEY)?.find((candidate) => candidate.id === node.id)
+        setFeedback((prev) => {
+          if (prev[node.id] !== entry || !listed) return prev
+          return { ...prev, [node.id]: { text: entry.text, seen: { state: listed.state, lastSuccessAt: listed.lastSuccessAt } } }
+        })
+      })
     },
     onError: (err) => showToast(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE), 'error'),
   })

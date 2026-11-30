@@ -22,12 +22,17 @@ function isIpv6(value: string): boolean {
   return z.ipv6().safeParse(value).success;
 }
 
+function hasZoneId(value: string): boolean {
+  const zone = value.indexOf('%');
+  return zone !== -1 && isIpv6(value.slice(0, zone).replace(/^\[/, '').replace(/\]$/, ''));
+}
+
 function addressProblem(value: string): string | null {
+  if (hasZoneId(value)) return 'Leave out the zone ID (the % and what follows it), or use a host name.';
   const bracketed = value.startsWith('[');
   if (bracketed !== value.endsWith(']')) return 'Close the brackets around the IPv6 address, or leave them out.';
   const inner = bracketed ? value.slice(1, -1) : value;
   if (isIpv6(inner)) return null;
-  if (inner.includes('%') && isIpv6(inner.slice(0, inner.indexOf('%')))) return 'Leave out the zone ID (the % and what follows it), or use a host name.';
   if (bracketed) return 'Use brackets only around an IPv6 address.';
   return HOST_NAME.test(inner) ? null : 'Enter a host name or IP address.';
 }
