@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
-import { Server, utils, type ServerChannel } from 'ssh2';
-import { ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '../node-setup-script';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
+import { Server, utils, type Connection, type ServerChannel } from 'ssh2';
+import { ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND } from '@/lib/zfs/node-setup-script';
 import {
   LIVENESS_COMMAND,
   MAX_EXEC_OUTPUT_BYTES,
@@ -30,8 +30,11 @@ const HOST_FINGERPRINT = `SHA256:${createHash('sha256').update(parsedHost.getPub
 let server: Server;
 let port: number;
 const openChannels = new Set<ServerChannel>();
+let authAttempts = 0;
+let stallSessions = false;
+let dropOnLiveness = false;
 
-function handleExec(command: string, channel: ServerChannel): void {
+function handleExec(command: string, channel: ServerChannel, connection: Connection): void {
   openChannels.add(channel);
   channel.on('close', () => openChannels.delete(channel));
   if (command === ZFS_STATUS_COMMAND || command === ZFS_INFLUXDB_COMMAND) {
@@ -52,6 +55,16 @@ function handleExec(command: string, channel: ServerChannel): void {
     pump();
     return;
   }
+  if (command === 'flood-multibyte') {
+    channel.write('\u20ac'.repeat(Math.ceil(MAX_EXEC_OUTPUT_BYTES / 3) + 1));
+    channel.exit(0);
+    channel.end();
+    return;
+  }
+  if (command === LIVENESS_COMMAND && dropOnLiveness) {
+    connection.end();
+    return;
+  }
   if (command === LIVENESS_COMMAND) {
     channel.stderr.write('This key may only run the homelab-manager ZFS reads.\n');
     channel.exit(126);
@@ -67,6 +80,7 @@ beforeAll(async () => {
   server = new Server({ hostKeys: [hostKey.private] }, (client) => {
     client.on('error', () => {});
     client.on('authentication', (ctx) => {
+      authAttempts++;
       if (ctx.method !== 'publickey') return ctx.reject(['publickey']);
       const offered = ctx.key.data;
       const expected = allowed.getPublicSSH();
@@ -76,7 +90,8 @@ beforeAll(async () => {
     });
     client.on('ready', () => {
       client.on('session', (accept) => {
-        accept().on('exec', (acceptExec, _reject, info) => handleExec(info.command, acceptExec()));
+        if (stallSessions) return;
+        accept().on('exec', (acceptExec, _reject, info) => handleExec(info.command, acceptExec(), client));
       });
     });
   });
@@ -108,9 +123,11 @@ describe('ssh2 transport', () => {
   });
 
   test('reports the presented host key and does not log in when it is not accepted', async () => {
+    authAttempts = 0;
     const error = await failure(transport.connect(target(), { acceptHostKey: () => false, timeoutMs: 1500 }));
     expect(error.kind).toBe('host_key');
     expect(error.fingerprint).toBe(HOST_FINGERPRINT);
+    expect(authAttempts).toBe(0);
   });
 
   test('runs both reads and returns their output and exit status', async () => {
@@ -121,14 +138,20 @@ describe('ssh2 transport', () => {
     session.close();
   });
 
-  test('times out a command that never finishes, and waits for one with no timeout', async () => {
+  test('times out a command that never finishes and ends the session, so hung channels cannot pile up on it', async () => {
     const timer = new ManualTimer();
     const session = await createSsh2Transport(timer.timer).connect(target(), trustPinned);
+    const closed = new Promise<void>((resolve) => session.onClose(resolve));
     const hung = failure(session.exec('hang', 10_000));
     await waitForCondition(() => timer.count === 1);
     timer.fireAll();
     expect((await hung).kind).toBe('timeout');
+    await closed;
+  });
 
+  test('waits for a command with no timeout', async () => {
+    const timer = new ManualTimer();
+    const session = await createSsh2Transport(timer.timer).connect(target(), trustPinned);
     let settled = false;
     void session.exec('hang', null).finally(() => {
       settled = true;
@@ -139,10 +162,40 @@ describe('ssh2 transport', () => {
     session.close();
   });
 
+  test('times out a command whose channel never opens', async () => {
+    const timer = new ManualTimer();
+    const session = await createSsh2Transport(timer.timer).connect(target(), trustPinned);
+    stallSessions = true;
+    try {
+      const stalled = failure(session.exec(ZFS_STATUS_COMMAND, 10_000));
+      await waitForCondition(() => timer.count === 1);
+      timer.fireAll();
+      expect((await stalled).kind).toBe('timeout');
+    } finally {
+      stallSessions = false;
+    }
+  });
+
+  test('refuses to run a command once the session is closed', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    const closed = new Promise<void>((resolve) => session.onClose(resolve));
+    session.close();
+    await closed;
+    const error = await failure(session.exec(ZFS_STATUS_COMMAND, 1000));
+    expect(error.kind).toBe('unreachable');
+  });
+
   test('stops reading a command that prints past the output cap', async () => {
     const session = await transport.connect(target(), trustPinned);
     const error = await failure(session.exec('flood', null));
     expect(error.kind).toBe('error');
+    expect(error.message).toContain(`more than ${MAX_EXEC_OUTPUT_BYTES} bytes`);
+    session.close();
+  });
+
+  test('counts the output cap in bytes, not characters', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    const error = await failure(session.exec('flood-multibyte', null));
     expect(error.message).toContain(`more than ${MAX_EXEC_OUTPUT_BYTES} bytes`);
     session.close();
   });
@@ -157,6 +210,29 @@ describe('ssh2 transport', () => {
     const answer = session.isResponsive(5000);
     if (timer.count > 0) timer.fireAll();
     expect(await answer).toBe(false);
+  });
+
+  test('does not read a connection that drops during the liveness check as alive', async () => {
+    const session = await transport.connect(target(), trustPinned);
+    dropOnLiveness = true;
+    try {
+      expect(await session.isResponsive(5000)).toBe(false);
+    } finally {
+      dropOnLiveness = false;
+    }
+  });
+
+  test('gives up on a node that accepts the connection but never speaks SSH', async () => {
+    const sockets = new Set<Socket>();
+    const silent = createServer((socket) => sockets.add(socket));
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const error = await failure(transport.connect({ ...target(), port: (silent.address() as AddressInfo).port }, { ...trustPinned, timeoutMs: 200 }));
+      expect(error.kind).toBe('unreachable');
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve) => silent.close(() => resolve()));
+    }
   });
 
   test('strips terminal escapes, control characters and invisible or bidi format characters from node text', () => {

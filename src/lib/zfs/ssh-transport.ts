@@ -130,7 +130,6 @@ function channelSession(channel: ClientChannel): CommandChannel {
   };
 }
 
-/** The ssh2 transport. Only the ed25519 host key is negotiated, so the fingerprint matches the one the setup script prints. */
 /**
  * ed25519 first, so a node that has one always negotiates it. The others are offered only so a node
  * without one shows its key type, which is refused, instead of failing the handshake like any mismatch.
@@ -191,34 +190,51 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
           signal?.removeEventListener('abort', onAbort);
           resolve({
             exec: (command, execTimeoutMs) => new Promise<ZfsExecResult>((resolveExec, rejectExec) => {
-              client.exec(command, (err, channel) => {
-                if (err) {
-                  rejectExec(new ZfsSshError('error', printableNodeText(err.message)));
-                  return;
-                }
-                const stream = channelSession(channel);
-                let stdout = '';
-                let failed = false;
-                const cancelTimeout = execTimeoutMs === null ? () => {} : timer(() => {
-                  failed = true;
-                  stream.close();
-                  rejectExec(new ZfsSshError('timeout', `${command} did not finish within ${execTimeoutMs}ms`));
-                }, execTimeoutMs);
-                stream.onData((chunk) => {
-                  if (failed) return;
-                  stdout += chunk;
-                  if (stdout.length > MAX_EXEC_OUTPUT_BYTES) {
-                    failed = true;
+              if (closed) {
+                rejectExec(new ZfsSshError('unreachable', 'The SSH connection is closed'));
+                return;
+              }
+              let stdout = '';
+              let stdoutBytes = 0;
+              let failed = false;
+              // sshd keeps a timed-out command's channel until the command exits, so a session that kept them would run out of channels.
+              const cancelTimeout = execTimeoutMs === null ? () => {} : timer(() => {
+                failed = true;
+                client.end();
+                rejectExec(new ZfsSshError('timeout', `${command} did not finish within ${execTimeoutMs}ms`));
+              }, execTimeoutMs);
+              try {
+                client.exec(command, (err, channel) => {
+                  if (err) {
                     cancelTimeout();
-                    stream.close();
-                    rejectExec(new ZfsSshError('error', `${command} printed more than ${MAX_EXEC_OUTPUT_BYTES} bytes`));
+                    if (!failed) rejectExec(new ZfsSshError('error', printableNodeText(err.message)));
+                    return;
                   }
+                  const open = channelSession(channel);
+                  if (failed) {
+                    open.close();
+                    return;
+                  }
+                  open.onData((chunk) => {
+                    if (failed) return;
+                    stdout += chunk;
+                    stdoutBytes += Buffer.byteLength(chunk, 'utf8');
+                    if (stdoutBytes > MAX_EXEC_OUTPUT_BYTES) {
+                      failed = true;
+                      cancelTimeout();
+                      open.close();
+                      rejectExec(new ZfsSshError('error', `${command} printed more than ${MAX_EXEC_OUTPUT_BYTES} bytes`));
+                    }
+                  });
+                  open.onClose((code, stderr) => {
+                    cancelTimeout();
+                    if (!failed) resolveExec({ code, stdout, stderr });
+                  });
                 });
-                stream.onClose((code, stderr) => {
-                  cancelTimeout();
-                  if (!failed) resolveExec({ code, stdout, stderr });
-                });
-              });
+              } catch (err) {
+                cancelTimeout();
+                rejectExec(new ZfsSshError('unreachable', printableNodeText(err instanceof Error ? err.message : String(err))));
+              }
             }),
             isResponsive: (probeTimeoutMs) => new Promise<boolean>((resolveProbe) => {
               const cancelProbe = timer(() => resolveProbe(false), probeTimeoutMs);
@@ -234,7 +250,8 @@ export function createSsh2Transport(timer: ZfsTimer = realZfsTimer): ZfsSshTrans
                   }
                   const probe = channelSession(channel);
                   probe.onData(() => {});
-                  probe.onClose(() => answer(true));
+                  // ssh2 closes every open channel when the connection drops, so only an exit status shows the node answered.
+                  probe.onClose((code) => answer(code !== null && !closed));
                 });
               } catch {
                 answer(false);
