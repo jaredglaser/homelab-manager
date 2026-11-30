@@ -167,7 +167,7 @@ export class FakeZfsTransport implements ZfsSshTransport {
   }
 }
 
-/** Stands in for the collector's one-second wait: each `step` releases one wait and moves the clock. */
+/** Stands in for the collector's one-second wait: each `release` lets one wait finish and moves the clock. */
 export class ManualTicker {
   clock = 1_000_000;
   private waiter: (() => void) | null = null;
