@@ -25,6 +25,8 @@ CREATE TABLE zfs_nodes (
 
 -- A refresh locks an aggregate's materialization before its source. Taking these locks in another
 -- order deadlocks with a running refresh policy.
+-- Without the last lock, a refresh running during the drops deletes its refresh_ranges row too, and
+-- 054 fails with "tuple concurrently deleted". Taken last, since a refresh holds it only to register.
 DO $$
 DECLARE
   cagg text;
@@ -45,6 +47,9 @@ BEGIN
     END IF;
   END LOOP;
   LOCK TABLE zfs_stats IN ACCESS EXCLUSIVE MODE;
+  IF to_regclass('_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges') IS NOT NULL THEN
+    LOCK TABLE _timescaledb_catalog.continuous_aggs_jobs_refresh_ranges IN EXCLUSIVE MODE;
+  END IF;
 END $$;
 
 DROP VIEW IF EXISTS zfs_stats_1h_avg;
@@ -180,3 +185,6 @@ ALTER MATERIALIZED VIEW zfs_stats_1h SET (
 
 SELECT add_compression_policy('zfs_stats_1m', INTERVAL '7 days');
 SELECT add_compression_policy('zfs_stats_1h', INTERVAL '30 days');
+
+-- Dropping zfs_stats_1m dropped the retention policy 052 gave it.
+SELECT add_retention_policy('zfs_stats_1m', INTERVAL '30 days', if_not_exists => TRUE);
