@@ -11,6 +11,15 @@ iHH61K1x+tStAAAAC3NzaC1lZDI1NTE5AAAAH702rbPxhzRgZqRupoTqj+YhJ/rR
 Nq2z8Yc0YGakbqaE6o/mISf60e9tXq70M6b9U/ImAAAAAAECAwQFBgc=
 -----END OPENSSH PRIVATE KEY-----
 `;
+const READABLE_PRIVATE = `-----BEGIN OPENSSH PRIVATE KEY-----
+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtz
+c2gtZWQyNTUxOQAAACDgWDMqO85ggeOhZ/y+7RMVrePauBEMEm37l56dB2G4FAAA
+AIiZJhmXmSYZlwAAAAtzc2gtZWQyNTUxOQAAACDgWDMqO85ggeOhZ/y+7RMVrePa
+uBEMEm37l56dB2G4FAAAAEDYwBzeLae4qEy8V15ECjMgdwroxDz56mhrds5djutu
+ZeBYMyo7zmCB46Fn/L7tExWt49q4EQwSbfuXnp0HYbgUAAAAAAECAwQF
+-----END OPENSSH PRIVATE KEY-----
+`;
+const READABLE = { private: READABLE_PRIVATE, public: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOBYMyo7zmCB46Fn/L7tExWt49q4EQwSbfuXnp0HYbgU' };
 const TRUNCATED = { private: TRUNCATED_PRIVATE, public: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAH702rbPxhzRgZqRupoTqj+YhJ/rR721ervQzpv1T8iY=' };
 
 describe('generateEd25519KeyPair', () => {
@@ -23,9 +32,8 @@ describe('generateEd25519KeyPair', () => {
   });
 
   test('draws again when ssh2 writes a key with its leading zero byte dropped', () => {
-    const good = utils.generateKeyPairSync('ed25519');
-    const draws = [TRUNCATED, TRUNCATED, good];
-    expect(generateEd25519KeyPair(() => draws.shift()!).privateKey).toBe(good.private);
+    const draws = [TRUNCATED, TRUNCATED, READABLE];
+    expect(generateEd25519KeyPair(() => draws.shift()!)).toEqual({ privateKey: READABLE_PRIVATE, publicKey: READABLE.public });
     expect(draws).toEqual([]);
   });
 
