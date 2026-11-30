@@ -29,6 +29,7 @@ function makeNode(overrides: Partial<ZfsNodeSummary> = {}): ZfsNodeSummary {
 }
 
 let nodes: ZfsNodeSummary[] = []
+let setupScriptGone = false
 let createResult: CreateZfsNodeResult
 let scanResult: ScanZfsNodeResult
 let confirmResult: VerifyZfsNodeResult
@@ -51,7 +52,7 @@ mock.module('@/data/zfs/functions', () => ({
   confirmZfsNodeHostKey: record('confirmZfsNodeHostKey', () => confirmResult),
   verifyZfsNode: record('verifyZfsNode', () => verifyResult),
   removeZfsNode: record('removeZfsNode', () => ({ removed: true })),
-  getZfsNodeSetupScript: record('getZfsNodeSetupScript', () => ({ setupScript: '#!/bin/sh\necho stored script\n' })),
+  getZfsNodeSetupScript: record('getZfsNodeSetupScript', () => (setupScriptGone ? null : { setupScript: '#!/bin/sh\necho stored script\n' })),
 }))
 
 const showToast = mock<(message: string, severity: string) => void>()
@@ -60,16 +61,19 @@ mock.module('@/hooks/toastAtom', () => ({ useToast: () => ({ showToast }) }))
 async function renderCard() {
   const { default: ZfsNodesCard } = await import('@/components/zfs-nodes/ZfsNodesCard')
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const rendered = render(
     <QueryClientProvider client={client}>
       <ZfsNodesCard />
     </QueryClientProvider>,
   )
+  const poll = () => client.refetchQueries({ queryKey: ['zfs-nodes'] })
+  return { ...rendered, poll }
 }
 
 beforeEach(() => {
   seedSession('admin')
   nodes = []
+  setupScriptGone = false
   calls.length = 0
   failing.clear()
   refusals.clear()
@@ -256,6 +260,103 @@ describe('ZfsNodesCard', () => {
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
     expect((await within(row).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+  })
+
+  it('opens empty again after a node was added, and ends the connect step with Done alone', async () => {
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), '192.168.1.40')
+    await user.click(screen.getByText('Next'))
+    await user.click(await screen.findByText('I ran it, connect'))
+    await user.click(await screen.findByText('Confirm'))
+    await screen.findByTestId('zfs-node-connected')
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByTestId('zfs-node-connected')).toBeNull())
+
+    await user.click(screen.getByText('Add ZFS node'))
+    expect((await screen.findByLabelText('Name') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('')
+  })
+
+  it('opens without the last refusal after a taken name and Cancel', async () => {
+    createResult = { ok: false, code: 'name_taken' }
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    await screen.findByText('A ZFS node with this name already exists. Pick another name.')
+    await user.click(screen.getByText('Cancel'))
+    await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull())
+
+    await user.click(screen.getByText('Add ZFS node'))
+    const name = await screen.findByLabelText('Name') as HTMLInputElement
+    expect(name.value).toBe('')
+    expect(name.getAttribute('aria-invalid')).not.toBe('true')
+    expect(screen.queryByText('A ZFS node with this name already exists. Pick another name.')).toBeNull()
+  })
+
+  it('drops a Check result once the node moves to another state, and keeps it while the state holds', async () => {
+    nodes = [makeNode({ state: 'unreachable' })]
+    verifyResult = { ok: false, failure: 'unreachable', fingerprint: null }
+    const { poll } = await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Check pve1 again'))
+    const row = screen.getByTestId('zfs-node-row-pve1')
+    expect((await within(row).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+
+    const rowText = () => screen.getByTestId('zfs-node-row-pve1').textContent
+    const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
+
+    nodes = [makeNode({ state: 'unreachable', lastSuccessAt: lastData + 60_000 })]
+    await poll()
+    await waitFor(() => expect(rowText()).toContain(formatNoticeTime(lastData + 60_000, DEFAULT_SETTINGS.general.use12HourTime)))
+    expect(statusLine()?.textContent).toBe("Can't reach pve1 over SSH on port 22.")
+
+    nodes = [makeNode({ state: 'ok' })]
+    await poll()
+    await waitFor(() => expect(rowText()).toContain('Connected'))
+    expect(statusLine()).toBeNull()
+
+    nodes = [makeNode({ state: 'unreachable' })]
+    await poll()
+    await waitFor(() => expect(rowText()).toContain('Unreachable'))
+    expect(statusLine()).toBeNull()
+  })
+
+  it('lets an operator check a node again', async () => {
+    seedSession('operator')
+    nodes = [makeNode()]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Check pve1 again'))
+    await waitFor(() => expect(calls.map((call) => call.fn)).toContain('verifyZfsNode'))
+  })
+
+  it('says the node was removed when its setup script is asked for after it is gone', async () => {
+    nodes = [makeNode({ state: 'key_refused' })]
+    setupScriptGone = true
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Show setup script for pve1'))
+    expect((await screen.findByRole('alert')).textContent).toBe('This node was removed. Close this window and add it again.')
+  })
+
+  it('keeps the rows and says the list may be out of date when a refresh fails', async () => {
+    nodes = [makeNode()]
+    const { poll } = await renderCard()
+    expect(await screen.findByTestId('zfs-node-row-pve1')).toBeDefined()
+    failing.add('listZfsNodes')
+    await poll().catch(() => undefined)
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      "Couldn't refresh the ZFS node list, so it may be out of date. It refreshes again once the server answers.",
+    )
+    expect(screen.getByTestId('zfs-node-row-pve1')).toBeDefined()
   })
 
   it('shows the stored setup script again', async () => {

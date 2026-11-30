@@ -57,7 +57,7 @@ for (const [state, message, onHostsPage, command] of [
   ['unreachable', W4, true, null],
   ['host_key_changed', W5, true, null],
   ['key_refused', W6, true, null],
-  ['influxdb_missing', W7, false, null],
+  ['influxdb_missing', W7, true, null],
   ['timeout', TIMEOUT, true, 'zpool status'],
   ['error', READ_FAILED, true, null],
   ['key_unreadable', KEY_UNREADABLE, true, null],
@@ -93,6 +93,36 @@ for (const [state, message] of [['key_refused', W6_NO_DATA], ['influxdb_missing'
     await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(message);
   });
 }
+
+test('fits every node row at phone width, with each button inside its row and no sideways scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const states: ZfsNodeState[] = ['pending', 'host_key_changed', 'ok'];
+  await overrideServerFn(page, 'listZfsNodes', states.map((state, index) => ({
+    ...node(state),
+    id: index + 1,
+    name: `pve-${state}`,
+    hostKeyFingerprint: state === 'pending' ? null : MOCK_HOST_KEY_FINGERPRINT,
+  })));
+  await page.goto('/hosts');
+  for (const state of states) {
+    const row = page.getByTestId(`zfs-node-row-pve-${state}`);
+    await expect(row).toBeVisible();
+    const rowBox = (await row.boundingBox())!;
+    for (const button of await row.getByRole('button').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(rowBox.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
+    }
+  }
+  const overflowing = await page.getByTestId('zfs-node-row-pve-host_key_changed').evaluate((row) => {
+    const wide: string[] = [];
+    for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 1) wide.push(`${el.tagName} ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    return wide;
+  });
+  expect(overflowing).toEqual([]);
+});
 
 test('tells the user to add a ZFS node for an agent that still has ZFS turned on', async ({ page }) => {
   await overrideServerFn(page, 'listAgentsInventory', [{

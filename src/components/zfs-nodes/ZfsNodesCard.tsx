@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { CommandText } from '@/components/shared/CommandText'
-import { AddZfsNodeDialog, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
+import { AddZfsNodeDialog, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
 const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
   ok: { label: 'Connected', variant: 'success' },
@@ -29,6 +29,14 @@ const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'd
 
 export const ZFS_NODE_REMOVE_FAILED_MESSAGE = "Couldn't remove the node. Reload the page and try again."
 export const ZFS_NODE_SCRIPT_FAILED_MESSAGE = "Couldn't load the setup script. Reload the page and try again."
+export const ZFS_NODES_LOAD_FAILED_MESSAGE = 'The ZFS node list could not be fetched. Check the server logs and reload the page.'
+export const ZFS_NODES_REFRESH_FAILED_MESSAGE = "Couldn't refresh the ZFS node list, so it may be out of date. It refreshes again once the server answers."
+
+/** A Check result holds only while the node keeps the state the list showed right after the check. */
+interface CheckFeedback {
+  text: string
+  state: ZfsNodeState
+}
 
 export function removeZfsNodeMessage(name: string): string {
   return `Remove ${name}? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run \`userdel hlm\` there.`
@@ -68,7 +76,7 @@ function NodeRow({
             <span className="text-[11px] font-mono text-muted-foreground block truncate" title="Confirmed host key">{node.hostKeyFingerprint}</span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 ml-auto">
           {(node.state === 'host_key_changed' || node.state === 'pending') && (
             <Button requires="admin" size="sm" variant="outline" onClick={onConfirmKey} aria-label={`Confirm host key of ${node.name}`}>
               <KeyRound size={14} />
@@ -110,6 +118,7 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
           {isLoading && <Spinner className="size-4" />}
           {isError && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_SCRIPT_FAILED_MESSAGE}</p>}
           {data && <SetupScript script={data.setupScript} />}
+          {data === null && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_REMOVED_MESSAGE}</p>}
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Close</Button>
@@ -141,21 +150,28 @@ function RemoveNodeDialog({ node, removing, onConfirm, onClose }: { node: ZfsNod
 export default function ZfsNodesCard() {
   const queryClient = useQueryClient()
   const { showToast } = useToast()
-  const { data: nodes = [], isLoading, isError } = useZfsNodes()
+  const { data, isLoading, isError } = useZfsNodes()
+  const nodes = data ?? []
   const formatNotice = useZfsNodeNoticeFormatter()
   const [adding, setAdding] = useState(false)
   const [confirming, setConfirming] = useState<ZfsNodeSummary | null>(null)
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
   const [removing, setRemoving] = useState<ZfsNodeSummary | null>(null)
-  const [feedback, setFeedback] = useState<Record<number, string>>({})
+  const [feedback, setFeedback] = useState<Record<number, CheckFeedback>>({})
+  const staleFeedback = Object.keys(feedback).map(Number).filter((id) => nodes.find((node) => node.id === id)?.state !== feedback[id].state)
+  if (data && staleFeedback.length > 0) {
+    setFeedback((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !staleFeedback.includes(Number(id)))))
+  }
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ZFS_NODES_QUERY_KEY })
 
   const check = useMutation({
     mutationFn: (node: ZfsNodeSummary) => verifyZfsNode({ data: { id: node.id } }),
-    onSuccess: (result, node) => {
-      setFeedback((prev) => ({ ...prev, [node.id]: result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure) }))
-      refresh()
+    onSuccess: async (result, node) => {
+      const text = result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure)
+      await queryClient.refetchQueries({ queryKey: ZFS_NODES_QUERY_KEY })
+      const state = queryClient.getQueryData<ZfsNodeSummary[]>(ZFS_NODES_QUERY_KEY)?.find((listed) => listed.id === node.id)?.state
+      if (state !== undefined) setFeedback((prev) => ({ ...prev, [node.id]: { text, state } }))
     },
     onError: (err) => showToast(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE), 'error'),
   })
@@ -185,7 +201,7 @@ export default function ZfsNodesCard() {
         {isLoading && (
           <div className="p-4 flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Loading ZFS nodes…</div>
         )}
-        {isError && <p className="p-4 text-sm text-destructive">The ZFS node list could not be fetched. Check the server logs and reload the page.</p>}
+        {isError && <p role="alert" className="p-4 text-sm text-destructive">{data ? ZFS_NODES_REFRESH_FAILED_MESSAGE : ZFS_NODES_LOAD_FAILED_MESSAGE}</p>}
         {!isLoading && !isError && nodes.length === 0 && (
           <p className="p-4 text-xs text-muted-foreground">No ZFS nodes yet. Add one to read its pools over SSH.</p>
         )}
@@ -194,7 +210,7 @@ export default function ZfsNodesCard() {
             key={node.id}
             node={node}
             notice={formatNotice(node)}
-            feedback={feedback[node.id] ?? null}
+            feedback={feedback[node.id]?.text ?? null}
             checking={check.isPending && check.variables?.id === node.id}
             onConfirmKey={() => setConfirming(node)}
             onShowScript={() => setScriptFor(node)}

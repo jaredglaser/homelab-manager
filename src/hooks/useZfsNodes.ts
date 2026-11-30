@@ -26,7 +26,6 @@ export function useZfsNodeNoticeFormatter(): (node: ZfsNodeSummary) => string | 
   )
 }
 
-/** Notices by node name for the ZFS page host rows. */
 export function useZfsNodeNotices(): ReadonlyMap<string, string> {
   const { data } = useZfsNodes()
   const format = useZfsNodeNoticeFormatter()
