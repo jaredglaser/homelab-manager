@@ -177,7 +177,7 @@ describe('dispatcher', () => {
   });
 
   test('rejects a candidate path a shell would read as more than a path', () => {
-    expect(() => buildDispatcherScript({ influxdb: ['/bin/zpool_influxdb; id'], zpool: ['/sbin/zpool'] })).toThrow();
+    expect(() => buildDispatcherScript({ influxdb: ['/bin/zpool_influxdb; id'], zpool: ['/sbin/zpool'], timeout })).toThrow();
   });
 });
 
