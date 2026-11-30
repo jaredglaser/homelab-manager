@@ -530,28 +530,53 @@ async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<vo
 
 /** Each refresh window has to sit inside its source's retention, or a refresh deletes rolled-up history. */
 async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
-  const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
+  const jobs = await pool.query<{ proc_schema: string; proc_name: string; target: string | null; retention: string | null; start_offset: string | null }>(
     `SELECT
+       j.proc_schema,
        j.proc_name,
        COALESCE(ca.view_name, j.hypertable_name) AS target,
-       (j.config->>'drop_after')::interval::text AS drop_after,
+       CASE
+         WHEN j.config ? 'drop_after' THEN 'drop_after ' || (j.config->>'drop_after')::interval::text
+         WHEN j.config ? 'drop_created_before' THEN 'drop_created_before ' || (j.config->>'drop_created_before')::interval::text
+       END AS retention,
        (j.config->>'start_offset')::interval::text AS start_offset
      FROM timescaledb_information.jobs j
      LEFT JOIN timescaledb_information.continuous_aggregates ca
        ON ca.materialization_hypertable_schema = j.hypertable_schema
       AND ca.materialization_hypertable_name = j.hypertable_name
-     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+     ORDER BY j.job_id`
   );
-  const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
-    policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
+  const settings = (proc: string, target: string, pick: 'retention' | 'start_offset') =>
+    jobs.rows.filter(row => row.proc_name === proc && row.target === target).map(row => row[pick] ?? 'unset').join(', ') || 'none';
 
+  const expectedJobs = new Set(
+    ROLLUP_SOURCES.flatMap(source => [
+      `policy_retention on ${source}`,
+      `policy_compression on ${source}`,
+      `policy_refresh_continuous_aggregate on ${source}_1m`,
+      `policy_compression on ${source}_1m`,
+      `policy_retention on ${source}_1m`,
+      `policy_refresh_continuous_aggregate on ${source}_1h`,
+      `policy_compression on ${source}_1h`,
+    ])
+  );
   for (const source of ROLLUP_SOURCES) {
-    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
-    checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
-    checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
-    checks.equal(`${source}_1m refreshes 6 hours back`, setting('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
-    checks.equal(`${source}_1h refreshes 3 days back`, setting('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
+    checks.equal(`${source} raw rows are dropped after 24 hours`, settings('policy_retention', source, 'retention'), 'drop_after 24:00:00');
+    checks.equal(`${source}_1m rows are dropped after 30 days`, settings('policy_retention', `${source}_1m`, 'retention'), 'drop_after 30 days');
+    checks.equal(`${source}_1h keeps its rows forever`, settings('policy_retention', `${source}_1h`, 'retention'), 'none');
+    checks.equal(`${source}_1m refreshes 6 hours back`, settings('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
+    checks.equal(`${source}_1h refreshes 3 days back`, settings('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
   }
+  const statsRelations = ROLLUP_SOURCES.flatMap(source => [source, `${source}_1m`, `${source}_1h`]);
+  // A job with no hypertable can run any SQL, drop_chunks on a rollup included.
+  const unexpected = jobs.rows
+    .filter(job =>
+      job.target === null
+        ? !['_timescaledb_functions', '_timescaledb_internal'].includes(job.proc_schema)
+        : statsRelations.includes(job.target) && !expectedJobs.has(`${job.proc_name} on ${job.target}`)
+    )
+    .map(job => `${job.proc_schema}.${job.proc_name} on ${job.target ?? 'no hypertable'}`);
+  checks.record('every job on a stats table or rollup is one of its expected policies', unexpected.length === 0, unexpected.join('; '));
 }
 
 export interface RowCountSnapshot {
@@ -617,23 +642,24 @@ export function assertRowCountsPreserved(
 
 export type RollupSnapshot = Record<string, Map<string, Record<string, unknown>>>;
 
-/**
- * Captures every continuous aggregate and its `<view>_avg` read view, plus any read view `earlier` holds whose
- * aggregate was renamed. Reads the materialization hypertable, so a migration that turns on real-time aggregation
- * cannot fill a dropped region from raw.
- */
+/** Reads each rollup as its readers do, through its view and `<view>_avg`, and as stored, under `<view> materialization`. */
 export async function captureRollupRows(pool: Pool, earlier: RollupSnapshot = {}): Promise<RollupSnapshot> {
   const snapshot: RollupSnapshot = {};
   const rollups = await pool.query<{ view: string; relation: string; key_view: string }>(
-    `SELECT view_name AS view, view_name AS key_view,
-       format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name) AS relation
+    `SELECT view_name AS view, view_name AS key_view, format('%I.%I', view_schema, view_name) AS relation
      FROM timescaledb_information.continuous_aggregates
-     UNION ALL
+     UNION
+     SELECT view_name || ' materialization', view_name,
+       format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)
+     FROM timescaledb_information.continuous_aggregates
+     UNION
      SELECT viewname, regexp_replace(viewname, '_avg$', ''), format('%I.%I', schemaname, viewname)
      FROM pg_views
-     WHERE schemaname = 'public' AND viewname LIKE '%\\_avg' AND (
+     WHERE schemaname = 'public' AND (
        viewname = ANY($1::text[])
-       OR regexp_replace(viewname, '_avg$', '') IN (SELECT view_name FROM timescaledb_information.continuous_aggregates))`,
+       OR (viewname LIKE '%\\_avg'
+         AND regexp_replace(viewname, '_avg$', '') IN (SELECT view_name FROM timescaledb_information.continuous_aggregates)))
+     ORDER BY view`,
     [Object.keys(earlier)]
   );
   for (const { view, relation, key_view: keyView } of rollups.rows) {

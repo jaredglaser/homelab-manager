@@ -239,11 +239,7 @@ export const COMPRESSED_PROXMOX = {
   ageDays: 3,
 } as const;
 
-/**
- * A short burst 9 days back and one a week from 35 to 105 days, so every source's rollups hold whole `_1m` chunks past
- * their 30-day retention and whole 7-day `_1h` chunks past 60 days, where a migration dropping old chunks loses rows.
- * Each burst starts on a whole hour because a refresh skips the bucket its window, starting at min(time), only partly covers.
- */
+/** Each burst starts on a whole hour because a refresh skips the bucket its window, starting at min(time), only partly covers. */
 export const ROLLUP_HISTORY = {
   dockerHost: 'ci-docker-history',
   dockerContainerId: 'ci-history-container',
@@ -252,7 +248,7 @@ export const ROLLUP_HISTORY = {
   proxmoxHost: 'ci-proxmox-history',
   proxmoxEntityId: 'ci-history-node',
   samples: 5,
-  ageDays: [9, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105],
+  ageDays: [...Array.from({ length: 30 }, (_, day) => day + 1), 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 105, 400],
 } as const;
 
 export const PROXMOX_STATE_PROBE_ID = 'ci-notify-probe';

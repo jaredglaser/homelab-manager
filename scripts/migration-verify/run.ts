@@ -225,7 +225,7 @@ async function runUpgrade(): Promise<void> {
     assertRollupRowsPreserved(
       rollupsBefore,
       await captureRollupRows(pool, rollupsBefore),
-      added.flatMap(file => ROLLUP_REBUILDS[file] ?? []).flatMap(view => [view, `${view}_avg`]),
+      added.flatMap(file => ROLLUP_REBUILDS[file] ?? []).flatMap(view => [view, `${view} materialization`, `${view}_avg`]),
       checks
     );
     const guarded = (assert: (db: Pool, results: Checks) => Promise<void>) =>
