@@ -3,7 +3,7 @@
  * Master key migration CLI.
  *
  * Re-encrypts all JWE-encrypted values in stack_secrets, agent_keypairs,
- * git_tokens and proxmox_connections from one key version (--from <kid>) to another (--to <kid>).
+ * git_tokens, proxmox_connections and zfs_nodes from one key version (--from <kid>) to another (--to <kid>).
  * Session rows (sessions.encrypted_oidc) are deliberately excluded: they
  * expire on their own TTL and an undecryptable session only forces a re-login.
  *
