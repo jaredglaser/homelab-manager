@@ -139,8 +139,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         caCertPem: this.caCertPem,
       });
 
-      this.resetBackoff();
-
+      let synced = false;
       for await (const raw of stream) {
         if (cycleAbort.signal.aborted) break;
         const parsed = zAgentContainerEvent.safeParse(raw);
@@ -154,6 +153,11 @@ export class ContainerInventoryCollector extends BaseCollector {
           continue;
         }
         await this.handleEvent(parsed.data);
+        // Reset once the snapshot is written, not on connect: the agent still answers while the database is down.
+        if (!synced) {
+          synced = true;
+          this.resetBackoff();
+        }
       }
 
       if (cycleAbort.signal.aborted && !this.signal.aborted) {
