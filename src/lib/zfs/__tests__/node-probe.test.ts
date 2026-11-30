@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { EMPTY_STATUS, FakeZfsTransport, ManualTimer, immediateTimer } from '@/lib/test/fake-zfs-ssh';
-import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '../ssh-transport';
+import { DISPATCH_EXIT_MISSING } from '@/lib/zfs/node-setup-script';
+import { MAX_EXEC_OUTPUT_BYTES, ZfsSshError } from '@/lib/zfs/ssh-transport';
 import { failureFromError, scanHostKey, verifyNode } from '../node-probe';
 
 const target = { host: 'pve1.lan', port: 22, username: 'hlm', privateKey: 'key' };
@@ -17,6 +18,12 @@ describe('node probe', () => {
     expect(failureFromError(new ZfsSshError('timeout', 'x'))).toBe('timeout');
     expect(failureFromError(new ZfsSshError('error', 'x'))).toBe('error');
     expect(failureFromError(new Error('anything else'))).toBe('error');
+  });
+
+  test('reads the host key on the scan without logging in', async () => {
+    const transport = new FakeZfsTransport({ fingerprint: 'SHA256:first-seen' });
+    expect(await scanHostKey(transport, target)).toEqual({ ok: true, fingerprint: 'SHA256:first-seen' });
+    expect(transport.sessions).toHaveLength(0);
   });
 
   test('reports an unreachable node on the scan', async () => {
@@ -35,6 +42,12 @@ describe('node probe', () => {
     expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
   });
 
+  test('reports zpool status exiting with an error as a failed read, without running zpool_influxdb', async () => {
+    const transport = new FakeZfsTransport({ status: { code: 1, stdout: '', stderr: 'internal error' } });
+    expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
+    expect(transport.sessions[0].influxRuns).toBe(0);
+  });
+
   test('reports zpool_influxdb exiting without a sample as a failed read', async () => {
     const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influxExit: 1 });
     expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'error', fingerprint: null });
@@ -44,6 +57,16 @@ describe('node probe', () => {
     const transport = new FakeZfsTransport({ fingerprint: 'SHA256:other' });
     expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'host_key_changed', fingerprint: 'SHA256:other' });
     expect(transport.sessions).toHaveLength(0);
+  });
+
+  test('reports a node that offers no ed25519 key on the verify step as a changed host key, with the key it offered', async () => {
+    const transport = new FakeZfsTransport({ keyType: 'ssh-rsa', fingerprint: 'SHA256:rsa' });
+    expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'host_key_changed', fingerprint: 'SHA256:rsa' });
+  });
+
+  test('reports a node whose dispatcher finds no zpool_influxdb', async () => {
+    const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK, stderr: '' }, influxExit: DISPATCH_EXIT_MISSING });
+    expect(await verifyNode(transport, target, 'SHA256:node-key', immediateTimer)).toEqual({ ok: false, failure: 'influxdb_missing', fingerprint: null });
   });
 
   test('times out a zpool_influxdb that never answers on the verify step', async () => {
