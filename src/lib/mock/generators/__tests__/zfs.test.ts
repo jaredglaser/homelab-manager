@@ -25,7 +25,7 @@ describe('generateZFSSnapshot', () => {
       expect(typeof row.entity).toBe('string');
       expect(['pool', 'group', 'vdev', 'disk']).toContain(row.entity_type);
       expect(typeof row.indent).toBe('number');
-      const silent = row.entity_type === 'group' || row.entity === 'rust/@spares/sdk';
+      const silent = row.entity_type === 'group' || row.entity === 'rust/@spares/sdk' || row.entity === 'rust/@cache/nvme5n1';
       for (const value of [row.read_ops_per_sec, row.write_ops_per_sec, row.read_bytes_per_sec, row.write_bytes_per_sec]) {
         if (silent) expect(value).toBeNull();
         else expect(typeof value).toBe('number');
@@ -57,6 +57,16 @@ describe('generateZFSSnapshot', () => {
       expect(disk.capacity_free).toBeNull();
     }
   });
+});
+
+it('never shows a special, dedup or log device busier than the pool it belongs to', () => {
+  for (let second = 0; second < 600; second += 7) {
+    const rows = generateZFSSnapshot(new Date(Date.UTC(2025, 5, 15, 12, 0, second)));
+    const pool = rows.find((r) => r.entity === 'rust')!;
+    for (const row of rows.filter((r) => /^rust\/@(special|dedup|logs)\//.test(r.entity))) {
+      expect(row.read_bytes_per_sec! + row.write_bytes_per_sec!).toBeLessThanOrEqual(pool.read_bytes_per_sec! + pool.write_bytes_per_sec! + 50_000);
+    }
+  }
 });
 
 describe('generateZFSHistory', () => {

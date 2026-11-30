@@ -275,6 +275,15 @@ const RUST_DISK_ACTIVITY: ActivityProfile = {
   high: { readBytes: 72_500_000, writeBytes: 1_000_000, readOps: 38, writeOps: 3  },
 };
 
+// Special, dedup and log devices see only metadata, dedup table and sync-write traffic, a small share of the pool's.
+const RUST_AUX_ACTIVITY: ActivityProfile = {
+  ...RUST_POOL_ACTIVITY,
+  idle: { readBytes: 0,         writeBytes: 0,         readOps: 0,   writeOps: 0  },
+  low:  { readBytes: 150_000,   writeBytes: 60_000,    readOps: 8,   writeOps: 3  },
+  med:  { readBytes: 3_000_000, writeBytes: 2_000_000, readOps: 120, writeOps: 60 },
+  high: { readBytes: 1_500_000, writeBytes: 300_000,   readOps: 60,  writeOps: 10 },
+};
+
 // ── system pool (single SSD, ~500 GiB - host OS) ─────────────────────────────
 //
 // Light, bursty OS workload: mostly idle with occasional reads (package updates,
@@ -313,17 +322,18 @@ export const ZFS_ENTITIES: readonly ZFSEntityDef[] = [
     host: 'nas01', pool: 'rust', entity: `rust/raidz2-0/${disk}`, entityType: 'disk', indent: 4,
     capacityAlloc: null, capacityFree: null, activity: RUST_DISK_ACTIVITY,
   })),
-  // Device groups: a mirrored special vdev for metadata, a dedup table device, a log device, an L2ARC cache device and a hot spare
+  // Device groups: a mirrored special vdev for metadata, a dedup table device, a log device, an L2ARC cache device and a hot spare.
+  // zpool_influxdb reports no I/O for cache and spare devices, so only zpool status fills their rows.
   { host: 'nas01', pool: 'rust', entity: 'rust/@special',                  entityType: 'group', indent: 2, capacityAlloc: null, capacityFree: null, activity: null },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1',         entityType: 'vdev',  indent: 4, capacityAlloc: 120_000_000_000, capacityFree: 880_000_000_000, activity: APP_DISK_ACTIVITY },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1/nvme2n1', entityType: 'disk',  indent: 6, capacityAlloc: null, capacityFree: null, activity: APP_DISK_ACTIVITY },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1/nvme3n1', entityType: 'disk',  indent: 6, capacityAlloc: null, capacityFree: null, activity: APP_DISK_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1',         entityType: 'vdev',  indent: 4, capacityAlloc: 120_000_000_000, capacityFree: 880_000_000_000, activity: RUST_AUX_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1/nvme2n1', entityType: 'disk',  indent: 6, capacityAlloc: null, capacityFree: null, activity: RUST_AUX_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@special/mirror-1/nvme3n1', entityType: 'disk',  indent: 6, capacityAlloc: null, capacityFree: null, activity: RUST_AUX_ACTIVITY },
   { host: 'nas01', pool: 'rust', entity: 'rust/@dedup',                    entityType: 'group', indent: 2, capacityAlloc: null, capacityFree: null, activity: null },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@dedup/nvme6n1',            entityType: 'disk',  indent: 4, capacityAlloc: 20_000_000_000, capacityFree: 230_000_000_000, activity: APP_DISK_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@dedup/nvme6n1',            entityType: 'disk',  indent: 4, capacityAlloc: 20_000_000_000, capacityFree: 230_000_000_000, activity: RUST_AUX_ACTIVITY },
   { host: 'nas01', pool: 'rust', entity: 'rust/@logs',                     entityType: 'group', indent: 2, capacityAlloc: null, capacityFree: null, activity: null },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@logs/nvme4n1p1',           entityType: 'disk',  indent: 4, capacityAlloc: 0, capacityFree: 16_000_000_000, activity: APP_DISK_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@logs/nvme4n1p1',           entityType: 'disk',  indent: 4, capacityAlloc: 0, capacityFree: 16_000_000_000, activity: RUST_AUX_ACTIVITY },
   { host: 'nas01', pool: 'rust', entity: 'rust/@cache',                    entityType: 'group', indent: 2, capacityAlloc: null, capacityFree: null, activity: null },
-  { host: 'nas01', pool: 'rust', entity: 'rust/@cache/nvme5n1',            entityType: 'disk',  indent: 4, capacityAlloc: 450_000_000_000, capacityFree: 50_000_000_000, activity: APP_DISK_ACTIVITY },
+  { host: 'nas01', pool: 'rust', entity: 'rust/@cache/nvme5n1',            entityType: 'disk',  indent: 4, capacityAlloc: 450_000_000_000, capacityFree: 50_000_000_000, activity: null },
   { host: 'nas01', pool: 'rust', entity: 'rust/@spares',                   entityType: 'group', indent: 2, capacityAlloc: null, capacityFree: null, activity: null },
   { host: 'nas01', pool: 'rust', entity: 'rust/@spares/sdk',               entityType: 'disk',  indent: 4, capacityAlloc: null, capacityFree: null, activity: null },
 
