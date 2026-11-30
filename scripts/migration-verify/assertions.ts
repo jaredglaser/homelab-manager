@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
+import { addedAfterBase, governedRollups, refreshingSuccessors, unreadableBuckets } from './rollup-ban';
+import type { GovernedRollup, PolicyJob, TierColumns } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -545,13 +547,75 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
   const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
+  const governed = (await readGovernedRollups(pool)).governed;
+  const jobs = await readPolicyJobs(pool);
+  const refreshOffset = (view: string) => setting('policy_refresh_continuous_aggregate', view, 'start_offset');
+
   for (const source of ROLLUP_SOURCES) {
     checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
     checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
     checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
-    checks.equal(`${source}_1m refreshes 6 hours back`, setting('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
-    checks.equal(`${source}_1h refreshes 3 days back`, setting('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
+    for (const [view, expected, label] of [
+      [`${source}_1m`, '06:00:00', '6 hours'],
+      [`${source}_1h`, '3 days', '3 days'],
+    ]) {
+      const own = refreshOffset(view);
+      if (own !== 'none') {
+        checks.equal(`${view} refreshes ${label} back`, own, expected);
+        continue;
+      }
+      // A frozen rollup has no refresh policy. The rule check requires its successor, which takes over the same offset.
+      const successors = refreshingSuccessors(governed, jobs, `public.${view}`);
+      checks.record(`${view} refreshes ${label} back, or a successor over its source does`, successors.length > 0, 'it has no refresh policy and no rollup of the same width over its source refreshes');
+      for (const successor of successors) {
+        checks.equal(`${successor.view} (successor of ${view}) refreshes ${label} back`, refreshOffset(successor.view.replace(/^public\./, '')), expected);
+      }
+    }
   }
+}
+
+export async function readGovernedRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
+  const result = await pool.query<{ view: string; materialization: string; source: string; bucket_seconds: number | null }>(
+    `SELECT format('%I.%I', ca.view_schema, ca.view_name) AS view,
+            format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) AS materialization,
+            format('%I.%I', ca.hypertable_schema, ca.hypertable_name) AS source,
+            EXTRACT(epoch FROM bf.bucket_width::interval)::float8 AS bucket_seconds
+     FROM timescaledb_information.continuous_aggregates ca
+     JOIN _timescaledb_catalog.hypertable h
+       ON h.schema_name = ca.materialization_hypertable_schema AND h.table_name = ca.materialization_hypertable_name
+     LEFT JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id`
+  );
+  const rows = result.rows.map(row => ({
+    view: row.view,
+    materialization: row.materialization,
+    source: row.source,
+    bucketSeconds: row.bucket_seconds,
+  }));
+  return { governed: governedRollups(rows), unreadable: unreadableBuckets(rows) };
+}
+
+export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
+  const jobs = await pool.query<PolicyJob>(
+    `SELECT proc_name AS proc, format('%I.%I', hypertable_schema, hypertable_name) AS target, scheduled
+     FROM timescaledb_information.jobs
+     WHERE proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+  );
+  return jobs.rows;
+}
+
+export async function captureTierColumns(pool: Pool): Promise<TierColumns> {
+  const columns = new Map<string, Set<string>>();
+  for (const tier of AGGREGATE_TIERS) {
+    for (const view of [tier.view, `${tier.view}_avg`]) {
+      const names = await selectColumn<string>(
+        pool,
+        `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+        [view]
+      );
+      if (names.length > 0) columns.set(view, new Set(names));
+    }
+  }
+  return columns;
 }
 
 export interface RowCountSnapshot {
@@ -967,7 +1031,7 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
  * `AVG(bigint)`'s numeric off the wire, where node-postgres hands it back as a string, so the type
  * matters as much as the value: `Number()` on both sides would coerce that regression away.
  */
-export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Promise<void> {
+export async function assertHourlyAverageViews(pool: Pool, checks: Checks, base?: TierColumns): Promise<void> {
   for (const tier of AGGREGATE_TIERS) {
     if (tier.weightedColumnShape !== 'weighted_sum') continue;
     const avgView = `${tier.view}_avg`;
@@ -985,6 +1049,15 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Prom
 
     for (const probe of tier.probes) {
       for (const column of probe.weightedAverageColumns) {
+        if (addedAfterBase(base, avgView, column)) {
+          const info = await selectRow<{ data_type: string }>(
+            pool,
+            `SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+            [avgView, column]
+          );
+          checks.equal(`${avgView}.${column} was added after the base and is a double precision column`, info?.data_type, 'double precision');
+          continue;
+        }
         const row = await selectRow<{ view_value: unknown; expected: string | null }>(
           pool,
           `WITH ${probeCte}
@@ -1023,10 +1096,10 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Prom
  * The bucket comes from the view itself, excluding the in-progress one, so a tier that materialized
  * nothing fails on a missing bucket rather than comparing NULL against NULL.
  */
-export async function assertAggregateTierValues(pool: Pool, checks: Checks): Promise<void> {
+export async function assertAggregateTierValues(pool: Pool, checks: Checks, base?: TierColumns): Promise<void> {
   for (const tier of AGGREGATE_TIERS) {
     for (const probe of tier.probes) {
-      await assertTierProbe(pool, checks, tier, probe);
+      await assertTierProbe(pool, checks, tier, probe, base);
     }
   }
 }
@@ -1035,7 +1108,8 @@ async function assertTierProbe(
   pool: Pool,
   checks: Checks,
   tier: AggregateTier,
-  probe: TierProbe
+  probe: TierProbe,
+  base?: TierColumns
 ): Promise<void> {
   const keyPredicate = keyPredicateFor(tier);
   const probeCte = probeCteFor(tier);
@@ -1082,7 +1156,7 @@ async function assertTierProbe(
     );
   }
 
-  if (probe.weightColumn && probe.weightedAverageColumns.length > 0) {
+  if (probe.weightColumn && probe.weightedAverageColumns.length > 0 && !addedAfterBase(base, tier.view, probe.weightColumn)) {
     const carrier = probe.weightedAverageColumns[0];
     const rowFilter = tier.sourceWeight === '1' ? ` AND ${carrier} IS NOT NULL` : '';
     const weights = await selectRow<{ view_value: string | null; expected: string | null }>(
@@ -1103,6 +1177,7 @@ async function assertTierProbe(
   const weightedSum = tier.weightedColumnShape === 'weighted_sum';
   for (const column of probe.weightedAverageColumns) {
     const viewColumn = viewColumnFor(tier, column);
+    if (addedAfterBase(base, tier.view, viewColumn)) continue;
     const divisor = weightedSum ? '' : ' / NULLIF(sum(weight), 0)';
     const row = await selectRow<{ view_value: string | null; expected: string | null }>(
       pool,
@@ -1138,6 +1213,7 @@ async function assertTierProbe(
   }
 
   for (const column of probe.lastValueColumns) {
+    if (addedAfterBase(base, tier.view, column)) continue;
     const row = await selectRow<{ view_value: string | null; expected: string | null }>(
       pool,
       `WITH ${probeCte}

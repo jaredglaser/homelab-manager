@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 
-import { governedRollups, migrationNumber, ROLLUP_RULE_STARTS_AT, rollupProblems } from '../migration-verify/rollup-ban';
-import type { AggregateCatalogRow, PolicyJob, RollupState } from '../migration-verify/rollup-ban';
+import {
+  addedAfterBase,
+  governedRollups,
+  migrationNumber,
+  refreshingSuccessors,
+  ROLLUP_RULE_STARTS_AT,
+  rollupProblems,
+  unreadableBuckets,
+} from '../migration-verify/rollup-ban';
+import type { AggregateCatalogRow, PolicyJob, RollupState, TierColumns } from '../migration-verify/rollup-ban';
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -59,7 +67,43 @@ describe('governedRollups', () => {
       { view: 'a', materialization: 'ma', source: 'mb', bucketSeconds: HOUR },
       { view: 'b', materialization: 'mb', source: 'ma', bucketSeconds: HOUR },
     ]);
-    expect(looped.map(rollup => rollup.view)).toEqual(['a', 'b']);
+    expect(looped.map(rollup => [rollup.view, rollup.depth])).toEqual([
+      ['a', 2],
+      ['b', 2],
+    ]);
+  });
+
+  test('reads an aggregate with no bucket width as not hourly and names it', () => {
+    const rows: AggregateCatalogRow[] = [{ view: 'public.x_1m', materialization: 'm', source: 'public.x', bucketSeconds: null }];
+    expect(governedRollups(rows).map(rollup => rollup.hourly)).toEqual([false]);
+    expect(unreadableBuckets(rows)).toEqual(['public.x_1m has no bucket width in the catalog']);
+    expect(unreadableBuckets(CATALOG)).toEqual([]);
+  });
+});
+
+describe('addedAfterBase', () => {
+  const base: TierColumns = new Map([['public.docker_stats_1m', new Set(['time', 'cpu_percent'])]]);
+
+  test('is true only for a column missing from a view the base already had', () => {
+    expect(addedAfterBase(base, 'public.docker_stats_1m', 'pids_current')).toBe(true);
+    expect(addedAfterBase(base, 'public.docker_stats_1m', 'cpu_percent')).toBe(false);
+    expect(addedAfterBase(base, 'public.docker_stats_1m_v2', 'cpu_percent')).toBe(false);
+    expect(addedAfterBase(undefined, 'public.docker_stats_1m', 'pids_current')).toBe(false);
+  });
+});
+
+describe('refreshingSuccessors', () => {
+  test('finds rollups of the same width over the same stats table that refresh on a schedule', () => {
+    const refreshed = policies('public.docker_stats_1m_v2', 'public.docker_stats_1h', 'public.gpu_stats_1m');
+    expect(refreshingSuccessors(GOVERNED, refreshed, 'public.docker_stats_1m').map(rollup => rollup.view)).toEqual(['public.docker_stats_1m_v2']);
+    expect(refreshingSuccessors(GOVERNED, refreshed, 'public.docker_stats_1h')).toEqual([]);
+    expect(refreshingSuccessors(GOVERNED, policies('public.gpu_stats_1m'), 'public.docker_stats_1m')).toEqual([]);
+    expect(refreshingSuccessors(GOVERNED, refreshed, 'public.missing')).toEqual([]);
+  });
+
+  test('ignores a successor whose refresh is unscheduled', () => {
+    const jobs: PolicyJob[] = [{ proc: 'policy_refresh_continuous_aggregate', target: 'public.docker_stats_1m_v2', scheduled: false }];
+    expect(refreshingSuccessors(GOVERNED, jobs, 'public.docker_stats_1m')).toEqual([]);
   });
 });
 
@@ -93,11 +137,11 @@ describe('rollupProblems', () => {
     ]);
   });
 
-  test('fails a retention policy on any hourly or coarser rollup, found by view or materialization, and allows one on a minute tier', () => {
+  test('fails a retention policy on any hourly or coarser rollup, scheduled or not, and allows one on a minute tier', () => {
     const jobs: PolicyJob[] = [
       ...ALL_REFRESHED,
       { proc: 'policy_retention', target: 'public.docker_stats_1m', scheduled: true },
-      { proc: 'policy_retention', target: '_ti._mat_10', scheduled: false },
+      { proc: 'policy_retention', target: 'public.docker_stats_1h', scheduled: false },
       { proc: 'policy_retention', target: 'public.gpu_stats_1d', scheduled: true },
     ];
     expect(rollupProblems(new Map(), new Map(), GOVERNED, jobs)).toEqual([

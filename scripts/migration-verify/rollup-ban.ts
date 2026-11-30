@@ -8,12 +8,14 @@ export interface AggregateCatalogRow {
   materialization: string;
   /** The hypertable the aggregate reads: a stats source, or another aggregate's materialization. */
   source: string;
-  bucketSeconds: number;
+  /** Null when the catalog holds no bucket function row for the aggregate. */
+  bucketSeconds: number | null;
 }
 
 export interface GovernedRollup {
   view: string;
   materialization: string;
+  source: string;
   root: string;
   /** Hierarchical tiers sort after their parents, so a refresh in this order sees the parent's rows. */
   depth: number;
@@ -32,8 +34,16 @@ export interface PolicyJob {
   scheduled: boolean;
 }
 
+/** Column names per view as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
+export type TierColumns = ReadonlyMap<string, ReadonlySet<string>>;
+
 export function migrationNumber(file: string): number {
   return Number.parseInt(file.slice(0, 3), 10);
+}
+
+/** Aggregates whose bucket width the catalog does not report, which would otherwise read as a minute tier and dodge the hourly rules. */
+export function unreadableBuckets(rows: readonly AggregateCatalogRow[]): string[] {
+  return rows.filter(row => row.bucketSeconds === null).map(row => `${row.view} has no bucket width in the catalog`);
 }
 
 /** Every continuous aggregate, traced through hierarchical aggregates down to the stats hypertable it rolls up. */
@@ -43,19 +53,40 @@ export function governedRollups(rows: readonly AggregateCatalogRow[]): GovernedR
     .map(row => {
       let current = row;
       let depth = 0;
-      for (let parent = byMaterialization.get(row.source); parent && depth < rows.length; parent = byMaterialization.get(current.source)) {
+      for (; depth < rows.length; depth += 1) {
+        const parent = byMaterialization.get(current.source);
+        if (parent === undefined) break;
         current = parent;
-        depth += 1;
       }
       return {
         view: row.view,
         materialization: row.materialization,
+        source: row.source,
         root: current.source,
         depth,
-        hourly: row.bucketSeconds >= HOUR_SECONDS,
+        hourly: row.bucketSeconds !== null && row.bucketSeconds >= HOUR_SECONDS,
       };
     })
     .sort((a, b) => a.depth - b.depth || a.view.localeCompare(b.view));
+}
+
+/** True when the view existed at the base without the column: a migration added it, so no seeded row carries a value for it. */
+export function addedAfterBase(base: TierColumns | undefined, view: string, column: string): boolean {
+  const columns = base?.get(view);
+  return columns !== undefined && !columns.has(column);
+}
+
+/** Rollups over the same stats table and of the same width that refresh on a schedule: what a frozen rollup hands its job to. */
+export function refreshingSuccessors(governed: readonly GovernedRollup[], jobs: readonly PolicyJob[], view: string): GovernedRollup[] {
+  const frozen = governed.find(rollup => rollup.view === view);
+  if (frozen === undefined) return [];
+  return governed.filter(
+    rollup =>
+      rollup.view !== view &&
+      rollup.root === frozen.root &&
+      rollup.hourly === frozen.hourly &&
+      jobs.some(job => job.proc === 'policy_refresh_continuous_aggregate' && job.target === rollup.view && job.scheduled)
+  );
 }
 
 export function rollupProblems(
@@ -75,7 +106,7 @@ export function rollupProblems(
   }
 
   const jobsFor = (rollup: GovernedRollup, proc: string): PolicyJob[] =>
-    jobs.filter(job => job.proc === proc && (job.target === rollup.view || job.target === rollup.materialization));
+    jobs.filter(job => job.proc === proc && job.target === rollup.view);
   const refreshes = (rollup: GovernedRollup): boolean =>
     jobsFor(rollup, 'policy_refresh_continuous_aggregate').some(job => job.scheduled);
   const successors = governed.filter(rollup => !before.has(rollup.view) && refreshes(rollup));
