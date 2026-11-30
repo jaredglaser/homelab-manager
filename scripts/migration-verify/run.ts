@@ -57,10 +57,13 @@ import {
   assertServiceKeyUnification,
   assertTierColumnCoverage,
   assertWeightedRollup,
+  assertZfsLegacyEntities,
+  assertZfsNodeVerify,
+  assertZfsLastSample,
   captureRowCounts,
 } from './assertions';
 import { Checks } from './checks';
-import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
+import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ZFS_LEGACY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
 
@@ -111,6 +114,8 @@ async function runFresh(): Promise<void> {
     await assertAggregateRegistry(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
+    await assertZfsNodeVerify(pool, checks);
+    await assertZfsLastSample(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
     // The concurrent-edit check counts lock waiters in the database, so a scheduled job waiting on a lock would read as the edit.
     await stopBackgroundJobs(pool);
@@ -199,6 +204,10 @@ async function runUpgrade(): Promise<void> {
     await assertNullMetricDilution(pool, checks);
     await assertAggregateTierValues(pool, checks);
     await assertHourlyAverageViews(pool, checks);
+    // Once 054 is in the base, the seeded legacy rows are never rewritten, so there is nothing to assert.
+    if (added.includes(ZFS_LEGACY.migration)) {
+      await assertZfsLegacyEntities(pool, checks);
+    }
     await assertRateRollupMatchesRaw(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
 
@@ -269,6 +278,11 @@ async function runRefreshRace(): Promise<void> {
     console.info('[refresh-race] no migrations added since the merge base, nothing to apply');
     return;
   }
+  const raceViews = droppedRollups(added);
+  if (raceViews.length === 0) {
+    console.info('[refresh-race] the added migrations drop no rollup a refresh policy could be running on');
+    return;
+  }
 
   const pool = await freshDatabase('refreshrace');
   const migration = new Client(poolConfig(pool));
@@ -306,21 +320,25 @@ async function runRefreshRace(): Promise<void> {
       await migration.query(`LOCK TABLE ${source} IN ACCESS EXCLUSIVE MODE`);
     }
 
-    const held = await startRefreshPolicy(pool, RACE_VIEW);
-    checks.record(`the ${RACE_VIEW} refresh policy is held inside its refresh`, 'pid' in held, 'reason' in held ? held.reason : '');
-    if (!('pid' in held)) {
+    const refreshPids: number[] = [];
+    for (const view of raceViews) {
+      const held = await startRefreshPolicy(pool, view);
+      checks.record(`the ${view} refresh policy is held inside its refresh`, 'pid' in held, 'reason' in held ? held.reason : '');
+      if ('pid' in held) refreshPids.push(held.pid);
+    }
+    if (refreshPids.length < raceViews.length) {
       await migration.query('ROLLBACK');
       checks.report();
       return;
     }
 
-    // The refresh deletes its own window row when it ends or is cancelled, which is the delete 052's
+    // The refresh deletes its own window row when it ends or is cancelled, which is the delete a migration's
     // drop collides with. Deleting it here and committing once the migration waits on it loses every run.
     const migrationPid = (await migration.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     await gate.connect();
     const gatePid = (await gate.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
     await gate.query('BEGIN');
-    await gate.query(`DELETE FROM ${REFRESH_RANGES} WHERE pid = $1`, [held.pid]);
+    await gate.query(`DELETE FROM ${REFRESH_RANGES} WHERE pid = ANY($1::int[])`, [refreshPids]);
 
     let applied = false;
     const applying = (async () => {
@@ -336,7 +354,7 @@ async function runRefreshRace(): Promise<void> {
     })().finally(() => {
       applied = true;
     });
-    const waited = await migrationWaitsOn(pool, { migration: migrationPid, refresh: held.pid, gate: gatePid }, () => applied);
+    const waited = await migrationWaitsOn(pool, { migration: migrationPid, refreshes: refreshPids, gate: gatePid }, () => applied);
     console.info(`[refresh-race] the migration ${waited ? 'waited on' : 'never reached'} the refresh's own delete`);
     await gate.query('COMMIT');
     await applying;
@@ -351,7 +369,21 @@ async function runRefreshRace(): Promise<void> {
 
 const REFRESH_RANGES = '_timescaledb_catalog.continuous_aggs_jobs_refresh_ranges';
 
-const RACE_VIEW = 'proxmox_stats_1m';
+/**
+ * The `_1m` rollups the added migrations drop. Only those can be caught mid-refresh: the scenario's
+ * inserts invalidate a raw table, and a `_1h` refresh with nothing invalidated returns before it locks.
+ */
+function droppedRollups(added: string[]): string[] {
+  const candidates = new Set(STATS_SOURCES.map(source => `${source}_1m`));
+  const dropped = new Set<string>();
+  for (const file of added) {
+    const sql = readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8');
+    for (const match of sql.matchAll(/DROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)/gi)) {
+      if (candidates.has(match[1])) dropped.add(match[1]);
+    }
+  }
+  return [...dropped].sort((a, b) => a.localeCompare(b));
+}
 
 /** Starts the view's refresh policy now and waits until it has registered its window and blocks on a lock. */
 async function startRefreshPolicy(pool: Pool, view: string): Promise<{ pid: number } | { reason: string }> {
@@ -382,19 +414,22 @@ async function startRefreshPolicy(pool: Pool, view: string): Promise<{ pid: numb
 }
 
 /**
- * True once the migration waits on the gate, directly or through the cancelled refresh it waits on, and
+ * True once the migration waits on the gate, directly or through a cancelled refresh it waits on, and
  * false if it finishes or 30 seconds pass first.
  */
 async function migrationWaitsOn(
   pool: Pool,
-  pids: { migration: number; refresh: number; gate: number },
+  pids: { migration: number; refreshes: number[]; gate: number },
   finished: () => boolean,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < 300 && !finished(); attempt += 1) {
     const waits = await pool.query<{ waits: boolean }>(
       `SELECT $3::int = ANY(pg_blocking_pids($1))
-           OR ($2::int = ANY(pg_blocking_pids($1)) AND $3::int = ANY(pg_blocking_pids($2))) AS waits`,
-      [pids.migration, pids.refresh, pids.gate]
+           OR EXISTS (
+             SELECT 1 FROM unnest($2::int[]) AS refresh(pid)
+             WHERE refresh.pid = ANY(pg_blocking_pids($1)) AND $3::int = ANY(pg_blocking_pids(refresh.pid))
+           ) AS waits`,
+      [pids.migration, pids.refreshes, pids.gate]
     );
     if (waits.rows[0]?.waits) return true;
     await new Promise(resolve => setTimeout(resolve, 100));

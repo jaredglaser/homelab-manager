@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test';
-import { getHistoricalZFSStatsSchema } from '../schemas';
+import { createZfsNodeSchema, getHistoricalZFSStatsSchema, zfsNodeFormSchema } from '../schemas';
 
 describe('getHistoricalZFSStatsSchema', () => {
   it('defaults seconds to 60', () => {
@@ -24,5 +24,32 @@ describe('getHistoricalZFSStatsSchema', () => {
 
   it('rejects fractional seconds', () => {
     expect(() => getHistoricalZFSStatsSchema.parse({ seconds: 1.5 })).toThrow();
+  });
+});
+
+function firstMessage(result: { error?: { issues: { message: string }[] } }): string | undefined {
+  return result.error?.issues[0]?.message;
+}
+
+describe('the ZFS node schemas', () => {
+  it('turns the form text into what the server receives', () => {
+    expect(zfsNodeFormSchema.parse({ name: ' pve1 ', address: 'pve1.lan', port: ' 2222 ', allowedFrom: '' })).toEqual({
+      name: 'pve1', address: 'pve1.lan', port: 2222, allowedFrom: null,
+    });
+  });
+
+  it('defaults the port on the server', () => {
+    expect(createZfsNodeSchema.parse({ name: 'pve1', address: 'pve1.lan' }).port).toBe(22);
+  });
+
+  it.each([
+    [{ name: '' }, 'Enter a name for this node.'],
+    [{ address: '' }, 'Enter the host name or IP address of the node.'],
+    [{ address: 'a'.repeat(254) }, 'Use 253 characters or fewer.'],
+    [{ allowedFrom: 'a'.repeat(256) }, 'Use 255 characters or fewer.'],
+    [{ port: 0 }, 'Enter a port from 1 to 65535.'],
+    [{ port: 'abc' }, 'Enter a port from 1 to 65535.'],
+  ])('refuses %p on the server in words a user can act on', (override, message) => {
+    expect(firstMessage(createZfsNodeSchema.safeParse({ name: 'pve1', address: 'pve1.lan', ...override }))).toBe(message);
   });
 });
