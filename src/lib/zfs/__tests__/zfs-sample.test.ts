@@ -194,6 +194,22 @@ describe('buildZfsSampleRows', () => {
     expect(tracker.rates(line(5_000_000_000n, 40n))?.readOpsPerSec).toBe(10);
   });
 
+  it('leaves the first sample after a pool is exported and imported again blank, even when its counters are higher than before', () => {
+    const layout = fixtureLayout('2.3.3');
+    const tracker = new ZfsCounterTracker();
+    const lines = fixtureLines('2.3.3', 1);
+    const later = (offsetSeconds: bigint, extraOps: bigint) => lines.map((line) => ({
+      ...line, timestampNs: line.timestampNs + offsetSeconds * 1_000_000_000n, readOps: line.readOps + extraOps,
+    }));
+    buildZfsSampleRows({ host: 'pve1', time: new Date(1), lines, layout, tracker });
+    const exported = buildZfsSampleRows({ host: 'pve1', time: new Date(2), lines: later(1n, 0n).filter((line) => line.pool !== 'tank'), layout, tracker });
+    const imported = buildZfsSampleRows({ host: 'pve1', time: new Date(3), lines: later(2n, 5_000n), layout, tracker });
+
+    expect(byEntity(exported).get('rpool')?.readOpsPerSec).toBe(0);
+    for (const row of imported.filter((row) => row.pool === 'tank')) expect(row.readOpsPerSec).toBeNull();
+    expect(byEntity(imported).get('rpool')?.readOpsPerSec).toBe(5_000);
+  });
+
   it('leaves the first sample blank, and the first after counters reset, instead of a spike or a negative rate', () => {
     const layout = fixtureLayout('2.3.3');
     const tracker = new ZfsCounterTracker();
