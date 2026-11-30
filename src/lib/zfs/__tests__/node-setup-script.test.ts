@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  DISPATCH_ENV_PATH,
   DISPATCH_EXIT_MISSING,
   DISPATCH_EXIT_REFUSED,
   ZFS_DISPATCH_PATH,
@@ -83,6 +84,21 @@ describe('dispatcher', () => {
     expect(result.stderr).toBe('This key may only run the homelab-manager ZFS reads.\n');
   });
 
+  test('runs both commands with a fixed PATH and none of the variables the client sent', () => {
+    const envBinary = join(dir, 'print-env');
+    writeFileSync(envBinary, '#!/bin/sh\nenv\n');
+    chmodSync(envBinary, 0o755);
+    const envDispatcher = join(dir, 'dispatch-env');
+    writeFileSync(envDispatcher, buildDispatcherScript({ influxdb: [envBinary], zpool: [envBinary] }));
+    for (const command of [ZFS_INFLUXDB_COMMAND, ZFS_STATUS_COMMAND]) {
+      const result = Bun.spawnSync(['/bin/sh', envDispatcher], {
+        env: { PATH: '/usr/bin:/bin', SSH_ORIGINAL_COMMAND: command, LANG: 'de_DE.UTF-8', LC_ALL: 'C', LD_PRELOAD: '/tmp/x.so' },
+      });
+      const vars = result.stdout.toString().trim().split('\n').filter((line) => !line.startsWith('PWD='));
+      expect(vars).toEqual([`PATH=${DISPATCH_ENV_PATH}`]);
+    }
+  });
+
   test('exits with the missing status when zpool_influxdb is not installed', () => {
     const result = run(missingDispatcher, ZFS_INFLUXDB_COMMAND);
     expect(result).toEqual({ code: DISPATCH_EXIT_MISSING, stdout: '', stderr: 'zpool_influxdb is not installed on this node.\n' });
@@ -149,8 +165,20 @@ describe('setup script', () => {
   test('removes a stale authorized_keys2 and pins sshd to the one key file for hlm', () => {
     expect(script).toContain('rm -f /var/lib/hlm/.ssh/authorized_keys2');
     expect(script).toContain(`cat > ${ZFS_SSHD_DROP_IN}.new <<'HLM_SSHD'\n${buildSshdDropIn()}HLM_SSHD`);
-    expect(buildSshdDropIn()).toContain('AuthorizedKeysFile /var/lib/hlm/.ssh/authorized_keys');
-    expect(buildSshdDropIn().trimEnd().split('\n').at(-1)).toBe('Match all');
+    expect(buildSshdDropIn()).toBe(`# Installed by homelab-manager. Applies to the hlm user only.
+Match User hlm
+    AuthorizedKeysFile /var/lib/hlm/.ssh/authorized_keys
+    ForceCommand ${ZFS_DISPATCH_PATH}
+    AllowTcpForwarding no
+    AllowStreamLocalForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTTY no
+    PermitTunnel no
+    PasswordAuthentication no
+    KbdInteractiveAuthentication no
+Match all
+`);
     expect(script.indexOf('if ! sshd -t; then')).toBeGreaterThan(script.indexOf(`mv ${ZFS_SSHD_DROP_IN}.new`));
     expect(script.indexOf('if ! sshd -t; then')).toBeLessThan(script.indexOf('systemctl reload ssh'));
   });
@@ -217,6 +245,101 @@ describe('setup script', () => {
     const guard = buildPathGuard(['/usr/local', '/usr/local/libexec', '/usr/local/libexec/homelab-manager', '/var/lib/hlm', '/var/lib/hlm/.ssh']);
     expect(script).toContain(guard);
     expect(script.indexOf(guard)).toBeLessThan(script.indexOf('install -d'));
+  });
+
+  describe('run under umask 0000 against a scratch root, with the system commands stubbed', () => {
+    let root: string;
+    let log: string;
+    let stubs: string;
+
+    const STUBS: Record<string, string> = {
+      id: 'echo 0',
+      getent: 'exit 2',
+      useradd: 'echo "useradd $*" >> "$LOG"',
+      usermod: 'echo "usermod $*" >> "$LOG"',
+      stat: 'case "$*" in *%u*) echo 0 ;; *) exec /usr/bin/stat "$@" ;; esac',
+      install: 'echo "install $*" >> "$LOG"\nargs=""\nwhile [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) args="$args $1"; shift ;; esac; done\nexec /usr/bin/install $args',
+      chown: 'for last; do :; done\necho "mode $(/usr/bin/stat -c %a "$last") $last" >> "$LOG"',
+      chmod: 'for last; do :; done\necho "mode $(/usr/bin/stat -c %a "$last") $last" >> "$LOG"\nexec /bin/chmod "$@"',
+      mv: 'echo "mode $(/usr/bin/stat -c %a "$1") $1" >> "$LOG"\nexec /bin/mv "$@"',
+      sshd: 'case "$1" in -t) if [ -n "${SSHD_BROKEN-}" ]; then echo "/etc/ssh/sshd_config line 3: Bad configuration option: BogusDirective" >&2; exit 255; fi ;; -T) echo "permittty no" ;; esac',
+      systemctl: 'exit 3',
+      'ssh-keygen': 'echo "256 SHA256:scratch root@node (ED25519)"',
+    };
+
+    function scratchScript(): string {
+      return script.replaceAll('/usr/local', `${root}/usr/local`).replaceAll('/var/lib/hlm', `${root}/var/lib/hlm`).replaceAll('/etc/ssh', `${root}/etc/ssh`);
+    }
+
+    function runSetup(env: Record<string, string> = {}) {
+      const path = join(root, 'setup.sh');
+      writeFileSync(path, scratchScript());
+      const result = Bun.spawnSync(['/bin/sh', '-c', 'umask 0000; exec /bin/sh "$0"', path], {
+        env: { PATH: `${stubs}:/usr/bin:/bin`, LOG: log, ...env },
+      });
+      return { code: result.exitCode, stderr: result.stderr.toString(), log: existsSync(log) ? readFileSync(log, 'utf-8') : '' };
+    }
+
+    beforeAll(() => {
+      stubs = join(dir, 'stubs');
+      mkdirSync(stubs);
+      for (const [name, body] of Object.entries(STUBS)) {
+        writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`);
+        chmodSync(join(stubs, name), 0o755);
+      }
+    });
+
+    function freshRoot() {
+      root = mkdtempSync(join(tmpdir(), 'zfs-setup-root-'));
+      log = join(root, 'log');
+      for (const sub of ['usr/local/libexec', 'etc/ssh']) {
+        mkdirSync(join(root, sub), { recursive: true });
+      }
+      for (const sub of ['usr', 'usr/local', 'usr/local/libexec', 'etc', 'etc/ssh']) chmodSync(join(root, sub), 0o755);
+      writeFileSync(join(root, 'etc/ssh/ssh_host_ed25519_key.pub'), 'ssh-ed25519 AAAA host\n');
+    }
+
+    test('never leaves a file it writes open to other users, and ends with the modes and owners it sets', () => {
+      freshRoot();
+      try {
+        const result = runSetup();
+        expect(result.code).toBe(0);
+        const seen = result.log.split('\n').filter((line) => line.startsWith('mode '));
+        expect(seen.length).toBeGreaterThanOrEqual(6);
+        for (const line of seen) {
+          const mode = Number.parseInt(line.split(' ')[1], 8);
+          expect({ line, writableByOthers: (mode & 0o022) !== 0 }).toEqual({ line, writableByOthers: false });
+        }
+        const mode = (path: string) => (statSync(join(root, path)).mode & 0o7777).toString(8);
+        expect({
+          dispatcher: mode('usr/local/libexec/homelab-manager/zfs-read'),
+          home: mode('var/lib/hlm'),
+          ssh: mode('var/lib/hlm/.ssh'),
+          authorizedKeys: mode('var/lib/hlm/.ssh/authorized_keys'),
+          dropIn: mode('etc/ssh/sshd_config.d/homelab-manager-hlm.conf'),
+        }).toEqual({ dispatcher: '755', home: '755', ssh: '755', authorizedKeys: '644', dropIn: '644' });
+        expect(result.log).toContain(`install -d -o root -g root -m 0755 ${root}/var/lib/hlm ${root}/var/lib/hlm/.ssh\n`);
+        expect(result.log).toContain(`install -d -o root -g root -m 0755 ${root}/usr/local/libexec/homelab-manager\n`);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('stops before changing anything when the sshd settings are already broken, and says so', () => {
+      freshRoot();
+      try {
+        const result = runSetup({ SSHD_BROKEN: '1' });
+        expect(result).toEqual({
+          code: 1,
+          stderr: '/etc/ssh/sshd_config line 3: Bad configuration option: BogusDirective\nThe current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.\n',
+          log: '',
+        });
+        expect(existsSync(join(root, 'var/lib/hlm'))).toBe(false);
+        expect(existsSync(join(root, 'usr/local/libexec/homelab-manager'))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   test('ends by printing the ed25519 host key fingerprint', () => {

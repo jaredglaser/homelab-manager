@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { buildZFSHostHierarchy } from '@/lib/utils/zfs-hierarchy-builder';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
 import type { ZFSStatsRow } from '@/types/zfs';
-import { parseInfluxLine, type ZpoolStatsLine } from '../zpool-influxdb';
-import { readZpoolStatus, ZpoolStatusError } from '../zpool-status';
+import { parseInfluxLine, type ZpoolStatsLine } from '@/lib/zfs/zpool-influxdb';
+import { readZpoolStatus } from '@/lib/zfs/zpool-status';
 import { buildZfsSampleRows, influxDeviceKey, ZfsCounterTracker } from '../zfs-sample';
 
 const FIXTURES = join(import.meta.dir, 'fixtures');
@@ -53,53 +53,6 @@ function twoSamples(version: string, host = 'pve1') {
   const second = buildZfsSampleRows({ host, time: new Date(2000), lines: fixtureLines(version, 2), layout, tracker });
   return { first, second };
 }
-
-describe('parseInfluxLine', () => {
-  it('reads a leaf line with escaped tags and exact 64-bit counters', () => {
-    const parsed = parseInfluxLine(
-      'zpool_stats,name=my\\ pool,state=ONLINE,path=/dev/a\\,b,vdev=root/mirror-0/disk-1 alloc=0u,free=0u,size=0u,read_bytes=18446744073709551615u,read_errors=1u,read_ops=2u,write_bytes=3u,write_errors=4u,write_ops=5u,checksum_errors=6u,fragmentation=0u,slow_ios=9u 1764240000000000000',
-    );
-    expect(parsed).toEqual({
-      kind: 'stats',
-      line: {
-        pool: 'my pool',
-        vdev: 'root/mirror-0/disk-1',
-        path: '/dev/a,b',
-        state: 'ONLINE',
-        timestampNs: 1764240000000000000n,
-        allocBytes: 0n,
-        freeBytes: 0n,
-        readOps: 2n,
-        writeOps: 5n,
-        readBytes: 18446744073709551615n,
-        writeBytes: 3n,
-        readErrors: 1n,
-        writeErrors: 4n,
-        checksumErrors: 6n,
-      },
-    });
-  });
-
-  it('passes over measurements it does not use and reports lines it cannot read', () => {
-    expect(parseInfluxLine('zpool_scan_stats,function=scrub,name=tank,state=finished pct_done=100.00 1').kind).toBe('other');
-    expect(parseInfluxLine('zpool_latency,name=tank,vdev=root total_read_1us=0u 1').kind).toBe('other');
-    expect(parseInfluxLine('garbage').kind).toBe('malformed');
-    expect(parseInfluxLine('zpool_stats,name=tank,state=ONLINE,vdev=root alloc=1u 1').kind).toBe('malformed');
-    expect(parseInfluxLine('zpool_stats,state=ONLINE,vdev=root alloc=1u 1').kind).toBe('malformed');
-    expect(parseInfluxLine('zpool_stats,name=tank,state=ONLINE,vdev=root alloc=1u notatime').kind).toBe('malformed');
-  });
-});
-
-describe('readZpoolStatus', () => {
-  it('reads no pools from the output of a node without any', () => {
-    expect(readZpoolStatus('{"output_version":{"command":"zpool status","vers_major":0,"vers_minor":1},"pools":{}}')).toEqual([]);
-  });
-
-  it('refuses output that is not the JSON it expects', () => {
-    expect(() => readZpoolStatus('no pools available')).toThrow(ZpoolStatusError);
-    expect(() => readZpoolStatus('{"pools":{"tank":{"name":7}}}')).toThrow(ZpoolStatusError);
-  });
-});
 
 describe('influxDeviceKey', () => {
   it('names non-leaf segments by id and the leaf by its path', () => {

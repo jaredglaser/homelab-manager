@@ -9,6 +9,9 @@ export const ZFS_STATUS_COMMAND = 'zpool status -j --json-int';
 export const DISPATCH_EXIT_MISSING = 127;
 export const DISPATCH_EXIT_REFUSED = 126;
 
+/** The only variable the ZFS commands get, so none the client sends (LANG, LC_*) reaches them. */
+export const DISPATCH_ENV_PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
+
 export interface DispatcherPaths {
   /** Proxmox links it into /bin. Upstream packages install it under /usr/lib/zfs-linux. */
   influxdb: readonly string[];
@@ -36,14 +39,14 @@ export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHE
 case "\${SSH_ORIGINAL_COMMAND-}" in
   '${ZFS_INFLUXDB_COMMAND}')
     for bin in ${pathList(paths.influxdb)}; do
-      if [ -x "$bin" ]; then exec "$bin" --no-histograms; fi
+      if [ -x "$bin" ]; then exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$bin" --no-histograms; fi
     done
     echo 'zpool_influxdb is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
     ;;
   '${ZFS_STATUS_COMMAND}')
     for bin in ${pathList(paths.zpool)}; do
-      if [ -x "$bin" ]; then exec "$bin" status -j --json-int; fi
+      if [ -x "$bin" ]; then exec /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$bin" status -j --json-int; fi
     done
     echo 'zpool is not installed on this node.' >&2
     exit ${DISPATCH_EXIT_MISSING}
@@ -133,6 +136,8 @@ export function buildSetupScript(input: SetupScriptInput): string {
   return `#!/bin/sh
 # homelab-manager: read-only ZFS access for ${input.nodeName}. Run as root.
 set -eu
+# Every file starts private to root and gets its final mode after it is written, so no other user can open it in between.
+umask 077
 fail() {
   echo "$1" >&2
   exit 1
@@ -145,6 +150,7 @@ if getent passwd ${user} >/dev/null; then
   [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] || fail 'A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.'
 fi
 ${buildPathGuard(['/usr/local', '/usr/local/libexec', dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
+sshd -t || fail 'The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.'
 install -d -o root -g root -m 0755 ${dispatchDir}
 rm -f ${ZFS_DISPATCH_PATH}.new
 cat > ${ZFS_DISPATCH_PATH}.new <<'HLM_DISPATCH'
