@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test'
 import { render, screen, waitFor, within, act } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -19,7 +19,9 @@ mockModule<typeof import('@/data/git-tokens.functions')>('@/data/git-tokens.func
   revokeGitToken: mock(() => Promise.resolve()),
 }))
 
-import { AuthManagementCard } from '@/components/settings/AuthManagementCard'
+import { AuthManagementCard, GenerateTokenDialog } from '@/components/settings/AuthManagementCard'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { mockModule } from '@/lib/test/mock-module';
 
 function makeQueryClient() {
@@ -350,17 +352,78 @@ describe('AuthManagementCard', () => {
       expect(gitFns().createGitToken).toHaveBeenCalledWith({ data: { label: 'My token' } })
     })
 
-    it('keeps Generate disabled and sends nothing for an empty or whitespace-only label', async () => {
+    it('keeps Generate on for an empty or whitespace-only label, and pressing it asks for a label and sends nothing', async () => {
       const user = setupUser()
       await openDialog(user)
-      expect(generateButton().disabled).toBe(true)
+      expect(generateButton().disabled).toBe(false)
       await user.click(generateButton())
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter a label for this token.')
+      expect(document.activeElement).toBe(screen.getByLabelText('Token label'))
       await user.type(screen.getByLabelText('Token label'), '   ')
-      expect(generateButton().disabled).toBe(true)
       await user.click(generateButton())
       expect(gitFns().createGitToken).not.toHaveBeenCalled()
-      await user.type(screen.getByLabelText('Token label'), 'x')
-      expect(generateButton().disabled).toBe(false)
+      expect(screen.getByRole('alert').textContent).toBe('Enter a label for this token.')
+    })
+
+    it('clears the message from Generate as a label is typed, without leaving the field', async () => {
+      const user = setupUser()
+      await openDialog(user)
+      await user.click(generateButton())
+      await screen.findByRole('alert')
+      const input = screen.getByLabelText('Token label')
+      await user.type(input, 'ci')
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      expect(document.activeElement).toBe(input)
+    })
+
+    it('runs the same check for Enter in the label field', async () => {
+      const user = setupUser()
+      await openDialog(user)
+      await user.type(screen.getByLabelText('Token label'), '  {Enter}')
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter a label for this token.')
+      expect(gitFns().createGitToken).not.toHaveBeenCalled()
+      await user.type(screen.getByLabelText('Token label'), 'ci{Enter}')
+      await waitFor(() => expect(gitFns().createGitToken).toHaveBeenCalledWith({ data: { label: 'ci' } }))
+    })
+
+    it('puts a label the server rejected under the field and clears it when the label is edited', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      gitFns().createGitToken.mockImplementationOnce(() => Promise.reject(new TaggedServerError('invalid_input', 'server copy', 'label')))
+      const user = setupUser()
+      await openDialog(user)
+      await user.type(screen.getByLabelText('Token label'), 'ci')
+      await user.click(generateButton())
+      expect((await screen.findByRole('alert')).textContent).toBe('The value for "Label" was not accepted. Check it and try again.')
+      expect(screen.getByLabelText('Token label').getAttribute('aria-invalid')).toBe('true')
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Token label')))
+      await user.type(screen.getByLabelText('Token label'), '2')
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      errorSpy.mockRestore()
+    })
+
+    it('explains a label longer than the server allows and sends nothing', async () => {
+      const user = setupUser()
+      await openDialog(user)
+      await user.click(screen.getByLabelText('Token label'))
+      await user.paste('x'.repeat(101))
+      await user.tab()
+      expect((await screen.findByText('Use 100 characters or fewer.')).getAttribute('role')).toBe('alert')
+      expect(screen.getByLabelText('Token label').getAttribute('aria-invalid')).toBe('true')
+      await user.click(generateButton())
+      expect(gitFns().createGitToken).not.toHaveBeenCalled()
+    })
+
+    it('says so when the token could not be generated, without the server text', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      gitFns().createGitToken.mockImplementationOnce(() => Promise.reject(new Error('relation "git_tokens" does not exist')))
+      const user = setupUser()
+      await openDialog(user)
+      await user.type(screen.getByLabelText('Token label'), 'My token')
+      await user.click(generateButton())
+      expect(await screen.findByText('The token could not be generated. Try again.')).toBeDefined()
+      expect(screen.queryByText(/git_tokens/)).toBeNull()
+      expect(screen.getByLabelText<HTMLInputElement>('Token label').value).toBe('My token')
+      errorSpy.mockRestore()
     })
 
     it('locks the dialog while the token is being generated', async () => {
@@ -377,6 +440,35 @@ describe('AuthManagementCard', () => {
       expect(spinnerBtn.hasAttribute('disabled')).toBe(true)
       await user.click(spinnerBtn)
       expect(gitFns().createGitToken).toHaveBeenCalledTimes(1)
+    })
+
+    it('shows the same refused label again after an attempt in between succeeded', async () => {
+      const user = setupUser()
+      const refusal: ServerFailureCopy = { message: 'The value for "Label" was not accepted. Check it and try again.', field: 'label' }
+      const onGenerate = mock(() => Promise.resolve<ServerFailureCopy | null>(refusal))
+      render(<GenerateTokenDialog open onClose={() => undefined} onGenerate={onGenerate} isGenerating={false} newToken={null} />)
+      await user.type(screen.getByLabelText('Token label'), 'ci')
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      await screen.findByRole('alert')
+      onGenerate.mockImplementation(() => Promise.resolve(null))
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+      onGenerate.mockImplementation(() => Promise.resolve(refusal))
+      await user.click(screen.getByRole('button', { name: 'Generate' }))
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal.message)
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Token label')))
+      expect(onGenerate).toHaveBeenCalledTimes(3)
+    })
+
+    it('sends one request when Generate is pressed twice before the first settles, while the parent has not yet marked it busy', async () => {
+      const user = setupUser()
+      const onGenerate = mock(() => new Promise<ServerFailureCopy | null>(() => undefined))
+      render(<GenerateTokenDialog open onClose={() => undefined} onGenerate={onGenerate} isGenerating={false} newToken={null} />)
+      await user.type(screen.getByLabelText('Token label'), 'My token')
+      const generate = screen.getByRole('button', { name: 'Generate' })
+      await user.click(generate)
+      await user.click(generate)
+      expect(onGenerate).toHaveBeenCalledTimes(1)
     })
 
     it('stays open on Escape while the token is being generated', async () => {

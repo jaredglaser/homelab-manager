@@ -1,5 +1,10 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
+import { FormProvider, useForm, useWatch, type FieldValues, type UseFormReturn } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
+import { useFocusRefusedField } from '@/components/ui/field'
+import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -11,8 +16,24 @@ import ZfsSetupStep from '@/components/settings/wizard-steps/ZfsSetupStep'
 import ComposeFileStep from '@/components/settings/wizard-steps/ComposeFileStep'
 import ConfigurationStep from '@/components/settings/wizard-steps/ConfigurationStep'
 import VerifyConnectionStep from '@/components/settings/wizard-steps/VerifyConnectionStep'
+import {
+  ADD_HOST_FORM_DEFAULTS,
+  capabilitiesStepSchema,
+  firstContactAgentUrl,
+  verifyStepSchema,
+  zfsSetupStepSchema,
+  type AddHostFormValues,
+  type CapabilitiesStepValues,
+  type VerifyStepValues,
+  type ZfsSetupStepValues,
+} from '@/components/settings/add-host-form'
 
 const WIZARD_STEPS = ['Capabilities', 'ZFS Setup', 'Compose File', 'Configuration', 'Verify Connection'] as const
+
+function stepsFor(zfs: boolean): string[] {
+  if (zfs) return [...WIZARD_STEPS]
+  return [WIZARD_STEPS[0], WIZARD_STEPS[2], WIZARD_STEPS[3], WIZARD_STEPS[4]]
+}
 
 export interface PendingHostState {
   id: number
@@ -24,11 +45,12 @@ export interface PendingHostState {
 interface AddHostWizardProps {
   isCreating: boolean
   isProvisioning: boolean
-  createError: string | null
   provisionError: TlsFailureGuidance | null
   pendingHost: PendingHostState | null
-  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => void
-  onVerify: (hostId: number, agentUrl: string) => void
+  /** Settles with the server's refusal, or null once the pending host exists. */
+  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => Promise<ServerFailureCopy | null>
+  /** Settles with a refusal of the agent address, or null. Every other failure arrives as `provisionError`. */
+  onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
 }
@@ -38,10 +60,23 @@ function parseGatedId(enabled: boolean, raw: string): number | undefined {
   return Number(raw)
 }
 
+function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
+  form: UseFormReturn<T, unknown, T>
+  onSubmit: (values: T) => Promise<void> | void
+  children: ReactNode
+}>) {
+  return (
+    <FormProvider {...form}>
+      <form noValidate className="flex flex-col gap-4" onSubmit={(event) => { void form.handleSubmit(onSubmit)(event) }}>
+        {children}
+      </form>
+    </FormProvider>
+  )
+}
+
 export default function AddHostWizard({
   isCreating,
   isProvisioning,
-  createError,
   provisionError,
   pendingHost,
   onCreateHost,
@@ -50,24 +85,36 @@ export default function AddHostWizard({
   onDiscard,
 }: AddHostWizardProps) {
   const [activeStep, setActiveStep] = useState(0)
-  const [docker, setDocker] = useState(true)
-  const [zfs, setZfs] = useState(false)
-  const [hlmZfsUid, setHlmZfsUid] = useState('')
-  const [hlmZfsGid, setHlmZfsGid] = useState('')
-  const [dockerGid, setDockerGid] = useState('')
-  const [name, setName] = useState('')
-  const [agentHost, setAgentHost] = useState('')
-  const [agentPort, setAgentPort] = useState('9090')
+  // What each step's Next accepted, which the files in the later steps are made from.
+  const [values, setValues] = useState<AddHostFormValues>(ADD_HOST_FORM_DEFAULTS)
+  const [createRefusal, setCreateRefusal] = useState<ServerFailureCopy | null>(null)
+  const { name, docker, zfs, hlmZfsUid, hlmZfsGid, dockerGid } = values
 
-  const visibleSteps = useMemo(() => {
-    if (zfs) return [...WIZARD_STEPS]
-    return [WIZARD_STEPS[0], WIZARD_STEPS[2], WIZARD_STEPS[3], WIZARD_STEPS[4]]
-  }, [zfs])
+  // The step forms live here rather than in the steps, so a step left and returned to keeps its values, messages and submitted state.
+  const capabilitiesForm = useForm<CapabilitiesStepValues, unknown, CapabilitiesStepValues>({
+    mode: 'onTouched',
+    resolver: zodResolver(capabilitiesStepSchema),
+    defaultValues: { name: ADD_HOST_FORM_DEFAULTS.name, docker: ADD_HOST_FORM_DEFAULTS.docker, zfs: ADD_HOST_FORM_DEFAULTS.zfs },
+  })
+  const zfsForm = useForm<ZfsSetupStepValues, unknown, ZfsSetupStepValues>({
+    mode: 'onTouched',
+    resolver: zodResolver(zfsSetupStepSchema(docker)),
+    defaultValues: { hlmZfsUid: '', hlmZfsGid: '', dockerGid: '' },
+  })
+  const verifyForm = useForm<VerifyStepValues, unknown, VerifyStepValues>({
+    mode: 'onTouched',
+    resolver: zodResolver(verifyStepSchema),
+    defaultValues: { agentHost: ADD_HOST_FORM_DEFAULTS.agentHost, agentPort: ADD_HOST_FORM_DEFAULTS.agentPort },
+  })
+  const zfsChecked = useWatch({ control: capabilitiesForm.control, name: 'zfs' })
+  useFocusRefusedField(verifyForm, isProvisioning)
 
+  const visibleSteps = useMemo(() => stepsFor(zfsChecked), [zfsChecked])
   const currentStepName = visibleSteps[activeStep]
+  const busy = isCreating || isProvisioning
 
   const agentStackConfig = useMemo(() => ({
-    hostName: name.trim(),
+    hostName: name,
     agentTrustedPubkey: pendingHost ? JSON.stringify(pendingHost.publicJwk) : '',
     agentImage: getAgentImage(),
     capabilities: { docker, zfs },
@@ -94,150 +141,137 @@ export default function AddHostWizard({
     }
   }, [agentStackConfig, pendingHost])
 
-  function handleNext() {
-    const targetStep = visibleSteps[activeStep + 1]
-    if (targetStep === 'Compose File') {
-      onCreateHost(name.trim(), { docker, zfs })
+  async function advance(next: AddHostFormValues) {
+    setValues(next)
+    setActiveStep(activeStep + 1)
+    if (stepsFor(next.zfs)[activeStep + 1] !== 'Compose File') return
+    setCreateRefusal(null)
+    const refusal = await onCreateHost(next.name, { docker: next.docker, zfs: next.zfs })
+    if (!refusal) return
+    if (refusal.field === 'name') {
+      // The name field must be on screen before setError can focus it.
+      flushSync(() => setActiveStep(0))
+      capabilitiesForm.setError('name', { type: 'server', message: refusal.message }, { shouldFocus: true })
+    } else {
+      setCreateRefusal(refusal)
     }
-    setActiveStep((prev) => Math.min(prev + 1, visibleSteps.length - 1))
   }
 
-  function handleBack() {
-    setActiveStep((prev) => Math.max(prev - 1, 0))
-  }
-
-  function handleVerify() {
-    if (!pendingHost || !canVerify || isProvisioning) return
-    onVerify(pendingHost.id, `http://${agentHost.trim()}:${portNumber}`)
+  async function handleVerify(step: VerifyStepValues) {
+    if (!pendingHost || isProvisioning) return
+    const refusal = await onVerify(pendingHost.id, firstContactAgentUrl(step))
+    if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
   function handleReset() {
     onDiscard()
     setActiveStep(0)
-    setDocker(true)
-    setZfs(false)
-    setHlmZfsUid('')
-    setHlmZfsGid('')
-    setDockerGid('')
-    setName('')
-    setAgentHost('')
-    setAgentPort('9090')
+    setValues(ADD_HOST_FORM_DEFAULTS)
+    setCreateRefusal(null)
+    capabilitiesForm.reset()
+    zfsForm.reset()
+    verifyForm.reset()
   }
 
-  const canProceedFromCapabilities = (docker || zfs) && name.trim().length > 0
-  const isNonNegativeInt = (v: string) => /^\d+$/.test(v.trim())
-  const canProceedFromZfs = isNonNegativeInt(hlmZfsUid) && isNonNegativeInt(hlmZfsGid)
-    && (!docker || isNonNegativeInt(dockerGid))
-
-  // First contact is always plain HTTP: the scheme is not an operator choice, so the URL is composed here.
-  // Bracketed IPv6 literals are accepted and stay bracketed in the URL so new URL() parses the host.
-  const AGENT_HOST_PATTERN = /^[a-zA-Z0-9._-]+$/
-  const AGENT_HOST_IPV6_PATTERN = /^\[[0-9a-fA-F:.]+\]$/
-  const isValidAgentHost = (host: string) => AGENT_HOST_PATTERN.test(host) || AGENT_HOST_IPV6_PATTERN.test(host)
-  const portNumber = Number(agentPort.trim())
-  const canVerify = !!pendingHost
-    && agentHost.trim().length > 0
-    && isValidAgentHost(agentHost.trim())
-    && Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
-
-  return (
-    <div className="flex flex-col gap-4 pt-4 border-t border-border">
-      <p className="text-sm font-medium">Add Host</p>
-
-      <Stepper steps={visibleSteps} activeStep={activeStep} />
-
-      <div className="min-h-[200px]">
-        {currentStepName === 'Capabilities' && (
-          <CapabilitiesStep
-            name={name}
-            docker={docker}
-            zfs={zfs}
-            onNameChange={setName}
-            onDockerChange={setDocker}
-            onZfsChange={setZfs}
-          />
-        )}
-
-        {currentStepName === 'ZFS Setup' && (
-          <ZfsSetupStep
-            docker={docker}
-            hlmZfsUid={hlmZfsUid}
-            hlmZfsGid={hlmZfsGid}
-            dockerGid={dockerGid}
-            onHlmZfsUidChange={setHlmZfsUid}
-            onHlmZfsGidChange={setHlmZfsGid}
-            onDockerGidChange={setDockerGid}
-          />
-        )}
-
-        {currentStepName === 'Compose File' && (
-          <div className="flex flex-col gap-2">
-            {createError && (
-              <Alert variant="error">
-                <AlertDescription>{createError}</AlertDescription>
-              </Alert>
-            )}
-            {isCreating ? (
-              <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="size-3.5" />
-                Generating this host's keypair…
-              </div>
-            ) : composeYaml ? (
-              <ComposeFileStep composeYaml={composeYaml} />
-            ) : !createError ? (
-              <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
-            ) : null}
-          </div>
-        )}
-
-        {currentStepName === 'Configuration' && (
-          <ConfigurationStep envFile={envFile ?? ''} />
-        )}
-
-        {currentStepName === 'Verify Connection' && (
-          <VerifyConnectionStep
-            agentHost={agentHost}
-            agentPort={agentPort}
-            isProvisioning={isProvisioning}
-            canVerify={canVerify}
-            error={provisionError}
-            onAgentHostChange={setAgentHost}
-            onAgentPortChange={setAgentPort}
-            onVerify={handleVerify}
-            onCancel={onCancelVerify}
-          />
-        )}
-      </div>
-
-      <div className="flex justify-between">
-        <div>
+  function footer(next: 'submit' | (() => void) | null, submitting = false) {
+    return (
+      <div className="flex items-start justify-between gap-2">
+        <div className="shrink-0">
           {activeStep > 0 && (
-            <Button size="sm" variant="ghost" className="text-foreground" onClick={handleBack} disabled={isCreating || isProvisioning}>
+            <Button size="sm" variant="ghost" className="text-foreground" onClick={() => setActiveStep(activeStep - 1)} disabled={busy}>
               Back
             </Button>
           )}
         </div>
-        <div className="flex gap-2">
-          <Button size="sm" variant="ghost" className="text-foreground" onClick={handleReset} disabled={isCreating || isProvisioning}>
+        <div className="flex min-w-0 items-start gap-2">
+          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
             Reset
           </Button>
-          {currentStepName !== 'Verify Connection' && (
+          {next !== null && (
             <Button
               requires="admin"
               size="sm"
-              onClick={handleNext}
-              disabled={
-                isCreating
-                || (currentStepName === 'Capabilities' && !canProceedFromCapabilities)
-                || (currentStepName === 'ZFS Setup' && !canProceedFromZfs)
-                || (currentStepName === 'Compose File' && !pendingHost)
-              }
+              className="shrink-0"
+              type={next === 'submit' ? 'submit' : 'button'}
+              onClick={next === 'submit' ? undefined : next}
+              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
             >
               Next
             </Button>
           )}
         </div>
       </div>
+    )
+  }
+
+  let step: ReactNode
+  if (currentStepName === 'Capabilities') {
+    step = (
+      <StepForm form={capabilitiesForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
+        <div className="min-h-[200px]"><CapabilitiesStep /></div>
+        {footer('submit', capabilitiesForm.formState.isSubmitting)}
+      </StepForm>
+    )
+  } else if (currentStepName === 'ZFS Setup') {
+    step = (
+      <StepForm form={zfsForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
+        <div className="min-h-[200px]"><ZfsSetupStep docker={docker} /></div>
+        {footer('submit', zfsForm.formState.isSubmitting)}
+      </StepForm>
+    )
+  } else if (currentStepName === 'Verify Connection') {
+    step = (
+      <StepForm form={verifyForm} onSubmit={handleVerify}>
+        <div className="min-h-[200px]">
+          <VerifyConnectionStep
+            isProvisioning={isProvisioning}
+            isSubmitting={verifyForm.formState.isSubmitting}
+            canVerify={!!pendingHost}
+            error={provisionError}
+            onCancel={onCancelVerify}
+          />
+        </div>
+        {footer(null)}
+      </StepForm>
+    )
+  } else {
+    step = (
+      <div className="flex flex-col gap-4">
+        <div className="min-h-[200px]">
+          {currentStepName === 'Compose File' && (
+            <div className="flex flex-col gap-2">
+              {createRefusal && (
+                <Alert variant="error">
+                  <AlertDescription>{createRefusal.message}</AlertDescription>
+                </Alert>
+              )}
+              {isCreating ? (
+                <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  Generating this host's keypair…
+                </div>
+              ) : composeYaml ? (
+                <ComposeFileStep composeYaml={composeYaml} />
+              ) : createRefusal ? null : (
+                <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
+              )}
+            </div>
+          )}
+
+          {currentStepName === 'Configuration' && (
+            <ConfigurationStep envFile={envFile ?? ''} />
+          )}
+        </div>
+        {footer(() => setActiveStep(activeStep + 1))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4 pt-4 border-t border-border">
+      <p className="text-sm font-medium">Add Host</p>
+      <Stepper steps={visibleSteps} activeStep={activeStep} />
+      {step}
     </div>
   )
 }

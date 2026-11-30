@@ -4,6 +4,8 @@ LOCK="${HLM_HEAVY_LOCK:-/home/claude/work/heavy.lock}"
 WAIT_SECONDS="${HLM_HEAVY_WAIT_SECONDS:-600}"
 RUN_SECONDS="${HLM_HEAVY_RUN_SECONDS:-1200}"
 
+source "$(dirname "${BASH_SOURCE[0]}")/docker-start.sh"
+
 [ $# -gt 0 ] || { echo "Usage: scripts/cloud/heavy.sh <command...>" >&2; exit 64; }
 minutes() { awk -v s="$1" 'BEGIN { printf "%g", s / 60 }'; }
 
@@ -39,6 +41,8 @@ if ! flock -n 9; then
   fi
 fi
 printf '%s %s %s\n' "$$" "$(date +%s)" "$*" >"$LOCK.holder"
+
+hlm_ensure_docker || echo "Docker did not start (see $DOCKERD_LOG). Running the command anyway." >&2
 
 # fd 9 is closed for the command, so a daemon it leaves behind cannot keep holding the lock.
 timeout -k 10 "$RUN_SECONDS" "$@" 9>&-
