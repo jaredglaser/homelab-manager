@@ -186,6 +186,26 @@ describe('ZfsNodeManager', () => {
     await s.manager[Symbol.asyncDispose]();
   });
 
+  test.each([
+    ['address', { address: '10.0.0.9' }, (target: { host: string; port: number }) => target.host, '10.0.0.9'],
+    ['port', { port: 2222 }, (target: { host: string; port: number }) => target.port, 2222],
+  ] as const)('reconnects to the new %s when it changes', async (_label, change, read, expected) => {
+    const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK_STATUS, stderr: '' } });
+    const s = setup(transport);
+    s.setNodes([node()]);
+    await s.manager.reconcile();
+    await waitForCondition(() => transport.sessions.length === 1);
+
+    s.setNodes([node(change)]);
+    await s.manager.reconcile();
+    await waitForCondition(() => transport.sessions.length === 2);
+
+    expect(transport.sessions[0].closed).toBe(true);
+    expect(read(transport.attempts[1].target)).toBe(expected);
+    expect(s.created).toHaveLength(2);
+    await s.manager[Symbol.asyncDispose]();
+  });
+
   test('stops every node on shutdown', async () => {
     const transport = new FakeZfsTransport({ status: { code: 0, stdout: TANK_STATUS, stderr: '' }, influx: () => null });
     const s = setup(transport);
