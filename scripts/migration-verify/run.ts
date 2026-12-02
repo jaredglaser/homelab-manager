@@ -3,10 +3,14 @@
  * Runs migrations/ against a real TimescaleDB and asserts the result.
  *
  * Scenarios:
- *   fresh       apply every migration to an empty database, assert the schema
+ *   fresh       apply every migration to an empty database, assert the schema, and that each
+ *               migration numbered 056 or later, applied alone, left every rollup on a scheduled
+ *               refresh and rebuilt an empty rollup in place instead of adding a version beside it
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
- *               nothing was lost and the aggregation rules and retention still hold
+ *               nothing was lost and the aggregation rules and retention still hold, and that no
+ *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
+ *               rollup that held rows, gave an hourly one retention, or left one without a scheduled refresh
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -25,7 +29,8 @@
  * migrations directory relative to itself, so the pre-upgrade state is produced
  * by the runner as it existed at the base commit rather than by a reimplementation.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
@@ -58,8 +63,14 @@ import {
   assertTierColumnCoverage,
   assertWeightedRollup,
   captureRowCounts,
+  captureSourceColumns,
+  fillAddedSourceColumns,
+  readGovernedRollups,
+  readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
+import { migrationNumber, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import type { GovernedRollup, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
@@ -101,10 +112,12 @@ async function runFresh(): Promise<void> {
   const checks = new Checks('fresh');
   const pool = await freshDatabase('fresh');
   try {
+    const files = migrationFiles(REPO_ROOT);
+    await applyCheckingRollupRule(pool, checks, files, files);
     await runMigrations(asDatabaseClient(pool));
 
     const applied = await appliedMigrations(pool);
-    checks.sameSet('every migration file was applied', applied, migrationFiles(REPO_ROOT));
+    checks.sameSet('every migration file was applied', applied, files);
 
     await assertSchema(pool, checks);
     await assertReadInvariantConstraints(pool, checks);
@@ -154,12 +167,14 @@ async function runUpgrade(): Promise<void> {
     checks.sameSet('base revision applied its own migrations', ledgerBefore, baseFiles);
 
     await seed(pool);
+    const baseColumns = await captureSourceColumns(pool);
     const before = await captureRowCounts(pool);
     console.info(`[upgrade] seeded ${Object.values(before).reduce((a, b) => a + b, 0)} rows`);
 
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
+    await applyCheckingRollupRule(pool, checks, headFiles, added);
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -182,6 +197,7 @@ async function runUpgrade(): Promise<void> {
       await assertNullInvariantRepair(pool, checks);
     }
     await assertIdleContainerIdentity(pool, checks);
+    await fillAddedSourceColumns(pool, checks, baseColumns);
 
     // Seeded only now: the base schema has no rate columns. After the row-count snapshot, so the
     // preserved-row checks compare like with like.
@@ -402,16 +418,62 @@ async function migrationWaitsOn(
   return false;
 }
 
-/** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
-async function refreshRollups(pool: Pool): Promise<void> {
-  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
-    for (const [view, from] of [[`${source}_1m`, source], [`${source}_1h`, `${source}_1m`]]) {
-      const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${from}`);
-      const startAt = start.rows[0]?.start;
-      if (!startAt) continue;
-      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
-      await pool.query(`CALL refresh_continuous_aggregate('${view}', '${startAt.toISOString()}'::timestamptz, now())`);
+/** The refresh policies only reach 6 hours and 3 days back, so every rollup is refreshed over all of its source here, parents first. */
+async function refreshRollups(pool: Pool): Promise<GovernedRollup[]> {
+  const { governed } = await readGovernedRollups(pool);
+  for (const rollup of governed) {
+    const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${rollup.source}`);
+    const startAt = start.rows[0]?.start;
+    if (!startAt) continue;
+    // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+    await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', '${startAt.toISOString()}'::timestamptz, now())`);
+  }
+  return governed;
+}
+
+async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[]): Promise<Map<string, RollupState>> {
+  const states = new Map<string, RollupState>();
+  for (const rollup of governed) {
+    const count = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${rollup.materialization}`);
+    states.set(rollup.materialization, { view: rollup.view, root: rollup.root, rows: Number(count.rows[0]?.rows) });
+  }
+  return states;
+}
+
+/** Refreshes every rollup over all of its source first, so a migration that empties one has rows to lose. */
+async function captureRollups(pool: Pool): Promise<Map<string, RollupState>> {
+  return await readRollupStates(pool, await refreshRollups(pool));
+}
+
+/**
+ * Applies the chosen head migrations through the head's own runner, pointed at a directory holding only
+ * those files, so a pre-rule rebuild is not blamed on a later file and each later file is checked alone.
+ */
+async function applyHeadMigrations(headFiles: readonly string[], include: (file: string) => boolean, db: DatabaseClient): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), 'migration-verify-'));
+  try {
+    for (const file of headFiles.filter(include)) {
+      symlinkSync(join(REPO_ROOT, 'migrations', file), join(scratch, file));
     }
+    await runMigrations(db, scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Applies the files before the rule together, then each later one from `files` alone, checking every rollup after it. */
+async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: readonly string[], files: readonly string[]): Promise<void> {
+  const governedFiles = files.filter(file => migrationNumber(file) >= ROLLUP_RULE_STARTS_AT);
+  if (governedFiles.length === 0) return;
+  await applyHeadMigrations(headFiles, file => migrationNumber(file) < ROLLUP_RULE_STARTS_AT, asDatabaseClient(pool));
+  for (const file of governedFiles) {
+    const before = await captureRollups(pool);
+    await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
+    const { governed, unreadable } = await readGovernedRollups(pool);
+    const after = await readRollupStates(pool, governed);
+    const problems = [...rollupProblems(before, after, governed, await readPolicyJobs(pool)), ...unreadable];
+    checks.record(`${file} keeps every stats rollup, its rows and its scheduled refresh`, problems.length === 0, problems.join('; '));
+    if (problems.length > 0) checks.report();
   }
 }
 
