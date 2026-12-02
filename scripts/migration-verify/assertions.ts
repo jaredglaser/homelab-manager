@@ -633,7 +633,7 @@ export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: B
     for (const { column_name: column, data_type: dataType } of columns.rows) {
       if (!addedAfterBase(base, source, column)) continue;
       const value = fillValue(dataType);
-      checks.record(`${source}.${column} was added after the base and gets values for the formula replay`, value !== null, `no fill value for ${dataType}`);
+      checks.record(`${source}.${column} was added after the base and gets values for the formula replay`, value !== null, value === null ? `no fill value for ${dataType}` : undefined);
       if (value === null) continue;
       for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.sourceTable === source)) {
         for (const probe of tier.probes) {
