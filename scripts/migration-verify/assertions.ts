@@ -259,6 +259,8 @@ export interface AggregateTier {
   probes: TierProbe[];
   /** An old version beside a newer one: an upgraded install keeps it refreshing, a fresh install rebuilt in place and never has it. */
   keptForHistory?: boolean;
+  /** Defaults to `<view>_avg`. A newer version names the view it is joined into with the version it replaces. */
+  avgView?: string;
 }
 
 const DOCKER_TIER_KEYS = ['host', 'container_id'];
@@ -565,7 +567,7 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
     { offset: '3 days', label: '3 days' },
   ];
   for (const rollup of (await readGovernedRollups(pool)).governed) {
-    const expected = offsetByDepth[rollup.depth];
+    const expected = offsetByDepth.at(rollup.depth);
     if (expected === undefined || !ROLLUP_SOURCES.some(source => rollup.root === `public.${source}`)) continue;
     const view = rollup.view.replace(/^public\./, '');
     checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', view, 'start_offset'), expected.offset);
@@ -1061,7 +1063,7 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
 export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Promise<void> {
   for (const tier of await presentTiers(pool)) {
     if (tier.weightedColumnShape !== 'weighted_sum' || tier.keptForHistory) continue;
-    const avgView = `${tier.view}_avg`;
+    const avgView = tier.avgView ?? `${tier.view}_avg`;
 
     const available = await selectRow<{ present: boolean }>(
       pool,
