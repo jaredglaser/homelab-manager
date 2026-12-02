@@ -596,9 +596,16 @@ export async function readGovernedRollups(pool: Pool): Promise<{ governed: Gover
 
 export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
   const jobs = await pool.query<PolicyJob>(
-    `SELECT proc_name AS proc, format('%I.%I', hypertable_schema, hypertable_name) AS target, scheduled
-     FROM timescaledb_information.jobs
-     WHERE proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+    `SELECT
+       j.proc_name AS proc,
+       CASE WHEN ca.view_name IS NULL THEN format('%I.%I', j.hypertable_schema, j.hypertable_name)
+            ELSE format('%I.%I', ca.view_schema, ca.view_name) END AS target,
+       j.scheduled
+     FROM timescaledb_information.jobs j
+     LEFT JOIN timescaledb_information.continuous_aggregates ca
+       ON ca.materialization_hypertable_schema = j.hypertable_schema
+      AND ca.materialization_hypertable_name = j.hypertable_name
+     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
   return jobs.rows;
 }
