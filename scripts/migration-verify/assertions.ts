@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
-import { addedAfterBase, governedRollups, refreshingSuccessors, unreadableBuckets } from './rollup-ban';
-import type { GovernedRollup, PolicyJob, TierColumns } from './rollup-ban';
+import { addedAfterBase, governedRollups, unreadableBuckets } from './rollup-ban';
+import type { BaseColumns, GovernedRollup, PolicyJob } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -257,6 +257,8 @@ export interface AggregateTier {
   weightedColumnShape: 'mean' | 'weighted_sum';
   keyColumns: string[];
   probes: TierProbe[];
+  /** An old version beside a newer one: an upgraded install keeps it refreshing, a fresh install rebuilt in place and never has it. */
+  keptForHistory?: boolean;
 }
 
 const DOCKER_TIER_KEYS = ['host', 'container_id'];
@@ -388,6 +390,11 @@ export const AGGREGATE_TIERS: AggregateTier[] = [
 /** What one source row weighs for this probe: raw rows count once, `_1m` rows carry the probe's count. */
 function probeSourceWeight(tier: AggregateTier, probe: TierProbe): string {
   return tier.sourceWeight === '1' ? '1' : (probe.weightColumn ?? tier.sourceWeight);
+}
+
+async function presentTiers(pool: Pool): Promise<AggregateTier[]> {
+  const views = new Set(await selectColumn<string>(pool, 'SELECT view_name FROM timescaledb_information.continuous_aggregates'));
+  return AGGREGATE_TIERS.filter(tier => views.has(tier.view));
 }
 
 function viewColumnFor(tier: AggregateTier, column: string): string {
@@ -547,30 +554,21 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
   const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
-  const governed = (await readGovernedRollups(pool)).governed;
-  const jobs = await readPolicyJobs(pool);
-  const refreshOffset = (view: string) => setting('policy_refresh_continuous_aggregate', view, 'start_offset');
-
   for (const source of ROLLUP_SOURCES) {
     checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
     checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
     checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
-    for (const [view, expected, label] of [
-      [`${source}_1m`, '06:00:00', '6 hours'],
-      [`${source}_1h`, '3 days', '3 days'],
-    ]) {
-      const own = refreshOffset(view);
-      if (own !== 'none') {
-        checks.equal(`${view} refreshes ${label} back`, own, expected);
-        continue;
-      }
-      // A frozen rollup has no refresh policy. The rule check requires its successor, which takes over the same offset.
-      const successors = refreshingSuccessors(governed, jobs, `public.${view}`);
-      checks.record(`${view} refreshes ${label} back, or a successor over its source does`, successors.length > 0, 'it has no refresh policy and no rollup of the same width over its source refreshes');
-      for (const successor of successors) {
-        checks.equal(`${successor.view} (successor of ${view}) refreshes ${label} back`, refreshOffset(successor.view.replace(/^public\./, '')), expected);
-      }
-    }
+  }
+
+  const offsetByDepth = [
+    { offset: '06:00:00', label: '6 hours' },
+    { offset: '3 days', label: '3 days' },
+  ];
+  for (const rollup of (await readGovernedRollups(pool)).governed) {
+    const expected = offsetByDepth[rollup.depth];
+    if (expected === undefined || !ROLLUP_SOURCES.some(source => rollup.root === `public.${source}`)) continue;
+    const view = rollup.view.replace(/^public\./, '');
+    checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', view, 'start_offset'), expected.offset);
   }
 }
 
@@ -603,19 +601,48 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
   return jobs.rows;
 }
 
-export async function captureTierColumns(pool: Pool): Promise<TierColumns> {
+export async function captureSourceColumns(pool: Pool): Promise<BaseColumns> {
   const columns = new Map<string, Set<string>>();
-  for (const tier of AGGREGATE_TIERS) {
-    for (const view of [tier.view, `${tier.view}_avg`]) {
-      const names = await selectColumn<string>(
-        pool,
-        `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
-        [view]
-      );
-      if (names.length > 0) columns.set(view, new Set(names));
-    }
+  for (const source of ROLLUP_SOURCES) {
+    const names = await selectColumn<string>(
+      pool,
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      [source]
+    );
+    columns.set(source, new Set(names));
   }
   return columns;
+}
+
+/** Multiplying by 37 modulo 101 keeps neighbouring rows apart, so the last value of a bucket is rarely its max or min. */
+function fillValue(dataType: string): string | null {
+  const scrambled = '(extract(epoch FROM time)::bigint * 37 % 101)';
+  if (['smallint', 'integer', 'bigint', 'real', 'double precision', 'numeric'].includes(dataType)) return `${scrambled}::${dataType}`;
+  if (dataType === 'text' || dataType === 'character varying') return 'md5(time::text)';
+  if (dataType === 'boolean') return `(${scrambled} % 2 = 0)`;
+  return null;
+}
+
+/** A column a migration adds holds no seeded value, so without this the tier replay compares NULL to NULL and misses max() written for avg(). */
+export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: BaseColumns): Promise<void> {
+  for (const source of ROLLUP_SOURCES) {
+    const columns = await pool.query<{ column_name: string; data_type: string }>(
+      `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      [source]
+    );
+    for (const { column_name: column, data_type: dataType } of columns.rows) {
+      if (!addedAfterBase(base, source, column)) continue;
+      const value = fillValue(dataType);
+      checks.record(`${source}.${column} was added after the base and gets values for the formula replay`, value !== null, `no fill value for ${dataType}`);
+      if (value === null) continue;
+      for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.sourceTable === source)) {
+        for (const probe of tier.probes) {
+          if (!probe.weightedAverageColumns.includes(column) && !probe.lastValueColumns.includes(column)) continue;
+          await pool.query(`UPDATE ${source} SET ${column} = ${value} WHERE ${keyPredicateFor(tier)} AND ${column} IS NULL`, probe.key);
+        }
+      }
+    }
+  }
 }
 
 export interface RowCountSnapshot {
@@ -714,7 +741,7 @@ export async function assertIdleContainerIdentity(pool: Pool, checks: Checks): P
 
 /** An empty tier would let every value comparison below pass against nothing. */
 export async function assertRollupsMaterialized(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+  for (const tier of await presentTiers(pool)) {
     const rows = await count(pool, `SELECT count(*) FROM ${tier.view}`);
     checks.equal(`${tier.view} holds rolled-up rows`, rows > 0, true);
   }
@@ -992,7 +1019,7 @@ export async function assertAggregateRegistry(pool: Pool, checks: Checks): Promi
   checks.sameSet(
     'continuous aggregates match the tier registry',
     views,
-    AGGREGATE_TIERS.map(tier => tier.view)
+    AGGREGATE_TIERS.filter(tier => !tier.keptForHistory || views.includes(tier.view)).map(tier => tier.view)
   );
 }
 
@@ -1002,7 +1029,7 @@ export async function assertAggregateRegistry(pool: Pool, checks: Checks): Promi
  * wrong column reaches production with nothing replaying it.
  */
 export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+  for (const tier of await presentTiers(pool)) {
     const columns = await selectColumn<string>(
       pool,
       `SELECT column_name FROM information_schema.columns
@@ -1031,9 +1058,9 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
  * `AVG(bigint)`'s numeric off the wire, where node-postgres hands it back as a string, so the type
  * matters as much as the value: `Number()` on both sides would coerce that regression away.
  */
-export async function assertHourlyAverageViews(pool: Pool, checks: Checks, base?: TierColumns): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
-    if (tier.weightedColumnShape !== 'weighted_sum') continue;
+export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Promise<void> {
+  for (const tier of await presentTiers(pool)) {
+    if (tier.weightedColumnShape !== 'weighted_sum' || tier.keptForHistory) continue;
     const avgView = `${tier.view}_avg`;
 
     const available = await selectRow<{ present: boolean }>(
@@ -1049,15 +1076,6 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks, base?
 
     for (const probe of tier.probes) {
       for (const column of probe.weightedAverageColumns) {
-        if (addedAfterBase(base, avgView, column)) {
-          const info = await selectRow<{ data_type: string }>(
-            pool,
-            `SELECT data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
-            [avgView, column]
-          );
-          checks.equal(`${avgView}.${column} was added after the base and is a double precision column`, info?.data_type, 'double precision');
-          continue;
-        }
         const row = await selectRow<{ view_value: unknown; expected: string | null }>(
           pool,
           `WITH ${probeCte}
@@ -1096,10 +1114,10 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks, base?
  * The bucket comes from the view itself, excluding the in-progress one, so a tier that materialized
  * nothing fails on a missing bucket rather than comparing NULL against NULL.
  */
-export async function assertAggregateTierValues(pool: Pool, checks: Checks, base?: TierColumns): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+export async function assertAggregateTierValues(pool: Pool, checks: Checks): Promise<void> {
+  for (const tier of await presentTiers(pool)) {
     for (const probe of tier.probes) {
-      await assertTierProbe(pool, checks, tier, probe, base);
+      await assertTierProbe(pool, checks, tier, probe);
     }
   }
 }
@@ -1108,8 +1126,7 @@ async function assertTierProbe(
   pool: Pool,
   checks: Checks,
   tier: AggregateTier,
-  probe: TierProbe,
-  base?: TierColumns
+  probe: TierProbe
 ): Promise<void> {
   const keyPredicate = keyPredicateFor(tier);
   const probeCte = probeCteFor(tier);
@@ -1156,7 +1173,7 @@ async function assertTierProbe(
     );
   }
 
-  if (probe.weightColumn && probe.weightedAverageColumns.length > 0 && !addedAfterBase(base, tier.view, probe.weightColumn)) {
+  if (probe.weightColumn && probe.weightedAverageColumns.length > 0) {
     const carrier = probe.weightedAverageColumns[0];
     const rowFilter = tier.sourceWeight === '1' ? ` AND ${carrier} IS NOT NULL` : '';
     const weights = await selectRow<{ view_value: string | null; expected: string | null }>(
@@ -1177,7 +1194,6 @@ async function assertTierProbe(
   const weightedSum = tier.weightedColumnShape === 'weighted_sum';
   for (const column of probe.weightedAverageColumns) {
     const viewColumn = viewColumnFor(tier, column);
-    if (addedAfterBase(base, tier.view, viewColumn)) continue;
     const divisor = weightedSum ? '' : ' / NULLIF(sum(weight), 0)';
     const row = await selectRow<{ view_value: string | null; expected: string | null }>(
       pool,
@@ -1213,7 +1229,6 @@ async function assertTierProbe(
   }
 
   for (const column of probe.lastValueColumns) {
-    if (addedAfterBase(base, tier.view, column)) continue;
     const row = await selectRow<{ view_value: string | null; expected: string | null }>(
       pool,
       `WITH ${probeCte}

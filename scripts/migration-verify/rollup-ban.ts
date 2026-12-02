@@ -22,8 +22,9 @@ export interface GovernedRollup {
   hourly: boolean;
 }
 
+/** Keyed by materialization hypertable, which a rename of the view keeps and a rebuild replaces. */
 export interface RollupState {
-  materialization: string;
+  view: string;
   root: string;
   rows: number;
 }
@@ -34,8 +35,8 @@ export interface PolicyJob {
   scheduled: boolean;
 }
 
-/** Column names per view as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
-export type TierColumns = ReadonlyMap<string, ReadonlySet<string>>;
+/** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
+export type BaseColumns = ReadonlyMap<string, ReadonlySet<string>>;
 
 export function migrationNumber(file: string): number {
   return Number.parseInt(file.slice(0, 3), 10);
@@ -70,23 +71,14 @@ export function governedRollups(rows: readonly AggregateCatalogRow[]): GovernedR
     .sort((a, b) => a.depth - b.depth || a.view.localeCompare(b.view));
 }
 
-/** True when the view existed at the base without the column: a migration added it, so no seeded row carries a value for it. */
-export function addedAfterBase(base: TierColumns | undefined, view: string, column: string): boolean {
-  const columns = base?.get(view);
+/** True when the table existed at the base without the column: a migration added it, so no seeded row carries a value for it. */
+export function addedAfterBase(base: BaseColumns | undefined, table: string, column: string): boolean {
+  const columns = base?.get(table);
   return columns !== undefined && !columns.has(column);
 }
 
-/** Rollups over the same stats table and of the same width that refresh on a schedule: what a frozen rollup hands its job to. */
-export function refreshingSuccessors(governed: readonly GovernedRollup[], jobs: readonly PolicyJob[], view: string): GovernedRollup[] {
-  const frozen = governed.find(rollup => rollup.view === view);
-  if (frozen === undefined) return [];
-  return governed.filter(
-    rollup =>
-      rollup.view !== view &&
-      rollup.root === frozen.root &&
-      rollup.hourly === frozen.hourly &&
-      jobs.some(job => job.proc === 'policy_refresh_continuous_aggregate' && job.target === rollup.view && job.scheduled)
-  );
+function sameSlot(a: GovernedRollup, b: GovernedRollup): boolean {
+  return a.root === b.root && a.depth === b.depth && a.hourly === b.hourly;
 }
 
 export function rollupProblems(
@@ -96,27 +88,35 @@ export function rollupProblems(
   jobs: readonly PolicyJob[]
 ): string[] {
   const problems: string[] = [];
-  for (const [view, was] of before) {
-    const now = after.get(view);
-    const name = `${view} (rolls up ${was.root})`;
-    if (now === undefined) problems.push(`${name} no longer exists`);
-    else if (now.materialization !== was.materialization) {
-      problems.push(`${name} was dropped and recreated (${was.materialization} became ${now.materialization})`);
+  for (const [materialization, was] of before) {
+    // An empty rollup holds no history, so a fresh install may drop or rebuild it.
+    if (was.rows === 0) continue;
+    const now = after.get(materialization);
+    const name = `${was.view} (rolls up ${was.root})`;
+    if (now === undefined) {
+      const rebuilt = governed.find(rollup => rollup.view === was.view);
+      problems.push(
+        rebuilt === undefined
+          ? `${name} no longer exists`
+          : `${name} was dropped and recreated (${materialization} became ${rebuilt.materialization})`
+      );
     } else if (now.rows < was.rows) problems.push(`${name} held ${was.rows} rows before and ${now.rows} after`);
+  }
+
+  const emptyBefore = governed.filter(rollup => before.get(rollup.materialization)?.rows === 0);
+  for (const added of governed.filter(rollup => !before.has(rollup.materialization))) {
+    for (const empty of emptyBefore.filter(rollup => sameSlot(rollup, added))) {
+      problems.push(`${added.view} was added beside ${empty.view}, which holds no rows: rebuild ${empty.view} in place instead`);
+    }
   }
 
   const jobsFor = (rollup: GovernedRollup, proc: string): PolicyJob[] =>
     jobs.filter(job => job.proc === proc && job.target === rollup.view);
-  const refreshes = (rollup: GovernedRollup): boolean =>
-    jobsFor(rollup, 'policy_refresh_continuous_aggregate').some(job => job.scheduled);
-  const successors = governed.filter(rollup => !before.has(rollup.view) && refreshes(rollup));
   for (const rollup of governed) {
     const name = `${rollup.view} (rolls up ${rollup.root})`;
     if (rollup.hourly && jobsFor(rollup, 'policy_retention').length > 0) problems.push(`${name} has a retention policy`);
-    if (refreshes(rollup)) continue;
-    if (!before.has(rollup.view)) problems.push(`${name} has no scheduled refresh policy`);
-    else if (!successors.some(successor => successor.root === rollup.root)) {
-      problems.push(`${name} stopped its refresh policy without adding a successor over ${rollup.root}`);
+    if (!jobsFor(rollup, 'policy_refresh_continuous_aggregate').some(job => job.scheduled)) {
+      problems.push(`${name} has no scheduled refresh policy`);
     }
   }
   return problems;
