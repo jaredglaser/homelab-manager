@@ -10,9 +10,13 @@ export interface AggregateCatalogRow {
   source: string;
   /** Quoted. Null when the catalog holds no time dimension for the source. */
   sourceTimeColumn: string | null;
+  sourceTimeType: string | null;
   /** Null when the catalog holds no bucket function row for the aggregate. */
   bucketSeconds: number | null;
 }
+
+/** The refresh window is built with timestamp arithmetic, so an integer time column cannot be refreshed here. */
+const REFRESHABLE_TIME_TYPES = new Set(['timestamp with time zone', 'timestamp without time zone', 'date']);
 
 export interface GovernedRollup {
   view: string;
@@ -24,6 +28,8 @@ export interface GovernedRollup {
   depth: number;
   bucketSeconds: number | null;
   hourly: boolean;
+  /** False when `unreadableCatalogRows` names it, so the harness does not refresh it. */
+  readable: boolean;
 }
 
 /** Keyed by materialization hypertable, which a rename of the view keeps and a rebuild replaces. */
@@ -58,10 +64,18 @@ export function migrationNumber(file: string): number {
 
 /** Aggregates the catalog describes only in part, which would otherwise read as a minute tier and dodge the hourly rules, or go unrefreshed. */
 export function unreadableCatalogRows(rows: readonly AggregateCatalogRow[]): string[] {
-  return rows.flatMap(row => [
+  return rows.flatMap(catalogProblems);
+}
+
+function catalogProblems(row: AggregateCatalogRow): string[] {
+  const timeType = row.sourceTimeType ?? 'unknown';
+  return [
     ...(row.bucketSeconds === null ? [`${row.view} has no bucket width in the catalog`] : []),
     ...(row.sourceTimeColumn === null ? [`${row.view} reads ${row.source}, which has no time dimension in the catalog`] : []),
-  ]);
+    ...(row.sourceTimeColumn !== null && !REFRESHABLE_TIME_TYPES.has(timeType)
+      ? [`${row.view} reads ${row.source}, whose time column is ${timeType}, which the harness cannot refresh`]
+      : []),
+  ];
 }
 
 /** Every continuous aggregate, traced through hierarchical aggregates down to the stats hypertable it rolls up. */
@@ -85,6 +99,7 @@ export function governedRollups(rows: readonly AggregateCatalogRow[]): GovernedR
         depth,
         bucketSeconds: row.bucketSeconds,
         hourly: row.bucketSeconds !== null && row.bucketSeconds >= HOUR_SECONDS,
+        readable: catalogProblems(row).length === 0,
       };
     })
     .sort((a, b) => a.depth - b.depth || a.view.localeCompare(b.view));

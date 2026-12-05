@@ -14,7 +14,7 @@ const MINUTE = 60;
 const HOUR = 3600;
 
 function aggregate(view: string, materialization: string, source: string, bucketSeconds: number | null): AggregateCatalogRow {
-  return { view, materialization, source, sourceTimeColumn: 'time', bucketSeconds };
+  return { view, materialization, source, sourceTimeColumn: 'time', sourceTimeType: 'timestamp with time zone', bucketSeconds };
 }
 
 const CATALOG: AggregateCatalogRow[] = [
@@ -103,6 +103,15 @@ describe('governedRollups', () => {
     expect(governedRollups(rows).map(rollup => rollup.hourly)).toEqual([false]);
     expect(unreadableCatalogRows(rows)).toEqual(['public.x_1m has no bucket width in the catalog']);
     expect(unreadableCatalogRows(CATALOG)).toEqual([]);
+  });
+
+  test('names an aggregate on an integer time column and leaves it unrefreshed', () => {
+    const rows = [{ ...aggregate('public.int_metrics_60', 'm', 'public.int_metrics', MINUTE), sourceTimeType: 'bigint' }];
+    expect(unreadableCatalogRows(rows)).toEqual([
+      'public.int_metrics_60 reads public.int_metrics, whose time column is bigint, which the harness cannot refresh',
+    ]);
+    expect(governedRollups(rows).map(rollup => rollup.readable)).toEqual([false]);
+    expect(GOVERNED.every(rollup => rollup.readable)).toBe(true);
   });
 
   test('names an aggregate whose source has no time column in the catalog', () => {

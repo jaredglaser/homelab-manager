@@ -585,19 +585,21 @@ export async function readGovernedRollups(pool: Pool): Promise<{ governed: Gover
     materialization: string;
     source: string;
     source_time_column: string | null;
+    source_time_type: string | null;
     bucket_seconds: number | null;
   }>(
     `SELECT format('%I.%I', ca.view_schema, ca.view_name) AS view,
             format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) AS materialization,
             format('%I.%I', ca.hypertable_schema, ca.hypertable_name) AS source,
             quote_ident(dim.column_name::text) AS source_time_column,
+            dim.column_type::text AS source_time_type,
             EXTRACT(epoch FROM bf.bucket_width::interval)::float8 AS bucket_seconds
      FROM timescaledb_information.continuous_aggregates ca
      JOIN _timescaledb_catalog.hypertable h
        ON h.schema_name = ca.materialization_hypertable_schema AND h.table_name = ca.materialization_hypertable_name
      LEFT JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id
      LEFT JOIN LATERAL (
-       SELECT d.column_name FROM timescaledb_information.dimensions d
+       SELECT d.column_name, d.column_type FROM timescaledb_information.dimensions d
        WHERE d.hypertable_schema = ca.hypertable_schema AND d.hypertable_name = ca.hypertable_name AND d.dimension_type = 'Time'
        ORDER BY d.dimension_number LIMIT 1
      ) dim ON true`
@@ -607,6 +609,7 @@ export async function readGovernedRollups(pool: Pool): Promise<{ governed: Gover
     materialization: row.materialization,
     source: row.source,
     sourceTimeColumn: row.source_time_column,
+    sourceTimeType: row.source_time_type,
     bucketSeconds: row.bucket_seconds,
   }));
   return { governed: governedRollups(rows), unreadable: unreadableCatalogRows(rows) };
@@ -1099,7 +1102,7 @@ function appReadRelation(rollups: ReadonlyMap<string, GovernedRollup>, tier: Agg
 
 /** A rollup the catalog describes only in part gets no refresh here, so it is named instead of skipped. */
 export function assertRollupsReadable(checks: Checks, unreadable: readonly string[]): void {
-  checks.record('every stats rollup has a bucket width and a source time column in the catalog', unreadable.length === 0, unreadable.join('; '));
+  checks.record('every stats rollup can be read and refreshed', unreadable.length === 0, unreadable.join('; '));
 }
 
 /** The app reads a kept version only through the view that joins it, so one left out of that view hides all the history it holds. */

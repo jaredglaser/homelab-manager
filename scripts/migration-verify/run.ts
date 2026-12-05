@@ -428,16 +428,20 @@ async function migrationWaitsOn(
 async function refreshRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
   const { governed, unreadable } = await readGovernedRollups(pool);
   for (const rollup of governed) {
-    if (rollup.sourceTimeColumn === null || rollup.bucketSeconds === null) continue;
-    // A refresh rounds its window in to whole buckets, so a window opening at the oldest row skips that row's bucket.
-    const start = await pool.query<{ start: Date | null }>(
-      `SELECT min(${rollup.sourceTimeColumn}) - make_interval(secs => 2 * $1::float8) AS start FROM ${rollup.source}`,
-      [rollup.bucketSeconds]
-    );
-    const startAt = start.rows[0]?.start;
-    if (!startAt) continue;
-    // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
-    await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', '${startAt.toISOString()}'::timestamptz, now())`);
+    if (!rollup.readable || rollup.sourceTimeColumn === null || rollup.bucketSeconds === null) continue;
+    try {
+      // A refresh rounds its window in to whole buckets, so a window opening at the oldest row skips that row's bucket.
+      const start = await pool.query<{ start: Date | null }>(
+        `SELECT min(${rollup.sourceTimeColumn}) - make_interval(secs => 2 * $1::float8) AS start FROM ${rollup.source}`,
+        [rollup.bucketSeconds]
+      );
+      const startAt = start.rows[0]?.start;
+      if (!startAt) continue;
+      // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
+      await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', '${startAt.toISOString()}'::timestamptz, now())`);
+    } catch (error) {
+      unreadable.push(`${rollup.view} could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   return { governed, unreadable };
 }
