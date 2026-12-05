@@ -15,8 +15,8 @@ export interface AggregateCatalogRow {
   bucketSeconds: number | null;
 }
 
-/** The refresh window is built with timestamp arithmetic, so an integer time column cannot be refreshed here. */
-const REFRESHABLE_TIME_TYPES = new Set(['timestamp with time zone', 'timestamp without time zone', 'date']);
+/** The refresh window is a timestamptz, which TimescaleDB refuses for an aggregate on any other time type. */
+const REFRESHABLE_TIME_TYPES = new Set(['timestamp with time zone']);
 
 export interface GovernedRollup {
   view: string;

@@ -466,10 +466,10 @@ async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[])
 }
 
 /** Refreshes every rollup over all of its source first, so a migration that empties one has rows to lose. */
-async function captureRollups(pool: Pool): Promise<RollupSnapshot> {
-  const { governed } = await refreshRollups(pool);
+async function captureRollups(pool: Pool): Promise<{ snapshot: RollupSnapshot; unreadable: string[] }> {
+  const { governed, unreadable } = await refreshRollups(pool);
   await backdateChunkCreation(pool, governed);
-  return { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
+  return { snapshot: { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) }, unreadable };
 }
 
 /**
@@ -498,7 +498,7 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
     await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
     const { governed, unreadable } = await readGovernedRollups(pool);
     const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
-    const problems = [...rollupProblems(before, after, governed), ...unreadable];
+    const problems = [...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable])];
     checks.record(`${file} keeps every stats rollup, its rows and its refresh policy`, problems.length === 0, problems.join('; '));
     if (problems.length > 0) checks.report();
   }

@@ -114,6 +114,15 @@ describe('governedRollups', () => {
     expect(GOVERNED.every(rollup => rollup.readable)).toBe(true);
   });
 
+  test('names an aggregate on a timestamp or date column, since a timestamptz refresh window is refused for both', () => {
+    const rows = ['timestamp without time zone', 'date'].map(type => ({ ...aggregate(`public.${type}_1m`, type, 'public.m', MINUTE), sourceTimeType: type }));
+    expect(unreadableCatalogRows(rows)).toEqual([
+      'public.timestamp without time zone_1m reads public.m, whose time column is timestamp without time zone, which the harness cannot refresh',
+      'public.date_1m reads public.m, whose time column is date, which the harness cannot refresh',
+    ]);
+    expect(governedRollups(rows).map(rollup => rollup.readable)).toEqual([false, false]);
+  });
+
   test('names an aggregate whose source has no time column in the catalog', () => {
     const rows = [{ ...aggregate('public.x_1m', 'm', 'public.x', MINUTE), sourceTimeColumn: null }];
     expect(unreadableCatalogRows(rows)).toEqual(['public.x_1m reads public.x, which has no time dimension in the catalog']);

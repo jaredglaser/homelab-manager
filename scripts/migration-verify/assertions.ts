@@ -547,20 +547,17 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
   const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
     `SELECT
        j.proc_name,
-       COALESCE(ca.view_name, j.hypertable_name) AS target,
+       format('%I.%I', j.hypertable_schema, j.hypertable_name) AS target,
        (j.config->>'drop_after')::interval::text AS drop_after,
        (j.config->>'start_offset')::interval::text AS start_offset
      FROM timescaledb_information.jobs j
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
      WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
   const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
   for (const source of ROLLUP_SOURCES) {
-    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
+    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', `public.${source}`, 'drop_after'), '24:00:00');
   }
 
   const offsetByDepth = [
@@ -571,11 +568,11 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
     const expected = offsetByDepth.at(rollup.depth);
     if (expected === undefined || !ROLLUP_SOURCES.some(source => rollup.root === `public.${source}`)) continue;
     const view = rollup.view.replace(/^public\./, '');
-    if (rollup.hourly) checks.equal(`${view} keeps its rows forever`, setting('policy_retention', view, 'drop_after'), 'none');
+    if (rollup.hourly) checks.equal(`${view} keeps its rows forever`, setting('policy_retention', rollup.view, 'drop_after'), 'none');
     else if (rollup.depth === 0 && rollup.bucketSeconds === MINUTE_SECONDS) {
-      checks.equal(`${view} rows are dropped after 30 days`, setting('policy_retention', view, 'drop_after'), '30 days');
+      checks.equal(`${view} rows are dropped after 30 days`, setting('policy_retention', rollup.view, 'drop_after'), '30 days');
     }
-    checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', view, 'start_offset'), expected.offset);
+    checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', rollup.view, 'start_offset'), expected.offset);
   }
 }
 
