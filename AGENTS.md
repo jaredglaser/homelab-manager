@@ -157,7 +157,7 @@ Each rule and gotcha has a permanent ID in backticks after its title. Cite it as
 - **State:** Jotai (settings atoms) + TanStack Query + react-hook-form with `@hookform/resolvers` (form state, validated against the server's zod schemas)
 - **Streaming:** one muxed WebSocket at `/api/mux` (h3/crossws) for browser-facing live data. SSE runs only between the server and the agents
 - **Charts:** Apache ECharts
-- **Clients:** Dockerode (Docker), pg (PostgreSQL), native fetch (Proxmox)
+- **Clients:** Dockerode (Docker, in the agent only), pg (PostgreSQL), native fetch (Proxmox)
 - **Crypto:** jose (JWT for agent auth, JWE for at-rest secret encryption)
 - **Database:** TimescaleDB (PostgreSQL 16, wide hypertables, three-tier retention cascade with per-tier compression)
 - **Worker:** Standalone Bun process for continuous data collection
