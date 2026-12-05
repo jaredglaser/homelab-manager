@@ -38,11 +38,10 @@ export interface PolicyJob {
   /** The materialization hypertable for an aggregate's job, so a rename of the view keeps the job matched. */
   hypertable: string;
   scheduled: boolean;
-  /** `next_start` is infinity, which is how TimescaleDB pauses a job. */
+  /** `next_start` is infinity, or `next_start` or `initial_start` lies more than a day past one schedule interval from now. */
   paused: boolean;
-  scheduleInterval: string;
-  startOffset: string | null;
-  endOffset: string | null;
+  /** Interval, fixed schedule, max runtime, retries, retry period and each `config.<key>`: any of them can slow or stop a refresh. */
+  settings: Readonly<Record<string, string>>;
 }
 
 export interface RollupSnapshot {
@@ -97,11 +96,28 @@ export function addedAfterBase(base: BaseColumns | undefined, table: string, col
   return columns !== undefined && !columns.has(column);
 }
 
-function refreshSchedules(jobs: readonly PolicyJob[], materialization: string): string[] {
-  return jobs
-    .filter(job => job.proc === 'policy_refresh_continuous_aggregate' && job.hypertable === materialization)
-    .map(job => `every ${job.scheduleInterval} over ${job.startOffset ?? 'all time'} to ${job.endOffset ?? 'now'} ago`)
-    .sort();
+function refreshSettings(jobs: readonly PolicyJob[], materialization: string): Array<Readonly<Record<string, string>>> {
+  return jobs.filter(job => job.proc === 'policy_refresh_continuous_aggregate' && job.hypertable === materialization).map(job => job.settings);
+}
+
+function describeSettings(settings: Readonly<Record<string, string>>): string {
+  return Object.keys(settings)
+    .sort()
+    .map(key => `${key} ${settings[key]}`)
+    .join(', ');
+}
+
+function settingChanges(was: ReadonlyArray<Readonly<Record<string, string>>>, now: ReadonlyArray<Readonly<Record<string, string>>>): string | null {
+  const full = (jobs: ReadonlyArray<Readonly<Record<string, string>>>) => jobs.map(describeSettings).sort().join(' and ');
+  if (full(was) === full(now)) return null;
+  if (was.length !== 1 || now.length !== 1) return `was ${full(was)}, now ${full(now)}`;
+  const [before] = was;
+  const [after] = now;
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .sort()
+    .filter(key => before[key] !== after[key])
+    .map(key => `${key} was ${before[key] ?? 'unset'}, now ${after[key] ?? 'unset'}`)
+    .join('; ');
 }
 
 export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, governed: readonly GovernedRollup[]): string[] {
@@ -110,11 +126,10 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
     const now = after.states.get(materialization);
     const name = `${was.view} (rolls up ${was.root})`;
     if (now !== undefined) {
-      const wasScheduled = refreshSchedules(before.jobs, materialization);
-      const isScheduled = refreshSchedules(after.jobs, materialization);
-      if (wasScheduled.length > 0 && isScheduled.length > 0 && wasScheduled.join() !== isScheduled.join()) {
-        problems.push(`${name} changed its refresh schedule: was ${wasScheduled.join(' and ')}, now ${isScheduled.join(' and ')}`);
-      }
+      const was = refreshSettings(before.jobs, materialization);
+      const isNow = refreshSettings(after.jobs, materialization);
+      const changes = was.length > 0 && isNow.length > 0 ? settingChanges(was, isNow) : null;
+      if (changes !== null) problems.push(`${name} changed its refresh policy: ${changes}`);
     }
     // An empty rollup holds no history, so a fresh install may drop or rebuild it.
     if (was.rows === 0) continue;
@@ -135,7 +150,7 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
     const refresh = jobsFor('policy_refresh_continuous_aggregate');
     if (refresh.length === 0) problems.push(`${name} has no refresh policy`);
     if (refresh.some(job => !job.scheduled)) problems.push(`${name} has an unscheduled refresh policy`);
-    if (refresh.some(job => job.paused)) problems.push(`${name} has its refresh policy paused`);
+    if (refresh.some(job => job.paused)) problems.push(`${name} has its refresh policy paused or its next run put off`);
   }
   return problems;
 }

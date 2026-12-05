@@ -7,6 +7,8 @@ import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import { ProxmoxConnectionLimitError, ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
+import { MINUTE_TIER_MAX_SECONDS, resolveStatsTier } from '@/lib/database/repositories/stats-repository';
+import type { StatsSourceTable } from '@/lib/database/repositories/stats-repository';
 import {
   ACTIVE_CONTAINER,
   TLS_HOST,
@@ -200,7 +202,9 @@ const RELATIVE_EPSILON = 1e-9;
 /** uptime is the slowest counter in the fixture; its bucket AVG trails its LAST by ~29.5. */
 const COUNTER_AVG_MIN_SEPARATION = 1;
 
-const ROLLUP_SOURCES = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+const ROLLUP_SOURCES: readonly StatsSourceTable[] = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+/** One window per tier stats-repository can pick: raw, the 1-minute tier and the hourly view. */
+const APP_TIER_WINDOWS_SECONDS = [1, MINUTE_TIER_MAX_SECONDS, 365 * 24 * 3600];
 const MINUTE_SECONDS = 60;
 
 /**
@@ -258,10 +262,8 @@ export interface AggregateTier {
   weightedColumnShape: 'mean' | 'weighted_sum';
   keyColumns: string[];
   probes: TierProbe[];
-  /** An old version beside a newer one, still refreshing, whose history `avgView` must read. */
+  /** An old version beside a newer one, still refreshing, whose history the relation the app reads for its tier must reach. */
   keptForHistory?: boolean;
-  /** The view the app reads this version through. Defaults to `<view>_avg`. Versions joined in one view name the same one. */
-  avgView?: string;
 }
 
 const DOCKER_TIER_KEYS = ['host', 'container_id'];
@@ -617,18 +619,25 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
     scheduled: boolean;
     paused: boolean;
     schedule_interval: string;
-    start_offset: string | null;
-    end_offset: string | null;
+    fixed_schedule: boolean;
+    max_runtime: string;
+    max_retries: number;
+    retry_period: string;
+    config: Record<string, unknown> | null;
   }>(
     `SELECT
        j.proc_name::text AS proc,
        CASE WHEN ca.view_name IS NULL THEN format('%I.%I', j.hypertable_schema, j.hypertable_name)
             ELSE format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) END AS hypertable,
        j.scheduled,
-       COALESCE(j.next_start = 'infinity'::timestamptz, false) AS paused,
+       COALESCE(j.next_start = 'infinity'::timestamptz, false)
+         OR COALESCE(greatest(j.next_start, j.initial_start) > now() + j.schedule_interval + INTERVAL '1 day', false) AS paused,
        j.schedule_interval::text AS schedule_interval,
-       j.config->>'start_offset' AS start_offset,
-       j.config->>'end_offset' AS end_offset
+       j.fixed_schedule,
+       j.max_runtime::text AS max_runtime,
+       j.max_retries,
+       j.retry_period::text AS retry_period,
+       j.config
      FROM timescaledb_information.jobs j
      LEFT JOIN timescaledb_information.continuous_aggregates ca
        ON ca.view_schema = j.hypertable_schema AND ca.view_name = j.hypertable_name
@@ -639,9 +648,14 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
     hypertable: row.hypertable,
     scheduled: row.scheduled,
     paused: row.paused,
-    scheduleInterval: row.schedule_interval,
-    startOffset: row.start_offset,
-    endOffset: row.end_offset,
+    settings: {
+      schedule_interval: row.schedule_interval,
+      fixed_schedule: String(row.fixed_schedule),
+      max_runtime: row.max_runtime,
+      max_retries: String(row.max_retries),
+      retry_period: row.retry_period,
+      ...Object.fromEntries(Object.entries(row.config ?? {}).map(([key, value]) => [`config.${key}`, JSON.stringify(value)])),
+    },
   }));
 }
 
@@ -1068,10 +1082,35 @@ export async function assertAggregateRegistry(pool: Pool, checks: Checks): Promi
   );
 }
 
+async function rollupsByView(pool: Pool): Promise<Map<string, GovernedRollup>> {
+  return new Map((await readGovernedRollups(pool)).governed.map(rollup => [rollup.view, rollup]));
+}
+
+/** stats-repository reads each tier by one fixed name on its source table, so a check against a version's own name or a registry field proves nothing. */
+function appReadRelation(rollups: ReadonlyMap<string, GovernedRollup>, tier: AggregateTier): { relation: string; problem?: never } | { relation: null; problem: string } {
+  const rollup = rollups.get(`public.${tier.view}`);
+  if (rollup === undefined) return { relation: null, problem: `${tier.view} is not a continuous aggregate` };
+  const source = ROLLUP_SOURCES.find(candidate => rollup.root === `public.${candidate}`);
+  const read = source === undefined ? undefined : APP_TIER_WINDOWS_SECONDS.map(window => resolveStatsTier(source, window)).find(candidate => candidate.minBucketSeconds === rollup.bucketSeconds);
+  return read === undefined
+    ? { relation: null, problem: `the app reads no ${rollup.bucketSeconds ?? 'unknown'}-second tier of ${rollup.root}` }
+    : { relation: read.relation };
+}
+
+/** A rollup the catalog describes only in part gets no refresh here, so it is named instead of skipped. */
+export function assertRollupsReadable(checks: Checks, unreadable: readonly string[]): void {
+  checks.record('every stats rollup has a bucket width and a source time column in the catalog', unreadable.length === 0, unreadable.join('; '));
+}
+
 /** The app reads a kept version only through the view that joins it, so one left out of that view hides all the history it holds. */
 export async function assertKeptVersionsRead(pool: Pool, checks: Checks): Promise<void> {
+  const rollups = await rollupsByView(pool);
   for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.keptForHistory)) {
-    const readBy = tier.avgView ?? `${tier.view}_avg`;
+    const readBy = appReadRelation(rollups, tier);
+    if (readBy.relation === null) {
+      checks.record(`${tier.view} is kept for history and read by the app`, false, readBy.problem);
+      continue;
+    }
     const row = await selectRow<{ view_exists: boolean; reads: boolean }>(
       pool,
       `WITH RECURSIVE kept AS (
@@ -1088,12 +1127,12 @@ export async function assertKeptVersionsRead(pool: Pool, checks: Checks): Promis
        )
        SELECT to_regclass($2::text) IS NOT NULL AS view_exists,
               EXISTS (SELECT 1 FROM reads WHERE oid = to_regclass($1::text)::oid OR oid IN (SELECT materialization FROM kept)) AS reads`,
-      [tier.view, readBy]
+      [tier.view, readBy.relation]
     );
     checks.record(
-      `${tier.view} is kept for history and read by ${readBy}`,
+      `${tier.view} is kept for history and read by ${readBy.relation}`,
       row?.reads === true,
-      row?.reads === true ? '' : `${readBy} ${row?.view_exists === true ? `does not read ${tier.view}` : 'does not exist'}`
+      row?.reads === true ? '' : `${readBy.relation} ${row?.view_exists === true ? `does not read ${tier.view}` : 'does not exist'}`
     );
   }
 }
@@ -1134,9 +1173,15 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
  * matters as much as the value: `Number()` on both sides would coerce that regression away.
  */
 export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Promise<void> {
+  const rollups = await rollupsByView(pool);
   for (const tier of await presentTiers(pool)) {
     if (tier.weightedColumnShape !== 'weighted_sum' || tier.keptForHistory) continue;
-    const avgView = tier.avgView ?? `${tier.view}_avg`;
+    const read = appReadRelation(rollups, tier);
+    if (read.relation === null) {
+      checks.record(`${tier.view} is read by the app`, false, read.problem);
+      continue;
+    }
+    const avgView = read.relation;
 
     const available = await selectRow<{ present: boolean }>(
       pool,

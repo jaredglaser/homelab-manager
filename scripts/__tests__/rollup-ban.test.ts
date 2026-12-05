@@ -32,21 +32,29 @@ function state(view: string, root: string, rows: number): RollupState {
   return { view, root, rows };
 }
 
-function refresh(hypertable: string, change: Partial<PolicyJob> = {}): PolicyJob {
+const MINUTE_REFRESH = {
+  schedule_interval: '00:01:00',
+  fixed_schedule: 'true',
+  max_runtime: '00:00:00',
+  max_retries: '-1',
+  retry_period: '00:01:00',
+  'config.start_offset': '"06:00:00"',
+  'config.end_offset': '"00:01:00"',
+};
+
+function refresh(hypertable: string, change: Partial<PolicyJob> = {}, settings: Record<string, string> = {}): PolicyJob {
   return {
     proc: 'policy_refresh_continuous_aggregate',
     hypertable,
     scheduled: true,
     paused: false,
-    scheduleInterval: '00:01:00',
-    startOffset: '06:00:00',
-    endOffset: '00:01:00',
+    settings: { ...MINUTE_REFRESH, ...settings },
     ...change,
   };
 }
 
 function retention(hypertable: string): PolicyJob {
-  return { ...refresh(hypertable), proc: 'policy_retention', startOffset: null, endOffset: null };
+  return { ...refresh(hypertable), proc: 'policy_retention', settings: { schedule_interval: '1 day', 'config.drop_after': '"30 days"' } };
 }
 
 function snapshot(states: Array<[string, RollupState]>, jobs: PolicyJob[]): RollupSnapshot {
@@ -116,7 +124,7 @@ describe('addedAfterBase', () => {
 
 describe('rollupProblems', () => {
   const docker = governedRollups(CATALOG.filter(row => ['public.docker_stats_1m', 'public.docker_stats_1h'].includes(row.view)));
-  const hourlyRefresh = refresh('_ti._mat_10', { scheduleInterval: '01:00:00', startOffset: '3 days', endOffset: '01:00:00' });
+  const hourlyRefresh = refresh('_ti._mat_10', {}, { schedule_interval: '01:00:00', 'config.start_offset': '"3 days"', 'config.end_offset': '"01:00:00"' });
   const dockerRefreshed = [refresh('_ti._mat_9'), hourlyRefresh];
   const held: Array<[string, RollupState]> = [
     ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
@@ -220,27 +228,43 @@ describe('rollupProblems', () => {
     ];
     expect(rollupProblems(snapshot([], []), snapshot([], jobs), GOVERNED)).toEqual([
       'public.docker_stats_1m (rolls up public.docker_stats) has an unscheduled refresh policy',
-      'public.docker_stats_1h (rolls up public.docker_stats) has its refresh policy paused',
+      'public.docker_stats_1h (rolls up public.docker_stats) has its refresh policy paused or its next run put off',
       'public.gpu_stats_1h (rolls up public.gpu_stats) has a retention policy',
       'public.gpu_stats_1h (rolls up public.gpu_stats) has no refresh policy',
     ]);
   });
 
-  test('fails a change to the schedule interval, start offset or end offset of a rollup that existed before, even an empty one', () => {
+  test('fails a change to any refresh setting of a rollup that existed before, even an empty one, naming the setting', () => {
     const emptyBefore = snapshot([['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)], held[1]], dockerRefreshed);
-    for (const change of [{ scheduleInterval: '100 years' }, { startOffset: '01:00:00' }, { endOffset: '7 days' }]) {
-      const problems = rollupProblems(emptyBefore, snapshot(held, [refresh('_ti._mat_9', change), hourlyRefresh]), docker);
-      expect(problems).toHaveLength(1);
-      expect(problems[0]).toStartWith(
-        'public.docker_stats_1m (rolls up public.docker_stats) changed its refresh schedule: was every 00:01:00 over 06:00:00 to 00:01:00 ago, now every '
-      );
+    const changes: Array<[Record<string, string>, string]> = [
+      [{ schedule_interval: '100 years' }, 'schedule_interval was 00:01:00, now 100 years'],
+      [{ fixed_schedule: 'false' }, 'fixed_schedule was true, now false'],
+      [{ max_runtime: '00:00:01' }, 'max_runtime was 00:00:00, now 00:00:01'],
+      [{ max_retries: '0' }, 'max_retries was -1, now 0'],
+      [{ retry_period: '1 day' }, 'retry_period was 00:01:00, now 1 day'],
+      [{ 'config.start_offset': '"01:00:00"' }, 'config.start_offset was "06:00:00", now "01:00:00"'],
+      [{ 'config.end_offset': '"7 days"' }, 'config.end_offset was "00:01:00", now "7 days"'],
+      [{ 'config.max_batches_per_execution': '1' }, 'config.max_batches_per_execution was unset, now 1'],
+    ];
+    for (const [settings, named] of changes) {
+      expect(rollupProblems(emptyBefore, snapshot(held, [refresh('_ti._mat_9', {}, settings), hourlyRefresh]), docker)).toEqual([
+        `public.docker_stats_1m (rolls up public.docker_stats) changed its refresh policy: ${named}`,
+      ]);
     }
   });
 
   test('fails a refresh policy removed and added again with another schedule', () => {
-    const readded = refresh('_ti._mat_10', { scheduleInterval: '1 day', startOffset: '3 days', endOffset: '01:00:00' });
+    const readded = refresh('_ti._mat_10', {}, { ...hourlyRefresh.settings, schedule_interval: '1 day' });
     expect(rollupProblems(before, snapshot(held, [dockerRefreshed[0], readded]), docker)).toEqual([
-      'public.docker_stats_1h (rolls up public.docker_stats) changed its refresh schedule: was every 01:00:00 over 3 days to 01:00:00 ago, now every 1 day over 3 days to 01:00:00 ago',
+      'public.docker_stats_1h (rolls up public.docker_stats) changed its refresh policy: schedule_interval was 01:00:00, now 1 day',
     ]);
+  });
+
+  test('lists every job in full when a rollup gains a second refresh policy', () => {
+    const problems = rollupProblems(before, snapshot(held, [...dockerRefreshed, refresh('_ti._mat_9')]), docker);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toStartWith('public.docker_stats_1m (rolls up public.docker_stats) changed its refresh policy: was config.end_offset "00:01:00", ');
+    expect(problems[0]).toContain(', now config.end_offset "00:01:00", ');
+    expect(problems[0]).toContain(' and config.end_offset ');
   });
 });

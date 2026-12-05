@@ -5,13 +5,13 @@
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema, and that each
  *               migration numbered 056 or later, applied alone, left every rollup on a scheduled,
- *               unpaused refresh with the schedule it had
+ *               unpaused refresh with the settings it had
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
  *               nothing was lost and the aggregation rules and retention still hold, and that no
  *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
  *               rollup that held rows, gave an hourly one retention, or paused, unscheduled or
- *               rescheduled a rollup's refresh
+ *               changed a rollup's refresh policy
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -46,6 +46,7 @@ import {
   assertIdleContainerIdentity,
   assertKeptVersionsRead,
   assertNullMetricDilution,
+  assertRollupsReadable,
   assertRateRollupMatchesRaw,
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
@@ -73,7 +74,7 @@ import {
 import { Checks } from './checks';
 import { migrationNumber, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
 import type { GovernedRollup, RollupSnapshot, RollupState } from './rollup-ban';
-import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS } from './fixture';
+import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
 
@@ -124,6 +125,7 @@ async function runFresh(): Promise<void> {
     await assertSchema(pool, checks);
     await assertReadInvariantConstraints(pool, checks);
     await assertAggregateRegistry(pool, checks);
+    assertRollupsReadable(checks, (await readGovernedRollups(pool)).unreadable);
     await assertKeptVersionsRead(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
@@ -206,7 +208,7 @@ async function runUpgrade(): Promise<void> {
     // preserved-row checks compare like with like.
     await seedProxmoxRates(pool);
 
-    await refreshRollups(pool);
+    assertRollupsReadable(checks, (await refreshRollups(pool)).unreadable);
 
     // Registry and column coverage first: they name the views every later assertion queries by
     // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
@@ -423,8 +425,8 @@ async function migrationWaitsOn(
 }
 
 /** The refresh policies only reach 6 hours and 3 days back, so every rollup is refreshed over all of its source here, parents first. */
-async function refreshRollups(pool: Pool): Promise<GovernedRollup[]> {
-  const { governed } = await readGovernedRollups(pool);
+async function refreshRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
+  const { governed, unreadable } = await readGovernedRollups(pool);
   for (const rollup of governed) {
     if (rollup.sourceTimeColumn === null || rollup.bucketSeconds === null) continue;
     // A refresh rounds its window in to whole buckets, so a window opening at the oldest row skips that row's bucket.
@@ -437,7 +439,17 @@ async function refreshRollups(pool: Pool): Promise<GovernedRollup[]> {
     // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
     await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', '${startAt.toISOString()}'::timestamptz, now())`);
   }
-  return governed;
+  return { governed, unreadable };
+}
+
+/** Every chunk here is created during the run, so without this a `created_before` cutoff as short as an hour matches none of them. */
+async function backdateChunkCreation(pool: Pool, governed: readonly GovernedRollup[]): Promise<void> {
+  await pool.query(
+    `UPDATE _timescaledb_catalog.chunk c SET creation_time = now() - make_interval(days => $2)
+     FROM _timescaledb_catalog.hypertable h
+     WHERE c.hypertable_id = h.id AND format('%I.%I', h.schema_name, h.table_name) = ANY($1::text[])`,
+    [[...new Set(governed.flatMap(rollup => [rollup.root, rollup.materialization]))], Math.max(...ROLLUP_HISTORY.ageDays)]
+  );
 }
 
 async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[]): Promise<Map<string, RollupState>> {
@@ -451,7 +463,9 @@ async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[])
 
 /** Refreshes every rollup over all of its source first, so a migration that empties one has rows to lose. */
 async function captureRollups(pool: Pool): Promise<RollupSnapshot> {
-  return { states: await readRollupStates(pool, await refreshRollups(pool)), jobs: await readPolicyJobs(pool) };
+  const { governed } = await refreshRollups(pool);
+  await backdateChunkCreation(pool, governed);
+  return { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
 }
 
 /**
@@ -481,7 +495,7 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
     const { governed, unreadable } = await readGovernedRollups(pool);
     const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
     const problems = [...rollupProblems(before, after, governed), ...unreadable];
-    checks.record(`${file} keeps every stats rollup, its rows and its refresh schedule`, problems.length === 0, problems.join('; '));
+    checks.record(`${file} keeps every stats rollup, its rows and its refresh policy`, problems.length === 0, problems.join('; '));
     if (problems.length > 0) checks.report();
   }
 }
