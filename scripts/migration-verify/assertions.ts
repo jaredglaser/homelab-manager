@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
-import { addedAfterBase, governedRollups, unreadableBuckets } from './rollup-ban';
+import { addedAfterBase, governedRollups, unreadableCatalogRows } from './rollup-ban';
 import type { BaseColumns, GovernedRollup, PolicyJob } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
@@ -201,6 +201,7 @@ const RELATIVE_EPSILON = 1e-9;
 const COUNTER_AVG_MIN_SEPARATION = 1;
 
 const ROLLUP_SOURCES = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+const MINUTE_SECONDS = 60;
 
 /**
  * The hour a single-hour docker fixture occupies, read from the rows themselves: an assertion that
@@ -257,9 +258,9 @@ export interface AggregateTier {
   weightedColumnShape: 'mean' | 'weighted_sum';
   keyColumns: string[];
   probes: TierProbe[];
-  /** An old version beside a newer one: an upgraded install keeps it refreshing, a fresh install rebuilt in place and never has it. */
+  /** An old version beside a newer one, still refreshing, whose history `avgView` must read. */
   keptForHistory?: boolean;
-  /** Defaults to `<view>_avg`. A newer version names the view it is joined into with the version it replaces. */
+  /** The view the app reads this version through. Defaults to `<view>_avg`. Versions joined in one view name the same one. */
   avgView?: string;
 }
 
@@ -558,8 +559,6 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
 
   for (const source of ROLLUP_SOURCES) {
     checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
-    checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
-    checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
   }
 
   const offsetByDepth = [
@@ -570,44 +569,80 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
     const expected = offsetByDepth.at(rollup.depth);
     if (expected === undefined || !ROLLUP_SOURCES.some(source => rollup.root === `public.${source}`)) continue;
     const view = rollup.view.replace(/^public\./, '');
+    if (rollup.hourly) checks.equal(`${view} keeps its rows forever`, setting('policy_retention', view, 'drop_after'), 'none');
+    else if (rollup.depth === 0 && rollup.bucketSeconds === MINUTE_SECONDS) {
+      checks.equal(`${view} rows are dropped after 30 days`, setting('policy_retention', view, 'drop_after'), '30 days');
+    }
     checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', view, 'start_offset'), expected.offset);
   }
 }
 
 export async function readGovernedRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
-  const result = await pool.query<{ view: string; materialization: string; source: string; bucket_seconds: number | null }>(
+  const result = await pool.query<{
+    view: string;
+    materialization: string;
+    source: string;
+    source_time_column: string | null;
+    bucket_seconds: number | null;
+  }>(
     `SELECT format('%I.%I', ca.view_schema, ca.view_name) AS view,
             format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) AS materialization,
             format('%I.%I', ca.hypertable_schema, ca.hypertable_name) AS source,
+            quote_ident(dim.column_name::text) AS source_time_column,
             EXTRACT(epoch FROM bf.bucket_width::interval)::float8 AS bucket_seconds
      FROM timescaledb_information.continuous_aggregates ca
      JOIN _timescaledb_catalog.hypertable h
        ON h.schema_name = ca.materialization_hypertable_schema AND h.table_name = ca.materialization_hypertable_name
-     LEFT JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id`
+     LEFT JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id
+     LEFT JOIN LATERAL (
+       SELECT d.column_name FROM timescaledb_information.dimensions d
+       WHERE d.hypertable_schema = ca.hypertable_schema AND d.hypertable_name = ca.hypertable_name AND d.dimension_type = 'Time'
+       ORDER BY d.dimension_number LIMIT 1
+     ) dim ON true`
   );
   const rows = result.rows.map(row => ({
     view: row.view,
     materialization: row.materialization,
     source: row.source,
+    sourceTimeColumn: row.source_time_column,
     bucketSeconds: row.bucket_seconds,
   }));
-  return { governed: governedRollups(rows), unreadable: unreadableBuckets(rows) };
+  return { governed: governedRollups(rows), unreadable: unreadableCatalogRows(rows) };
 }
 
 export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
-  const jobs = await pool.query<PolicyJob>(
+  const jobs = await pool.query<{
+    proc: string;
+    hypertable: string;
+    scheduled: boolean;
+    paused: boolean;
+    schedule_interval: string;
+    start_offset: string | null;
+    end_offset: string | null;
+  }>(
     `SELECT
-       j.proc_name AS proc,
+       j.proc_name::text AS proc,
        CASE WHEN ca.view_name IS NULL THEN format('%I.%I', j.hypertable_schema, j.hypertable_name)
-            ELSE format('%I.%I', ca.view_schema, ca.view_name) END AS target,
-       j.scheduled
+            ELSE format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) END AS hypertable,
+       j.scheduled,
+       COALESCE(j.next_start = 'infinity'::timestamptz, false) AS paused,
+       j.schedule_interval::text AS schedule_interval,
+       j.config->>'start_offset' AS start_offset,
+       j.config->>'end_offset' AS end_offset
      FROM timescaledb_information.jobs j
      LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
+       ON ca.view_schema = j.hypertable_schema AND ca.view_name = j.hypertable_name
      WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
-  return jobs.rows;
+  return jobs.rows.map(row => ({
+    proc: row.proc,
+    hypertable: row.hypertable,
+    scheduled: row.scheduled,
+    paused: row.paused,
+    scheduleInterval: row.schedule_interval,
+    startOffset: row.start_offset,
+    endOffset: row.end_offset,
+  }));
 }
 
 export async function captureSourceColumns(pool: Pool): Promise<BaseColumns> {
@@ -636,7 +671,8 @@ function fillValue(dataType: string): string | null {
 export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: BaseColumns): Promise<void> {
   for (const source of ROLLUP_SOURCES) {
     const columns = await pool.query<{ column_name: string; data_type: string }>(
-      `SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      `SELECT column_name, data_type FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = $1 AND is_generated = 'NEVER'`,
       [source]
     );
     for (const { column_name: column, data_type: dataType } of columns.rows) {
@@ -1028,8 +1064,38 @@ export async function assertAggregateRegistry(pool: Pool, checks: Checks): Promi
   checks.sameSet(
     'continuous aggregates match the tier registry',
     views,
-    AGGREGATE_TIERS.filter(tier => !tier.keptForHistory || views.includes(tier.view)).map(tier => tier.view)
+    AGGREGATE_TIERS.map(tier => tier.view)
   );
+}
+
+/** The app reads a kept version only through the view that joins it, so one left out of that view hides all the history it holds. */
+export async function assertKeptVersionsRead(pool: Pool, checks: Checks): Promise<void> {
+  for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.keptForHistory)) {
+    const readBy = tier.avgView ?? `${tier.view}_avg`;
+    const row = await selectRow<{ view_exists: boolean; reads: boolean }>(
+      pool,
+      `WITH RECURSIVE kept AS (
+         SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)::regclass::oid AS materialization
+         FROM timescaledb_information.continuous_aggregates WHERE view_schema = 'public' AND view_name = $1
+       ),
+       reads(oid) AS (
+         SELECT to_regclass($2::text)::oid
+         UNION
+         SELECT d.refobjid
+         FROM reads
+         JOIN pg_rewrite r ON r.ev_class = reads.oid
+         JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
+       )
+       SELECT to_regclass($2::text) IS NOT NULL AS view_exists,
+              EXISTS (SELECT 1 FROM reads WHERE oid = to_regclass($1::text)::oid OR oid IN (SELECT materialization FROM kept)) AS reads`,
+      [tier.view, readBy]
+    );
+    checks.record(
+      `${tier.view} is kept for history and read by ${readBy}`,
+      row?.reads === true,
+      row?.reads === true ? '' : `${readBy} ${row?.view_exists === true ? `does not read ${tier.view}` : 'does not exist'}`
+    );
+  }
 }
 
 /**

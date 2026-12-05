@@ -8,6 +8,8 @@ export interface AggregateCatalogRow {
   materialization: string;
   /** The hypertable the aggregate reads: a stats source, or another aggregate's materialization. */
   source: string;
+  /** Quoted. Null when the catalog holds no time dimension for the source. */
+  sourceTimeColumn: string | null;
   /** Null when the catalog holds no bucket function row for the aggregate. */
   bucketSeconds: number | null;
 }
@@ -16,9 +18,11 @@ export interface GovernedRollup {
   view: string;
   materialization: string;
   source: string;
+  sourceTimeColumn: string | null;
   root: string;
   /** Hierarchical tiers sort after their parents, so a refresh in this order sees the parent's rows. */
   depth: number;
+  bucketSeconds: number | null;
   hourly: boolean;
 }
 
@@ -31,8 +35,19 @@ export interface RollupState {
 
 export interface PolicyJob {
   proc: string;
-  target: string;
+  /** The materialization hypertable for an aggregate's job, so a rename of the view keeps the job matched. */
+  hypertable: string;
   scheduled: boolean;
+  /** `next_start` is infinity, which is how TimescaleDB pauses a job. */
+  paused: boolean;
+  scheduleInterval: string;
+  startOffset: string | null;
+  endOffset: string | null;
+}
+
+export interface RollupSnapshot {
+  states: ReadonlyMap<string, RollupState>;
+  jobs: readonly PolicyJob[];
 }
 
 /** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
@@ -42,9 +57,12 @@ export function migrationNumber(file: string): number {
   return Number.parseInt(file.slice(0, 3), 10);
 }
 
-/** Aggregates whose bucket width the catalog does not report, which would otherwise read as a minute tier and dodge the hourly rules. */
-export function unreadableBuckets(rows: readonly AggregateCatalogRow[]): string[] {
-  return rows.filter(row => row.bucketSeconds === null).map(row => `${row.view} has no bucket width in the catalog`);
+/** Aggregates the catalog describes only in part, which would otherwise read as a minute tier and dodge the hourly rules, or go unrefreshed. */
+export function unreadableCatalogRows(rows: readonly AggregateCatalogRow[]): string[] {
+  return rows.flatMap(row => [
+    ...(row.bucketSeconds === null ? [`${row.view} has no bucket width in the catalog`] : []),
+    ...(row.sourceTimeColumn === null ? [`${row.view} reads ${row.source}, which has no time dimension in the catalog`] : []),
+  ]);
 }
 
 /** Every continuous aggregate, traced through hierarchical aggregates down to the stats hypertable it rolls up. */
@@ -63,8 +81,10 @@ export function governedRollups(rows: readonly AggregateCatalogRow[]): GovernedR
         view: row.view,
         materialization: row.materialization,
         source: row.source,
+        sourceTimeColumn: row.sourceTimeColumn,
         root: current.source,
         depth,
+        bucketSeconds: row.bucketSeconds,
         hourly: row.bucketSeconds !== null && row.bucketSeconds >= HOUR_SECONDS,
       };
     })
@@ -77,22 +97,27 @@ export function addedAfterBase(base: BaseColumns | undefined, table: string, col
   return columns !== undefined && !columns.has(column);
 }
 
-function sameSlot(a: GovernedRollup, b: GovernedRollup): boolean {
-  return a.root === b.root && a.depth === b.depth && a.hourly === b.hourly;
+function refreshSchedules(jobs: readonly PolicyJob[], materialization: string): string[] {
+  return jobs
+    .filter(job => job.proc === 'policy_refresh_continuous_aggregate' && job.hypertable === materialization)
+    .map(job => `every ${job.scheduleInterval} over ${job.startOffset ?? 'all time'} to ${job.endOffset ?? 'now'} ago`)
+    .sort();
 }
 
-export function rollupProblems(
-  before: ReadonlyMap<string, RollupState>,
-  after: ReadonlyMap<string, RollupState>,
-  governed: readonly GovernedRollup[],
-  jobs: readonly PolicyJob[]
-): string[] {
+export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, governed: readonly GovernedRollup[]): string[] {
   const problems: string[] = [];
-  for (const [materialization, was] of before) {
+  for (const [materialization, was] of before.states) {
+    const now = after.states.get(materialization);
+    const name = `${was.view} (rolls up ${was.root})`;
+    if (now !== undefined) {
+      const wasScheduled = refreshSchedules(before.jobs, materialization);
+      const isScheduled = refreshSchedules(after.jobs, materialization);
+      if (wasScheduled.length > 0 && isScheduled.length > 0 && wasScheduled.join() !== isScheduled.join()) {
+        problems.push(`${name} changed its refresh schedule: was ${wasScheduled.join(' and ')}, now ${isScheduled.join(' and ')}`);
+      }
+    }
     // An empty rollup holds no history, so a fresh install may drop or rebuild it.
     if (was.rows === 0) continue;
-    const now = after.get(materialization);
-    const name = `${was.view} (rolls up ${was.root})`;
     if (now === undefined) {
       const rebuilt = governed.find(rollup => rollup.view === was.view);
       problems.push(
@@ -103,21 +128,14 @@ export function rollupProblems(
     } else if (now.rows < was.rows) problems.push(`${name} held ${was.rows} rows before and ${now.rows} after`);
   }
 
-  const emptyBefore = governed.filter(rollup => before.get(rollup.materialization)?.rows === 0);
-  for (const added of governed.filter(rollup => !before.has(rollup.materialization))) {
-    for (const empty of emptyBefore.filter(rollup => sameSlot(rollup, added))) {
-      problems.push(`${added.view} was added beside ${empty.view}, which holds no rows: rebuild ${empty.view} in place instead`);
-    }
-  }
-
-  const jobsFor = (rollup: GovernedRollup, proc: string): PolicyJob[] =>
-    jobs.filter(job => job.proc === proc && job.target === rollup.view);
   for (const rollup of governed) {
     const name = `${rollup.view} (rolls up ${rollup.root})`;
-    if (rollup.hourly && jobsFor(rollup, 'policy_retention').length > 0) problems.push(`${name} has a retention policy`);
-    if (!jobsFor(rollup, 'policy_refresh_continuous_aggregate').some(job => job.scheduled)) {
-      problems.push(`${name} has no scheduled refresh policy`);
-    }
+    const jobsFor = (proc: string): PolicyJob[] => after.jobs.filter(job => job.proc === proc && job.hypertable === rollup.materialization);
+    if (rollup.hourly && jobsFor('policy_retention').length > 0) problems.push(`${name} has a retention policy`);
+    const refresh = jobsFor('policy_refresh_continuous_aggregate');
+    if (refresh.length === 0) problems.push(`${name} has no refresh policy`);
+    if (refresh.some(job => !job.scheduled)) problems.push(`${name} has an unscheduled refresh policy`);
+    if (refresh.some(job => job.paused)) problems.push(`${name} has its refresh policy paused`);
   }
   return problems;
 }

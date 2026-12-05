@@ -6,20 +6,24 @@ import {
   migrationNumber,
   ROLLUP_RULE_STARTS_AT,
   rollupProblems,
-  unreadableBuckets,
+  unreadableCatalogRows,
 } from '../migration-verify/rollup-ban';
-import type { AggregateCatalogRow, BaseColumns, PolicyJob, RollupState } from '../migration-verify/rollup-ban';
+import type { AggregateCatalogRow, BaseColumns, PolicyJob, RollupSnapshot, RollupState } from '../migration-verify/rollup-ban';
 
 const MINUTE = 60;
 const HOUR = 3600;
 
+function aggregate(view: string, materialization: string, source: string, bucketSeconds: number | null): AggregateCatalogRow {
+  return { view, materialization, source, sourceTimeColumn: 'time', bucketSeconds };
+}
+
 const CATALOG: AggregateCatalogRow[] = [
-  { view: 'public.docker_stats_1h', materialization: '_ti._mat_10', source: '_ti._mat_9', bucketSeconds: HOUR },
-  { view: 'public.docker_stats_1m', materialization: '_ti._mat_9', source: 'public.docker_stats', bucketSeconds: MINUTE },
-  { view: 'public.docker_stats_1m_v2', materialization: '_ti._mat_30', source: 'public.docker_stats', bucketSeconds: 5 * MINUTE },
-  { view: 'public.gpu_stats_1m', materialization: '_ti._mat_31', source: 'public.gpu_stats', bucketSeconds: MINUTE },
-  { view: 'public.gpu_stats_1h', materialization: '_ti._mat_32', source: '_ti._mat_31', bucketSeconds: HOUR },
-  { view: 'public.gpu_stats_1d', materialization: '_ti._mat_33', source: '_ti._mat_32', bucketSeconds: 24 * HOUR },
+  aggregate('public.docker_stats_1h', '_ti._mat_10', '_ti._mat_9', HOUR),
+  aggregate('public.docker_stats_1m', '_ti._mat_9', 'public.docker_stats', MINUTE),
+  aggregate('public.docker_stats_15m', '_ti._mat_30', 'public.docker_stats', 15 * MINUTE),
+  aggregate('public.gpu_stats_1m', '_ti._mat_31', 'public.gpu_stats', MINUTE),
+  aggregate('public.gpu_stats_1h', '_ti._mat_32', '_ti._mat_31', HOUR),
+  aggregate('public.gpu_stats_1d', '_ti._mat_33', '_ti._mat_32', 24 * HOUR),
 ];
 
 const GOVERNED = governedRollups(CATALOG);
@@ -28,11 +32,28 @@ function state(view: string, root: string, rows: number): RollupState {
   return { view, root, rows };
 }
 
-function policies(...views: string[]): PolicyJob[] {
-  return views.map(target => ({ proc: 'policy_refresh_continuous_aggregate', target, scheduled: true }));
+function refresh(hypertable: string, change: Partial<PolicyJob> = {}): PolicyJob {
+  return {
+    proc: 'policy_refresh_continuous_aggregate',
+    hypertable,
+    scheduled: true,
+    paused: false,
+    scheduleInterval: '00:01:00',
+    startOffset: '06:00:00',
+    endOffset: '00:01:00',
+    ...change,
+  };
 }
 
-const ALL_REFRESHED = policies(...GOVERNED.map(rollup => rollup.view));
+function retention(hypertable: string): PolicyJob {
+  return { ...refresh(hypertable), proc: 'policy_retention', startOffset: null, endOffset: null };
+}
+
+function snapshot(states: Array<[string, RollupState]>, jobs: PolicyJob[]): RollupSnapshot {
+  return { states: new Map(states), jobs };
+}
+
+const ALL_REFRESHED = GOVERNED.map(rollup => refresh(rollup.materialization));
 
 describe('migrationNumber', () => {
   test('reads the three-digit prefix the rule starts from', () => {
@@ -44,8 +65,8 @@ describe('migrationNumber', () => {
 describe('governedRollups', () => {
   test('traces every aggregate, versioned and new-source ones included, down to its stats hypertable', () => {
     expect(GOVERNED.map(rollup => [rollup.view, rollup.root, rollup.depth])).toEqual([
+      ['public.docker_stats_15m', 'public.docker_stats', 0],
       ['public.docker_stats_1m', 'public.docker_stats', 0],
-      ['public.docker_stats_1m_v2', 'public.docker_stats', 0],
       ['public.gpu_stats_1m', 'public.gpu_stats', 0],
       ['public.docker_stats_1h', 'public.docker_stats', 1],
       ['public.gpu_stats_1h', 'public.gpu_stats', 1],
@@ -62,10 +83,7 @@ describe('governedRollups', () => {
   });
 
   test('stops on a catalog that reads as a cycle', () => {
-    const looped = governedRollups([
-      { view: 'a', materialization: 'ma', source: 'mb', bucketSeconds: HOUR },
-      { view: 'b', materialization: 'mb', source: 'ma', bucketSeconds: HOUR },
-    ]);
+    const looped = governedRollups([aggregate('a', 'ma', 'mb', HOUR), aggregate('b', 'mb', 'ma', HOUR)]);
     expect(looped.map(rollup => [rollup.view, rollup.depth])).toEqual([
       ['a', 2],
       ['b', 2],
@@ -73,10 +91,15 @@ describe('governedRollups', () => {
   });
 
   test('reads an aggregate with no bucket width as not hourly and names it', () => {
-    const rows: AggregateCatalogRow[] = [{ view: 'public.x_1m', materialization: 'm', source: 'public.x', bucketSeconds: null }];
+    const rows = [aggregate('public.x_1m', 'm', 'public.x', null)];
     expect(governedRollups(rows).map(rollup => rollup.hourly)).toEqual([false]);
-    expect(unreadableBuckets(rows)).toEqual(['public.x_1m has no bucket width in the catalog']);
-    expect(unreadableBuckets(CATALOG)).toEqual([]);
+    expect(unreadableCatalogRows(rows)).toEqual(['public.x_1m has no bucket width in the catalog']);
+    expect(unreadableCatalogRows(CATALOG)).toEqual([]);
+  });
+
+  test('names an aggregate whose source has no time column in the catalog', () => {
+    const rows = [{ ...aggregate('public.x_1m', 'm', 'public.x', MINUTE), sourceTimeColumn: null }];
+    expect(unreadableCatalogRows(rows)).toEqual(['public.x_1m reads public.x, which has no time dimension in the catalog']);
   });
 });
 
@@ -92,109 +115,132 @@ describe('addedAfterBase', () => {
 });
 
 describe('rollupProblems', () => {
-  const docker = governedRollups(CATALOG.filter(row => row.view.startsWith('public.docker_stats_1') && row.view !== 'public.docker_stats_1m_v2'));
-  const before = new Map([
+  const docker = governedRollups(CATALOG.filter(row => ['public.docker_stats_1m', 'public.docker_stats_1h'].includes(row.view)));
+  const hourlyRefresh = refresh('_ti._mat_10', { scheduleInterval: '01:00:00', startOffset: '3 days', endOffset: '01:00:00' });
+  const dockerRefreshed = [refresh('_ti._mat_9'), hourlyRefresh];
+  const held: Array<[string, RollupState]> = [
     ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
     ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 49)],
-  ]);
-  const dockerRefreshed = policies('public.docker_stats_1m', 'public.docker_stats_1h');
+  ];
+  const before = snapshot(held, dockerRefreshed);
 
-  test('passes when every rollup keeps its materialization, its rows and a scheduled refresh', () => {
-    const after = new Map([
-      ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
-      ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 50)],
-    ]);
-    expect(rollupProblems(before, after, docker, dockerRefreshed)).toEqual([]);
+  test('passes when every rollup keeps its materialization, its rows and its refresh schedule', () => {
+    const after = snapshot(
+      [
+        ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
+        ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 50)],
+      ],
+      dockerRefreshed
+    );
+    expect(rollupProblems(before, after, docker)).toEqual([]);
   });
 
-  test('keeps a rollup the migration renamed, since its materialization and rows are unchanged', () => {
+  test('keeps a rollup the migration renamed, since its materialization, rows and refresh job are unchanged', () => {
     const renamed = governedRollups([
-      { view: 'public.docker_stats_1m_v1', materialization: '_ti._mat_9', source: 'public.docker_stats', bucketSeconds: MINUTE },
-      { view: 'public.docker_stats_1h', materialization: '_ti._mat_10', source: '_ti._mat_9', bucketSeconds: HOUR },
+      aggregate('public.docker_stats_1m_v1', '_ti._mat_9', 'public.docker_stats', MINUTE),
+      aggregate('public.docker_stats_1h', '_ti._mat_10', '_ti._mat_9', HOUR),
     ]);
-    const after = new Map([
-      ['_ti._mat_9', state('public.docker_stats_1m_v1', 'public.docker_stats', 1655)],
-      ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 49)],
-    ]);
-    expect(rollupProblems(before, after, renamed, policies('public.docker_stats_1m_v1', 'public.docker_stats_1h'))).toEqual([]);
+    const after = snapshot(
+      [
+        ['_ti._mat_9', state('public.docker_stats_1m_v1', 'public.docker_stats', 1655)],
+        ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 49)],
+      ],
+      dockerRefreshed
+    );
+    expect(rollupProblems(before, after, renamed)).toEqual([]);
   });
 
   test('names a rollup that is gone, recreated or holds fewer rows, with the counts', () => {
     const hourlyOnly = governedRollups(CATALOG.filter(row => row.view === 'public.docker_stats_1h'));
-    const dropped = new Map([['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 49)]]);
-    expect(rollupProblems(before, dropped, hourlyOnly, dockerRefreshed)).toEqual([
-      'public.docker_stats_1m (rolls up public.docker_stats) no longer exists',
-    ]);
+    const dropped = snapshot([held[1]], dockerRefreshed);
+    expect(rollupProblems(before, dropped, hourlyOnly)).toEqual(['public.docker_stats_1m (rolls up public.docker_stats) no longer exists']);
 
     const rebuilt = governedRollups([
-      { view: 'public.docker_stats_1m', materialization: '_ti._mat_40', source: 'public.docker_stats', bucketSeconds: MINUTE },
-      { view: 'public.docker_stats_1h', materialization: '_ti._mat_10', source: '_ti._mat_40', bucketSeconds: HOUR },
+      aggregate('public.docker_stats_1m', '_ti._mat_40', 'public.docker_stats', MINUTE),
+      aggregate('public.docker_stats_1h', '_ti._mat_10', '_ti._mat_40', HOUR),
     ]);
-    const recreated = new Map([
-      ['_ti._mat_40', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
-      ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 0)],
-    ]);
-    expect(rollupProblems(before, recreated, rebuilt, dockerRefreshed)).toEqual([
+    const recreated = snapshot(
+      [
+        ['_ti._mat_40', state('public.docker_stats_1m', 'public.docker_stats', 1655)],
+        ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 0)],
+      ],
+      [refresh('_ti._mat_40'), hourlyRefresh]
+    );
+    expect(rollupProblems(before, recreated, rebuilt)).toEqual([
       'public.docker_stats_1m (rolls up public.docker_stats) was dropped and recreated (_ti._mat_9 became _ti._mat_40)',
       'public.docker_stats_1h (rolls up public.docker_stats) held 49 rows before and 0 after',
     ]);
   });
 
   test('lets a migration drop or rebuild a rollup that held no rows', () => {
-    const empty = new Map([
-      ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)],
-      ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 0)],
-    ]);
+    const empty = snapshot(
+      [
+        ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)],
+        ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 0)],
+      ],
+      dockerRefreshed
+    );
     const rebuilt = governedRollups([
-      { view: 'public.docker_stats_1m', materialization: '_ti._mat_40', source: 'public.docker_stats', bucketSeconds: 5 * MINUTE },
-      { view: 'public.docker_stats_1h', materialization: '_ti._mat_41', source: '_ti._mat_40', bucketSeconds: HOUR },
+      aggregate('public.docker_stats_1m', '_ti._mat_40', 'public.docker_stats', 5 * MINUTE),
+      aggregate('public.docker_stats_1h', '_ti._mat_41', '_ti._mat_40', HOUR),
     ]);
-    expect(rollupProblems(empty, new Map(), rebuilt, dockerRefreshed)).toEqual([]);
+    expect(rollupProblems(empty, snapshot([], [refresh('_ti._mat_40'), refresh('_ti._mat_41')]), rebuilt)).toEqual([]);
   });
 
-  test('fails a version added beside a rollup that held no rows, and allows one beside a rollup with history', () => {
-    const versioned = governedRollups(CATALOG.filter(row => row.view.startsWith('public.docker_stats_1')));
-    const jobs = policies('public.docker_stats_1m', 'public.docker_stats_1m_v2', 'public.docker_stats_1h');
-    const empty = new Map([
+  test('passes a version or a new tier added beside an existing rollup, whether that rollup holds rows or not', () => {
+    const withVersion = governedRollups([
+      ...CATALOG.filter(row => row.view.startsWith('public.docker_stats_1')),
+      aggregate('public.docker_stats_1h_v2', '_ti._mat_34', '_ti._mat_9', HOUR),
+    ]);
+    const jobs = withVersion.map(rollup => refresh(rollup.materialization));
+    const empty: Array<[string, RollupState]> = [
       ['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)],
       ['_ti._mat_10', state('public.docker_stats_1h', 'public.docker_stats', 0)],
-    ]);
-    expect(rollupProblems(empty, empty, versioned, jobs)).toEqual([
-      'public.docker_stats_1m_v2 was added beside public.docker_stats_1m, which holds no rows: rebuild public.docker_stats_1m in place instead',
-    ]);
-    expect(rollupProblems(before, before, versioned, jobs)).toEqual([]);
-  });
-
-  test('allows a new rollup over another source, or at another depth, beside an empty one', () => {
-    const empty = new Map([['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)]]);
-    const added = governedRollups(CATALOG.filter(row => !row.view.endsWith('_v2')));
-    expect(rollupProblems(empty, empty, added, ALL_REFRESHED.filter(job => job.target !== 'public.docker_stats_1m_v2'))).toEqual([]);
+    ];
+    expect(rollupProblems(snapshot(empty, jobs), snapshot(empty, jobs), withVersion)).toEqual([]);
+    expect(rollupProblems(snapshot(held, jobs), snapshot(held, jobs), withVersion)).toEqual([]);
   });
 
   test('fails a retention policy on any hourly or coarser rollup, scheduled or not, and allows one on a minute tier', () => {
-    const jobs: PolicyJob[] = [
-      ...ALL_REFRESHED,
-      { proc: 'policy_retention', target: 'public.docker_stats_1m', scheduled: true },
-      { proc: 'policy_retention', target: 'public.docker_stats_1h', scheduled: false },
-      { proc: 'policy_retention', target: 'public.gpu_stats_1d', scheduled: true },
-    ];
-    expect(rollupProblems(new Map(), new Map(), GOVERNED, jobs)).toEqual([
+    const jobs = [...ALL_REFRESHED, retention('_ti._mat_9'), { ...retention('_ti._mat_10'), scheduled: false }, retention('_ti._mat_33')];
+    expect(rollupProblems(snapshot([], []), snapshot([], jobs), GOVERNED)).toEqual([
       'public.docker_stats_1h (rolls up public.docker_stats) has a retention policy',
       'public.gpu_stats_1d (rolls up public.gpu_stats) has a retention policy',
     ]);
   });
 
-  test('fails any rollup, old or new, without a scheduled refresh policy', () => {
-    const jobs: PolicyJob[] = [
-      ...policies('public.docker_stats_1h', 'public.gpu_stats_1m', 'public.gpu_stats_1d'),
-      { proc: 'policy_refresh_continuous_aggregate', target: 'public.docker_stats_1m', scheduled: false },
-      { proc: 'policy_refresh_continuous_aggregate', target: 'public.docker_stats_1m_v2', scheduled: true },
-      { proc: 'policy_retention', target: 'public.gpu_stats_1h', scheduled: true },
+  test('fails any rollup, old or new, whose refresh policy is missing, unscheduled or paused', () => {
+    const jobs = [
+      refresh('_ti._mat_9', { scheduled: false }),
+      refresh('_ti._mat_10', { paused: true }),
+      refresh('_ti._mat_30'),
+      refresh('_ti._mat_31'),
+      retention('_ti._mat_32'),
+      refresh('_ti._mat_33'),
     ];
-    expect(rollupProblems(before, before, GOVERNED, jobs)).toEqual([
-      'public.docker_stats_1m (rolls up public.docker_stats) has no scheduled refresh policy',
+    expect(rollupProblems(snapshot([], []), snapshot([], jobs), GOVERNED)).toEqual([
+      'public.docker_stats_1m (rolls up public.docker_stats) has an unscheduled refresh policy',
+      'public.docker_stats_1h (rolls up public.docker_stats) has its refresh policy paused',
       'public.gpu_stats_1h (rolls up public.gpu_stats) has a retention policy',
-      'public.gpu_stats_1h (rolls up public.gpu_stats) has no scheduled refresh policy',
+      'public.gpu_stats_1h (rolls up public.gpu_stats) has no refresh policy',
+    ]);
+  });
+
+  test('fails a change to the schedule interval, start offset or end offset of a rollup that existed before, even an empty one', () => {
+    const emptyBefore = snapshot([['_ti._mat_9', state('public.docker_stats_1m', 'public.docker_stats', 0)], held[1]], dockerRefreshed);
+    for (const change of [{ scheduleInterval: '100 years' }, { startOffset: '01:00:00' }, { endOffset: '7 days' }]) {
+      const problems = rollupProblems(emptyBefore, snapshot(held, [refresh('_ti._mat_9', change), hourlyRefresh]), docker);
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toStartWith(
+        'public.docker_stats_1m (rolls up public.docker_stats) changed its refresh schedule: was every 00:01:00 over 06:00:00 to 00:01:00 ago, now every '
+      );
+    }
+  });
+
+  test('fails a refresh policy removed and added again with another schedule', () => {
+    const readded = refresh('_ti._mat_10', { scheduleInterval: '1 day', startOffset: '3 days', endOffset: '01:00:00' });
+    expect(rollupProblems(before, snapshot(held, [dockerRefreshed[0], readded]), docker)).toEqual([
+      'public.docker_stats_1h (rolls up public.docker_stats) changed its refresh schedule: was every 01:00:00 over 3 days to 01:00:00 ago, now every 1 day over 3 days to 01:00:00 ago',
     ]);
   });
 });

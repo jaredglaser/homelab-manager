@@ -13,6 +13,7 @@ import {
   PROXMOX_SUPPORTING_SAMPLES,
   RATE_GUEST,
   COMPRESSED_PROXMOX,
+  ROLLUP_HISTORY,
   SPARSE_HOUR,
   ZFS_DECIMATED_GAP_MINUTES,
   ZFS_DECIMATED_SAMPLES,
@@ -55,6 +56,7 @@ export async function seed(pool: Pool): Promise<void> {
   await seedProxmoxCounters(pool);
   await seedProxmoxSupporting(pool);
   await seedCompressedProxmoxChunk(pool);
+  await seedRollupHistory(pool);
   await seedEntityMetadata(pool);
   await seedServiceKeyUnification(pool);
   await seedImageUpdateChecks(pool);
@@ -425,6 +427,31 @@ async function seedCompressedProxmoxChunk(pool: Pool): Promise<void> {
     `SELECT compress_chunk(c, if_not_compressed => true)
      FROM show_chunks('proxmox_stats', older_than => make_interval(days => $1::int - 1)) AS c`,
     [COMPRESSED_PROXMOX.ageDays]
+  );
+}
+
+async function seedRollupHistory(pool: Pool): Promise<void> {
+  const ages = [ROLLUP_HISTORY.host, [...ROLLUP_HISTORY.ageDays]];
+  await pool.query(
+    `INSERT INTO docker_stats ${DOCKER_COLUMNS}
+     SELECT now() - make_interval(days => s), $1, 'ci-container-history', 'ci-history', 'ghcr.io/example/history:1.0.0',
+       5, ${DOCKER_METRICS}
+     FROM unnest($2::int[]) AS s`,
+    ages
+  );
+  await pool.query(
+    `INSERT INTO zfs_stats ${ZFS_COLUMNS}
+     SELECT now() - make_interval(days => s), $1, $3, $3, 'pool', 0, ${ZFS_METRICS}
+     FROM unnest($2::int[]) AS s`,
+    [...ages, ZFS_POOL]
+  );
+  await pool.query(
+    `INSERT INTO proxmox_stats ${PROXMOX_COLUMNS}
+     SELECT now() - make_interval(days => s), $1, 'node', 'ci-history-node', 'ci-history-node', 'ci-history-node', 'online',
+       0.5, 4, 1073741824, 4294967296, 1073741824, 10737418240, 3600 + s,
+       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+     FROM unnest($2::int[]) AS s`,
+    ages
   );
 }
 
