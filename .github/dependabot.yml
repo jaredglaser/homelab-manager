@@ -15,6 +15,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # @types/bun moves with .bun-version (bun-version.test.ts pins it).
+      - dependency-name: "@types/bun"
 
   - package-ecosystem: "bun"
     directory: "/agent"
