@@ -5,6 +5,7 @@ import {
   governedRollups,
   migrationNumber,
   describeRestoreMode,
+  restoreModeRefusal,
   restoreModeResetCommand,
   restoreModeTurnedOn,
   ROLLUP_RULE_STARTS_AT,
@@ -373,5 +374,34 @@ describe('restoreModeResetCommand', () => {
   test('leaves a setting scoped to the test database to the database drop', () => {
     expect(restoreModeResetCommand(on('postgres', false))).toBeNull();
     expect(restoreModeResetCommand(on(null, false))).toBeNull();
+  });
+});
+
+describe('restoreModeRefusal', () => {
+  const roleRow = restoreModeTurnedOn([], [{ role: 'postgres', everyDatabase: true, setconfig: ['timescaledb.restoring=on'] }]);
+
+  test('names the role command and the server configuration in one message when both turn it on', () => {
+    expect(restoreModeRefusal('postgres', roleRow, 'on')).toBe(
+      'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
+        'A role-wide setting on this server outlives the test database: run ALTER ROLE "postgres" RESET timescaledb.restoring. ' +
+        'The server configuration (postgresql.conf or ALTER SYSTEM) also turns it on: turn it off there and reload the configuration. ' +
+        'Then run again.'
+    );
+  });
+
+  test('names only the role command when the server configuration sets it off or not at all', () => {
+    const roleOnly =
+      'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
+      'A role-wide setting on this server outlives the test database: run ALTER ROLE "postgres" RESET timescaledb.restoring. Then run again.';
+    expect(restoreModeRefusal('postgres', roleRow, null)).toBe(roleOnly);
+    expect(restoreModeRefusal('postgres', roleRow, 'off')).toBe(roleOnly);
+  });
+
+  test('points at the server configuration when no role-wide setting turns it on', () => {
+    expect(restoreModeRefusal('postgres', [], 'on')).toBe(
+      'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
+        'No role-wide setting sets it, so it comes from the server configuration (postgresql.conf or ALTER SYSTEM): turn it off there and reload the configuration. ' +
+        'Then run again.'
+    );
   });
 });

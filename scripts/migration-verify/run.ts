@@ -73,7 +73,7 @@ import {
   readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { describeRestoreMode, migrationNumber, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import { describeRestoreMode, migrationNumber, restoreModeRefusal, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
 import type { DatabaseSetting, GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
@@ -583,6 +583,17 @@ function assertRetentionOutcome(before: OldRowCounts, after: OldRowCounts, check
   checks.equal('_1h kept every row older than 30 days', after.hourly, before.hourly);
 }
 
+async function readServerRestoreMode(pool: Pool): Promise<string | null> {
+  try {
+    const result = await pool.query<{ setting: string | null }>(
+      `SELECT setting FROM pg_file_settings WHERE name = 'timescaledb.restoring' AND error IS NULL ORDER BY seqno DESC LIMIT 1`
+    );
+    return result.rows[0]?.setting ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function freshDatabase(suffix: string): Promise<Pool> {
   const name = `${DB_PREFIX}_${suffix}`;
   await recreateDatabase(name);
@@ -593,16 +604,12 @@ async function freshDatabase(suffix: string): Promise<Pool> {
   );
   const { restoring, role } = session.rows[0] ?? { restoring: null, role: 'unknown' };
   if (restoring === 'on') {
-    const commands = restoreModeTurnedOn([], await readDatabaseSettings(pool))
-      .filter(setting => setting.everyDatabase && (setting.role === null || setting.role === role))
-      .map(setting => restoreModeResetCommand(setting));
-    await pool.end();
-    throw new Error(
-      `TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked. ` +
-        (commands.length > 0
-          ? `A role-wide setting on this server outlives the test database: run ${commands.join('; ')}, then run again.`
-          : 'No role-wide setting sets it, so it comes from the server configuration (postgresql.conf or ALTER SYSTEM).')
+    const roleSettings = restoreModeTurnedOn([], await readDatabaseSettings(pool)).filter(
+      setting => setting.everyDatabase && (setting.role === null || setting.role === role)
     );
+    const serverValue = await readServerRestoreMode(pool);
+    await pool.end();
+    throw new Error(restoreModeRefusal(role, roleSettings, serverValue));
   }
   return pool;
 }

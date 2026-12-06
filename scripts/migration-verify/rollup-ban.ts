@@ -88,7 +88,7 @@ function restoreModeSettings(settings: readonly DatabaseSetting[]): RestoreModeS
   );
 }
 
-/** A role named "unknown" or "ALL" must not share a key with `ALTER ROLE ALL`, or a leftover on one would hide a new one on the other. */
+/** A role named ALL must not share a key with `ALTER ROLE ALL`, or a leftover on one would hide a new one on the other. */
 function scopeKey(setting: { role: string | null; everyDatabase: boolean }): string {
   return JSON.stringify([setting.everyDatabase, setting.role]);
 }
@@ -129,6 +129,22 @@ export function restoreModeResetCommand(setting: RestoreModeSetting, before: rea
 
 /** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
 export type BaseColumns = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** `serverValue` is the server configuration's own value (postgresql.conf or ALTER SYSTEM), null when it sets none. */
+export function restoreModeRefusal(role: string, roleSettings: readonly RestoreModeSetting[], serverValue: string | null): string {
+  const commands = roleSettings.map(setting => restoreModeResetCommand(setting)).filter(command => command !== null);
+  const parts = [`TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked.`];
+  if (commands.length > 0) {
+    parts.push(`A role-wide setting on this server outlives the test database: run ${commands.join('; ')}.`);
+  }
+  if (commands.length === 0) {
+    parts.push('No role-wide setting sets it, so it comes from the server configuration (postgresql.conf or ALTER SYSTEM): turn it off there and reload the configuration.');
+  } else if (serverValue !== null && isTrueSetting(serverValue)) {
+    parts.push('The server configuration (postgresql.conf or ALTER SYSTEM) also turns it on: turn it off there and reload the configuration.');
+  }
+  parts.push('Then run again.');
+  return parts.join(' ');
+}
 
 export function migrationNumber(file: string): number {
   return Number.parseInt(file.slice(0, 3), 10);
