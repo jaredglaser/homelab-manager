@@ -2,52 +2,50 @@ import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:te
 import { StackStatusBroadcastService } from '../stack-status-broadcast-service';
 import type { StackBroadcastEvent } from '../stack-status-broadcast-service';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
-import type { PoolClient } from 'pg';
+import { EventEmitter } from 'node:events';
+import * as pgListener from '@/lib/database/pg-listener';
+import type { ListenerConnection } from '@/lib/database/pg-listener';
+import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
-import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { mockModule } from '@/lib/test/mock-module';
 
-type NotificationHandler = (msg: { channel: string; payload?: string }) => void;
-type ErrorHandler = (err: Error) => void;
-
 interface MockPoolClient {
-  issuedQueries: string[];
-  released: boolean;
-  notificationHandlers: NotificationHandler[];
-  errorHandlers: ErrorHandler[];
-  on: ReturnType<typeof mock>;
-  query: ReturnType<typeof mock>;
-  release: ReturnType<typeof mock>;
-  removeAllListeners: ReturnType<typeof mock>;
+  connection: ListenerConnection;
+  readonly issuedQueries: string[];
+  readonly released: boolean;
+  readonly notificationHandlers: string[];
   emit: (event: 'notification' | 'error', arg: unknown) => void;
 }
 
 function createMockPoolClient(): MockPoolClient {
-  const client: MockPoolClient = {
-    issuedQueries: [],
-    released: false,
-    notificationHandlers: [],
-    errorHandlers: [],
-    on: mock((event: string, handler: unknown) => {
-      if (event === 'notification') client.notificationHandlers.push(handler as NotificationHandler);
-      if (event === 'error') client.errorHandlers.push(handler as ErrorHandler);
-    }),
-    query: mock(async (sql: string) => {
-      client.issuedQueries.push(sql);
-      return { rows: [], rowCount: 0 };
-    }),
-    release: mock(() => { client.released = true; }),
-    removeAllListeners: mock(() => {}),
+  const fake = fakeListenerConnection();
+  return {
+    connection: fake.connection,
+    get issuedQueries() {
+      return fake.query.mock.calls.map(([sql]) => sql);
+    },
+    get released() {
+      return fake.close.mock.calls.length > 0;
+    },
+    get notificationHandlers() {
+      return fake.listened();
+    },
     emit(event, arg) {
       if (event === 'notification') {
-        for (const h of client.notificationHandlers) h(arg as { channel: string; payload?: string });
-      }
-      if (event === 'error') {
-        for (const h of client.errorHandlers) h(arg as Error);
+        const { channel, payload } = arg as { channel: string; payload?: string };
+        fake.notify(channel, payload);
+      } else {
+        fake.fail(arg as Error);
       }
     },
   };
-  return client;
+}
+
+function skipBackoff(): { mockRestore: () => void } {
+  return spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+    queueMicrotask(fn);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout);
 }
 
 const composeContainer1: DockerInventorySnapshotContainer = {
@@ -133,7 +131,7 @@ describe('StackStatusBroadcastService', () => {
     loadSnapshotFn = mock(async () => [composeContainer1, nonComposeContainer]);
 
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: loadSnapshotFn as () => Promise<DockerInventorySnapshotContainer[]>,
     });
   });
@@ -161,7 +159,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('groups multiple containers from same stack into one entry', async () => {
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -179,7 +177,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('groups containers from different stacks into separate entries', async () => {
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [composeContainer1, otherStackContainer],
     });
 
@@ -212,7 +210,7 @@ describe('StackStatusBroadcastService', () => {
     let resolveSnapshot!: (v: DockerInventorySnapshotContainer[]) => void;
     const slowSnapshot = new Promise<DockerInventorySnapshotContainer[]>((r) => { resolveSnapshot = r; });
     const slowService = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: () => slowSnapshot,
     });
 
@@ -300,7 +298,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('broadcasts updated stack snapshot with container removed on destroy', async () => {
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -539,44 +537,6 @@ describe('StackStatusBroadcastService', () => {
     expect(poolClient.released).toBe(true);
   });
 
-  it('schedules reconnect when listener client emits error', async () => {
-    const setTimeoutSpy = spyOn(globalThis, 'setTimeout');
-
-    service.subscribe(() => {});
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
-
-    // error handler schedules reconnect via synchronous setTimeout; no wait needed.
-    poolClient.emit('error', new Error('connection reset'));
-
-    expect(setTimeoutSpy).toHaveBeenCalled();
-    setTimeoutSpy.mockRestore();
-  });
-
-  it('reloads snapshot on reconnect to rebuild in-memory state', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true });
-
-    let connectCount = 0;
-    const secondPoolClient = createMockPoolClient();
-    const reconnectService = new StackStatusBroadcastService({
-      getPoolClient: async () => {
-        connectCount++;
-        return (connectCount === 1 ? poolClient : secondPoolClient) as unknown as PoolClient;
-      },
-      loadSnapshot: async () => [composeContainer1],
-    });
-
-    reconnectService.subscribe(() => {});
-    await waitForCondition(() => connectCount >= 1);
-
-    poolClient.emit('error', new Error('transient error'));
-    await waitForCondition(() => connectCount >= 2);
-
-    expect(connectCount).toBeGreaterThanOrEqual(2);
-
-    timers.restore();
-    await reconnectService.stop();
-  });
-
   it('ignores notifications on unrecognized channels', async () => {
     const received: StackBroadcastEvent[] = [];
     service.subscribe((e) => received.push(e));
@@ -610,7 +570,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('sets updated_at to the most recent container updatedAt in the group', async () => {
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -644,7 +604,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('toStackContainer: serviceKey without slash maps service to the bare key', async () => {
     const noPrefixService = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -666,7 +626,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('toStackContainer: empty string serviceKey is normalized to null', async () => {
     const emptyKeyService = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -689,7 +649,7 @@ describe('StackStatusBroadcastService', () => {
   it('toStackContainer: trailing-slash serviceKey ("media/") normalizes service to null', async () => {
     // "media/" splits to ["media", ""], and "" is falsy — must normalize to null, not "".
     const trailingSlashService = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -751,7 +711,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('destroy NOTIFY with null compose_project removes container from stack and broadcasts', async () => {
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [composeContainer1],
     });
 
@@ -784,113 +744,6 @@ describe('StackStatusBroadcastService', () => {
     const lastStatus = statusEvents[statusEvents.length - 1];
     expect(lastStatus).toBeDefined();
     expect(lastStatus.entries[0].containers).toHaveLength(0);
-  });
-
-  it('rebuilds in-memory state from fresh snapshot on reconnect, discarding pre-reconnect containers', async () => {
-    // Iterate the reconnect-path startListening: 1st getPoolClient succeeds,
-    // 2nd transiently fails (flips isFirstConnect = false), 3rd succeeds so
-    // loadSnapshot + rebuildFromSnapshot fires.
-    const firstClient = createMockPoolClient();
-    const secondClient = createMockPoolClient();
-    let connectCount = 0;
-    let snapshotCallCount = 0;
-
-    const containerX: DockerInventorySnapshotContainer = {
-      host: 'server1',
-      containerId: 'containerIdX',
-      name: 'plex',
-      image: 'plexinc/pms-docker:latest',
-      imageDigest: null,
-      state: 'running',
-      composeProject: 'media',
-      serviceKey: 'media/plex',
-      startedAt: new Date('2026-04-16T10:00:00Z'),
-      finishedAt: null,
-      exitCode: null,
-      labels: { 'com.docker.compose.project': 'media' },
-      ports: [],
-      mounts: [],
-      updatedAt: new Date('2026-04-16T10:00:00Z'),
-    };
-    const containerY: DockerInventorySnapshotContainer = {
-      host: 'server1',
-      containerId: 'containerIdY',
-      name: 'sonarr',
-      image: 'linuxserver/sonarr:latest',
-      imageDigest: null,
-      state: 'running',
-      composeProject: 'media',
-      serviceKey: 'media/sonarr',
-      startedAt: new Date('2026-04-16T11:00:00Z'),
-      finishedAt: null,
-      exitCode: null,
-      labels: { 'com.docker.compose.project': 'media' },
-      ports: [],
-      mounts: [],
-      updatedAt: new Date('2026-04-16T11:00:00Z'),
-    };
-
-    const reconnectService = new StackStatusBroadcastService({
-      getPoolClient: async () => {
-        connectCount++;
-        if (connectCount === 1) return firstClient as unknown as PoolClient;
-        if (connectCount === 2) throw new Error('transient getPoolClient failure');
-        return secondClient as unknown as PoolClient;
-      },
-      loadSnapshot: async () => {
-        snapshotCallCount++;
-        return snapshotCallCount === 1 ? [containerX] : [containerY];
-      },
-    });
-
-    const received: StackBroadcastEvent[] = [];
-    reconnectService.subscribe((e) => received.push(e));
-    await waitForCondition(() => received.length > 0);
-
-    expect(received.length).toBeGreaterThanOrEqual(1);
-    const initStatus = received[0] as Extract<StackBroadcastEvent, { type: 'status' }>;
-    expect(initStatus.type).toBe('status');
-    expect(initStatus.entries[0].containers.map((c) => c.id)).toEqual(['containerIdX']);
-
-    const timers = mockSetTimeout({ fireImmediately: true });
-
-    try {
-      firstClient.emit('error', new Error('connection lost'));
-      await waitForCondition(() => connectCount >= 3 && snapshotCallCount >= 2);
-
-      expect(connectCount).toBeGreaterThanOrEqual(3);
-      expect(snapshotCallCount).toBeGreaterThanOrEqual(2);
-
-      received.length = 0;
-      secondClient.emit('notification', {
-        channel: 'docker_container_change',
-        payload: JSON.stringify({
-          at: '2026-04-16T12:00:00Z',
-          host: 'server1',
-          container_id: 'containerIdY',
-          event_type: 'upsert',
-          state: 'running',
-          name: 'sonarr',
-          image: 'linuxserver/sonarr:latest',
-          imageDigest: null,
-          compose_project: 'media',
-          service_key: 'media/sonarr',
-          started_at: '2026-04-16T11:00:00Z',
-          finished_at: null,
-          exit_code: null,
-        }),
-      });
-
-      const statusEvents = received.filter((e) => e.type === 'status') as Extract<StackBroadcastEvent, { type: 'status' }>[];
-      expect(statusEvents).toHaveLength(1);
-      const stackEntry = statusEvents[0].entries[0];
-      const ids = stackEntry.containers.map((c) => c.id);
-      expect(ids).toContain('containerIdY');
-      expect(ids).not.toContain('containerIdX');
-    } finally {
-      timers.restore();
-      await reconnectService.stop();
-    }
   });
 
   it('continues broadcasting to other subscribers when one subscriber throws', async () => {
@@ -943,7 +796,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [containerWithPortsAndMounts],
     });
 
@@ -964,7 +817,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [seeded],
     });
 
@@ -1006,7 +859,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [seeded],
     });
 
@@ -1048,7 +901,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      getPoolClient: async () => poolClient as unknown as PoolClient,
+      connect: async () => poolClient.connection,
       loadSnapshot: async () => [seeded],
     });
 
@@ -1116,37 +969,214 @@ describe('StackStatusBroadcastService', () => {
     expect(container?.mounts).toEqual([]);
   });
 
-  it('stopListening cancels pending reconnect timer on stop', async () => {
-    const capturedTimers: Array<() => void> = [];
-    const originalSetTimeout = globalThis.setTimeout;
-    let timerSet = false;
+  it('sends every stack after it listens again, and empties a stack that went away meanwhile', async () => {
+    const timers = skipBackoff();
+    const connections = [createMockPoolClient(), createMockPoolClient()];
+    let snapshot = [composeContainer1, otherStackContainer];
+    const reconnecting = new StackStatusBroadcastService({
+      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      loadSnapshot: async () => snapshot,
+    });
+    const received: StackBroadcastEvent[] = [];
+    reconnecting.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
 
-    service.subscribe(() => {});
-    await waitForCondition(() => poolClient.notificationHandlers.length > 0);
+    const stopped = { ...composeContainer1, state: 'exited' as const, updatedAt: new Date('2026-04-16T12:00:00Z') };
+    snapshot = [stopped];
+    connections[0].emit('error', new Error('terminating connection due to administrator command'));
+    await waitForCondition(() => received.length === 2);
 
-    (globalThis as any).setTimeout = (fn: () => void) => {
-      capturedTimers.push(fn);
-      timerSet = true;
-      return {} as any;
-    };
+    const after = received[1];
+    if (after.type !== 'status') throw new Error('expected a status');
+    expect(after.entries.map((e) => [e.stack, e.containers.map((c) => c.status)])).toEqual([
+      ['media', ['exited']],
+      ['proxy', []],
+    ]);
+    timers.mockRestore();
+    await reconnecting.stop();
+  });
 
-    try {
-      poolClient.emit('error', new Error('connection reset'));
-      expect(timerSet).toBe(true);
+  it('applies a change that arrives during the reload on top of the reloaded stacks', async () => {
+    const timers = skipBackoff();
+    const connections = [createMockPoolClient(), createMockPoolClient()];
+    const loads: ((containers: DockerInventorySnapshotContainer[]) => void)[] = [];
+    const reconnecting = new StackStatusBroadcastService({
+      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      loadSnapshot: () => new Promise((resolve) => loads.push(resolve)),
+    });
+    const received: StackBroadcastEvent[] = [];
+    reconnecting.subscribe((e) => received.push(e));
+    await waitForCondition(() => loads.length === 1);
+    loads[0]([composeContainer1]);
+    await waitForCondition(() => received.length === 1);
 
-      await service.stop();
+    connections[0].emit('error', new Error('connection lost'));
+    await waitForCondition(() => loads.length === 2);
+    connections[1].emit('notification', {
+      channel: 'docker_container_change',
+      payload: JSON.stringify({
+        at: '2026-04-16T12:00:00Z',
+        host: 'server1',
+        container_id: 'abc123',
+        event_type: 'upsert',
+        state: 'exited',
+        name: 'plex',
+        image: 'plexinc/pms-docker:latest',
+        compose_project: 'media',
+        service_key: 'media/plex',
+        started_at: null,
+        finished_at: null,
+        exit_code: 0,
+      }),
+    });
+    loads[1]([composeContainer1]);
+    await waitForCondition(() => received.length === 3);
 
-      // Captured timers should be no-ops: stop() cleared them in stopListening.
-      for (const fn of capturedTimers) {
-        fn();
-      }
-    } finally {
-      globalThis.setTimeout = originalSetTimeout;
-    }
+    const after = received[2];
+    if (after.type !== 'status') throw new Error('expected a status');
+    expect(after.entries.map((e) => e.containers.map((c) => c.status))).toEqual([['exited']]);
+    timers.mockRestore();
+    await reconnecting.stop();
+  });
+
+  it('listens on both channels before it loads the stacks', async () => {
+    let queriesAtLoad: string[] | null = null;
+    const ordered = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        queriesAtLoad = [...poolClient.issuedQueries];
+        return [composeContainer1];
+      },
+    });
+    ordered.subscribe(() => undefined);
+    await waitForCondition(() => queriesAtLoad !== null);
+
+    expect(queriesAtLoad!).toEqual(['LISTEN docker_container_change', 'LISTEN deploy_change']);
+    await ordered.stop();
+  });
+
+  it('retries a failed load while listening and sends the stacks to every subscriber', async () => {
+    const timers = skipBackoff();
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let loads = 0;
+    const retrying = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        return [composeContainer1];
+      },
+    });
+    const received: StackBroadcastEvent[] = [];
+    retrying.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    expect(loads).toBe(2);
+    expect(received[0].type === 'status' && received[0].entries.map((e) => e.stack)).toEqual(['media']);
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await retrying.stop();
+  });
+
+  it('loads the stacks again for a subscriber that joins after a failed load, without waiting out the backoff', async () => {
+    const backoffs: number[] = [];
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= 500) backoffs.push(ms);
+      else queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    let loads = 0;
+    const recovering = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        return [composeContainer1];
+      },
+    });
+    recovering.subscribe(() => undefined);
+    await waitForCondition(() => backoffs.length === 1);
+    const later: StackBroadcastEvent[] = [];
+    recovering.subscribe((e) => later.push(e));
+    await waitForCondition(() => later.length === 1);
+
+    expect(loads).toBe(2);
+    expect(later[0].type === 'status' && later[0].entries.map((e) => e.stack)).toEqual(['media']);
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await recovering.stop();
+  });
+
+  it('asks for no second load for a subscriber that joins while the retried load is running', async () => {
+    const backoffs: number[] = [];
+    const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= 500) backoffs.push(ms);
+      else queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    const errors = spyOn(console, 'error').mockImplementation(() => undefined);
+    const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
+    const resyncRequests: string[] = [];
+    const listenWithReconnect = pgListener.listenWithReconnect;
+    const listen = spyOn(pgListener, 'listenWithReconnect').mockImplementation((options) => {
+      const listener = listenWithReconnect(options);
+      return {
+        ...listener,
+        requestResync: () => {
+          resyncRequests.push('requested');
+          listener.requestResync();
+        },
+      };
+    });
+    let loads = 0;
+    let release: (() => void) | undefined;
+    const recovering = new StackStatusBroadcastService({
+      connect: () => Promise.resolve(poolClient.connection),
+      loadSnapshot: async () => {
+        loads++;
+        if (loads === 1) throw new Error('timeout exceeded when trying to connect');
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return [composeContainer1];
+      },
+    });
+    const first: StackBroadcastEvent[] = [];
+    recovering.subscribe((e) => first.push(e));
+    await waitForCondition(() => backoffs.length === 1);
+    recovering.subscribe(() => undefined);
+    await waitForCondition(() => release !== undefined);
+    recovering.subscribe(() => undefined);
+
+    expect(resyncRequests).toEqual(['requested']);
+    release?.();
+    await waitForCondition(() => first.length === 1);
+    expect(loads).toBe(2);
+    listen.mockRestore();
+    timers.mockRestore();
+    errors.mockRestore();
+    debug.mockRestore();
+    await recovering.stop();
+  });
+
+  it('sends a subscriber that joins after the first load the stacks from memory, without another load', async () => {
+    const first: StackBroadcastEvent[] = [];
+    service.subscribe((e) => first.push(e));
+    await waitForCondition(() => first.length === 1);
+    const second: StackBroadcastEvent[] = [];
+    service.subscribe((e) => second.push(e));
+
+    expect(second).toEqual(first);
+    expect(loadSnapshotFn).toHaveBeenCalledTimes(1);
   });
 });
 
-// defaultGetPoolClient and defaultLoadSnapshot are the production defaults used
+// The default connect and loadSnapshot are the production defaults used
 // when no deps are injected. They use dynamic imports so we mock those modules
 // here; bun resolves dynamic imports at call time, so the mocks apply even
 // though StackStatusBroadcastService was already imported above.
@@ -1158,10 +1188,10 @@ mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/databa
   databaseConnectionManager: {
     getClient: async () => ({
       getPool: () => ({
-        connect: async () => {
-          const client = createMockPoolClient();
-          return client as unknown as PoolClient;
-        },
+        connect: async () => Object.assign(new EventEmitter(), {
+          query: async () => ({ rows: [] }),
+          release: () => undefined,
+        }),
       }),
     }),
   },
@@ -1174,7 +1204,7 @@ mockModule<typeof import('@/lib/database/repositories/docker-container-event-rep
 }));
 
 describe('default dependency implementations', () => {
-  it('uses defaultGetPoolClient and defaultLoadSnapshot when no deps are injected', async () => {
+  it('uses the default connect and loadSnapshot when no deps are injected', async () => {
     const service = new StackStatusBroadcastService();
     const received: unknown[] = [];
     const unsub = service.subscribe((event) => { received.push(event); });
@@ -1187,26 +1217,28 @@ describe('default dependency implementations', () => {
 });
 
 describe('StackStatusBroadcastService re-subscribe while connecting', () => {
-  it('ends with one LISTEN client when a re-subscribe lands while the first client is still being acquired', async () => {
+  it('ends with one listening connection when a re-subscribe lands while the first connection is still being made', async () => {
     const clients = [createMockPoolClient(), createMockPoolClient()];
-    const acquisitions: ((client: PoolClient) => void)[] = [];
+    const handOut: (() => void)[] = [];
     const service = new StackStatusBroadcastService({
-      getPoolClient: () => new Promise<PoolClient>((resolve) => acquisitions.push(resolve)),
+      connect: () => {
+        const client = clients[handOut.length];
+        return new Promise((resolve) => handOut.push(() => resolve(client.connection)));
+      },
       loadSnapshot: () => Promise.resolve([]),
     });
 
     service.subscribe(() => undefined)();
     const received: StackBroadcastEvent[] = [];
     service.subscribe((e) => received.push(e));
-    acquisitions.forEach((resolve, i) => resolve(clients[i] as unknown as PoolClient));
-    const handed = clients.slice(0, acquisitions.length);
-    await waitForCondition(() => received.length >= 1 && handed.every((c) => c.released || c.issuedQueries.includes('LISTEN deploy_change')));
+    for (const hand of handOut) hand();
+    await waitForCondition(() => received.length >= 1);
 
-    const live = handed.filter((c) => c.issuedQueries.includes('LISTEN deploy_change') && !c.released);
-    expect(live).toHaveLength(1);
+    expect(clients[0].released).toBe(true);
+    expect(clients[0].notificationHandlers).toEqual([]);
     expect(received[0]).toEqual({ type: 'status', entries: [] });
 
-    live[0].emit('notification', { channel: 'deploy_change', payload: JSON.stringify({ stack: 'plex', host: 'server1' }) });
+    clients[1].emit('notification', { channel: 'deploy_change', payload: JSON.stringify({ stack: 'plex', host: 'server1' }) });
     expect(received.at(-1)).toEqual({ type: 'deploy_changed', stack: 'plex', host: 'server1' });
     await service.stop();
   });

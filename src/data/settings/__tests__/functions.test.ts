@@ -5,6 +5,7 @@ import type { SettingsWireMessage } from '@/types/settings';
 import { withStartContext, runRoleMiddlewareOnClientPath } from '@/lib/test/start-context';
 import { mockModule } from '@/lib/test/mock-module';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
+import { connectPooledListener } from '@/lib/database/pg-listener';
 import type * as AuthMiddleware from '@/middleware/auth-middleware';
 import type * as DatabaseMiddleware from '@/middleware/database-middleware';
 import type * as DatabaseClient from '@/lib/clients/database-client';
@@ -122,7 +123,7 @@ async function save(user: AuthUser, key: string, value: string): Promise<void> {
 
 function openClient(user: AuthUser) {
   const service = new SettingsBroadcastService<number>({
-    getPoolClient: () => db.pool.connect() as never,
+    connect: () => connectPooledListener(db.pool as never),
     channel: USER_SETTINGS_CHANNEL,
     parseNotification: parseUserSettingsNotifyPayload,
     loadAllSettings: (userId) => new UserSettingsRepository(db.pool as never).getAll(userId),

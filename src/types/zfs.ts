@@ -1,3 +1,7 @@
+/** Device groups in the order the page lists them after a pool's data devices. */
+export const ZFS_GROUP_KINDS = ['special', 'dedup', 'logs', 'cache', 'spares'] as const;
+export type ZfsGroupKind = (typeof ZFS_GROUP_KINDS)[number];
+
 /**
  * ZFS pool statistics types
  */

@@ -239,14 +239,16 @@ interface BroadcasterState {
   containers: Map<string, MinimalContainerInfo>;
   subscribers: Set<(event: BroadcasterEvent) => void>;
   eventsStream: Readable | null;
-  /** True while a reconnect is in progress or scheduled. */
   reconnecting: boolean;
-  /** Pending reconnect timer, if any. */
   reconnectTimer: ReturnType<typeof setTimeout> | null;
-  /** The docker instance used by the current subscription. */
   docker: Dockerode | null;
-  /** Consecutive reconnect failures for backoff calculation. */
   reconnectFailures: number;
+  /** Bumped when the last subscriber leaves, so work started for an earlier subscription cannot write into this one's state. */
+  generation: number;
+  /** Bumped when a reconnect rebuilds `containers`, so a first list that started earlier does not write its older entries back as ghosts. */
+  rebuilds: number;
+  starting: Promise<void> | null;
+  destroyedDuringList: Set<string> | null;
 }
 
 const state: BroadcasterState = {
@@ -257,6 +259,10 @@ const state: BroadcasterState = {
   reconnectTimer: null,
   docker: null,
   reconnectFailures: 0,
+  generation: 0,
+  rebuilds: 0,
+  starting: null,
+  destroyedDuringList: null,
 };
 
 function broadcastToAll(event: BroadcasterEvent): void {
@@ -277,6 +283,12 @@ function backoffDelay(failures: number): number {
   return Math.min(BACKOFF_BASE_MS * 2 ** failures, BACKOFF_CAP_MS);
 }
 
+function forgetContainer(containerId: string): void {
+  state.containers.delete(containerId);
+  state.destroyedDuringList?.add(containerId);
+  broadcastToAll({ op: 'destroy', containerId });
+}
+
 async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   const eventType = event.Type;
   const action = event.Action;
@@ -289,24 +301,25 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   if (isHiddenContainer(event.Actor?.Attributes)) return;
 
   if (action === 'destroy') {
-    state.containers.delete(containerId);
-    broadcastToAll({ op: 'destroy', containerId });
+    forgetContainer(containerId);
     return;
   }
 
   const docker = state.docker;
   if (!docker) return;
+  const generation = state.generation;
 
   try {
     const inspectData = await docker.getContainer(containerId).inspect();
     const containerInfo = buildFromInspect(inspectData);
     containerInfo.imageDigest = await resolveImageDigest(docker, inspectData.Image);
+    if (generation !== state.generation) return;
     state.containers.set(containerId, containerInfo);
     broadcastToAll({ op: 'upsert', container: containerInfo });
   } catch (err: unknown) {
+    if (generation !== state.generation) return;
     if (typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode: number }).statusCode === 404) {
-      state.containers.delete(containerId);
-      broadcastToAll({ op: 'destroy', containerId });
+      forgetContainer(containerId);
     } else {
       // Treat non-404 errors as transient: do not update state or broadcast.
       // The next event for this container will retry naturally.
@@ -371,19 +384,29 @@ function scheduleReconnect(docker: Dockerode): void {
 
 async function startEventsSubscription(docker: Dockerode, isReconnect = false): Promise<void> {
   state.reconnecting = true;
+  const generation = state.generation;
 
   try {
     // @types/dockerode 4.0.1 types getEvents() result as any; cast required to use Readable API
     const stream = await docker.getEvents({
       filters: { type: ['container'] },
     }) as unknown as Readable;
+    if (generation !== state.generation) {
+      stream.destroy?.();
+      return;
+    }
 
     // On reconnect, rebuild state from a fresh container list and emit a new init
     // so subscribers catch up on any events missed during the outage.
     if (isReconnect) {
       try {
         const freshList = await listAndEnrichContainers(docker);
+        if (generation !== state.generation) {
+          stream.destroy?.();
+          return;
+        }
         state.containers.clear();
+        state.rebuilds++;
         for (const c of freshList) {
           state.containers.set(c.Id, c);
         }
@@ -433,17 +456,43 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
       }
     });
   } catch (err) {
+    if (generation !== state.generation) return;
     console.error('Failed to subscribe to Docker events:', err);
     state.eventsStream = null;
     scheduleReconnect(docker);
   }
 }
 
+/** The stream starts before the list, so a change made while the list runs is kept: an upsert's entry wins over the older list entry, and a destroyed id stays out. */
+async function startFirstSubscription(docker: Dockerode): Promise<void> {
+  const destroyed = new Set<string>();
+  state.destroyedDuringList = destroyed;
+  try {
+    if (!state.eventsStream && !state.reconnecting) {
+      await startEventsSubscription(docker);
+    }
+    const rebuilds = state.rebuilds;
+    const allContainers = await listAndEnrichContainers(docker);
+    if (rebuilds !== state.rebuilds) return;
+    for (const c of allContainers) {
+      if (!state.containers.has(c.Id) && !destroyed.has(c.Id)) {
+        state.containers.set(c.Id, c);
+      }
+    }
+  } catch (err) {
+    console.error('Failed to list containers during broadcaster init:', err);
+  } finally {
+    state.destroyedDuringList = null;
+  }
+}
+
 /**
  * Subscribe to all Docker container lifecycle events.
  *
- * The callback immediately receives an `init` event with the current container
- * snapshot, then receives `upsert` and `destroy` events as containers change.
+ * The callback receives an `init` event with the current container snapshot,
+ * then `upsert` and `destroy` events as containers change. A subscriber that
+ * arrives while the first one's snapshot is listed waits for that snapshot, and
+ * can get an `upsert` or `destroy` before its `init` for a change made meanwhile.
  *
  * Returns an unsubscribe function. When all subscribers unsubscribe, the shared
  * Docker events stream is torn down automatically.
@@ -459,25 +508,15 @@ export async function subscribe(
   state.docker = docker;
 
   if (isFirst) {
-    try {
-      const allContainers = await listAndEnrichContainers(docker);
-      for (const c of allContainers) {
-        // Preserve entries set by events that arrived during listContainers.
-        if (!state.containers.has(c.Id)) {
-          state.containers.set(c.Id, c);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to list containers during broadcaster init:', err);
-    }
+    const starting = startFirstSubscription(docker);
+    state.starting = starting;
+    await starting;
+    if (state.starting === starting) state.starting = null;
+  } else if (state.starting) {
+    await state.starting;
   }
 
   callback({ op: 'init', containers: [...state.containers.values()] });
-
-  // Start the shared Docker events stream if not already running.
-  if (!state.eventsStream && !state.reconnecting) {
-    await startEventsSubscription(docker);
-  }
 
   return function unsubscribe(): void {
     state.subscribers.delete(callback);
@@ -493,6 +532,9 @@ export async function subscribe(
       state.reconnecting = false;
       state.reconnectFailures = 0;
       state.docker = null;
+      state.generation++;
+      // Nothing watches Docker until the next first subscribe, which keeps any entry still here over its fresh list.
+      state.containers.clear();
     }
   };
 }
@@ -512,6 +554,10 @@ export function _resetBroadcasterForTesting(): void {
   state.reconnecting = false;
   state.reconnectFailures = 0;
   state.docker = null;
+  state.generation++;
+  state.rebuilds = 0;
+  state.starting = null;
+  state.destroyedDuringList = null;
 }
 
 /**
