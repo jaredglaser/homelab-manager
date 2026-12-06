@@ -1,5 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
+import { addedAfterBase, governedRollups, unreadableCatalogRows } from './rollup-ban';
+import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -9,6 +11,8 @@ import { StatsRepository } from '@/lib/database/repositories/stats-repository';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import { ProxmoxConnectionLimitError, ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
+import { MINUTE_TIER_MAX_SECONDS, resolveStatsTier } from '@/lib/database/repositories/stats-repository';
+import type { StatsSourceTable } from '@/lib/database/repositories/stats-repository';
 import {
   ACTIVE_CONTAINER,
   TLS_HOST,
@@ -203,7 +207,10 @@ const RELATIVE_EPSILON = 1e-9;
 /** uptime is the slowest counter in the fixture; its bucket AVG trails its LAST by ~29.5. */
 const COUNTER_AVG_MIN_SEPARATION = 1;
 
-const ROLLUP_SOURCES = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+const ROLLUP_SOURCES: readonly StatsSourceTable[] = ['docker_stats', 'zfs_stats', 'proxmox_stats'];
+/** One window per tier stats-repository can pick: raw, the 1-minute tier and the hourly view. */
+const APP_TIER_WINDOWS_SECONDS = [1, MINUTE_TIER_MAX_SECONDS, 365 * 24 * 3600];
+const MINUTE_SECONDS = 60;
 
 /**
  * The hour a single-hour docker fixture occupies, read from the rows themselves: an assertion that
@@ -260,6 +267,8 @@ export interface AggregateTier {
   weightedColumnShape: 'mean' | 'weighted_sum';
   keyColumns: string[];
   probes: TierProbe[];
+  /** An old version beside a newer one, still refreshing, whose history the relation the app reads for its tier must reach. */
+  keptForHistory?: boolean;
 }
 
 const DOCKER_TIER_KEYS = ['host', 'container_id'];
@@ -391,6 +400,11 @@ export const AGGREGATE_TIERS: AggregateTier[] = [
 /** What one source row weighs for this probe: raw rows count once, `_1m` rows carry the probe's count. */
 function probeSourceWeight(tier: AggregateTier, probe: TierProbe): string {
   return tier.sourceWeight === '1' ? '1' : (probe.weightColumn ?? tier.sourceWeight);
+}
+
+async function presentTiers(pool: Pool): Promise<AggregateTier[]> {
+  const views = new Set(await selectColumn<string>(pool, 'SELECT view_name FROM timescaledb_information.continuous_aggregates'));
+  return AGGREGATE_TIERS.filter(tier => views.has(tier.view));
 }
 
 function viewColumnFor(tier: AggregateTier, column: string): string {
@@ -538,24 +552,170 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
   const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
     `SELECT
        j.proc_name,
-       COALESCE(ca.view_name, j.hypertable_name) AS target,
+       format('%I.%I', j.hypertable_schema, j.hypertable_name) AS target,
        (j.config->>'drop_after')::interval::text AS drop_after,
        (j.config->>'start_offset')::interval::text AS start_offset
      FROM timescaledb_information.jobs j
-     LEFT JOIN timescaledb_information.continuous_aggregates ca
-       ON ca.materialization_hypertable_schema = j.hypertable_schema
-      AND ca.materialization_hypertable_name = j.hypertable_name
      WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
   const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
   for (const source of ROLLUP_SOURCES) {
-    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', source, 'drop_after'), '24:00:00');
-    checks.equal(`${source}_1m rows are dropped after 30 days`, setting('policy_retention', `${source}_1m`, 'drop_after'), '30 days');
-    checks.equal(`${source}_1h keeps its rows forever`, setting('policy_retention', `${source}_1h`, 'drop_after'), 'none');
-    checks.equal(`${source}_1m refreshes 6 hours back`, setting('policy_refresh_continuous_aggregate', `${source}_1m`, 'start_offset'), '06:00:00');
-    checks.equal(`${source}_1h refreshes 3 days back`, setting('policy_refresh_continuous_aggregate', `${source}_1h`, 'start_offset'), '3 days');
+    checks.equal(`${source} raw rows are dropped after 24 hours`, setting('policy_retention', `public.${source}`, 'drop_after'), '24:00:00');
+  }
+
+  const offsetByDepth = [
+    { offset: '06:00:00', label: '6 hours' },
+    { offset: '3 days', label: '3 days' },
+  ];
+  for (const rollup of (await readGovernedRollups(pool)).governed) {
+    const expected = offsetByDepth.at(rollup.depth);
+    if (expected === undefined || !ROLLUP_SOURCES.some(source => rollup.root === `public.${source}`)) continue;
+    const view = rollup.view.replace(/^public\./, '');
+    if (rollup.hourly) checks.equal(`${view} keeps its rows forever`, setting('policy_retention', rollup.view, 'drop_after'), 'none');
+    else if (rollup.depth === 0 && rollup.bucketSeconds === MINUTE_SECONDS) {
+      checks.equal(`${view} rows are dropped after 30 days`, setting('policy_retention', rollup.view, 'drop_after'), '30 days');
+    }
+    checks.equal(`${view} refreshes ${expected.label} back`, setting('policy_refresh_continuous_aggregate', rollup.view, 'start_offset'), expected.offset);
+  }
+}
+
+export async function readGovernedRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
+  const result = await pool.query<{
+    view: string;
+    materialization: string;
+    source: string;
+    source_time_column: string | null;
+    source_time_type: string | null;
+    bucket_seconds: number | null;
+  }>(
+    `SELECT format('%I.%I', ca.view_schema, ca.view_name) AS view,
+            format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) AS materialization,
+            format('%I.%I', ca.hypertable_schema, ca.hypertable_name) AS source,
+            quote_ident(dim.column_name::text) AS source_time_column,
+            dim.column_type::text AS source_time_type,
+            EXTRACT(epoch FROM bf.bucket_width::interval)::float8 AS bucket_seconds
+     FROM timescaledb_information.continuous_aggregates ca
+     JOIN _timescaledb_catalog.hypertable h
+       ON h.schema_name = ca.materialization_hypertable_schema AND h.table_name = ca.materialization_hypertable_name
+     LEFT JOIN _timescaledb_catalog.continuous_aggs_bucket_function bf ON bf.mat_hypertable_id = h.id
+     LEFT JOIN LATERAL (
+       SELECT d.column_name, d.column_type FROM timescaledb_information.dimensions d
+       WHERE d.hypertable_schema = ca.hypertable_schema AND d.hypertable_name = ca.hypertable_name AND d.dimension_type = 'Time'
+       ORDER BY d.dimension_number LIMIT 1
+     ) dim ON true`
+  );
+  const rows = result.rows.map(row => ({
+    view: row.view,
+    materialization: row.materialization,
+    source: row.source,
+    sourceTimeColumn: row.source_time_column,
+    sourceTimeType: row.source_time_type,
+    bucketSeconds: row.bucket_seconds,
+  }));
+  return { governed: governedRollups(rows), unreadable: unreadableCatalogRows(rows) };
+}
+
+export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
+  const jobs = await pool.query<{
+    proc: string;
+    hypertable: string;
+    scheduled: boolean;
+    paused: boolean;
+    schedule_interval: string;
+    fixed_schedule: boolean;
+    max_runtime: string;
+    max_retries: number;
+    retry_period: string;
+    config: Record<string, unknown> | null;
+  }>(
+    `SELECT
+       j.proc_name::text AS proc,
+       CASE WHEN ca.view_name IS NULL THEN format('%I.%I', j.hypertable_schema, j.hypertable_name)
+            ELSE format('%I.%I', ca.materialization_hypertable_schema, ca.materialization_hypertable_name) END AS hypertable,
+       j.scheduled,
+       COALESCE(j.next_start = 'infinity'::timestamptz, false)
+         OR COALESCE(greatest(j.next_start, j.initial_start) > now() + j.schedule_interval + INTERVAL '1 day', false) AS paused,
+       j.schedule_interval::text AS schedule_interval,
+       j.fixed_schedule,
+       j.max_runtime::text AS max_runtime,
+       j.max_retries,
+       j.retry_period::text AS retry_period,
+       j.config
+     FROM timescaledb_information.jobs j
+     LEFT JOIN timescaledb_information.continuous_aggregates ca
+       ON ca.view_schema = j.hypertable_schema AND ca.view_name = j.hypertable_name
+     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+  );
+  return jobs.rows.map(row => ({
+    proc: row.proc,
+    hypertable: row.hypertable,
+    scheduled: row.scheduled,
+    paused: row.paused,
+    settings: {
+      schedule_interval: row.schedule_interval,
+      fixed_schedule: String(row.fixed_schedule),
+      max_runtime: row.max_runtime,
+      max_retries: String(row.max_retries),
+      retry_period: row.retry_period,
+      ...Object.fromEntries(Object.entries(row.config ?? {}).map(([key, value]) => [`config.${key}`, JSON.stringify(value)])),
+    },
+  }));
+}
+
+export async function readDatabaseSettings(pool: Pool): Promise<DatabaseSetting[]> {
+  const result = await pool.query<{ role: string | null; every_database: boolean; setconfig: string[] }>(
+    `SELECT r.rolname::text AS role, s.setdatabase = 0 AS every_database, s.setconfig
+     FROM pg_db_role_setting s
+     LEFT JOIN pg_roles r ON r.oid = s.setrole AND s.setrole <> 0
+     WHERE s.setdatabase = 0 OR s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())`
+  );
+  return result.rows.map(row => ({ role: row.role, everyDatabase: row.every_database, setconfig: row.setconfig }));
+}
+
+export async function captureSourceColumns(pool: Pool): Promise<BaseColumns> {
+  const columns = new Map<string, Set<string>>();
+  for (const source of ROLLUP_SOURCES) {
+    const names = await selectColumn<string>(
+      pool,
+      `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1`,
+      [source]
+    );
+    columns.set(source, new Set(names));
+  }
+  return columns;
+}
+
+/** Multiplying by 37 modulo 101 keeps neighbouring rows apart, so the last value of a bucket is rarely its max or min. */
+function fillValue(dataType: string): string | null {
+  const scrambled = '(extract(epoch FROM time)::bigint * 37 % 101)';
+  if (['smallint', 'integer', 'bigint', 'real', 'double precision', 'numeric'].includes(dataType)) return `${scrambled}::${dataType}`;
+  if (dataType === 'text' || dataType === 'character varying') return 'md5(time::text)';
+  if (dataType === 'boolean') return `(${scrambled} % 2 = 0)`;
+  return null;
+}
+
+/** A column a migration adds holds no seeded value, so without this the tier replay compares NULL to NULL and misses max() written for avg(). */
+export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: BaseColumns): Promise<void> {
+  for (const source of ROLLUP_SOURCES) {
+    const columns = await pool.query<{ column_name: string; data_type: string }>(
+      `SELECT column_name, data_type FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = $1 AND is_generated = 'NEVER'`,
+      [source]
+    );
+    for (const { column_name: column, data_type: dataType } of columns.rows) {
+      if (!addedAfterBase(base, source, column)) continue;
+      const value = fillValue(dataType);
+      checks.record(`${source}.${column} was added after the base and gets values for the formula replay`, value !== null, value === null ? `no fill value for ${dataType}` : undefined);
+      if (value === null) continue;
+      for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.sourceTable === source)) {
+        for (const probe of tier.probes) {
+          if (!probe.weightedAverageColumns.includes(column) && !probe.lastValueColumns.includes(column)) continue;
+          await pool.query(`UPDATE ${source} SET ${column} = ${value} WHERE ${keyPredicateFor(tier)} AND ${column} IS NULL`, probe.key);
+        }
+      }
+    }
   }
 }
 
@@ -655,7 +815,7 @@ export async function assertIdleContainerIdentity(pool: Pool, checks: Checks): P
 
 /** An empty tier would let every value comparison below pass against nothing. */
 export async function assertRollupsMaterialized(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+  for (const tier of await presentTiers(pool)) {
     const rows = await count(pool, `SELECT count(*) FROM ${tier.view}`);
     checks.equal(`${tier.view} holds rolled-up rows`, rows > 0, true);
   }
@@ -937,13 +1097,68 @@ export async function assertAggregateRegistry(pool: Pool, checks: Checks): Promi
   );
 }
 
+async function rollupsByView(pool: Pool): Promise<Map<string, GovernedRollup>> {
+  return new Map((await readGovernedRollups(pool)).governed.map(rollup => [rollup.view, rollup]));
+}
+
+/** stats-repository reads each tier by one fixed name on its source table, so a check against a version's own name or a registry field proves nothing. */
+function appReadRelation(rollups: ReadonlyMap<string, GovernedRollup>, tier: AggregateTier): { relation: string; problem?: never } | { relation: null; problem: string } {
+  const rollup = rollups.get(`public.${tier.view}`);
+  if (rollup === undefined) return { relation: null, problem: `${tier.view} is not a continuous aggregate` };
+  const source = ROLLUP_SOURCES.find(candidate => rollup.root === `public.${candidate}`);
+  const read = source === undefined ? undefined : APP_TIER_WINDOWS_SECONDS.map(window => resolveStatsTier(source, window)).find(candidate => candidate.minBucketSeconds === rollup.bucketSeconds);
+  return read === undefined
+    ? { relation: null, problem: `the app reads no ${rollup.bucketSeconds ?? 'unknown'}-second tier of ${rollup.root}` }
+    : { relation: read.relation };
+}
+
+/** A rollup the catalog describes only in part gets no refresh here, so it is named instead of skipped. */
+export function assertRollupsReadable(checks: Checks, unreadable: readonly string[]): void {
+  checks.record('every stats rollup can be read and refreshed', unreadable.length === 0, unreadable.join('; '));
+}
+
+/** The app reads a kept version only through the view that joins it, so one left out of that view hides all the history it holds. */
+export async function assertKeptVersionsRead(pool: Pool, checks: Checks): Promise<void> {
+  const rollups = await rollupsByView(pool);
+  for (const tier of AGGREGATE_TIERS.filter(candidate => candidate.keptForHistory)) {
+    const readBy = appReadRelation(rollups, tier);
+    if (readBy.relation === null) {
+      checks.record(`${tier.view} is kept for history and read by the app`, false, readBy.problem);
+      continue;
+    }
+    const row = await selectRow<{ view_exists: boolean; reads: boolean }>(
+      pool,
+      `WITH RECURSIVE kept AS (
+         SELECT format('%I.%I', materialization_hypertable_schema, materialization_hypertable_name)::regclass::oid AS materialization
+         FROM timescaledb_information.continuous_aggregates WHERE view_schema = 'public' AND view_name = $1
+       ),
+       reads(oid) AS (
+         SELECT to_regclass($2::text)::oid
+         UNION
+         SELECT d.refobjid
+         FROM reads
+         JOIN pg_rewrite r ON r.ev_class = reads.oid
+         JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid AND d.refclassid = 'pg_class'::regclass
+       )
+       SELECT to_regclass($2::text) IS NOT NULL AS view_exists,
+              EXISTS (SELECT 1 FROM reads WHERE oid = to_regclass($1::text)::oid OR oid IN (SELECT materialization FROM kept)) AS reads`,
+      [tier.view, readBy.relation]
+    );
+    checks.record(
+      `${tier.view} is kept for history and read by ${readBy.relation}`,
+      row?.reads === true,
+      row?.reads === true ? '' : `${readBy.relation} ${row?.view_exists === true ? `does not read ${tier.view}` : 'does not exist'}`
+    );
+  }
+}
+
 /**
  * Every column of every tier has to be claimed by some probe. Without this the registry's column
  * lists are a hand-picked subset, and a metric added to an aggregate, renamed, or sourced from the
  * wrong column reaches production with nothing replaying it.
  */
 export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+  for (const tier of await presentTiers(pool)) {
     const columns = await selectColumn<string>(
       pool,
       `SELECT column_name FROM information_schema.columns
@@ -973,9 +1188,15 @@ export async function assertTierColumnCoverage(pool: Pool, checks: Checks): Prom
  * matters as much as the value: `Number()` on both sides would coerce that regression away.
  */
 export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
-    if (tier.weightedColumnShape !== 'weighted_sum') continue;
-    const avgView = `${tier.view}_avg`;
+  const rollups = await rollupsByView(pool);
+  for (const tier of await presentTiers(pool)) {
+    if (tier.weightedColumnShape !== 'weighted_sum' || tier.keptForHistory) continue;
+    const read = appReadRelation(rollups, tier);
+    if (read.relation === null) {
+      checks.record(`${tier.view} is read by the app`, false, read.problem);
+      continue;
+    }
+    const avgView = read.relation;
 
     const available = await selectRow<{ present: boolean }>(
       pool,
@@ -1029,7 +1250,7 @@ export async function assertHourlyAverageViews(pool: Pool, checks: Checks): Prom
  * nothing fails on a missing bucket rather than comparing NULL against NULL.
  */
 export async function assertAggregateTierValues(pool: Pool, checks: Checks): Promise<void> {
-  for (const tier of AGGREGATE_TIERS) {
+  for (const tier of await presentTiers(pool)) {
     for (const probe of tier.probes) {
       await assertTierProbe(pool, checks, tier, probe);
     }
