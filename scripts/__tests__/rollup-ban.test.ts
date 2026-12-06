@@ -378,10 +378,10 @@ describe('restoreModeResetCommand', () => {
 });
 
 describe('restoreModeRefusal', () => {
-  const roleRow = restoreModeTurnedOn([], [{ role: 'postgres', everyDatabase: true, setconfig: ['timescaledb.restoring=on'] }]);
+  const postgresRow: DatabaseSetting[] = [{ role: 'postgres', everyDatabase: true, setconfig: ['timescaledb.restoring=on'] }];
 
   test('names the role command and the server configuration in one message when both turn it on', () => {
-    expect(restoreModeRefusal('postgres', roleRow, 'on')).toBe(
+    expect(restoreModeRefusal('postgres', true, postgresRow, 'on')).toBe(
       'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
         'A role-wide setting on this server outlives the test database: run ALTER ROLE "postgres" RESET timescaledb.restoring. ' +
         'The server configuration (postgresql.conf or ALTER SYSTEM) also turns it on: turn it off there and reload the configuration. ' +
@@ -393,15 +393,34 @@ describe('restoreModeRefusal', () => {
     const roleOnly =
       'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
       'A role-wide setting on this server outlives the test database: run ALTER ROLE "postgres" RESET timescaledb.restoring. Then run again.';
-    expect(restoreModeRefusal('postgres', roleRow, null)).toBe(roleOnly);
-    expect(restoreModeRefusal('postgres', roleRow, 'off')).toBe(roleOnly);
+    expect(restoreModeRefusal('postgres', true, postgresRow, null)).toBe(roleOnly);
+    expect(restoreModeRefusal('postgres', true, postgresRow, 'off')).toBe(roleOnly);
   });
 
   test('points at the server configuration when no role-wide setting turns it on', () => {
-    expect(restoreModeRefusal('postgres', [], 'on')).toBe(
+    expect(restoreModeRefusal('postgres', true, [], 'on')).toBe(
       'TimescaleDB restore mode is on for role postgres before any migration ran, so no migration can be checked. ' +
         'No role-wide setting sets it, so it comes from the server configuration (postgresql.conf or ALTER SYSTEM): turn it off there and reload the configuration. ' +
         'Then run again.'
     );
+  });
+
+  test('refuses a role-wide setting on another role, quoting each role, though the harness role is not in restore mode', () => {
+    const others: DatabaseSetting[] = [
+      { role: 'pr720_other', everyDatabase: true, setconfig: ['timescaledb.restoring=on'] },
+      { role: 'Odd "one"', everyDatabase: true, setconfig: ['timescaledb.restoring=yes'] },
+      { role: 'reader', everyDatabase: true, setconfig: ['timescaledb.restoring=off'] },
+      { role: 'postgres', everyDatabase: false, setconfig: ['timescaledb.restoring=on'] },
+    ];
+    expect(restoreModeRefusal('postgres', false, others, null)).toBe(
+      'TimescaleDB restore mode is set role-wide before any migration ran, so a migration that sets the same would pass unseen. ' +
+        'A role-wide setting on this server outlives the test database: run ALTER ROLE "pr720_other" RESET timescaledb.restoring; ' +
+        'ALTER ROLE "Odd ""one""" RESET timescaledb.restoring. Then run again.'
+    );
+  });
+
+  test('lets the run go on when nothing turns it on', () => {
+    expect(restoreModeRefusal('postgres', false, [{ role: 'reader', everyDatabase: true, setconfig: ['timescaledb.restoring=off'] }], 'on')).toBeNull();
+    expect(restoreModeRefusal('postgres', false, [], null)).toBeNull();
   });
 });

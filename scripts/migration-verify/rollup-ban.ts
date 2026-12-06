@@ -130,10 +130,25 @@ export function restoreModeResetCommand(setting: RestoreModeSetting, before: rea
 /** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
 export type BaseColumns = ReadonlyMap<string, ReadonlySet<string>>;
 
-/** `serverValue` is the server configuration's own value (postgresql.conf or ALTER SYSTEM), null when it sets none. */
-export function restoreModeRefusal(role: string, roleSettings: readonly RestoreModeSetting[], serverValue: string | null): string {
-  const commands = roleSettings.map(setting => restoreModeResetCommand(setting)).filter(command => command !== null);
-  const parts = [`TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked.`];
+/**
+ * Refuses a role-wide setting on any role: the per-file check sees only a change, so a migration setting the same one again would pass.
+ * `serverValue` is the server configuration's own value (postgresql.conf or ALTER SYSTEM), null when it sets none.
+ */
+export function restoreModeRefusal(
+  role: string,
+  sessionOn: boolean,
+  settings: readonly DatabaseSetting[],
+  serverValue: string | null
+): string | null {
+  const commands = restoreModeTurnedOn([], settings)
+    .map(setting => restoreModeResetCommand(setting))
+    .filter(command => command !== null);
+  if (!sessionOn && commands.length === 0) return null;
+  const parts = [
+    sessionOn
+      ? `TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked.`
+      : 'TimescaleDB restore mode is set role-wide before any migration ran, so a migration that sets the same would pass unseen.',
+  ];
   if (commands.length > 0) {
     parts.push(`A role-wide setting on this server outlives the test database: run ${commands.join('; ')}.`);
   }

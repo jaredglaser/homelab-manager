@@ -18,6 +18,9 @@
  *               window and waits on them, delete that window row in a second transaction, apply
  *               the new migrations, and commit the delete once they wait on it
  *
+ * Every scenario that applies a migration refuses to start while a role-wide setting turns restore mode on, and fails when its
+ * migrations leave one on, after putting each back to its value at the start, even when the scenario threw.
+ *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if
  * the runner regains a no-transaction mode: without a rollback, a mid-file
@@ -93,7 +96,26 @@ const ACKNOWLEDGED_REMOVALS = ['013_stack_status.sql', '019_drop_stack_status.sq
 async function main(): Promise<void> {
   const scenario = process.argv[2];
   await waitForDatabase();
+  const server = createPool('postgres');
+  const settingsAtStart = await readDatabaseSettings(server);
+  let failure: Error | null = null;
+  try {
+    await runScenario(scenario);
+  } catch (err) {
+    failure = err instanceof Error ? err : new Error(String(err));
+  }
+  const leftOn = restoreModeTurnedOn(settingsAtStart, await readDatabaseSettings(server)).filter(setting => setting.everyDatabase);
+  await resetRoleRestoreMode(server, leftOn, settingsAtStart);
+  await server.end();
+  if (failure !== null) throw failure;
+  if (leftOn.length > 0) {
+    throw new Error(
+      `[${scenario}] the migrations left a role-wide setting behind: ${leftOn.map(describeRestoreMode).join('; ')}. It stops the job scheduler after a restart, so it has been put back to its value before the run.`
+    );
+  }
+}
 
+async function runScenario(scenario: string): Promise<void> {
   switch (scenario) {
     case 'fresh':
       await runFresh();
@@ -603,13 +625,10 @@ async function freshDatabase(suffix: string): Promise<Pool> {
     `SELECT current_setting('timescaledb.restoring', true) AS restoring, current_user::text AS role`
   );
   const { restoring, role } = session.rows[0] ?? { restoring: null, role: 'unknown' };
-  if (restoring === 'on') {
-    const roleSettings = restoreModeTurnedOn([], await readDatabaseSettings(pool)).filter(
-      setting => setting.everyDatabase && (setting.role === null || setting.role === role)
-    );
-    const serverValue = await readServerRestoreMode(pool);
+  const refusal = restoreModeRefusal(role, restoring === 'on', await readDatabaseSettings(pool), await readServerRestoreMode(pool));
+  if (refusal !== null) {
     await pool.end();
-    throw new Error(restoreModeRefusal(role, roleSettings, serverValue));
+    throw new Error(refusal);
   }
   return pool;
 }
