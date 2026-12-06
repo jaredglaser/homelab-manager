@@ -1,4 +1,4 @@
-import { describe, expect, test, mock, beforeAll, beforeEach, afterAll } from 'bun:test';
+import { describe, expect, test, mock, spyOn, beforeAll, beforeEach, afterAll } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type Dockerode from 'dockerode';
 import {
@@ -79,6 +79,16 @@ function makeDocker(containers: MinimalContainerInfo[] = [], eventsEmitter = new
 }
 
 const TEST_DIGEST = 'sha256:' + 'a'.repeat(64);
+
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => { release = resolve; });
+  return { promise, release };
+}
+
+function eventFrame(action: string, id: string): Buffer {
+  return Buffer.from(JSON.stringify({ Type: 'container', Action: action, Actor: { ID: id } }) + '\n');
+}
 
 describe('subscribe: init snapshot', () => {
   test('sends init event with all containers on first subscribe', async () => {
@@ -541,6 +551,288 @@ describe('subscribe: cleanup (last unsubscribe)', () => {
     expect(destroySpy).not.toHaveBeenCalled();
 
     unsub2();
+  });
+});
+
+describe('subscribe: state between subscribers', () => {
+  function lastStateOf(events: BroadcasterEvent[], id: string): string | undefined {
+    let current: string | undefined;
+    for (const e of events) {
+      if (e.op === 'init') current = e.containers.find((c) => c.Id === id)?.State;
+      else if (e.op === 'upsert' && e.container.Id === id) current = e.container.State;
+      else if (e.op === 'destroy' && e.containerId === id) current = undefined;
+    }
+    return current;
+  }
+
+  test('a container that changed while nobody subscribed shows its new state in the next init', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const docker = makeDocker(containers);
+
+    const unsubFirst = await subscribe(docker as any, () => {});
+    unsubFirst();
+
+    containers[0].State = 'exited';
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker as any, (e) => received.push(e));
+    unsub();
+
+    expect(lastStateOf(received, 'c1')).toBe('exited');
+  });
+
+  test('a container that stops while the first subscriber is being listed is not missed', async () => {
+    const container = makeContainer('c1', 'app1', 'running');
+    const eventsEmitter = new EventEmitter();
+    const docker = makeDocker([container], eventsEmitter);
+    let releaseInitInspect!: () => void;
+    const initInspectGate = new Promise<void>((resolve) => { releaseInitInspect = resolve; });
+    let inspectCalls = 0;
+    docker.getContainer = mock(() => ({
+      inspect: mock(async () => {
+        inspectCalls++;
+        const snapshot = { State: container.State };
+        if (inspectCalls === 1) await initInspectGate;
+        return {
+          Id: container.Id,
+          Name: container.Names[0],
+          Image: `sha256:${container.Id.padEnd(64, '0')}`,
+          State: { Status: snapshot.State },
+          Config: { Image: container.Image, Labels: container.Labels },
+        };
+      }),
+    }));
+
+    const received: BroadcasterEvent[] = [];
+    const subscribed = subscribe(docker as any, (e) => received.push(e));
+    await waitForCondition(() => inspectCalls === 1);
+
+    container.State = 'exited';
+    eventsEmitter.emit('data', Buffer.from(JSON.stringify({
+      Type: 'container', Action: 'stop', Actor: { ID: 'c1' },
+    }) + '\n'));
+    releaseInitInspect();
+
+    const unsub = await subscribed;
+    await waitForCondition(() => lastStateOf(received, 'c1') === 'exited');
+    unsub();
+  });
+
+  test('a container destroyed while the first subscriber is being listed stays out of its init', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const eventsEmitter = new EventEmitter();
+    const docker = makeDocker(containers, eventsEmitter);
+    const listGate = gate();
+    docker.listContainers = mock(async () => {
+      const snapshot = containers.map((c) => ({ ...c }));
+      await listGate.promise;
+      return snapshot;
+    });
+
+    const received: BroadcasterEvent[] = [];
+    const subscribed = subscribe(docker as any, (e) => received.push(e));
+    await waitForCondition(() => docker.listContainers.mock.calls.length === 1);
+
+    containers.length = 0;
+    eventsEmitter.emit('data', eventFrame('destroy', 'c1'));
+    listGate.release();
+
+    const unsub = await subscribed;
+    unsub();
+    const init = received.find((e) => e.op === 'init');
+    expect(init?.op === 'init' && init.containers.map((c) => c.Id)).toEqual([]);
+  });
+
+  test('an inspect that finishes after the last subscriber left does not reach the next subscription', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const eventsEmitter = new EventEmitter();
+    const docker = makeDocker(containers, eventsEmitter);
+    const inspectOf = docker.getContainer;
+    const eventInspectGate = gate();
+    let inspectCalls = 0;
+    docker.getContainer = mock((id: string) => ({
+      inspect: mock(async () => {
+        inspectCalls++;
+        const result = await inspectOf(id).inspect();
+        if (inspectCalls === 2) await eventInspectGate.promise;
+        return result;
+      }),
+    }));
+
+    const unsubFirst = await subscribe(docker as any, () => {});
+    eventsEmitter.emit('data', eventFrame('start', 'c1'));
+    await waitForCondition(() => inspectCalls === 2);
+    unsubFirst();
+    eventInspectGate.release();
+    containers[0].State = 'exited';
+
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker as any, (e) => received.push(e));
+    unsub();
+    expect(lastStateOf(received, 'c1')).toBe('exited');
+  });
+
+  test('a reconnect that finishes after the last subscriber left closes its stream and leaves the state alone', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const firstStream = new EventEmitter();
+    const docker = makeDocker(containers, firstStream);
+    const unsub = await subscribe(docker as any, () => {});
+    const reconnectGate = gate();
+    const lateStream = Object.assign(new EventEmitter(), { destroy: mock(() => {}) });
+    docker.getEvents = mock(async () => {
+      await reconnectGate.promise;
+      return lateStream;
+    });
+
+    const reconnect = (await startReconnect(firstStream))();
+    unsub();
+    reconnectGate.release();
+    await reconnect;
+
+    expect(lateStream.destroy).toHaveBeenCalledTimes(1);
+    expect(docker.listContainers).toHaveBeenCalledTimes(1);
+  });
+
+  async function startReconnect(stream: EventEmitter): Promise<() => Promise<void>> {
+    const timerCallbacks: Array<() => Promise<void>> = [];
+    const setTimeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((cb: () => Promise<void>) => {
+      timerCallbacks.push(cb);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    try {
+      stream.emit('error', new Error('disconnect'));
+    } finally {
+      setTimeoutSpy.mockRestore();
+    }
+    return timerCallbacks[0];
+  }
+
+  test('a reconnect list that finishes after the last subscriber left does not reach the next subscription', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const firstStream = new EventEmitter();
+    const docker = makeDocker(containers, firstStream);
+    const unsub = await subscribe(docker as any, () => {});
+    const lateStream = Object.assign(new EventEmitter(), { destroy: mock(() => {}) });
+    docker.getEvents = mock(async () => lateStream);
+    const listGate = gate();
+    docker.listContainers = mock(async () => {
+      const snapshot = containers.map((c) => ({ ...c }));
+      await listGate.promise;
+      return snapshot;
+    });
+
+    const reconnect = (await startReconnect(firstStream))();
+    await waitForCondition(() => docker.listContainers.mock.calls.length === 1);
+    unsub();
+    listGate.release();
+    await reconnect;
+    expect(lateStream.destroy).toHaveBeenCalledTimes(1);
+
+    containers[0].State = 'exited';
+    const received: BroadcasterEvent[] = [];
+    const unsubNext = await subscribe(docker as any, (e) => received.push(e));
+    unsubNext();
+    expect(lastStateOf(received, 'c1')).toBe('exited');
+  });
+
+  test('a first list that finishes after a reconnect rebuilt the state does not bring back a removed container', async () => {
+    const firstStream = new EventEmitter();
+    const docker = makeDocker([], firstStream);
+    const firstListGate = gate();
+    let listCalls = 0;
+    docker.listContainers = mock(async () => {
+      listCalls++;
+      if (listCalls === 1) {
+        const older = [makeContainer('c1', 'app1'), makeContainer('c2', 'app2')];
+        await firstListGate.promise;
+        return older;
+      }
+      return [makeContainer('c1', 'app1')];
+    });
+    const first = subscribe(docker as any, () => {});
+    await waitForCondition(() => listCalls === 1);
+    docker.getEvents = mock(async () => new EventEmitter());
+
+    await (await startReconnect(firstStream))();
+    firstListGate.release();
+    const unsub = await first;
+
+    const received: BroadcasterEvent[] = [];
+    const unsubNext = await subscribe(docker as any, (e) => received.push(e));
+    unsub();
+    unsubNext();
+    const init = received.find((e) => e.op === 'init');
+    expect(init?.op === 'init' && init.containers.map((c) => c.Id)).toEqual(['c1']);
+  });
+
+  test('a reconnect that fails after the last subscriber left does not hold back the next subscriber\'s stream', async () => {
+    const firstStream = new EventEmitter();
+    const docker = makeDocker([], firstStream);
+    const unsub = await subscribe(docker as any, () => {});
+    const reconnectGate = gate();
+    docker.getEvents = mock(async () => {
+      await reconnectGate.promise;
+      throw new Error('docker unreachable');
+    });
+
+    const reconnect = (await startReconnect(firstStream))();
+    unsub();
+    reconnectGate.release();
+    await reconnect;
+
+    const nextStream = new EventEmitter();
+    docker.getEvents = mock(async () => nextStream);
+    const unsubNext = await subscribe(docker as any, () => {});
+    unsubNext();
+    expect(docker.getEvents).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('subscribe: a subscriber that arrives while the first is starting', () => {
+  test('waits for the first subscriber\'s list and gets it in its init', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const docker = makeDocker(containers);
+    const listGate = gate();
+    docker.listContainers = mock(async () => {
+      await listGate.promise;
+      return containers;
+    });
+
+    const first = subscribe(docker as any, () => {});
+    await waitForCondition(() => docker.listContainers.mock.calls.length === 1);
+    const received: BroadcasterEvent[] = [];
+    const second = subscribe(docker as any, (e) => received.push(e));
+    listGate.release();
+
+    const [unsub1, unsub2] = await Promise.all([first, second]);
+    unsub1();
+    unsub2();
+    const init = received.find((e) => e.op === 'init');
+    expect(init?.op === 'init' && init.containers.map((c) => c.Id)).toEqual(['c1']);
+    expect(docker.listContainers).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits while the first subscriber is still opening the events stream', async () => {
+    const containers = [makeContainer('c1', 'app1', 'running')];
+    const eventsEmitter = new EventEmitter();
+    const docker = makeDocker(containers, eventsEmitter);
+    const eventsGate = gate();
+    docker.getEvents = mock(async () => {
+      await eventsGate.promise;
+      return eventsEmitter;
+    });
+
+    const first = subscribe(docker as any, () => {});
+    await waitForCondition(() => docker.getEvents.mock.calls.length === 1);
+    const received: BroadcasterEvent[] = [];
+    const second = subscribe(docker as any, (e) => received.push(e));
+    eventsGate.release();
+
+    const [unsub1, unsub2] = await Promise.all([first, second]);
+    unsub1();
+    unsub2();
+    const init = received.find((e) => e.op === 'init');
+    expect(init?.op === 'init' && init.containers.map((c) => c.Id)).toEqual(['c1']);
+    expect(docker.getEvents).toHaveBeenCalledTimes(1);
   });
 });
 
