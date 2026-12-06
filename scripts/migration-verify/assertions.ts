@@ -1903,6 +1903,7 @@ export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Prom
   const listener = await pool.connect();
   const payloads: string[] = [];
   let wake: (() => void) | null = null;
+  // eslint-disable-next-line local/shared-pg-listener -- a one-shot check that the trigger sends its NOTIFY, with nothing to resync
   listener.on('notification', (msg) => {
     if (msg.channel !== 'proxmox_state_change') return;
     payloads.push(msg.payload ?? '');
@@ -1918,6 +1919,7 @@ export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Prom
     };
   });
   try {
+    // eslint-disable-next-line local/shared-pg-listener -- the same one-shot trigger check
     await listener.query('LISTEN proxmox_state_change');
     await pool.query(
       `INSERT INTO proxmox_collector_state (connection_id, host, port, state)
