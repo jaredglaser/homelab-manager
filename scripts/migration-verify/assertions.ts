@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
 import { addedAfterBase, governedRollups, unreadableCatalogRows } from './rollup-ban';
-import type { BaseColumns, GovernedRollup, PolicyJob } from './rollup-ban';
+import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -657,6 +657,17 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
       ...Object.fromEntries(Object.entries(row.config ?? {}).map(([key, value]) => [`config.${key}`, JSON.stringify(value)])),
     },
   }));
+}
+
+export async function readDatabaseSettings(pool: Pool): Promise<DatabaseSetting[]> {
+  const result = await pool.query<{ role: string | null; setconfig: string[] }>(
+    `SELECT r.rolname::text AS role, s.setconfig
+     FROM pg_db_role_setting s
+     JOIN pg_database d ON d.oid = s.setdatabase
+     LEFT JOIN pg_roles r ON r.oid = s.setrole AND s.setrole <> 0
+     WHERE d.datname = current_database()`
+  );
+  return result.rows.map(row => ({ role: row.role, setconfig: row.setconfig }));
 }
 
 export async function captureSourceColumns(pool: Pool): Promise<BaseColumns> {

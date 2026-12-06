@@ -5,13 +5,13 @@
  * Scenarios:
  *   fresh       apply every migration to an empty database, assert the schema, and that each
  *               migration numbered 056 or later, applied alone, left every rollup on a scheduled,
- *               unpaused refresh with the settings it had
+ *               unpaused refresh with the settings it had, and restore mode off
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
  *               nothing was lost and the aggregation rules and retention still hold, and that no
  *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
  *               rollup that held rows, gave an hourly one retention, or paused, unscheduled or
- *               changed a rollup's refresh policy
+ *               changed a rollup's refresh policy, or turned restore mode on for the database
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the proxmox_stats_1m refresh policy so it registers its
@@ -69,10 +69,11 @@ import {
   captureSourceColumns,
   fillAddedSourceColumns,
   readGovernedRollups,
+  readDatabaseSettings,
   readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { migrationNumber, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import { migrationNumber, restoreModeProblems, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
 import type { GovernedRollup, RollupSnapshot, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
@@ -498,8 +499,10 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
     await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
     const { governed, unreadable } = await readGovernedRollups(pool);
     const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
-    const problems = [...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable])];
-    checks.record(`${file} keeps every stats rollup, its rows and its refresh policy`, problems.length === 0, problems.join('; '));
+    const problems = [
+      ...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable, ...restoreModeProblems(await readDatabaseSettings(pool))]),
+    ];
+    checks.record(`${file} keeps every stats rollup, its rows and its refresh policy, and restore mode off`, problems.length === 0, problems.join('; '));
     if (problems.length > 0) checks.report();
   }
 }

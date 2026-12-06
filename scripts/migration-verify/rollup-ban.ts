@@ -55,6 +55,30 @@ export interface RollupSnapshot {
   jobs: readonly PolicyJob[];
 }
 
+/** A `pg_db_role_setting` row for the current database: `role` is null for a database-wide setting. */
+export interface DatabaseSetting {
+  role: string | null;
+  setconfig: readonly string[];
+}
+
+/** Every spelling PostgreSQL's boolean parser reads as true: on, 1, and any prefix of true or yes. */
+function isTrueSetting(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  return v === 'on' || v === '1' || (v.length > 0 && ('true'.startsWith(v) || 'yes'.startsWith(v)));
+}
+
+/** TimescaleDB starts no job scheduler for a database whose settings turn restore mode on, so every rollup stops refreshing after the next restart. */
+export function restoreModeProblems(settings: readonly DatabaseSetting[]): string[] {
+  return settings.flatMap(({ role, setconfig }) =>
+    setconfig
+      .filter(entry => {
+        const at = entry.indexOf('=');
+        return at > 0 && entry.slice(0, at).trim().toLowerCase() === 'timescaledb.restoring' && isTrueSetting(entry.slice(at + 1));
+      })
+      .map(entry => `restore mode is on for ${role === null ? 'the database' : `role ${role} in the database`} (${entry})`)
+  );
+}
+
 /** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */
 export type BaseColumns = ReadonlyMap<string, ReadonlySet<string>>;
 

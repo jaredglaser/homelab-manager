@@ -4,6 +4,7 @@ import {
   addedAfterBase,
   governedRollups,
   migrationNumber,
+  restoreModeProblems,
   ROLLUP_RULE_STARTS_AT,
   rollupProblems,
   unreadableCatalogRows,
@@ -284,5 +285,34 @@ describe('rollupProblems', () => {
     expect(problems[0]).toStartWith('public.docker_stats_1m (rolls up public.docker_stats) changed its refresh policy: was config.end_offset "00:01:00", ');
     expect(problems[0]).toContain(', now config.end_offset "00:01:00", ');
     expect(problems[0]).toContain(' and config.end_offset ');
+  });
+});
+
+describe('restoreModeProblems', () => {
+  test('names every database or role-in-database setting that turns restore mode on, in any spelling', () => {
+    expect(
+      restoreModeProblems([
+        { role: null, setconfig: ['log_min_messages=fatal', 'timescaledb.restoring=on'] },
+        { role: 'homelab', setconfig: ['TimescaleDB.Restoring=TRUE'] },
+        { role: 'reader', setconfig: ['timescaledb.restoring= yes '] },
+        { role: 'other', setconfig: ['timescaledb.restoring=1'] },
+        { role: 'short', setconfig: ['timescaledb.restoring=t'] },
+      ])
+    ).toEqual([
+      'restore mode is on for the database (timescaledb.restoring=on)',
+      'restore mode is on for role homelab in the database (TimescaleDB.Restoring=TRUE)',
+      'restore mode is on for role reader in the database (timescaledb.restoring= yes )',
+      'restore mode is on for role other in the database (timescaledb.restoring=1)',
+      'restore mode is on for role short in the database (timescaledb.restoring=t)',
+    ]);
+  });
+
+  test('passes restore mode off and unrelated settings', () => {
+    expect(
+      restoreModeProblems([
+        { role: null, setconfig: ['log_min_messages=fatal', 'timescaledb.restoring=off'] },
+        { role: 'homelab', setconfig: ['timescaledb.restoring=false', 'timescaledb.restoring=0', 'timescaledb.restoring=', 'search_path=on'] },
+      ])
+    ).toEqual([]);
   });
 });
