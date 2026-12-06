@@ -5,6 +5,7 @@ import {
   governedRollups,
   migrationNumber,
   describeRestoreMode,
+  restoreModeResetCommand,
   restoreModeTurnedOn,
   ROLLUP_RULE_STARTS_AT,
   rollupProblems,
@@ -333,5 +334,44 @@ describe('restoreModeTurnedOn', () => {
     expect(turnedOn([leftover], [leftover, roleInDatabase('postgres', ['timescaledb.restoring=on'])])).toEqual([
       'restore mode is on for role postgres in the database (timescaledb.restoring=on)',
     ]);
+  });
+
+  const allRoles = (setconfig: string[]): DatabaseSetting => ({ role: null, everyDatabase: true, setconfig });
+
+  test('names ALTER ROLE ALL as every role in every database, apart from a role named unknown or ALL', () => {
+    expect(turnedOn([], [allRoles(['timescaledb.restoring=on'])])).toEqual([
+      'restore mode is on for every role in every database (timescaledb.restoring=on)',
+    ]);
+    const named = [roleWide('unknown', ['timescaledb.restoring=on']), roleWide('ALL', ['timescaledb.restoring=on'])];
+    expect(turnedOn(named, [...named, allRoles(['timescaledb.restoring=on'])])).toEqual([
+      'restore mode is on for every role in every database (timescaledb.restoring=on)',
+    ]);
+    expect(turnedOn([allRoles(['timescaledb.restoring=on'])], [allRoles(['timescaledb.restoring=on']), ...named])).toHaveLength(2);
+  });
+});
+
+describe('restoreModeResetCommand', () => {
+  const on = (role: string | null, everyDatabase: boolean) => restoreModeTurnedOn([], [{ role, everyDatabase, setconfig: ['timescaledb.restoring=on'] }])[0];
+
+  test('clears a role-wide setting that had no value before, quoting the role, and uses ALL for ALTER ROLE ALL', () => {
+    expect(restoreModeResetCommand(on('postgres', true))).toBe('ALTER ROLE "postgres" RESET timescaledb.restoring');
+    expect(restoreModeResetCommand(on('odd "name"', true))).toBe('ALTER ROLE "odd ""name""" RESET timescaledb.restoring');
+    expect(restoreModeResetCommand(on(null, true))).toBe('ALTER ROLE ALL RESET timescaledb.restoring');
+  });
+
+  test('puts back the value the same scope held before the file', () => {
+    const before: DatabaseSetting[] = [
+      { role: 'postgres', everyDatabase: true, setconfig: ['search_path=x', 'timescaledb.restoring=off'] },
+      { role: null, everyDatabase: true, setconfig: ["timescaledb.restoring=fa'lse"] },
+      { role: 'postgres', everyDatabase: false, setconfig: ['timescaledb.restoring=0'] },
+    ];
+    expect(restoreModeResetCommand(on('postgres', true), before)).toBe(`ALTER ROLE "postgres" SET timescaledb.restoring = 'off'`);
+    expect(restoreModeResetCommand(on(null, true), before)).toBe(`ALTER ROLE ALL SET timescaledb.restoring = 'fa''lse'`);
+    expect(restoreModeResetCommand(on('reader', true), before)).toBe('ALTER ROLE "reader" RESET timescaledb.restoring');
+  });
+
+  test('leaves a setting scoped to the test database to the database drop', () => {
+    expect(restoreModeResetCommand(on('postgres', false))).toBeNull();
+    expect(restoreModeResetCommand(on(null, false))).toBeNull();
   });
 });

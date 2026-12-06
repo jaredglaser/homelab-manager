@@ -73,8 +73,8 @@ import {
   readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { describeRestoreMode, migrationNumber, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
-import type { GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
+import { describeRestoreMode, migrationNumber, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import type { DatabaseSetting, GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
@@ -499,7 +499,7 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
     const settingsBefore = await readDatabaseSettings(pool);
     await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
     const restoreMode = restoreModeTurnedOn(settingsBefore, await readDatabaseSettings(pool));
-    await resetRoleRestoreMode(pool, restoreMode);
+    await resetRoleRestoreMode(pool, restoreMode, settingsBefore);
     const { governed, unreadable } = await readGovernedRollups(pool);
     const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
     const problems = [
@@ -511,9 +511,10 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
 }
 
 /** A role-wide setting outlives the test database, so one a failing file turned on would stop every scheduler on the server after its next restart. */
-async function resetRoleRestoreMode(pool: Pool, turnedOn: readonly RestoreModeSetting[]): Promise<void> {
-  for (const { role } of turnedOn.filter(setting => setting.everyDatabase)) {
-    if (role !== null) await pool.query(`ALTER ROLE "${role.replaceAll('"', '""')}" RESET timescaledb.restoring`);
+async function resetRoleRestoreMode(pool: Pool, turnedOn: readonly RestoreModeSetting[], before: readonly DatabaseSetting[]): Promise<void> {
+  for (const setting of turnedOn) {
+    const command = restoreModeResetCommand(setting, before);
+    if (command !== null) await pool.query(command);
   }
 }
 
@@ -592,10 +593,15 @@ async function freshDatabase(suffix: string): Promise<Pool> {
   );
   const { restoring, role } = session.rows[0] ?? { restoring: null, role: 'unknown' };
   if (restoring === 'on') {
+    const commands = restoreModeTurnedOn([], await readDatabaseSettings(pool))
+      .filter(setting => setting.everyDatabase && (setting.role === null || setting.role === role))
+      .map(setting => restoreModeResetCommand(setting));
     await pool.end();
     throw new Error(
       `TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked. ` +
-        `A role-wide setting on this server outlives the test database: run ALTER ROLE ${role} RESET timescaledb.restoring, then run again.`
+        (commands.length > 0
+          ? `A role-wide setting on this server outlives the test database: run ${commands.join('; ')}, then run again.`
+          : 'No role-wide setting sets it, so it comes from the server configuration (postgresql.conf or ALTER SYSTEM).')
     );
   }
   return pool;
