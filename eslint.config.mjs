@@ -532,9 +532,9 @@ export default tseslint.config(
     rules: { 'local/no-overwide-union': 'error' },
   },
 
-  // Scope: components/**, scripts/** and vite.config.ts stay out until their matches have a code to branch on.
+  // Scope: scripts/** and vite.config.ts stay out until their matches have a code to branch on.
   {
-    files: ['src/lib/**/*.{ts,tsx}', 'agent/src/**/*.ts'],
+    files: ['src/lib/**/*.{ts,tsx}', 'src/components/**/*.{ts,tsx}', 'agent/src/**/*.ts'],
     ignores: ['**/__tests__/**'],
     rules: { 'local/no-error-message-matching': 'error' },
   },

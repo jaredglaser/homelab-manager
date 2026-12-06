@@ -2,9 +2,13 @@ import { describe, it, expect, spyOn, beforeEach, afterEach } from 'bun:test';
 import {
   COMPOSE_SAVE_FAILED_MESSAGE,
   DASHBOARD_UNREACHABLE_MESSAGE,
+  HOST_GONE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
+  HOST_REMOVE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
   UNNAMED_VALUE_REJECTED_MESSAGE,
+  hostRemovalFailureMessage,
+  isHostRemovalNoOp,
   serverFailureCopy,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
@@ -104,5 +108,29 @@ describe('serverFailureCopy', () => {
 
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
+  });
+});
+
+describe('hostRemovalFailureMessage', () => {
+  it('pins the copy for a host that is already gone, and the plain fallback', () => {
+    expect(HOST_GONE_MESSAGE).toBe('That host is no longer there to remove. Refresh to see the current state.');
+    expect(HOST_REMOVE_FAILED_MESSAGE).toBe('Failed to remove host');
+  });
+
+  it.each(['host_not_found', 'host_not_pending'] as const)('words the %s refusal as the gone copy', (code) => {
+    const err = new TaggedServerError(code, 'Host with id 1 not found');
+    expect(isHostRemovalNoOp(err)).toBe(true);
+    expect(hostRemovalFailureMessage(err)).toBe(HOST_GONE_MESSAGE);
+  });
+
+  it('keeps another tagged refusal out of the gone copy', () => {
+    const err = new TaggedServerError('invalid_input', 'server copy', 'hostId');
+    expect(isHostRemovalNoOp(err)).toBe(false);
+    expect(hostRemovalFailureMessage(err)).toBe('server copy');
+  });
+
+  it('keeps the server text for an untagged Error and the plain copy for a non-Error', () => {
+    expect(hostRemovalFailureMessage(new Error('Host is still referenced by a deploy'))).toBe('Host is still referenced by a deploy');
+    expect(hostRemovalFailureMessage('boom')).toBe(HOST_REMOVE_FAILED_MESSAGE);
   });
 });

@@ -233,14 +233,16 @@ describe('handleRemoveHost', () => {
 
   it('throws when host not found', async () => {
     const deps = removeDeps({ findById: mock(() => Promise.resolve(null)) });
-    await expect(handleRemoveHost(deps, { hostId: 999 })).rejects.toThrow('not found');
+    const attempt = handleRemoveHost(deps, { hostId: 999 });
+    await expect(attempt).rejects.toThrow('not found');
+    await expect(attempt).rejects.toMatchObject({ code: 'host_not_found' });
   });
 
   it('rejects an expectStatus removal when the host is no longer pending and deletes nothing', async () => {
     const deps = removeDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
-    await expect(
-      handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' }),
-    ).rejects.toThrow('Host test-host is no longer pending');
+    const attempt = handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' });
+    await expect(attempt).rejects.toThrow('Host test-host is no longer pending');
+    await expect(attempt).rejects.toMatchObject({ code: 'host_not_pending' });
     expect(deps.keypairs.deleteForHost).not.toHaveBeenCalled();
     expect(deps.repo.delete).not.toHaveBeenCalled();
   });
