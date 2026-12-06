@@ -1,408 +1,240 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
+import { Client } from 'pg';
 import type { DatabaseConfig } from '@/lib/clients/database-client';
-import { HostsListener, type HostChangeHandler } from '../hosts-listener';
+import type { HostChangePayload } from '@/lib/database/repositories/host-repository';
+import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
+import { HostsListener } from '../hosts-listener';
 
-const originalConsoleError = console.error;
+const dbConfig: DatabaseConfig = {
+  host: 'localhost',
+  port: 5432,
+  database: 'test',
+  user: 'test',
+  password: 'test',
+  sslRejectUnauthorized: true,
+};
 
-function createMockDbConfig(): DatabaseConfig {
-  return {
-    host: 'localhost',
-    port: 5432,
-    database: 'test',
-    user: 'test',
-    password: 'test',
-    sslRejectUnauthorized: true,
-  };
-}
+let delays: number[];
+let timeoutSpy: { mockRestore: () => void };
+let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
+let infoSpy: ReturnType<typeof spyOn<Console, 'info'>>;
 
-function setupPgClientMocks(
-  listener: HostsListener,
-  onImpl?: (event: string, cb: (...args: any[]) => unknown) => unknown,
-) {
-  // Reach into the private pg.Client to install spies before start().
-  const pgClient = (listener as unknown as { client: any }).client;
-  spyOn(pgClient, 'connect').mockResolvedValue(undefined);
-  spyOn(pgClient, 'query').mockResolvedValue({ rows: [] });
-  if (onImpl) {
-    spyOn(pgClient, 'on').mockImplementation(onImpl);
-  } else {
-    spyOn(pgClient, 'on').mockReturnValue(pgClient);
-  }
-  const endSpy = spyOn(pgClient, 'end').mockResolvedValue(undefined);
-  return { pgClient, endSpy };
+beforeEach(() => {
+  delays = [];
+  timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+    if (ms !== undefined && ms >= 500) delays.push(ms);
+    queueMicrotask(fn);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  }) as unknown as typeof setTimeout);
+  errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+  infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  timeoutSpy.mockRestore();
+  errorSpy.mockRestore();
+  infoSpy.mockRestore();
+});
+
+function setup(connect?: () => Promise<FakeListenerConnection['connection']>, channel?: string) {
+  const controller = new AbortController();
+  const changes: (HostChangePayload | null)[] = [];
+  const connections: FakeListenerConnection[] = [];
+  let attempts = 0;
+  const listener = new HostsListener(
+    dbConfig,
+    (payload) => {
+      changes.push(payload);
+    },
+    controller.signal,
+    channel,
+    connect ?? (() => {
+      attempts++;
+      const fake = fakeListenerConnection();
+      connections.push(fake);
+      return Promise.resolve(fake.connection);
+    }),
+  );
+  return { controller, listener, changes, connections, attempts: () => attempts };
 }
 
 describe('HostsListener', () => {
-  beforeEach(() => {
-    console.error = mock(() => {});
-  });
-
-  afterEach(() => {
-    console.error = originalConsoleError;
-  });
-
-  it('connects, runs LISTEN on managed_hosts_change, and is AsyncDisposable', async () => {
-    const handler: HostChangeHandler = mock(() => {});
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), handler, controller.signal);
-    const { pgClient } = setupPgClientMocks(listener);
-
+  it('has LISTEN on managed_hosts_change in place once start resolves, with no reconcile of its own', async () => {
+    const { listener, connections, changes } = setup();
     await listener.start();
 
-    expect(pgClient.connect).toHaveBeenCalled();
-    expect(pgClient.query).toHaveBeenCalledWith('LISTEN managed_hosts_change');
-    expect(Symbol.asyncDispose in listener).toBe(true);
-
-    controller.abort();
+    expect(connections[0].listened()).toEqual(['LISTEN managed_hosts_change']);
+    expect(changes).toEqual([]);
     await listener[Symbol.asyncDispose]();
   });
 
-  it('parses well-formed payloads and forwards to handler', async () => {
-    const handler: HostChangeHandler = mock(() => {});
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), handler, controller.signal);
-
-    let notify: ((msg: { payload: string | null }) => void) | undefined;
-    setupPgClientMocks(listener, (event, cb) => {
-      if (event === 'notification') notify = cb as typeof notify;
-    });
-
-    await listener.start();
-    expect(notify).toBeDefined();
-
-    notify!({ payload: JSON.stringify({ op: 'add', name: 'newhost' }) });
-    // dispatch is async via void; allow the microtask queue to drain
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(handler).toHaveBeenCalledWith({ op: 'add', name: 'newhost' });
-
-    controller.abort();
-    await listener[Symbol.asyncDispose]();
-  });
-
-  it('passes null payload to handler when notify is malformed', async () => {
-    const handler: HostChangeHandler = mock(() => {});
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), handler, controller.signal);
-
-    let notify: ((msg: { payload: string | null }) => void) | undefined;
-    setupPgClientMocks(listener, (event, cb) => {
-      if (event === 'notification') notify = cb as typeof notify;
-    });
-
+  it('listens on the channel it is given', async () => {
+    const { listener, connections } = setup(undefined, 'proxmox_connections_change');
     await listener.start();
 
-    notify!({ payload: 'not-json' });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    // handler still called so reconcile can fall back to full diff
-    expect(handler).toHaveBeenCalledWith(null);
-
-    notify!({ payload: null });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(handler).toHaveBeenCalledWith(null);
-
-    controller.abort();
+    expect(connections[0].listened()).toEqual(['LISTEN proxmox_connections_change']);
     await listener[Symbol.asyncDispose]();
   });
 
-  it('rejects payloads with unknown op values by passing null', async () => {
-    const handler: HostChangeHandler = mock(() => {});
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), handler, controller.signal);
-
-    let notify: ((msg: { payload: string | null }) => void) | undefined;
-    setupPgClientMocks(listener, (event, cb) => {
-      if (event === 'notification') notify = cb as typeof notify;
-    });
-
+  it('passes a well-formed payload on, and null for a malformed or unknown one', async () => {
+    const { listener, connections, changes } = setup();
     await listener.start();
 
-    notify!({ payload: JSON.stringify({ op: 'sneaky', name: 'x' }) });
-    await Promise.resolve();
-    await Promise.resolve();
+    connections[0].notify('managed_hosts_change', JSON.stringify({ op: 'add', name: 'newhost' }));
+    connections[0].notify('managed_hosts_change', 'not json');
+    connections[0].notify('managed_hosts_change', JSON.stringify({ op: 'rename', name: 'x' }));
+    connections[0].notify('managed_hosts_change');
+    await waitForCondition(() => changes.length === 4);
 
-    expect(handler).toHaveBeenCalledWith(null);
-
-    controller.abort();
+    expect(changes).toEqual([{ op: 'add', name: 'newhost' }, null, null, null]);
     await listener[Symbol.asyncDispose]();
   });
 
-  it('logs and swallows errors thrown by handler', async () => {
-    const handler: HostChangeHandler = mock(() => {
-      throw new Error('reconcile blew up');
-    });
+  it('logs and swallows an error thrown by the handler', async () => {
     const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), handler, controller.signal);
-
-    let notify: ((msg: { payload: string | null }) => void) | undefined;
-    setupPgClientMocks(listener, (event, cb) => {
-      if (event === 'notification') notify = cb as typeof notify;
+    const fake = fakeListenerConnection();
+    const handler = mock(() => {
+      throw new Error('reconcile failed');
     });
-
+    const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(fake.connection));
     await listener.start();
 
-    notify!({ payload: JSON.stringify({ op: 'add', name: 'h' }) });
-    await Promise.resolve();
-    await Promise.resolve();
+    fake.notify('managed_hosts_change', JSON.stringify({ op: 'remove', name: 'old' }));
+    await waitForCondition(() => errorSpy.mock.calls.length === 1);
 
-    expect(console.error).toHaveBeenCalled();
-
-    controller.abort();
+    expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed:', 'reconcile failed']);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(delays).toEqual([]);
     await listener[Symbol.asyncDispose]();
   });
 
-  it('logs pg client errors without throwing', async () => {
+  it('retries a reconcile that fails after a reconnect, so a host added while it was down still gets its collectors', async () => {
+    const debugSpy = spyOn(console, 'debug').mockImplementation(() => undefined);
     const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), () => {}, controller.signal);
-
-    let errorCb: ((err: Error) => void) | undefined;
-    setupPgClientMocks(listener, (event, cb) => {
-      if (event === 'error') errorCb = cb as typeof errorCb;
+    const connections = [fakeListenerConnection(), fakeListenerConnection()];
+    const queue = [...connections];
+    const payloads: (HostChangePayload | null)[] = [];
+    const handler = mock((payload: HostChangePayload | null) => {
+      payloads.push(payload);
+      if (payloads.length === 1) throw new Error('Could not list the managed hosts: timeout');
     });
-
+    const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
     await listener.start();
 
-    expect(errorCb).toBeDefined();
-    expect(() => errorCb!(new Error('lost conn'))).not.toThrow();
-    expect(console.error).toHaveBeenCalled();
+    connections[0].fail();
+    await waitForCondition(() => payloads.length === 2);
 
-    // Abort before the reconnect loop's first backoff sleep elapses so the
-    // background reconnect exits instead of dialing a real database.
-    controller.abort();
+    expect(payloads).toEqual([null, null]);
+    expect(delays).toEqual([500, 500]);
+    expect(errorSpy.mock.calls.slice(1)).toEqual([
+      ['[HostsListener managed_hosts_change] Resync after LISTEN failed, retrying: Could not list the managed hosts: timeout'],
+    ]);
+    await listener[Symbol.asyncDispose]();
+    debugSpy.mockRestore();
+  });
+
+  it('rejects start when the first attempt fails', async () => {
+    const { listener } = setup(() => Promise.reject(new Error('ECONNREFUSED')));
+
+    expect(await listener.start().then(() => 'started', (err: unknown) => String(err))).toBe('Error: ECONNREFUSED');
     await listener[Symbol.asyncDispose]();
   });
 
-  it('calls client.end on dispose when started', async () => {
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), () => {}, controller.signal);
-    const { endSpy } = setupPgClientMocks(listener);
+  it('resolves start without an error when shutdown lands while it is still connecting', async () => {
+    let connecting!: (connection: FakeListenerConnection['connection']) => void;
+    const fake = fakeListenerConnection();
+    const { controller, listener, changes } = setup(
+      () => new Promise((resolve) => {
+        connecting = resolve;
+      }),
+    );
+    const started = listener.start().then(() => 'started', (err: unknown) => String(err));
+    await waitForCondition(() => connecting !== undefined);
+    controller.abort(new DOMException('Shutdown', 'AbortError'));
+    connecting(fake.connection);
 
+    expect(await started).toBe('started');
+    await listener[Symbol.asyncDispose]();
+    expect(fake.listened()).toEqual([]);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(changes).toEqual([]);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('reconciles after it reconnects, so a host added while the connection was down gets its collectors', async () => {
+    let attempts = 0;
+    const connections: FakeListenerConnection[] = [];
+    const { listener, changes } = setup(() => {
+      attempts++;
+      if (attempts === 2 || attempts === 3) return Promise.reject(new Error('ECONNREFUSED'));
+      const fake = fakeListenerConnection();
+      connections.push(fake);
+      return Promise.resolve(fake.connection);
+    });
     await listener.start();
+
+    connections[0].fail(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }));
+    await waitForCondition(() => changes.length === 1);
+
+    expect(changes).toEqual([null]);
+    expect(connections[1].listened()).toEqual(['LISTEN managed_hosts_change']);
+    expect(delays).toEqual([500, 1000, 2000]);
+    await listener[Symbol.asyncDispose]();
+  });
+
+  it('stops on shutdown while it waits to reconnect, without another attempt', async () => {
+    timeoutSpy.mockRestore();
+    let attempts = 0;
+    const fake = fakeListenerConnection();
+    const { controller, listener, changes } = setup(() => {
+      attempts++;
+      return attempts === 1 ? Promise.resolve(fake.connection) : Promise.reject(new Error('ECONNREFUSED'));
+    });
+    await listener.start();
+
+    fake.fail();
+    await waitForCondition(() => attempts === 2);
+    controller.abort();
     await listener[Symbol.asyncDispose]();
 
-    expect(endSpy).toHaveBeenCalled();
-    controller.abort();
+    expect(attempts).toBe(2);
+    expect(changes).toEqual([]);
   });
 
-  it('dispose without start does not throw', async () => {
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), () => {}, controller.signal);
-    await expect(listener[Symbol.asyncDispose]()).resolves.toBeUndefined();
+  it('closes the connection on shutdown', async () => {
+    const { controller, listener, connections } = setup();
+    await listener.start();
+
     controller.abort();
-  });
-
-  it('ends the client on dispose even when LISTEN throws after connect', async () => {
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), () => {}, controller.signal);
-
-    const pgClient = (listener as unknown as { client: any }).client;
-    spyOn(pgClient, 'connect').mockResolvedValue(undefined);
-    // First query (LISTEN) rejects; nothing else should be called
-    spyOn(pgClient, 'query').mockRejectedValue(new Error('LISTEN failed'));
-    spyOn(pgClient, 'on').mockReturnValue(pgClient);
-    const endSpy = spyOn(pgClient, 'end').mockResolvedValue(undefined);
-
-    await expect(listener.start()).rejects.toThrow('LISTEN failed');
-
-    // Despite the LISTEN failure, dispose must close the live socket.
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
     await listener[Symbol.asyncDispose]();
-    expect(endSpy).toHaveBeenCalled();
-
-    controller.abort();
   });
 
-  it('forwards ssl config to the pg.Client constructor', () => {
-    const controller = new AbortController();
-    const dbConfig: DatabaseConfig = {
-      ...createMockDbConfig(),
-      ssl: true,
-      sslRejectUnauthorized: false,
-    };
-    const listener = new HostsListener(dbConfig, () => {}, controller.signal);
-    const pgClient = (listener as unknown as { client: { connectionParameters: any } }).client;
-
-    // pg.Client stores connection params on connectionParameters
-    expect(pgClient.connectionParameters.ssl).toEqual({ rejectUnauthorized: false });
-
-    controller.abort();
-  });
-
-  it('does not request ssl on the pg.Client when ssl is unset', () => {
-    const controller = new AbortController();
-    const listener = new HostsListener(createMockDbConfig(), () => {}, controller.signal);
-    const pgClient = (listener as unknown as { client: { connectionParameters: any } }).client;
-    // pg defaults connection ssl to false (not undefined) when no ssl key is
-    // passed; the important thing is that we don't accidentally enable TLS.
-    expect(pgClient.connectionParameters.ssl).toBeFalsy();
-    controller.abort();
-  });
-
-  describe('reconnect', () => {
-    const originalConsoleInfo = console.info;
-    let timers: TimerMock;
-
-    beforeEach(() => {
-      console.info = mock(() => {});
-      // Fire backoff timers immediately so the reconnect loop runs in
-      // microtasks instead of waiting out real 500ms+ delays.
-      timers = mockSetTimeout({ fireImmediately: true });
-    });
-
-    afterEach(() => {
-      console.info = originalConsoleInfo;
-      timers.restore();
-    });
-
-    // The reconnect chain (end old client, backoff sleep, connect, LISTEN,
-    // reconcile dispatch) is pure microtasks once setTimeout fires
-    // synchronously; one macrotask hop drains all of it.
-    const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
-
-    function createFakeClient(overrides: Record<string, unknown> = {}) {
-      return {
-        connect: mock(() => Promise.resolve()),
-        query: mock(() => Promise.resolve({ rows: [] })),
-        end: mock(() => Promise.resolve()),
-        on: mock(() => {}),
-        removeAllListeners: mock(() => {}),
-        ...overrides,
-      };
+  it('connects with the configured SSL settings and a 5 s connect timeout', async () => {
+    timeoutSpy.mockRestore();
+    const seen: unknown[] = [];
+    const timeouts: unknown[] = [];
+    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (
+      this: { connectionParameters: { ssl: unknown }; _connectionTimeoutMillis: unknown },
+    ) {
+      seen.push(this.connectionParameters.ssl);
+      timeouts.push(this._connectionTimeoutMillis);
+      return Promise.reject(new Error('ECONNREFUSED'));
+    } as never);
+    try {
+      for (const config of [{ ...dbConfig, ssl: true, sslRejectUnauthorized: false }, dbConfig]) {
+        const listener = new HostsListener(config, () => undefined, new AbortController().signal);
+        await listener.start().catch(() => undefined);
+        await listener[Symbol.asyncDispose]();
+      }
+    } finally {
+      connectSpy.mockRestore();
     }
 
-    function setupListenerWithErrorCapture(handler: HostChangeHandler, signal: AbortSignal) {
-      const listener = new HostsListener(createMockDbConfig(), handler, signal);
-      let errorCb: ((err: Error) => void) | undefined;
-      setupPgClientMocks(listener, (event, cb) => {
-        if (event === 'error') errorCb = cb as typeof errorCb;
-      });
-      return { listener, getErrorCb: () => errorCb };
-    }
-
-    it('reconnects after a client error, re-issues LISTEN, and dispatches a reconcile', async () => {
-      const handler: HostChangeHandler = mock(() => {});
-      const controller = new AbortController();
-      const { listener, getErrorCb } = setupListenerWithErrorCapture(handler, controller.signal);
-
-      const fakeClient = createFakeClient();
-      const createClientSpy = spyOn(
-        listener as unknown as { createClient: () => unknown },
-        'createClient',
-      ).mockReturnValue(fakeClient);
-
-      await listener.start();
-      getErrorCb()!(new Error('server closed the connection unexpectedly'));
-      await flush();
-
-      expect(createClientSpy).toHaveBeenCalledTimes(1);
-      expect(fakeClient.connect).toHaveBeenCalled();
-      expect(fakeClient.query).toHaveBeenCalledWith('LISTEN managed_hosts_change');
-      // Null payload forces a full reconcile to cover changes missed offline.
-      expect(handler).toHaveBeenCalledWith(null);
-
-      controller.abort();
-      await listener[Symbol.asyncDispose]();
-    });
-
-    it('retries with backoff until a reconnect attempt succeeds', async () => {
-      const handler: HostChangeHandler = mock(() => {});
-      const controller = new AbortController();
-      const { listener, getErrorCb } = setupListenerWithErrorCapture(handler, controller.signal);
-
-      const failingClient = createFakeClient({
-        connect: mock(() => Promise.reject(new Error('still down'))),
-      });
-      const workingClient = createFakeClient();
-      const createClientSpy = spyOn(
-        listener as unknown as { createClient: () => unknown },
-        'createClient',
-      )
-        .mockReturnValueOnce(failingClient)
-        .mockReturnValueOnce(workingClient);
-
-      await listener.start();
-      getErrorCb()!(new Error('lost conn'));
-      await flush();
-
-      expect(createClientSpy).toHaveBeenCalledTimes(2);
-      // Failed attempt must close its half-open socket before retrying.
-      expect(failingClient.end).toHaveBeenCalled();
-      expect(workingClient.query).toHaveBeenCalledWith('LISTEN managed_hosts_change');
-      expect(handler).toHaveBeenCalledWith(null);
-
-      controller.abort();
-      await listener[Symbol.asyncDispose]();
-    });
-
-    it('does not reconnect when the shutdown signal is already aborted', async () => {
-      const controller = new AbortController();
-      const { listener, getErrorCb } = setupListenerWithErrorCapture(() => {}, controller.signal);
-
-      const createClientSpy = spyOn(
-        listener as unknown as { createClient: () => unknown },
-        'createClient',
-      ).mockReturnValue(createFakeClient());
-
-      await listener.start();
-      controller.abort();
-      getErrorCb()!(new Error('lost conn during shutdown'));
-      await flush();
-
-      expect(createClientSpy).not.toHaveBeenCalled();
-      await listener[Symbol.asyncDispose]();
-    });
-
-    it('stops retrying when aborted during the backoff wait', async () => {
-      const controller = new AbortController();
-      const { listener, getErrorCb } = setupListenerWithErrorCapture(() => {}, controller.signal);
-
-      const createClientSpy = spyOn(
-        listener as unknown as { createClient: () => unknown },
-        'createClient',
-      ).mockReturnValue(createFakeClient());
-
-      // Capture the backoff timer without firing it so the loop is parked
-      // in abortableSleep when the shutdown signal arrives.
-      timers.setSpy.mockImplementation(
-        (() => 0 as unknown as ReturnType<typeof setTimeout>) as never,
-      );
-
-      await listener.start();
-      getErrorCb()!(new Error('lost conn'));
-      await flush();
-
-      controller.abort();
-      await flush();
-
-      expect(createClientSpy).not.toHaveBeenCalled();
-      await listener[Symbol.asyncDispose]();
-    });
-
-    it('ignores a second error event while a reconnect is already in flight', async () => {
-      const handler: HostChangeHandler = mock(() => {});
-      const controller = new AbortController();
-      const { listener, getErrorCb } = setupListenerWithErrorCapture(handler, controller.signal);
-
-      const fakeClient = createFakeClient();
-      const createClientSpy = spyOn(
-        listener as unknown as { createClient: () => unknown },
-        'createClient',
-      ).mockReturnValue(fakeClient);
-
-      await listener.start();
-      const errorCb = getErrorCb()!;
-      errorCb(new Error('first failure'));
-      errorCb(new Error('duplicate failure'));
-      await flush();
-
-      expect(createClientSpy).toHaveBeenCalledTimes(1);
-
-      controller.abort();
-      await listener[Symbol.asyncDispose]();
-    });
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toEqual({ rejectUnauthorized: false });
+    expect(seen[1]).toBeFalsy();
+    expect(timeouts).toEqual([5000, 5000]);
   });
 });
