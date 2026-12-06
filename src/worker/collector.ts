@@ -12,6 +12,7 @@ import { migrateThenClearOrphanStates } from './collector-factory';
 import { startProxmoxCollection } from './proxmox-connection-manager';
 import { HostCollectorManager, defaultHostCollectorFactory } from './host-collector-manager';
 import { HostsListener } from './hosts-listener';
+import { startZfsNodeCollection } from './zfs-node-wiring';
 import { AgentInventorySweeper } from './agent-inventory-sweeper';
 import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
@@ -57,7 +58,6 @@ async function main() {
     console.info('[Worker] Configuration loaded:', {
       database: `${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`,
       docker: workerConfig.docker.enabled,
-      zfs: workerConfig.zfs.enabled,
       collectionInterval: `${workerConfig.collection.interval}ms`,
     });
 
@@ -164,14 +164,17 @@ async function main() {
         console.error('[Worker] Initial host reconcile failed:', err instanceof Error ? err.message : err);
       });
 
+      const zfsNodes = await startZfsNodeCollection(db, dbConfig, keyring, shutdownController.signal, stack);
+
       // Worker stays alive even with zero collectors initially: a host added
       // through the wizard later will spin up its collectors via the listener.
-      const initialRunners = [...proxmox.runners(), ...hostManager.runners()];
-      const initialCollectors = [...proxmox.collectors(), ...hostManager.collectors()];
-      if (initialRunners.length === 0 && initialCollectors.length === 0 && hostManager.hostNames().length === 0) {
-        console.info('[Worker] No collectors active yet; waiting for managed hosts to be registered');
+      const initialRunners = [...proxmox.runners(), ...hostManager.runners(), ...zfsNodes.runners()];
+      const initialCollectors = [...proxmox.collectors(), ...hostManager.collectors(), ...zfsNodes.collectors()];
+      const zfsNodeCount = zfsNodes.nodeNames().length;
+      if (initialRunners.length === 0 && initialCollectors.length === 0 && hostManager.hostNames().length === 0 && zfsNodeCount === 0) {
+        console.info('[Worker] No collectors active yet; waiting for managed hosts or ZFS nodes to be added');
       } else {
-        console.info(`[Worker] ${initialRunners.length} collector(s) started, ${hostManager.hostNames().length} managed host(s) online`);
+        console.info(`[Worker] ${initialRunners.length} collector(s) started, ${hostManager.hostNames().length} managed host(s) online, ${zfsNodeCount} ZFS node(s)`);
       }
 
       // Listen for debug logging + proxmox interval setting changes. Pulls
@@ -187,7 +190,7 @@ async function main() {
             SETTINGS_KEYS.proxmox.updateInterval,
           ],
           (key, value) => handleSettingChange(
-            () => [...proxmox.collectors(), ...hostManager.collectors()],
+            () => [...proxmox.collectors(), ...hostManager.collectors(), ...zfsNodes.collectors()],
             key,
             value,
             (ms) => { proxmoxPollIntervalMs = ms; },
@@ -240,7 +243,7 @@ async function main() {
         }
         shutdownController.signal.addEventListener('abort', () => resolve(), { once: true });
       });
-      await Promise.allSettled([...proxmox.runners(), ...hostManager.runners(), sweeperRunner]);
+      await Promise.allSettled([...proxmox.runners(), ...hostManager.runners(), ...zfsNodes.runners(), sweeperRunner]);
     }
     // AsyncDisposableStack disposes here - cleans up
 

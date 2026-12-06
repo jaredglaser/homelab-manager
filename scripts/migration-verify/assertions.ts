@@ -3,6 +3,10 @@ import type { Checks } from './checks';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
+import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
+import { ZFS_NODE_STATES } from '@/lib/zfs/node-state';
+import { StatsRepository } from '@/lib/database/repositories/stats-repository';
+import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import { ProxmoxConnectionLimitError, ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import {
@@ -29,6 +33,7 @@ import {
   SPARSE_HOUR,
   ZFS_ENTITIES,
   ZFS_HOST,
+  ZFS_LEGACY,
   ZFS_POOL,
   nullMetricDilutedAverage,
   nullMetricRawAverage,
@@ -1624,6 +1629,108 @@ export async function assertNullInvariantRepair(pool: Pool, checks: Checks): Pro
     ]),
     0
   );
+}
+
+/** Runs after the rollup refresh, so `_1m` shows whether the rebuilt aggregate holds the rewritten entities. */
+export async function assertZfsLegacyEntities(pool: Pool, checks: Checks): Promise<void> {
+  const entities = async (relation: string): Promise<string[]> => {
+    const result = await pool.query<{ entity: string }>(
+      `SELECT DISTINCT entity FROM ${relation} WHERE host = $1 ORDER BY entity`,
+      [ZFS_LEGACY.host]
+    );
+    return result.rows.map((row) => row.entity);
+  };
+  const expected = ZFS_LEGACY.rows.flatMap((row) => (row.expected === null ? [] : [row.expected]));
+
+  checks.sameSet('054 drops the agent address from zfs_stats entities and the group header rows', await entities('zfs_stats'), expected);
+  checks.sameSet('the rebuilt zfs_stats_1m holds only the rewritten entities', await entities('zfs_stats_1m'), expected);
+  checks.equal(
+    '054 keeps every sample of a rewritten pool line, so its history joins the new rows',
+    await count(pool, 'SELECT count(*) FROM zfs_stats WHERE host = $1 AND entity = $2', [ZFS_LEGACY.host, 'legacy-tank']),
+    ZFS_LEGACY.samples
+  );
+}
+
+export async function assertZfsNodeVerify(pool: Pool, checks: Checks): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query<{ id: number }>(
+      `INSERT INTO zfs_nodes (name, address, private_key_jwe, public_key) VALUES ('verify-check', 'node.lan', 'jwe', 'ssh-ed25519 AAAA') RETURNING id`
+    );
+    const id = inserted.rows[0].id;
+    const accepted: string[] = [];
+    for (const state of [...ZFS_NODE_STATES, 'not_a_state']) {
+      await client.query('SAVEPOINT state_check');
+      try {
+        await client.query('UPDATE zfs_nodes SET state = $2 WHERE id = $1', [id, state]);
+        accepted.push(state);
+      } catch {
+        // The CHECK constraint refuses it, which is what not_a_state expects.
+      }
+      await client.query('ROLLBACK TO SAVEPOINT state_check');
+    }
+    checks.sameSet('zfs_nodes.state takes every node state the app writes, and nothing else', accepted, [...ZFS_NODE_STATES]);
+    const repo = new ZfsNodeRepository(
+      { query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool,
+      { activeKid: 'v1', keys: new Map() } as MasterKeyring
+    );
+    const afterVerify = async (state: string): Promise<string> => {
+      await client.query(`UPDATE zfs_nodes SET state = $2, state_changed_at = '2000-01-01T00:00:00Z' WHERE id = $1`, [id, state]);
+      await repo.recordVerified(id);
+      const row = (await client.query(
+        `SELECT state, state_changed_at = '2000-01-01T00:00:00Z' AS kept FROM zfs_nodes WHERE id = $1`,
+        [id]
+      )).rows[0] as { state: string; kept: boolean };
+      return `${row.state}/${row.kept ? 'kept' : 'changed'}`;
+    };
+    checks.equal('a verify leaves the timeout a worker session holds', await afterVerify('timeout'), 'timeout/kept');
+    checks.equal('a verify keeps an ok node and its state time', await afterVerify('ok'), 'ok/kept');
+    checks.equal('a verify clears an unreachable node to ok', await afterVerify('unreachable'), 'ok/changed');
+    checks.equal('a verify clears a missing zpool_influxdb to ok', await afterVerify('influxdb_missing'), 'ok/changed');
+
+    const lastSuccess = async (): Promise<string> => {
+      const row = (await client.query(`SELECT state, last_success_at FROM zfs_nodes WHERE id = $1`, [id])).rows[0] as { state: string; last_success_at: Date | null };
+      return `${row.state}/${row.last_success_at?.toISOString() ?? 'none'}`;
+    };
+    await client.query(`UPDATE zfs_nodes SET state = 'unreachable' WHERE id = $1`, [id]);
+    await repo.recordSuccess(id, null);
+    checks.equal('a first sample without rates makes the node ok and records no last success', await lastSuccess(), 'ok/none');
+    await repo.recordSuccess(id, new Date('2026-11-29T02:02:00.000Z'));
+    await client.query(`UPDATE zfs_nodes SET state = 'unreachable' WHERE id = $1`, [id]);
+    await repo.recordSuccess(id, null);
+    checks.equal('a blank sample after a reconnect keeps the last success on the sample with rates', await lastSuccess(), 'ok/2026-11-29T02:02:00.000Z');
+    await client.query(`UPDATE zfs_nodes SET state = 'timeout' WHERE id = $1`, [id]);
+    await repo.recordRatedSample(id, new Date('2026-11-29T02:03:00.000Z'));
+    checks.equal('a sample with rates during a timeout moves the last success and keeps the timeout', await lastSuccess(), 'timeout/2026-11-29T02:03:00.000Z');
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
+/** A node in `error` keeps writing status-only samples after its last success, and the page must hold the sample from before them. */
+export async function assertZfsLastSample(pool: Pool, checks: Checks): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const lastSuccess = new Date('2026-11-29T00:32:04.063Z');
+    const sample = (offsetSeconds: number, entity: string, readOps: number | null) => client.query(
+      `INSERT INTO zfs_stats (time, host, pool, entity, entity_type, indent, read_ops_per_sec) VALUES ($1, 'last-check', 'tank', $2, $3, $4, $5)`,
+      [new Date(lastSuccess.getTime() + offsetSeconds * 1000), entity, entity === 'tank' ? 'pool' : 'disk', entity === 'tank' ? 0 : 4, readOps]
+    );
+    await sample(-1, 'tank', 2);
+    await sample(0, 'tank', 3);
+    await sample(0, 'tank/sda', 3);
+    await sample(1, 'tank', null);
+    const repo = new StatsRepository({ query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool);
+    const read = async (at: Date) => (await repo.getZFSLastSample('last-check', at)).map((row) => `${row.entity}:${row.read_ops_per_sec}`).join(',');
+    checks.equal('the last sample is every row of the sample at the last success, not the blank one after it', await read(lastSuccess), 'tank:3,tank/sda:3');
+    checks.equal('a last success with no sample left reads nothing', await read(new Date(lastSuccess.getTime() - 600_000)), '');
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
 }
 
 /**

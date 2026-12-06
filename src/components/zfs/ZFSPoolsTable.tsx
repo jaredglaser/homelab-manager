@@ -5,7 +5,7 @@ import { StaleDataAlert } from '@/components/ui/datatable/StaleDataAlert';
 import { DataTable, type MetricGroup } from '@/components/ui/datatable/DataTable';
 import { metricColumn, nameColumn } from '@/components/ui/datatable/columns';
 import { EMPTY_CELL } from '@/components/ui/table';
-import type { ZFSStatsRow, ZFSHostHierarchy } from '@/types/zfs';
+import type { ZFSStatsRow, ZFSHostHierarchy, ZFSHostStats } from '@/types/zfs';
 import { buildZFSHostHierarchy } from '@/lib/utils/zfs-hierarchy-builder';
 import { formatBytesParts, formatAsPercentParts } from '@/formatters/metrics';
 import { useGeneralSettings, useZfsSettings } from '@/hooks/useSettings';
@@ -13,10 +13,12 @@ import ZFSEntityCell from '@/components/zfs/ZFSEntityCell';
 import PoolSubTable from '@/components/zfs/subtables/PoolSubTable';
 import { buildHostRow } from '@/components/zfs/utils/zfs-row-builders';
 import { Spinner } from '@/components/ui/spinner';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { CommandText } from '@/components/shared/CommandText';
 
 /** Flattened row model for the DataTable tree structure */
 export interface ZFSTableRow {
-  type: 'host' | 'pool' | 'vdev' | 'disk';
+  type: 'host' | 'pool' | 'group' | 'vdev' | 'disk';
   id: string;
   name: string;
   indent: number;
@@ -30,6 +32,10 @@ export interface ZFSTableRow {
   utilizationPercent?: number;
   /** Display helpers */
   badge?: { label: string; tooltip?: string };
+  /** Shown in the host's panel, above its pools. */
+  notice?: string;
+  /** The host's rows are its last data, not a live sample. */
+  old?: boolean;
   canExpand: boolean;
   /** Counts needed for auto-expand logic */
   totalHosts?: number;
@@ -65,6 +71,20 @@ interface ZFSPoolsTableProps {
   isConnected: boolean;
   error: Error | null;
   isStale: boolean;
+  /** Notices by node name, for nodes whose collection is not running normally. */
+  nodeNotices?: ReadonlyMap<string, string>;
+  oldHosts?: ReadonlySet<string>;
+}
+
+const NO_NOTICES: ReadonlyMap<string, string> = new Map();
+const NO_HOSTS: ReadonlySet<string> = new Set();
+
+function emptyHost(hostName: string): ZFSHostStats {
+  return {
+    hostName,
+    aggregated: { capacityAlloc: 0, capacityFree: 0, readOpsPerSec: null, writeOpsPerSec: null, readBytesPerSec: null, writeBytesPerSec: null, poolCount: 0 },
+    pools: new Map(),
+  };
 }
 
 export default function ZFSPoolsTable({
@@ -73,6 +93,8 @@ export default function ZFSPoolsTable({
   isConnected,
   error,
   isStale,
+  nodeNotices = NO_NOTICES,
+  oldHosts = NO_HOSTS,
 }: Readonly<ZFSPoolsTableProps>) {
   const {
     isZfsHostExpanded,
@@ -92,20 +114,24 @@ export default function ZFSPoolsTable({
 
   /** Convert the ZFS hierarchy Maps into a flat host array for DataTable */
   const tableData = useMemo<ZFSTableRow[]>(() => {
-    const totalHosts = hostHierarchy.size;
-    const sortedHosts = Array.from(hostHierarchy.values()).sort((a, b) =>
+    const hosts = new Map(hostHierarchy);
+    for (const name of nodeNotices.keys()) {
+      if (!hosts.has(name)) hosts.set(name, emptyHost(name));
+    }
+    const totalHosts = hosts.size;
+    const sortedHosts = Array.from(hosts.values()).sort((a, b) =>
       a.hostName.localeCompare(b.hostName),
     );
 
-    return sortedHosts.map((host) => buildHostRow(host, totalHosts));
-  }, [hostHierarchy]);
+    return sortedHosts.map((host) => buildHostRow(host, totalHosts, nodeNotices.get(host.hostName), oldHosts.has(host.hostName)));
+  }, [hostHierarchy, nodeNotices, oldHosts]);
 
   /** Host-level expansion state only */
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};
     for (const hostRow of tableData) {
       if (hostRow.type === 'host' && hostRow.totalHosts != null) {
-        state[hostRow.id] = isZfsHostExpanded(hostRow.name, hostRow.totalHosts);
+        state[hostRow.id] = hostRow.notice !== undefined || isZfsHostExpanded(hostRow.name, hostRow.totalHosts);
       }
     }
     return state;
@@ -212,25 +238,39 @@ export default function ZFSPoolsTable({
   );
 
   const rowClassName = useCallback((row: ZFSTableRow) => {
-    if (row.type === 'host') {
-      return 'bg-level1!';
-    }
-    return '';
+    if (row.type !== 'host') return '';
+    return row.old ? 'bg-level1! *:opacity-60' : 'bg-level1!';
   }, []);
+
+  const rowAttributes = useCallback(
+    (row: ZFSTableRow): Record<`data-${string}`, string> => (row.old ? { 'data-old': 'true' } : {}),
+    [],
+  );
 
   /** Host detail panel: a nested DataTable of pool rows */
   const renderDetailPanel = useCallback(
     (row: ZFSTableRow) => {
-      if (row.type !== 'host' || !row.children?.length) return null;
+      if (row.type !== 'host') return null;
+      const notice = row.notice && (
+        <Alert variant="warning" className="my-2" data-testid={`zfs-node-notice-${row.name}`}>
+          <AlertDescription><CommandText text={row.notice} /></AlertDescription>
+        </Alert>
+      );
+      if (!row.children?.length) return notice || null;
       return (
-        <PoolSubTable
-          pools={row.children}
-          columns={columns}
-          isPoolExpanded={isPoolExpanded}
-          togglePoolExpanded={togglePoolExpanded}
-          isVdevExpanded={isVdevExpanded}
-          toggleVdevExpanded={toggleVdevExpanded}
-        />
+        <>
+          {notice}
+          <div className={row.old ? 'opacity-60' : undefined} data-old={row.old ? 'true' : undefined} data-testid={`zfs-pools-${row.name}`}>
+            <PoolSubTable
+              pools={row.children}
+              columns={columns}
+              isPoolExpanded={isPoolExpanded}
+              togglePoolExpanded={togglePoolExpanded}
+              isVdevExpanded={isVdevExpanded}
+              toggleVdevExpanded={toggleVdevExpanded}
+            />
+          </div>
+        </>
       );
     },
     [columns, isPoolExpanded, togglePoolExpanded, isVdevExpanded, toggleVdevExpanded],
@@ -270,6 +310,7 @@ export default function ZFSPoolsTable({
         onExpandedChange={handleExpandedChange}
         metricGroups={METRIC_GROUPS}
         rowClassName={rowClassName}
+        rowAttributes={rowAttributes}
         enableSorting={false}
       />
     </div>
