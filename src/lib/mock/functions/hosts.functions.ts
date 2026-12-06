@@ -6,6 +6,7 @@ import type {
 } from '@/data/hosts/functions';
 import type { AgentUpdateStatus } from '@/lib/hosts/agent-inventory';
 import { agentInventoryUpdates } from '@/lib/mock/live-updates';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 /**
  * Build a plausible managed host from partial enrollment input. Pass `id` to
@@ -98,7 +99,7 @@ export async function removeHost(data: {
 }): Promise<{ success: boolean }> {
   const host = mockHosts.find((h) => h.id === data.hostId);
   if (data.expectStatus && host && host.status !== data.expectStatus) {
-    throw new Error(`Host ${host.name} is no longer pending`);
+    throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
   return { success: true };
 }

@@ -6,7 +6,7 @@ import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
-import { DASHBOARD_UNREACHABLE_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_GONE_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
@@ -487,6 +487,16 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'Host is still referenced by a deploy', severity: 'error' }])
       })
+    })
+
+    it('words a host that is already gone as that, not as the server text', async () => {
+      const user = setupUser()
+      removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
+      await confirmRemoval(user)
+      await waitFor(() => {
+        expect(toasts).toEqual([{ message: HOST_GONE_MESSAGE, severity: 'error' }])
+      })
+      expect(HOST_GONE_MESSAGE).toBe('That host is no longer there to remove. Refresh to see the current state.')
     })
 
     it('falls back to a plain message when the removal fails without an Error', async () => {
@@ -1189,7 +1199,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
-    removeHostError = new Error('Host server1 is no longer pending')
+    removeHostError = new TaggedServerError('host_not_pending', 'Host server1 is no longer pending')
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
@@ -1208,7 +1218,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    removeHostError = new Error('Host host-a is no longer pending')
+    removeHostError = new TaggedServerError('host_not_pending', 'Host host-a is no longer pending')
     await user.clear(screen.getByLabelText('Host Name'))
     await user.type(screen.getByLabelText('Host Name'), 'host-b')
     await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -1231,7 +1241,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
-    removeHostError = new Error('Host with id 1 not found')
+    removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
@@ -1247,7 +1257,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    removeHostError = new Error('Host with id 1 not found')
+    removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
     await user.clear(screen.getByLabelText('Host Name'))
     await user.type(screen.getByLabelText('Host Name'), 'host-b')
     await user.click(screen.getByRole('button', { name: 'Next' }))
