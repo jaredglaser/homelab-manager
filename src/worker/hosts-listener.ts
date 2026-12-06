@@ -1,132 +1,74 @@
 import { Client } from 'pg';
-import type { DatabaseConfig } from '@/lib/clients/database-client';
+import { connectionConfig, type DatabaseConfig } from '@/lib/clients/database-client';
 import {
   HOSTS_NOTIFY_CHANNEL,
   type HostChangePayload,
 } from '@/lib/database/repositories/host-repository';
-import { backoffDelayMs } from '@/lib/utils/backoff';
-import { abortableSleep } from '@/lib/utils/abortable-sleep';
+import {
+  connectClientListener,
+  listenWithReconnect,
+  type ListenerConnection,
+  type PgListener,
+} from '@/lib/database/pg-listener';
 
 export type HostChangeHandler = (payload: HostChangePayload | null) => void | Promise<void>;
 
 /**
- * Listens for PostgreSQL NOTIFY on `managed_hosts_change` and invokes
- * `onChange` so the worker can reconcile its per-host collector set
- * without being restarted. The payload is informational; on any notify
- * the receiver should re-read the host table and diff against current
- * state so out-of-band SQL changes (and dropped notifies) are tolerated.
+ * Listens for PostgreSQL NOTIFY on one channel, `managed_hosts_change` by default or
+ * `proxmox_connections_change` for the Proxmox connections, and invokes `onChange` so the
+ * worker can reconcile its collectors without being restarted. The payload is informational.
+ * The receiver should re-read its table and diff against current state so out-of-band SQL
+ * changes (and dropped notifies) are tolerated.
  *
- * On a runtime connection error (e.g. a PostgreSQL restart) the listener
- * reconnects with exponential backoff, re-issues LISTEN, then dispatches a
- * null payload so the worker runs a full reconcile and catches up on any
- * host changes that happened during the disconnect window. Without this,
- * the worker would keep stale collector state until the process restarts.
+ * After every reconnect it dispatches a null payload so the worker runs a full reconcile and
+ * catches up on changes made while the connection was down. A failed reconcile after a reconnect
+ * is retried with backoff, and a failed one after a notify is logged.
  *
  * Implements AsyncDisposable for use with `await using` / AsyncDisposableStack.
  */
 export class HostsListener implements AsyncDisposable {
-  private client: Client;
-  // Flips true the moment connect() resolves, before LISTEN runs. This lets
-  // dispose() always end the socket if a connect succeeded, even when LISTEN
-  // throws (in which case the previous `started`-based check would skip end()
-  // and leak the socket).
-  private connected = false;
-  private reconnecting = false;
-  private reconnectFailures = 0;
+  private readonly controller = new AbortController();
+  private readonly onAbort = () => this.controller.abort();
+  private listener: PgListener | null = null;
 
   constructor(
-    private readonly dbConfig: DatabaseConfig,
+    dbConfig: DatabaseConfig,
     private readonly onChange: HostChangeHandler,
     private readonly signal: AbortSignal,
     private readonly channel: string = HOSTS_NOTIFY_CHANNEL,
-  ) {
-    this.client = this.createClient();
-  }
-
-  private createClient(): Client {
-    return new Client({
-      host: this.dbConfig.host,
-      port: this.dbConfig.port,
-      database: this.dbConfig.database,
-      user: this.dbConfig.user,
-      password: this.dbConfig.password,
-      // Forward SSL settings so the listener works in TLS-required deployments.
-      // DatabaseClient applies the same shape to its pool config.
-      ...(this.dbConfig.ssl
-        ? { ssl: { rejectUnauthorized: this.dbConfig.sslRejectUnauthorized } }
-        : {}),
-    });
-  }
-
-  async start(): Promise<void> {
-    await this.connectAndListen();
-
-    this.signal.addEventListener('abort', () => {
-      this.client.end().catch(() => {});
-    });
-  }
-
-  private async connectAndListen(): Promise<void> {
-    await this.client.connect();
-    this.connected = true;
-    await this.client.query(`LISTEN ${this.channel}`);
-
-    this.client.on('notification', (msg) => {
-      void this.dispatch(msg.payload ?? null);
-    });
-
-    this.client.on('error', (err) => {
-      console.error('[HostsListener] Connection error:', err);
-      void this.reconnect();
-    });
-  }
+    private readonly connect: () => Promise<ListenerConnection> = () =>
+      connectClientListener(() => new Client(connectionConfig(dbConfig))),
+  ) {}
 
   /**
-   * Replace the broken client with a fresh connection, retrying with
-   * exponential backoff (500ms base, 30s cap) until success or shutdown.
-   * After reconnecting, dispatches a null payload so the worker reconciles
-   * against the host table and picks up changes missed while disconnected.
+   * Resolves once LISTEN is in place, so a reconcile that follows misses no change, or once shutdown stops it first.
+   * Rejects if the first attempt fails.
    */
-  private async reconnect(): Promise<void> {
-    if (this.reconnecting || this.signal.aborted) return;
-    this.reconnecting = true;
-
-    // Drop listeners before end() so a late 'error' from the dead socket
-    // can't trigger a second reconnect of an already-healthy client.
-    this.client.removeAllListeners();
-    await this.client.end().catch(() => {});
-    this.connected = false;
-
-    while (!this.signal.aborted) {
-      try {
-        await abortableSleep(
-          backoffDelayMs(this.reconnectFailures, { baseMs: 500, capMs: 30_000 }),
-          this.signal,
-        );
-      } catch {
-        break; // shutdown during backoff wait
-      }
-
-      try {
-        this.client = this.createClient();
-        await this.connectAndListen();
-        this.reconnectFailures = 0;
-        this.reconnecting = false;
-        console.info('[HostsListener] Reconnected, reconciling hosts');
+  async start(): Promise<void> {
+    if (this.signal.aborted) this.controller.abort();
+    else this.signal.addEventListener('abort', this.onAbort, { once: true });
+    let listenedBefore = false;
+    this.listener = listenWithReconnect({
+      name: `HostsListener ${this.channel}`,
+      channels: [this.channel],
+      connect: this.connect,
+      onNotification: (_channel, payload) => {
+        this.dispatch(payload ?? null).catch((err: unknown) => {
+          console.error('[HostsListener] onChange failed:', err instanceof Error ? err.message : err);
+        });
+      },
+      onListening: async () => {
+        if (!listenedBefore) {
+          listenedBefore = true;
+          return;
+        }
         await this.dispatch(null);
-        return;
-      } catch (err) {
-        this.reconnectFailures++;
-        console.error(
-          '[HostsListener] Reconnect failed:',
-          err instanceof Error ? err.message : err,
-        );
-        await this.client.end().catch(() => {});
-        this.connected = false;
-      }
-    }
-
-    this.reconnecting = false;
+      },
+      signal: this.controller.signal,
+    });
+    await this.listener.firstListen.catch((err: unknown) => {
+      if (!this.controller.signal.aborted) throw err;
+    });
   }
 
   private async dispatch(rawPayload: string | null): Promise<void> {
@@ -145,19 +87,12 @@ export class HostsListener implements AsyncDisposable {
         // miss a change due to one bad notify.
       }
     }
-    try {
-      await this.onChange(parsed);
-    } catch (err) {
-      console.error('[HostsListener] onChange failed:', err instanceof Error ? err.message : err);
-    }
+    await this.onChange(parsed);
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    // End the underlying socket on any path where connect() succeeded.
-    // Without this, a LISTEN failure between connect() and `started=true`
-    // would leak the connection.
-    if (this.connected) {
-      await this.client.end().catch(() => {});
-    }
+    this.signal.removeEventListener('abort', this.onAbort);
+    this.controller.abort();
+    await this.listener?.done;
   }
 }

@@ -138,6 +138,50 @@ describe('BaseCollector', () => {
       }
     });
 
+    it('backs off and runs again when a cycle throws an AbortError the lifecycle did not cause', async () => {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      try {
+        const controller = new AbortController();
+        const collector = new TestCollector(db as any, config, controller);
+
+        let callCount = 0;
+        collector.collectFn = async () => {
+          callCount++;
+          if (callCount === 1) {
+            throw new DOMException('The operation was aborted.', 'AbortError');
+          }
+          controller.abort(new DOMException('Done', 'AbortError'));
+        };
+
+        await collector.run();
+        expect(callCount).toBe(2);
+        expect(timers.delays).toEqual([1000]);
+      } finally {
+        timers.restore();
+      }
+    });
+
+    it('stops without a retry when a cycle throws the AbortError of a lifecycle abort', async () => {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      try {
+        const controller = new AbortController();
+        const collector = new TestCollector(db as any, config, controller);
+
+        let callCount = 0;
+        collector.collectFn = async () => {
+          callCount++;
+          controller.abort(new DOMException('Shutdown', 'AbortError'));
+          throw controller.signal.reason;
+        };
+
+        await collector.run();
+        expect(callCount).toBe(1);
+        expect(timers.delays).toEqual([]);
+      } finally {
+        timers.restore();
+      }
+    });
+
     it('abort during the backoff sleep cancels the sleep', async () => {
       let sleepScheduled!: () => void;
       const scheduled = new Promise<void>((resolve) => { sleepScheduled = resolve; });
