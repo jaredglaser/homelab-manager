@@ -124,6 +124,20 @@ export const GIT_TOKENS: TableMigration<{ id: number; encrypted_token: string }>
     ),
 };
 
+export const ZFS_NODES: TableMigration<{ id: number; private_key_jwe: string }> = {
+  table: 'zfs_nodes',
+  select: 'SELECT id, private_key_jwe FROM zfs_nodes',
+  ciphertextOf: row => row.private_key_jwe,
+  describe: row => String(row.id),
+  update: (client, row, newJwe) =>
+    client.query(
+      `UPDATE zfs_nodes
+          SET private_key_jwe = $1
+        WHERE id = $2`,
+      [newJwe, row.id],
+    ),
+};
+
 export const PROXMOX_CONNECTIONS: TableMigration<{ id: number; token_secret_jwe: string }> = {
   table: 'proxmox_connections',
   select: 'SELECT id, token_secret_jwe FROM proxmox_connections',
@@ -138,7 +152,7 @@ export const PROXMOX_CONNECTIONS: TableMigration<{ id: number; token_secret_jwe:
     ),
 };
 
-export const TABLE_MIGRATIONS = [STACK_SECRETS, AGENT_KEYPAIRS, GIT_TOKENS, PROXMOX_CONNECTIONS] as const;
+export const TABLE_MIGRATIONS = [STACK_SECRETS, AGENT_KEYPAIRS, GIT_TOKENS, PROXMOX_CONNECTIONS, ZFS_NODES] as const;
 
 export async function migrateAllTables(pool: Pool, keys: KeyContext): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};

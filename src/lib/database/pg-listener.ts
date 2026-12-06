@@ -17,7 +17,8 @@ export interface PgListenerOptions {
   onNotification: (channel: string, payload: string | undefined) => void;
   /**
    * Runs after every successful LISTEN, so a change committed while disconnected is read again. Runs never
-   * overlap: LISTENs during a run add one more run after it.
+   * overlap: LISTENs during a run add one more run after it. A run that throws is retried with backoff while
+   * LISTEN stays in place.
    */
   onListening: () => void | Promise<void>;
   /** Aborting ends the connection and stops reconnecting. */
@@ -29,11 +30,17 @@ export interface PgListener {
   firstListen: Promise<void>;
   /** Resolves once the signal has aborted, the connection is closed and a running resync has settled. */
   done: Promise<void>;
+  /** Runs the resync again, or retries a failed one now, while LISTEN is in place. Otherwise the next LISTEN runs it. */
+  requestResync: () => void;
 }
 
 const BACKOFF = { baseMs: 500, capMs: 30_000 };
 
 const ignore = () => undefined;
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 type ListenerClient = Pick<Client, 'query' | 'on' | 'removeAllListeners'>;
 
@@ -94,59 +101,96 @@ export function listenWithReconnect(options: PgListenerOptions): PgListener {
   firstListen.then(settled, settled);
   if (signal.aborted) rejectOnAbort();
   else signal.addEventListener('abort', rejectOnAbort, { once: true });
-  const done = run(options, resolveFirst, rejectFirst);
-  return { firstListen, done };
+  const { done, requestResync } = run(options, resolveFirst, rejectFirst);
+  return { firstListen, done, requestResync };
 }
 
-async function run(options: PgListenerOptions, listened: () => void, failed: (err: unknown) => void): Promise<void> {
+function run(
+  options: PgListenerOptions,
+  listened: () => void,
+  failed: (err: unknown) => void,
+): { done: Promise<void>; requestResync: () => void } {
   const { name, signal, onListening } = options;
   const aborted = () => signal.aborted;
   let failures = 0;
-  const resyncs: { running: Promise<void> | null; again: boolean } = { running: null, again: false };
+  let resyncFailures = 0;
+  let connected = false;
+  const resyncs = { running: null as Promise<void> | null, again: false, wake: ignore as () => void };
+  const waitToRetry = async (attempt: number) => {
+    const woken = new AbortController();
+    resyncs.wake = () => woken.abort();
+    await abortableSleep(backoffDelayMs(attempt, BACKOFF), AbortSignal.any([signal, woken.signal])).catch(ignore);
+    resyncs.wake = ignore;
+  };
   // Not awaited by the listen loop, so a connection lost during a slow resync still reconnects.
   const resync = () => {
     if (resyncs.running) {
       resyncs.again = true;
+      resyncs.wake();
       return;
     }
     resyncs.running = (async () => {
       const requestedAgain = () => resyncs.again;
+      let attempt = 0;
       do {
         resyncs.again = false;
         try {
           await onListening();
+          resyncFailures = 0;
+          attempt = 0;
         } catch (err) {
-          console.error(`[${name}] Resync after LISTEN failed:`, err);
+          if (resyncFailures++ === 0) console.error(`[${name}] Resync after LISTEN failed, retrying: ${describeError(err)}`);
+          console.debug(`[${name}] Resync failure:`, err);
+          if (connected && !requestedAgain() && !aborted()) {
+            await waitToRetry(attempt++);
+            if (connected) resyncs.again = true;
+          }
         }
       } while (requestedAgain() && !aborted());
       resyncs.running = null;
     })();
   };
+  const disconnected = () => {
+    connected = false;
+    resyncs.wake();
+  };
 
-  try {
-    while (!signal.aborted) {
-      try {
-        const lostWith = await listenOnce(options, () => {
-          failures = 0;
-          listened();
-          resync();
-        });
-        if (aborted()) return;
-        console.error(`[${name}] Listener connection lost, reconnecting:`, lostWith);
-      } catch (err) {
-        if (aborted()) return;
-        failed(err);
-        console.error(`[${name}] Failed to listen, retrying:`, err);
+  const done = (async () => {
+    try {
+      while (!signal.aborted) {
+        try {
+          const lostWith = await listenOnce(options, () => {
+            if (failures > 0) console.info(`[${name}] Listening again after the database came back`);
+            failures = 0;
+            connected = true;
+            listened();
+            resync();
+          });
+          disconnected();
+          if (aborted()) return;
+          console.error(`[${name}] Listener connection lost, reconnecting: ${describeError(lostWith)}`);
+        } catch (err) {
+          disconnected();
+          if (aborted()) return;
+          failed(err);
+          if (failures === 0) console.error(`[${name}] Failed to listen, retrying: ${describeError(err)}`);
+        }
+        try {
+          await abortableSleep(backoffDelayMs(failures++, BACKOFF), signal);
+        } catch {
+          return;
+        }
       }
-      try {
-        await abortableSleep(backoffDelayMs(failures++, BACKOFF), signal);
-      } catch {
-        return;
-      }
+    } finally {
+      await resyncs.running;
     }
-  } finally {
-    await resyncs.running;
-  }
+  })();
+  return {
+    done,
+    requestResync: () => {
+      if (connected && !aborted()) resync();
+    },
+  };
 }
 
 async function listenOnce(options: PgListenerOptions, markListening: () => void): Promise<Error | null> {

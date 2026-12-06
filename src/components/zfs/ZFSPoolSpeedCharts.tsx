@@ -4,8 +4,8 @@ import ZFSPoolSpeedChart from './ZFSPoolSpeedChart';
 
 interface TimeSeriesDataPoint {
   timestamp: number;
-  readBytesPerSec: number;
-  writeBytesPerSec: number;
+  readBytesPerSec: number | null;
+  writeBytesPerSec: number | null;
 }
 
 interface PoolTimeSeriesData {
@@ -15,19 +15,25 @@ interface PoolTimeSeriesData {
 
 interface ZFSPoolSpeedChartsProps {
   rows: ZFSStatsRow[];
+  /** Pools kept on screen from a node's last sample: their charts show an empty window. */
+  heldPools?: ZFSStatsRow[];
 }
 
-export default function ZFSPoolSpeedCharts({ rows }: ZFSPoolSpeedChartsProps) {
+const NO_POOLS: ZFSStatsRow[] = [];
+
+export default function ZFSPoolSpeedCharts({ rows, heldPools = NO_POOLS }: ZFSPoolSpeedChartsProps) {
   const pools = useMemo<PoolTimeSeriesData[]>(() => {
-    // Filter to pool-level entities only (no '/' in entity path)
-    const poolRows = rows.filter((r) => !r.entity.includes('/'));
+    const poolRows = rows.filter((r) => r.entity_type === 'pool');
 
     // Check if there are multiple hosts
-    const hosts = new Set(poolRows.map(r => r.host));
+    const hosts = new Set([...poolRows, ...heldPools].map(r => r.host));
     const multiHost = hosts.size > 1;
 
     // Group by host/pool (or just pool for single host)
     const poolMap = new Map<string, TimeSeriesDataPoint[]>();
+    for (const row of heldPools) {
+      poolMap.set(multiHost && row.host ? `${row.host}/${row.pool}` : row.pool, []);
+    }
     for (const row of poolRows) {
       const key = multiHost && row.host ? `${row.host}/${row.pool}` : row.pool;
       let points = poolMap.get(key);
@@ -37,8 +43,8 @@ export default function ZFSPoolSpeedCharts({ rows }: ZFSPoolSpeedChartsProps) {
       }
       points.push({
         timestamp: row.time,
-        readBytesPerSec: row.read_bytes_per_sec ?? 0,
-        writeBytesPerSec: row.write_bytes_per_sec ?? 0,
+        readBytesPerSec: row.read_bytes_per_sec,
+        writeBytesPerSec: row.write_bytes_per_sec,
       });
     }
 
@@ -48,7 +54,7 @@ export default function ZFSPoolSpeedCharts({ rows }: ZFSPoolSpeedChartsProps) {
     }
     result.sort((a, b) => a.poolName.localeCompare(b.poolName));
     return result;
-  }, [rows]);
+  }, [rows, heldPools]);
 
   if (pools.length === 0) {
     return null;

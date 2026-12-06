@@ -9,7 +9,6 @@ import { EntityMetadataRepository } from '@/lib/database/repositories/entity-met
 import type { BaseCollector } from './collectors/base-collector';
 import { AgentStatsCollector } from './collectors/agent-stats-collector';
 import { ContainerInventoryCollector } from './collectors/container-inventory-collector';
-import { ZFSCollector } from './collectors/zfs-collector';
 import { resolveAgentUrl } from './collector-factory';
 
 export interface HostCollectorBundle {
@@ -59,10 +58,6 @@ function shouldStartDocker(workerConfig: WorkerConfig, caps: HostCapabilities | 
   return Boolean(workerConfig.docker.enabled && caps?.docker);
 }
 
-function shouldStartZfs(workerConfig: WorkerConfig, caps: HostCapabilities | undefined): boolean {
-  return Boolean(workerConfig.zfs.enabled && caps?.zfs);
-}
-
 function isPlainHttpUrl(url: string): boolean {
   try {
     return new URL(url).protocol === 'http:';
@@ -86,7 +81,6 @@ export function defaultHostCollectorFactory(
     const runners: Promise<void>[] = [];
     const resolved = { ...host, agentUrl: resolveAgentUrl(host.agentUrl) };
     const dockerWanted = shouldStartDocker(workerConfig, host.capabilities);
-    const zfsWanted = shouldStartZfs(workerConfig, host.capabilities);
 
     if (dockerWanted) {
       const stats = stack.use(new AgentStatsCollector(db, workerConfig, resolved, signer, controller, undefined, caCertPem));
@@ -106,12 +100,6 @@ export function defaultHostCollectorFactory(
       );
       collectors.push(inventory);
       runners.push(inventory.run());
-    }
-
-    if (zfsWanted) {
-      const zfs = stack.use(new ZFSCollector(db, workerConfig, resolved, signer, controller, undefined, caCertPem));
-      collectors.push(zfs);
-      runners.push(zfs.run());
     }
 
     return { collectors, runners };
@@ -162,7 +150,8 @@ export class HostCollectorManager implements AsyncDisposable {
    * table contents. Adds collectors for new hosts, disposes them for
    * removed hosts, and recreates them for hosts whose `agentUrl`,
    * capabilities, or pinned certificate changed. Signer-resolution failures
-   * are logged and the host is skipped (matches startup behavior).
+   * are logged and the host is skipped (matches startup behavior). Rejects,
+   * leaving the collectors as they are, when the hosts cannot be listed.
    */
   reconcile(): Promise<void> {
     const next = this.reconcileChain.then(() => this.reconcileOnce());
@@ -177,8 +166,7 @@ export class HostCollectorManager implements AsyncDisposable {
     try {
       desired = await this.findAllHosts();
     } catch (err) {
-      console.error('[HostCollectorManager] findAllHosts failed:', err instanceof Error ? err.message : err);
-      return;
+      throw new Error(`Could not list the managed hosts: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
 
     // A pending host has an empty agentUrl and is skipped unconditionally. A plain
@@ -271,9 +259,7 @@ export class HostCollectorManager implements AsyncDisposable {
       return;
     }
 
-    const dockerWanted = shouldStartDocker(this.workerConfig, host.capabilities);
-    const zfsWanted = shouldStartZfs(this.workerConfig, host.capabilities);
-    if (!dockerWanted && !zfsWanted) {
+    if (!shouldStartDocker(this.workerConfig, host.capabilities)) {
       console.info(`[HostCollectorManager] No applicable capabilities for ${host.name}, skipping`);
       return;
     }
