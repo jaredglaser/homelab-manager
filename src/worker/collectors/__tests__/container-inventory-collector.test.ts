@@ -929,6 +929,141 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     errorSpy.mockRestore();
   });
 
+  it('keeps recording after a failed write when the aborted read rejects with an AbortError', async () => {
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+
+    let insertCallCount = 0;
+    const inserted: NewContainerEvent[] = [];
+    const repo = {
+      insert: mock(async (event: NewContainerEvent) => {
+        insertCallCount++;
+        if (insertCallCount === 1) throw new Error('Connection terminated unexpectedly');
+        inserted.push(event);
+        abortController.abort(new DOMException('Shutdown', 'AbortError'));
+        return makeRow({ containerId: event.containerId });
+      }),
+      getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
+    } as unknown as DockerContainerEventRepository;
+
+    let connectCount = 0;
+    const streamConnector = async function* (options: { signal: AbortSignal }) {
+      connectCount++;
+      if (connectCount === 1) {
+        yield { op: 'upsert', container: makeContainer({ state: 'exited', exitCode: 0 }) };
+        await new Promise<never>((_resolve, reject) => {
+          options.signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      }
+      yield { op: 'init', containers: [makeContainer({ state: 'exited', exitCode: 0 })] };
+    } as unknown as StreamConnector;
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector.run();
+
+    expect(connectCount).toBe(2);
+    expect(inserted).toEqual([expect.objectContaining({ containerId: 'abc123', eventType: 'upsert', state: 'exited' })]);
+    expect(errorSpy.mock.calls.some((args) =>
+      args.some((a) => typeof a === 'string' && a.includes('cycle aborted to force reconnect')),
+    )).toBe(true);
+
+    timers.restore();
+    errorSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it('backs off further on each reconnect while the database stays down, though the agent answers', async () => {
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+
+    const repo = {
+      insert: mock(async () => { throw new Error('connect ECONNREFUSED'); }),
+      getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
+    } as unknown as DockerContainerEventRepository;
+
+    let connectCount = 0;
+    const streamConnector = async function* () {
+      if (++connectCount === 4) abortController.abort(new DOMException('Shutdown', 'AbortError'));
+      yield { op: 'init', containers: [makeContainer({ state: 'exited', exitCode: 0 })] };
+    } as unknown as StreamConnector;
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector.run();
+
+    expect(timers.delays).toEqual([1000, 2000, 4000]);
+
+    timers.restore();
+    errorSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it('ends the agent stream of a cycle whose write throws before it connects again, and still stops on the lifecycle abort', async () => {
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+
+    const repo = {
+      insert: mock(async () => { throw new Error('connect ECONNREFUSED'); }),
+      getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
+    } as unknown as DockerContainerEventRepository;
+
+    const signals: AbortSignal[] = [];
+    const earlierAbortedAtConnect: boolean[][] = [];
+    const streamConnector = async function* (options: { signal: AbortSignal }) {
+      earlierAbortedAtConnect.push(signals.map((s) => s.aborted));
+      signals.push(options.signal);
+      if (signals.length === 3) abortController.abort(new DOMException('Shutdown', 'AbortError'));
+      yield { op: 'init', containers: [makeContainer({ state: 'exited', exitCode: 0 })] };
+    } as unknown as StreamConnector;
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector.run();
+
+    expect(earlierAbortedAtConnect).toEqual([[], [true], [true, true]]);
+    expect(signals[2].aborted).toBe(true);
+
+    timers.restore();
+    errorSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it('resets the backoff once a reconnect handles a frame, so the next failure waits the shortest delay again', async () => {
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const logSpy = spyOn(console, 'log').mockImplementation(() => {});
+
+    let insertCount = 0;
+    const repo = {
+      insert: mock(async (event: NewContainerEvent) => {
+        if (++insertCount <= 2) throw new Error('connect ECONNREFUSED');
+        return makeRow({ containerId: event.containerId });
+      }),
+      getCurrentSnapshot: mock(async () => [makeRow({ containerId: 'abc123', state: 'running' })]),
+    } as unknown as DockerContainerEventRepository;
+
+    let connectCount = 0;
+    const streamConnector = async function* () {
+      if (++connectCount === 4) abortController.abort(new DOMException('Shutdown', 'AbortError'));
+      yield { op: 'init', containers: [makeContainer({ state: 'exited', exitCode: 0 })] };
+      throw new Error('Connection reset');
+    } as unknown as StreamConnector;
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector.run();
+
+    expect(timers.delays).toEqual([1000, 2000, 1000]);
+
+    timers.restore();
+    errorSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
   it('DB-write failure from a destroy timer also triggers reconnect', async () => {
     const timers = mockSetTimeout();
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});

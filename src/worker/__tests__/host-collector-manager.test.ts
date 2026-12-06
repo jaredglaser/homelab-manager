@@ -310,7 +310,7 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
   });
 
-  it('logs and skips when findAllHosts throws', async () => {
+  it('rejects, starting no collectors, when findAllHosts throws', async () => {
     const { factory, calls } = makeFactory();
     const manager = new HostCollectorManager(
       makeWorkerConfig(),
@@ -321,10 +321,10 @@ describe('HostCollectorManager', () => {
       factory,
     );
 
-    await manager.reconcile();
-
+    expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toBe(
+      'Error: Could not list the managed hosts: db down',
+    );
     expect(calls).toHaveLength(0);
-    expect(console.error).toHaveBeenCalled();
 
     await manager[Symbol.asyncDispose]();
   });

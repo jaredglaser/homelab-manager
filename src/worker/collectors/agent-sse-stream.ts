@@ -80,9 +80,11 @@ export async function connectAgentSseStream(
   }, { caCertPem: options.caCertPem }, fetchFn as typeof fetch);
 
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+    response.body?.cancel().catch(() => {});
     throw new AgentSseStreamError('Agent URL returned an unexpected redirect', response.status, url);
   }
   if (!response.ok) {
+    response.body?.cancel().catch(() => {});
     throw new AgentSseStreamError(`Agent returned ${response.status}: ${response.statusText}`, response.status, url);
   }
   if (!response.body) {
@@ -134,6 +136,8 @@ async function* readFrames(
       }
     }
   } finally {
+    // Without the cancel, a consumer that throws mid-stream leaves the fetch open until GC, one more per retry.
+    reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
