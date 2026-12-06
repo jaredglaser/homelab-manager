@@ -660,14 +660,13 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
 }
 
 export async function readDatabaseSettings(pool: Pool): Promise<DatabaseSetting[]> {
-  const result = await pool.query<{ role: string | null; setconfig: string[] }>(
-    `SELECT r.rolname::text AS role, s.setconfig
+  const result = await pool.query<{ role: string | null; every_database: boolean; setconfig: string[] }>(
+    `SELECT r.rolname::text AS role, s.setdatabase = 0 AS every_database, s.setconfig
      FROM pg_db_role_setting s
-     JOIN pg_database d ON d.oid = s.setdatabase
      LEFT JOIN pg_roles r ON r.oid = s.setrole AND s.setrole <> 0
-     WHERE d.datname = current_database()`
+     WHERE s.setdatabase = 0 OR s.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database())`
   );
-  return result.rows.map(row => ({ role: row.role, setconfig: row.setconfig }));
+  return result.rows.map(row => ({ role: row.role, everyDatabase: row.every_database, setconfig: row.setconfig }));
 }
 
 export async function captureSourceColumns(pool: Pool): Promise<BaseColumns> {

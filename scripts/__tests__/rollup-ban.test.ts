@@ -4,12 +4,13 @@ import {
   addedAfterBase,
   governedRollups,
   migrationNumber,
-  restoreModeProblems,
+  describeRestoreMode,
+  restoreModeTurnedOn,
   ROLLUP_RULE_STARTS_AT,
   rollupProblems,
   unreadableCatalogRows,
 } from '../migration-verify/rollup-ban';
-import type { AggregateCatalogRow, BaseColumns, PolicyJob, RollupSnapshot, RollupState } from '../migration-verify/rollup-ban';
+import type { AggregateCatalogRow, BaseColumns, DatabaseSetting, PolicyJob, RollupSnapshot, RollupState } from '../migration-verify/rollup-ban';
 
 const MINUTE = 60;
 const HOUR = 3600;
@@ -288,31 +289,49 @@ describe('rollupProblems', () => {
   });
 });
 
-describe('restoreModeProblems', () => {
-  test('names every database or role-in-database setting that turns restore mode on, in any spelling', () => {
+describe('restoreModeTurnedOn', () => {
+  const database = (setconfig: string[]): DatabaseSetting => ({ role: null, everyDatabase: false, setconfig });
+  const roleInDatabase = (role: string, setconfig: string[]): DatabaseSetting => ({ role, everyDatabase: false, setconfig });
+  const roleWide = (role: string, setconfig: string[]): DatabaseSetting => ({ role, everyDatabase: true, setconfig });
+  const turnedOn = (before: DatabaseSetting[], after: DatabaseSetting[]) => restoreModeTurnedOn(before, after).map(describeRestoreMode);
+
+  test('names every database, role-in-database and role-wide setting that turns restore mode on, in any spelling', () => {
     expect(
-      restoreModeProblems([
-        { role: null, setconfig: ['log_min_messages=fatal', 'timescaledb.restoring=on'] },
-        { role: 'homelab', setconfig: ['TimescaleDB.Restoring=TRUE'] },
-        { role: 'reader', setconfig: ['timescaledb.restoring= yes '] },
-        { role: 'other', setconfig: ['timescaledb.restoring=1'] },
-        { role: 'short', setconfig: ['timescaledb.restoring=t'] },
-      ])
+      turnedOn(
+        [],
+        [
+          database(['log_min_messages=fatal', 'timescaledb.restoring=on']),
+          roleInDatabase('homelab', ['TimescaleDB.Restoring=TRUE']),
+          roleInDatabase('reader', ['timescaledb.restoring= yes ']),
+          roleWide('postgres', ['timescaledb.restoring=1']),
+          roleWide('other', ['timescaledb.restoring=t']),
+        ]
+      )
     ).toEqual([
       'restore mode is on for the database (timescaledb.restoring=on)',
       'restore mode is on for role homelab in the database (TimescaleDB.Restoring=TRUE)',
       'restore mode is on for role reader in the database (timescaledb.restoring= yes )',
-      'restore mode is on for role other in the database (timescaledb.restoring=1)',
-      'restore mode is on for role short in the database (timescaledb.restoring=t)',
+      'restore mode is on for role postgres in every database (timescaledb.restoring=1)',
+      'restore mode is on for role other in every database (timescaledb.restoring=t)',
     ]);
   });
 
   test('passes restore mode off and unrelated settings', () => {
-    expect(
-      restoreModeProblems([
-        { role: null, setconfig: ['log_min_messages=fatal', 'timescaledb.restoring=off'] },
-        { role: 'homelab', setconfig: ['timescaledb.restoring=false', 'timescaledb.restoring=0', 'timescaledb.restoring=', 'search_path=on'] },
-      ])
-    ).toEqual([]);
+    const after = [
+      database(['log_min_messages=fatal', 'timescaledb.restoring=off']),
+      roleWide('homelab', ['timescaledb.restoring=false', 'timescaledb.restoring=0', 'timescaledb.restoring=', 'search_path=on']),
+    ];
+    expect(turnedOn([], after)).toEqual([]);
+  });
+
+  test('does not blame a file for a setting that was already on before it, and names one that turned on during it', () => {
+    const leftover = roleWide('postgres', ['timescaledb.restoring=on']);
+    expect(turnedOn([leftover], [leftover])).toEqual([]);
+    expect(turnedOn([roleWide('postgres', ['timescaledb.restoring=off'])], [leftover])).toEqual([
+      'restore mode is on for role postgres in every database (timescaledb.restoring=on)',
+    ]);
+    expect(turnedOn([leftover], [leftover, roleInDatabase('postgres', ['timescaledb.restoring=on'])])).toEqual([
+      'restore mode is on for role postgres in the database (timescaledb.restoring=on)',
+    ]);
   });
 });

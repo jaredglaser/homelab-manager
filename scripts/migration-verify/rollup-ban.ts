@@ -55,10 +55,18 @@ export interface RollupSnapshot {
   jobs: readonly PolicyJob[];
 }
 
-/** A `pg_db_role_setting` row for the current database: `role` is null for a database-wide setting. */
+/** A `pg_db_role_setting` row for the current database, or a role-wide one: `role` is null for a database-wide setting. */
 export interface DatabaseSetting {
   role: string | null;
+  /** Set by `ALTER ROLE ... SET` without `IN DATABASE`: it lives on the server, so dropping the test database leaves it behind. */
+  everyDatabase: boolean;
   setconfig: readonly string[];
+}
+
+export interface RestoreModeSetting {
+  role: string | null;
+  everyDatabase: boolean;
+  entry: string;
 }
 
 /** Every spelling PostgreSQL's boolean parser reads as true: on, 1, and any prefix of true or yes. */
@@ -67,16 +75,33 @@ function isTrueSetting(value: string): boolean {
   return v === 'on' || v === '1' || (v.length > 0 && ('true'.startsWith(v) || 'yes'.startsWith(v)));
 }
 
-/** TimescaleDB starts no job scheduler for a database whose settings turn restore mode on, so every rollup stops refreshing after the next restart. */
-export function restoreModeProblems(settings: readonly DatabaseSetting[]): string[] {
-  return settings.flatMap(({ role, setconfig }) =>
+function restoreModeSettings(settings: readonly DatabaseSetting[]): RestoreModeSetting[] {
+  return settings.flatMap(({ role, everyDatabase, setconfig }) =>
     setconfig
       .filter(entry => {
         const at = entry.indexOf('=');
         return at > 0 && entry.slice(0, at).trim().toLowerCase() === 'timescaledb.restoring' && isTrueSetting(entry.slice(at + 1));
       })
-      .map(entry => `restore mode is on for ${role === null ? 'the database' : `role ${role} in the database`} (${entry})`)
+      .map(entry => ({ role, everyDatabase, entry }))
   );
+}
+
+function restoreModeScope(setting: RestoreModeSetting): string {
+  if (setting.everyDatabase) return `role ${setting.role ?? 'unknown'} in every database`;
+  return setting.role === null ? 'the database' : `role ${setting.role} in the database`;
+}
+
+/**
+ * TimescaleDB starts no job scheduler where restore mode is on, so every rollup stops refreshing after the next restart.
+ * Only a setting that turned on during the file is returned, so a role-wide row left on the server by something else is not blamed on it.
+ */
+export function restoreModeTurnedOn(before: readonly DatabaseSetting[], after: readonly DatabaseSetting[]): RestoreModeSetting[] {
+  const was = new Set(restoreModeSettings(before).map(restoreModeScope));
+  return restoreModeSettings(after).filter(setting => !was.has(restoreModeScope(setting)));
+}
+
+export function describeRestoreMode(setting: RestoreModeSetting): string {
+  return `restore mode is on for ${restoreModeScope(setting)} (${setting.entry})`;
 }
 
 /** Column names per stats table as the base revision left them, so a column a migration adds is told apart from one the seed filled. */

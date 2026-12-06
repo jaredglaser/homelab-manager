@@ -73,8 +73,8 @@ import {
   readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { migrationNumber, restoreModeProblems, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
-import type { GovernedRollup, RollupSnapshot, RollupState } from './rollup-ban';
+import { describeRestoreMode, migrationNumber, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import type { GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
@@ -496,14 +496,24 @@ async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: re
   await applyHeadMigrations(headFiles, file => migrationNumber(file) < ROLLUP_RULE_STARTS_AT, asDatabaseClient(pool));
   for (const file of governedFiles) {
     const before = await captureRollups(pool);
+    const settingsBefore = await readDatabaseSettings(pool);
     await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
+    const restoreMode = restoreModeTurnedOn(settingsBefore, await readDatabaseSettings(pool));
+    await resetRoleRestoreMode(pool, restoreMode);
     const { governed, unreadable } = await readGovernedRollups(pool);
     const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
     const problems = [
-      ...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable, ...restoreModeProblems(await readDatabaseSettings(pool))]),
+      ...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable, ...restoreMode.map(describeRestoreMode)]),
     ];
     checks.record(`${file} keeps every stats rollup, its rows and its refresh policy, and restore mode off`, problems.length === 0, problems.join('; '));
     if (problems.length > 0) checks.report();
+  }
+}
+
+/** A role-wide setting outlives the test database, so one a failing file turned on would stop every scheduler on the server after its next restart. */
+async function resetRoleRestoreMode(pool: Pool, turnedOn: readonly RestoreModeSetting[]): Promise<void> {
+  for (const { role } of turnedOn.filter(setting => setting.everyDatabase)) {
+    if (role !== null) await pool.query(`ALTER ROLE "${role.replaceAll('"', '""')}" RESET timescaledb.restoring`);
   }
 }
 
@@ -575,7 +585,20 @@ function assertRetentionOutcome(before: OldRowCounts, after: OldRowCounts, check
 async function freshDatabase(suffix: string): Promise<Pool> {
   const name = `${DB_PREFIX}_${suffix}`;
   await recreateDatabase(name);
-  return createPool(name);
+  const pool = createPool(name);
+  // Restore mode switches TimescaleDB's hooks off, so the first continuous aggregate fails with a parser error that names nothing.
+  const session = await pool.query<{ restoring: string | null; role: string }>(
+    `SELECT current_setting('timescaledb.restoring', true) AS restoring, current_user::text AS role`
+  );
+  const { restoring, role } = session.rows[0] ?? { restoring: null, role: 'unknown' };
+  if (restoring === 'on') {
+    await pool.end();
+    throw new Error(
+      `TimescaleDB restore mode is on for role ${role} before any migration ran, so no migration can be checked. ` +
+        `A role-wide setting on this server outlives the test database: run ALTER ROLE ${role} RESET timescaledb.restoring, then run again.`
+    );
+  }
+  return pool;
 }
 
 async function loadBaseRunner(baseRoot: string): Promise<MigrationRunner> {
