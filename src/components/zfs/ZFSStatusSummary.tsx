@@ -4,6 +4,7 @@ import { latestSampleRows } from '@/lib/utils/zfs-hierarchy-builder';
 
 interface ZFSStatusSummaryProps {
   latestByEntity: Map<string, ZFSStatsRow>;
+  nodeNotices?: ReadonlyMap<string, string>;
 }
 
 interface Segment {
@@ -25,7 +26,9 @@ function StatusSegment({ label, count }: Readonly<Segment>) {
   );
 }
 
-export default function ZFSStatusSummary({ latestByEntity }: Readonly<ZFSStatusSummaryProps>) {
+const NO_NOTICES: ReadonlyMap<string, string> = new Map();
+
+export default function ZFSStatusSummary({ latestByEntity, nodeNotices = NO_NOTICES }: Readonly<ZFSStatusSummaryProps>) {
   const counts = useMemo(() => {
     let pools = 0;
     let disks = 0;
@@ -41,8 +44,10 @@ export default function ZFSStatusSummary({ latestByEntity }: Readonly<ZFSStatusS
       }
     }
 
+    for (const name of nodeNotices.keys()) hosts.add(name);
+
     return { pools, disks, hostCount: hosts.size };
-  }, [latestByEntity]);
+  }, [latestByEntity, nodeNotices]);
 
   const segments: Segment[] = [];
 

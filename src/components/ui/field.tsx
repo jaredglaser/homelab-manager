@@ -48,7 +48,7 @@ function Field({ id, label, hint, error, className, children }: Readonly<FieldPr
 }
 
 /** Once `busy` is false, focuses the field whose server message was set first (`setError` with type `server`). */
-function useFocusRefusedField<T extends FieldValues>(form: UseFormReturn<T, unknown, T>, busy: boolean) {
+function useFocusRefusedField<T extends FieldValues, O extends FieldValues = T>(form: UseFormReturn<T, unknown, O>, busy: boolean) {
   const { errors } = form.formState;
   const refused = Object.keys(errors).find((name): name is FieldPath<T> => {
     const error: { type?: unknown } | undefined = get(errors, name);
