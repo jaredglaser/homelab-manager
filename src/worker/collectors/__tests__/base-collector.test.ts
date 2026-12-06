@@ -19,7 +19,6 @@ function createMockDb() {
 function createMockConfig(overrides?: Partial<any>) {
   return {
       docker: { enabled: true },
-    zfs: { enabled: true },
     collection: { interval: 1000 },
     agents: { allowInsecurePlaintext: true },
     ...overrides,

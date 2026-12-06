@@ -173,7 +173,7 @@ describe('AgentsOverviewView', () => {
     {
       code: 'agent-unhealthy',
       status: 'unreachable',
-      copy: 'The agent answered but reports that it is unhealthy, because it can reach neither Docker nor ZFS. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then check again.',
+      copy: 'The agent answered but reports that it is unhealthy, because it cannot reach Docker. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then check again.',
       showsDetail: false,
     },
     {
