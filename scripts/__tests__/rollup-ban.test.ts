@@ -491,8 +491,37 @@ describe('droppedViews', () => {
     expect(found("SELECT 'it''s /* open'; DROP MATERIALIZED VIEW docker_stats_1m;")).toEqual(['docker_stats_1m']);
   });
 
+  test.each([
+    ['an escaped quote in an E string', "SELECT E'\\' -- '; DROP MATERIALIZED VIEW docker_stats_1m;"],
+    ['a lower case e string', "SELECT e'\\' /* '; DROP MATERIALIZED VIEW docker_stats_1m;"],
+    ['an escaped backslash before the closing quote', "SELECT E'\\\\'; -- x\nDROP MATERIALIZED VIEW docker_stats_1m;"],
+    ['a doubled quote in an E string', "SELECT E'a'' -- '; DROP MATERIALIZED VIEW docker_stats_1m;"],
+    ['a -- in an empty-tag dollar quote', 'SELECT $$ -- $$; DROP MATERIALIZED VIEW docker_stats_1m;'],
+    ['an open /* in a tagged dollar quote', 'SELECT $a$ /* $a$; DROP MATERIALIZED VIEW docker_stats_1m;'],
+    ['a different tag inside a dollar quote', 'SELECT $a$ $b$ -- $b$ $a$; DROP MATERIALIZED VIEW docker_stats_1m;'],
+    ['no space before a quoted name', 'DROP MATERIALIZED VIEW"docker_stats_1m";'],
+    ['no space between IF EXISTS and a quoted name', 'DROP MATERIALIZED VIEW IF EXISTS"docker_stats_1m";'],
+    ['a lone carriage return ending a comment', '-- x\rDROP MATERIALIZED VIEW docker_stats_1m;'],
+    ['a unicode quoted name', 'DROP MATERIALIZED VIEW U&"docker_stats_1m";'],
+    ['a lower case unicode quoted name with a hex escape', 'DROP MATERIALIZED VIEW public.u&"docker\\005fstats_1m";'],
+    ['a unicode quoted name with a long hex escape', 'DROP MATERIALIZED VIEW U&"docker\\+00005fstats_1m";'],
+  ])('reads %s', (_label, sql) => {
+    expect(found(sql)).toEqual(['docker_stats_1m']);
+  });
+
+  test.each([
+    ['a name after an E string that holds a comment marker', "SELECT E'\\' -- '; SELECT 1;\n-- DROP MATERIALIZED VIEW docker_stats_1m;"],
+    ['a $1 parameter read as a dollar quote', 'SELECT $1, $2; -- DROP MATERIALIZED VIEW docker_stats_1m;'],
+    ['a name ending in a dollar sign read as a dollar quote', 'SELECT a$$ -- $$;\nDROP MATERIALIZED VIEW staging.docker_stats_1m;'],
+    ['a unicode name that decodes to another name', 'DROP MATERIALIZED VIEW U&"docker\\005fstats_1m_old";'],
+    ['no space before an unquoted name', 'DROP MATERIALIZED VIEWdocker_stats_1m;'],
+  ])('does not report %s', (_label, sql) => {
+    expect(found(sql)).toEqual([]);
+  });
+
   test('reports a drop written inside dynamic SQL, which is a real drop', () => {
     expect(found("EXECUTE 'DROP MATERIALIZED VIEW docker_stats_1m';")).toEqual(['docker_stats_1m']);
+    expect(found("DO $$ BEGIN EXECUTE 'DROP MATERIALIZED VIEW IF EXISTS \"docker_stats_1m\"'; END $$;")).toEqual(['docker_stats_1m']);
   });
 
   test('stops reading at the end of the input without throwing', () => {
@@ -501,5 +530,7 @@ describe('droppedViews', () => {
     expect(found('DROP MATERIALIZED VIEW "docker_stats_1m')).toEqual([]);
     expect(found('DROP MATERIALIZED VIEW public.')).toEqual([]);
     expect(found('DROP MATERIALIZED VIEW docker_stats_1m /* open')).toEqual(['docker_stats_1m']);
+    expect(found("SELECT E'\\")).toEqual([]);
+    expect(found('SELECT $a$ never closed')).toEqual([]);
   });
 });

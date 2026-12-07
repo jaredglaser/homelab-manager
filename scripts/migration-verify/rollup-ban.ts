@@ -273,15 +273,22 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
   return problems;
 }
 
-/** A comment becomes one space, so it cannot split `DROP MATERIALIZED VIEW`. A quoted run is copied whole, so `--` inside a string is not a comment. */
+const IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uFFFF]/;
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/y;
+
+/**
+ * A comment becomes one space, so it cannot split `DROP MATERIALIZED VIEW`. A quoted run is copied whole,
+ * so `--` inside a string, a quoted name or a dollar-quoted body is not a comment.
+ */
 function withoutComments(sql: string): string {
   let out = '';
   let i = 0;
   while (i < sql.length) {
     const two = sql.slice(i, i + 2);
+    const before = i > 0 ? sql[i - 1] : '';
     if (two === '--') {
-      const end = sql.indexOf('\n', i);
-      i = end === -1 ? sql.length : end;
+      const end = sql.slice(i).search(/[\r\n]/);
+      i = end === -1 ? sql.length : i + end;
       out += ' ';
     } else if (two === '/*') {
       let depth = 1;
@@ -301,10 +308,22 @@ function withoutComments(sql: string): string {
       out += ' ';
     } else if (sql[i] === "'" || sql[i] === '"') {
       const quote = sql[i];
+      const escapes = quote === "'" && /^[eE]$/.test(before) && !IDENTIFIER_CHAR.test(sql[i - 2] ?? '');
       let j = i + 1;
-      while (j < sql.length && !(sql[j] === quote && sql[j + 1] !== quote)) j += sql[j] === quote ? 2 : 1;
+      while (j < sql.length) {
+        if (escapes && sql[j] === '\\') j += 2;
+        else if (sql[j] !== quote) j += 1;
+        else if (sql[j + 1] === quote) j += 2;
+        else break;
+      }
       out += sql.slice(i, j + 1);
       i = j + 1;
+    } else if (sql[i] === '$' && !IDENTIFIER_CHAR.test(before) && matchesAt(DOLLAR_QUOTE, sql, i)) {
+      const tag = sql.slice(i, DOLLAR_QUOTE.lastIndex);
+      const close = sql.indexOf(tag, DOLLAR_QUOTE.lastIndex);
+      const end = close === -1 ? sql.length : close + tag.length;
+      out += sql.slice(i, end);
+      i = end;
     } else {
       out += sql[i];
       i += 1;
@@ -313,17 +332,33 @@ function withoutComments(sql: string): string {
   return out;
 }
 
-const DROP_MATERIALIZED_VIEW = /\bDROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?/gi;
-const IDENTIFIER = /\s*(?:"((?:[^"]|"")*)"|([A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*))/y;
+function matchesAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at;
+  return pattern.test(text);
+}
+
+const DROP_MATERIALIZED_VIEW = /\bDROP\s+MATERIALIZED\s+VIEW\b(?:\s+IF\s+EXISTS\b)?/gi;
+const IDENTIFIER = /\s*(?:[uU]&"((?:[^"]|"")*)"|"((?:[^"]|"")*)"|([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_$\u0080-\uFFFF]*))/y;
 const COMMA = /\s*,/y;
 const DOT = /\s*\./y;
+
+/** The default `\XXXX` and `\+XXXXXX` escapes of a `U&"..."` name. An `UESCAPE` clause is not read. */
+function unescapeUnicode(name: string): string {
+  return name
+    .replaceAll(/\\\+([0-9a-fA-F]{6})|\\([0-9a-fA-F]{4})/g, (_all, long: string | undefined, short: string | undefined) =>
+      String.fromCodePoint(Number.parseInt(long ?? short ?? '0', 16))
+    )
+    .replaceAll('\\\\', '\\');
+}
 
 /** PostgreSQL folds an unquoted identifier to lower case and keeps a quoted one as written. */
 function readIdentifier(sql: string, at: number): { name: string; end: number } | null {
   IDENTIFIER.lastIndex = at;
   const match = IDENTIFIER.exec(sql);
   if (!match) return null;
-  return { name: match[2] ? match[2].toLowerCase() : match[1].replaceAll('""', '"'), end: IDENTIFIER.lastIndex };
+  const unquote = (name: string) => name.replaceAll('""', '"');
+  const name = match[3] ? match[3].toLowerCase() : match[1] ? unescapeUnicode(unquote(match[1])) : unquote(match[2]);
+  return { name, end: IDENTIFIER.lastIndex };
 }
 
 /**
