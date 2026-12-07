@@ -519,6 +519,11 @@ describe('droppedViews', () => {
     expect(found(sql)).toEqual([]);
   });
 
+  test('reads an escaped backslash before hex digits as those characters, not as an escape', () => {
+    expect(droppedViews('DROP MATERIALIZED VIEW U&"a\\\\005f";', new Set(['a\\005f']))).toEqual(['a\\005f']);
+    expect(droppedViews('DROP MATERIALIZED VIEW U&"a\\\\005f";', new Set(['a_']))).toEqual([]);
+  });
+
   test('reports a drop written inside dynamic SQL, which is a real drop', () => {
     expect(found("EXECUTE 'DROP MATERIALIZED VIEW docker_stats_1m';")).toEqual(['docker_stats_1m']);
     expect(found("DO $$ BEGIN EXECUTE 'DROP MATERIALIZED VIEW IF EXISTS \"docker_stats_1m\"'; END $$;")).toEqual(['docker_stats_1m']);
@@ -531,6 +536,8 @@ describe('droppedViews', () => {
     expect(found('DROP MATERIALIZED VIEW public.')).toEqual([]);
     expect(found('DROP MATERIALIZED VIEW docker_stats_1m /* open')).toEqual(['docker_stats_1m']);
     expect(found("SELECT E'\\")).toEqual([]);
+    expect(found('DROP MATERIALIZED VIEW U&"\\+ffffff"; DROP MATERIALIZED VIEW docker_stats_1m;')).toEqual(['docker_stats_1m']);
+    expect(found('DROP MATERIALIZED VIEW U&"x\\+110000y\\005f"; DROP MATERIALIZED VIEW zfs_stats_1m;')).toEqual(['zfs_stats_1m']);
     expect(found('SELECT $a$ never closed')).toEqual([]);
   });
 });

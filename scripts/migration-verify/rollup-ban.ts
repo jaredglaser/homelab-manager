@@ -342,13 +342,19 @@ const IDENTIFIER = /\s*(?:[uU]&"((?:[^"]|"")*)"|"((?:[^"]|"")*)"|([A-Za-z_\u0080
 const COMMA = /\s*,/y;
 const DOT = /\s*\./y;
 
-/** The default `\XXXX` and `\+XXXXXX` escapes of a `U&"..."` name. An `UESCAPE` clause is not read. */
-function unescapeUnicode(name: string): string {
-  return name
-    .replaceAll(/\\\+([0-9a-fA-F]{6})|\\([0-9a-fA-F]{4})/g, (_all, long: string | undefined, short: string | undefined) =>
-      String.fromCodePoint(Number.parseInt(long ?? short ?? '0', 16))
-    )
-    .replaceAll('\\\\', '\\');
+/** The default `\\`, `\XXXX` and `\+XXXXXX` escapes of a `U&"..."` name, read left to right. An `UESCAPE` clause is not read. Null when an escape is out of range, which PostgreSQL rejects. */
+function unescapeUnicode(name: string): string | null {
+  const outOfRange: string[] = [];
+  const decoded = name.replaceAll(/\\(?:(\\)|\+([0-9a-fA-F]{6})|([0-9a-fA-F]{4}))/g, (all, _backslash: string | undefined, long: string | undefined, short: string | undefined) => {
+    if (long === undefined && short === undefined) return '\\';
+    const code = Number.parseInt(long ?? short ?? '0', 16);
+    if (code > 0x10ffff) {
+      outOfRange.push(all);
+      return '';
+    }
+    return String.fromCodePoint(code);
+  });
+  return outOfRange.length === 0 ? decoded : null;
 }
 
 /** PostgreSQL folds an unquoted identifier to lower case and keeps a quoted one as written. */
@@ -357,7 +363,7 @@ function readIdentifier(sql: string, at: number): { name: string; end: number } 
   const match = IDENTIFIER.exec(sql);
   if (!match) return null;
   const unquote = (name: string) => name.replaceAll('""', '"');
-  const name = match[3] ? match[3].toLowerCase() : match[1] ? unescapeUnicode(unquote(match[1])) : unquote(match[2]);
+  const name = match[3] ? match[3].toLowerCase() : match[1] ? (unescapeUnicode(unquote(match[1])) ?? '') : unquote(match[2]);
   return { name, end: IDENTIFIER.lastIndex };
 }
 
