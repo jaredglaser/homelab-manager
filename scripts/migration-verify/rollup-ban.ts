@@ -272,3 +272,87 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
   }
   return problems;
 }
+
+/** A comment becomes one space, so it cannot split `DROP MATERIALIZED VIEW`. A quoted run is copied whole, so `--` inside a string is not a comment. */
+function withoutComments(sql: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const two = sql.slice(i, i + 2);
+    if (two === '--') {
+      const end = sql.indexOf('\n', i);
+      i = end === -1 ? sql.length : end;
+      out += ' ';
+    } else if (two === '/*') {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        const pair = sql.slice(i, i + 2);
+        if (pair === '/*') {
+          depth += 1;
+          i += 2;
+        } else if (pair === '*/') {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      out += ' ';
+    } else if (sql[i] === "'" || sql[i] === '"') {
+      const quote = sql[i];
+      let j = i + 1;
+      while (j < sql.length && !(sql[j] === quote && sql[j + 1] !== quote)) j += sql[j] === quote ? 2 : 1;
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += sql[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+const DROP_MATERIALIZED_VIEW = /\bDROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?/gi;
+const IDENTIFIER = /\s*(?:"((?:[^"]|"")*)"|([A-Za-z_\u0080-￿][A-Za-z0-9_$\u0080-￿]*))/y;
+const COMMA = /\s*,/y;
+const DOT = /\s*\./y;
+
+/** PostgreSQL folds an unquoted identifier to lower case and keeps a quoted one as written. */
+function readIdentifier(sql: string, at: number): { name: string; end: number } | null {
+  IDENTIFIER.lastIndex = at;
+  const match = IDENTIFIER.exec(sql);
+  if (!match) return null;
+  return { name: match[2] ? match[2].toLowerCase() : match[1].replaceAll('""', '"'), end: IDENTIFIER.lastIndex };
+}
+
+/**
+ * The `candidates` that a `DROP MATERIALIZED VIEW` in `sql` names, unqualified or in `public`.
+ * A name inside a string literal still counts: a dynamic `EXECUTE 'DROP ...'` is a real drop, and a
+ * false positive only runs a scenario that would otherwise be skipped.
+ */
+export function droppedViews(sql: string, candidates: ReadonlySet<string>): string[] {
+  const text = withoutComments(sql);
+  const dropped = new Set<string>();
+  for (const drop of text.matchAll(DROP_MATERIALIZED_VIEW)) {
+    let at = drop.index + drop[0].length;
+    for (;;) {
+      const parts: string[] = [];
+      let part = readIdentifier(text, at);
+      while (part) {
+        parts.push(part.name);
+        at = part.end;
+        DOT.lastIndex = at;
+        if (!DOT.test(text)) break;
+        part = readIdentifier(text, DOT.lastIndex);
+      }
+      const unqualified = parts.length === 1 || (parts.length === 2 && parts[0] === 'public');
+      const name = parts.at(-1);
+      if (unqualified && name !== undefined && candidates.has(name)) dropped.add(name);
+      COMMA.lastIndex = at;
+      if (!parts.length || !COMMA.test(text)) break;
+      at = COMMA.lastIndex;
+    }
+  }
+  return [...dropped].sort((a, b) => a.localeCompare(b));
+}
