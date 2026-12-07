@@ -87,6 +87,11 @@ void mock.module('@/hooks/toastAtom', () => ({
   useToast: () => ({ showToast: mockShowToast }),
 }))
 
+let zfsNodesResponse: () => Promise<{ name: string; address: string }[]> = () => Promise.resolve([])
+mock.module('@/data/zfs/functions', () => ({
+  listZfsNodes: () => zfsNodesResponse(),
+}))
+
 mock.module('@/data/hosts/functions', () => ({
   listAgentsInventory: () => listAgentsInventory(),
   updateAgent: (data: { data: { hostId: number } }) => updateAgent(data),
@@ -317,6 +322,32 @@ describe('AgentsOverviewView', () => {
     expect(screen.getByText('Update confirmed, agent now on v0.3.0')).toBeDefined()
   })
 
+  it('tells the user to add a ZFS node for an agent that still has ZFS turned on, and only on that row', async () => {
+    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
+    render(
+      <AgentsOverviewView
+        {...makeProps({ agents: [makeAgent({ capabilities: { docker: true, zfs: true } }), makeAgent({ id: 2, name: 'media-server' })] })}
+      />,
+    )
+    expect(screen.getByTestId('agent-zfs-moved-homeserver').textContent).toBe(
+      'ZFS is no longer read through the agent. Add this machine as a ZFS node to see its pools.',
+    )
+    expect(screen.queryByTestId('agent-zfs-moved-media-server')).toBeNull()
+  })
+
+  it('stops telling the user to add a ZFS node once one has the agent host name or address', async () => {
+    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
+    const agents = [
+      makeAgent({ capabilities: { docker: true, zfs: true } }),
+      makeAgent({ id: 2, name: 'nas', agentUrl: 'https://10.0.0.7:9090', capabilities: { docker: true, zfs: true } }),
+      makeAgent({ id: 3, name: 'backup', agentUrl: 'https://10.0.0.8:9090', capabilities: { docker: true, zfs: true } }),
+    ]
+    render(<AgentsOverviewView {...makeProps({ agents, zfsNodes: [{ name: 'HomeServer', address: '192.168.9.9' }, { name: 'pve-nas', address: '10.0.0.7' }] })} />)
+    expect(screen.queryByTestId('agent-zfs-moved-homeserver')).toBeNull()
+    expect(screen.queryByTestId('agent-zfs-moved-nas')).toBeNull()
+    expect(screen.getByTestId('agent-zfs-moved-backup')).toBeDefined()
+  })
+
   it('renders the update-available warning with the apply guidance on that row and in a callout', async () => {
     const { AgentsOverviewView, AGENT_UPDATE_AVAILABLE_MESSAGE } = await import('@/components/agents/AgentsOverview')
     render(
@@ -361,6 +392,7 @@ describe('AgentsOverview (connected)', () => {
 
   beforeEach(() => {
     inventoryResponse = [makeAgent(), makeAgent({ id: 2, name: 'media-server' })]
+    zfsNodesResponse = () => Promise.resolve([])
     updateResult = STARTED
     rowResult = { healthy: true, outcome: 'updated', version: '0.3.0' }
     offContractResult = null
@@ -384,6 +416,37 @@ describe('AgentsOverview (connected)', () => {
     const [first, ...rest] = inventoryResponse
     act(() => sseHandler!({ entries: [{ ...first, update: { state: 'done', at: '2026-11-27T10:00:40.000Z', result: rowResult } }, ...rest] }))
   }
+
+  describe('the move-to-a-ZFS-node notice', () => {
+    beforeEach(() => {
+      inventoryResponse = [makeAgent({ capabilities: { docker: true, zfs: true } })]
+    })
+
+    it('waits for the ZFS node list before telling an agent to add a node', async () => {
+      let answer: (nodes: { name: string; address: string }[]) => void = () => {}
+      zfsNodesResponse = () => new Promise((resolve) => {
+        answer = resolve
+      })
+      renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      expect(screen.queryByTestId('agent-zfs-moved-homeserver')).toBeNull()
+
+      act(() => answer([]))
+      expect(await screen.findByTestId('agent-zfs-moved-homeserver')).toBeDefined()
+    })
+
+    it('says nothing when the ZFS node list cannot be fetched', async () => {
+      let asked = false
+      zfsNodesResponse = () => {
+        asked = true
+        return Promise.reject(new Error('listZfsNodes failed on the server'))
+      }
+      renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      await waitFor(() => expect(asked).toBe(true))
+      expect(screen.queryByTestId('agent-zfs-moved-homeserver')).toBeNull()
+    })
+  })
 
   it('applies a live snapshot to the rendered rows', async () => {
     renderConnected()

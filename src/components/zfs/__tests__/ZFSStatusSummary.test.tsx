@@ -87,6 +87,18 @@ describe('ZFSStatusSummary', () => {
     expect(twos.length).toBeGreaterThan(0);
   });
 
+  it('counts a node that has a notice but no rows yet as a host', () => {
+    const map = makeMap([makeRow({ host: 'server1', entity: 'tank', entity_type: 'pool' })]);
+    const notices = new Map([['server1', 'Down.'], ['pending-node', 'Waiting for the first connection.']]);
+    render(<ZFSStatusSummary latestByEntity={map} nodeNotices={notices} />);
+    expect(segment('hosts')).toBe('2 hosts');
+  });
+
+  it('shows the hosts segment for a notice alone, with no rows at all', () => {
+    render(<ZFSStatusSummary latestByEntity={new Map()} nodeNotices={new Map([['pending-node', 'Waiting.']])} />);
+    expect(segment('hosts')).toBe('1 hosts');
+  });
+
   it('omits host segment when map is empty', () => {
     render(<ZFSStatusSummary latestByEntity={new Map()} />);
     expect(screen.queryByText('hosts')).toBeNull();
