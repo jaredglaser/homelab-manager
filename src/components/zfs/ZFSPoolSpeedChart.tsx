@@ -7,11 +7,13 @@ import { useEChartTimeScroll } from '@/hooks/useEChartTimeScroll';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import EChartsLazy from '@/components/charts/EChartsLazy';
+import { EMPTY_CELL } from '@/components/ui/table';
 
 interface TimeSeriesDataPoint {
   timestamp: number;
-  readBytesPerSec: number;
-  writeBytesPerSec: number;
+  /** Null where the worker had no rate (first sample after a reset), drawn as a gap. */
+  readBytesPerSec: number | null;
+  writeBytesPerSec: number | null;
 }
 
 interface ZFSPoolSpeedChartProps {
@@ -23,12 +25,12 @@ const WINDOW_MS = 60_000;
 
 function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolean): EChartsOption {
   const now = Date.now();
-  const readPairs = dataPoints.map((d) => [d.timestamp, d.readBytesPerSec] as [number, number]);
-  const writePairs = dataPoints.map((d) => [d.timestamp, d.writeBytesPerSec] as [number, number]);
+  const readPairs = dataPoints.map((d) => [d.timestamp, d.readBytesPerSec] as [number, number | null]);
+  const writePairs = dataPoints.map((d) => [d.timestamp, d.writeBytesPerSec] as [number, number | null]);
 
   const maxValue = Math.max(
-    ...dataPoints.map((d) => d.readBytesPerSec),
-    ...dataPoints.map((d) => d.writeBytesPerSec),
+    ...dataPoints.map((d) => d.readBytesPerSec ?? 0),
+    ...dataPoints.map((d) => d.writeBytesPerSec ?? 0),
     0,
   );
   const { max: yAxisMax, interval: yAxisInterval } = calculateCleanYAxis(maxValue, 'bytes');
@@ -62,14 +64,14 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
       },
       formatter: (params: unknown) => {
         const paramArray = params as {
-          value: [number, number];
+          value: [number, number | null];
           marker: string;
           seriesName: string;
         }[];
         const ts = paramArray[0]?.value?.[0];
         const time = ts ? new Date(ts).toLocaleTimeString([], timeFormatOpts) : '';
         const lines = paramArray.map(
-          (p) => `${p.marker} ${p.seriesName}: ${formatBytes(p.value[1], true)}`
+          (p) => `${p.marker} ${p.seriesName}: ${p.value[1] === null ? EMPTY_CELL : formatBytes(p.value[1], true)}`
         );
         return `${time}<br/>${lines.join('<br/>')}`;
       },

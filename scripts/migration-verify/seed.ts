@@ -18,6 +18,7 @@ import {
   ZFS_DECIMATED_SAMPLES,
   ZFS_ENTITIES,
   ZFS_HOST,
+  ZFS_LEGACY,
   ZFS_POOL,
   ZFS_RECENT_SAMPLES,
   BACKFILL_SENTINEL,
@@ -52,6 +53,7 @@ export async function seed(pool: Pool): Promise<void> {
   await seedDockerSparseHour(pool);
   await seedDockerNullMetricHour(pool);
   await seedZfs(pool);
+  await seedZfsLegacyEntities(pool);
   await seedProxmoxCounters(pool);
   await seedProxmoxSupporting(pool);
   await seedCompressedProxmoxChunk(pool);
@@ -288,6 +290,27 @@ async function seedZfs(pool: Pool): Promise<void> {
       ]
     );
   }
+}
+
+/** Whole minutes in the past, so the refresh materializes every one of them into `_1m`. Compressed, since entity is a segmentby column 054 rewrites. */
+async function seedZfsLegacyEntities(pool: Pool): Promise<void> {
+  for (const row of ZFS_LEGACY.rows) {
+    await pool.query(
+      `INSERT INTO zfs_stats ${ZFS_COLUMNS}
+       SELECT
+         date_trunc('minute', now()) - make_interval(mins => s + 2),
+         $1, $2, $3, $4, 0,
+         $5::bigint, $6::bigint, 1, 1, 1, 1, 50
+       FROM generate_series(0, $7::int - 1) AS s`,
+      [ZFS_LEGACY.host, row.pool, row.entity, row.entityType, row.alloc, row.free, ZFS_LEGACY.samples]
+    );
+  }
+  const compressed = await pool.query(
+    `SELECT compress_chunk(c, if_not_compressed => true)
+     FROM show_chunks('zfs_stats', newer_than => now() - make_interval(mins => $1::int + 60)) AS c`,
+    [ZFS_LEGACY.samples]
+  );
+  if (compressed.rowCount === 0) throw new Error('seedZfsLegacyEntities: no zfs_stats chunk holds the legacy rows to compress');
 }
 
 const PROXMOX_COLUMNS = `(

@@ -16,7 +16,6 @@ const originalConsoleLog = console.log;
 function makeWorkerConfig(overrides?: Partial<WorkerConfig>): WorkerConfig {
   const base: WorkerConfig = {
     docker: { enabled: true },
-    zfs: { enabled: true },
     collection: { interval: 1000 },
     // Most tests exercise collection itself; plaintext http agents are the
     // historical fixture shape, so insecure collection is allowed by default.
@@ -311,7 +310,7 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
   });
 
-  it('logs and skips when findAllHosts throws', async () => {
+  it('rejects, starting no collectors, when findAllHosts throws', async () => {
     const { factory, calls } = makeFactory();
     const manager = new HostCollectorManager(
       makeWorkerConfig(),
@@ -322,10 +321,10 @@ describe('HostCollectorManager', () => {
       factory,
     );
 
-    await manager.reconcile();
-
+    expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toBe(
+      'Error: Could not list the managed hosts: db down',
+    );
     expect(calls).toHaveLength(0);
-    expect(console.error).toHaveBeenCalled();
 
     await manager[Symbol.asyncDispose]();
   });
@@ -335,7 +334,7 @@ describe('HostCollectorManager', () => {
     // Worker docker disabled, host has only docker capability
     const hosts = [makeHost('a', { capabilities: { docker: true, zfs: false } })];
     const manager = new HostCollectorManager(
-      makeWorkerConfig({ docker: { enabled: false }, zfs: { enabled: true } } as Partial<WorkerConfig>),
+      makeWorkerConfig({ docker: { enabled: false } } as Partial<WorkerConfig>),
       controller.signal,
       async () => hosts,
       okSigner,

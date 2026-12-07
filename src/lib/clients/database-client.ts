@@ -1,5 +1,5 @@
 import '@tanstack/react-start/server-only';
-import { Pool, type PoolConfig } from 'pg';
+import { Pool, type ClientConfig, type PoolConfig } from 'pg';
 import type { StreamingClient } from '../streaming/types';
 
 export interface DatabaseConfig {
@@ -19,6 +19,19 @@ export interface DatabaseConfig {
   sslRejectUnauthorized: boolean;
 }
 
+/** Connection settings for one connection, shared by the pool and the worker's own listener connections. */
+export function connectionConfig(config: DatabaseConfig): ClientConfig {
+  return {
+    host: config.host,
+    port: config.port,
+    database: config.database,
+    user: config.user,
+    password: config.password,
+    connectionTimeoutMillis: 5000,
+    ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
+  };
+}
+
 /**
  * Database client wrapper implementing StreamingClient interface
  * Provides connection pooling via pg.Pool
@@ -31,28 +44,14 @@ export class DatabaseClient implements StreamingClient {
   constructor(config: DatabaseConfig) {
     this.id = `postgres://${config.user}@${config.host}:${config.port}/${config.database}`;
 
-    const poolConfig: PoolConfig = {
-      host: config.host,
-      port: config.port,
-      database: config.database,
-      user: config.user,
-      password: config.password,
-      max: config.max || 10,
-      connectionTimeoutMillis: 5000,
-    };
-
-    if (config.ssl) {
-      poolConfig.ssl = { rejectUnauthorized: config.sslRejectUnauthorized };
-    }
+    const poolConfig: PoolConfig = { ...connectionConfig(config), max: config.max || 10 };
 
     this.pool = new Pool(poolConfig);
 
-    // Mark as disconnected when idle pool connections are lost (e.g. DB container stops).
-    // Without this handler pg emits an unhandled error; with it, the next getClient()
-    // call sees isConnected()=false and creates a fresh connection.
+    // Without a handler pg throws the error. The pool drops the dead client and opens a new
+    // one on the next checkout, so the client stays usable and holders of the pool keep it.
     this.pool.on('error', (err) => {
       console.error('[DatabaseClient] Pool error on idle client:', err.message);
-      this.connected = false;
     });
   }
 
@@ -109,10 +108,6 @@ class DatabaseConnectionManager {
     let client = this.connections.get(key);
 
     if (!client || !client.isConnected()) {
-      // Drop the stale pool before replacing it. Without this, every DB
-      // restart cycle (pool 'error' flips isConnected to false) orphans a
-      // Pool that still holds sockets, an error listener, and a connection
-      // timer for the life of the process.
       if (client) {
         this.connections.delete(key);
         await client.close().catch(() => {});
