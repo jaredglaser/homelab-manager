@@ -39,8 +39,11 @@ export interface RollupState {
   rows: number;
 }
 
+/** The procs `readPolicyJobs` selects. A comparison against a misspelled one is a build error, not a check that never fires. */
+export type PolicyProc = 'policy_retention' | 'policy_refresh_continuous_aggregate';
+
 export interface PolicyJob {
-  proc: string;
+  proc: PolicyProc;
   /** The materialization hypertable for an aggregate's job, so a rename of the view keeps the job matched. */
   hypertable: string;
   scheduled: boolean;
@@ -263,7 +266,7 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
 
   for (const rollup of governed) {
     const name = `${rollup.view} (rolls up ${rollup.root})`;
-    const jobsFor = (proc: string): PolicyJob[] => after.jobs.filter(job => job.proc === proc && job.hypertable === rollup.materialization);
+    const jobsFor = (proc: PolicyProc): PolicyJob[] => after.jobs.filter(job => job.proc === proc && job.hypertable === rollup.materialization);
     if (rollup.hourly && jobsFor('policy_retention').length > 0) problems.push(`${name} has a retention policy`);
     const refresh = jobsFor('policy_refresh_continuous_aggregate');
     if (refresh.length === 0) problems.push(`${name} has no refresh policy`);
