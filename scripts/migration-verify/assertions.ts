@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
 import { addedAfterBase, governedRollups, unreadableCatalogRows } from './rollup-ban';
-import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob } from './rollup-ban';
+import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob, PolicyProc } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -558,7 +558,7 @@ async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
      FROM timescaledb_information.jobs j
      WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
   );
-  const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
+  const setting = (proc: PolicyProc, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
   for (const source of ROLLUP_SOURCES) {
@@ -619,7 +619,7 @@ export async function readGovernedRollups(pool: Pool): Promise<{ governed: Gover
 
 export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
   const jobs = await pool.query<{
-    proc: string;
+    proc: PolicyProc;
     hypertable: string;
     scheduled: boolean;
     paused: boolean;
