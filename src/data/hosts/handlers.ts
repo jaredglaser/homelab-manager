@@ -260,10 +260,10 @@ export async function handleRotateHostKeypair(
  */
 export async function handleCreatePendingHost(
   deps: HostHandlerDeps & { keypairs: KeypairsDep },
-  data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean; zfs?: boolean } },
+  data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean } },
 ): Promise<{ host: HostListItem; publicJwk: JWK }> {
   const name = data.name.trim();
-  const capabilities = data.capabilities ?? { docker: false, zfs: false };
+  const capabilities = data.capabilities ?? { docker: false };
   const existing = await deps.repo.findByName(name);
   if (existing && existing.status !== 'pending' && existing.id !== data.resumeHostId) {
     throw new TaggedServerError('name_taken', `A host named "${name}" already exists. Choose another name.`, 'name');

@@ -12,7 +12,7 @@ interface WizardProps {
   isProvisioning: boolean
   provisionError: TlsFailureGuidance | null
   pendingHost: PendingHostState | null
-  onCreateHost: (name: string, capabilities: { docker: boolean; zfs: boolean }) => Promise<ServerFailureCopy | null>
+  onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
@@ -60,32 +60,21 @@ beforeEach(() => {
 
 describe('AddHostWizard', () => {
   describe('initial render', () => {
-    it('renders the Capabilities step by default', () => {
+    it('renders the Host step by default', () => {
       render(<AddHostWizard {...makeProps()} />)
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
-    it('shows the Host Name field on the Capabilities step', () => {
+    it('shows the Host Name field on the Host step', () => {
       render(<AddHostWizard {...makeProps()} />)
       expect(screen.getByLabelText('Host Name')).toBeDefined()
     })
 
-    it('shows Docker and ZFS checkboxes', () => {
+    it('offers no capability checkboxes, and points ZFS to the Hosts page', () => {
       render(<AddHostWizard {...makeProps()} />)
-      expect(screen.getByLabelText('Docker capability')).toBeDefined()
-      expect(screen.getByLabelText('ZFS capability')).toBeDefined()
-    })
-
-    it('Docker is checked by default', () => {
-      render(<AddHostWizard {...makeProps()} />)
-      const dockerCheckbox = screen.getByLabelText('Docker capability')
-      expect(dockerCheckbox.getAttribute('aria-checked')).toBe('true')
-    })
-
-    it('ZFS is unchecked by default', () => {
-      render(<AddHostWizard {...makeProps()} />)
-      const zfsCheckbox = screen.getByLabelText('ZFS capability')
-      expect(zfsCheckbox.getAttribute('aria-checked')).toBe('false')
+      expect(screen.queryByLabelText('Docker capability')).toBeNull()
+      expect(screen.queryByLabelText('ZFS capability')).toBeNull()
+      expect(screen.getByText("The agent manages Docker on this host. To read a machine's ZFS pools, add it under ZFS nodes on the Hosts page.")).toBeDefined()
     })
 
     it('Next is on before a host name is entered', () => {
@@ -93,9 +82,9 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
     })
 
-    it('shows stepper with correct steps (no ZFS)', () => {
+    it('shows stepper with correct steps', () => {
       render(<AddHostWizard {...makeProps()} />)
-      expect(screen.getByText('Capabilities')).toBeDefined()
+      expect(screen.getByText('Host')).toBeDefined()
       expect(screen.getByText('Compose File')).toBeDefined()
       expect(screen.getByText('Configuration')).toBeDefined()
       expect(screen.getByText('Verify Connection')).toBeDefined()
@@ -104,7 +93,7 @@ describe('AddHostWizard', () => {
   })
 
   describe('step navigation', () => {
-    it('advances from Capabilities to Compose File when Next is clicked', async () => {
+    it('advances from Host to Compose File when Next is clicked', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -112,7 +101,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-compose')).toBeDefined()
     })
 
-    it('advances from Capabilities to Compose File when Next is activated from the keyboard', async () => {
+    it('advances from Host to Compose File when Next is activated from the keyboard', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -126,21 +115,7 @@ describe('AddHostWizard', () => {
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user, '  dev-machine  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: true, zfs: false })
-    })
-
-    it('creates the pending host with ZFS capabilities when leaving the ZFS Setup step', async () => {
-      const user = setupUser()
-      const onCreateHost = mock(() => Promise.resolve(null))
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1001')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: true, zfs: true })
+      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: true })
     })
 
     it('shows Back button after advancing past first step', async () => {
@@ -151,29 +126,29 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Back' })).toBeDefined()
     })
 
-    it('goes back to Capabilities when Back is clicked from Compose step', async () => {
+    it('goes back to Host when Back is clicked from Compose step', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
-    it('goes back to Capabilities when Back is activated from the keyboard', async () => {
+    it('goes back to Host when Back is activated from the keyboard', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await activateWithKey(user, screen.getByRole('button', { name: 'Back' }), '{Enter}')
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('advances to Configuration from Compose File', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
-      // Capabilities → Compose
+      // Host → Compose
       await user.click(screen.getByRole('button', { name: 'Next' }))
       // Compose → Configuration
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -184,7 +159,7 @@ describe('AddHostWizard', () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
-      // Capabilities → Compose → Configuration → Verify
+      // Host → Compose → Configuration → Verify
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -202,69 +177,11 @@ describe('AddHostWizard', () => {
     })
   })
 
-  describe('ZFS step', () => {
-    it('shows ZFS Setup step in stepper when ZFS is checked', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      expect(screen.getByText('ZFS Setup')).toBeDefined()
-    })
-
-    it('shows ZFS Setup content when navigating to that step with ZFS enabled', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-    })
-
-    it('stays on ZFS Setup when Next is pressed with the ids empty', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      const nextBtn = screen.getByRole('button', { name: 'Next' })
-      expect(nextBtn.hasAttribute('disabled')).toBe(false)
-      await user.click(nextBtn)
-      await screen.findByText('Enter the number after uid= in the command output.')
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-    })
-
-    it('leaves ZFS Setup once UID, GID, and Docker GID are filled', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1001')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-compose')).toBeDefined()
-    })
-
-    it('does not show DOCKER_GID field when Docker is unchecked', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      // Uncheck Docker, check ZFS
-      await user.click(screen.getByLabelText('Docker capability'))
-      await user.click(screen.getByLabelText('ZFS capability'))
-      // Go to ZFS Setup step
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-      expect(screen.getByLabelText('ZFS user ID')).toBeDefined()
-      expect(screen.queryByLabelText('Docker group ID')).toBeNull()
-    })
-  })
-
   describe('Verify Connection step', () => {
     async function navigateToVerify(user: TestUser, name = 'dev-machine') {
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user, name)
-      // Capabilities → Compose → Configuration → Verify
+      // Host → Compose → Configuration → Verify
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -474,7 +391,7 @@ describe('AddHostWizard', () => {
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
       await enterHostName(user, '  my-host  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(onCreateHost).toHaveBeenCalledWith('my-host', { docker: true, zfs: false })
+      expect(onCreateHost).toHaveBeenCalledWith('my-host', { docker: true })
       expect(screen.getByTestId('step-compose').textContent).toMatch(/AGENT_HOST_NAME: my-host$/m)
     })
 
@@ -530,7 +447,7 @@ describe('AddHostWizard', () => {
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect((await screen.findByText(refusal.message)).closest('[data-slot="alert"]')).not.toBeNull()
-      expect(screen.queryByTestId('step-capabilities')).toBeNull()
+      expect(screen.queryByTestId('step-host-name')).toBeNull()
       expect(screen.queryByText('The keypair is generated when you reach this step.')).toBeNull()
     })
   })
@@ -583,7 +500,7 @@ describe('AddHostWizard', () => {
   })
 
   describe('Reset', () => {
-    it('resets back to Capabilities step', async () => {
+    it('resets back to the Host step', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -592,7 +509,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-compose')).toBeDefined()
       // Reset
       await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('discards the pending host on reset', async () => {
@@ -621,43 +538,6 @@ describe('AddHostWizard', () => {
       await enterHostName(user, 'dev-machine')
       await user.click(screen.getByRole('button', { name: 'Reset' }))
       expect((screen.getByLabelText('Host Name') as HTMLInputElement).value).toBe('')
-    })
-
-    it('resets ZFS checkbox to unchecked', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      expect(screen.getByLabelText('ZFS capability').getAttribute('aria-checked')).toBe('true')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.getByLabelText('ZFS capability').getAttribute('aria-checked')).toBe('false')
-    })
-
-    it('resets Docker back to checked', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await user.click(screen.getByLabelText('Docker capability'))
-      expect(screen.getByLabelText('Docker capability').getAttribute('aria-checked')).toBe('false')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.getByLabelText('Docker capability').getAttribute('aria-checked')).toBe('true')
-    })
-
-    it('clears the ZFS UID, GID and Docker GID', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1002')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-      expect(screen.getByLabelText<HTMLInputElement>('ZFS user ID').value).toBe('')
-      expect(screen.getByLabelText<HTMLInputElement>('ZFS group ID').value).toBe('')
-      expect(screen.getByLabelText<HTMLInputElement>('Docker group ID').value).toBe('')
     })
 
     it('clears the agent host and restores the default port', async () => {
@@ -698,14 +578,6 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-verify')).toBeDefined()
     }
 
-    async function openZfsStep(user: TestUser, options: { docker: boolean } = { docker: true }) {
-      await enterHostName(user)
-      if (!options.docker) await user.click(screen.getByLabelText('Docker capability'))
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(nextButton())
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-    }
-
     const HOST_NAME_CHARACTERS_MESSAGE = 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.'
 
     it('keeps Next on with an empty name, and pressing it shows the name message, focuses the field and stays on the step', async () => {
@@ -717,7 +589,7 @@ describe('AddHostWizard', () => {
       await user.click(nextButton())
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
       expect(document.activeElement).toBe(screen.getByLabelText('Host Name'))
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
       expect(onCreateHost).not.toHaveBeenCalled()
     })
 
@@ -729,7 +601,7 @@ describe('AddHostWizard', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
       expect(onCreateHost).not.toHaveBeenCalled()
       await user.type(screen.getByLabelText('Host Name'), 'dev-box{Enter}')
-      await waitFor(() => expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true, zfs: false }))
+      await waitFor(() => expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true }))
     })
 
     it('clears the message from Next as a valid name is typed, without leaving the field', async () => {
@@ -754,7 +626,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByLabelText('Host Name').getAttribute('aria-invalid')).toBe('true')
       await user.click(nextButton())
       expect(onCreateHost).not.toHaveBeenCalled()
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
     it('updates the message live once the field has been left', async () => {
@@ -780,17 +652,6 @@ describe('AddHostWizard', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('Use 100 characters or fewer.')
     })
 
-    it('labels the ZFS ids in plain words with the variable name as the hint', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await openZfsStep(user)
-      for (const [label, variable] of [['ZFS user ID', 'HLM_ZFS_UID'], ['ZFS group ID', 'HLM_ZFS_GID'], ['Docker group ID', 'DOCKER_GID']]) {
-        const input = screen.getByLabelText(label)
-        const hint = document.getElementById(input.getAttribute('aria-describedby') ?? '')
-        expect(hint?.textContent).toContain(variable)
-      }
-    })
-
     it('checks a value put in a field the user is not in, such as autofill, when Next is pressed', async () => {
       const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
@@ -804,7 +665,7 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).not.toHaveBeenCalled()
       fireEvent.change(input, { target: { value: 'dev-box' } })
       await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true, zfs: false })
+      expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true })
     })
 
     it('sends the host name without the spaces around it', async () => {
@@ -815,7 +676,7 @@ describe('AddHostWizard', () => {
       await user.tab()
       expect(screen.queryByRole('alert')).toBeNull()
       await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true, zfs: false })
+      expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true })
     })
 
     it('returns to the first step with a taken name under the field, clears it as the name is typed, and sends the same name again from Next', async () => {
@@ -825,11 +686,11 @@ describe('AddHostWizard', () => {
       render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
       await enterHostName(user, 'dev-box')
       await user.click(nextButton())
-      expect(screen.queryByTestId('step-capabilities')).toBeNull()
+      expect(screen.queryByTestId('step-host-name')).toBeNull()
       await create.settle(TAKEN)
       expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
       const input = screen.getByLabelText<HTMLInputElement>('Host Name')
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
       expect(input.value).toBe('dev-box')
       expect(input.getAttribute('aria-invalid')).toBe('true')
       expect(document.activeElement).toBe(input)
@@ -842,22 +703,8 @@ describe('AddHostWizard', () => {
       onCreateHost.mockImplementation(() => Promise.resolve(null))
       await user.click(nextButton())
       expect(onCreateHost).toHaveBeenCalledTimes(2)
-      expect(onCreateHost).toHaveBeenLastCalledWith('dev-box', { docker: true, zfs: false })
-      expect(screen.queryByTestId('step-capabilities')).toBeNull()
-    })
-
-    it('returns a name refused after ZFS Setup to the first step, where typing clears it', async () => {
-      const onCreateHost = mock(() => Promise.resolve<ServerFailureCopy | null>(TAKEN))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
-      await openZfsStep(user)
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
-      await user.click(nextButton())
-      expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
-      await user.type(screen.getByLabelText('Host Name'), '2')
-      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-      await user.click(nextButton())
-      expect(screen.getByLabelText<HTMLInputElement>('ZFS user ID').value).toBe('1001')
+      expect(onCreateHost).toHaveBeenLastCalledWith('dev-box', { docker: true })
+      expect(screen.queryByTestId('step-host-name')).toBeNull()
     })
 
     it('shows the same refusal again after an attempt in between succeeded', async () => {
@@ -876,7 +723,7 @@ describe('AddHostWizard', () => {
       onCreateHost.mockImplementation(() => Promise.resolve(TAKEN))
       await user.click(nextButton())
       expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
-      expect(screen.getByTestId('step-capabilities')).toBeDefined()
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
       expect(onCreateHost).toHaveBeenCalledTimes(3)
     })
 
@@ -903,25 +750,6 @@ describe('AddHostWizard', () => {
       })
       render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
       await enterHostName(user)
-      const next = nextButton()
-      pressAgain = () => { next.click() }
-      await user.click(next)
-      expect(await screen.findByText('The keypair is generated when you reach this step.')).toBeDefined()
-      expect(onCreateHost).toHaveBeenCalledTimes(1)
-    })
-
-    it('sends one create when Next on ZFS Setup is pressed again before the wizard has left the step', async () => {
-      const user = setupUser()
-      let presses = 0
-      let pressAgain: () => void = () => undefined
-      const onCreateHost = mock(() => {
-        presses += 1
-        if (presses === 1) pressAgain()
-        return new Promise<ServerFailureCopy | null>(() => undefined)
-      })
-      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost })} />)
-      await openZfsStep(user)
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
       const next = nextButton()
       pressAgain = () => { next.click() }
       await user.click(next)
@@ -967,80 +795,6 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByLabelText('Host Name'))
       await user.tab()
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
-    })
-
-    it('asks for a capability from Next when both are cleared, and clears it when either is checked again', async () => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await enterHostName(user)
-      await user.click(screen.getByLabelText('Docker capability'))
-      expect(nextButton().hasAttribute('disabled')).toBe(false)
-      await user.click(nextButton())
-      expect((await screen.findByRole('alert')).textContent).toBe('Select at least one capability.')
-      expect(onCreateHost).not.toHaveBeenCalled()
-      await user.click(screen.getByLabelText('Docker capability'))
-      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-      await user.click(screen.getByLabelText('Docker capability'))
-      await screen.findByRole('alert')
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-    })
-
-    it('shows every ZFS id message from Next, focuses the first, and clears each as it is fixed', async () => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await openZfsStep(user)
-      await user.click(nextButton())
-      await screen.findByText('Enter the number after uid= in the command output.')
-      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
-        'Enter the number after uid= in the command output.',
-        'Enter the number before (zfs) in the command output.',
-        'Enter the number after docker:x: in the output of getent group docker.',
-      ])
-      expect(document.activeElement).toBe(screen.getByLabelText('ZFS user ID'))
-      expect(onCreateHost).not.toHaveBeenCalled()
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2))
-      await user.type(screen.getByLabelText('ZFS group ID'), '1001')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-      await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: true, zfs: true })
-    })
-
-    it('explains a ZFS id that is not a whole number', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await openZfsStep(user)
-      await user.type(screen.getByLabelText('ZFS user ID'), '1.5')
-      await user.tab()
-      expect((await screen.findByRole('alert')).textContent).toBe('Enter the number after uid= in the command output.')
-    })
-
-    it('asks for the Docker group ID only with Docker on', async () => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await openZfsStep(user, { docker: false })
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1001')
-      await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: false, zfs: true })
-    })
-
-    it('skips ZFS Setup and does not check its ids once ZFS is turned off', async () => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await openZfsStep(user)
-      await user.type(screen.getByLabelText('ZFS user ID'), '1.5')
-      await user.click(screen.getByRole('button', { name: 'Back' }))
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(nextButton())
-      expect(screen.getByTestId('step-compose')).toBeDefined()
-      expect(onCreateHost).toHaveBeenCalledWith('dev-machine', { docker: true, zfs: false })
     })
 
     it.each([
@@ -1094,60 +848,11 @@ describe('AddHostWizard', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a port from 1 to 65535.')
     })
 
-    it.each(['ZFS user ID', 'ZFS group ID', 'Docker group ID'])('rejects a negative or fractional value in %s', async (field) => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await openZfsStep(user)
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
-      for (const bad of ['-1', '1.5']) {
-        await user.clear(screen.getByLabelText(field))
-        await user.type(screen.getByLabelText(field), bad)
-        await user.click(nextButton())
-        await screen.findByRole('alert')
-        expect(onCreateHost).not.toHaveBeenCalled()
-      }
-      await user.clear(screen.getByLabelText(field))
-      await user.type(screen.getByLabelText(field), '0')
-      await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledTimes(1)
-    })
-
-    it.each(['ZFS user ID', 'ZFS group ID', 'Docker group ID'])('accepts a value padded with whitespace in %s', async (field) => {
-      const onCreateHost = mock(() => Promise.resolve(null))
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await openZfsStep(user)
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
-      fireEvent.change(screen.getByLabelText(field), { target: { value: ' ' } })
-      await user.click(nextButton())
-      await screen.findByRole('alert')
-      expect(onCreateHost).not.toHaveBeenCalled()
-      fireEvent.change(screen.getByLabelText(field), { target: { value: '1001 ' } })
-      await user.click(nextButton())
-      expect(onCreateHost).toHaveBeenCalledTimes(1)
-    })
-
-    it('keeps what was typed on a step through Back, even when it is not valid yet', async () => {
+    it('keeps what was typed on a step through Back', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
-      await openZfsStep(user)
-      await user.type(screen.getByLabelText('ZFS user ID'), '1.5')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1002')
-      await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
-      expect(screen.getByLabelText('ZFS capability').getAttribute('aria-checked')).toBe('true')
-      await user.click(nextButton())
-      expect(screen.getByLabelText<HTMLInputElement>('ZFS user ID').value).toBe('1.5')
-      expect(screen.getByLabelText<HTMLInputElement>('ZFS group ID').value).toBe('1002')
-      expect(screen.getByRole('alert').textContent).toBe('Enter the number after uid= in the command output.')
-
-      await user.clear(screen.getByLabelText('ZFS user ID'))
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await user.click(nextButton())
-      await user.click(nextButton())
-      await user.click(nextButton())
+      await enterHostName(user)
+      await advanceToVerify(user)
       await user.type(screen.getByLabelText('Agent host or IP'), 'http://nas')
       await user.clear(screen.getByLabelText('Agent port'))
       await user.type(screen.getByLabelText('Agent port'), '91')
@@ -1155,21 +860,8 @@ describe('AddHostWizard', () => {
       await user.click(nextButton())
       expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').value).toBe('http://nas')
       expect(screen.getByLabelText<HTMLInputElement>('Agent port').value).toBe('91')
-    })
-
-    it('keeps the Verify Connection values once ZFS is turned on in between', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await advanceToVerify(user)
-      await user.type(screen.getByLabelText('Agent host or IP'), 'nas.local')
       for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Back' }))
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(nextButton())
-      expect(screen.getByTestId('step-zfs-setup')).toBeDefined()
-      for (const name of ['ZFS user ID', 'ZFS group ID', 'Docker group ID']) await user.type(screen.getByLabelText(name), '1001')
-      await advanceToVerify(user)
-      expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').value).toBe('nas.local')
+      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
     })
 
     it('keeps Next disabled on the Compose step until the keypair exists, even when nothing is in flight', async () => {
@@ -1366,25 +1058,6 @@ describe('AddHostWizard', () => {
       })
     })
 
-    it('keeps values from a previous ZFS choice out of the generated .env', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await openZfsStep(user)
-      await user.type(screen.getByLabelText('ZFS user ID'), '1001')
-      await user.type(screen.getByLabelText('ZFS group ID'), '1002')
-      await user.type(screen.getByLabelText('Docker group ID'), '999')
-      await user.click(nextButton())
-      await user.click(screen.getByRole('button', { name: 'Back' }))
-      await user.click(screen.getByRole('button', { name: 'Back' }))
-      await user.click(screen.getByLabelText('ZFS capability'))
-      await user.click(nextButton())
-      await user.click(nextButton())
-      const env = screen.getByTestId('step-env').textContent
-      expect(env).toContain('AGENT_TRUSTED_PUBKEY=')
-      expect(env).not.toContain('HLM_ZFS_UID')
-      expect(env).not.toContain('HLM_ZFS_GID')
-      expect(env).not.toContain('DOCKER_GID')
-    })
   })
 
   describe('compose/env error fallbacks', () => {
