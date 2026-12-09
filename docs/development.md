@@ -259,7 +259,7 @@ Test files use `*.test.ts` naming in `__tests__/` directories co-located with so
 
 ### Shared Dependency Versions
 
-The two packages (homelab-manager, agent) are independent Bun projects with their own lockfiles; they install separately so each Docker image build resolves exactly its own `bun.lock` (the agent image is built from its own directory and pinned to its own lockfile). Dependencies in the shared set (`dockerode`, `jose`, `zod`, `@types/dockerode`, `@types/bun`, `typescript`) are versioned once, in the root `package.json`:
+The two packages (homelab-manager, agent) are independent Bun projects with their own lockfiles. They install separately so each Docker image build resolves exactly its own `bun.lock` (the agent image is built from its own directory and pinned to its own lockfile). Dependencies in the shared set (`jose`, `zod`, `@types/bun`, `typescript`) are versioned once, in the root `package.json`:
 
 - `bun run deps:check` fails when a package's shared dep differs from root or uses a caret/tilde range. CI runs this on every PR.
 - `bun run deps:sync` copies root's versions into the other manifests and reinstalls the affected packages.

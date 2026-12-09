@@ -8,6 +8,9 @@ updates:
       semver-patch-days: 7
       semver-minor-days: 14
       semver-major-days: 30
+    ignore:
+      # Moves with .bun-version. The bun-version guard test fails a types-only bump.
+      - dependency-name: "@types/bun"
     groups:
       npm-patch-minor:
         patterns:
@@ -27,10 +30,8 @@ updates:
     ignore:
       # Shared deps flow from root via scripts/dep-sync.ts (root package.json is
       # the source of truth); a per-package bump fails the bun run deps:check guard.
-      - dependency-name: "dockerode"
       - dependency-name: "jose"
       - dependency-name: "zod"
-      - dependency-name: "@types/dockerode"
       - dependency-name: "@types/bun"
       - dependency-name: "typescript"
     groups:
