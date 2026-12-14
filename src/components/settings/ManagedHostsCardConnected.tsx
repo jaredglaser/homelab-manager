@@ -10,8 +10,11 @@ import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import {
   HOST_CREATE_FAILED_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
+  HOST_REMOVE_FAILED_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
   HOST_VERIFY_FAILED_MESSAGE,
+  isHostGone,
+  isHostRemovalNoOp,
   pendingHostDiscardFailedMessage,
   serverFailureCopy,
   serverFnErrorMessage,
@@ -20,9 +23,6 @@ import {
 } from '@/lib/errors/server-fn-error-copy'
 
 const HOSTS_QUERY_KEY = ['managed-hosts'] as const
-
-// A not-found or no-longer-pending removal is an idempotent no-op: the record is already gone or survived on the server, so discard and stale-removal treat it as success. The matcher matches the exact server message shapes.
-const isRemovalNoOp = (err: unknown) => err instanceof Error && (/^Host with id \d+ not found$/.test(err.message) || /^Host .+ is no longer pending$/.test(err.message))
 
 export function ManagedHostsCard({ filterHostName }: { filterHostName?: string } = {}) {
   const queryClient = useQueryClient()
@@ -55,7 +55,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       const staleRemovalFailed = staleHostId != null && await removeHost({ data: { hostId: staleHostId, expectStatus: 'pending' } }).then(
         () => false,
         (err: unknown) => {
-          if (isRemovalNoOp(err)) return false
+          if (isHostRemovalNoOp(err)) return false
           console.error(err)
           return true
         },
@@ -159,7 +159,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       void removeHost({ data: { hostId, expectStatus: 'pending' } })
         .catch((err: unknown) => {
           // The row may already be gone or no longer pending, which makes discard a no-op, not a failure.
-          if (!isRemovalNoOp(err)) throw err
+          if (!isHostRemovalNoOp(err)) throw err
         })
         .then(() => {
           void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
@@ -176,14 +176,18 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   }
 
   const removeMutation = useMutation({
-    mutationFn: (hostId: number) => removeHost({ data: { hostId } }),
+    mutationFn: (hostId: number) =>
+      removeHost({ data: { hostId } }).catch((err: unknown) => {
+        // Removed from another tab or session first, which is the outcome the operator asked for.
+        if (!isHostGone(err)) throw err
+        return { success: true }
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
       showToast('Host removed', 'success')
     },
     onError: (err: unknown) => {
-      const message = err instanceof Error ? err.message : 'Failed to remove host'
-      showToast(message, 'error')
+      showToast(serverFnErrorMessage(err, HOST_REMOVE_FAILED_MESSAGE), 'error')
     },
   })
 

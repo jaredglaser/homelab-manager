@@ -16,6 +16,8 @@ export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try 
 
 export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved. Try again.';
 
+export const HOST_REMOVE_FAILED_MESSAGE = 'The host could not be removed. Try again.';
+
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
 export function pendingHostDiscardFailedMessage(name: string): string {
@@ -35,6 +37,14 @@ export function serverFnErrorMessage(err: unknown, fallback: string): string {
   console.error(err);
   // Server throws arrive as a plain Error, so a TypeError here means the request failed in the browser.
   return err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : fallback;
+}
+
+export function isHostGone(err: unknown): boolean {
+  return err instanceof TaggedServerError && err.code === 'host_not_found';
+}
+
+export function isHostRemovalNoOp(err: unknown): boolean {
+  return isHostGone(err) || (err instanceof TaggedServerError && err.code === 'host_not_pending');
 }
 
 export interface ServerFailureCopyOptions {
