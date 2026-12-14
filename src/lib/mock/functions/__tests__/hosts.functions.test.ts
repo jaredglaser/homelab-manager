@@ -3,6 +3,7 @@ import {
   MOCK_AGENT_UPDATE_MS,
   listAgentsInventory,
   listHosts,
+  removeHost,
   resetMockAgentUpdates,
   updateAgent,
   updateHost,
@@ -10,13 +11,14 @@ import {
 import { agentInventoryUpdates } from '@/lib/mock/live-updates'
 import { mockSetTimeout } from '@/lib/test/mock-timers'
 import type { AgentInventoryMessage } from '@/lib/channels/agent-inventory'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 
 describe('mock updateHost', () => {
   it('keeps the stored host and applies the edited URL', async () => {
     const [, stored] = await listHosts()
     const updated = await updateHost({ hostId: stored.id, name: stored.name, agentUrl: 'http://10.0.0.9:9090' })
     expect(updated).toEqual({ ...stored, agentUrl: 'http://10.0.0.9:9090', updatedAt: updated.updatedAt })
-    expect(updated.capabilities).toEqual({ docker: true, zfs: true })
+    expect(updated.capabilities).toEqual({ docker: true })
     expect(updated.createdAt).toBe(stored.createdAt)
   })
 
@@ -29,6 +31,25 @@ describe('mock updateHost', () => {
   it('builds a host for an id that is not in the fixed set', async () => {
     const built = await updateHost({ hostId: 999, name: 'new', agentUrl: 'http://10.0.0.8:9090' })
     expect(built).toMatchObject({ id: 999, name: 'new', agentUrl: 'http://10.0.0.8:9090' })
+  })
+})
+
+describe('mock removeHost', () => {
+  it('removes a host in the fixed set', async () => {
+    const [first] = await listHosts()
+    expect(await removeHost({ hostId: first.id })).toEqual({ success: true })
+  })
+
+  it('refuses an unknown id as the server does', async () => {
+    const attempt = removeHost({ hostId: 999 })
+    await expect(attempt).rejects.toBeInstanceOf(TaggedServerError)
+    await expect(attempt).rejects.toMatchObject({ code: 'host_not_found' })
+  })
+
+  it('refuses a pending-only removal of a host that is not pending', async () => {
+    const hosts = await listHosts()
+    const settled = hosts.find((h) => h.status !== 'pending')!
+    await expect(removeHost({ hostId: settled.id, expectStatus: 'pending' })).rejects.toMatchObject({ code: 'host_not_pending' })
   })
 })
 

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import type { Checks } from './checks';
-import { addedAfterBase, governedRollups, unreadableCatalogRows } from './rollup-ban';
-import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob } from './rollup-ban';
+import { addedAfterBase, governedRollups, POLICY_PROCS, unreadableCatalogRows } from './rollup-ban';
+import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob, PolicyProc } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -549,16 +549,17 @@ async function assertCompressionSettings(pool: Pool, checks: Checks): Promise<vo
 
 /** Each refresh window has to sit inside its source's retention, or a refresh deletes rolled-up history. */
 async function assertStatsPolicies(pool: Pool, checks: Checks): Promise<void> {
-  const policies = await pool.query<{ proc_name: string; target: string; drop_after: string | null; start_offset: string | null }>(
+  const policies = await pool.query<{ proc_name: PolicyProc; target: string; drop_after: string | null; start_offset: string | null }>(
     `SELECT
        j.proc_name,
        format('%I.%I', j.hypertable_schema, j.hypertable_name) AS target,
        (j.config->>'drop_after')::interval::text AS drop_after,
        (j.config->>'start_offset')::interval::text AS start_offset
      FROM timescaledb_information.jobs j
-     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+     WHERE j.proc_name::text = ANY($1::text[])`,
+    [[...POLICY_PROCS]]
   );
-  const setting = (proc: string, target: string, pick: 'drop_after' | 'start_offset') =>
+  const setting = (proc: PolicyProc, target: string, pick: 'drop_after' | 'start_offset') =>
     policies.rows.find(row => row.proc_name === proc && row.target === target)?.[pick] ?? 'none';
 
   for (const source of ROLLUP_SOURCES) {
@@ -619,7 +620,7 @@ export async function readGovernedRollups(pool: Pool): Promise<{ governed: Gover
 
 export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
   const jobs = await pool.query<{
-    proc: string;
+    proc: PolicyProc;
     hypertable: string;
     scheduled: boolean;
     paused: boolean;
@@ -646,7 +647,8 @@ export async function readPolicyJobs(pool: Pool): Promise<PolicyJob[]> {
      FROM timescaledb_information.jobs j
      LEFT JOIN timescaledb_information.continuous_aggregates ca
        ON ca.view_schema = j.hypertable_schema AND ca.view_name = j.hypertable_name
-     WHERE j.proc_name IN ('policy_retention', 'policy_refresh_continuous_aggregate')`
+     WHERE j.proc_name::text = ANY($1::text[])`,
+    [[...POLICY_PROCS]]
   );
   return jobs.rows.map(row => ({
     proc: row.proc,

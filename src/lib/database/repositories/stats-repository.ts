@@ -147,6 +147,11 @@ function tierByAvailability(windowStartAgeSeconds: number): number {
   return 2;
 }
 
+/** Bound, not `NOW() - make_interval($1)`: only a constant lets TimescaleDB skip old chunks at plan time, and every chunk a read opens deadlocks with retention's drops (40P01). */
+function historyCutoff(seconds: number): Date {
+  return new Date(Date.now() - seconds * 1000);
+}
+
 /**
  * Pick a tier that can serve the window on both counts, taking whichever is coarser.
  * Span alone is not enough: a one-hour window panned three months back is small but its
@@ -362,6 +367,7 @@ export class StatsRepository {
   async getDockerStatsHistory(seconds: number): Promise<DockerStatsRow[]> {
     const tier = resolveStatsTier('docker_stats', seconds);
     const bucketSeconds = tierBucketSeconds(tier, seconds);
+    const cutoff = historyCutoff(seconds);
     const result = await this.pool.query<DockerStatsQueryRow>(
       `SELECT
          time_bucket(make_interval(secs => $2), time) AS time,
@@ -378,10 +384,10 @@ export class StatsRepository {
          AVG(block_io_read_bytes_per_sec)        AS block_io_read_bytes_per_sec,
          AVG(block_io_write_bytes_per_sec)       AS block_io_write_bytes_per_sec
        FROM ${tier.relation}
-       WHERE time > NOW() - make_interval(secs => $1)
+       WHERE time > $1
        GROUP BY time_bucket(make_interval(secs => $2), time), host, container_id
        ORDER BY time ASC`,
-      [seconds, bucketSeconds]
+      [cutoff, bucketSeconds]
     );
     return result.rows.map(toDockerStatsRow);
   }
@@ -455,6 +461,7 @@ export class StatsRepository {
   async getZFSStatsHistory(seconds: number): Promise<ZFSStatsRow[]> {
     const tier = resolveStatsTier('zfs_stats', seconds);
     const bucketSeconds = tierBucketSeconds(tier, seconds);
+    const cutoff = historyCutoff(seconds);
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
          time_bucket(make_interval(secs => $2), time) AS time,
@@ -471,10 +478,10 @@ export class StatsRepository {
          AVG(write_bytes_per_sec)   AS write_bytes_per_sec,
          AVG(utilization_percent)   AS utilization_percent
        FROM ${tier.relation}
-       WHERE time > NOW() - make_interval(secs => $1)
+       WHERE time > $1
        GROUP BY time_bucket(make_interval(secs => $2), time), host, pool, entity
        ORDER BY time ASC`,
-      [seconds, bucketSeconds]
+      [cutoff, bucketSeconds]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
@@ -591,6 +598,7 @@ export class StatsRepository {
 
   async getProxmoxStatsHistory(seconds: number): Promise<ProxmoxStatsRow[]> {
     const tier = resolveStatsTier('proxmox_stats', seconds);
+    const cutoff = historyCutoff(seconds);
     const result = await this.pool.query<ProxmoxStatsQueryRow>(
       `SELECT
          time, host, entity_type, node, entity_id, entity_name, status,
@@ -603,9 +611,9 @@ export class StatsRepository {
          storage_type, storage_content, storage_avail::float8 AS storage_avail,
          storage_shared, cluster_version
        FROM ${tier.relation}
-       WHERE time > NOW() - make_interval(secs => $1)
+       WHERE time > $1
        ORDER BY time ASC`,
-      [seconds]
+      [cutoff]
     );
     return result.rows.flatMap((row) => toProxmoxStatsRow(row) ?? []);
   }

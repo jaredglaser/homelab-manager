@@ -6,6 +6,7 @@ import type {
 } from '@/data/hosts/functions';
 import type { AgentUpdateStatus } from '@/lib/hosts/agent-inventory';
 import { agentInventoryUpdates } from '@/lib/mock/live-updates';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 /**
  * Build a plausible managed host from partial enrollment input. Pass `id` to
@@ -51,7 +52,7 @@ const mockHosts: readonly HostListItem[] = [
     id: 2,
     name: 'media-server',
     agentUrl: 'http://192.168.1.20:9090',
-    capabilities: { docker: true, zfs: true },
+    capabilities: { docker: true },
     agentVersion: '0.1.0',
     agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
     agentImageTag: 'latest',
@@ -91,14 +92,15 @@ export async function updateHost(data: {
   };
 }
 
-/** Intentionally stateless: never mutates mockHosts, but mirrors the server's expectStatus guard so demo mode behaves like production. */
+/** Intentionally stateless: never mutates mockHosts, but mirrors the server's refusals so demo mode behaves like production. */
 export async function removeHost(data: {
   hostId: number;
   expectStatus?: 'pending';
 }): Promise<{ success: boolean }> {
   const host = mockHosts.find((h) => h.id === data.hostId);
-  if (data.expectStatus && host && host.status !== data.expectStatus) {
-    throw new Error(`Host ${host.name} is no longer pending`);
+  if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
+  if (data.expectStatus && host.status !== data.expectStatus) {
+    throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
   return { success: true };
 }

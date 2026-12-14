@@ -44,6 +44,9 @@ describe('the ZFS node schemas', () => {
 
   it.each([
     [{ name: '' }, 'Enter a name for this node.'],
+    [{ name: 'pve 1' }, 'Use only letters, numbers, hyphens and underscores.'],
+    [{ name: 'x'.repeat(101) }, 'Use 100 characters or fewer.'],
+    [{ allowedFrom: '10.0.0.1 10.0.0.2' }, 'Enter addresses separated by commas, with no spaces or quotes.'],
     [{ address: '' }, 'Enter the host name or IP address of the node.'],
     [{ address: 'a'.repeat(254) }, 'Use 253 characters or fewer.'],
     [{ allowedFrom: 'a'.repeat(256) }, 'Use 255 characters or fewer.'],

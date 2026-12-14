@@ -37,18 +37,15 @@ test.describe('the messages from each button', () => {
 
 test('a message under a field does not move the wizard buttons', async ({ page }) => {
   await page.goto('/settings');
-  await page.getByLabel('Host Name').fill('dev-box');
-  await page.getByLabel('ZFS capability').click();
-  await page.getByRole('button', { name: 'Next' }).click();
-  const uid = page.getByLabel('ZFS user ID');
-  await expect(uid).toBeVisible();
+  const name = page.getByLabel('Host Name');
+  await expect(name).toBeVisible();
 
-  const back = page.getByRole('button', { name: 'Back' });
-  const before = await offsetWithinStep(back, 'step-zfs-setup');
-  await uid.focus();
-  await uid.blur();
-  await expect(page.getByText('Enter the number after uid= in the command output.')).toBeVisible();
-  expect(await offsetWithinStep(back, 'step-zfs-setup')).toBe(before);
+  const reset = page.getByRole('button', { name: 'Reset' });
+  const before = await offsetWithinStep(reset, 'step-host-name');
+  await name.fill('my host');
+  await name.blur();
+  await expect(page.getByText('Use only letters, numbers, hyphens and underscores. Spaces are not allowed.')).toBeVisible();
+  expect(await offsetWithinStep(reset, 'step-host-name')).toBe(before);
 });
 
 test('a host name the server says is taken returns the wizard to the name, clears on an edit, and is sent again from Next', async ({ page }) => {
@@ -60,7 +57,7 @@ test('a host name the server says is taken returns the wizard to the name, clear
   await page.goto('/settings');
   const name = page.getByLabel('Host Name');
   const next = page.getByRole('button', { name: 'Next' });
-  const taken = page.getByTestId('step-capabilities').getByRole('alert');
+  const taken = page.getByTestId('step-host-name').getByRole('alert');
   await name.fill('dev-box');
   await next.click();
 
@@ -99,25 +96,7 @@ test.describe('at phone width', () => {
   test('the wizard buttons stay put when Next shows the name message', async ({ page }) => {
     await page.goto('/settings');
     const next = page.getByRole('button', { name: 'Next' });
-    await expectStill(page, next, () => next.click(), 'Enter a name for this host.', 'step-capabilities');
-  });
-
-  test('the wizard buttons stay put when Next shows the capability message', async ({ page }) => {
-    await page.goto('/settings');
-    await page.getByLabel('Host Name').fill('dev-box');
-    await page.getByLabel('Docker capability').click();
-    const next = page.getByRole('button', { name: 'Next' });
-    await expectStill(page, next, () => next.click(), 'Select at least one capability.', 'step-capabilities');
-  });
-
-  test('the wizard buttons stay put when Next shows the ZFS id messages', async ({ page }) => {
-    await page.goto('/settings');
-    await page.getByLabel('Host Name').fill('dev-box');
-    await page.getByLabel('ZFS capability').click();
-    const next = page.getByRole('button', { name: 'Next' });
-    await next.click();
-    await expect(page.getByTestId('step-zfs-setup')).toBeVisible();
-    await expectStill(page, next, () => next.click(), 'Enter the number after docker:x: in the output of getent group docker.', 'step-zfs-setup');
+    await expectStill(page, next, () => next.click(), 'Enter a name for this host.', 'step-host-name');
   });
 
   test('Verify Connection stays put when it shows the agent messages', async ({ page }) => {

@@ -3,14 +3,20 @@ import {
   COMPOSE_SAVE_FAILED_MESSAGE,
   DASHBOARD_UNREACHABLE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
+  HOST_REMOVE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
   UNNAMED_VALUE_REJECTED_MESSAGE,
+  isHostGone,
+  isHostRemovalNoOp,
   serverFailureCopy,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
-import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { TaggedServerError, taggedServerErrorAdapter } from '@/lib/errors/tagged-server-error';
+import { defaultSerovalPlugins, makeSerovalPlugin } from '@tanstack/router-core/ssr/client';
+import { fromCrossJSON, toCrossJSONAsync } from 'seroval';
 
 const FALLBACK = 'Fallback copy for the caller.';
+const wirePlugins = [makeSerovalPlugin(taggedServerErrorAdapter), ...defaultSerovalPlugins];
 
 describe('serverFnErrorMessage', () => {
   let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
@@ -104,5 +110,35 @@ describe('serverFailureCopy', () => {
 
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
+  });
+});
+
+describe('host removal refusals', () => {
+  it('pins the removal failure copy', () => {
+    expect(HOST_REMOVE_FAILED_MESSAGE).toBe('The host could not be removed. Try again.');
+  });
+
+  it('reads a gone host from the code, whatever the message says', () => {
+    expect(isHostGone(new TaggedServerError('host_not_found', 'reworded'))).toBe(true);
+    expect(isHostGone(new TaggedServerError('host_not_pending', 'reworded'))).toBe(false);
+    expect(isHostGone(new Error('Host with id 1 not found'))).toBe(false);
+  });
+
+  it.each(['host_not_found', 'host_not_pending'] as const)('treats a %s refusal as a no-op discard', (code) => {
+    expect(isHostRemovalNoOp(new TaggedServerError(code, 'reworded'))).toBe(true);
+  });
+
+  it('keeps every other failure out of the no-op discard', () => {
+    expect(isHostRemovalNoOp(new TaggedServerError('invalid_input', 'server copy', 'hostId'))).toBe(false);
+    expect(isHostRemovalNoOp(new Error('Host server1 is no longer pending'))).toBe(false);
+    expect(isHostRemovalNoOp('boom')).toBe(false);
+  });
+
+  it.each(['host_not_found', 'host_not_pending'] as const)('keeps the %s code across the wire to the browser', async (code) => {
+    const body = JSON.stringify(await toCrossJSONAsync({ error: new TaggedServerError(code, 'copy') }, { refs: new Map(), plugins: wirePlugins }));
+    const received = (fromCrossJSON(JSON.parse(body), { refs: new Map(), plugins: wirePlugins }) as { error: unknown }).error;
+    expect(received).toBeInstanceOf(TaggedServerError);
+    expect(isHostRemovalNoOp(received)).toBe(true);
+    expect(isHostGone(received)).toBe(code === 'host_not_found');
   });
 });
