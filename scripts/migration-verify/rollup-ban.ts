@@ -39,8 +39,8 @@ export interface RollupState {
   rows: number;
 }
 
-/** The procs `readPolicyJobs` selects. A comparison against a misspelled one is a build error, not a check that never fires. */
-export type PolicyProc = 'policy_retention' | 'policy_refresh_continuous_aggregate';
+export const POLICY_PROCS = ['policy_retention', 'policy_refresh_continuous_aggregate'] as const;
+export type PolicyProc = (typeof POLICY_PROCS)[number];
 
 export interface PolicyJob {
   proc: PolicyProc;
