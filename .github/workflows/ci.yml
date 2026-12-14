@@ -57,6 +57,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # bun test here also collects agent/src tests, and the entrypoint test spawns the real
+      # agent, which imports dockerode. Only agent/node_modules has it.
+      - name: Install agent dependencies
+        run: cd agent && bun install --frozen-lockfile
+
       - name: Check shared dependency versions
         run: bun run deps:check
 
