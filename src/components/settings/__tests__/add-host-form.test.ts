@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  capabilitiesStepSchema,
   firstContactAgentUrl,
+  hostNameStepSchema,
   verifyStepSchema,
-  zfsSetupStepSchema,
-  type CapabilitiesStepValues,
+  type HostNameStepValues,
   type VerifyStepValues,
-  type ZfsSetupStepValues,
 } from '@/components/settings/add-host-form'
 import { rotateHostTlsSchema } from '@/data/hosts/schemas'
 
@@ -16,17 +14,14 @@ function messagesOf(result: { error?: { issues: readonly { path: readonly Proper
   return messages
 }
 
-const capabilities = (overrides: Partial<CapabilitiesStepValues>) =>
-  messagesOf(capabilitiesStepSchema.safeParse({ name: 'dev-box', docker: true, zfs: false, ...overrides }))
-const zfsIds = (docker: boolean, overrides: Partial<ZfsSetupStepValues>) =>
-  messagesOf(zfsSetupStepSchema(docker).safeParse({ hlmZfsUid: '995', hlmZfsGid: '994', dockerGid: '999', ...overrides }))
+const hostName = (overrides: Partial<HostNameStepValues>) =>
+  messagesOf(hostNameStepSchema.safeParse({ name: 'dev-box', ...overrides }))
 const verify = (overrides: Partial<VerifyStepValues>) =>
   messagesOf(verifyStepSchema.safeParse({ agentHost: '192.168.1.10', agentPort: '9090', ...overrides }))
 
 describe('the Add Host step schemas', () => {
   it('accepts a complete Docker host', () => {
-    expect(capabilities({})).toEqual({})
-    expect(zfsIds(true, {})).toEqual({})
+    expect(hostName({})).toEqual({})
     expect(verify({})).toEqual({})
   })
 
@@ -37,46 +32,20 @@ describe('the Add Host step schemas', () => {
     ['nas.local', 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.'],
     ['x'.repeat(101), 'Use 100 characters or fewer.'],
   ])('rejects the host name %p', (name, message) => {
-    expect(capabilities({ name })).toEqual({ name: message })
+    expect(hostName({ name })).toEqual({ name: message })
   })
 
   it('ignores spaces around an otherwise valid host name', () => {
-    expect(capabilities({ name: '  dev-box ' })).toEqual({})
+    expect(hostName({ name: '  dev-box ' })).toEqual({})
   })
 
   it.each(['\n', '\t', '\r\n'])('trims a pasted trailing %p before checking the name and the agent host', (tail) => {
-    expect(capabilities({ name: `dev-box${tail}` })).toEqual({})
+    expect(hostName({ name: `dev-box${tail}` })).toEqual({})
     expect(verify({ agentHost: `192.168.1.10${tail}` })).toEqual({})
   })
 
   it('checks what is left after trimming', () => {
-    expect(capabilities({ name: 'my host\n' })).toEqual({ name: 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.' })
-  })
-
-  it('asks for a capability when neither is selected', () => {
-    expect(capabilities({ docker: false, zfs: false })).toEqual({ zfs: 'Select at least one capability.' })
-  })
-
-  it('reports the capability rule even while the name is invalid', () => {
-    expect(Object.keys(capabilities({ name: 'my host', docker: false, zfs: false })).sort()).toEqual(['name', 'zfs'])
-  })
-
-  it('asks for each ZFS id that is empty', () => {
-    expect(zfsIds(true, { hlmZfsUid: '', hlmZfsGid: '', dockerGid: '' })).toEqual({
-      hlmZfsUid: 'Enter the number after uid= in the command output.',
-      hlmZfsGid: 'Enter the number before (zfs) in the command output.',
-      dockerGid: 'Enter the number after docker:x: in the output of getent group docker.',
-    })
-  })
-
-  it('does not ask for the docker group id without Docker', () => {
-    expect(zfsIds(false, { dockerGid: '' })).toEqual({})
-  })
-
-  it.each(['-5', '1.5', '1e3', 'abc'])('rejects the id %p', (value) => {
-    expect(zfsIds(true, { hlmZfsUid: value })).toEqual({
-      hlmZfsUid: 'Enter the number after uid= in the command output.',
-    })
+    expect(hostName({ name: 'my host\n' })).toEqual({ name: 'Use only letters, numbers, hyphens and underscores. Spaces are not allowed.' })
   })
 
   it.each([

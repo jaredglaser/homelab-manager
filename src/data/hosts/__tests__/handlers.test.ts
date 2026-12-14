@@ -233,14 +233,16 @@ describe('handleRemoveHost', () => {
 
   it('throws when host not found', async () => {
     const deps = removeDeps({ findById: mock(() => Promise.resolve(null)) });
-    await expect(handleRemoveHost(deps, { hostId: 999 })).rejects.toThrow('not found');
+    const attempt = handleRemoveHost(deps, { hostId: 999 });
+    await expect(attempt).rejects.toThrow('not found');
+    await expect(attempt).rejects.toMatchObject({ code: 'host_not_found' });
   });
 
   it('rejects an expectStatus removal when the host is no longer pending and deletes nothing', async () => {
     const deps = removeDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
-    await expect(
-      handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' }),
-    ).rejects.toThrow('Host test-host is no longer pending');
+    const attempt = handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' });
+    await expect(attempt).rejects.toThrow('Host test-host is no longer pending');
+    await expect(attempt).rejects.toMatchObject({ code: 'host_not_pending' });
     expect(deps.keypairs.deleteForHost).not.toHaveBeenCalled();
     expect(deps.repo.delete).not.toHaveBeenCalled();
   });
@@ -287,12 +289,12 @@ describe('handleCreatePendingHost', () => {
 
   it('refreshes capabilities on a pending host when they changed', async () => {
     const repo = mockRepo({
-      findByName: mock((_n: string) => Promise.resolve(mockRow({ capabilities: { docker: true } }))),
-      update: mock(() => Promise.resolve(mockRow({ capabilities: { docker: true, zfs: true } }))),
+      findByName: mock((_n: string) => Promise.resolve(mockRow({ capabilities: { docker: false } }))),
+      update: mock(() => Promise.resolve(mockRow({ capabilities: { docker: true } }))),
     });
     const deps = createDeps(repo);
-    await handleCreatePendingHost(deps, { name: 'dev', capabilities: { docker: true, zfs: true } });
-    expect(repo.update).toHaveBeenCalledWith(1, { capabilities: { docker: true, zfs: true } });
+    await handleCreatePendingHost(deps, { name: 'dev', capabilities: { docker: true } });
+    expect(repo.update).toHaveBeenCalledWith(1, { capabilities: { docker: true } });
   });
 
   it('does not update a pending host whose capabilities already match', async () => {
@@ -309,7 +311,7 @@ describe('handleCreatePendingHost', () => {
       findByName: mock((_n: string) => Promise.resolve(mockRow({ status: 'healthy' }))),
     });
     const deps = createDeps(repo);
-    const result = await handleCreatePendingHost(deps, { name: 'dev', resumeHostId: 1, capabilities: { docker: true, zfs: true } });
+    const result = await handleCreatePendingHost(deps, { name: 'dev', resumeHostId: 1, capabilities: { docker: false } });
     expect(repo.update).not.toHaveBeenCalled();
     expect(result.host.status).toBe('healthy');
   });
@@ -356,7 +358,7 @@ describe('handleCreatePendingHost', () => {
   it('trims the host name', async () => {
     const deps = createDeps();
     await handleCreatePendingHost(deps, { name: '  padded  ' });
-    expect(deps.repo.create).toHaveBeenCalledWith({ name: 'padded', agentUrl: '', capabilities: { docker: false, zfs: false } });
+    expect(deps.repo.create).toHaveBeenCalledWith({ name: 'padded', agentUrl: '', capabilities: { docker: false } });
   });
 
   it('keeps a pre-existing record when the keypair read fails', async () => {

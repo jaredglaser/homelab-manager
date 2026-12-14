@@ -147,12 +147,12 @@ export async function handleRemoveHost(
   data: { hostId: number; expectStatus?: 'pending' },
 ): Promise<{ success: boolean }> {
   const host = await deps.repo.findById(data.hostId);
-  if (!host) throw new Error(`Host with id ${data.hostId} not found`);
+  if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
 
   // The row just read is the arbiter: a wizard-driven removal must not delete a
   // host whose status flipped after the client's snapshot was taken.
   if (data.expectStatus && host.status !== data.expectStatus) {
-    throw new Error(`Host ${host.name} is no longer pending`);
+    throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
 
   try {
@@ -260,10 +260,10 @@ export async function handleRotateHostKeypair(
  */
 export async function handleCreatePendingHost(
   deps: HostHandlerDeps & { keypairs: KeypairsDep },
-  data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean; zfs?: boolean } },
+  data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean } },
 ): Promise<{ host: HostListItem; publicJwk: JWK }> {
   const name = data.name.trim();
-  const capabilities = data.capabilities ?? { docker: false, zfs: false };
+  const capabilities = data.capabilities ?? { docker: false };
   const existing = await deps.repo.findByName(name);
   if (existing && existing.status !== 'pending' && existing.id !== data.resumeHostId) {
     throw new TaggedServerError('name_taken', `A host named "${name}" already exists. Choose another name.`, 'name');

@@ -7,7 +7,7 @@ async function expectMessages(page: Page, messages: string[]): Promise<void> {
 
 async function openAddHostWizard(page: Page): Promise<void> {
   await page.goto('/settings');
-  await expect(page.getByTestId('step-capabilities')).toBeVisible();
+  await expect(page.getByTestId('step-host-name')).toBeVisible();
 }
 
 /** The default mock session reads as auth turned off, which hides the git token section. */
@@ -29,28 +29,6 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
     await page.getByRole('button', { name: 'Next' }).click();
     await expectMessages(page, ['Enter a name for this host.']);
     await expect(page.getByLabel('Host Name')).toBeFocused();
-  });
-
-  test('Add Host asks for a capability from Next', async ({ page }) => {
-    await openAddHostWizard(page);
-    await page.getByLabel('Host Name').fill('dev-box');
-    await page.getByLabel('Docker capability').click();
-    await page.getByRole('button', { name: 'Next' }).click();
-    await expectMessages(page, ['Select at least one capability.']);
-  });
-
-  test('ZFS Setup asks for each id from Next', async ({ page }) => {
-    await openAddHostWizard(page);
-    await page.getByLabel('Host Name').fill('dev-box');
-    await page.getByLabel('ZFS capability').click();
-    await page.getByRole('button', { name: 'Next' }).click();
-    await expect(page.getByTestId('step-zfs-setup')).toBeVisible();
-    await page.getByRole('button', { name: 'Next' }).click();
-    await expectMessages(page, [
-      'Enter the number after uid= in the command output.',
-      'Enter the number before (zfs) in the command output.',
-      'Enter the number after docker:x: in the output of getent group docker.',
-    ]);
   });
 
   test('Verify Connection asks for the agent host and port', async ({ page }) => {
