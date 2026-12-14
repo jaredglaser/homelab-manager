@@ -12,7 +12,7 @@
 import { $ } from "bun";
 
 const PACKAGES = ["package.json", "agent/package.json"];
-const SHARED_DEPS = ["dockerode", "jose", "zod", "@types/dockerode", "@types/bun", "typescript"];
+const SHARED_DEPS = ["jose", "zod", "@types/bun", "typescript"];
 
 type Deps = Record<string, string>;
 

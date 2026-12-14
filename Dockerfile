@@ -12,7 +12,7 @@ WORKDIR /app
 COPY package.json bun.lock ./
 # --ignore-scripts skips cpu-features' install script (node-gyp rebuild),
 # which would fail because oven/bun ships no node binary. cpu-features is an
-# optional transitive dep (dockerode > docker-modem > ssh2); ssh2 uses a JS fallback.
+# optional dep of ssh2 (the ZFS collector's SSH client). ssh2 uses a JS fallback.
 RUN --mount=type=cache,target=/root/.bun/install/cache,id=bun-${BUN_VERSION} \
     bun install --frozen-lockfile --ignore-scripts
 # Published images are copies: MIT/BSD/ISC require their copyright and license
