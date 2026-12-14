@@ -11,8 +11,7 @@ export const agentUrlSchema = z.url({ protocol: /^https?$/, error: 'Enter the fu
 
 export const hostCapabilitiesSchema = z.object({
   docker: z.boolean().optional().default(false),
-  zfs: z.boolean().optional().default(false),
-}).refine((capabilities) => capabilities.docker || capabilities.zfs, 'Select at least one capability.');
+}).refine((capabilities) => capabilities.docker, 'Select at least one capability.');
 
 export const createPendingHostSchema = z.object({
   name: hostNameSchema,

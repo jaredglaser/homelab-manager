@@ -15,7 +15,6 @@ import { createProxmoxCollectorFactory, ProxmoxConnectionManager } from '../prox
 
 const workerConfig: WorkerConfig = {
   docker: { enabled: false },
-  zfs: { enabled: false },
   collection: { interval: 1000 },
   agents: { allowInsecurePlaintext: false },
 };

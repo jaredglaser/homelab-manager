@@ -33,7 +33,6 @@ function createDeps(overrides: Partial<ProxmoxCollectorDeps> = {}): ProxmoxColle
 function createMockConfig(): WorkerConfig {
   return {
       docker: { enabled: false },
-    zfs: { enabled: false },
     collection: { interval: 1000 },
     agents: { allowInsecurePlaintext: true },
   };

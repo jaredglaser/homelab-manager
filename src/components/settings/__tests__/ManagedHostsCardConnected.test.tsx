@@ -72,7 +72,7 @@ let listHostsGate: Promise<HostListItem[]> | null = null
 const listHostsQueue: Array<Promise<HostListItem[]>> = []
 const listHosts = (): Promise<HostListItem[]> => listHostsQueue.shift() ?? listHostsGate ?? Promise.resolve(hostsRows)
 
-const createPendingHost = (data: { data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean; zfs?: boolean } } }): Promise<CreatePendingHostResult> => {
+const createPendingHost = (data: { data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean } } }): Promise<CreatePendingHostResult> => {
   createPendingHostCalls.push({ name: data.data.name })
   createPendingHostResumeIds.push(data.data.resumeHostId)
   return createPendingHostResult.then((res) => {
@@ -1007,7 +1007,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       renderCard()
       await user.type(screen.getByLabelText('Host Name'), 'server1')
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      await waitFor(() => expect(screen.getByTestId('step-capabilities')).toBeDefined())
+      await waitFor(() => expect(screen.getByTestId('step-host-name')).toBeDefined())
       expect(screen.getByText('A host with this name already exists. Choose another name.').getAttribute('role')).toBe('alert')
       expect(screen.queryByText(/A host named "server1"/)).toBeNull()
       expect(screen.getByLabelText('Host Name').getAttribute('aria-invalid')).toBe('true')
@@ -1025,7 +1025,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       renderCard()
       await user.type(screen.getByLabelText('Host Name'), 'newhost')
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect((await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).closest('[data-testid="step-capabilities"]')).not.toBeNull()
+      expect((await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).closest('[data-testid="step-host-name"]')).not.toBeNull()
     } finally {
       errorSpy.mockRestore()
     }

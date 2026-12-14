@@ -43,7 +43,7 @@ describe('createPendingHostSchema', () => {
   });
 
   it.each([
-    ['neither capability', { docker: false, zfs: false }],
+    ['no capability', { docker: false }],
     ['an empty capabilities object', {}],
   ])('rejects %s in words a user can act on', (_label, capabilities) => {
     expect(firstMessage(createPendingHostSchema.safeParse({ name: 'dev-box', capabilities }))).toBe('Select at least one capability.');
