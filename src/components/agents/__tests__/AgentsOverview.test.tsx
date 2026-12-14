@@ -7,6 +7,7 @@ import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentInventoryFailure, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
 import { AGENT_INVENTORY_STATUSES, buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ManagedHost } from '@/lib/database/repositories/host-repository'
+import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -329,9 +330,7 @@ describe('AgentsOverviewView', () => {
         {...makeProps({ agents: [makeAgent({ capabilities: { docker: true, zfs: true } }), makeAgent({ id: 2, name: 'media-server' })] })}
       />,
     )
-    expect(screen.getByTestId('agent-zfs-moved-homeserver').textContent).toBe(
-      'ZFS is no longer read through the agent. Add this machine as a ZFS node to see its pools.',
-    )
+    expect(screen.getByTestId('agent-zfs-moved-homeserver').textContent).toBe(AGENT_ZFS_MOVED_MESSAGE)
     expect(screen.queryByTestId('agent-zfs-moved-media-server')).toBeNull()
   })
 

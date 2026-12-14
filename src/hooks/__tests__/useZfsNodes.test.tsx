@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:tes
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
+import { zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import type { ZFSStatsRow } from '@/types/zfs'
 
 const node = (name: string, state: ZfsNodeSummary['state']): ZfsNodeSummary => ({
@@ -28,9 +28,10 @@ describe('useZfsNodeNotices', () => {
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
     const { result } = renderHook(() => useZfsNodeNotices(), { wrapper })
     await waitFor(() => expect(result.current.size).toBe(2))
+    const noticeOf = (summary: ZfsNodeSummary) => zfsNodeNotice(summary, () => '') ?? ''
     expect([...result.current.entries()]).toEqual([
-      ['pve2', "Can't reach pve2 over SSH on port 2222."],
-      ['pve3', 'pve3 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.'],
+      ['pve2', noticeOf(node('pve2', 'unreachable'))],
+      ['pve3', noticeOf(node('pve3', 'influxdb_missing'))],
     ])
   })
 })

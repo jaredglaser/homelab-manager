@@ -5,13 +5,31 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
-import { formatNoticeTime } from '@/lib/zfs/node-state'
+import { SETUP_SCRIPT_INTRO, connectedMessage, formatNoticeTime, hostKeyConfirmMessage, zfsNodeNotice } from '@/lib/zfs/node-state'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
+import { zfsNodeFormSchema, type ZfsNodeFormValues } from '@/data/zfs/schemas'
+import { valueRejectedMessage } from '@/lib/errors/server-fn-error-copy'
 import type { CreateZfsNodeResult, ScanZfsNodeResult, VerifyZfsNodeResult } from '@/data/zfs/handlers'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 
 const FINGERPRINT = 'SHA256:96sjJIA4izdxRnnHp5TcRvboMBPu3SZeyP7fywlMOgQ'
 const lastData = new Date(2026, 10, 27, 10, 42).getTime()
+const NAME_TAKEN = 'A ZFS node with this name already exists. Pick another name.'
+const NODE_REMOVED = 'This node was removed. Close this window and add it again.'
+const UNREACHABLE = noticeText({ name: 'pve1', port: 22, state: 'unreachable', lastSuccessAt: null })
+const CHECK_FAILED = "Couldn't check the node. Reload the page and try again."
+
+function noticeText(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>): string {
+  const notice = zfsNodeNotice(node, (ms) => formatNoticeTime(ms, DEFAULT_SETTINGS.general.use12HourTime))
+  return (notice ?? '').replaceAll('`', '')
+}
+
+function formMessage(field: keyof ZfsNodeFormValues, value: string): string {
+  const values: ZfsNodeFormValues = { name: 'pve1', address: 'pve1.lan', port: '22', allowedFrom: '', [field]: value }
+  const message = zfsNodeFormSchema.safeParse(values).error?.issues.find((issue) => issue.path[0] === field)?.message
+  if (message === undefined) throw new Error(`The form schema accepts ${field} ${JSON.stringify(value)}`)
+  return message
+}
 
 function makeNode(overrides: Partial<ZfsNodeSummary> = {}): ZfsNodeSummary {
   return {
@@ -97,15 +115,10 @@ describe('ZfsNodesCard', () => {
       makeNode({ id: 5, name: 'pve5', state: 'key_refused', lastSuccessAt: null }),
     ]
     await renderCard()
-    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe(
-      `Can't reach pve1 over SSH on port 22. Showing the last data, from ${formatNoticeTime(lastData, DEFAULT_SETTINGS.general.use12HourTime)}.`,
-    )
-    const shown = formatNoticeTime(lastData, DEFAULT_SETTINGS.general.use12HourTime)
-    expect(screen.getByTestId('zfs-node-notice-pve2').textContent).toBe(
-      `pve2's host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it. Showing the last data, from ${shown}.`,
-    )
-    expect(screen.getByTestId('zfs-node-notice-pve3').textContent).toBe(`pve3 refused the app's key. Run the setup script on the node again. Showing the last data, from ${shown}.`)
-    expect(screen.getByTestId('zfs-node-notice-pve5').textContent).toBe("pve5 refused the app's key. Run the setup script on the node again.")
+    await screen.findByTestId('zfs-node-notice-pve1')
+    for (const node of nodes.filter((shown) => shown.state !== 'ok')) {
+      expect(screen.getByTestId(`zfs-node-notice-${node.name}`).textContent).toBe(noticeText(node))
+    }
     expect(screen.queryByTestId('zfs-node-notice-pve4')).toBeNull()
     expect(screen.getByLabelText('Confirm host key of pve2')).toBeDefined()
     expect(screen.queryByLabelText('Confirm host key of pve4')).toBeNull()
@@ -121,7 +134,7 @@ describe('ZfsNodesCard', () => {
   it('marks a node on OpenZFS 2.2 or older with its own badge and notice', async () => {
     nodes = [makeNode({ state: 'openzfs_too_old', lastSuccessAt: null })]
     await renderCard()
-    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe('pve1 runs OpenZFS 2.2 or older. Reading it needs OpenZFS 2.3 or later (Proxmox VE 9).')
+    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe(noticeText(nodes[0]))
     expect(screen.getByText('OpenZFS too old')).toBeDefined()
   })
 
@@ -134,18 +147,14 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Worker address (optional)'), '192.168.1.5')
     await user.click(screen.getByText('Next'))
 
-    expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(
-      "Run this on the node as root. It adds a user named hlm that can read your pools but cannot change them, and allows only this app's key to run two read-only ZFS commands.",
-    )
+    expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(SETUP_SCRIPT_INTRO)
     expect(screen.getByTestId('zfs-setup-script').textContent).toBe('#!/bin/sh\necho setup\n')
     expect(calls.find((call) => call.fn === 'createZfsNode')?.data).toEqual({ name: 'pve1', address: '192.168.1.10', port: 22, allowedFrom: '192.168.1.5' })
 
     await user.click(screen.getByText('I ran it, connect'))
-    expect((await screen.findByTestId('zfs-host-key-confirm')).textContent).toBe(
-      `Confirm this is pve1's host key: ${FINGERPRINT} Compare it with the output of the last line of the setup script.`,
-    )
+    expect((await screen.findByTestId('zfs-host-key-confirm')).textContent).toBe(hostKeyConfirmMessage('pve1', FINGERPRINT))
     await user.click(screen.getByText('Confirm'))
-    expect((await screen.findByTestId('zfs-node-connected')).textContent).toBe('Connected to pve1. Found 2 pools: rpool, tank.')
+    expect((await screen.findByTestId('zfs-node-connected')).textContent).toBe(connectedMessage('pve1', ['rpool', 'tank']))
     expect(calls.find((call) => call.fn === 'confirmZfsNodeHostKey')?.data).toEqual({ id: 1, fingerprint: FINGERPRINT })
   })
 
@@ -157,7 +166,7 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Name'), 'pve1')
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
-    expect((await screen.findByRole('alert')).textContent).toBe('A ZFS node with this name already exists. Pick another name.')
+    expect((await screen.findByRole('alert')).textContent).toBe(NAME_TAKEN)
     const name = screen.getByLabelText('Name')
     expect(name.getAttribute('aria-invalid')).toBe('true')
     await waitFor(() => expect(document.activeElement).toBe(name))
@@ -173,22 +182,24 @@ describe('ZfsNodesCard', () => {
     expect(next.hasAttribute('disabled')).toBe(false)
     await user.click(next)
     await waitFor(() => expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
-      'Enter a name for this node.',
-      'Enter the host name or IP address of the node.',
-      'Enter a port from 1 to 65535.',
+      formMessage('name', ''),
+      formMessage('address', ''),
+      formMessage('port', ''),
     ]))
+    for (const label of ['Name', 'Address', 'SSH port']) expect(screen.getByLabelText(label).getAttribute('aria-invalid')).toBe('true')
     expect(document.activeElement).toBe(screen.getByLabelText('Name'))
     expect(calls.some((call) => call.fn === 'createZfsNode')).toBe(false)
   })
 
   it.each([
-    ['Name', 'pve 1', 'Use only letters, numbers, hyphens and underscores.'],
-    ['Name', 'x'.repeat(101), 'Use 100 characters or fewer.'],
-    ['Address', 'http://pve1', 'Enter a host name or IP address.'],
-    ['SSH port', '70000', 'Enter a port from 1 to 65535.'],
-    ['SSH port', '2.5', 'Enter a port from 1 to 65535.'],
-    ['Worker address (optional)', '10.0.0.1 10.0.0.2', 'Enter addresses separated by commas, with no spaces or quotes.'],
-  ])('shows the message for %s %p on leaving the field', async (label, value, message) => {
+    ['Name', 'name', 'pve 1'],
+    ['Name', 'name', 'x'.repeat(101)],
+    ['Address', 'address', 'http://pve1'],
+    ['SSH port', 'port', '70000'],
+    ['SSH port', 'port', '2.5'],
+    ['Worker address (optional)', 'allowedFrom', '10.0.0.1 10.0.0.2'],
+  ] as const)("shows the form schema's message for %s %p on leaving the field", async (label, key, value) => {
+    const message = formMessage(key, value)
     await renderCard()
     const user = setupUser()
     await user.click(await screen.findByText('Add ZFS node'))
@@ -208,15 +219,11 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Name'), 'pve1')
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
-    expect((await screen.findByRole('alert')).textContent).toBe('The value for "Address" was not accepted. Check it and try again.')
+    expect((await screen.findByRole('alert')).textContent).toBe(valueRejectedMessage('Address'))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Address')))
   })
 
-  it.each([
-    ['key_refused', "pve1 refused the app's key. Run the setup script on the node again."],
-    ['influxdb_missing', 'pve1 is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.'],
-    ['unreachable', "Can't reach pve1 over SSH on port 22."],
-  ] as const)('shows the %s failure on the verify step', async (failure, message) => {
+  it.each(['key_refused', 'influxdb_missing', 'unreachable'] as const)('shows the %s failure on the verify step, without a last-data line', async (failure) => {
     confirmResult = { ok: false, failure, fingerprint: null }
     await renderCard()
     const user = setupUser()
@@ -226,7 +233,7 @@ describe('ZfsNodesCard', () => {
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
     await user.click(await screen.findByText('Confirm'))
-    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(message)
+    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }))
   })
 
   it('shows the command in a connect-step failure as code the user can copy', async () => {
@@ -239,7 +246,7 @@ describe('ZfsNodesCard', () => {
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
     const failure = await screen.findByTestId('zfs-node-verify-failure')
-    expect(failure.textContent).toBe('pve1 has no ed25519 SSH host key, which the app needs. Run ssh-keygen -A on the node as root, then run the setup script again.')
+    expect(failure.textContent).toBe(noticeText({ name: 'pve1', port: 22, state: 'no_ed25519_key', lastSuccessAt: null }))
     expect(within(failure).getByText('ssh-keygen -A').tagName).toBe('CODE')
     expect(within(failure).getByLabelText('Copy ssh-keygen -A')).toBeDefined()
   })
@@ -262,7 +269,7 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
   })
 
   it('opens empty again after a node was added, and ends the connect step with Done alone', async () => {
@@ -293,7 +300,7 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Name'), 'pve1')
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
-    await screen.findByText('A ZFS node with this name already exists. Pick another name.')
+    await screen.findByText(NAME_TAKEN)
     await user.click(screen.getByText('Cancel'))
     await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull())
 
@@ -301,7 +308,7 @@ describe('ZfsNodesCard', () => {
     const name = await screen.findByLabelText('Name') as HTMLInputElement
     expect(name.value).toBe('')
     expect(name.getAttribute('aria-invalid')).not.toBe('true')
-    expect(screen.queryByText('A ZFS node with this name already exists. Pick another name.')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('drops a Check result once the node moves to another state, and keeps it while the state holds', async () => {
@@ -311,14 +318,14 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
 
     const rowText = () => screen.getByTestId('zfs-node-row-pve1').textContent
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
 
     await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
     await poll()
-    expect(statusLine()?.textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect(statusLine()?.textContent).toBe(UNREACHABLE)
 
     nodes = [makeNode({ state: 'ok' })]
     await poll()
@@ -338,10 +345,10 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
-    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(UNREACHABLE)
     await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
     await poll()
-    expect(statusLine()?.textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect(statusLine()?.textContent).toBe(UNREACHABLE)
 
     nodes = [makeNode({ state: 'ok', lastSuccessAt: lastData + 5_000 })]
     await poll()
@@ -358,9 +365,9 @@ describe('ZfsNodesCard', () => {
     await user.click(screen.getByLabelText('Check pve1 again'))
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
     await waitFor(() => expect(screen.getByTestId('zfs-node-row-pve1').textContent).toContain('Connected'))
-    expect(statusLine()?.textContent).toBe('Connected to pve1. Found 2 pools: rpool, tank.')
+    expect(statusLine()?.textContent).toBe(connectedMessage('pve1', ['rpool', 'tank']))
     await poll()
-    expect(statusLine()?.textContent).toBe('Connected to pve1. Found 2 pools: rpool, tank.')
+    expect(statusLine()?.textContent).toBe(connectedMessage('pve1', ['rpool', 'tank']))
 
     nodes = [makeNode({ state: 'unreachable' })]
     await poll()
@@ -375,7 +382,7 @@ describe('ZfsNodesCard', () => {
     hanging.add('listZfsNodes')
     const user = setupUser()
     await user.click(check)
-    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe("Can't reach pve1 over SSH on port 22.")
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(UNREACHABLE)
     await waitFor(() => expect((screen.getByLabelText('Check pve1 again') as HTMLButtonElement).disabled).toBe(false))
     expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2)
   })
@@ -395,7 +402,7 @@ describe('ZfsNodesCard', () => {
     await renderCard()
     const user = setupUser()
     await user.click(await screen.findByLabelText('Show setup script for pve1'))
-    expect((await screen.findByRole('alert')).textContent).toBe('This node was removed. Close this window and add it again.')
+    expect((await screen.findByRole('alert')).textContent).toBe(NODE_REMOVED)
   })
 
   it('keeps the rows and says the list may be out of date when a refresh fails', async () => {
@@ -475,7 +482,7 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
-    expect((await screen.findByRole('alert')).textContent).toBe("Couldn't check the node. Reload the page and try again.")
+    expect((await screen.findByRole('alert')).textContent).toBe(CHECK_FAILED)
     expect(screen.getByText('Try again')).toBeDefined()
   })
 
@@ -488,11 +495,11 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
-    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe('This node was removed. Close this window and add it again.')
+    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(NODE_REMOVED)
   })
 
   it.each([
-    ['verifyZfsNode', 'Check pve1 again', "Couldn't check the node. Reload the page and try again."],
+    ['verifyZfsNode', 'Check pve1 again', CHECK_FAILED],
     ['removeZfsNode', 'Remove pve1', "Couldn't remove the node. Reload the page and try again."],
   ] as const)('toasts a failed %s call', async (fn, label, message) => {
     failing.add(fn)
