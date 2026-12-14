@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test'
+import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test'
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session'
 import { OPERATOR_DENIED_COPY, VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
@@ -6,7 +6,7 @@ import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
-import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_GONE_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_REMOVE_FAILED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
@@ -480,32 +480,68 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => expect(screen.queryAllByRole('dialog').length).toBe(0))
     })
 
-    it('shows the server message when the removal fails', async () => {
-      const user = setupUser()
-      removeHostError = new Error('Host is still referenced by a deploy')
-      await confirmRemoval(user)
-      await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Host is still referenced by a deploy', severity: 'error' }])
+    describe('when the removal fails', () => {
+      let errorSpy: ReturnType<typeof spyOn>
+
+      beforeEach(() => {
+        errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      })
+
+      afterEach(() => {
+        errorSpy.mockRestore()
+      })
+
+      it('shows its own copy, not the server text, and logs the error', async () => {
+        const user = setupUser()
+        removeHostError = new Error('Host is still referenced by a deploy')
+        await confirmRemoval(user)
+        await waitFor(() => {
+          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
+        })
+        expect(HOST_REMOVE_FAILED_MESSAGE).toBe('The host could not be removed. Try again.')
+        expect(errorSpy).toHaveBeenCalledWith(removeHostError)
+      })
+
+      it('reads an untagged error with the not-found text as a failure, since only the code says the host is gone', async () => {
+        const user = setupUser()
+        removeHostError = new Error('Host with id 1 not found')
+        await confirmRemoval(user)
+        await waitFor(() => {
+          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
+        })
+      })
+
+      it('says the dashboard is unreachable when the request never reached it', async () => {
+        const user = setupUser()
+        removeHostError = new TypeError('Failed to fetch')
+        await confirmRemoval(user)
+        await waitFor(() => {
+          expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'error' }])
+        })
+      })
+
+      it('falls back to its own copy when the removal fails without an Error', async () => {
+        const user = setupUser()
+        removeHostError = 'boom'
+        await confirmRemoval(user)
+        await waitFor(() => {
+          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
+        })
       })
     })
 
-    it('words a host that is already gone as that, not as the server text', async () => {
+    it('drops a host that was already removed elsewhere and confirms it', async () => {
       const user = setupUser()
-      removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
-      await confirmRemoval(user)
+      removeHostError = new TaggedServerError('host_not_found', 'reworded by the server')
+      renderCard()
+      await screen.findByText('server1')
+      const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
+      await user.click(screen.getByLabelText('remove host'))
+      await user.click(screen.getByRole('button', { name: 'Remove' }))
       await waitFor(() => {
-        expect(toasts).toEqual([{ message: HOST_GONE_MESSAGE, severity: 'error' }])
+        expect(toasts).toEqual([{ message: 'Host removed', severity: 'success' }])
       })
-      expect(HOST_GONE_MESSAGE).toBe('That host is no longer there to remove. Refresh to see the current state.')
-    })
-
-    it('falls back to a plain message when the removal fails without an Error', async () => {
-      const user = setupUser()
-      removeHostError = 'boom'
-      await confirmRemoval(user)
-      await waitFor(() => {
-        expect(toasts).toEqual([{ message: 'Failed to remove host', severity: 'error' }])
-      })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['managed-hosts'] })
     })
 
     async function saveEdit(user: TestUser) {
@@ -1199,7 +1235,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
-    removeHostError = new TaggedServerError('host_not_pending', 'Host server1 is no longer pending')
+    removeHostError = new TaggedServerError('host_not_pending', 'reworded by the server')
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
@@ -1211,6 +1247,26 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     expect(toasts).toEqual([])
   })
 
+  it('Reset reads an untagged error with the no-longer-pending text as a failure, since only the code makes it a no-op', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const user = setupUser()
+      renderCard()
+      await user.type(screen.getByLabelText('Host Name'), 'newhost')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitForPendingHost()
+      removeHostError = new Error('Host server1 is no longer pending')
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      await waitFor(() => {
+        expect(toasts).toEqual([
+          { message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' },
+        ])
+      })
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   it('a rename treats a no-longer-pending stale record as gone and still creates the renamed one', async () => {
     const user = setupUser()
     renderCard()
@@ -1218,7 +1274,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    removeHostError = new TaggedServerError('host_not_pending', 'Host host-a is no longer pending')
+    removeHostError = new TaggedServerError('host_not_pending', 'reworded by the server')
     await user.clear(screen.getByLabelText('Host Name'))
     await user.type(screen.getByLabelText('Host Name'), 'host-b')
     await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -1241,7 +1297,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
-    removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
+    removeHostError = new TaggedServerError('host_not_found', 'reworded by the server')
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
@@ -1257,7 +1313,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
     await user.click(screen.getByRole('button', { name: 'Back' }))
-    removeHostError = new TaggedServerError('host_not_found', 'Host with id 1 not found')
+    removeHostError = new TaggedServerError('host_not_found', 'reworded by the server')
     await user.clear(screen.getByLabelText('Host Name'))
     await user.type(screen.getByLabelText('Host Name'), 'host-b')
     await user.click(screen.getByRole('button', { name: 'Next' }))

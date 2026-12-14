@@ -10,9 +10,10 @@ import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import {
   HOST_CREATE_FAILED_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
+  HOST_REMOVE_FAILED_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
   HOST_VERIFY_FAILED_MESSAGE,
-  hostRemovalFailureMessage,
+  isHostGone,
   isHostRemovalNoOp,
   pendingHostDiscardFailedMessage,
   serverFailureCopy,
@@ -175,13 +176,18 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   }
 
   const removeMutation = useMutation({
-    mutationFn: (hostId: number) => removeHost({ data: { hostId } }),
+    mutationFn: (hostId: number) =>
+      removeHost({ data: { hostId } }).catch((err: unknown) => {
+        // Removed from another tab or session first, which is the outcome the operator asked for.
+        if (!isHostGone(err)) throw err
+        return { success: true }
+      }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
       showToast('Host removed', 'success')
     },
     onError: (err: unknown) => {
-      showToast(hostRemovalFailureMessage(err), 'error')
+      showToast(serverFnErrorMessage(err, HOST_REMOVE_FAILED_MESSAGE), 'error')
     },
   })
 

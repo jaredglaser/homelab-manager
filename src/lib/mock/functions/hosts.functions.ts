@@ -92,13 +92,14 @@ export async function updateHost(data: {
   };
 }
 
-/** Intentionally stateless: never mutates mockHosts, but mirrors the server's expectStatus guard so demo mode behaves like production. */
+/** Intentionally stateless: never mutates mockHosts, but mirrors the server's refusals so demo mode behaves like production. */
 export async function removeHost(data: {
   hostId: number;
   expectStatus?: 'pending';
 }): Promise<{ success: boolean }> {
   const host = mockHosts.find((h) => h.id === data.hostId);
-  if (data.expectStatus && host && host.status !== data.expectStatus) {
+  if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
+  if (data.expectStatus && host.status !== data.expectStatus) {
     throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
   return { success: true };

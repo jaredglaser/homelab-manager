@@ -16,9 +16,7 @@ export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try 
 
 export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved. Try again.';
 
-export const HOST_REMOVE_FAILED_MESSAGE = 'Failed to remove host';
-
-export const HOST_GONE_MESSAGE = 'That host is no longer there to remove. Refresh to see the current state.';
+export const HOST_REMOVE_FAILED_MESSAGE = 'The host could not be removed. Try again.';
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
@@ -41,14 +39,13 @@ export function serverFnErrorMessage(err: unknown, fallback: string): string {
   return err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : fallback;
 }
 
-export function isHostRemovalNoOp(err: unknown): boolean {
-  return err instanceof TaggedServerError && (err.code === 'host_not_found' || err.code === 'host_not_pending');
+export function isHostGone(err: unknown): boolean {
+  return err instanceof TaggedServerError && err.code === 'host_not_found';
 }
 
-/** What the operator reads when a host removal fails. An unrecognized failure keeps the server's own text. */
-export function hostRemovalFailureMessage(err: unknown): string {
-  if (isHostRemovalNoOp(err)) return HOST_GONE_MESSAGE;
-  return err instanceof Error ? err.message : HOST_REMOVE_FAILED_MESSAGE;
+/** A pending-host discard is a no-op when the row is already gone or has stopped being pending. */
+export function isHostRemovalNoOp(err: unknown): boolean {
+  return isHostGone(err) || (err instanceof TaggedServerError && err.code === 'host_not_pending');
 }
 
 export interface ServerFailureCopyOptions {
