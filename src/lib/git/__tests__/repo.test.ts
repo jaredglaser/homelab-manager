@@ -289,7 +289,7 @@ describe('commitFiles callback runs inside lock (issue #98)', () => {
         const current = existingFiles.get('manifest.yaml') ?? 'stacks: {}\n';
         const parsed = (yaml.load(current) as { stacks?: Record<string, unknown> } | null) ?? { stacks: {} };
         parsed.stacks = { ...(parsed.stacks ?? {}), [stackName]: { host, autoDeploy: true } };
-        const updated = yaml.dump(parsed, { indent: 2, sortKeys: true });
+        const updated = yaml.dump(parsed, { indent: 2 });
         return {
           files: [
             { path: `${stackName}/docker-compose.yml`, content: `# ${stackName} compose\n` },

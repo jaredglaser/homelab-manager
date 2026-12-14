@@ -61,8 +61,23 @@ export function serializeManifest(manifest: StackManifest): string {
     indent: 2,
     lineWidth: -1,
     noRefs: true,
-    sortKeys: true,
+    transform: sortMappingKeys,
   });
+}
+
+function sortMappingKeys(documents: yaml.Document[]): void {
+  yaml.visit(documents, (node) => {
+    if (node.kind === 'mapping') node.items.sort((a, b) => compareKeys(scalarKey(a.key), scalarKey(b.key)));
+  });
+}
+
+function scalarKey(node: yaml.Node): string {
+  return node.kind === 'scalar' ? node.value : '';
+}
+
+function compareKeys(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /**
