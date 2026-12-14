@@ -162,7 +162,7 @@ User's Browser --UI edit--> homelab-manager commits ----------------> Deploy Pip
 
 ### Managed Hosts & Agent Architecture
 
-Hosts are registered via the Settings UI and stored in the `managed_hosts` database table with agent connection details and capabilities (docker). A `zfs` flag left from before ZFS moved to SSH only shows a notice on the Hosts page.
+Hosts are registered via the Settings UI and stored in the `managed_hosts` database table with agent connection details and capabilities (docker).
 
 **Collector creation** (`src/worker/collector-factory.ts`):
 - `resolveAgentUrl()`: rewrites localhost agent URLs to Docker-internal hostnames via `WORKER_LOCALHOST_AGENT` env var

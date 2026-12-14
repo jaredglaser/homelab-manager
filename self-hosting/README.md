@@ -218,7 +218,7 @@ Docker monitoring works through agent sidecars. Deploy the agent container on ea
 
 ### ZFS Monitoring
 
-The worker reads each ZFS node over SSH, with a key the app generates for that node. It runs two read-only commands and nothing else: `zpool_influxdb --no-histograms` once a second for the counters, and `zpool status -j --json-int` every 5 seconds for the layout, device groups, cache and spares. Both ship with OpenZFS 2.3 and 2.4 (Proxmox VE 9.0 to 9.3). The Docker agent no longer reads ZFS.
+The worker reads each ZFS node over SSH, with a key the app generates for that node. It runs two read-only commands and nothing else: `zpool_influxdb --no-histograms` once a second for the counters, and `zpool status -j --json-int` every 5 seconds for the layout, device groups, cache and spares. Both ship with OpenZFS 2.3 and 2.4 (Proxmox VE 9.0 to 9.3).
 
 The worker and the dashboard both need to reach each node's SSH port: the worker collects, and the dashboard runs the connect and verify steps.
 
@@ -240,8 +240,6 @@ Then select **I ran it, connect**. The dashboard reads the host key without logg
 **When a node's host key changes**, the app reads nothing from it and the node shows a notice on the Hosts and ZFS pages. It retries every 5 minutes, so a node that comes back with the confirmed key collects again on its own. If you reinstalled the node, run the setup script again (its last line prints the new fingerprint) and select **Confirm new key** on the node's row. If you did not, something may be impersonating the node: do not confirm.
 
 **Remove a node** from its row. Collection stops at once and its stored history is kept. To revoke the key on the node, run `userdel hlm` there.
-
-A Docker agent registered with the old ZFS capability shows a notice on the Hosts page. Its ZFS mounts and `HLM_ZFS_*` variables are no longer used and can be removed from its compose file. Add the machine as a ZFS node instead. Rows the agent wrote keep their host name, so a node added under the same name continues their history.
 
 ### Proxmox VE Monitoring
 
