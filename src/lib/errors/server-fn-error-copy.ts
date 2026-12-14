@@ -43,7 +43,6 @@ export function isHostGone(err: unknown): boolean {
   return err instanceof TaggedServerError && err.code === 'host_not_found';
 }
 
-/** A pending-host discard is a no-op when the row is already gone or has stopped being pending. */
 export function isHostRemovalNoOp(err: unknown): boolean {
   return isHostGone(err) || (err instanceof TaggedServerError && err.code === 'host_not_pending');
 }

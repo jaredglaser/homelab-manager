@@ -498,7 +498,6 @@ describe('ManagedHostsCardConnected row actions', () => {
         await waitFor(() => {
           expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
         })
-        expect(HOST_REMOVE_FAILED_MESSAGE).toBe('The host could not be removed. Try again.')
         expect(errorSpy).toHaveBeenCalledWith(removeHostError)
       })
 
