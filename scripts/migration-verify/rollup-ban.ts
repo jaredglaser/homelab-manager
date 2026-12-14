@@ -272,3 +272,128 @@ export function rollupProblems(before: RollupSnapshot, after: RollupSnapshot, go
   }
   return problems;
 }
+
+const IDENTIFIER_CHAR = /[A-Za-z0-9_$\u0080-\uFFFF]/;
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/y;
+
+/**
+ * A comment becomes one space, so it cannot split `DROP MATERIALIZED VIEW`. A quoted run is copied whole,
+ * so `--` inside a string, a quoted name or a dollar-quoted body is not a comment.
+ */
+function withoutComments(sql: string): string {
+  let out = '';
+  let i = 0;
+  while (i < sql.length) {
+    const two = sql.slice(i, i + 2);
+    const before = i > 0 ? sql[i - 1] : '';
+    if (two === '--') {
+      const end = sql.slice(i).search(/[\r\n]/);
+      i = end === -1 ? sql.length : i + end;
+      out += ' ';
+    } else if (two === '/*') {
+      let depth = 1;
+      i += 2;
+      while (i < sql.length && depth > 0) {
+        const pair = sql.slice(i, i + 2);
+        if (pair === '/*') {
+          depth += 1;
+          i += 2;
+        } else if (pair === '*/') {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      out += ' ';
+    } else if (sql[i] === "'" || sql[i] === '"') {
+      const quote = sql[i];
+      const escapes = quote === "'" && /^[eE]$/.test(before) && !IDENTIFIER_CHAR.test(sql[i - 2] ?? '');
+      let j = i + 1;
+      while (j < sql.length) {
+        if (escapes && sql[j] === '\\') j += 2;
+        else if (sql[j] !== quote) j += 1;
+        else if (sql[j + 1] === quote) j += 2;
+        else break;
+      }
+      out += sql.slice(i, j + 1);
+      i = j + 1;
+    } else if (sql[i] === '$' && !IDENTIFIER_CHAR.test(before) && matchesAt(DOLLAR_QUOTE, sql, i)) {
+      const tag = sql.slice(i, DOLLAR_QUOTE.lastIndex);
+      const close = sql.indexOf(tag, DOLLAR_QUOTE.lastIndex);
+      const end = close === -1 ? sql.length : close + tag.length;
+      out += sql.slice(i, end);
+      i = end;
+    } else {
+      out += sql[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+function matchesAt(pattern: RegExp, text: string, at: number): boolean {
+  pattern.lastIndex = at;
+  return pattern.test(text);
+}
+
+const DROP_MATERIALIZED_VIEW = /\bDROP\s+MATERIALIZED\s+VIEW\b(?:\s+IF\s+EXISTS\b)?/gi;
+const IDENTIFIER = /\s*(?:[uU]&"((?:[^"]|"")*)"|"((?:[^"]|"")*)"|([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_$\u0080-\uFFFF]*))/y;
+const COMMA = /\s*,/y;
+const DOT = /\s*\./y;
+
+/** The default `\\`, `\XXXX` and `\+XXXXXX` escapes of a `U&"..."` name, read left to right. An `UESCAPE` clause is not read. Null when an escape is out of range, which PostgreSQL rejects. */
+function unescapeUnicode(name: string): string | null {
+  const outOfRange: string[] = [];
+  const decoded = name.replaceAll(/\\(?:(\\)|\+([0-9a-fA-F]{6})|([0-9a-fA-F]{4}))/g, (all, _backslash: string | undefined, long: string | undefined, short: string | undefined) => {
+    if (long === undefined && short === undefined) return '\\';
+    const code = Number.parseInt(long ?? short ?? '0', 16);
+    if (code > 0x10ffff) {
+      outOfRange.push(all);
+      return '';
+    }
+    return String.fromCodePoint(code);
+  });
+  return outOfRange.length === 0 ? decoded : null;
+}
+
+/** PostgreSQL folds an unquoted identifier to lower case and keeps a quoted one as written. */
+function readIdentifier(sql: string, at: number): { name: string; end: number } | null {
+  IDENTIFIER.lastIndex = at;
+  const match = IDENTIFIER.exec(sql);
+  if (!match) return null;
+  const unquote = (name: string) => name.replaceAll('""', '"');
+  const name = match[3] ? match[3].toLowerCase() : match[1] ? (unescapeUnicode(unquote(match[1])) ?? '') : unquote(match[2]);
+  return { name, end: IDENTIFIER.lastIndex };
+}
+
+/**
+ * The `candidates` that a `DROP MATERIALIZED VIEW` in `sql` names, unqualified or in `public`.
+ * A name inside a string literal still counts: a dynamic `EXECUTE 'DROP ...'` is a real drop, and a
+ * false positive only runs a scenario that would otherwise be skipped.
+ */
+export function droppedViews(sql: string, candidates: ReadonlySet<string>): string[] {
+  const text = withoutComments(sql);
+  const dropped = new Set<string>();
+  for (const drop of text.matchAll(DROP_MATERIALIZED_VIEW)) {
+    let at = drop.index + drop[0].length;
+    for (;;) {
+      const parts: string[] = [];
+      let part = readIdentifier(text, at);
+      while (part) {
+        parts.push(part.name);
+        at = part.end;
+        DOT.lastIndex = at;
+        if (!DOT.test(text)) break;
+        part = readIdentifier(text, DOT.lastIndex);
+      }
+      const unqualified = parts.length === 1 || (parts.length === 2 && parts[0] === 'public');
+      const name = parts.at(-1);
+      if (unqualified && name !== undefined && candidates.has(name)) dropped.add(name);
+      COMMA.lastIndex = at;
+      if (!parts.length || !COMMA.test(text)) break;
+      at = COMMA.lastIndex;
+    }
+  }
+  return [...dropped].sort((a, b) => a.localeCompare(b));
+}

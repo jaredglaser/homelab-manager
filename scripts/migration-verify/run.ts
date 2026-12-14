@@ -80,7 +80,7 @@ import {
   readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { describeRestoreMode, migrationNumber, restoreModeRefusal, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import { describeRestoreMode, droppedViews, migrationNumber, restoreModeRefusal, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
 import type { DatabaseSetting, GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
 import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY, ZFS_LEGACY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
@@ -424,9 +424,7 @@ function droppedRollups(added: string[]): string[] {
   const dropped = new Set<string>();
   for (const file of added) {
     const sql = readFileSync(join(REPO_ROOT, 'migrations', file), 'utf-8');
-    for (const match of sql.matchAll(/DROP\s+MATERIALIZED\s+VIEW\s+(?:IF\s+EXISTS\s+)?(\w+)/gi)) {
-      if (candidates.has(match[1])) dropped.add(match[1]);
-    }
+    for (const view of droppedViews(sql, candidates)) dropped.add(view);
   }
   return [...dropped].sort((a, b) => a.localeCompare(b));
 }
