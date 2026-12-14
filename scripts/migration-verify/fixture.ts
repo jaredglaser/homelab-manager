@@ -120,6 +120,15 @@ export const UNIFY_ORPHAN = {
   seededIcon: 'orphan-icon',
 };
 
+/**
+ * The oldest age is past 3 years, so a rollup delete or drop_chunks with a cutoff up to 3 years old loses seeded rows.
+ * A host of its own keeps these rows out of every probe and row count.
+ */
+export const ROLLUP_HISTORY = {
+  host: 'ci-history',
+  ageDays: [365, 1125],
+} as const;
+
 export const ZFS_ENTITIES = [
   { entity: 'ci-tank', entityType: 'pool', indent: 0 },
   { entity: 'mirror-0', entityType: 'vdev', indent: 2 },

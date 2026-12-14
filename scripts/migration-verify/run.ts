@@ -3,16 +3,24 @@
  * Runs migrations/ against a real TimescaleDB and asserts the result.
  *
  * Scenarios:
- *   fresh       apply every migration to an empty database, assert the schema
+ *   fresh       apply every migration to an empty database, assert the schema, and that each
+ *               migration numbered 056 or later, applied alone, left every rollup on a scheduled,
+ *               unpaused refresh with the settings it had, and restore mode off
  *   upgrade     apply the merge-base migrations, seed data, apply the rest with the job
  *               scheduler stopped, refresh the rollups and run every policy job itself, assert
- *               nothing was lost and the aggregation rules and retention still hold
+ *               nothing was lost and the aggregation rules and retention still hold, and that no
+ *               migration numbered 056 or later, applied one at a time, dropped, recreated or emptied a
+ *               rollup that held rows, gave an hourly one retention, or paused, unscheduled or
+ *               changed a rollup's refresh policy, or turned restore mode on for the database
  *   idempotent  apply the full set twice, assert the second run applies nothing
  *   refresh-race  apply the merge-base migrations with the scheduler running, hold the stats
  *               aggregates' locks, start the refresh policy of every `_1m` rollup the new
  *               migrations drop so each registers its window and waits on them, delete those
  *               window rows in a second transaction, apply the new migrations, and commit the
  *               delete once they wait on it
+ *
+ * Every scenario that applies a migration refuses to start while a role-wide setting turns restore mode on, and fails when its
+ * migrations leave one on, after putting each back to its value at the start, even when the scenario threw.
  *
  * The idempotent scenario relies on the migration ledger, so it cannot observe
  * whether an individual statement tolerates re-execution. That only matters if
@@ -26,7 +34,8 @@
  * migrations directory relative to itself, so the pre-upgrade state is produced
  * by the runner as it existed at the base commit rather than by a reimplementation.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from 'pg';
@@ -39,7 +48,9 @@ import {
   assertCumulativeCounters,
   assertHourlyAverageViews,
   assertIdleContainerIdentity,
+  assertKeptVersionsRead,
   assertNullMetricDilution,
+  assertRollupsReadable,
   assertRateRollupMatchesRaw,
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
@@ -62,9 +73,16 @@ import {
   assertZfsNodeVerify,
   assertZfsLastSample,
   captureRowCounts,
+  captureSourceColumns,
+  fillAddedSourceColumns,
+  readGovernedRollups,
+  readDatabaseSettings,
+  readPolicyJobs,
 } from './assertions';
 import { Checks } from './checks';
-import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ZFS_LEGACY } from './fixture';
+import { describeRestoreMode, migrationNumber, restoreModeRefusal, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
+import type { DatabaseSetting, GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
+import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY, ZFS_LEGACY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
 
@@ -82,7 +100,26 @@ const ACKNOWLEDGED_REMOVALS = ['013_stack_status.sql', '019_drop_stack_status.sq
 async function main(): Promise<void> {
   const scenario = process.argv[2];
   await waitForDatabase();
+  const server = createPool('postgres');
+  const settingsAtStart = await readDatabaseSettings(server);
+  let failure: Error | null = null;
+  try {
+    await runScenario(scenario);
+  } catch (err) {
+    failure = err instanceof Error ? err : new Error(String(err));
+  }
+  const leftOn = restoreModeTurnedOn(settingsAtStart, await readDatabaseSettings(server)).filter(setting => setting.everyDatabase);
+  await resetRoleRestoreMode(server, leftOn, settingsAtStart);
+  await server.end();
+  if (failure !== null) throw failure;
+  if (leftOn.length > 0) {
+    throw new Error(
+      `[${scenario}] the migrations left a role-wide setting behind: ${leftOn.map(describeRestoreMode).join('; ')}. It stops the job scheduler after a restart, so it has been put back to its value before the run.`
+    );
+  }
+}
 
+async function runScenario(scenario: string): Promise<void> {
   switch (scenario) {
     case 'fresh':
       await runFresh();
@@ -105,14 +142,18 @@ async function runFresh(): Promise<void> {
   const checks = new Checks('fresh');
   const pool = await freshDatabase('fresh');
   try {
+    const files = migrationFiles(REPO_ROOT);
+    await applyCheckingRollupRule(pool, checks, files, files);
     await runMigrations(asDatabaseClient(pool));
 
     const applied = await appliedMigrations(pool);
-    checks.sameSet('every migration file was applied', applied, migrationFiles(REPO_ROOT));
+    checks.sameSet('every migration file was applied', applied, files);
 
     await assertSchema(pool, checks);
     await assertReadInvariantConstraints(pool, checks);
     await assertAggregateRegistry(pool, checks);
+    assertRollupsReadable(checks, (await readGovernedRollups(pool)).unreadable);
+    await assertKeptVersionsRead(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
     await assertZfsNodeVerify(pool, checks);
@@ -160,12 +201,14 @@ async function runUpgrade(): Promise<void> {
     checks.sameSet('base revision applied its own migrations', ledgerBefore, baseFiles);
 
     await seed(pool);
+    const baseColumns = await captureSourceColumns(pool);
     const before = await captureRowCounts(pool);
     console.info(`[upgrade] seeded ${Object.values(before).reduce((a, b) => a + b, 0)} rows`);
 
     // The head migrations add retention, which would drop the seeded history mid-assertion, and a
     // scheduled drop of a compressed chunk takes its locks in the opposite order to a query reading it.
     await stopBackgroundJobs(pool);
+    await applyCheckingRollupRule(pool, checks, headFiles, added);
     await runMigrations(asDatabaseClient(pool));
     const ledgerAfter = await appliedMigrations(pool);
     checks.containsAll('head migrations are all recorded', ledgerAfter, headFiles);
@@ -188,16 +231,18 @@ async function runUpgrade(): Promise<void> {
       await assertNullInvariantRepair(pool, checks);
     }
     await assertIdleContainerIdentity(pool, checks);
+    await fillAddedSourceColumns(pool, checks, baseColumns);
 
     // Seeded only now: the base schema has no rate columns. After the row-count snapshot, so the
     // preserved-row checks compare like with like.
     await seedProxmoxRates(pool);
 
-    await refreshRollups(pool);
+    assertRollupsReadable(checks, (await refreshRollups(pool)).unreadable);
 
     // Registry and column coverage first: they name the views every later assertion queries by
     // interpolation, so a missing or renamed one reports as a failed check instead of a throw.
     await assertAggregateRegistry(pool, checks);
+    await assertKeptVersionsRead(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertRollupsMaterialized(pool, checks);
     await assertWeightedRollup(pool, checks);
@@ -438,16 +483,96 @@ async function migrationWaitsOn(
   return false;
 }
 
-/** The refresh policies only reach 6 hours and 3 days back, so the seeded history is rolled up here. */
-async function refreshRollups(pool: Pool): Promise<void> {
-  for (const source of ['docker_stats', 'zfs_stats', 'proxmox_stats']) {
-    for (const [view, from] of [[`${source}_1m`, source], [`${source}_1h`, `${source}_1m`]]) {
-      const start = await pool.query<{ start: Date | null }>(`SELECT min(time) AS start FROM ${from}`);
+/** The refresh policies only reach 6 hours and 3 days back, so every rollup is refreshed over all of its source here, parents first. */
+async function refreshRollups(pool: Pool): Promise<{ governed: GovernedRollup[]; unreadable: string[] }> {
+  const { governed, unreadable } = await readGovernedRollups(pool);
+  for (const rollup of governed) {
+    if (!rollup.readable || rollup.sourceTimeColumn === null || rollup.bucketSeconds === null) continue;
+    try {
+      // A refresh rounds its window in to whole buckets, so a window opening at the oldest row skips that row's bucket.
+      const start = await pool.query<{ start: Date | null }>(
+        `SELECT min(${rollup.sourceTimeColumn}) - make_interval(secs => 2 * $1::float8) AS start FROM ${rollup.source}`,
+        [rollup.bucketSeconds]
+      );
       const startAt = start.rows[0]?.start;
       if (!startAt) continue;
       // A bind parameter would send the CALL over the extended protocol, inside a transaction block.
-      await pool.query(`CALL refresh_continuous_aggregate('${view}', '${startAt.toISOString()}'::timestamptz, now())`);
+      await pool.query(`CALL refresh_continuous_aggregate('${rollup.view.replaceAll("'", "''")}', '${startAt.toISOString()}'::timestamptz, now())`);
+    } catch (error) {
+      unreadable.push(`${rollup.view} could not be refreshed: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+  return { governed, unreadable };
+}
+
+/** Every chunk here is created during the run, so without this a `created_before` cutoff as short as an hour matches none of them. */
+async function backdateChunkCreation(pool: Pool, governed: readonly GovernedRollup[]): Promise<void> {
+  await pool.query(
+    `UPDATE _timescaledb_catalog.chunk c SET creation_time = now() - make_interval(days => $2)
+     FROM _timescaledb_catalog.hypertable h
+     WHERE c.hypertable_id = h.id AND format('%I.%I', h.schema_name, h.table_name) = ANY($1::text[])`,
+    [[...new Set(governed.flatMap(rollup => [rollup.root, rollup.materialization]))], Math.max(...ROLLUP_HISTORY.ageDays)]
+  );
+}
+
+async function readRollupStates(pool: Pool, governed: readonly GovernedRollup[]): Promise<Map<string, RollupState>> {
+  const states = new Map<string, RollupState>();
+  for (const rollup of governed) {
+    const count = await pool.query<{ rows: string }>(`SELECT count(*) AS rows FROM ${rollup.materialization}`);
+    states.set(rollup.materialization, { view: rollup.view, root: rollup.root, rows: Number(count.rows[0]?.rows) });
+  }
+  return states;
+}
+
+/** Refreshes every rollup over all of its source first, so a migration that empties one has rows to lose. */
+async function captureRollups(pool: Pool): Promise<{ snapshot: RollupSnapshot; unreadable: string[] }> {
+  const { governed, unreadable } = await refreshRollups(pool);
+  await backdateChunkCreation(pool, governed);
+  return { snapshot: { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) }, unreadable };
+}
+
+/**
+ * Applies the chosen head migrations through the head's own runner, pointed at a directory holding only
+ * those files, so a pre-rule rebuild is not blamed on a later file and each later file is checked alone.
+ */
+async function applyHeadMigrations(headFiles: readonly string[], include: (file: string) => boolean, db: DatabaseClient): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), 'migration-verify-'));
+  try {
+    for (const file of headFiles.filter(include)) {
+      symlinkSync(join(REPO_ROOT, 'migrations', file), join(scratch, file));
+    }
+    await runMigrations(db, scratch);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Applies the files before the rule together, then each later one from `files` alone, checking every rollup after it. */
+async function applyCheckingRollupRule(pool: Pool, checks: Checks, headFiles: readonly string[], files: readonly string[]): Promise<void> {
+  const governedFiles = files.filter(file => migrationNumber(file) >= ROLLUP_RULE_STARTS_AT);
+  if (governedFiles.length === 0) return;
+  await applyHeadMigrations(headFiles, file => migrationNumber(file) < ROLLUP_RULE_STARTS_AT, asDatabaseClient(pool));
+  for (const file of governedFiles) {
+    const before = await captureRollups(pool);
+    const settingsBefore = await readDatabaseSettings(pool);
+    await applyHeadMigrations(headFiles, name => name <= file, asDatabaseClient(pool));
+    const restoreMode = restoreModeTurnedOn(settingsBefore, await readDatabaseSettings(pool));
+    await resetRoleRestoreMode(pool, restoreMode, settingsBefore);
+    const { governed, unreadable } = await readGovernedRollups(pool);
+    const after = { states: await readRollupStates(pool, governed), jobs: await readPolicyJobs(pool) };
+    const problems = [
+      ...new Set([...before.unreadable, ...rollupProblems(before.snapshot, after, governed), ...unreadable, ...restoreMode.map(describeRestoreMode)]),
+    ];
+    checks.record(`${file} keeps every stats rollup, its rows and its refresh policy, and restore mode off`, problems.length === 0, problems.join('; '));
+    if (problems.length > 0) checks.report();
+  }
+}
+
+/** A role-wide setting outlives the test database, so one a failing file turned on would stop every scheduler on the server after its next restart. */
+async function resetRoleRestoreMode(pool: Pool, turnedOn: readonly RestoreModeSetting[], before: readonly DatabaseSetting[]): Promise<void> {
+  for (const setting of turnedOn) {
+    const command = restoreModeResetCommand(setting, before);
+    if (command !== null) await pool.query(command);
   }
 }
 
@@ -516,10 +641,32 @@ function assertRetentionOutcome(before: OldRowCounts, after: OldRowCounts, check
   checks.equal('_1h kept every row older than 30 days', after.hourly, before.hourly);
 }
 
+async function readServerRestoreMode(pool: Pool): Promise<string | null> {
+  try {
+    const result = await pool.query<{ setting: string | null }>(
+      `SELECT setting FROM pg_file_settings WHERE name = 'timescaledb.restoring' AND error IS NULL ORDER BY seqno DESC LIMIT 1`
+    );
+    return result.rows[0]?.setting ?? null;
+  } catch {
+    return null;
+  }
+}
+
 async function freshDatabase(suffix: string): Promise<Pool> {
   const name = `${DB_PREFIX}_${suffix}`;
   await recreateDatabase(name);
-  return createPool(name);
+  const pool = createPool(name);
+  // Restore mode switches TimescaleDB's hooks off, so the first continuous aggregate fails with a parser error that names nothing.
+  const session = await pool.query<{ restoring: string | null; role: string }>(
+    `SELECT current_setting('timescaledb.restoring', true) AS restoring, current_user::text AS role`
+  );
+  const { restoring, role } = session.rows[0] ?? { restoring: null, role: 'unknown' };
+  const refusal = restoreModeRefusal(role, restoring === 'on', await readDatabaseSettings(pool), await readServerRestoreMode(pool));
+  if (refusal !== null) {
+    await pool.end();
+    throw new Error(refusal);
+  }
+  return pool;
 }
 
 async function loadBaseRunner(baseRoot: string): Promise<MigrationRunner> {
