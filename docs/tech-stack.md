@@ -12,7 +12,7 @@
 | **Tables** | [TanStack Table](https://tanstack.com/table) | Headless table engine behind the shared DataTable (CSS Grid rows) |
 | **Forms** | [react-hook-form](https://react-hook-form.com) + [zod](https://zod.dev) | Form state, with input checked against the same schemas the server uses |
 | **Toasts** | [sonner](https://sonner.emilkowal.ski) | Toast notifications |
-| **Docker** | [Dockerode](https://github.com/apocas/dockerode) | Docker Engine API client |
+| **Docker** | [Dockerode](https://github.com/apocas/dockerode) | Docker Engine API client, in the agent only |
 | **Git** | [isomorphic-git](https://isomorphic-git.org/) | Server-side git operations for stack repository management |
 | **Crypto** | [jose](https://github.com/panva/jose) | JWE at-rest encryption for stack secrets and per-agent private keys; Ed25519 JWT signing for agent auth |
 | **Code Editor** | [Monaco Editor](https://microsoft.github.io/monaco-editor/) + [monaco-yaml](https://github.com/remcohaszing/monaco-yaml) | In-app YAML editor for Docker Compose files with schema validation |
