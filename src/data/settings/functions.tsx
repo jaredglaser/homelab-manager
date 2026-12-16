@@ -4,7 +4,7 @@ import { authMiddleware } from '@/middleware/auth-middleware';
 import { roleMiddleware } from '@/lib/auth/role-middleware';
 import { updateSettingSchema, updateUserSettingSchema } from '@/data/settings/schemas';
 
-export const updateSetting = createServerFn()
+export const updateSetting = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator'), databaseMiddleware])
   .validator(updateSettingSchema)
   .handler(async ({ context, data }): Promise<void> => {
