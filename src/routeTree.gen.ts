@@ -26,7 +26,6 @@ import { Route as ApiAuthCallbackRouteImport } from './routes/api/auth/callback'
 import { Route as ApiAuthLoginRouteImport } from './routes/api/auth/login'
 import { Route as ApiAuthLogoutRouteImport } from './routes/api/auth/logout'
 import { Route as ApiGitSplatRouteImport } from './routes/api/git.$'
-import { Route as StacksHostHostNameRouteImport } from './routes/stacks/host.$hostName'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -113,11 +112,6 @@ const ApiGitSplatRoute = ApiGitSplatRouteImport.update({
   path: '/api/git/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const StacksHostHostNameRoute = StacksHostHostNameRouteImport.update({
-  id: '/host/$hostName',
-  path: '/host/$hostName',
-  getParentRoute: () => StacksRoute,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -137,7 +131,6 @@ export interface FileRoutesByFullPath {
   '/api/auth/login': typeof ApiAuthLoginRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/git/$': typeof ApiGitSplatRoute
-  '/stacks/host/$hostName': typeof StacksHostHostNameRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -156,7 +149,6 @@ export interface FileRoutesByTo {
   '/api/auth/login': typeof ApiAuthLoginRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/git/$': typeof ApiGitSplatRoute
-  '/stacks/host/$hostName': typeof StacksHostHostNameRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -177,7 +169,6 @@ export interface FileRoutesById {
   '/api/auth/login': typeof ApiAuthLoginRoute
   '/api/auth/logout': typeof ApiAuthLogoutRoute
   '/api/git/$': typeof ApiGitSplatRoute
-  '/stacks/host/$hostName': typeof StacksHostHostNameRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -199,7 +190,6 @@ export interface FileRouteTypes {
     | '/api/auth/login'
     | '/api/auth/logout'
     | '/api/git/$'
-    | '/stacks/host/$hostName'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -218,7 +208,6 @@ export interface FileRouteTypes {
     | '/api/auth/login'
     | '/api/auth/logout'
     | '/api/git/$'
-    | '/stacks/host/$hostName'
   id:
     | '__root__'
     | '/'
@@ -238,7 +227,6 @@ export interface FileRouteTypes {
     | '/api/auth/login'
     | '/api/auth/logout'
     | '/api/git/$'
-    | '/stacks/host/$hostName'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -379,13 +367,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGitSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/stacks/host/$hostName': {
-      id: '/stacks/host/$hostName'
-      path: '/host/$hostName'
-      fullPath: '/stacks/host/$hostName'
-      preLoaderRoute: typeof StacksHostHostNameRouteImport
-      parentRoute: typeof StacksRoute
-    }
   }
 }
 
@@ -403,13 +384,11 @@ const DockerRouteWithChildren =
 interface StacksRouteChildren {
   StacksStackNameRoute: typeof StacksStackNameRoute
   StacksIndexRoute: typeof StacksIndexRoute
-  StacksHostHostNameRoute: typeof StacksHostHostNameRoute
 }
 
 const StacksRouteChildren: StacksRouteChildren = {
   StacksStackNameRoute: StacksStackNameRoute,
   StacksIndexRoute: StacksIndexRoute,
-  StacksHostHostNameRoute: StacksHostHostNameRoute,
 }
 
 const StacksRouteWithChildren =

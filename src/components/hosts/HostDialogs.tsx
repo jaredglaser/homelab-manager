@@ -13,7 +13,7 @@ import {
 import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { agentUrlSchema } from '@/data/hosts/schemas'
-import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 
@@ -48,7 +48,7 @@ export function RemoveDialog({ open, hostName, isRemoving, onConfirm, onClose }:
 
 interface EditDialogProps {
   open: boolean
-  host: HostListItem | null
+  host: Pick<AgentInventoryEntry, 'id' | 'name' | 'agentUrl'> | null
   isUpdating: boolean
   /** Settles with the server's refusal, or null once saved. */
   onConfirm: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>

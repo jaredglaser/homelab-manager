@@ -72,6 +72,8 @@ export interface AgentInventoryEntry {
   agentUrl: string;
   capabilities: HostCapabilities;
   status: AgentInventoryStatus;
+  /** True until the host is first verified. A failed probe leaves it true, so `status` alone cannot say it. */
+  pending: boolean;
   /** Last version the agent reported, null when it never reported one. */
   version: string | null;
   agentImage: string | null;
@@ -122,6 +124,7 @@ export function buildStoredAgentInventoryEntry(host: ManagedHost, now: Date = ne
     agentUrl: host.agentUrl,
     capabilities: host.capabilities ?? {},
     status: inventoryStatus(host, host.failure?.code ?? null),
+    pending: host.status === 'pending',
     version: host.agentVersion ?? null,
     agentImage: host.agentImage,
     agentImageTag: host.agentImageTag,

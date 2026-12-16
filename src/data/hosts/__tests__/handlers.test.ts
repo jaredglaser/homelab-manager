@@ -7,7 +7,6 @@ import type { JWK } from 'jose';
 import type { HostHandlerDeps, HostRepo, KeypairsDep, UpdateAgentDeps } from '../handlers';
 import type { SettledAgentUpdate } from '@/lib/database/repositories/host-repository';
 import {
-  handleListHosts,
   handleCheckHostHealth,
   handleRemoveHost,
   handleCreatePendingHost,
@@ -83,22 +82,6 @@ function makeKeypairsMock(): KeypairsDep {
     getOrCreateForHost: mock(() => Promise.resolve(MOCK_JWK)),
   };
 }
-
-describe('handleListHosts', () => {
-  it('returns mapped host list', async () => {
-    const deps = baseDeps({ findAll: mock(() => Promise.resolve([mockRow({ status: 'healthy' })])) });
-    const result = await handleListHosts(deps);
-    expect(result).toHaveLength(1);
-    expect(result[0].name).toBe('test-host');
-    expect(result[0].status).toBe('healthy');
-  });
-
-  it('returns empty when no hosts', async () => {
-    const deps = baseDeps({ findAll: mock(() => Promise.resolve([])) });
-    expect(await handleListHosts(deps)).toEqual([]);
-  });
-
-});
 
 describe('handleCheckHostHealth', () => {
   it('updates status to healthy on success', async () => {
@@ -421,7 +404,7 @@ describe('handleRotateHostTls', () => {
       repo,
       checkHealth: healthyProbe(),
       provisionTls: mock(async (_hostName: string, _agentUrl: string) => {
-        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from the Managed Hosts card.');
+        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from its row under Docker hosts on the Hosts page.');
       }),
     };
     await expect(handleRotateHostTls(deps, { hostId: 7, agentUrl: 'http://candidate:9090' })).rejects.toThrow(/TLS provisioning failed/);
@@ -435,7 +418,7 @@ describe('handleRotateHostTls', () => {
       repo,
       checkHealth: healthyProbe(),
       provisionTls: mock(async () => {
-        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from the Managed Hosts card.');
+        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from its row under Docker hosts on the Hosts page.');
       }),
     };
     await expect(handleRotateHostTls(deps, { hostId: 1 })).rejects.toThrow(/TLS provisioning failed/);

@@ -5,7 +5,7 @@ import {
   verifyStepSchema,
   type HostNameStepValues,
   type VerifyStepValues,
-} from '@/components/settings/add-host-form'
+} from '@/components/hosts/add-host-form'
 import { rotateHostTlsSchema } from '@/data/hosts/schemas'
 
 function messagesOf(result: { error?: { issues: readonly { path: readonly PropertyKey[]; message: string }[] } }): Record<string, string> {

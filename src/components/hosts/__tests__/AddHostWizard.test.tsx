@@ -1,11 +1,12 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import '@/lib/test/testing-library'
-import AddHostWizard, { type PendingHostState } from '@/components/settings/AddHostWizard'
+import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
+import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 
 interface WizardProps {
   isCreating: boolean
@@ -16,6 +17,8 @@ interface WizardProps {
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
+  onClose: () => void
+  resumeName?: string
 }
 
 function makePendingHost(overrides?: Partial<PendingHostState>): PendingHostState {
@@ -38,6 +41,7 @@ function makeProps(overrides?: Partial<WizardProps>): WizardProps {
     onVerify: mock(() => Promise.resolve(null)),
     onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
+    onClose: mock(() => undefined),
     ...overrides,
   }
 }
@@ -567,6 +571,65 @@ describe('AddHostWizard', () => {
     })
   })
 
+  describe('Close', () => {
+    it('asks the parent to close and discards nothing', async () => {
+      const user = setupUser()
+      const onClose = mock(() => undefined)
+      const onDiscard = mock(() => undefined)
+      render(<AddHostWizard {...makeProps({ onClose, onDiscard })} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(onDiscard).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the host is being created', { isCreating: true }],
+      ['a verification runs', { isProvisioning: true }],
+    ])('is disabled while %s', (_label, overrides) => {
+      render(<AddHostWizard {...makeProps(overrides)} />)
+      expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
+    })
+  })
+
+  describe('finishing a half-set-up host', () => {
+    it('opens on the Compose File step with that host\'s files, and creates nothing', async () => {
+      const user = setupUser()
+      const onCreateHost = mock(() => Promise.resolve(null))
+      render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', onCreateHost })} />)
+      expect(screen.getByTestId('step-compose').textContent).toContain('AGENT_HOST_NAME: dev-machine')
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-env').textContent).toContain('wizard-key-x')
+      expect(onCreateHost).not.toHaveBeenCalled()
+    })
+
+    it('shows the loading line and keeps Next off until the host\'s key has loaded', () => {
+      const view = render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', pendingHost: null, isCreating: true })} />)
+      expect(screen.getByTestId('step-compose-loading')).toBeDefined()
+      view.rerender(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', pendingHost: null })} />)
+      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
+      view.rerender(<AddHostWizard {...makeProps({ resumeName: 'dev-machine' })} />)
+      expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
+    })
+
+    it('shows the host name on the Host step when the user goes back', async () => {
+      const user = setupUser()
+      render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine' })} />)
+      await user.click(screen.getByRole('button', { name: 'Back' }))
+      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
+    })
+
+    it('clears the name and discards the host on Reset', async () => {
+      const user = setupUser()
+      const onDiscard = mock(() => undefined)
+      render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', onDiscard })} />)
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      expect(onDiscard).toHaveBeenCalledTimes(1)
+      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
+    })
+  })
+
   describe('input validation', () => {
     const nextButton = () => screen.getByRole('button', { name: 'Next' })
     const verifyButton = () => screen.getByRole('button', { name: 'Verify Connection' })
@@ -1070,6 +1133,8 @@ describe('AddHostWizard', () => {
       expect(composeStep).toBeDefined()
       const preElements = composeStep.querySelectorAll('pre')
       expect(preElements.length).toBe(1)
+      expect(within(composeStep).getByRole('button', { name: 'Copy docker-compose.yml' })).toBeDefined()
+      expect(within(composeStep).queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
     })
 
     it('shows .env in the Configuration step', async () => {
@@ -1082,6 +1147,8 @@ describe('AddHostWizard', () => {
       expect(envStep).toBeDefined()
       const preElements = envStep.querySelectorAll('pre')
       expect(preElements.length).toBe(1)
+      expect(within(envStep).getByRole('button', { name: 'Copy .env' })).toBeDefined()
+      expect(within(envStep).queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
     })
   })
 })

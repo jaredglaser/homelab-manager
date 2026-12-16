@@ -83,10 +83,10 @@ beforeEach(() => {
 })
 
 describe('SettingsMenuContent', () => {
-  it('renders one link per SETTINGS_SECTIONS entry (7 total)', () => {
+  it('renders one link per SETTINGS_SECTIONS entry (6 total)', () => {
     const { container } = render(<SettingsMenuContent />, { wrapper: createWrapper() })
     const links = container.querySelectorAll('a')
-    expect(links.length).toBe(7)
+    expect(links.length).toBe(6)
   })
 
   it('calls close context when a link is clicked', () => {
@@ -109,14 +109,13 @@ describe('SettingsMenuContent', () => {
     expect(screen.getByText('ZFS Dashboard')).not.toBeNull()
     expect(screen.getByText('Data Collection')).not.toBeNull()
     expect(screen.getByText('Data Retention')).not.toBeNull()
-    expect(screen.getByText('Managed Hosts')).not.toBeNull()
     expect(screen.getByText('Developer')).not.toBeNull()
   })
 
   it('renders links with hash matching each section id', () => {
     const { container } = render(<SettingsMenuContent />, { wrapper: createWrapper() })
     const links = Array.from(container.querySelectorAll('a'))
-    const expectedHashes = ['general', 'docker-dashboard', 'zfs-dashboard', 'data-collection', 'data-retention', 'managed-hosts', 'developer']
+    const expectedHashes = ['general', 'docker-dashboard', 'zfs-dashboard', 'data-collection', 'data-retention', 'developer']
     expectedHashes.forEach((hash, i) => {
       expect(links[i].getAttribute('href')).toBe(`/settings#${hash}`)
     })

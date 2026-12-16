@@ -107,7 +107,6 @@ const registry: Record<string, ServerFnMock> = {
   getRoleMapping: fn(authFns.getRoleMapping),
 
   // Managed hosts (mocks take the raw data object)
-  listHosts: fn(hostsFns.listHosts),
   listAgentsInventory: fn(hostsFns.listAgentsInventory),
   createPendingHost: withData(hostsFns.createPendingHost),
   updateHost: withData(hostsFns.updateHost),

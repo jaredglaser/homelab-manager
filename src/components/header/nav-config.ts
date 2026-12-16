@@ -52,7 +52,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDescriptor[] = [
   { id: 'zfs-dashboard', label: 'ZFS Dashboard', Icon: HardDrive },
   { id: 'data-collection', label: 'Data Collection', Icon: Timer },
   { id: 'data-retention', label: 'Data Retention', Icon: Archive },
-  { id: 'managed-hosts', label: 'Managed Hosts', Icon: Server },
   { id: 'developer', label: 'Developer', Icon: Code },
 ]
 

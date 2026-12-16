@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
   AGENT_ZFS_MOVED_MESSAGE,
-  SETUP_SCRIPT_INTRO,
   ZFS_NODE_PENDING_MESSAGE,
   agentNeedsZfsNode,
   connectedMessage,
   formatNoticeTime,
-  hostKeyConfirmMessage,
+  hostKeyConfirmPrompt,
+  hostKeyWhereToFind,
+  setupScriptIntro,
   showsLastData,
   zfsNodeNotice,
   ZFS_NODE_STATES,
@@ -22,14 +23,15 @@ function notice(state: ZfsNodeState, lastSuccessAt: number | null = at1042) {
 
 describe('ZFS node copy', () => {
   test('w1 setup step', () => {
-    expect(SETUP_SCRIPT_INTRO).toBe(
-      "Run this on the node as root. It adds a user named hlm that can read your pools but cannot change them, and allows only this app's key to run two read-only ZFS commands.",
+    expect(setupScriptIntro('pve1')).toBe(
+      "Open a root shell on pve1: SSH in as root, or open the node's Shell in the Proxmox web interface. Paste this and press Enter. It adds a user named hlm that can read your pools but cannot change them, and lets only this app's key run two read-only ZFS commands. When it finishes, it prints the node's host key fingerprint, which you check on the next step.",
     );
   });
 
-  test('w2 host key confirm', () => {
-    expect(hostKeyConfirmMessage('pve1', 'SHA256:abc123...')).toBe(
-      "Confirm this is pve1's host key: SHA256:abc123... Compare it with the output of the last line of the setup script.",
+  test('w3 host key confirm, with the fingerprint shown on its own between the two', () => {
+    expect(hostKeyConfirmPrompt('pve1')).toBe("Confirm this is pve1's host key:");
+    expect(hostKeyWhereToFind('pve1')).toBe(
+      'It should match the last line the setup script printed on pve1. To print it again, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the node and compare the part that starts with SHA256.',
     );
   });
 

@@ -1,5 +1,4 @@
-import { useEffect } from 'react'
-import { createFileRoute, useLocation } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
@@ -14,10 +13,9 @@ import {
   type LightPalette,
 } from '@/hooks/useSettings'
 import PageTitle from '@/components/PageTitle'
-import { ManagedHostsCard } from '@/components/settings/ManagedHostsCardConnected'
-import { ProxmoxConnectionsCard } from '@/components/settings/ProxmoxConnectionsCard'
 import { AuthManagementCard, GitTokensSection } from '@/components/settings/AuthManagementCard'
 import { useAuth } from '@/hooks/useAuth'
+import { useScrollToHash } from '@/hooks/useScrollToHash'
 import {
   CHART_WINDOW_MARKS,
   UPDATE_INTERVAL_MARKS,
@@ -55,22 +53,7 @@ function SettingsContent() {
   const { docker, setMemoryDisplayMode, setChartWindowSeconds, setDockerDecimal } = useDockerSettings();
   const { zfs, setZfsDecimal } = useZfsSettings();
   const { user } = useAuth();
-  const hash = useLocation({ select: (l) => l.hash });
-
-  useEffect(() => {
-    if (!hash) return;
-    const scroll = () => {
-      const el = document.getElementById(hash);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        return true;
-      }
-      return false;
-    };
-    if (scroll()) return;
-    const raf = requestAnimationFrame(scroll);
-    return () => cancelAnimationFrame(raf);
-  }, [hash]);
+  useScrollToHash();
 
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
@@ -315,14 +298,6 @@ function SettingsContent() {
                 <p className="text-sm font-mono">Kept forever</p>
               </div>
             </div>
-          </div>
-
-          <div id="managed-hosts" className="scroll-mt-20">
-            <ManagedHostsCard />
-          </div>
-
-          <div id="proxmox" className="scroll-mt-20">
-            <ProxmoxConnectionsCard use12HourTime={general.use12HourTime} />
           </div>
 
           {user?.role === 'admin' && <AuthManagementCard />}

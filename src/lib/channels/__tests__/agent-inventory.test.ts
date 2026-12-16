@@ -12,6 +12,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
         agentUrl: 'http://192.168.1.10:9090',
         capabilities: { docker: true },
         status: 'online',
+        pending: false,
         version: '0.2.0',
         agentImage: null,
         agentImageTag: null,

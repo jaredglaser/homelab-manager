@@ -1,0 +1,159 @@
+import type { Page } from '@playwright/test';
+import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
+import { test, expect, overrideServerFn } from './fixtures';
+
+const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
+
+function host(overrides: Partial<AgentInventoryEntry> = {}): AgentInventoryEntry {
+  return {
+    id: 1,
+    name: 'homeserver',
+    agentUrl: 'https://192.168.1.10:9090',
+    capabilities: { docker: true },
+    status: 'online',
+    pending: false,
+    version: '0.1.0',
+    agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
+    agentImageTag: 'latest',
+    agentImageDigest: 'sha256:' + 'a'.repeat(64),
+    agentOutOfDate: false,
+    failure: null,
+    update: null,
+    checkedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+const halfSetUp = host({
+  id: 3,
+  name: 'dev-box',
+  agentUrl: '',
+  status: 'unknown',
+  pending: true,
+  version: null,
+  agentImage: null,
+  agentImageTag: null,
+  agentImageDigest: null,
+});
+
+async function openHostsAs(page: Page, role: 'viewer' | 'operator' | 'admin') {
+  await overrideServerFn(page, 'getSession', { id: 7, email: `${role}@example.com`, name: role, role });
+  await page.goto('/hosts');
+  await expect(page.getByTestId('agent-row-homeserver')).toBeVisible();
+}
+
+test('shows Docker hosts, ZFS nodes and Proxmox clusters, in that order', async ({ page }) => {
+  await page.goto('/hosts');
+  await expect(page.getByTestId('agent-row-homeserver')).toBeVisible();
+  await expect(page.locator('section h2')).toHaveText(['Docker hosts', 'ZFS nodes', 'Proxmox clusters']);
+});
+
+test('a viewer sees all three sections with every add, edit and remove control blocked, and the reason on hover', async ({ page }) => {
+  await openHostsAs(page, 'viewer');
+  await expect(page.locator('section h2')).toHaveText(['Docker hosts', 'ZFS nodes', 'Proxmox clusters']);
+
+  const blocked = [
+    'Add Docker host',
+    'Update agent on homeserver',
+    'Check homeserver',
+    'Edit homeserver',
+    'Agent keypair of homeserver',
+    'Rotate TLS on homeserver',
+    'Remove homeserver',
+    'Add ZFS node',
+    'Edit homelab',
+    'Remove homelab',
+  ];
+  for (const name of blocked) {
+    await expect(page.getByRole('button', { name, exact: true }), name).toHaveAttribute('aria-disabled', 'true');
+  }
+
+  const add = page.getByRole('button', { name: 'Add Docker host', exact: true });
+  await add.hover();
+  await expect(page.locator('[data-slot="tooltip-content"]', { hasText: VIEWER_COPY })).toBeVisible();
+  await add.click({ force: true });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('closing Add Docker host after the compose step leaves the form empty for the next host', async ({ page }) => {
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Add Docker host' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await dialog.getByLabel('Host Name').fill('dev-box');
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
+
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole('button', { name: 'Add Docker host' }).click();
+  await expect(dialog.getByLabel('Host Name')).toHaveValue('');
+});
+
+test('a half-set-up host shows as Awaiting enrollment, and Finish setup opens its compose file with its key', async ({ page }) => {
+  await overrideServerFn(page, 'listAgentsInventory', [host(), halfSetUp]);
+  await page.goto('/hosts');
+  const row = page.getByTestId('agent-row-dev-box');
+  await expect(row.getByText('Awaiting enrollment', { exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Rotate TLS on dev-box' })).toHaveCount(0);
+  await expect(page.getByTestId('agent-row-homeserver').getByRole('button', { name: 'Finish setup' })).toHaveCount(0);
+
+  await row.getByRole('button', { name: 'Finish setup of dev-box' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
+  await expect(dialog.getByTestId('step-host-name')).toHaveCount(0);
+
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await expect(dialog.getByTestId('step-env')).toContainText('mock-public-key-x');
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(row.getByRole('button', { name: 'Finish setup of dev-box' })).toBeVisible();
+});
+
+test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const rows = [
+    host({ name: 'homeserver', agentOutOfDate: true, agentImageTag: '0.3' }),
+    host({ id: 2, name: 'media-server', status: 'offline', failure: { code: 'offline', message: 'Health check timed out after 5000ms' } }),
+    halfSetUp,
+    host({ id: 4, name: `rack-${'n'.repeat(HOST_NAME_MAX_LENGTH - 5)}` }),
+  ];
+  await overrideServerFn(page, 'listAgentsInventory', rows);
+  await page.goto('/hosts');
+
+  for (const { name } of rows) {
+    const row = page.getByTestId(`agent-row-${name}`);
+    await expect(row).toBeVisible();
+    const rowBox = (await row.boundingBox())!;
+    for (const button of await row.getByRole('button').all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.x, `${name} button starts inside its row`).toBeGreaterThanOrEqual(rowBox.x);
+      expect(box.x + box.width, `${name} button ends inside its row`).toBeLessThanOrEqual(rowBox.x + rowBox.width);
+    }
+    const nameText = row.getByText(name, { exact: true });
+    const widths = await nameText.evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth }));
+    expect(widths.scroll, `${name} name is truncated`).toBeLessThanOrEqual(widths.client);
+  }
+
+  for (const anchor of [page.getByTestId('agent-row-dev-box'), page.locator('#proxmox')]) {
+    const overflowing = await anchor.evaluate((start) => {
+      const wide: string[] = [];
+      for (let el: Element | null = start; el; el = el.parentElement) {
+        if (el.scrollWidth > el.clientWidth + 1) wide.push(`${el.tagName} ${el.scrollWidth} > ${el.clientWidth}`);
+      }
+      return wide;
+    });
+    expect(overflowing).toEqual([]);
+  }
+});
+
+for (const hash of ['managed-hosts', 'proxmox']) {
+  test(`an old link to /settings#${hash} opens Settings at the top, with no error`, async ({ page }) => {
+    await page.goto(`/settings#${hash}`);
+    await expect(page.getByRole('heading', { name: 'Your preferences' })).toBeInViewport();
+    await expect(page.getByText('Something went wrong')).toHaveCount(0);
+    await expect(page.locator(`#${hash}`)).toHaveCount(0);
+  });
+}

@@ -2,7 +2,6 @@ import { describe, it, expect, afterEach } from 'bun:test'
 import {
   MOCK_AGENT_UPDATE_MS,
   listAgentsInventory,
-  listHosts,
   removeHost,
   resetMockAgentUpdates,
   updateAgent,
@@ -15,17 +14,17 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 
 describe('mock updateHost', () => {
   it('keeps the stored host and applies the edited URL', async () => {
-    const [, stored] = await listHosts()
+    const [, stored] = await listAgentsInventory()
     const updated = await updateHost({ hostId: stored.id, name: stored.name, agentUrl: 'http://10.0.0.9:9090' })
-    expect(updated).toEqual({ ...stored, agentUrl: 'http://10.0.0.9:9090', updatedAt: updated.updatedAt })
+    expect(updated).toMatchObject({ id: stored.id, name: stored.name, agentUrl: 'http://10.0.0.9:9090', status: 'healthy' })
     expect(updated.capabilities).toEqual({ docker: true })
-    expect(updated.createdAt).toBe(stored.createdAt)
+    expect(updated.createdAt).toBe('2026-02-01T14:30:00Z')
   })
 
-  it('does not change what listHosts serves', async () => {
-    const [first] = await listHosts()
+  it('does not change what the inventory serves', async () => {
+    const [first] = await listAgentsInventory()
     await updateHost({ hostId: first.id, name: first.name, agentUrl: 'http://10.0.0.9:9090' })
-    expect((await listHosts())[0].agentUrl).toBe(first.agentUrl)
+    expect((await listAgentsInventory())[0].agentUrl).toBe(first.agentUrl)
   })
 
   it('builds a host for an id that is not in the fixed set', async () => {
@@ -36,7 +35,7 @@ describe('mock updateHost', () => {
 
 describe('mock removeHost', () => {
   it('removes a host in the fixed set', async () => {
-    const [first] = await listHosts()
+    const [first] = await listAgentsInventory()
     expect(await removeHost({ hostId: first.id })).toEqual({ success: true })
   })
 
@@ -47,8 +46,7 @@ describe('mock removeHost', () => {
   })
 
   it('refuses a pending-only removal of a host that is not pending', async () => {
-    const hosts = await listHosts()
-    const settled = hosts.find((h) => h.status !== 'pending')!
+    const settled = (await listAgentsInventory()).find((h) => !h.pending)!
     await expect(removeHost({ hostId: settled.id, expectStatus: 'pending' })).rejects.toMatchObject({ code: 'host_not_pending' })
   })
 })

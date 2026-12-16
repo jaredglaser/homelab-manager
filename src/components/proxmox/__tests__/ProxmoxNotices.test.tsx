@@ -12,6 +12,7 @@ mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (r
 const {
   PROXMOX_CERTIFICATE_REFUSED,
   PROXMOX_LIVE_CONNECTION_LOST,
+  PROXMOX_CLUSTERS_SECTION_ID,
   PROXMOX_NOT_SET_UP,
   PROXMOX_TOKEN_REJECTED,
   ProxmoxNoticeList,
@@ -39,7 +40,7 @@ function connection(overrides: Partial<ProxmoxCollectorStateView>): ProxmoxColle
 
 describe('Proxmox notice copy', () => {
   it('pins the accepted messages word for word', () => {
-    expect(PROXMOX_NOT_SET_UP).toBe("Proxmox isn't set up. Add your cluster in Settings, under Proxmox.");
+    expect(PROXMOX_NOT_SET_UP).toBe("Proxmox isn't set up. Add your cluster on the Hosts page, under Proxmox clusters.");
     expect(unreachableMessage(connection({}), false, true)).toBe(
       "Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42.",
     );
@@ -79,7 +80,7 @@ describe('proxmoxStateNotices', () => {
 
   it('reads no connection at all as not set up', () => {
     expect(proxmoxStateNotices({ connections: [] }, true, false)).toEqual([
-      { key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Settings', hash: 'proxmox' } },
+      { key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Hosts page', hash: PROXMOX_CLUSTERS_SECTION_ID } },
     ]);
   });
 
@@ -140,13 +141,13 @@ describe('ProxmoxNoticeList', () => {
   it('renders a notice link inside the unchanged text', () => {
     render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
     expect(screen.getByRole('alert').textContent).toBe(PROXMOX_NOT_SET_UP);
-    expect(screen.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings#proxmox');
+    expect(screen.getByRole('link', { name: 'Hosts page' }).getAttribute('href')).toBe(`/hosts#${PROXMOX_CLUSTERS_SECTION_ID}`);
   });
 
   it('keeps the linked notice one paragraph, so the grid description does not split it into rows', () => {
     render(<ProxmoxNoticeList notices={proxmoxStateNotices({ connections: [] }, true, false)} />);
     const description = screen.getByRole('alert').querySelector('[data-slot="alert-description"]')!;
-    const link = screen.getByRole('link', { name: 'Settings' });
+    const link = screen.getByRole('link', { name: 'Hosts page' });
 
     expect(description.childNodes).toHaveLength(1);
     expect(link.parentElement?.parentElement === description).toBe(true);

@@ -63,7 +63,7 @@ test('heads the guest rate columns Net in, Net out, Disk read and Disk write, wi
 
 test.describe('worker state messages', () => {
   const cases: [string, ProxmoxCollectorStateView[], string][] = [
-    ['no connection is set up', [], "Proxmox isn't set up. Add your cluster in Settings, under Proxmox."],
+    ['no connection is set up', [], "Proxmox isn't set up. Add your cluster on the Hosts page, under Proxmox clusters."],
     [
       'Proxmox rejects the token',
       [connection({ state: 'token_rejected' })],

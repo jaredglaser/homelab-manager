@@ -3,7 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import '@/lib/test/testing-library'
 import { setupUser } from '@/lib/test/user-event'
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session'
-import { ProxmoxConnectionsCardView, type ProxmoxConnectionsCardViewProps } from '../ProxmoxConnectionsCard'
+import { PROXMOX_CLUSTERS_HEADING, ProxmoxConnectionsCardView, type ProxmoxConnectionsCardViewProps } from '../ProxmoxConnectionsCard'
+import { PROXMOX_CLUSTERS_SECTION_ID } from '../ProxmoxNotices'
 import type { TestProxmoxConnectionResult } from '@/data/proxmox/connection-handlers'
 import type { ProxmoxCollectorStateView, ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -53,6 +54,14 @@ async function fillNewConnection(user: ReturnType<typeof setupUser>, secret = 'w
 
 describe('ProxmoxConnectionsCardView', () => {
   beforeEach(() => seedSession('admin'))
+
+  it('is a section named Proxmox clusters that the Proxmox page can link to, while loading too', () => {
+    expect(PROXMOX_CLUSTERS_HEADING).toBe('Proxmox clusters')
+    renderCard({ isLoading: true, connections: [] })
+    const section = screen.getByRole('region', { name: PROXMOX_CLUSTERS_HEADING })
+    expect(section.id).toBe(PROXMOX_CLUSTERS_SECTION_ID)
+    expect(within(section).getByRole('heading', { level: 2 }).textContent).toBe(PROXMOX_CLUSTERS_HEADING)
+  })
 
   it('labels the form fields with the accepted copy, without the keep-secret hint when adding', async () => {
     renderCard({ connections: [] })

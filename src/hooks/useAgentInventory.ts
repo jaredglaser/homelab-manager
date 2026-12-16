@@ -1,30 +1,17 @@
 import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Server, TriangleAlert } from 'lucide-react'
 import { listAgentsInventory, updateAgent } from '@/data/hosts/functions'
 import type { AgentInventoryEntry, UpdateAgentResult } from '@/data/hosts/functions'
 import type { AgentUpdateResult } from '@/lib/hosts/agent-inventory'
 import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
-import { hostFailureDetail, hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import { useMuxChannel } from '@/lib/mux/use-mux-channel'
 import { agentInventoryChannel } from '@/lib/channels/agent-inventory'
 import { useToast } from '@/hooks/toastAtom'
-import { AGENT_ZFS_MOVED_MESSAGE, agentNeedsZfsNode, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import { useZfsNodes } from '@/hooks/useZfsNodes'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
 
 export const AGENTS_INVENTORY_QUERY_KEY = ['agents-inventory'] as const
-
-export const AGENT_UPDATE_AVAILABLE_MESSAGE =
-  'A newer agent image is available for this host. Select Update agent to apply it.'
-
-export const AGENT_STORED_VERSION_MESSAGE =
-  'Last version the agent reported. It is not online right now, so this may be out of date.'
 
 export const AGENT_UPDATE_RUNNING_MESSAGE = 'Updating the agent. This takes up to a minute.'
 
@@ -37,217 +24,6 @@ export const AGENT_UPDATE_ERRORED_MESSAGE =
 export type AgentRowFeedback = {
   severity: 'success' | 'info' | 'error'
   message: string
-}
-
-export type AgentsOverviewProps = {
-  agents: AgentInventoryEntry[]
-  isLoading: boolean
-  isError: boolean
-  busyByHost: Record<number, 'update' | undefined>
-  feedbackByHost: Record<number, AgentRowFeedback>
-  onUpdate: (hostId: number) => void
-  onRetry: () => void
-  /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
-  zfsNodes?: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
-}
-
-const STATUS_BADGE: Record<AgentInventoryEntry['status'], { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
-  online: { label: 'Online', variant: 'success' },
-  offline: { label: 'Offline', variant: 'destructive' },
-  unreachable: { label: 'Unreachable', variant: 'warning' },
-  'awaiting-enrollment': { label: 'Awaiting enrollment', variant: 'warning' },
-  unknown: { label: 'Unknown', variant: 'outline' },
-}
-
-function UpdateAvailableBadge() {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge variant="warning" className="h-4 text-[10px]" aria-label="agent update available">
-            agent update available
-          </Badge>
-        }
-      />
-      <TooltipContent>{AGENT_UPDATE_AVAILABLE_MESSAGE}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-function StatusBadge({ status }: { status: AgentInventoryEntry['status'] }) {
-  const { label, variant } = STATUS_BADGE[status]
-  return <Badge variant={variant} className="text-[10px]">{label}</Badge>
-}
-
-function VersionCell({ agent }: { agent: AgentInventoryEntry }) {
-  if (!agent.version) {
-    return <span className="text-xs text-muted-foreground">Agent version unknown</span>
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="text-xs font-mono whitespace-nowrap">Agent v{agent.version}</span>
-      {agent.status !== 'online' && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Badge variant="outline" className="h-4 text-[10px]" aria-label="stored version">
-                stored
-              </Badge>
-            }
-          />
-          <TooltipContent>{AGENT_STORED_VERSION_MESSAGE}</TooltipContent>
-        </Tooltip>
-      )}
-    </span>
-  )
-}
-
-function AgentFailure({ failure }: { failure: NonNullable<AgentInventoryEntry['failure']> }) {
-  const detail = hostFailureDetail(failure.code, failure.message)
-  return (
-    <>
-      <p className="text-xs text-muted-foreground break-words">{hostFailureMessage(failure.code)}</p>
-      {detail && (
-        <p className="text-xs font-mono text-muted-foreground line-clamp-2 break-words" title={detail}>{detail}</p>
-      )}
-    </>
-  )
-}
-
-function AgentRow({
-  agent,
-  busy,
-  feedback,
-  needsZfsNode,
-  onUpdate,
-}: {
-  agent: AgentInventoryEntry
-  busy: 'update' | undefined
-  feedback: AgentRowFeedback | undefined
-  needsZfsNode: boolean
-  onUpdate: () => void
-}) {
-  return (
-    <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>
-      <div className="flex flex-wrap items-center gap-3">
-        <Server size={16} className="text-muted-foreground shrink-0" aria-hidden />
-        <div className="flex-1 min-w-48">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <p className="text-sm font-semibold truncate">{agent.name}</p>
-            <StatusBadge status={agent.status} />
-            <VersionCell agent={agent} />
-            {agent.agentOutOfDate && <UpdateAvailableBadge />}
-          </div>
-          <span className="text-xs font-mono text-muted-foreground block truncate">{agent.agentUrl}</span>
-          {agent.status !== 'online' && agent.failure && <AgentFailure failure={agent.failure} />}
-          {needsZfsNode && (
-            <p className="text-xs text-muted-foreground break-words" data-testid={`agent-zfs-moved-${agent.name}`}>{AGENT_ZFS_MOVED_MESSAGE}</p>
-          )}
-        </div>
-        <div className="flex items-center gap-4 shrink-0 ml-auto">
-          <Button
-            requires="admin"
-            size="sm"
-            variant="outline"
-            disabled={busy !== undefined}
-            onClick={onUpdate}
-            aria-label={`Update agent on ${agent.name}`}
-          >
-            {busy === 'update' ? <Spinner className="size-3.5" /> : <RefreshCw size={14} />}
-            <span className="ml-1">Update agent</span>
-          </Button>
-        </div>
-      </div>
-      {feedback && (
-        <p
-          role="status"
-          aria-live="polite"
-          className={
-            feedback.severity === 'error'
-              ? 'text-xs text-destructive mt-1.5'
-              : feedback.severity === 'success'
-                ? 'text-xs text-success mt-1.5'
-                : 'text-xs text-muted-foreground mt-1.5'
-          }
-        >
-          {feedback.message}
-        </p>
-      )}
-    </div>
-  )
-}
-
-export function AgentsOverviewView({
-  agents,
-  isLoading,
-  isError,
-  busyByHost,
-  feedbackByHost,
-  onUpdate,
-  onRetry,
-  zfsNodes = [],
-}: AgentsOverviewProps) {
-  if (isLoading) {
-    return (
-      <div className="p-4 bg-card rounded-lg border border-border flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-4" />
-        Loading hosts…
-      </div>
-    )
-  }
-
-  if (isError) {
-    return (
-      <Alert variant="error">
-        <TriangleAlert />
-        <AlertTitle>Failed to load hosts</AlertTitle>
-        <AlertDescription className="flex items-center gap-3">
-          The host list could not be fetched. Check the server logs and try again.
-          <Button size="sm" variant="outline" onClick={onRetry} aria-label="Retry loading hosts">
-            <RefreshCw size={14} />
-            Retry
-          </Button>
-        </AlertDescription>
-      </Alert>
-    )
-  }
-
-  if (!agents.length) {
-    return (
-      <div className="p-4 bg-card rounded-lg border border-border">
-        <p className="text-sm font-medium">No hosts registered</p>
-        <p className="text-xs text-muted-foreground mt-1">
-          Add a host under Settings, then Managed Hosts, and it will appear here.
-        </p>
-      </div>
-    )
-  }
-
-  const outOfDateCount = agents.filter((agent) => agent.agentOutOfDate).length
-
-  return (
-    <div className="bg-card rounded-lg border border-border">
-      {outOfDateCount > 0 && (
-        <Alert variant="warning" className="mb-3" data-testid="agent-update-available-callout">
-          <TriangleAlert />
-          <AlertTitle>
-            Agent update available on {outOfDateCount === 1 ? '1 host' : `${outOfDateCount} hosts`}
-          </AlertTitle>
-          <AlertDescription>{AGENT_UPDATE_AVAILABLE_MESSAGE}</AlertDescription>
-        </Alert>
-      )}
-      {agents.map((agent) => (
-        <AgentRow
-          key={agent.id}
-          agent={agent}
-          busy={busyByHost[agent.id]}
-          feedback={feedbackByHost[agent.id]}
-          needsZfsNode={zfsNodes !== null && agentNeedsZfsNode(agent, zfsNodes)}
-          onUpdate={() => onUpdate(agent.id)}
-        />
-      ))}
-    </div>
-  )
 }
 
 function isUpdateResult(value: unknown): value is UpdateAgentResult {
@@ -304,7 +80,19 @@ function withRunningUpdate(entries: AgentInventoryEntry[] | undefined, hostId: n
   )
 }
 
-export default function AgentsOverview() {
+export interface AgentInventoryState {
+  agents: AgentInventoryEntry[]
+  isLoading: boolean
+  isError: boolean
+  updatingHostIds: ReadonlySet<number>
+  feedbackByHost: Record<number, AgentRowFeedback>
+  /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
+  zfsNodes: ZfsNodeSummary[] | null
+  onUpdate: (hostId: number) => void
+  onRetry: () => void
+}
+
+export function useAgentInventory(): AgentInventoryState {
   const queryClient = useQueryClient()
   const { showToast } = useToast()
   const [pendingByHost, setPendingByHost] = useState<Partial<Record<number, true>>>({})
@@ -348,7 +136,7 @@ export default function AgentsOverview() {
     serviceErrorMessage: 'Agent inventory stream unavailable',
   })
 
-  const busyByHost: Record<number, 'update' | undefined> = {}
+  const updatingHostIds = new Set<number>()
   const feedbackByHost: Record<number, AgentRowFeedback> = {}
   for (const agent of agents) {
     const baselineAt = agent.id in baselineByHost ? (baselineByHost[agent.id] ?? null) : (agent.update?.at ?? null)
@@ -356,7 +144,7 @@ export default function AgentsOverview() {
     const local = localByHost[agent.id]
     const shown = local && (!fromRow || local.at >= fromRow.at) ? local : fromRow
     if (shown) feedbackByHost[agent.id] = { severity: shown.severity, message: shown.message }
-    if (pendingByHost[agent.id] || agent.update?.state === 'running') busyByHost[agent.id] = 'update'
+    if (pendingByHost[agent.id] || agent.update?.state === 'running') updatingHostIds.add(agent.id)
   }
 
   const setLocal = (hostId: number, feedback: TimedFeedback) => setLocalByHost((prev) => ({ ...prev, [hostId]: feedback }))
@@ -402,18 +190,14 @@ export default function AgentsOverview() {
     },
   })
 
-  return (
-    <div className="flex flex-col gap-4 max-w-2xl px-4 pb-6">
-      <AgentsOverviewView
-        agents={agents}
-        isLoading={isLoading}
-        isError={isError}
-        busyByHost={busyByHost}
-        feedbackByHost={feedbackByHost}
-        onUpdate={(hostId) => updateMutation.mutate(hostId)}
-        onRetry={() => void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })}
-        zfsNodes={zfsNodes ?? null}
-      />
-    </div>
-  )
+  return {
+    agents,
+    isLoading,
+    isError,
+    updatingHostIds,
+    feedbackByHost,
+    zfsNodes: zfsNodes ?? null,
+    onUpdate: (hostId) => updateMutation.mutate(hostId),
+    onRetry: () => void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY }),
+  }
 }
