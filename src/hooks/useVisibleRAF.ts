@@ -27,7 +27,7 @@ const ROOT_MARGIN = '100px';
  */
 export function useVisibleRAF(
   targetRef: RefObject<Element | null>,
-  callback: ((timestamp: number) => unknown) | undefined,
+  callback: ((timestamp: number) => boolean | undefined) | undefined,
   onActiveChange?: (active: boolean) => void,
 ): void {
   const callbackRef = useRef(callback);
@@ -63,7 +63,7 @@ export function useVisibleRAF(
       }
     };
 
-    const tick = (ts: number): unknown => {
+    const tick = (ts: number): boolean | undefined => {
       try {
         return callbackRef.current?.(ts);
       } catch (err) {

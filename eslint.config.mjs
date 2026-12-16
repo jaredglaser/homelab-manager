@@ -567,7 +567,7 @@ export default tseslint.config(
   },
 
   {
-    files: ['**/*.{ts,tsx}'],
+    files: ['**/*.{ts,tsx,mts,cts}'],
     rules: {
       'prefer-const': 'error',
       '@typescript-eslint/no-import-type-side-effects': 'error',

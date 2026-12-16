@@ -31,8 +31,8 @@ describe('raf-ticker', () => {
   }
 
   it('calls every subscriber with the same timestamp on a driven frame', () => {
-    const a = mock((_t: number) => {});
-    const b = mock((_t: number) => {});
+    const a = mock((_t: number) => undefined);
+    const b = mock((_t: number) => undefined);
     track(subscribeRafTicker(a));
     track(subscribeRafTicker(b));
 
@@ -59,7 +59,7 @@ describe('raf-ticker', () => {
   });
 
   it('drops to idle cadence when no subscriber reports busy', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     track(subscribeRafTicker(cb));
 
     rafCallbacks[0](1000);
@@ -76,7 +76,7 @@ describe('raf-ticker', () => {
   });
 
   it('holds full rate while any subscriber reports busy', () => {
-    const idle = mock(() => {});
+    const idle = mock(() => undefined);
     const busy = mock(() => true);
     track(subscribeRafTicker(idle));
     track(subscribeRafTicker(busy));
@@ -90,13 +90,13 @@ describe('raf-ticker', () => {
   });
 
   it('restarts immediately when a subscriber joins after a full stop', () => {
-    const first = mock(() => {});
+    const first = mock(() => undefined);
     const unsub = track(subscribeRafTicker(first));
     rafCallbacks[0](1000);
     unsub();
     rafCallbacks.length = 0;
 
-    const second = mock(() => {});
+    const second = mock(() => undefined);
     track(subscribeRafTicker(second));
     expect(rafCallbacks.length).toBe(1);
 
@@ -107,7 +107,7 @@ describe('raf-ticker', () => {
   it('stops the loop when the only subscriber unsubscribes during its own tick', () => {
     const cafSpy = globalThis.cancelAnimationFrame as unknown as ReturnType<typeof mock>;
     let unsub: () => void = () => {};
-    const cb = mock(() => {
+    const cb = mock((): undefined => {
       unsub();
     });
     unsub = track(subscribeRafTicker(cb));
@@ -121,8 +121,8 @@ describe('raf-ticker', () => {
 
   it('keeps the loop alive when one of two subscribers unsubscribes mid-loop', () => {
     const cafSpy = globalThis.cancelAnimationFrame as unknown as ReturnType<typeof mock>;
-    const a = mock((_t: number) => {});
-    const b = mock((_t: number) => {});
+    const a = mock((_t: number) => undefined);
+    const b = mock((_t: number) => undefined);
     const unsubA = track(subscribeRafTicker(a));
     track(subscribeRafTicker(b));
 
@@ -142,7 +142,7 @@ describe('raf-ticker', () => {
     const originalErr = console.error;
     console.error = errSpy as unknown as typeof console.error;
     try {
-      const innocent = mock((_t: number) => {});
+      const innocent = mock((_t: number) => undefined);
       const thrower = mock((_t: number) => {
         throw new Error('boom');
       });
@@ -161,7 +161,7 @@ describe('raf-ticker', () => {
       // The thrower stays subscribed, so the owner removes it, then a fresh
       // subscription restarts with exactly one rAF callback.
       unsubThrower();
-      const revived = mock((_t: number) => {});
+      const revived = mock((_t: number) => undefined);
       track(subscribeRafTicker(revived));
       expect(rafCallbacks.length).toBe(2);
       rafCallbacks[1](5000);
@@ -175,10 +175,10 @@ describe('raf-ticker', () => {
     let unsubA: () => void = () => {};
     let unsubReplacement: (() => void) | null = null;
     let replacementCalls = 0;
-    const replacement = mock((_t: number) => {
+    const replacement = mock((_t: number): undefined => {
       replacementCalls += 1;
     });
-    const a = mock((_t: number) => {
+    const a = mock((_t: number): undefined => {
       unsubA();
       unsubReplacement = subscribeRafTicker(replacement);
     });
@@ -206,11 +206,11 @@ describe('raf-ticker', () => {
       const cafSpy = globalThis.cancelAnimationFrame as unknown as ReturnType<typeof mock>;
       let unsubA: () => void = () => {};
       let replacementCalls = 0;
-      const replacement = mock((_t: number) => {
+      const replacement = mock((_t: number): undefined => {
         replacementCalls += 1;
       });
       let unsubReplacement: (() => void) | null = null;
-      const a = mock((_t: number) => {
+      const a = mock((_t: number): undefined => {
         unsubA();
         unsubReplacement = subscribeRafTicker(replacement);
         track(unsubReplacement);
@@ -228,7 +228,7 @@ describe('raf-ticker', () => {
 
       // State is clean: a fresh subscribe queues exactly one frame, and the
       // still-subscribed replacement ticks on it.
-      const revived = mock((_t: number) => {});
+      const revived = mock((_t: number) => undefined);
       const before = rafCallbacks.length;
       track(subscribeRafTicker(revived));
       expect(rafCallbacks.length).toBe(before + 1);
@@ -254,7 +254,7 @@ describe('raf-ticker', () => {
       expect(errSpy).toHaveBeenCalledTimes(1);
       expect(rafCallbacks.length).toBe(1);
 
-      const revived = mock((_t: number) => {});
+      const revived = mock((_t: number) => undefined);
       track(subscribeRafTicker(revived));
       rafCallbacks[1](2000);
 

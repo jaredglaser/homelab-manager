@@ -43,18 +43,10 @@ const STRICT_RULES = [
   'switch-exhaustiveness-check',
 ];
 
-const TYPESCRIPT_FILES = [
-  'src/lib/utils/raf-ticker.ts',
-  'src/components/docker/ContainerMetricsChart.tsx',
-  'src/lib/utils/__tests__/raf-ticker.test.ts',
-  'server/routes/api/mux.ts',
-  'agent/src/index.ts',
-  'agent/src/lib/__tests__/request-handler.test.ts',
-  'scripts/pr-version-impact.ts',
-  'e2e/auth.e2e.ts',
-  'vite.config.ts',
-  'playwright.config.ts',
-];
+const TYPESCRIPT_FILES = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts'], { cwd: root })
+  .stdout.toString()
+  .trim()
+  .split('\n');
 
 function sampleLines(): Map<string, { start: number; end: number }> {
   const lines = readFileSync(samplesPath, 'utf-8').split('\n');
@@ -67,27 +59,32 @@ function sampleLines(): Map<string, { start: number; end: number }> {
   );
 }
 
-// Loading the config and the samples' type program takes about a second, close to the 2000ms test limit, so it runs once at import.
+// Loading eslint.config.mjs takes about 1s alone and up to 2.4s beside the parallel suite, past the 2000ms limit on a test or hook.
 const eslint = new ESLint({ cwd: root, ignore: false });
-const configs = await Promise.all(
-  TYPESCRIPT_FILES.map(async (file) => [file, await eslint.calculateConfigForFile(join(root, file))] as const),
-);
-const [samplesResult] = await eslint.lintText(readFileSync(samplesPath, 'utf-8'), { filePath: samplesPath });
+await eslint.calculateConfigForFile(samplesPath);
 
 describe('strict typescript-eslint rules', () => {
+
   test('the samples file has one sample for each rule', () => {
     expect([...sampleLines().keys()].sort()).toEqual([...STRICT_RULES].sort());
   });
 
-  test.each(configs)('every rule is an error in %s', (_file, config) => {
-    const notErrors = STRICT_RULES.filter((rule) => config?.rules?.[`@typescript-eslint/${rule}`]?.[0] !== 2);
+  test('every rule is an error in every tracked TypeScript file', async () => {
+    const configs = await Promise.all(TYPESCRIPT_FILES.map((file) => eslint.calculateConfigForFile(join(root, file))));
+    const notErrors = TYPESCRIPT_FILES.flatMap((file, index) =>
+      STRICT_RULES.filter((rule) => configs[index]?.rules?.[`@typescript-eslint/${rule}`]?.[0] !== 2).map(
+        (rule) => `${file}: ${rule}`,
+      ),
+    );
+    expect(TYPESCRIPT_FILES.length).toBeGreaterThan(900);
     expect(notErrors).toEqual([]);
   });
 
-  test('each rule reports its own sample', () => {
+  test('each rule reports its own sample', async () => {
+    const [result] = await eslint.lintText(readFileSync(samplesPath, 'utf-8'), { filePath: samplesPath });
     const missed = [...sampleLines()].filter(
       ([rule, { start, end }]) =>
-        !samplesResult.messages.some(
+        !result.messages.some(
           (message) => message.ruleId === `@typescript-eslint/${rule}` && message.line > start && message.line < end,
         ),
     );
