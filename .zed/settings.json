@@ -7,5 +7,13 @@
     "CSS": { "tab_size": 2 },
     "YAML": { "tab_size": 2 },
     "Markdown": { "tab_size": 2 }
+  },
+  "lsp": {
+    "eslint": {
+      "settings": {
+        "options": { "applySuppressions": true },
+        "workingDirectory": { "mode": "location" }
+      }
+    }
   }
 }
