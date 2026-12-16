@@ -26,16 +26,16 @@ type ServerFnMock = (payload: ServerFnPayload) => unknown | Promise<unknown>;
 
 /**
  * Wrap a mock that takes the `{ data }` call shape (as the real server functions
- * do). The double assertion erases each mock's specific input type so they share
- * one dispatch signature; the wire payload is already validated upstream.
+ * do). The `never` parameter accepts each mock's specific input type so they share
+ * one dispatch signature, and the wire payload is already validated upstream.
  */
-function fn<P>(impl: (opts: P) => unknown | Promise<unknown>): ServerFnMock {
-  return (payload) => impl(payload as unknown as P);
+function fn(impl: (opts: never) => unknown | Promise<unknown>): ServerFnMock {
+  return (payload) => impl(payload as never);
 }
 
 /** Wrap a mock that takes the raw `data` object instead of `{ data }`. */
-function withData<D>(impl: (data: D) => unknown | Promise<unknown>): ServerFnMock {
-  return (payload) => impl(payload.data as D);
+function withData(impl: (data: never) => unknown | Promise<unknown>): ServerFnMock {
+  return (payload) => impl(payload.data as never);
 }
 
 /**
@@ -222,7 +222,7 @@ export async function handleServerFn(request: Request): Promise<Response> {
  */
 async function serializedResponse(
   result: unknown,
-  error: unknown = undefined,
+  error?: unknown,
 ): Promise<Response> {
   // An own `error: undefined` key trips the client's `"error" in envelope` check into rejecting every success with undefined.
   const envelope: Record<string, unknown> = {};

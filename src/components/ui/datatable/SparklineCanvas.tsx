@@ -220,8 +220,8 @@ export default memo(function SparklineCanvas({
 
       // Stable max with decay - use same y-axis scaling as ECharts for consistent visual representation
       let rawMax = 0;
-      for (let i = 0; i < data.length; i++) {
-        if (data[i].value > rawMax) rawMax = data[i].value;
+      for (const point of data) {
+        if (point.value > rawMax) rawMax = point.value;
       }
       const { max: niceMax } = calculateCleanYAxis(rawMax, 'linear');
       smoothMaxRef.current =

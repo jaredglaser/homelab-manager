@@ -107,7 +107,7 @@ beforeAll(async () => {
       const offered = ctx.key.data;
       const expected = allowed.getPublicSSH();
       if (ctx.key.algo !== allowed.type || offered.length !== expected.length || !timingSafeEqual(offered, expected)) return ctx.reject(['publickey']);
-      if (ctx.signature && ctx.blob && allowed.verify(ctx.blob, ctx.signature, ctx.hashAlgo) !== true) return ctx.reject(['publickey']);
+      if (ctx.signature && ctx.blob && !allowed.verify(ctx.blob, ctx.signature, ctx.hashAlgo)) return ctx.reject(['publickey']);
       ctx.accept();
     });
     client.on('ready', () => {

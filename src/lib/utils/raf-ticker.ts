@@ -1,4 +1,4 @@
-type TickCallback = (now: number) => boolean | void;
+type TickCallback = (now: number) => unknown;
 
 const subscribers = new Set<TickCallback>();
 

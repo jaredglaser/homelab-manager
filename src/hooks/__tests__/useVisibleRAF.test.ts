@@ -343,10 +343,8 @@ describe('useVisibleRAF', () => {
   it('falls back to unconditional rAF when IntersectionObserver constructor throws', () => {
     const originalIoInner = globalThis.IntersectionObserver;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (globalThis as any).IntersectionObserver = class {
-      constructor() {
-        throw new Error('options bag rejected');
-      }
+    (globalThis as any).IntersectionObserver = function ThrowingObserver() {
+      throw new Error('options bag rejected');
     };
 
     const errSpy = mock(() => {});

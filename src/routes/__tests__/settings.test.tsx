@@ -28,7 +28,7 @@ mockModule<typeof SettingsFunctions>('@/data/settings/functions', (real) => ({
 
 mockModule<typeof Sonner>('sonner', (real) => ({
   ...real,
-  toast: { ...real.toast, error: mockToastError },
+  toast: Object.assign((...args: Parameters<typeof real.toast>) => real.toast(...args), real.toast, { error: mockToastError }),
 }));
 
 void mock.module('@/components/settings/AuthManagementCard', () => ({ AuthManagementCard: () => null, GitTokensSection: () => null }));

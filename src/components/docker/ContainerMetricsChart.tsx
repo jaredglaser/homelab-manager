@@ -20,7 +20,7 @@ interface MetricDef {
   extract: (d: ChartDataPoint) => number;
 }
 
-const METRIC_DEFS: MetricDef[] = [
+const METRIC_DEFS = [
   {
     key: 'cpu',
     label: 'CPU',
@@ -63,19 +63,11 @@ const METRIC_DEFS: MetricDef[] = [
     format: (v) => formatBitsSIUnits(v * 8, true),
     extract: (d) => d.networkTxBytesPerSec,
   },
-];
+] satisfies MetricDef[];
 
-// Compile-time check: every MetricKey must have a MetricDef entry.
-// satisfies (not `as`) means tsc errors if a MetricKey is absent from METRIC_DEFS.
-const _exhaustiveMetricDefs = {
-  cpu: true,
-  memory: true,
-  blockRead: true,
-  blockWrite: true,
-  networkRx: true,
-  networkTx: true,
-} satisfies Record<MetricKey, true>;
-void _exhaustiveMetricDefs;
+type AssertTrue<T extends true> = T;
+// tsc fails here when a MetricKey has no entry in METRIC_DEFS.
+export type MetricDefsCoverEveryKey = AssertTrue<[Exclude<MetricKey, (typeof METRIC_DEFS)[number]['key']>] extends [never] ? true : false>;
 
 interface ContainerMetricsChartProps {
   dataPoints: ChartDataPoint[];

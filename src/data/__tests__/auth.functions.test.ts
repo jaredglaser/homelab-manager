@@ -49,7 +49,6 @@ mockModule<typeof import('@/lib/config/database-config')>('@/lib/config/database
 const mockUserFindAll = mock(async () => [] as unknown[]);
 mockModule<typeof import('@/lib/database/repositories/user-repository')>('@/lib/database/repositories/user-repository', (real) => ({ ...real, 
   UserRepository: class MockUserRepository {
-    constructor() {}
     findAll = mockUserFindAll;
   },
 }));
@@ -59,7 +58,6 @@ const mockSessionDeleteById = mock(async () => {});
 const mockSessionDeleteByUserId = mock(async () => {});
 mockModule<typeof import('@/lib/database/repositories/session-repository')>('@/lib/database/repositories/session-repository', (real) => ({ ...real, 
   SessionRepository: class MockSessionRepository {
-    constructor() {}
     findAllWithUser = mockSessionFindAllWithUser;
     deleteById = mockSessionDeleteById;
     deleteByUserId = mockSessionDeleteByUserId;

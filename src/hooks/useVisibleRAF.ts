@@ -27,7 +27,7 @@ const ROOT_MARGIN = '100px';
  */
 export function useVisibleRAF(
   targetRef: RefObject<Element | null>,
-  callback: ((timestamp: number) => boolean | void) | undefined,
+  callback: ((timestamp: number) => unknown) | undefined,
   onActiveChange?: (active: boolean) => void,
 ): void {
   const callbackRef = useRef(callback);
@@ -63,13 +63,13 @@ export function useVisibleRAF(
       }
     };
 
-    const tick = (ts: number) => {
+    const tick = (ts: number): unknown => {
       try {
-        if (!callbackRef.current) return;
-        return callbackRef.current(ts);
+        return callbackRef.current?.(ts);
       } catch (err) {
         console.error('useVisibleRAF: callback threw, unsubscribing this mount from the rAF ticker.', err);
         stop();
+        return undefined;
       }
     };
 
