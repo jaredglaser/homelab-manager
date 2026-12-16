@@ -8,8 +8,9 @@ src/                        # Web app + worker (TanStack Start SPA, Bun)
 │   ├── auth/               # Login and access-denied UI
 │   ├── docker/             # Docker dashboard: container table, detail panels, charts, log viewer
 │   ├── header/             # Navigation header, menus, demo banner
-│   ├── proxmox/            # Proxmox dashboard: cluster summary, per-node guest/storage sections
-│   ├── settings/           # Settings page cards; wizard-steps/ is the Add Host wizard
+│   ├── hosts/              # Hosts page, Docker hosts section; wizard-steps/ is the Add Docker host dialog
+│   ├── proxmox/            # Proxmox dashboard: cluster summary, per-node guest/storage sections. Also the Proxmox clusters section of the Hosts page
+│   ├── settings/           # Settings page cards (auth management)
 │   ├── shared/             # Cross-dashboard building blocks
 │   ├── stacks/             # Stack management UI: compose editor, deploy history, variables
 │   ├── ui/                 # Vendored shadcn-style Base UI components; datatable/ is the shared DataTable

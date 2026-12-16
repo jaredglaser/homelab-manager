@@ -24,7 +24,7 @@ const createStackFormSchema = createStackSchema.extend({
 });
 type CreateStackInput = z.infer<typeof createStackFormSchema>;
 
-const NO_HOSTS_MESSAGE = 'Add a host under Settings, then Managed Hosts.';
+const NO_HOSTS_MESSAGE = 'Add a Docker host on the Hosts page.';
 
 type CreateStackField = keyof CreateStackInput;
 

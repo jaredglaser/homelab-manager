@@ -99,12 +99,6 @@ export interface HostHandlerDeps {
   repo: HostRepo;
 }
 
-export async function handleListHosts(deps: HostHandlerDeps): Promise<HostListItem[]> {
-
-  const hosts = await deps.repo.findAll();
-  return hosts.map((h) => toHostListItem(h));
-}
-
 export async function handleCheckHostHealth(
   deps: HostHandlerDeps & { checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome> },
   data: { hostId: number },

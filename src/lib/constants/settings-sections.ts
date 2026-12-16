@@ -4,5 +4,4 @@ export type SettingsSectionId =
   | 'zfs-dashboard'
   | 'data-collection'
   | 'data-retention'
-  | 'managed-hosts'
   | 'developer'

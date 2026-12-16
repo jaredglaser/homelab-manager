@@ -105,10 +105,6 @@ export async function removeHost(data: {
   return { success: true };
 }
 
-export async function listHosts(): Promise<HostListItem[]> {
-  return [...mockHosts];
-}
-
 const MOCK_PUBLIC_JWK = { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' };
 
 export async function getHostPublicJwk(_data: {
@@ -133,29 +129,29 @@ export async function rotateHostTls(data: {
   return { hostId: data.hostId, agentUrl: host ? host.agentUrl.replace(/^http:/, 'https:') : 'https://mock-host:9090' };
 }
 
-/** Demo inventory: a mixed-status set so the overview shows online, offline, and unknown rows. */
+function mockInventoryEntry(host: HostListItem, live: Pick<AgentInventoryEntry, 'status' | 'failure'>): AgentInventoryEntry {
+  return {
+    id: host.id,
+    name: host.name,
+    agentUrl: host.agentUrl,
+    capabilities: host.capabilities,
+    pending: false,
+    version: host.agentVersion,
+    agentImage: host.agentImage,
+    agentImageTag: host.agentImageTag,
+    agentImageDigest: 'sha256:' + 'a'.repeat(64),
+    agentOutOfDate: false,
+    update: mockAgentUpdates.get(host.id) ?? null,
+    checkedAt: new Date().toISOString(),
+    ...live,
+  };
+}
+
+/** Demo inventory: one online and one offline row. */
 export async function listAgentsInventory(): Promise<AgentInventoryEntry[]> {
   return [
-    {
-      ...mockHosts[0],
-      status: 'online',
-      version: mockHosts[0].agentVersion,
-      agentImageDigest: 'sha256:' + 'a'.repeat(64),
-      agentOutOfDate: false,
-      failure: null,
-      update: mockAgentUpdates.get(mockHosts[0].id) ?? null,
-      checkedAt: new Date().toISOString(),
-    },
-    {
-      ...mockHosts[1],
-      status: 'offline',
-      version: mockHosts[1].agentVersion,
-      agentImageDigest: 'sha256:' + 'a'.repeat(64),
-      agentOutOfDate: false,
-      failure: { code: 'offline', message: 'Health check timed out after 5000ms' },
-      update: mockAgentUpdates.get(mockHosts[1].id) ?? null,
-      checkedAt: new Date().toISOString(),
-    },
+    mockInventoryEntry(mockHosts[0], { status: 'online', failure: null }),
+    mockInventoryEntry(mockHosts[1], { status: 'offline', failure: { code: 'offline', message: 'Health check timed out after 5000ms' } }),
   ];
 }
 

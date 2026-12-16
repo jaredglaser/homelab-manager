@@ -1,19 +1,17 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { OPERATOR_DENIED_COPY, VIEWER_DENIED_COPY } from '@/hooks/useAuth'
+import { OPERATOR_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
-import type { AgentInventoryEntry, AgentInventoryFailure, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
-import { AGENT_INVENTORY_STATUSES, buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory'
-import type { ManagedHost } from '@/lib/database/repositories/host-repository'
-import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
+import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
   name: 'homeserver',
   agentUrl: 'http://192.168.1.10:9090',
   capabilities: { docker: true },
+  pending: false,
   status: 'online',
   version: '0.2.0',
   agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
@@ -26,39 +24,7 @@ const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntr
   ...overrides,
 })
 
-const makeStoredHost = (overrides?: Partial<ManagedHost>): ManagedHost => ({
-  id: 1,
-  name: 'homeserver',
-  agentUrl: 'http://192.168.1.10:9090',
-  capabilities: { docker: true },
-  agentVersion: '0.2.0',
-  agentImage: null,
-  agentImageTag: null,
-  agentImageDigest: null,
-  agentOutOfDate: false,
-  failure: null,
-  status: 'healthy',
-  createdAt: new Date('2026-09-25T00:00:00Z'),
-  updatedAt: new Date('2026-09-25T00:00:00Z'),
-  lastSweptAt: new Date('2026-09-25T23:00:00Z'),
-  agentUpdate: null,
-  ...overrides,
-})
-
 const noop = () => {}
-
-function makeProps(overrides?: Partial<import('@/components/agents/AgentsOverview').AgentsOverviewProps>) {
-  return {
-    agents: [makeAgent()],
-    isLoading: false,
-    isError: false,
-    busyByHost: {},
-    feedbackByHost: {},
-    onUpdate: mock(noop),
-    onRetry: mock(noop),
-    ...overrides,
-  }
-}
 
 const ANSWERED_AT = '2026-11-27T10:00:00.000Z'
 let inventoryResponse: AgentInventoryEntry[] = []
@@ -93,301 +59,24 @@ mock.module('@/data/zfs/functions', () => ({
   listZfsNodes: () => zfsNodesResponse(),
 }))
 
+const notUnderTest = (name: string) => () => Promise.reject(new Error(`${name} is not under test here`))
 mock.module('@/data/hosts/functions', () => ({
   listAgentsInventory: () => listAgentsInventory(),
   updateAgent: (data: { data: { hostId: number } }) => updateAgent(data),
+  createPendingHost: notUnderTest('createPendingHost'),
+  removeHost: notUnderTest('removeHost'),
+  checkHostHealth: notUnderTest('checkHostHealth'),
+  updateHost: notUnderTest('updateHost'),
+  getHostPublicJwk: notUnderTest('getHostPublicJwk'),
+  rotateHostKeypair: notUnderTest('rotateHostKeypair'),
+  rotateHostTls: notUnderTest('rotateHostTls'),
 }))
 
 beforeEach(() => {
   seedSession('admin')
 })
 
-describe('AgentsOverviewView', () => {
-  it('shows a loading state', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(<AgentsOverviewView {...makeProps({ isLoading: true, agents: [] })} />)
-    expect(screen.getByText('Loading hosts…')).toBeDefined()
-  })
-
-  it('shows an error state with a retry button', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const onRetry = mock(noop)
-    render(<AgentsOverviewView {...makeProps({ isError: true, agents: [], onRetry })} />)
-    expect(screen.getByText('Failed to load hosts')).toBeDefined()
-    expect(screen.getByText('The host list could not be fetched. Check the server logs and try again.')).toBeDefined()
-    fireEvent.click(screen.getByLabelText('Retry loading hosts'))
-    expect(onRetry).toHaveBeenCalledTimes(1)
-  })
-
-  it('shows an empty state when no hosts are registered', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(<AgentsOverviewView {...makeProps({ agents: [] })} />)
-    expect(screen.getByText('No hosts registered')).toBeDefined()
-    expect(screen.getByText('Add a host under Settings, then Managed Hosts, and it will appear here.')).toBeDefined()
-  })
-
-  it('renders name, status, version, and URL per agent', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [
-            makeAgent(),
-            makeAgent({ id: 2, name: 'media-server', status: 'offline', version: '0.1.0', failure: { code: 'offline', message: 'timed out' }, agentUrl: 'http://192.168.1.20:9090' }),
-          ],
-        })}
-      />,
-    )
-    expect(screen.getByText('homeserver')).toBeDefined()
-    expect(screen.getByText('media-server')).toBeDefined()
-    expect(screen.getByText('Online')).toBeDefined()
-    expect(screen.getByText('Offline')).toBeDefined()
-    expect(screen.getByText('Agent v0.2.0')).toBeDefined()
-    expect(screen.getByText('Agent v0.1.0')).toBeDefined()
-    expect(screen.getAllByText('Update agent')).toHaveLength(2)
-    expect(screen.getByTestId('agent-row-homeserver').querySelector('.lucide-server')).not.toBeNull()
-    expect(screen.getByTestId('agent-row-homeserver').querySelector('.lucide-bot')).toBeNull()
-    expect(screen.getByText('http://192.168.1.10:9090')).toBeDefined()
-    expect(screen.getByText('The host did not answer the health check. Check that the agent container is running and reachable at the URL stored for this host, then check again.')).toBeDefined()
-    expect(screen.getByText('timed out')).toBeDefined()
-  })
-
-  const FAILURE_COPY: Array<{ code: AgentInventoryFailure['code']; status: AgentInventoryEntry['status']; copy: string; showsDetail: boolean }> = [
-    {
-      code: 'offline',
-      status: 'offline',
-      copy: 'The host did not answer the health check. Check that the agent container is running and reachable at the URL stored for this host, then check again.',
-      showsDetail: true,
-    },
-    {
-      code: 'unreachable',
-      status: 'unreachable',
-      copy: 'Something answered at the host URL, but it is not a healthy agent. Check that the URL stored for this host points at the agent, then check again.',
-      showsDetail: true,
-    },
-    {
-      code: 'awaiting-enrollment',
-      status: 'awaiting-enrollment',
-      copy: 'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then check again.',
-      showsDetail: false,
-    },
-    {
-      code: 'agent-unhealthy',
-      status: 'unreachable',
-      copy: 'The agent answered but reports that it is unhealthy, because it cannot reach Docker. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then check again.',
-      showsDetail: false,
-    },
-    {
-      code: 'certificate-rejected',
-      status: 'unreachable',
-      copy: "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL. If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate, then check again.",
-      showsDetail: true,
-    },
-    {
-      code: 'health_check_failed',
-      status: 'offline',
-      copy: 'The host health check did not pass. Check the agent logs, then check again.',
-      showsDetail: true,
-    },
-  ]
-
-  for (const { code, status, copy, showsDetail } of FAILURE_COPY) {
-    it(`renders the ${code} copy, ${showsDetail ? 'with' : 'without'} the probe detail`, async () => {
-      const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-      render(
-        <AgentsOverviewView
-          {...makeProps({
-            agents: [makeAgent({ id: 2, name: 'media-server', status, failure: { code, message: 'raw probe detail 4521' } })],
-          })}
-        />,
-      )
-      expect(screen.getByText(copy)).toBeDefined()
-      expect(screen.queryByText('raw probe detail 4521') !== null).toBe(showsDetail)
-    })
-  }
-
-  it('shows the status badge label for an agent awaiting enrollment', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [makeAgent({ id: 2, status: 'awaiting-enrollment', failure: { code: 'awaiting-enrollment', message: '' } })],
-        })}
-      />,
-    )
-    expect(screen.getByText('Awaiting enrollment')).toBeDefined()
-  })
-
-  it('does not render a failure line for an online agent', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(<AgentsOverviewView {...makeProps({ agents: [makeAgent()] })} />)
-    expect(screen.queryByText(/then check again/)).toBeNull()
-  })
-
-  it('marks the version as stored for every agent that is not online, and never for one that is', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: AGENT_INVENTORY_STATUSES.map((status, i) => makeAgent({ id: i + 1, name: `host-${status}`, status })),
-        })}
-      />,
-    )
-    for (const status of AGENT_INVENTORY_STATUSES) {
-      const badge = within(screen.getByTestId(`agent-row-host-${status}`)).queryByLabelText('stored version')
-      expect(badge === null, status).toBe(status === 'online')
-      if (badge) expect(badge.textContent, status).toBe('stored')
-    }
-  })
-
-  it('shows an online agent built from its stored row with its version and no stored badge', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const entry = buildStoredAgentInventoryEntry(makeStoredHost())
-    expect(entry.status).toBe('online')
-    render(<AgentsOverviewView {...makeProps({ agents: [entry] })} />)
-    const row = screen.getByTestId('agent-row-homeserver')
-    expect(within(row).getByText('Agent v0.2.0')).toBeDefined()
-    expect(within(row).queryByLabelText('stored version')).toBeNull()
-  })
-
-  it('shows no version, and no stored badge, for a host that never reported one', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const agents = [
-      buildStoredAgentInventoryEntry(makeStoredHost({ id: 1, name: 'enrolling', agentVersion: null, failure: { code: 'awaiting-enrollment', detail: null } })),
-      buildStoredAgentInventoryEntry(makeStoredHost({ id: 2, name: 'broken', agentVersion: null, status: 'error', failure: { code: 'unreachable', detail: null } })),
-    ]
-    expect(agents.map((a) => a.status)).toEqual(['awaiting-enrollment', 'unreachable'])
-    render(<AgentsOverviewView {...makeProps({ agents })} />)
-    for (const name of ['enrolling', 'broken']) {
-      const row = screen.getByTestId(`agent-row-${name}`)
-      expect(within(row).getByText('Agent version unknown')).toBeDefined()
-      expect(within(row).queryByLabelText('stored version')).toBeNull()
-    }
-  })
-
-  it('pins the stored-version tooltip copy and shows it when the badge is hovered', async () => {
-    const { AgentsOverviewView, AGENT_STORED_VERSION_MESSAGE } = await import('@/components/agents/AgentsOverview')
-    expect(AGENT_STORED_VERSION_MESSAGE).toBe(
-      'Last version the agent reported. It is not online right now, so this may be out of date.',
-    )
-    render(<AgentsOverviewView {...makeProps({ agents: [makeAgent({ status: 'offline' })] })} />)
-    fireEvent.focus(screen.getByLabelText('stored version'))
-    expect((await screen.findByText(AGENT_STORED_VERSION_MESSAGE)).textContent).toBe(AGENT_STORED_VERSION_MESSAGE)
-  })
-
-  it('lets an admin trigger the update for one row without touching the other', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const onUpdate = mock(noop)
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [makeAgent(), makeAgent({ id: 2, name: 'media-server' })],
-          onUpdate,
-        })}
-      />,
-    )
-    fireEvent.click(screen.getByLabelText('Update agent on media-server'))
-    expect(onUpdate).toHaveBeenCalledTimes(1)
-    expect(onUpdate).toHaveBeenCalledWith(2)
-  })
-
-  it.each([
-    ['operator', OPERATOR_DENIED_COPY],
-    ['viewer', VIEWER_DENIED_COPY],
-  ] as const)('disables Update for the %s role with its reason, and a click calls nothing', async (role, copy) => {
-    seedSession(role)
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const onUpdate = mock(noop)
-    render(<AgentsOverviewView {...makeProps({ onUpdate })} />)
-    const user = setupUser()
-    const updateButton = screen.getByLabelText('Update agent on homeserver')
-    expect(updateButton.getAttribute('aria-disabled')).toBe('true')
-    await user.click(updateButton)
-    expect(await findOpenTooltip()).toBe(copy)
-    expect(onUpdate).not.toHaveBeenCalled()
-  })
-
-  it('shows per-row feedback and busy state without affecting other rows', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [makeAgent(), makeAgent({ id: 2, name: 'media-server' })],
-          busyByHost: { 1: 'update' },
-          feedbackByHost: { 2: { severity: 'success', message: 'Update confirmed, agent now on v0.3.0' } },
-        })}
-      />,
-    )
-    expect(screen.getByLabelText('Update agent on homeserver').hasAttribute('disabled')).toBe(true)
-    expect(screen.getByLabelText('Update agent on media-server').hasAttribute('disabled')).toBe(false)
-    expect(screen.getByText('Update confirmed, agent now on v0.3.0')).toBeDefined()
-  })
-
-  it('tells the user to add a ZFS node for an agent that still has ZFS turned on, and only on that row', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({ agents: [makeAgent({ capabilities: { docker: true, zfs: true } }), makeAgent({ id: 2, name: 'media-server' })] })}
-      />,
-    )
-    expect(screen.getByTestId('agent-zfs-moved-homeserver').textContent).toBe(AGENT_ZFS_MOVED_MESSAGE)
-    expect(screen.queryByTestId('agent-zfs-moved-media-server')).toBeNull()
-  })
-
-  it('stops telling the user to add a ZFS node once one has the agent host name or address', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    const agents = [
-      makeAgent({ capabilities: { docker: true, zfs: true } }),
-      makeAgent({ id: 2, name: 'nas', agentUrl: 'https://10.0.0.7:9090', capabilities: { docker: true, zfs: true } }),
-      makeAgent({ id: 3, name: 'backup', agentUrl: 'https://10.0.0.8:9090', capabilities: { docker: true, zfs: true } }),
-    ]
-    render(<AgentsOverviewView {...makeProps({ agents, zfsNodes: [{ name: 'HomeServer', address: '192.168.9.9' }, { name: 'pve-nas', address: '10.0.0.7' }] })} />)
-    expect(screen.queryByTestId('agent-zfs-moved-homeserver')).toBeNull()
-    expect(screen.queryByTestId('agent-zfs-moved-nas')).toBeNull()
-    expect(screen.getByTestId('agent-zfs-moved-backup')).toBeDefined()
-  })
-
-  it('renders the update-available warning with the apply guidance on that row and in a callout', async () => {
-    const { AgentsOverviewView, AGENT_UPDATE_AVAILABLE_MESSAGE } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [makeAgent({ agentOutOfDate: true }), makeAgent({ id: 2, name: 'media-server' })],
-        })}
-      />,
-    )
-    expect(screen.getByLabelText('agent update available')).toBeDefined()
-    expect(screen.getByText('agent update available')).toBeDefined()
-    expect(screen.getByTestId('agent-update-available-callout')).toBeDefined()
-    expect(screen.getByText('Agent update available on 1 host')).toBeDefined()
-    expect(screen.getByText(AGENT_UPDATE_AVAILABLE_MESSAGE)).toBeDefined()
-    expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain('update available')
-  })
-
-  it('renders no update warning when every agent is current', async () => {
-    const { AgentsOverviewView } = await import('@/components/agents/AgentsOverview')
-    render(
-      <AgentsOverviewView
-        {...makeProps({
-          agents: [makeAgent(), makeAgent({ id: 2, name: 'media-server', agentOutOfDate: false })],
-        })}
-      />,
-    )
-    expect(screen.queryByLabelText('agent update available')).toBeNull()
-    expect(screen.queryByTestId('agent-update-available-callout')).toBeNull()
-  })
-
-  it('renders the pinned update copy verbatim', async () => {
-    const { AgentsOverviewView, AGENT_UPDATE_AVAILABLE_MESSAGE } = await import('@/components/agents/AgentsOverview')
-    expect(AGENT_UPDATE_AVAILABLE_MESSAGE).toBe(
-      'A newer agent image is available for this host. Select Update agent to apply it.',
-    )
-    render(<AgentsOverviewView {...makeProps({ agents: [makeAgent({ agentOutOfDate: true })] })} />)
-    expect(screen.getByText(AGENT_UPDATE_AVAILABLE_MESSAGE)).toBeDefined()
-  })
-})
-
-describe('AgentsOverview (connected)', () => {
+describe('DockerHostsCard agent updates', () => {
 
   beforeEach(() => {
     inventoryResponse = [makeAgent(), makeAgent({ id: 2, name: 'media-server' })]
@@ -401,10 +90,10 @@ describe('AgentsOverview (connected)', () => {
 
   function renderConnected() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
-    return import('@/components/agents/AgentsOverview').then(({ default: AgentsOverview }) =>
+    return import('@/components/hosts/DockerHostsCard').then(({ default: DockerHostsCard }) =>
       render(
         <QueryClientProvider client={queryClient}>
-          <AgentsOverview />
+          <DockerHostsCard />
         </QueryClientProvider>,
       ),
     )
@@ -695,7 +384,7 @@ describe('AgentsOverview (connected)', () => {
     }
 
     it('pins the running and restart copy', async () => {
-      const { AGENT_UPDATE_RUNNING_MESSAGE, AGENT_UPDATE_INTERRUPTED_MESSAGE } = await import('@/components/agents/AgentsOverview')
+      const { AGENT_UPDATE_RUNNING_MESSAGE, AGENT_UPDATE_INTERRUPTED_MESSAGE } = await import('@/hooks/useAgentInventory')
       expect(AGENT_UPDATE_RUNNING_MESSAGE).toBe(W1)
       expect(AGENT_UPDATE_INTERRUPTED_MESSAGE).toBe(W4)
     })
@@ -785,7 +474,7 @@ describe('AgentsOverview (connected)', () => {
     })
 
     it('shows the stopped-with-an-error copy, not the restart copy, for an update that errored', async () => {
-      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/components/agents/AgentsOverview')
+      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/hooks/useAgentInventory')
       expect(AGENT_UPDATE_ERRORED_MESSAGE).toBe(W5)
       inventoryResponse = [makeAgent({ update: running }), media]
       await renderConnected()

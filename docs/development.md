@@ -104,7 +104,7 @@ The stacks feature uses an in-app git repo to store Docker Compose files. Clone 
 
 Development-only. Self-hosters follow the procedure in [self-hosting/README.md](../self-hosting/README.md#rotating-a-host-keypair) instead: they edit the agent's `AGENT_TRUSTED_PUBKEY` env var on the host machine, not a file inside this repo.
 
-Rotating a host's keypair (Settings → Managed Hosts → key icon, or the SQL below) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
+Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page, or the SQL below) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
 
 ```bash
 docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
@@ -361,7 +361,7 @@ the trust anchor for that host and rewrites the host's agent URL to https. The
 handshake carries no bearer token, because for a host with no certificate it runs
 over plain HTTP, where a token would be readable and replayable by any observer. The wizard-generated agent stack sets `TLS_CERT_PATH` and
 `TLS_KEY_PATH` to the certificate files under the stacks mount, and the agent
-serves HTTPS with them. Re-run TLS provisioning from the Managed Hosts card to
+serves HTTPS with them. Use Rotate TLS on the host's row on the Hosts page to
 rotate a certificate.
 
 Without a readable certificate the agent serves plain HTTP with a warning in its

@@ -24,7 +24,6 @@ const EXPECTED: Record<string, readonly Role[] | typeof SIGNED_OUT> = {
   'src/data/hosts/functions.tsx:createPendingHost': ['admin'],
   'src/data/hosts/functions.tsx:getHostPublicJwk': ['admin'],
   'src/data/hosts/functions.tsx:listAgentsInventory': ['admin', 'operator', 'viewer'],
-  'src/data/hosts/functions.tsx:listHosts': ['admin', 'operator', 'viewer'],
   'src/data/hosts/functions.tsx:removeHost': ['admin'],
   'src/data/hosts/functions.tsx:rotateHostKeypair': ['admin'],
   'src/data/hosts/functions.tsx:rotateHostTls': ['admin'],

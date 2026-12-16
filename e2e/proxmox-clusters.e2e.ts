@@ -1,14 +1,14 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
 
-async function openProxmoxSettings(
+async function openProxmoxClusters(
   page: Page,
   role: 'viewer' | 'operator' | 'admin' = 'admin',
   saved: 'one' | 'none' = 'one',
 ): Promise<Locator> {
   await overrideServerFn(page, 'getSession', { id: 7, email: `${role}@example.com`, name: role, role });
   if (saved === 'none') await overrideServerFn(page, 'listProxmoxConnections', []);
-  await page.goto('/settings#proxmox');
+  await page.goto('/hosts#proxmox');
   const section = page.locator('#proxmox');
   await expect(section.getByText(saved === 'one' ? 'homelab' : 'No Proxmox cluster added yet.', { exact: true })).toBeVisible();
   return section;
@@ -24,7 +24,7 @@ async function fillNewCluster(page: Page, section: Locator): Promise<Locator> {
 }
 
 test('labels the Proxmox form fields', async ({ page }) => {
-  const section = await openProxmoxSettings(page, 'admin', 'none');
+  const section = await openProxmoxClusters(page, 'admin', 'none');
 
   await section.getByRole('button', { name: 'Add cluster' }).click();
   const add = page.getByRole('dialog');
@@ -34,7 +34,7 @@ test('labels the Proxmox form fields', async ({ page }) => {
 });
 
 test('offers no second cluster, keeps the stored secret on an edit, and asks for it again once the port changes', async ({ page }) => {
-  const section = await openProxmoxSettings(page);
+  const section = await openProxmoxClusters(page);
   await expect(section.getByRole('button', { name: 'Add cluster' })).toHaveCount(0);
 
   await section.getByRole('button', { name: 'Edit homelab' }).click();
@@ -46,7 +46,7 @@ test('offers no second cluster, keeps the stored secret on an edit, and asks for
 });
 
 test('reports the cluster Test connection reached, then saves with the accepted toast', async ({ page }) => {
-  const section = await openProxmoxSettings(page, 'admin', 'none');
+  const section = await openProxmoxClusters(page, 'admin', 'none');
   const dialog = await fillNewCluster(page, section);
 
   await dialog.getByRole('button', { name: 'Test connection' }).click();
@@ -67,7 +67,7 @@ test.describe('Test connection failures', () => {
   for (const [code, message] of cases) {
     test(`words a ${code} result for the user`, async ({ page }) => {
       await overrideServerFn(page, 'testProxmoxConnection', { ok: false, code });
-      const section = await openProxmoxSettings(page, 'admin', 'none');
+      const section = await openProxmoxClusters(page, 'admin', 'none');
       const dialog = await fillNewCluster(page, section);
 
       await dialog.getByRole('button', { name: 'Test connection' }).click();
@@ -77,7 +77,7 @@ test.describe('Test connection failures', () => {
 });
 
 test('asks before removing a cluster, in the accepted words', async ({ page }) => {
-  const section = await openProxmoxSettings(page);
+  const section = await openProxmoxClusters(page);
 
   await section.getByRole('button', { name: 'Remove homelab' }).click();
   const dialog = page.getByRole('dialog');
@@ -87,7 +87,7 @@ test('asks before removing a cluster, in the accepted words', async ({ page }) =
 });
 
 test('shows a viewer the cluster with every change disabled and the admin-only reason', async ({ page }) => {
-  const section = await openProxmoxSettings(page, 'viewer');
+  const section = await openProxmoxClusters(page, 'viewer');
   const edit = section.getByRole('button', { name: 'Edit homelab' });
 
   await expect(edit).toHaveAttribute('aria-disabled', 'true');
@@ -97,18 +97,21 @@ test('shows a viewer the cluster with every change disabled and the admin-only r
 });
 
 test('shows a viewer Add disabled while no cluster is saved', async ({ page }) => {
-  const section = await openProxmoxSettings(page, 'viewer', 'none');
+  const section = await openProxmoxClusters(page, 'viewer', 'none');
   await expect(section.getByRole('button', { name: 'Add cluster' })).toHaveAttribute('aria-disabled', 'true');
 });
 
-test('the not-set-up notice links to the Proxmox section of Settings', async ({ page }) => {
+test('the not-set-up notice links to the Proxmox clusters section of the Hosts page', async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { __mockProxmoxState: unknown }).__mockProxmoxState = [];
   });
+  // Short enough that the Docker hosts and ZFS nodes, once loaded, push the section below the fold.
+  await page.setViewportSize({ width: 1280, height: 420 });
   await page.goto('/proxmox');
   const notice = page.getByRole('alert').filter({ hasText: "Proxmox isn't set up." });
-  await expect(notice).toHaveText("Proxmox isn't set up. Add your cluster in Settings, under Proxmox.");
-  await notice.getByRole('link', { name: 'Settings' }).click();
-  await expect(page).toHaveURL(/\/settings#proxmox$/);
-  await expect(page.locator('#proxmox').getByText('Proxmox', { exact: true })).toBeInViewport();
+  await expect(notice).toHaveText("Proxmox isn't set up. Add your cluster on the Hosts page, under Proxmox clusters.");
+  await notice.getByRole('link', { name: 'Hosts page' }).click();
+  await expect(page).toHaveURL(/\/hosts#proxmox$/);
+  await expect(page.getByTestId('agent-row-media-server')).toBeAttached();
+  await expect(page.getByRole('heading', { name: 'Proxmox clusters' })).toBeInViewport();
 });

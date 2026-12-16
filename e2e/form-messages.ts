@@ -1,13 +1,24 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
 
 async function expectMessages(page: Page, messages: string[]): Promise<void> {
   for (const message of messages) await expect(page.getByRole('alert').filter({ hasText: message })).toHaveText(message);
 }
 
-async function openAddHostWizard(page: Page): Promise<void> {
-  await page.goto('/settings');
-  await expect(page.getByTestId('step-host-name')).toBeVisible();
+// The demo banner hangs below the header and covers the top of the page, the New stack and Add Docker host buttons among it.
+async function openPage(page: Page, path: string, demo: boolean): Promise<void> {
+  await page.goto(path);
+  if (demo) await page.getByRole('banner').getByRole('button', { name: 'Close' }).click();
+}
+
+export async function openAddDockerHost(page: Page, { demo = false }: { demo?: boolean } = {}): Promise<Locator> {
+  await openPage(page, '/hosts', demo);
+  await page.getByRole('button', { name: 'Add Docker host' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await expect(dialog.getByTestId('step-host-name')).toBeVisible();
+  // A dialog scales in on open, so nothing in it holds still until that has finished.
+  await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+  return dialog;
 }
 
 /** The default mock session reads as auth turned off, which hides the git token section. */
@@ -18,21 +29,17 @@ export async function openSettingsAsAdmin(page: Page): Promise<void> {
 
 /** The messages the forms show from their buttons, registered by both the app and the demo spec so the two builds cannot drift. */
 export function registerFormMessageTests({ demo }: { demo: boolean }): void {
-  // The demo banner hangs below the header and covers the top of the page, the New stack button among it.
-  async function openStacks(page: Page) {
-    await page.goto('/stacks');
-    if (demo) await page.getByRole('banner').getByRole('button', { name: 'Close' }).click();
-  }
+  const openStacks = (page: Page) => openPage(page, '/stacks', demo);
 
-  test('Add Host asks for a name from Next', async ({ page }) => {
-    await openAddHostWizard(page);
+  test('Add Docker host asks for a name from Next', async ({ page }) => {
+    await openAddDockerHost(page, { demo });
     await page.getByRole('button', { name: 'Next' }).click();
     await expectMessages(page, ['Enter a name for this host.']);
     await expect(page.getByLabel('Host Name')).toBeFocused();
   });
 
   test('Verify Connection asks for the agent host and port', async ({ page }) => {
-    await openAddHostWizard(page);
+    await openAddDockerHost(page, { demo });
     await page.getByLabel('Host Name').fill('dev-box');
     const next = page.getByRole('button', { name: 'Next' });
     await next.click();
@@ -45,8 +52,8 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
   });
 
   test('Edit Host asks for the full agent URL from Save', async ({ page }) => {
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'edit host' }).first().click();
+    await openPage(page, '/hosts', demo);
+    await page.getByRole('button', { name: 'Edit homeserver', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Edit Agent URL').fill('nas.local');
     await dialog.getByRole('button', { name: 'Save' }).click();
@@ -65,7 +72,7 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
     await openStacks(page);
     await page.getByRole('button', { name: 'New stack' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('status')).toHaveText('Add a host under Settings, then Managed Hosts.');
+    await expect(dialog.getByRole('status')).toHaveText('Add a Docker host on the Hosts page.');
     await expect(dialog.getByRole('button', { name: 'Create Stack' })).toBeDisabled();
   });
 

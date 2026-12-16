@@ -42,6 +42,15 @@ describe('tlsFailureCopy', () => {
     expect(tlsFailureGuidance('poll_timeout').docAnchor).toBeUndefined();
   });
 
+  it('sends the user to the host row on the Hosts page to enroll a certificate', () => {
+    expect(tlsFailureCopy('restricted_plain_http').fix).toBe(
+      'Enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
+    );
+    expect(tlsFailureCopy('pin_missing').fix).toBe(
+      'If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
+    );
+  });
+
   it('appends the detail only where it carries the diagnosis', () => {
     expect(tlsFailureMessage('unexpected_agent_response', 'the agent said no')).toContain('the agent said no');
     expect(tlsFailureMessage('no_keypair', 'internal detail')).not.toContain('internal detail');

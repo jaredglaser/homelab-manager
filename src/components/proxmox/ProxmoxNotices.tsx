@@ -4,7 +4,9 @@ import { pad2 } from '@/lib/utils/pad2'
 import type { ProxmoxStateMessage } from '@/lib/channels/proxmox-state'
 import type { ProxmoxCollectorStateView } from '@/types/proxmox'
 
-export const PROXMOX_NOT_SET_UP = "Proxmox isn't set up. Add your cluster in Settings, under Proxmox."
+export const PROXMOX_NOT_SET_UP = "Proxmox isn't set up. Add your cluster on the Hosts page, under Proxmox clusters."
+/** Also the `/hosts` hash the not-set-up notice links to. */
+export const PROXMOX_CLUSTERS_SECTION_ID = 'proxmox'
 export const PROXMOX_TOKEN_REJECTED =
   'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.'
 export const PROXMOX_CERTIFICATE_REFUSED =
@@ -36,7 +38,7 @@ export function unreachableMessage(
 export interface ProxmoxNotice {
   key: string
   text: string
-  /** The first occurrence of `text` inside the notice links to the settings section `hash`. */
+  /** The first occurrence of `text` inside the notice links to the Hosts page section `hash`. */
   link?: { text: string; hash: string }
 }
 
@@ -50,7 +52,7 @@ export function proxmoxStateNotices(
   dataOnScreen: boolean | null,
 ): ProxmoxNotice[] {
   if (snapshot === null) return []
-  if (snapshot.connections.length === 0) return [{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Settings', hash: 'proxmox' } }]
+  if (snapshot.connections.length === 0) return [{ key: 'not-set-up', text: PROXMOX_NOT_SET_UP, link: { text: 'Hosts page', hash: PROXMOX_CLUSTERS_SECTION_ID } }]
   return snapshot.connections.flatMap((connection): ProxmoxNotice[] => {
     const key = connection.connectionId
     switch (connection.state) {
@@ -93,7 +95,7 @@ function NoticeText({ notice }: Readonly<{ notice: ProxmoxNotice }>) {
   return (
     <p>
       {notice.text.slice(0, at)}
-      <Link to="/settings" hash={notice.link.hash} className="underline">{notice.link.text}</Link>
+      <Link to="/hosts" hash={notice.link.hash} className="underline">{notice.link.text}</Link>
       {notice.text.slice(end)}
     </p>
   )

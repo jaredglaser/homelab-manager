@@ -1,8 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, rejectServerFn } from './fixtures';
-import { openSettingsAsAdmin, registerFormMessageTests } from './form-messages';
+import { openAddDockerHost, openSettingsAsAdmin, registerFormMessageTests } from './form-messages';
 
-// Read in one call and from the step's own top, because the cards above the wizard are still loading and move all of it.
 function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> {
   return button.evaluate(
     (el, id) => el.getBoundingClientRect().top - document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect().top,
@@ -11,7 +10,7 @@ function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> 
 }
 
 test('the Configuration note keeps the variable name inside its sentence', async ({ page }) => {
-  await page.goto('/settings');
+  await openAddDockerHost(page);
   await page.getByLabel('Host Name').fill('dev-box');
   const next = page.getByRole('button', { name: 'Next' });
   await next.click();
@@ -36,7 +35,7 @@ test.describe('the messages from each button', () => {
 });
 
 test('a message under a field does not move the wizard buttons', async ({ page }) => {
-  await page.goto('/settings');
+  await openAddDockerHost(page);
   const name = page.getByLabel('Host Name');
   await expect(name).toBeVisible();
 
@@ -54,7 +53,7 @@ test('a host name the server says is taken returns the wizard to the name, clear
     field: 'name',
     message: 'A host named "dev-box" already exists. Choose another name.',
   });
-  await page.goto('/settings');
+  await openAddDockerHost(page);
   const name = page.getByLabel('Host Name');
   const next = page.getByRole('button', { name: 'Next' });
   const taken = page.getByTestId('step-host-name').getByRole('alert');
@@ -94,13 +93,13 @@ test.describe('at phone width', () => {
   }
 
   test('the wizard buttons stay put when Next shows the name message', async ({ page }) => {
-    await page.goto('/settings');
+    await openAddDockerHost(page);
     const next = page.getByRole('button', { name: 'Next' });
     await expectStill(page, next, () => next.click(), 'Enter a name for this host.', 'step-host-name');
   });
 
   test('Verify Connection stays put when it shows the agent messages', async ({ page }) => {
-    await page.goto('/settings');
+    await openAddDockerHost(page);
     await page.getByLabel('Host Name').fill('dev-box');
     const next = page.getByRole('button', { name: 'Next' });
     await next.click();
@@ -120,8 +119,8 @@ test.describe('at phone width', () => {
   });
 
   test('the Edit Host buttons stay put when the URL message shows', async ({ page }) => {
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'edit host' }).first().click();
+    await page.goto('/hosts');
+    await page.getByRole('button', { name: 'Edit homeserver', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Edit Agent URL').fill('');
     const save = dialog.getByRole('button', { name: 'Save' });

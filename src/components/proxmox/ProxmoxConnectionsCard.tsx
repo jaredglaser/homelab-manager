@@ -17,6 +17,7 @@ import { Switch } from '@/components/ui/switch'
 import { Spinner } from '@/components/ui/spinner'
 import {
   PROXMOX_CERTIFICATE_REFUSED,
+  PROXMOX_CLUSTERS_SECTION_ID,
   PROXMOX_TOKEN_REJECTED,
   proxmoxKeyUnreadable,
   unreachableMessage,
@@ -31,6 +32,7 @@ import {
 } from '@/data/proxmox/functions'
 import { isValidProxmoxToken, storedSecretStillApplies } from '@/data/proxmox/schemas'
 import { useToast } from '@/hooks/toastAtom'
+import { useGeneralSettings } from '@/hooks/useSettings'
 import { useMuxQuery } from '@/lib/mux/use-mux-channel'
 import {
   keepLatestProxmoxState,
@@ -97,6 +99,8 @@ export function proxmoxConnectionStatus(state: ProxmoxCollectorStateView | undef
   }
 }
 
+export const PROXMOX_CLUSTERS_HEADING = 'Proxmox clusters'
+
 type FormDialogTarget = { mode: 'add' } | { mode: 'edit'; connection: ProxmoxConnectionSummary }
 
 export function ProxmoxConnectionsCardView({
@@ -125,21 +129,29 @@ export function ProxmoxConnectionsCardView({
   }
 
   return (
-    <>
-      <div className="p-4 bg-card rounded-lg border border-border">
-        <h6 className="text-xl font-medium mb-4">Proxmox</h6>
+    <section id={PROXMOX_CLUSTERS_SECTION_ID} className="flex flex-col gap-2 max-w-2xl px-4 pb-6 scroll-mt-20" aria-labelledby="proxmox-clusters-heading">
+      <div className="flex items-center justify-between">
+        <h2 id="proxmox-clusters-heading" className="text-sm font-semibold">{PROXMOX_CLUSTERS_HEADING}</h2>
+        {!isLoading && connections.length === 0 && (
+          <Button requires="admin" deniedReason={PROXMOX_ADMIN_ONLY} size="sm" variant="outline" onClick={() => setFormTarget({ mode: 'add' })}>
+            <Plus size={14} />
+            <span className="ml-1">Add cluster</span>
+          </Button>
+        )}
+      </div>
+      <div className="bg-card rounded-lg border border-border">
         {isLoading ? (
-          <div className="flex items-center gap-2 py-4">
+          <div className="flex items-center gap-2 p-4">
             <Spinner className="size-4" />
           </div>
         ) : connections.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">{PROXMOX_NO_CONNECTIONS}</p>
+          <p className="p-4 text-xs text-muted-foreground">{PROXMOX_NO_CONNECTIONS}</p>
         ) : (
           <div>
             {connections.map((connection) => {
               const status = proxmoxConnectionStatus(stateById.get(String(connection.id)), use12HourTime)
               return (
-                <div key={connection.id} className="flex items-center gap-3 py-2 border-b border-border last:border-0">
+                <div key={connection.id} className="flex items-center gap-3 px-4 py-3 border-b border-border last:border-0">
                   <Server size={16} className="text-muted-foreground shrink-0" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold truncate">{connection.name}</p>
@@ -176,14 +188,6 @@ export function ProxmoxConnectionsCardView({
             })}
           </div>
         )}
-        {!isLoading && connections.length === 0 && (
-          <div className="mt-4">
-            <Button requires="admin" deniedReason={PROXMOX_ADMIN_ONLY} variant="outline" onClick={() => setFormTarget({ mode: 'add' })}>
-              <Plus size={14} />
-              Add cluster
-            </Button>
-          </div>
-        )}
       </div>
 
       <ProxmoxConnectionDialog
@@ -208,7 +212,7 @@ export function ProxmoxConnectionsCardView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </>
+    </section>
   )
 }
 
@@ -373,7 +377,8 @@ function Field({ id, label, error, hint = null, children }: Readonly<{
 
 const CONNECTIONS_QUERY_KEY = ['proxmox-connections'] as const
 
-export function ProxmoxConnectionsCard({ use12HourTime = false }: Readonly<{ use12HourTime?: boolean }>) {
+export function ProxmoxConnectionsCard() {
+  const { general: { use12HourTime } } = useGeneralSettings()
   const queryClient = useQueryClient()
   const { showToast } = useToast()
   const { data: connections = [], isLoading } = useQuery({

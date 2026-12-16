@@ -43,7 +43,7 @@ export function createFetchHandler(deps: AgentFetchDeps) {
         return stamp(Response.json(
           tlsErrorBody(
             'restricted_plain_http',
-            `Agent TLS is configured but no certificate is enrolled yet, so this endpoint is not served over plain HTTP. Only ${HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT} are available. Run TLS provisioning from the manager (Managed Hosts card), or see the agent TLS recovery steps in the self-hosting guide.`,
+            `Agent TLS is configured but no certificate is enrolled yet, so this endpoint is not served over plain HTTP. Only ${HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT} are available. Run TLS provisioning from the manager (its row under Docker hosts on the Hosts page), or see the agent TLS recovery steps in the self-hosting guide.`,
           ),
           { status: 403 },
         ));

@@ -6,11 +6,13 @@ import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
-import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_REMOVE_FAILED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_CREATE_FAILED_MESSAGE, HOST_REMOVE_FAILED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { tlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
 import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { HealthCheckResult } from '@/data/hosts/handlers'
 import type { TlsFailureCode } from '@homelab-manager/agent/types'
 
@@ -65,18 +67,48 @@ let createPendingHostResult: Promise<CreatePendingHostResult> = Promise.resolve(
 let createPendingHostCalls: Array<{ name: string }> = []
 let createPendingHostResumeIds: Array<number | undefined> = []
 
-// What listHosts serves. Creating a pending host lands its row in this list with
+// The stored hosts the inventory is built from. Creating a pending host lands its row in this list with
 // the response status, like the real server, so the card's live-status checks see it.
 let hostsRows: HostListItem[] = [makeHost()]
 let listHostsGate: Promise<HostListItem[]> | null = null
 const listHostsQueue: Array<Promise<HostListItem[]>> = []
-const listHosts = (): Promise<HostListItem[]> => listHostsQueue.shift() ?? listHostsGate ?? Promise.resolve(hostsRows)
+
+const INVENTORY_STATUS: Record<HostListItem['status'], AgentInventoryEntry['status']> = {
+  healthy: 'online',
+  pending: 'unknown',
+  unhealthy: 'offline',
+  error: 'unreachable',
+}
+
+function toInventoryEntry(host: HostListItem): AgentInventoryEntry {
+  return {
+    id: host.id,
+    name: host.name,
+    agentUrl: host.agentUrl,
+    capabilities: host.capabilities,
+    pending: host.status === 'pending',
+    status: INVENTORY_STATUS[host.status],
+    version: host.agentVersion,
+    agentImage: host.agentImage,
+    agentImageTag: host.agentImageTag,
+    agentImageDigest: null,
+    agentOutOfDate: false,
+    failure: null,
+    update: null,
+    checkedAt: host.updatedAt,
+  }
+}
+
+const listAgentsInventory = (): Promise<AgentInventoryEntry[]> =>
+  (listHostsQueue.shift() ?? listHostsGate ?? Promise.resolve(hostsRows)).then((rows) => rows.map(toInventoryEntry))
 
 const createPendingHost = (data: { data: { name: string; resumeHostId?: number; capabilities?: { docker?: boolean } } }): Promise<CreatePendingHostResult> => {
   createPendingHostCalls.push({ name: data.data.name })
   createPendingHostResumeIds.push(data.data.resumeHostId)
   return createPendingHostResult.then((res) => {
-    hostsRows = hostsRows.map((h) => (h.id === res.host.id ? res.host : h))
+    hostsRows = hostsRows.some((h) => h.id === res.host.id)
+      ? hostsRows.map((h) => (h.id === res.host.id ? res.host : h))
+      : [...hostsRows, res.host]
     return res
   })
 }
@@ -123,8 +155,17 @@ const rotateHostKeypair = (data: { data: { hostId: number } }): Promise<{ hostId
   return Promise.resolve({ hostId: data.data.hostId, publicJwk: { kty: 'OKP', x: 'rotated-key' } })
 }
 
+mock.module('@/lib/mux/use-mux-channel', () => ({
+  useMuxChannel: () => ({ isConnected: true, error: null }),
+}))
+
+mock.module('@/data/zfs/functions', () => ({
+  listZfsNodes: () => Promise.resolve([]),
+}))
+
 mock.module('@/data/hosts/functions', () => ({
-  listHosts,
+  listAgentsInventory,
+  updateAgent: () => Promise.reject(new Error('updateAgent is not under test here')),
   createPendingHost,
   removeHost,
   checkHostHealth: (data: { data: { hostId: number } }) => {
@@ -144,19 +185,29 @@ const newQueryClient = () => new QueryClient({
   defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
 })
 
-function mountCard(queryClient: QueryClient, props: { filterHostName?: string } = {}) {
-  const { ManagedHostsCard } = require('@/components/settings/ManagedHostsCardConnected') as typeof import('@/components/settings/ManagedHostsCardConnected')
+function mountCard(queryClient: QueryClient) {
+  const { default: DockerHostsCard } = require('@/components/hosts/DockerHostsCard') as typeof import('@/components/hosts/DockerHostsCard')
   return render(
     <QueryClientProvider client={queryClient}>
-      <ManagedHostsCard {...props} />
+      <DockerHostsCard />
     </QueryClientProvider>,
   )
 }
 
-function renderCard(props: { filterHostName?: string } = {}): void {
+function renderCard(): void {
   const queryClient = newQueryClient()
   lastQueryClient = queryClient
-  mountCard(queryClient, props)
+  mountCard(queryClient)
+}
+
+const inventoryKey = () =>
+  (require('@/hooks/useAgentInventory') as typeof import('@/hooks/useAgentInventory')).AGENTS_INVENTORY_QUERY_KEY
+
+const ADD_DOCKER_HOST = 'Add Docker host'
+
+async function renderWizard(user: TestUser): Promise<void> {
+  renderCard()
+  await user.click(await screen.findByRole('button', { name: ADD_DOCKER_HOST }))
 }
 
 beforeEach(() => {
@@ -189,14 +240,14 @@ beforeEach(() => {
   seedSession('admin')
 })
 
-describe('ManagedHostsCardConnected rotate TLS toasts', () => {
+describe('DockerHostsCard rotate TLS toasts', () => {
   it('shows the pinned success toast after a successful rotation', async () => {
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
     rotateTlsResult = Promise.resolve({ ok: true, hostId: 1, agentUrl: 'https://server1:9090' })
 
-    await user.click(screen.getByLabelText('rotate TLS'))
+    await user.click(screen.getByLabelText('Rotate TLS on server1'))
 
     await waitFor(() => {
       expect(
@@ -214,7 +265,7 @@ describe('ManagedHostsCardConnected rotate TLS toasts', () => {
     // The mock hands this promise out only on click, and bun fails the test if it stays unhandled across user-event's waits.
     rotateTlsResult.catch(() => null)
 
-    await user.click(screen.getByLabelText('rotate TLS'))
+    await user.click(screen.getByLabelText('Rotate TLS on server1'))
 
     await waitFor(() => {
       expect(toasts.some((t) => t.message === 'Failed to rotate the TLS certificate')).toBe(true)
@@ -222,7 +273,7 @@ describe('ManagedHostsCardConnected rotate TLS toasts', () => {
   })
 })
 
-describe('ManagedHostsCardConnected health check toasts', () => {
+describe('DockerHostsCard health check toasts', () => {
   it('maps an unhealthy result to its code copy', async () => {
     const user = setupUser()
     healthCheckResult = Promise.resolve({
@@ -234,7 +285,7 @@ describe('ManagedHostsCardConnected health check toasts', () => {
     renderCard()
     await screen.findByText('server1')
 
-    await user.click(screen.getByLabelText('check health'))
+    await user.click(screen.getByLabelText('Check server1'))
 
     await waitFor(() => {
       expect(toasts).toEqual([
@@ -247,13 +298,13 @@ describe('ManagedHostsCardConnected health check toasts', () => {
   })
 })
 
-describe('ManagedHostsCardConnected health check role', () => {
+describe('DockerHostsCard health check role', () => {
   it('shows a viewer the health check disabled with the role reason, and neither a load nor a click runs it', async () => {
     seedSession('viewer')
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
-    const check = screen.getByLabelText('check health')
+    const check = screen.getByLabelText('Check server1')
     expect(check.getAttribute('aria-disabled')).toBe('true')
 
     await user.click(check)
@@ -267,34 +318,32 @@ describe('ManagedHostsCardConnected health check role', () => {
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
-    await user.click(screen.getByLabelText('check health'))
+    await user.click(screen.getByLabelText('Check server1'))
     await waitFor(() => expect(healthCheckCalls).toEqual([1]))
   })
 })
 
-describe('ManagedHostsCardConnected admin-only actions', () => {
-  const ADMIN_ONLY_ROW_ACTIONS = ['edit host', 'remove host', 'agent keypair', 'rotate TLS']
+describe('DockerHostsCard admin-only actions', () => {
+  const ADMIN_ONLY_ROW_ACTIONS = ['Update agent on server1', 'Edit server1', 'Remove server1', 'Agent keypair of server1', 'Rotate TLS on server1']
 
   it.each([
     ['operator', OPERATOR_DENIED_COPY],
     ['viewer', VIEWER_DENIED_COPY],
-  ] as const)('disables Edit, Remove, Keypair, Rotate TLS and Add Host for the %s role with its reason, and clicking them opens and sends nothing', async (role, copy) => {
+  ] as const)('disables Update agent, Edit, Remove, Keypair, Rotate TLS and Add Docker host for the %s role with its reason, and clicking them opens and sends nothing', async (role, copy) => {
     seedSession(role)
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
-    fireEvent.change(screen.getByLabelText('Host Name'), { target: { value: 'newhost' } })
-    const controls = [...ADMIN_ONLY_ROW_ACTIONS.map((label) => screen.getByLabelText(label)), screen.getByRole('button', { name: 'Next' })]
+    const controls = [...ADMIN_ONLY_ROW_ACTIONS.map((label) => screen.getByLabelText(label)), screen.getByRole('button', { name: ADD_DOCKER_HOST })]
     for (const control of controls) {
       expect(control.getAttribute('aria-disabled')).toBe('true')
       expect(roleReasonOf(control)).toBe(copy)
       fireEvent.click(control)
     }
 
-    await user.hover(screen.getByLabelText('edit host'))
+    await user.hover(screen.getByLabelText('Edit server1'))
     expect(await findOpenTooltip()).toBe(copy)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(screen.getByLabelText('Host Name')).toBeDefined()
     expect(updateHostCalls).toEqual([])
     expect(removeHostCalls).toEqual([])
     expect(keypairCalls).toEqual([])
@@ -302,7 +351,7 @@ describe('ManagedHostsCardConnected admin-only actions', () => {
     expect(createPendingHostCalls).toEqual([])
   })
 
-  it('lets an admin use Edit, Remove, Keypair, Rotate TLS and Add Host', async () => {
+  it('lets an admin use Edit, Remove, Keypair, Rotate TLS and Add Docker host', async () => {
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
@@ -310,41 +359,35 @@ describe('ManagedHostsCardConnected admin-only actions', () => {
       expect(screen.getByLabelText(label).getAttribute('aria-disabled')).toBeNull()
     }
 
-    await user.click(screen.getByLabelText('edit host'))
+    await user.click(screen.getByLabelText('Edit server1'))
     expect(await screen.findByText('Edit Host')).toBeDefined()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    await user.click(screen.getByLabelText('remove host'))
+    await user.click(screen.getByLabelText('Remove server1'))
     expect(await screen.findByText('Remove Host')).toBeDefined()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    await user.click(screen.getByLabelText('agent keypair'))
+    await user.click(screen.getByLabelText('Agent keypair of server1'))
     await waitFor(() => expect(keypairCalls).toEqual([{ op: 'view', hostId: 1 }]))
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-    await user.click(screen.getByLabelText('rotate TLS'))
+    await user.click(screen.getByLabelText('Rotate TLS on server1'))
     await waitFor(() => expect(rotateTlsCalls.map((call) => call.data.hostId)).toEqual([1]))
 
+    await user.click(screen.getByRole('button', { name: ADD_DOCKER_HOST }))
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => expect(createPendingHostCalls).toEqual([{ name: 'newhost' }]))
   })
 })
 
-describe('ManagedHostsCardConnected row actions', () => {
-  const rotateButton = () => screen.getByLabelText<HTMLButtonElement>('rotate TLS')
+describe('DockerHostsCard row actions', () => {
+  const rotateButton = () => screen.getByLabelText<HTMLButtonElement>('Rotate TLS on server1')
 
-  it('lists only the filtered host when filterHostName is set', async () => {
-    hostsRows = [makeHost({ id: 1, name: 'server1' }), makeHost({ id: 2, name: 'server2' })]
-    renderCard({ filterHostName: 'server2' })
-    await screen.findByText('server2')
-    expect(screen.queryAllByText('server1').length).toBe(0)
-  })
-
-  it('lists every host when filterHostName is not set', async () => {
+  it('lists every host', async () => {
     hostsRows = [makeHost({ id: 1, name: 'server1' }), makeHost({ id: 2, name: 'server2' })]
     renderCard()
     await screen.findByText('server2')
@@ -357,7 +400,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       healthCheckResult = Promise.resolve({ hostId: 1, healthy: true, version: '1.2.3' })
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('check health'))
+      await user.click(screen.getByLabelText('Check server1'))
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'Host is healthy (v1.2.3)', severity: 'success' }])
       })
@@ -367,7 +410,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       const user = setupUser()
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('check health'))
+      await user.click(screen.getByLabelText('Check server1'))
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'Host is healthy', severity: 'success' }])
       })
@@ -379,11 +422,11 @@ describe('ManagedHostsCardConnected row actions', () => {
       healthCheckResult.catch(() => null)
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('check health'))
+      await user.click(screen.getByLabelText('Check server1'))
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'socket hang up', severity: 'error' }])
       })
-      expect(screen.getByLabelText<HTMLButtonElement>('check health').disabled).toBe(false)
+      expect(screen.getByLabelText<HTMLButtonElement>('Check server1').disabled).toBe(false)
     })
 
     it('falls back to a plain message when the check fails without an Error', async () => {
@@ -392,7 +435,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       healthCheckResult.catch(() => null)
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('check health'))
+      await user.click(screen.getByLabelText('Check server1'))
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'Health check failed', severity: 'error' }])
       })
@@ -453,8 +496,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => {
         expect(toasts).toEqual([
           {
-            message:
-              'The manager has no pinned certificate for this host, and the enrollment could not be completed. If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row in the Managed Hosts card.',
+            message: tlsFailureGuidance('pin_missing', 'no pin').message,
             severity: 'error',
           },
         ])
@@ -466,7 +508,7 @@ describe('ManagedHostsCardConnected row actions', () => {
     async function confirmRemoval(user: TestUser) {
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('remove host'))
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Remove' }))
     }
 
@@ -535,18 +577,18 @@ describe('ManagedHostsCardConnected row actions', () => {
       renderCard()
       await screen.findByText('server1')
       const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
-      await user.click(screen.getByLabelText('remove host'))
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       await waitFor(() => {
         expect(toasts).toEqual([{ message: 'Host removed', severity: 'success' }])
       })
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['managed-hosts'] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKey() })
     })
 
     async function saveEdit(user: TestUser) {
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.clear(screen.getByLabelText('Edit Agent URL'))
       await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
       await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -624,7 +666,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       const user = setupUser()
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.dblClick(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       expect(updateHostCalls).toHaveLength(1)
@@ -636,12 +678,12 @@ describe('ManagedHostsCardConnected row actions', () => {
       renderCard()
       await screen.findByText('server1')
       listHostsGate = new Promise<HostListItem[]>(() => undefined)
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.clear(screen.getByLabelText('Edit Agent URL'))
       await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
       await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://10.0.0.9:9090')
     })
 
@@ -655,15 +697,15 @@ describe('ManagedHostsCardConnected row actions', () => {
         const staleRows = hostsRows
         listHostsQueue.push(new Promise<HostListItem[]>((res) => { releaseStaleRows = () => res(staleRows) }))
         listHostsGate = new Promise<HostListItem[]>(() => undefined)
-        void lastQueryClient!.invalidateQueries({ queryKey: ['managed-hosts'] })
+        void lastQueryClient!.invalidateQueries({ queryKey: inventoryKey() })
         await waitFor(() => expect(listHostsQueue).toHaveLength(0))
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
         await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
         await act(() => Promise.resolve(releaseStaleRows()))
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://10.0.0.9:9090')
       } finally {
         notifyManager.setScheduler((cb) => setTimeout(cb, 0))
@@ -686,7 +728,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
 
       updateHostGate = null
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.click(screen.getByRole('button', { name: 'Save' }))
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       expect(updateHostCalls).toHaveLength(2)
@@ -717,25 +759,25 @@ describe('ManagedHostsCardConnected row actions', () => {
     renderCard()
     await screen.findByText('server2')
 
-    await user.click(screen.getAllByLabelText('check health')[1])
+    await user.click(screen.getByLabelText('Check server2'))
     await waitFor(() => expect(healthCheckCalls).toEqual([2]))
 
-    await user.click(screen.getAllByLabelText('rotate TLS')[1])
+    await user.click(screen.getByLabelText('Rotate TLS on server2'))
     await waitFor(() => expect(rotateTlsCalls).toEqual([{ data: { hostId: 2 } }]))
 
-    await user.click(screen.getAllByLabelText('agent keypair')[1])
+    await user.click(screen.getByLabelText('Agent keypair of server2'))
     await user.click(await screen.findByRole('button', { name: 'Rotate keypair' }))
     await user.click(screen.getByRole('button', { name: 'Confirm rotation' }))
     await waitFor(() => expect(keypairCalls).toEqual([{ op: 'view', hostId: 2 }, { op: 'rotate', hostId: 2 }]))
     await user.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryAllByRole('dialog').length).toBe(0))
 
-    await user.click(screen.getAllByLabelText('remove host')[1])
+    await user.click(screen.getByLabelText('Remove server2'))
     await user.click(screen.getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(removeHostData).toEqual([{ hostId: 2 }]))
     await waitFor(() => expect(screen.queryAllByRole('dialog').length).toBe(0))
 
-    await user.click(screen.getAllByLabelText('edit host')[1])
+    await user.click(screen.getByLabelText('Edit server2'))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(updateHostCalls).toEqual([{ hostId: 2, agentUrl: 'http://192.168.1.10:9090' }]))
   })
@@ -744,7 +786,7 @@ describe('ManagedHostsCardConnected row actions', () => {
     async function openKeypairDialog(user: TestUser) {
       renderCard()
       await screen.findByText('server1')
-      await user.click(screen.getByLabelText('agent keypair'))
+      await user.click(screen.getByLabelText('Agent keypair of server1'))
     }
 
     it('loads the key and shows it with the pinned fingerprint', async () => {
@@ -819,25 +861,25 @@ describe('ManagedHostsCardConnected row actions', () => {
     it('shows the refreshed host after a health check', async () => {
       const user = setupUser()
       renderCard()
-      await screen.findByText('v1.2.3')
+      await screen.findByText('Agent v1.2.3')
       hostsRows = [makeHost({ agentVersion: '2.0.0' })]
-      await user.click(screen.getByLabelText('check health'))
-      await screen.findByText('v2.0.0')
+      await user.click(screen.getByLabelText('Check server1'))
+      await screen.findByText('Agent v2.0.0')
     })
 
     it('shows the refreshed host after a successful TLS rotation but does not reload after a failed one', async () => {
       const user = setupUser()
       renderCard()
-      await screen.findByText('v1.2.3')
+      await screen.findByText('Agent v1.2.3')
       const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
       rotateTlsResult = Promise.resolve({ ok: false, code: 'pin_missing', message: 'no pin' })
-      await user.click(screen.getByLabelText('rotate TLS'))
+      await user.click(screen.getByLabelText('Rotate TLS on server1'))
       await waitFor(() => expect(toasts).toHaveLength(1))
       expect(invalidate).not.toHaveBeenCalled()
       hostsRows = [makeHost({ agentVersion: '2.0.0' })]
       rotateTlsResult = Promise.resolve({ ok: true, hostId: 1, agentUrl: 'https://server1:9090' })
-      await user.click(screen.getByLabelText('rotate TLS'))
-      await screen.findByText('v2.0.0')
+      await user.click(screen.getByLabelText('Rotate TLS on server1'))
+      await screen.findByText('Agent v2.0.0')
     })
 
     it('shows the refreshed list after a removal', async () => {
@@ -845,7 +887,7 @@ describe('ManagedHostsCardConnected row actions', () => {
       renderCard()
       await screen.findByText('server1')
       hostsRows = [makeHost({ id: 2, name: 'server2' })]
-      await user.click(screen.getByLabelText('remove host'))
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       await screen.findByText('server2')
       await waitFor(() => expect(screen.queryAllByText('server1').length).toBe(0))
@@ -856,19 +898,19 @@ describe('ManagedHostsCardConnected row actions', () => {
       renderCard()
       await screen.findByText('server1')
       hostsRows = [makeHost({ name: 'renamed' })]
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.click(screen.getByRole('button', { name: 'Save' }))
       await screen.findByText('renamed')
     })
   })
 })
 
-describe('ManagedHostsCardConnected host updates across card instances', () => {
+describe('DockerHostsCard host updates across card instances', () => {
   const firstUrl = 'http://10.0.0.9:9090'
   const secondUrl = 'http://10.0.0.10:9090'
 
   async function saveFrom(user: TestUser, card: HTMLElement, agentUrl: string) {
-    await user.click(await within(card).findByLabelText('edit host'))
+    await user.click(await within(card).findByLabelText('Edit server1'))
     const dialog = screen.getByRole('button', { name: 'Save' }).closest<HTMLElement>('[role="dialog"]')!
     await user.clear(within(dialog).getByLabelText('Edit Agent URL'))
     await user.type(within(dialog).getByLabelText('Edit Agent URL'), agentUrl)
@@ -975,7 +1017,7 @@ describe('ManagedHostsCardConnected host updates across card instances', () => {
     await saveFrom(user, first.container, firstUrl)
     first.unmount()
 
-    const second = mountCard(queryClient, { filterHostName: 'server1' })
+    const second = mountCard(queryClient)
     const secondDialog = await saveFrom(user, second.container, secondUrl)
     await expectSecondQueued(queryClient)
     await user.keyboard('{Escape}')
@@ -994,7 +1036,7 @@ describe('ManagedHostsCardConnected host updates across card instances', () => {
   })
 })
 
-describe('ManagedHostsCardConnected add-host flow', () => {
+describe('DockerHostsCard add-host flow', () => {
   // The Compose step's Next is disabled until the pending host (and its keypair)
   // exists, so navigation must wait for the creation to settle before advancing.
   async function waitForPendingHost() {
@@ -1004,7 +1046,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     // The create's onSuccess invalidates the hosts list. Wait for that refetch so
     // live-status checks read the pending row, not the pre-create snapshot.
     await act(async () => {
-      await lastQueryClient!.refetchQueries({ queryKey: ['managed-hosts'] })
+      await lastQueryClient!.refetchQueries({ queryKey: inventoryKey() })
     })
   }
 
@@ -1012,17 +1054,17 @@ describe('ManagedHostsCardConnected add-host flow', () => {
   async function flipHostToHealthy() {
     hostsRows = [makeHost({ status: 'healthy' })]
     await act(async () => {
-      await lastQueryClient!.refetchQueries({ queryKey: ['managed-hosts'] })
+      await lastQueryClient!.refetchQueries({ queryKey: inventoryKey() })
     })
     // The flipped row renders its Rotate TLS action once the refetch reaches the card;
     // waitFor it so the click below acts on the flipped row, not a queued render.
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'rotate TLS' })).toBeDefined()
+      expect(screen.getByLabelText('Rotate TLS on server1')).toBeDefined()
     })
   }
 
   async function navigateToVerify(user: TestUser) {
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1034,7 +1076,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('references the created host key in the compose when entering the Compose step', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
@@ -1049,7 +1091,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       createPendingHostResult = Promise.reject(new TaggedServerError('name_taken', 'A host named "server1" already exists. Choose another name.', 'name'))
       createPendingHostResult.catch(() => null)
       const user = setupUser()
-      renderCard()
+      await renderWizard(user)
       await user.type(screen.getByLabelText('Host Name'), 'server1')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await waitFor(() => expect(screen.getByTestId('step-host-name')).toBeDefined())
@@ -1067,7 +1109,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       createPendingHostResult = Promise.reject(new TaggedServerError('invalid_input', 'The value for "name" was not accepted. Check it and try again.', 'name'))
       createPendingHostResult.catch(() => null)
       const user = setupUser()
-      renderCard()
+      await renderWizard(user)
       await user.type(screen.getByLabelText('Host Name'), 'newhost')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect((await screen.findByText('The value for "Host name" was not accepted. Check it and try again.')).closest('[data-testid="step-host-name"]')).not.toBeNull()
@@ -1078,7 +1120,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('resumes the host this wizard created when the same name is sent again', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'server1')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1091,7 +1133,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('creates the host and bakes AGENT_HOST_NAME into the compose under the same trimmed name', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), '  padded-host  ')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => expect(createPendingHostCalls).toEqual([{ name: 'padded-host' }]))
@@ -1212,7 +1254,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('drops the stale pending host and creates a new one when the name changes', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1230,7 +1272,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const user = setupUser()
     // Stale-cache simulation: the list still serves the row as pending, but the
     // server flips it between the snapshot and the removal, so removeHost rejects.
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1238,7 +1280,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['managed-hosts'] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKey() })
     })
     expect(screen.queryAllByTestId('step-compose').length).toBe(0)
     expect(removeHostCalls).toEqual([1])
@@ -1250,7 +1292,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     try {
       const user = setupUser()
-      renderCard()
+      await renderWizard(user)
       await user.type(screen.getByLabelText('Host Name'), 'newhost')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await waitForPendingHost()
@@ -1268,7 +1310,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('a rename treats a no-longer-pending stale record as gone and still creates the renamed one', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1292,7 +1334,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('treats a discard whose pending row was already removed elsewhere as a silent success', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1300,14 +1342,14 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['managed-hosts'] })
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKey() })
     })
     expect(toasts).toEqual([])
   })
 
   it('treats a stale pending host removed elsewhere as gone and still creates the renamed one', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1335,7 +1377,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
         host: makeHost({ name: 'host-a', status: 'pending' }),
         publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
       })
-      renderCard()
+      await renderWizard(user)
       await user.type(screen.getByLabelText('Host Name'), 'host-a')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await waitForPendingHost()
@@ -1373,7 +1415,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
         host: makeHost({ name: 'host-a', status: 'pending' }),
         publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'host-a-key' },
       })
-      renderCard()
+      await renderWizard(user)
       await user.type(screen.getByLabelText('Host Name'), 'host-a')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await waitForPendingHost()
@@ -1403,7 +1445,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('Reset removes the wizard-created pending host', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1417,7 +1459,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       host: makeHost({ status: 'healthy' }),
       publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'wizard-key-x' },
     })
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1427,7 +1469,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('a server-side status flip keeps a rename from deleting the enrolled host', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1446,7 +1488,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('a server-side status flip keeps Reset from deleting the enrolled host', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1458,7 +1500,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('a rename clears the previous host\'s provisioning error from the Verify step', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1525,7 +1567,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     }
   })
 
-  it('asks for confirmation before enrolling over plain HTTP, then sends the consent and clears it on success', async () => {
+  it('asks for confirmation before enrolling over plain HTTP, then sends the consent and closes once it succeeds', async () => {
     const user = setupUser()
     await startVerify(user)
     rotateTlsResult = Promise.resolve({ ok: false, code: 'plaintext_confirmation_required', message: 'plain http' })
@@ -1545,11 +1587,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       severity: 'warning',
     })
     expect(rotateTlsCalls.map((c) => c.data.acceptPlaintextEnrollment)).toEqual([false, true])
-    expect(screen.queryAllByRole('alert').length).toBe(0)
-
-    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
-    await waitFor(() => expect(rotateTlsCalls).toHaveLength(3))
-    expect(rotateTlsCalls[2].data.acceptPlaintextEnrollment).toBe(false)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
   it('shows the refreshed hosts after a successful verification but does not reload after a failed one', async () => {
@@ -1563,7 +1601,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     hostsRows = [makeHost({ agentVersion: '2.0.0', status: 'healthy' })]
     rotateTlsResult = Promise.resolve({ ok: true, hostId: 1, agentUrl: 'https://10.1.1.99:9090' })
     await user.click(screen.getByTestId('rerun-provisioning'))
-    await screen.findByText('v2.0.0')
+    await screen.findByText('Agent v2.0.0')
   })
 
   it('verifies the host the wizard created, not a fixed id', async () => {
@@ -1669,7 +1707,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const user = setupUser()
     createPendingHostResult = Promise.reject(new Error('Host name is already taken'))
     createPendingHostResult.catch(() => null)
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
@@ -1682,7 +1720,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
     const user = setupUser()
     createPendingHostResult = rejectWith('boom')
     createPendingHostResult.catch(() => null)
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() => {
@@ -1696,7 +1734,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       host: makeHost({ name: 'host-a', status: 'pending' }),
       publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'wizard-key-x' },
     })
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'host-a')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1711,7 +1749,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
   it('tells the operator in user words when the pending host could not be removed on Reset', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1727,7 +1765,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
   it('words a Reset whose removal the server refused as input the same way, not as a value the user entered', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1741,7 +1779,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
 
   it('words a Reset that fails without an Error the same way', async () => {
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1755,7 +1793,7 @@ describe('ManagedHostsCardConnected add-host flow', () => {
   it('still says the dashboard could not be reached when the Reset removal fails in the browser', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     const user = setupUser()
-    renderCard()
+    await renderWizard(user)
     await user.type(screen.getByLabelText('Host Name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await waitForPendingHost()
@@ -1765,5 +1803,141 @@ describe('ManagedHostsCardConnected add-host flow', () => {
       expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'warning' }])
     })
     errorSpy.mockRestore()
+  })
+})
+
+describe('DockerHostsCard add dialog', () => {
+  const halfSetUp = (overrides?: Partial<HostListItem>) =>
+    makeHost({ id: 7, name: 'newhost', agentUrl: '', agentVersion: null, agentImage: null, agentImageTag: null, status: 'pending', ...overrides })
+
+  const dialogGone = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  async function createThroughDialog(user: TestUser) {
+    createPendingHostResult = Promise.resolve({ host: halfSetUp(), publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'newhost-key' } })
+    await renderWizard(user)
+    await user.type(screen.getByLabelText('Host Name'), 'newhost')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false))
+  }
+
+  it('lists a host the moment it is created, as Awaiting enrollment, while the dialog is still open', async () => {
+    const user = setupUser()
+    await createThroughDialog(user)
+    const row = await screen.findByTestId('agent-row-newhost')
+    expect(within(row).getByText('Awaiting enrollment')).toBeDefined()
+    expect(screen.getByRole('dialog')).toBeDefined()
+  })
+
+  it('keeps the half-set-up host when the dialog is closed, and offers Finish setup on its row', async () => {
+    const user = setupUser()
+    await createThroughDialog(user)
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await dialogGone()
+    expect(removeHostCalls).toEqual([])
+    const row = screen.getByTestId('agent-row-newhost')
+    expect(within(row).getByText('Awaiting enrollment')).toBeDefined()
+    expect(within(row).getByRole('button', { name: 'Finish setup of newhost' })).toBeDefined()
+    expect(within(screen.getByTestId('agent-row-server1')).queryByRole('button', { name: /Finish setup/ })).toBeNull()
+  })
+
+  it('starts the next host from an empty first step, and does not replace the host left half set up', async () => {
+    const user = setupUser()
+    await createThroughDialog(user)
+    await user.keyboard('{Escape}')
+    await dialogGone()
+
+    createPendingHostResult = Promise.resolve({ host: halfSetUp({ id: 8, name: 'other' }), publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'other-key' } })
+    await user.click(screen.getByRole('button', { name: ADD_DOCKER_HOST }))
+    expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
+    await user.type(screen.getByLabelText('Host Name'), 'other')
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByTestId('agent-row-other')
+    expect(createPendingHostCalls).toEqual([{ name: 'newhost' }, { name: 'other' }])
+    expect(createPendingHostResumeIds).toEqual([undefined, undefined])
+    expect(removeHostCalls).toEqual([])
+    expect(screen.getByTestId('agent-row-newhost')).toBeDefined()
+  })
+
+  describe('Finish setup', () => {
+    beforeEach(() => {
+      hostsRows = [makeHost(), halfSetUp()]
+      createPendingHostResult = Promise.resolve({ host: halfSetUp(), publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'newhost-key' } })
+    })
+
+    async function finishSetup(user: TestUser) {
+      renderCard()
+      await user.click(await screen.findByRole('button', { name: 'Finish setup of newhost' }))
+    }
+
+    it('opens the dialog on the Compose File step with the key that host already has', async () => {
+      const user = setupUser()
+      await finishSetup(user)
+      await waitFor(() => expect(screen.getByTestId('step-compose').textContent).toContain('AGENT_HOST_NAME: newhost'))
+      expect(createPendingHostCalls).toEqual([{ name: 'newhost' }])
+      expect(createPendingHostResumeIds).toEqual([7])
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-env').textContent).toContain('newhost-key')
+      expect(removeHostCalls).toEqual([])
+    })
+
+    it('verifies that host and closes the dialog once the agent answers', async () => {
+      const user = setupUser()
+      await finishSetup(user)
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.type(screen.getByLabelText('Agent host or IP'), '10.1.1.99')
+      rotateTlsResult = Promise.resolve({ ok: true, hostId: 7, agentUrl: 'https://10.1.1.99:9090' })
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await dialogGone()
+      expect(rotateTlsCalls).toEqual([{ data: { hostId: 7, agentUrl: 'http://10.1.1.99:9090', acceptPlaintextEnrollment: false } }])
+      expect(toasts).toEqual([{ message: 'Host verified. The agent is served over https://10.1.1.99:9090.', severity: 'success' }])
+    })
+
+    it('discards that host when Reset is pressed', async () => {
+      const user = setupUser()
+      await finishSetup(user)
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false))
+      await user.click(screen.getByRole('button', { name: 'Reset' }))
+      await waitFor(() => expect(removeHostData).toEqual([{ hostId: 7, expectStatus: 'pending' }]))
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
+    })
+
+    it('closes the dialog and says so in a toast when the host could not be loaded, and leaves it in the list', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+      try {
+        createPendingHostResult = Promise.reject(new Error('Failed to generate agent keypair: disk full'))
+        createPendingHostResult.catch(() => null)
+        const user = setupUser()
+        await finishSetup(user)
+        await waitFor(() => expect(toasts).toEqual([{ message: HOST_CREATE_FAILED_MESSAGE, severity: 'error' }]))
+        await dialogGone()
+        expect(screen.getByRole('button', { name: 'Finish setup of newhost' })).toBeDefined()
+        expect(removeHostCalls).toEqual([])
+      } finally {
+        errorSpy.mockRestore()
+      }
+    })
+  })
+
+  it('stays open on Escape and a click outside while a verification runs, and closes after Cancel', async () => {
+    const user = setupUser()
+    await createThroughDialog(user)
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.type(screen.getByLabelText('Agent host or IP'), '10.1.1.99')
+    rotateTlsGate = new Promise<RotateTlsResult>(() => undefined)
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(screen.getByTestId('cancel-provisioning')).toBeDefined())
+
+    await user.keyboard('{Escape}')
+    await user.click(document.querySelectorAll('[data-slot="dialog-backdrop"]')[0])
+    expect(screen.getByTestId('step-verify')).toBeDefined()
+
+    await user.click(screen.getByTestId('cancel-provisioning'))
+    await waitFor(() => expect(screen.queryByTestId('cancel-provisioning')).toBeNull())
+    await user.keyboard('{Escape}')
+    await dialogGone()
+    expect(removeHostCalls).toEqual([])
   })
 })

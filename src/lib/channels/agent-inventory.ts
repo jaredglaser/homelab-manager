@@ -21,6 +21,7 @@ const zAgentInventoryEntryWire = z.object({
   agentUrl: z.string(),
   capabilities: zHostCapabilitiesWire,
   status: z.enum(AGENT_INVENTORY_STATUSES),
+  pending: z.boolean(),
   version: z.string().nullable(),
   agentImage: z.string().nullable(),
   agentImageTag: z.string().nullable(),

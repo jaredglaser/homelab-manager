@@ -50,7 +50,7 @@ function boundedAgentField(value: unknown): string | null {
  * reporting is never blocked by missing detail.
  * getToken failures are silent (expected for pending/unenrolled hosts).
  * HTTP errors and network failures are logged so operators can diagnose why
- * version info is missing in Settings -> Managed Hosts.
+ * version info is missing on the Hosts page.
  *
  * @returns `infoSupported: false` when the agent predates /info (404), which
  * callers use to tell "version unknown" apart from "version unchanged".
@@ -177,7 +177,7 @@ export async function checkAgentHealth(
           healthy: false,
           reason: 'awaiting-enrollment',
           error:
-            'The agent is serving plain HTTP awaiting TLS enrollment, so the manager cannot verify it over https. Open the Managed Hosts card and run Rotate TLS to enroll a replacement certificate.',
+            'The agent is serving plain HTTP awaiting TLS enrollment, so the manager cannot verify it over https. Open the Hosts page and run Rotate TLS on this host to enroll a replacement certificate.',
         };
       }
     }
