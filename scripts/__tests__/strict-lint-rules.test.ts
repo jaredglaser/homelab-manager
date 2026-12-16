@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ESLint } from 'eslint';
+import tseslint from 'typescript-eslint';
 
 const root = join(import.meta.dir, '..', '..');
 const samplesPath = join(import.meta.dir, 'fixtures', 'strict-rules', 'samples.ts');
@@ -59,32 +60,38 @@ function sampleLines(): Map<string, { start: number; end: number }> {
   );
 }
 
-// Loading eslint.config.mjs takes about 1s alone and up to 2.4s beside the parallel suite, past the 2000ms limit on a test or hook.
+// The same list eslint.config.mjs turns off for files with no type program.
+const RULES_NEEDING_TYPES = new Set(Object.keys(tseslint.configs.disableTypeChecked.rules ?? {}));
+
+// Loading the config and linting the samples take about 1.5s alone and over 2s under load, past the 2000ms limit on a test or hook.
 const eslint = new ESLint({ cwd: root, ignore: false });
-await eslint.calculateConfigForFile(samplesPath);
+const [samplesResult] = await eslint.lintText(readFileSync(samplesPath, 'utf-8'), { filePath: samplesPath });
 
 describe('strict typescript-eslint rules', () => {
-
   test('the samples file has one sample for each rule', () => {
     expect([...sampleLines().keys()].sort()).toEqual([...STRICT_RULES].sort());
   });
 
   test('every rule is an error in every tracked TypeScript file', async () => {
     const configs = await Promise.all(TYPESCRIPT_FILES.map((file) => eslint.calculateConfigForFile(join(root, file))));
-    const notErrors = TYPESCRIPT_FILES.flatMap((file, index) =>
-      STRICT_RULES.filter((rule) => configs[index]?.rules?.[`@typescript-eslint/${rule}`]?.[0] !== 2).map(
-        (rule) => `${file}: ${rule}`,
-      ),
-    );
-    expect(TYPESCRIPT_FILES.length).toBeGreaterThan(900);
+    const notErrors = TYPESCRIPT_FILES.flatMap((file, index) => {
+      const config = configs[index];
+      const parserOptions = config?.languageOptions.parserOptions as { projectService?: unknown } | undefined;
+      const typed = parserOptions?.projectService === true;
+      return STRICT_RULES.filter((rule) => typed || !RULES_NEEDING_TYPES.has(`@typescript-eslint/${rule}`))
+        .filter((rule) => config?.rules?.[`@typescript-eslint/${rule}`]?.[0] !== 2)
+        .map((rule) => `${file}: ${rule}`);
+    });
+    for (const known of ['src/lib/utils/raf-ticker.ts', 'server/routes/api/mux.ts', 'agent/src/index.ts', 'scripts/eslint-rules/modal-busy.d.mts', 'vite.config.ts']) {
+      expect(TYPESCRIPT_FILES).toContain(known);
+    }
     expect(notErrors).toEqual([]);
   });
 
-  test('each rule reports its own sample', async () => {
-    const [result] = await eslint.lintText(readFileSync(samplesPath, 'utf-8'), { filePath: samplesPath });
+  test('each rule reports its own sample', () => {
     const missed = [...sampleLines()].filter(
       ([rule, { start, end }]) =>
-        !result.messages.some(
+        !samplesResult.messages.some(
           (message) => message.ruleId === `@typescript-eslint/${rule}` && message.line > start && message.line < end,
         ),
     );

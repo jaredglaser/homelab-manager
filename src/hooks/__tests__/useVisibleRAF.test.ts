@@ -78,6 +78,14 @@ describe('useVisibleRAF', () => {
     return { current: document.createElement('div') };
   }
 
+  it('accepts only callbacks that return a boolean or nothing', () => {
+    // @ts-expect-error An async callback never holds full rate, and its rejection escapes the hook's catch.
+    const asyncTick: Parameters<typeof useVisibleRAF>[1] = async () => true;
+    // @ts-expect-error A number is not a tick result.
+    const numberTick: Parameters<typeof useVisibleRAF>[1] = (now: number) => now + 1;
+    expect([asyncTick, numberTick]).toHaveLength(2);
+  });
+
   it('runs rAF when IntersectionObserver reports isIntersecting: true', () => {
     const cb = mock(() => undefined);
     const targetRef = makeTargetRef();

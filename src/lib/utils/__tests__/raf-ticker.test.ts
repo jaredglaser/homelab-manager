@@ -30,6 +30,14 @@ describe('raf-ticker', () => {
     return unsub;
   }
 
+  it('accepts only callbacks that return a boolean or nothing', () => {
+    // @ts-expect-error An async callback never holds full rate, and its rejection escapes the ticker.
+    const asyncTick: Parameters<typeof subscribeRafTicker>[0] = async () => true;
+    // @ts-expect-error A number is not a tick result.
+    const numberTick: Parameters<typeof subscribeRafTicker>[0] = (now: number) => now + 1;
+    expect([asyncTick, numberTick]).toHaveLength(2);
+  });
+
   it('calls every subscriber with the same timestamp on a driven frame', () => {
     const a = mock((_t: number) => undefined);
     const b = mock((_t: number) => undefined);
