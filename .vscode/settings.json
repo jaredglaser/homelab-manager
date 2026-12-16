@@ -11,6 +11,7 @@
   "eslint.options": {
     "applySuppressions": true
   },
+  "eslint.workingDirectories": [{ "mode": "location" }],
   "sonarlint.connectedMode.project": {
     "connectionId": "jared-glaser",
     "projectKey": "jared-glaser_homelab-manager"

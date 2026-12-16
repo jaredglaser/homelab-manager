@@ -11,7 +11,8 @@
   "lsp": {
     "eslint": {
       "settings": {
-        "options": { "applySuppressions": true }
+        "options": { "applySuppressions": true },
+        "workingDirectory": { "mode": "location" }
       }
     }
   }
