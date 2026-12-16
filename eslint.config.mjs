@@ -118,32 +118,13 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A hex counts as a color only where colors go: a Tailwind arbitrary value, a JSX style, fill or stroke value, or a
-// key with a color word as a whole camelCase or kebab segment (backgroundImage, chartBg). Ids like #123 and url(#fade) stay out.
-const HEX_COLOR = '(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])';
-const TAILWIND_HEX = `-\\[[^\\]\\s]*${HEX_COLOR}|(?:^|[\\s:!])\\[[a-z-]+:[^\\]\\s]*${HEX_COLOR}`;
-const HEX_COLOR_MESSAGE =
-  'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a hex color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts.';
-const hexIn = (context) => `${context} :matches(Literal[value=/${HEX_COLOR}/], TemplateElement[value.raw=/${HEX_COLOR}/])`;
-const HEX_COLOR_CLASS = {
-  selector: `:matches(Literal[value=/${TAILWIND_HEX}/], TemplateElement[value.raw=/${TAILWIND_HEX}/])`,
-  message: HEX_COLOR_MESSAGE,
-};
-const COLOR_WORDS = ['color', 'colors', 'background', 'border', 'outline', 'stroke', 'fill', 'shadow', 'bg', 'fg', 'accent'];
-const capitalized = (word) => word[0].toUpperCase() + word.slice(1);
-const COLOR_KEY_NAME = `/(?:^(?:${COLOR_WORDS.join('|')})|(?:${COLOR_WORDS.map(capitalized).join('|')}))(?![a-z])/`;
-const COLOR_KEY_STRING = `/^--|(?:^|-)(?:${COLOR_WORDS.join('|')})(?:-|$)/`;
-const HEX_COLOR_STYLE = {
-  selector: [
-    "JSXAttribute[name.name='style']",
-    'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
-    `Property[key.name=${COLOR_KEY_NAME}]`,
-    `Property[key.value=${COLOR_KEY_STRING}]`,
-    `AssignmentExpression[left.property.name=${COLOR_KEY_NAME}]`,
-  ]
-    .map(hexIn)
-    .join(', '),
-  message: HEX_COLOR_MESSAGE,
+// A literal color is a hex or a CSS color function. color-mix() over var() tokens stays allowed, and so do &#123; and url(#id).
+const COLOR_LITERAL_PATTERN =
+  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(/i';
+const COLOR_LITERAL = {
+  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}])`,
+  message:
+    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts.',
 };
 
 const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
@@ -162,41 +143,45 @@ export const APP_RESTRICTIONS = [
   QUERY_CLIENT_SINGLETON,
   PAGE_ROUTE_CLIENT_ONLY,
   MOCK_LAYER_IMPORT,
-  HEX_COLOR_CLASS,
-  HEX_COLOR_STYLE,
+  COLOR_LITERAL,
   RAW_TABLE_ELEMENT,
 ];
 const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
 
-// Paths from a modifier to the runner at the root of its chain: test.only, test.describe.only, test.concurrent.each(table).only.
+// Paths from a node to the runner at the root of its chain: test, bt.test, test.describe, test.concurrent.each(table).
 const TEST_RUNNER = '/^(?:test|it|describe)$/';
-const TEST_CHAIN_PATHS = ['object', 'object.object', 'object.object.object', 'object.callee.object', 'object.callee.object.object'];
-const onTestChain = (prefix = '') =>
-  `:matches(${TEST_CHAIN_PATHS.flatMap((path) => [`[${prefix}${path}.name=${TEST_RUNNER}]`, `[${prefix}${path}.property.name=${TEST_RUNNER}]`]).join(', ')})`;
+const RUNNER_PATHS = ['', '.object', '.object.object', '.callee.object', '.callee.object.object'];
+const runnerAt = (base) =>
+  `:matches(${RUNNER_PATHS.flatMap((path) => ['name', 'property.name', 'property.value'].map((key) => `[${base}${path}.${key}=${TEST_RUNNER}]`)).join(', ')})`;
 const modifier = (names, prefix = '') =>
   `:matches([${prefix}property.name=${names}], [${prefix}computed=true][${prefix}property.value=${names}], [${prefix}computed=true][${prefix}property.expressions.length=0][${prefix}property.quasis.0.value.cooked=${names}])`;
 const SKIP_ALIAS = '/^(?:xit|xtest|xdescribe)$/';
 
 const FOCUSED_TEST = {
-  selector: `MemberExpression${modifier('/^only$/')}${onTestChain()}`,
+  selector: `MemberExpression${modifier('/^only$/')}${runnerAt('object')}`,
   message: 'Remove .only: it drops every other test from the run without failing it.',
 };
 const SKIPPED_TEST = {
   selector: [
-    `MemberExpression${modifier('/^(?:skip|todo)$/')}${onTestChain()}`,
+    `MemberExpression${modifier('/^(?:skip|todo)$/')}${runnerAt('object')}`,
     `CallExpression:matches([callee.name=${SKIP_ALIAS}], [callee.property.name=${SKIP_ALIAS}], [callee.object.name=${SKIP_ALIAS}])`,
     `ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name=${SKIP_ALIAS}]`,
+    `ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name=${SKIP_ALIAS}]`,
   ].join(', '),
   message:
     'Remove .skip, .todo, xit, xtest or xdescribe: each drops a test from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
 };
 // Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, a test body, or no arguments skips for good.
 const SKIPPED_E2E_TEST = {
-  selector: `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${onTestChain('callee.')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
+  selector: [
+    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${runnerAt('callee.object')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
+    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}:matches([callee.object.name='describe'], [callee.object.property.name='describe'])`,
+  ].join(', '),
   message:
     'Remove this test.skip or test.fixme: it drops the test from the run without failing it. To skip on some browsers or setups, call test.skip(condition, reason).',
 };
 
+const TIMEOUT_ARGUMENT = ":not(ObjectExpression:not(:has(> Property[key.name='timeout'])))";
 const TEST_TIMEOUT_MESSAGE =
   'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
 
@@ -211,9 +196,12 @@ export const TEST_FILE_RESTRICTIONS = [
   SKIPPED_TEST,
   {
     selector: [
-      "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.property.name='setDefaultTimeout'])",
-      "CallExpression[callee.property.name='setTimeout']:matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
+      "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.computed=true][callee.property.value='setDefaultTimeout'])",
+      "CallExpression:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout']):matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
       "ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name='setDefaultTimeout']",
+      "ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name='setDefaultTimeout']",
+      `CallExpression${runnerAt('callee')} > .arguments:nth-child(3)${TIMEOUT_ARGUMENT}`,
+      `CallExpression[callee.name=/^(?:before|after)(?:All|Each)$/] > .arguments:nth-child(2)${TIMEOUT_ARGUMENT}`,
     ].join(', '),
     message: TEST_TIMEOUT_MESSAGE,
   },
@@ -229,8 +217,7 @@ export const RESTRICTED_SYNTAX = {
   QUERY_CLIENT_SINGLETON,
   PAGE_ROUTE_CLIENT_ONLY,
   MOCK_LAYER_IMPORT,
-  HEX_COLOR_CLASS,
-  HEX_COLOR_STYLE,
+  COLOR_LITERAL,
   RAW_TABLE_ELEMENT,
 };
 
@@ -551,7 +538,7 @@ export default tseslint.config(
   { files: ['src/client.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, MOCK_LAYER_IMPORT) } },
   {
     files: ['src/hooks/useLightPaletteEffect.ts'],
-    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, HEX_COLOR_CLASS, HEX_COLOR_STYLE) },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, COLOR_LITERAL) },
   },
   { files: ['src/components/ui/table.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, RAW_TABLE_ELEMENT) } },
   // The mux seam owns frame construction and its timing internals, and the mock

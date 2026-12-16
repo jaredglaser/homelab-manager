@@ -18,8 +18,6 @@ async function runFixture(cwd: string, fixture: string) {
   return { code, output: stdout + stderr };
 }
 
-// Each child is a fresh bun process with the package's preloads, which needs startup headroom on a loaded runner.
-const CHILD_TIMEOUT = 20_000;
 
 describe('unit test network guard', () => {
   test.concurrent.each([
@@ -43,7 +41,6 @@ describe('unit test network guard', () => {
       expect(output).toMatch(/^ 0 pass$/m);
       expect(code).not.toBe(0);
     },
-    CHILD_TIMEOUT,
   );
 
   test(
@@ -54,6 +51,5 @@ describe('unit test network guard', () => {
       expect(output).toMatch(/^ 2 pass$/m);
       expect(code).toBe(0);
     },
-    CHILD_TIMEOUT,
   );
 });

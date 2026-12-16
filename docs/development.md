@@ -241,7 +241,7 @@ bun run test:coverage:all   # Run tests in both with coverage thresholds
 ```
 
 `bun test --isolate` executes test files one at a time, so `bun run test:all` shards the
-suite across concurrent `bun test --isolate` child processes instead (`scripts/test-parallel.ts`).
+suite across concurrent `bun test --isolate` child processes instead ([`scripts/test-parallel.ts`](../scripts/test-parallel.ts)).
 Files are discovered with `git ls-files --cached --others --exclude-standard` filtered through
 bun's test-name patterns, so untracked new test files are included and gitignored trees are not.
 Pass substring filters (`bun run test:all -- src/lib`) to shrink the set, or `--shards=N` to
@@ -252,18 +252,18 @@ coverage table for the gate to read.
 
 ### Coverage Requirements
 
-- Function and line minimums live in the `THRESHOLDS` object in `scripts/check-coverage.js`. That file is the single source of truth for both packages (homelab-manager and agent both pipe into it), so check the values there instead of relying on a number copied into docs.
-- Enforced by `bun run test` (which pipes `--coverage` to `scripts/check-coverage.js`) and CI. Bare `bun test --isolate` does NOT enforce the thresholds.
+- Function and line minimums live in the `THRESHOLDS` object in [`scripts/check-coverage.js`](../scripts/check-coverage.js). That file is the single source of truth for both packages (homelab-manager and agent both pipe into it), so check the values there instead of relying on a number copied into docs.
+- Enforced by `bun run test` (which pipes `--coverage` to [`scripts/check-coverage.js`](../scripts/check-coverage.js)) and CI. Bare `bun test --isolate` does NOT enforce the thresholds.
 
-Test files use `*.test.ts` naming in `__tests__/` directories co-located with source (e.g., `src/lib/__tests__/stream-utils.test.ts`).
+Test files use `*.test.ts` naming in `__tests__/` directories co-located with source (e.g., [`src/lib/__tests__/stream-utils.test.ts`](../src/lib/__tests__/stream-utils.test.ts)).
 
 ### Shared Dependency Versions
 
-The two packages (homelab-manager, agent) are independent Bun projects with their own lockfiles. They install separately so each Docker image build resolves exactly its own `bun.lock` (the agent image is built from its own directory and pinned to its own lockfile). Dependencies in the shared set (`jose`, `zod`, `@types/bun`, `typescript`) are versioned once, in the root `package.json`:
+The two packages (homelab-manager, agent) are independent Bun projects with their own lockfiles. They install separately so each Docker image build resolves exactly its own `bun.lock` (the agent image is built from its own directory and pinned to its own lockfile). Dependencies in the shared set (`jose`, `zod`, `@types/bun`, `typescript`) are versioned once, in the root [`package.json`](../package.json):
 
 - `bun run deps:check` fails when a package's shared dep differs from root or uses a caret/tilde range. CI runs this on every PR.
 - `bun run deps:sync` copies root's versions into the other manifests and reinstalls the affected packages.
-- Bump shared deps by editing root `package.json`, running `bun install` at the root, then `bun run deps:sync`.
+- Bump shared deps by editing root [`package.json`](../package.json), running `bun install` at the root, then `bun run deps:sync`.
 
 ### End-to-End (Playwright + MSW)
 
@@ -284,7 +284,7 @@ bun run e2e:build       # Just build + stage both static targets under e2e-build
 bun run test:e2e:ui     # Playwright UI mode
 ```
 
-Two targets share the handlers in `src/lib/mock`: `demo` (the `VITE_DEMO_MODE`
+Two targets share the handlers in [`src/lib/mock`](../src/lib/mock/): `demo` (the `VITE_DEMO_MODE`
 build, smoke-tested) and `app` (the real non-demo build with `VITE_ENABLE_MSW`,
 deep flows). Specs live in `e2e/`; `*.demo.e2e.ts` run on `demo`, all other
 `*.e2e.ts` on `app`, and `*.mobile.e2e.ts` run on the dedicated `mobile`
@@ -292,7 +292,7 @@ Playwright project (viewport-sized smoke checks that pin the shell chrome). The
 `.e2e.ts` suffix is deliberate: `bun test` collects
 `*.spec.ts`, and Playwright's `test()` throws when bun's runner loads it. Tests
 reshape individual responses per scenario with `overrideServerFn` (see
-`e2e/fixtures.ts`).
+[`e2e/fixtures.ts`](../e2e/fixtures.ts)).
 
 When authoring a spec, prefer role and text queries over test ids, adding
 `data-testid` only where the DOM is genuinely ambiguous, and drive scenarios by
@@ -312,7 +312,7 @@ contract (name, attributes, Max-Age against `SESSION_TTL_HOURS`, the single-name
 read on https, logout deleting the server-side session row) is verified by a
 separate lane that builds the real Nitro app and runs it against a real Pocket ID
 and Postgres. Specs are named `*.authhttp.e2e.ts` and `*.authhttps.e2e.ts`, run
-only via `playwright.auth.config.ts`, and are excluded from the MSW `app` project:
+only via [`playwright.auth.config.ts`](../playwright.auth.config.ts), and are excluded from the MSW `app` project:
 
 ```bash
 bun run test:e2e:auth        # Build realapp, seed Pocket ID, run the lane
@@ -320,16 +320,16 @@ bun run test:e2e:auth:run    # Specs only, against an already-built + seeded set
 ```
 
 Pocket ID and Postgres must already be reachable. The `e2e-auth` job in
-`.github/workflows/ci.yml` shows the service containers and the env a local
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) shows the service containers and the env a local
 run needs (`POCKET_ID_URL`, `POCKET_ID_API_KEY`, `POSTGRES_*`, `MASTER_KEY`).
 
 The lane writes users and sessions, so the seed, the servers and the specs
 refuse to run unless `POSTGRES_DB` is exactly `homelab_test`. Export it in the
-shell: `.env.example` ships `POSTGRES_DB="homelab"`. Every Bun process in the
+shell: [`.env.example`](../.env.example) ships `POSTGRES_DB="homelab"`. Every Bun process in the
 lane (seed, migrations, servers, TLS proxy) starts with `--no-env-file`, so a
 `.env` file is never read and the Bun and Playwright processes see the same
 shell values. The servers also force `AUTH_DISABLED=false`, drop `AUTH_ENABLED`,
-and use the fixed `SESSION_TTL_HOURS` from `e2e/auth/lane-config.ts` (3, so a
+and use the fixed `SESSION_TTL_HOURS` from [`e2e/auth/lane-config.ts`](../e2e/auth/lane-config.ts) (3, so a
 hard-coded 8 hour default cannot pass). Any other variable exported in the shell
 (`POSTGRES_SSL`, `MASTER_KEY_FILE`, ...) still reaches the servers. The specs
 also read and edit the `sessions` table directly (expiry, role, logout deleting
@@ -377,7 +377,7 @@ manager can enroll a replacement. A half-configured pair, one of
 Agents with no `TLS_CERT_PATH`/`TLS_KEY_PATH` at all keep the full API over
 plain HTTP, which is the intentional development setup (the dev compose does
 not set the TLS paths), and the worker only talks to such agents when
-`WORKER_ALLOW_INSECURE_AGENTS=true`, which `docker-compose.local.yml` sets.
+`WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
 
 If the manager loses its pinned certificate record, enrollment over the existing
 https URL cannot succeed, because the manager cannot verify the agent it is

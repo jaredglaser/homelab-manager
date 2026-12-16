@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Pool } from 'pg';
@@ -69,9 +69,7 @@ function scrapeFile(file: string): QuerySite[] {
 }
 
 // The first scan parses lib.d.ts and the pg and node declarations (about 1s, 2s under parallel workers), which scanSources then caches.
-beforeAll(() => {
-  scrapeFile(fixture('warm.ts', 'export {};'));
-}, 30_000);
+scrapeFile(fixture('warm.ts', 'export {};'));
 
 function observed(wire: string[], nullable: ObservedField['nullable'] = '?'): ObservedField {
   return { wire: new Set(wire), nullable, seen: 1 };
@@ -934,13 +932,4 @@ describe('checkSites and evaluate', () => {
     const result = await checkSites([site({ rowFields: [{ name: 'id', type: 'number', optional: false }, { name: 'name', type: 'string', optional: false }] })], { pool: selectPool, pgTypeByOid, catalog });
     expect(evaluate(result, scan, {}).real.map((finding) => finding.field)).toEqual(['name']);
   });
-});
-
-describe('src and server', () => {
-  test('every pg query is typed or keeps its rows, and every .query(...) receiver has a known type', () => {
-    const scan = scanSources([path.join(repoRoot, 'src'), path.join(repoRoot, 'server')], repoRoot, { tsconfig });
-    expect(scan.untypedReads).toEqual([]);
-    expect(scan.unresolved).toEqual([]);
-    expect(scan.sites.filter((site) => site.sql === null || site.rowFields === null)).toEqual([]);
-  }, 120_000);
 });

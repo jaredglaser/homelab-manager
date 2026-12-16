@@ -25,7 +25,7 @@ const KEPT_FOLDERS = new Set(['__tests__', '__snapshots__']);
 // Each dot-separated part before the extension is judged on its own, so zfs.functions.ts and sample-2.3.3.txt pass.
 function nameParts(file: string): string[] {
   if (file === 'README.md') return [];
-  const parts = file.split('.');
+  const parts = file.replace(/^\./, '').split('.');
   return parts.length === 1 ? parts : parts.slice(0, -1);
 }
 
@@ -61,28 +61,62 @@ const LINK_TARGET = /\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
 const inScope = (path: string) => PATH_TOKEN.test(path) && TOP_FOLDERS.has(path.split('/')[0]);
 
-function quotedPaths(doc: string, text: string): string[] {
+function outsideFences(text: string): string {
   let inFence = false;
-  const prose = text
+  return text
     .split('\n')
     .filter((line) => {
       if (FENCE.test(line)) inFence = !inFence;
       return !inFence && !FENCE.test(line);
     })
     .join('\n');
-  const spans = [...prose.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
-  const links = [...prose.matchAll(LINK_TARGET)]
-    .map((match) => match[1].split(/[?#]/)[0])
-    .filter((target) => target !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(target))
-    .map((target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(doc), target))))
-    .filter((target) => !target.startsWith('..'));
-  return [...spans.filter(inScope), ...links.filter((target) => inScope(target) || !target.includes('/'))];
 }
 
-function missingDocPaths(docs: string[], source: (path: string) => string, tracked: Set<string>): string[] {
-  return docs.flatMap((doc) =>
-    [...new Set(quotedPaths(doc, source(doc)))].filter((path) => !tracked.has(path.replace(/\/$/, ''))).map((path) => `${doc}: ${path}`),
+function localLinks(doc: string, prose: string): { path: string; fragment: string; target: string }[] {
+  return [...prose.matchAll(LINK_TARGET)]
+    .map(([, target]) => ({ target, file: target.split(/[?#]/)[0], fragment: /#(.*)$/.exec(target)?.[1] ?? '' }))
+    .filter(({ target }) => !/^[a-z][a-z0-9+.-]*:/i.test(target))
+    .map(({ target, file, fragment }) => ({
+      target,
+      fragment,
+      path: file === '' ? doc : file.startsWith('/') ? file.slice(1) : posix.normalize(posix.join(posix.dirname(doc), file)),
+    }))
+    .filter(({ path }) => !path.startsWith('..'));
+}
+
+// GitHub's heading ids: link text kept, punctuation dropped, spaces to hyphens, repeats numbered from -1.
+function headingIds(text: string): Set<string> {
+  const seen = new Map<string, number>();
+  return new Set(
+    [...outsideFences(text).matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)].map(([, heading]) => {
+      const id = heading
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/<[^>]+>/g, '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
+        .replace(/\s/g, '-');
+      const count = seen.get(id) ?? 0;
+      seen.set(id, count + 1);
+      return count === 0 ? id : `${id}-${count}`;
+    }),
   );
+}
+
+function brokenDocReferences(docs: string[], source: (path: string) => string, tracked: Set<string>): string[] {
+  return docs.flatMap((doc) => {
+    const prose = outsideFences(source(doc));
+    const links = localLinks(doc, prose);
+    const quoted = [
+      ...[...prose.matchAll(/`([^`\n]+)`/g)].map(([, span]) => span).filter(inScope),
+      ...links.map(({ path }) => path).filter((path) => path !== doc && (inScope(path) || !path.includes('/'))),
+    ];
+    const missingPaths = [...new Set(quoted)].filter((path) => !tracked.has(path.replace(/\/$/, ''))).map((path) => `${doc}: ${path}`);
+    const missingHeadings = links
+      .filter(({ path, fragment }) => fragment !== '' && path.endsWith('.md') && tracked.has(path))
+      .filter(({ path, fragment }) => !headingIds(source(path)).has(decodeURIComponent(fragment)))
+      .map(({ target }) => `${doc}: ${target}`);
+    return [...missingPaths, ...missingHeadings];
+  });
 }
 
 // CHANGELOG.md quotes paths as they were at each release.
@@ -124,6 +158,7 @@ describe('src/lib file names', () => {
         'src/lib/templates/__tests__/__snapshots__/agent-stack-compose.test.ts.snap',
         'src/lib/zfs/__tests__/fixtures/zpool-influxdb-2.3.3-sample1.txt',
         'src/lib/zfs/__tests__/fixtures/README.md',
+        'src/lib/zfs/__tests__/fixtures/.gitkeep',
         'src/lib/clients/__tests__/fixtures/Agent_Cert.pem',
         'src/lib/Bad_Folder/README.md',
         'src/lib/zfs/fixtures/Makefile',
@@ -175,10 +210,10 @@ describe('exact dependency versions', () => {
 });
 
 describe('paths quoted in the docs', () => {
-  test('every quoted or linked path under a top-level folder is tracked', () => {
+  test('every quoted or linked path under a top-level folder is tracked, and every linked heading exists', () => {
     expect(DOCS).toContain('AGENTS.md');
     expect(DOCS).toContain('docs/architecture.md');
-    expect(missingDocPaths(DOCS, read, TRACKED_PATHS), 'Fix or remove these paths').toEqual([]);
+    expect(brokenDocReferences(DOCS, read, TRACKED_PATHS), 'Fix or remove these paths and links').toEqual([]);
   });
 
   test('names the doc and a missing path, and skips paths that are not repo paths by their shape', () => {
@@ -193,12 +228,34 @@ describe('paths quoted in the docs', () => {
       '`src/local-only.ts` is gitignored.',
     ].join('\n');
     const tracked = new Set(['server', 'server/routes', 'server/routes/api', 'server/routes/api/mux.ts', 'docs']);
-    expect(missingDocPaths(['docs/guide.md'], () => text, tracked)).toEqual([
+    expect(brokenDocReferences(['docs/guide.md'], () => text, tracked)).toEqual([
       'docs/guide.md: src/lib/gone.ts',
       'docs/guide.md: .github/workflows/missing.yml',
       'docs/guide.md: src/local-only.ts',
       'docs/guide.md: scripts/gone.ts',
       'docs/guide.md: LICENSE',
+    ]);
+  });
+
+  test('names a link to a heading that does not exist, in another doc or the same one', () => {
+    const sources: Record<string, string> = {
+      'docs/guide.md': [
+        '# Guide',
+        '## Set up `bun` (once)',
+        '## Set up `bun` (once)',
+        '```md',
+        '## Fenced heading',
+        '```',
+        'Same file: [ok](#set-up-bun-once), [repeat](#set-up-bun-once-1), [gone](#setup), [fenced](#fenced-heading).',
+        'Other file: [ok](../AGENTS.md#critical-rules), [gone](../AGENTS.md#no-such-rule), [code](../src/a.ts#L2).',
+      ].join('\n'),
+      'AGENTS.md': '# Project\n\n## Critical Rules\n',
+    };
+    const tracked = new Set(['docs', 'docs/guide.md', 'AGENTS.md', 'src', 'src/a.ts']);
+    expect(brokenDocReferences(['docs/guide.md'], (path) => sources[path], tracked)).toEqual([
+      'docs/guide.md: #setup',
+      'docs/guide.md: #fenced-heading',
+      'docs/guide.md: ../AGENTS.md#no-such-rule',
     ]);
   });
 });

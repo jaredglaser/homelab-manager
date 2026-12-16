@@ -26,8 +26,7 @@ const timingLiteral = named('WS_MUX_TIMING_LITERAL');
 const timingConst = named('WS_MUX_TIMING_CONST');
 const queryClient = named('QUERY_CLIENT_SINGLETON');
 const mockImport = named('MOCK_LAYER_IMPORT');
-const hexClass = named('HEX_COLOR_CLASS');
-const hexStyle = named('HEX_COLOR_STYLE');
+const colorLiteral = named('COLOR_LITERAL');
 const rawTable = named('RAW_TABLE_ELEMENT');
 const SOURCE = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
 
@@ -43,7 +42,7 @@ const LIFTED: [string, Restriction[]][] = [
   ['**/__tests__/**', []],
   ['src/lib/query-client.ts', [queryClient]],
   ['src/client.tsx', [mockImport]],
-  ['src/hooks/useLightPaletteEffect.ts', [hexClass, hexStyle]],
+  ['src/hooks/useLightPaletteEffect.ts', [colorLiteral]],
   ['src/components/ui/table.tsx', [rawTable]],
   ['src/lib/mux/mux-connection.ts', [socket, frame]],
   ['src/lib/mux/**', [frame, timingLiteral, timingConst]],
@@ -97,7 +96,7 @@ describe('no-restricted-syntax shared lists', () => {
   test('the lists hold the selectors this test names', () => {
     expect(WS_MUX_SEAM_RESTRICTIONS).toHaveLength(5);
     expect(AGENT_TLS_RESTRICTIONS).toHaveLength(2);
-    expect(APP_RESTRICTIONS).toHaveLength(6);
+    expect(APP_RESTRICTIONS).toHaveLength(5);
     expect(Object.values(configModule.RESTRICTED_SYNTAX).every((entry) => entry !== undefined && [...SOURCE, ...APP_RESTRICTIONS].includes(entry))).toBe(true);
     for (const known of ['src/routes/index.tsx', 'src/lib/mux/mux-connection.ts', 'server/routes/api/mux.ts', 'e2e/fixtures.ts', 'eslint.config.mjs']) {
       expect(LINTED).toContain(known);
@@ -141,8 +140,19 @@ describe('test file selectors', () => {
     'setDefaultTimeout(5000);',
     'jest.setTimeout(5000);',
     'bt.jest.setTimeout(5000);',
-    'bt.setDefaultTimeout(5000);',
+    "bt['setDefaultTimeout'](5000);",
+    "jest['setTimeout'](5000);",
     "import { setDefaultTimeout as sdt } from 'bun:test';",
+    "export { setDefaultTimeout } from 'bun:test';",
+    "export { xit } from 'bun:test';",
+    "bt['test'].only('a', () => {});",
+    "test('a', () => {}, 20000);",
+    "it('a', async () => {}, { timeout: 5000 });",
+    "test.each([1])('a %p', () => {}, 5000);",
+    "describe('a', () => {}, 5000);",
+    "test.concurrent('a', () => {}, LIMIT);",
+    'beforeAll(() => {}, 30_000);',
+    'afterEach(() => {}, 5000);',
   ])('fires on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toHaveLength(1);
   });
@@ -160,6 +170,10 @@ describe('test file selectors', () => {
     "import { xit } from 'other-runner';",
     'test[`only${suffix}`];',
     'await readUntil(response, () => true, 2000);',
+    'page.setDefaultTimeout(5000);',
+    'bt.setDefaultTimeout(5000);',
+    "test('a', () => {}, { retry: 2 });",
+    'beforeAll(() => {});',
   ])('stays quiet on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toEqual([]);
   });
@@ -180,6 +194,8 @@ describe('e2e selectors', () => {
     'test.fixme(title, async () => {});',
     'test.describe.fixme(title, () => {});',
     "test.skip(title, { tag: '@slow' }, async () => {});",
+    'test.describe.skip(() => {});',
+    'test.describe.fixme(() => {});',
   ])('fires on %s', (code) => {
     expect(fired(E2E_RESTRICTIONS, code)).toHaveLength(1);
   });
@@ -220,23 +236,17 @@ describe('app source selectors', () => {
     ["export * from '../../src/lib/mock/handlers';", 'src/client.tsx'],
     ["import { entities } from './mock/entities';", 'src/client.tsx'],
     ["import { handlers } from '../mock/handlers/ws';", 'src/client.tsx'],
-    ['const a = <div className="bg-[#1e293b] p-2" />;', 'design token'],
-    ['const a = <div className="[color:#ff0000] p-2" />;', 'design token'],
-    ['const a = <div className="hover:[background-color:#abc]" />;', 'design token'],
-    ["const a = cn('shadow-[0_0_0_1px_#abcdef]', b);", 'design token'],
-    ['const a = `text-[#fff] ${b}`;', 'design token'],
-    ["const a = <div style={{ color: '#ff0000' }} />;", 'design token'],
-    ["const a = <div style={{ border: `1px solid #abc` }} />;", 'design token'],
-    ['const a = <path fill="#fff" />;', 'design token'],
-    ["const option = { itemStyle: { color: '#5470c6' } };", 'design token'],
-    ["const option = { 'background-color': '#000' };", 'design token'],
-    ["const vars = { '--accent': '#0d6b60' };", 'design token'],
-    ["const theme = { bg: '#fff', fg: '#000', accent: '#f0a', chartBg: '#edf2fb' };", 'design token'],
-    ["const style = { backgroundImage: 'linear-gradient(#ffffff, #000000)', borderImage: 'linear-gradient(#fff, #000) 1' };", 'design token'],
-    ["const style = { borderStyle: '#abc', outlineStyle: '#abc', textStroke: '1px #abc', WebkitTextStroke: '1px #abc' };", 'design token'],
-    ["const style = { 'background-image': 'linear-gradient(#ffffff, #000000)' };", 'design token'],
-    ["const vars = { '--chart-cpu': '#ff0000' };", 'design token'],
+    ['const a = <div className="bg-[#fff]" />;', 'design token'],
+    ["const a = 'text-[oklch(0.7_0.1_200)]';", 'design token'],
+    ["const style = { 'backgroundColor': '#000' };", 'design token'],
+    ["const theme = { line_color: '#abc', BORDER_COLOR: '#abcdef', chartBG: '#00000080' };", 'design token'],
+    ["const style = { backgroundImage: 'linear-gradient(#ffffff, #000000)' };", 'design token'],
+    ["const border = '1px solid rgb(0 0 0)';", 'design token'],
+    ['const a = `hsl(${h} 50% 50%)`;', 'design token'],
     ["ctx.fillStyle = '#000';", 'design token'],
+    ...['rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'hsl(0 0% 0%)', 'hsla(0, 0%, 0%, 0.5)', 'hwb(0 0% 0%)', 'lab(50% 0 0)', 'lch(50% 0 0)', 'oklab(0.5 0 0)', 'oklch(0.5 0 0)', 'color(srgb 0 0 0)', 'RGB(0 0 0)'].map(
+      (color): [string, string] => [`const a = '${color}';`, 'design token'],
+    ),
     ['const a = <table />;', 'DataTable'],
     ['const a = <tr><td>x</td></tr>;', 'DataTable'],
     ["const a = React.createElement('table');", 'DataTable'],
@@ -264,17 +274,12 @@ describe('app source selectors', () => {
     "import { IS_MOCK_ENABLED } from './mock';",
     "import { mock } from 'bun:test';",
     "import { data } from '@/lib/mock-data';",
-    'const a = <a href="#add">Add</a>;',
-    "const anchor = '#deadbeef';",
-    "const note = 'fixed in #123';",
-    "const fixes = { backfill: 'see #123', issue: '#123456', sha: '#deadbeef', href: '#facade', id: '#c0ffee' };",
-    "const commit = { ref: '#a1b2c3', sha: 'a1b2c3d' };",
-    "const fills = { backfill: '#abc', prefill: '#fff', colorless: '#fff' };",
     "const a = <div className=\"bg-card [color:var(--x)]\" style={{ background: 'var(--chart-bg)' }} />;",
-    "const a = 'see [#123] and pr [#456]';",
+    "const a = 'color-mix(in oklab, var(--chart-cpu) 40%, transparent)';",
+    "const a = 'bg-[color-mix(in_srgb,var(--success)_15%,transparent)]';",
     'const a = <rect fill="url(#fade)" />;',
-    "const a = 'bg-[url(#fade)]';",
-    "const a = <code>&#123;</code>;",
+    "const a = 'var(--chart-cpu)';",
+    "const a = '&#123;';",
     'const a = <Table><TableRow /></Table>;',
     'const a = <div role="table" />;',
     "const a = document.createElement('textarea');",

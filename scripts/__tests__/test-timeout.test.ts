@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import { TEST_TIMEOUT_MS } from '@/lib/test/test-timeout';
 
 const root = join(import.meta.dir, '..', '..');
 const fixture = join(import.meta.dir, 'fixtures', 'never-settles.ts');
@@ -7,6 +8,7 @@ const fixture = join(import.meta.dir, 'fixtures', 'never-settles.ts');
 async function runFixture(cwd: string) {
   const proc = Bun.spawn([process.execPath, 'test', '--isolate', fixture], {
     cwd,
+    env: { ...process.env, HLM_TEST_TIMEOUT_CAP_MS: '100' },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -28,10 +30,12 @@ describe('per-test timeout', () => {
     async (_name, cwd) => {
       const { code, output } = await runFixture(cwd);
 
-      expect(output).toContain('this test timed out after 2000ms');
+      expect(output).toContain('this test timed out after 100ms');
       expect(code).not.toBe(0);
     },
-    // The child waits out the full 2000ms, then needs bun startup headroom on a loaded runner.
-    20_000,
   );
+
+  test('the preload sets 2000ms when nothing lowers it', () => {
+    expect(TEST_TIMEOUT_MS).toBe(2000);
+  });
 });
