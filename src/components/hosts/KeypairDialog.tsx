@@ -10,12 +10,12 @@ import {
 } from '@/components/ui/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { CodeBlock } from '@/components/shared/CodeBlock'
-import type { HostListItem } from '@/lib/hosts/host-utils'
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import { Spinner } from '@/components/ui/spinner';
 
 interface KeypairDialogProps {
   open: boolean
-  host: HostListItem | null
+  host: Pick<AgentInventoryEntry, 'id' | 'name' | 'agentUrl'> | null
   publicJwkJson: string | null
   /** Absent when the caller has no certificate store, or the host has no pinned certificate. */
   fingerprint?: string | null

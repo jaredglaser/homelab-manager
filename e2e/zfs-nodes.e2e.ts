@@ -257,6 +257,7 @@ test('tells the user to add a ZFS node for an agent that still has ZFS turned on
     agentUrl: 'https://192.168.1.20:9090',
     capabilities: { docker: true, zfs: true },
     status: 'online',
+    pending: false,
     version: '0.1.0',
     agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
     agentImageTag: 'latest',

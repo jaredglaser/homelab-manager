@@ -3,29 +3,54 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
-import { AgentChannelNotice, ManagedHostsCardView, bucketHostsByAgentChannel } from '@/components/settings/ManagedHostsCard'
-import type { ManagedHostsCardProps } from '@/components/settings/ManagedHostsCard'
-import type { HostListItem } from '@/lib/hosts/host-utils'
+import {
+  ADD_DOCKER_HOST_LABEL,
+  AgentChannelNotice,
+  DOCKER_HOSTS_HEADING,
+  DockerHostsCardView,
+  NO_DOCKER_HOSTS_MESSAGE,
+  bucketHostsByAgentChannel,
+} from '@/components/hosts/DockerHostsCardView'
+import type { AddHostDialogState, DockerHostsCardViewProps } from '@/components/hosts/DockerHostsCardView'
+import { AGENT_UPDATE_AVAILABLE_MESSAGE } from '@/components/hosts/DockerHostRow'
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
+import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
 
-const makeHost = (overrides?: Partial<HostListItem>): HostListItem => ({
+const makeHost = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
   name: 'server1',
   agentUrl: 'http://192.168.1.10:9090',
   capabilities: { docker: true, zfs: false },
-  agentVersion: '1.2.3',
+  pending: false,
+  status: 'online',
+  version: '1.2.3',
   agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
   agentImageTag: 'latest',
-  status: 'healthy',
-  createdAt: '2024-01-01T00:00:00.000Z',
-  updatedAt: '2024-01-01T00:00:00.000Z',
+  agentImageDigest: null,
+  agentOutOfDate: false,
+  failure: null,
+  update: null,
+  checkedAt: '2024-01-01T00:00:00.000Z',
   ...overrides,
 })
 
-function makeProps(overrides?: Partial<ManagedHostsCardProps>): ManagedHostsCardProps {
+const ADD_OPEN: AddHostDialogState = { key: 1, resume: null }
+
+function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCardViewProps {
   return {
-    hosts: [],
+    agents: [],
     isLoading: false,
+    isError: false,
+    onRetry: mock(() => undefined),
+    updatingHostIds: new Set<number>(),
+    feedbackByHost: {},
+    zfsNodes: [],
+    onUpdateAgent: mock(() => undefined),
+    addDialog: null,
+    onOpenAdd: mock(() => undefined),
+    onFinishSetup: mock(() => undefined),
+    onCloseAdd: mock(() => undefined),
     isCreating: false,
     isProvisioning: false,
     provisionError: null,
@@ -40,7 +65,7 @@ function makeProps(overrides?: Partial<ManagedHostsCardProps>): ManagedHostsCard
     onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
     onRemove: mock(() => undefined),
-    isRemoving: false,
+    removingHostId: null,
     onUpdate: mock(() => Promise.resolve(null)),
     isUpdating: false,
     onHealthCheck: mock(() => undefined),
@@ -56,6 +81,8 @@ function makeProps(overrides?: Partial<ManagedHostsCardProps>): ManagedHostsCard
   }
 }
 
+const wizardProps = (overrides?: Partial<DockerHostsCardViewProps>) => makeProps({ addDialog: ADD_OPEN, ...overrides })
+
 // The Add Host wizard collects the host name on the first step and gates Next
 // on it, so navigation tests must fill it before advancing.
 async function enterHostName(user: TestUser, value = 'server1') {
@@ -66,108 +93,152 @@ beforeEach(() => {
   seedSession('admin')
 })
 
-describe('ManagedHostsCard', () => {
+describe('DockerHostsCardView', () => {
   describe('loading state', () => {
     it('shows loading indicator when isLoading is true', () => {
-      render(<ManagedHostsCardView {...makeProps({ isLoading: true })} />)
+      render(<DockerHostsCardView {...makeProps({ isLoading: true })} />)
       expect(screen.getByText('Loading hosts…')).toBeDefined()
     })
 
     it('does not show host list when loading', () => {
       const host = makeHost()
-      render(<ManagedHostsCardView {...makeProps({ isLoading: true, hosts: [host] })} />)
+      render(<DockerHostsCardView {...makeProps({ isLoading: true, agents: [host] })} />)
       expect(screen.queryByText('server1')).toBeNull()
     })
   })
 
-  describe('empty state', () => {
-    it('shows empty state message when no hosts', () => {
-      render(<ManagedHostsCardView {...makeProps()} />)
-      expect(screen.getByText(/No hosts configured/)).toBeDefined()
+  describe('section', () => {
+    it('pins the heading, the add button and the empty message', () => {
+      expect(DOCKER_HOSTS_HEADING).toBe('Docker hosts')
+      expect(ADD_DOCKER_HOST_LABEL).toBe('Add Docker host')
+      expect(NO_DOCKER_HOSTS_MESSAGE).toBe('No Docker hosts yet. Add one to watch its containers and deploy stacks to it.')
+    })
+
+    it('names the section after its heading and shows the empty message when there are no hosts', () => {
+      render(<DockerHostsCardView {...makeProps()} />)
+      const section = screen.getByRole('region', { name: DOCKER_HOSTS_HEADING })
+      expect(within(section).getByRole('heading', { level: 2 }).textContent).toBe(DOCKER_HOSTS_HEADING)
+      expect(within(section).getByText(NO_DOCKER_HOSTS_MESSAGE)).toBeDefined()
+    })
+
+    it('shows the hosts instead of the empty message once there are some', () => {
+      const hosts = [makeHost({ id: 1, name: 'server1' }), makeHost({ id: 2, name: 'server2' })]
+      render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
+      expect(screen.getByTestId('agent-row-server1')).toBeDefined()
+      expect(screen.getByTestId('agent-row-server2')).toBeDefined()
+      expect(screen.queryByText(NO_DOCKER_HOSTS_MESSAGE)).toBeNull()
+    })
+
+    it('shows a load failure with a retry, and no list', async () => {
+      const user = setupUser()
+      const onRetry = mock(() => undefined)
+      render(<DockerHostsCardView {...makeProps({ isError: true, onRetry })} />)
+      expect(screen.getByText('Failed to load hosts')).toBeDefined()
+      expect(screen.getByText('The host list could not be fetched. Check the server logs and try again.')).toBeDefined()
+      expect(screen.queryByText(NO_DOCKER_HOSTS_MESSAGE)).toBeNull()
+      await user.click(screen.getByLabelText('Retry loading hosts'))
+      expect(onRetry).toHaveBeenCalledTimes(1)
+    })
+
+    it('opens nothing by itself, and asks the parent to open the dialog from the add button', async () => {
+      const user = setupUser()
+      const onOpenAdd = mock(() => undefined)
+      render(<DockerHostsCardView {...makeProps({ onOpenAdd })} />)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      await user.click(screen.getByRole('button', { name: ADD_DOCKER_HOST_LABEL }))
+      expect(onOpenAdd).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['operator', 'viewer'] as const)('blocks the add button for the %s role', async (role) => {
+      seedSession(role)
+      const user = setupUser()
+      const onOpenAdd = mock(() => undefined)
+      render(<DockerHostsCardView {...makeProps({ onOpenAdd })} />)
+      const add = screen.getByRole('button', { name: ADD_DOCKER_HOST_LABEL })
+      expect(add.getAttribute('aria-disabled')).toBe('true')
+      await user.click(add)
+      expect(onOpenAdd).not.toHaveBeenCalled()
     })
   })
 
-  describe('host list', () => {
-    it('renders host name', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      expect(screen.getByText('server1')).toBeDefined()
+  describe('rows', () => {
+    const hosts = [makeHost({ id: 1, name: 'server1' }), makeHost({ id: 2, name: 'server2' })]
+
+    it('updates the agent of the clicked row only', async () => {
+      const user = setupUser()
+      const onUpdateAgent = mock(() => undefined)
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onUpdateAgent })} />)
+      await user.click(screen.getByLabelText('Update agent on server2'))
+      expect(onUpdateAgent).toHaveBeenCalledTimes(1)
+      expect(onUpdateAgent).toHaveBeenCalledWith(2)
     })
 
-    it('renders agent URL', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      expect(screen.getByText('http://192.168.1.10:9090')).toBeDefined()
+    it('turns Update agent off and shows the feedback on the rows they belong to', () => {
+      render(
+        <DockerHostsCardView
+          {...makeProps({
+            agents: hosts,
+            updatingHostIds: new Set([1]),
+            feedbackByHost: { 2: { severity: 'success', message: 'Update confirmed, agent now on v0.3.0' } },
+          })}
+        />,
+      )
+      expect(screen.getByLabelText('Update agent on server1').hasAttribute('disabled')).toBe(true)
+      expect(screen.getByLabelText('Check server1').hasAttribute('disabled')).toBe(false)
+      expect(screen.getByLabelText('Update agent on server2').hasAttribute('disabled')).toBe(false)
+      expect(within(screen.getByTestId('agent-row-server2')).getByRole('status').textContent).toBe('Update confirmed, agent now on v0.3.0')
+      expect(within(screen.getByTestId('agent-row-server1')).queryByRole('status')).toBeNull()
     })
 
-    it('renders agent version', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      expect(screen.getByText('v1.2.3')).toBeDefined()
+    it('offers Finish setup on a never-verified host and hands that host to the parent', async () => {
+      const user = setupUser()
+      const onFinishSetup = mock(() => undefined)
+      const half = makeHost({ id: 2, name: 'server2', agentUrl: '', pending: true, status: 'unknown', version: null })
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost(), half], onFinishSetup })} />)
+      expect(within(screen.getByTestId('agent-row-server2')).getByText('Awaiting enrollment')).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Finish setup of server1' })).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Finish setup of server2' }))
+      expect(onFinishSetup).toHaveBeenCalledTimes(1)
+      expect(onFinishSetup).toHaveBeenCalledWith(half)
     })
 
-    it('does not render version when agentVersion is null', () => {
-      const host = makeHost({ agentVersion: null })
-      render(<ManagedHostsCardView {...makeProps({ hosts: [host] })} />)
-      expect(screen.queryByText(/^v/)).toBeNull()
+    it('tells the user to add a ZFS node for an agent that still has ZFS turned on, and only on that row', () => {
+      const agents = [makeHost({ capabilities: { docker: true, zfs: true } }), makeHost({ id: 2, name: 'server2' })]
+      render(<DockerHostsCardView {...makeProps({ agents })} />)
+      expect(screen.getByTestId('agent-zfs-moved-server1').textContent).toBe(AGENT_ZFS_MOVED_MESSAGE)
+      expect(screen.queryByTestId('agent-zfs-moved-server2')).toBeNull()
     })
 
-    it('renders healthy status dot with aria-label', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ status: 'healthy' })] })} />)
-      expect(screen.getByLabelText('healthy')).toBeDefined()
+    it('stops telling the user to add a ZFS node once one has the agent host name or address', () => {
+      const agents = [
+        makeHost({ capabilities: { docker: true, zfs: true } }),
+        makeHost({ id: 2, name: 'nas', agentUrl: 'https://10.0.0.7:9090', capabilities: { docker: true, zfs: true } }),
+        makeHost({ id: 3, name: 'backup', agentUrl: 'https://10.0.0.8:9090', capabilities: { docker: true, zfs: true } }),
+      ]
+      render(<DockerHostsCardView {...makeProps({ agents, zfsNodes: [{ name: 'Server1', address: '192.168.9.9' }, { name: 'pve-nas', address: '10.0.0.7' }] })} />)
+      expect(screen.queryByTestId('agent-zfs-moved-server1')).toBeNull()
+      expect(screen.queryByTestId('agent-zfs-moved-nas')).toBeNull()
+      expect(screen.getByTestId('agent-zfs-moved-backup')).toBeDefined()
     })
 
-    it('renders unhealthy status dot with aria-label', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ status: 'unhealthy' })] })} />)
-      expect(screen.getByLabelText('unhealthy')).toBeDefined()
+    it('says nothing about ZFS nodes until the node list has loaded', () => {
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ capabilities: { docker: true, zfs: true } })], zfsNodes: null })} />)
+      expect(screen.queryByTestId('agent-zfs-moved-server1')).toBeNull()
     })
 
-    it('renders error status dot with aria-label', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ status: 'error' })] })} />)
-      expect(screen.getByLabelText('error')).toBeDefined()
-    })
+    it('counts the hosts with an agent update in a callout, and shows none when every agent is current', () => {
+      const view = render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
+      expect(screen.queryByTestId('agent-update-available-callout')).toBeNull()
 
-    it('renders pending/unknown status dot with aria-label', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ status: 'pending' })] })} />)
-      expect(screen.getByLabelText('unknown')).toBeDefined()
-    })
+      view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost({ agentOutOfDate: true }), hosts[1]] })} />)
+      const callout = within(screen.getByTestId('agent-update-available-callout'))
+      expect(callout.getByText('Agent update available on 1 host')).toBeDefined()
+      expect(callout.getByText(AGENT_UPDATE_AVAILABLE_MESSAGE)).toBeDefined()
+      expect(within(screen.getByTestId('agent-row-server1')).getByLabelText('agent update available')).toBeDefined()
+      expect(within(screen.getByTestId('agent-row-server2')).queryByLabelText('agent update available')).toBeNull()
 
-    it('renders multiple hosts', () => {
-      const hosts = [makeHost({ id: 1, name: 'server1' }), makeHost({ id: 2, name: 'server2' })]
-      render(<ManagedHostsCardView {...makeProps({ hosts })} />)
-      expect(screen.getByText('server1')).toBeDefined()
-      expect(screen.getByText('server2')).toBeDefined()
-    })
-
-    it('renders capability chips for docker', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ capabilities: { docker: true } })] })} />)
-      expect(screen.getAllByText('Docker').length).toBeGreaterThanOrEqual(1)
-      const chips = document.querySelectorAll('[data-slot="badge"]')
-      expect(chips.length).toBeGreaterThanOrEqual(1)
-    })
-
-    it('renders the reported agent image tag as a chip', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ agentImageTag: 'latest' })] })} />)
-      expect(screen.getByLabelText('agent image tag').textContent).toBe('latest')
-    })
-
-    it('renders no tag chip when the agent reported none', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ agentImage: null, agentImageTag: null })] })} />)
-      expect(screen.queryByLabelText('agent image tag')).toBeNull()
-    })
-
-    it('marks an off-channel tag chip as a warning', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ agentImageTag: 'main' })] })} />)
-      expect(screen.getByLabelText('agent image tag').className).toContain('bg-warning')
-    })
-
-    it('leaves an on-channel tag chip unstyled', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ agentImageTag: 'latest' })] })} />)
-      expect(screen.getByLabelText('agent image tag').className).not.toContain('bg-warning')
-    })
-
-    it('shows no ZFS chip for a host left with the old ZFS flag', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ capabilities: { docker: true, zfs: true } })] })} />)
-      const chips = Array.from(document.querySelectorAll('[data-slot="badge"]')).map((c) => c.textContent)
-      expect(chips).toContain('Docker')
-      expect(chips).not.toContain('ZFS')
+      view.rerender(<DockerHostsCardView {...makeProps({ agents: hosts.map((host) => ({ ...host, agentOutOfDate: true })) })} />)
+      expect(screen.getByText('Agent update available on 2 hosts')).toBeDefined()
     })
   })
 
@@ -176,11 +247,11 @@ describe('ManagedHostsCard', () => {
       const user = setupUser()
       const onHealthCheck = mock(() => undefined)
       render(
-        <ManagedHostsCardView
-          {...makeProps({ hosts: [makeHost()], onHealthCheck })}
+        <DockerHostsCardView
+          {...makeProps({ agents: [makeHost()], onHealthCheck })}
         />
       )
-      await user.click(screen.getByLabelText('check health'))
+      await user.click(screen.getByLabelText('Check server1'))
       expect(onHealthCheck).toHaveBeenCalledWith(1)
     })
 
@@ -188,32 +259,32 @@ describe('ManagedHostsCard', () => {
       const user = setupUser()
       const onHealthCheck = mock(() => undefined)
       render(
-        <ManagedHostsCardView
-          {...makeProps({ hosts: [makeHost()], onHealthCheck })}
+        <DockerHostsCardView
+          {...makeProps({ agents: [makeHost()], onHealthCheck })}
         />
       )
-      await activateWithKey(user, screen.getByLabelText('check health'), '{Enter}')
+      await activateWithKey(user, screen.getByLabelText('Check server1'), '{Enter}')
       expect(onHealthCheck).toHaveBeenCalledWith(1)
     })
 
     it('shows spinner when checkingHostIds contains host id', () => {
       render(
-        <ManagedHostsCardView
-          {...makeProps({ hosts: [makeHost()], checkingHostIds: new Set([1]) })}
+        <DockerHostsCardView
+          {...makeProps({ agents: [makeHost()], checkingHostIds: new Set([1]) })}
         />
       )
       // The health check button should be disabled
-      const btn = screen.getByLabelText('check health')
+      const btn = screen.getByLabelText('Check server1')
       expect(btn.hasAttribute('disabled')).toBe(true)
     })
 
     it('health check button is enabled when checkingHostIds does not contain host id', () => {
       render(
-        <ManagedHostsCardView
-          {...makeProps({ hosts: [makeHost({ id: 1 })], checkingHostIds: new Set([2]) })}
+        <DockerHostsCardView
+          {...makeProps({ agents: [makeHost({ id: 1 })], checkingHostIds: new Set([2]) })}
         />
       )
-      const btn = screen.getByLabelText('check health')
+      const btn = screen.getByLabelText('Check server1')
       expect(btn.hasAttribute('disabled')).toBe(false)
     })
   })
@@ -221,16 +292,16 @@ describe('ManagedHostsCard', () => {
   describe('remove host', () => {
     it('opens confirm dialog when remove button is clicked', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       expect(screen.getByRole('dialog')).toBeDefined()
       expect(screen.getByRole('button', { name: 'Remove' })).toBeDefined()
     })
 
     it('shows host name in confirm dialog', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       const dialog = screen.getByRole('dialog')
       expect(dialog.textContent).toContain('server1')
     })
@@ -238,8 +309,8 @@ describe('ManagedHostsCard', () => {
     it('calls onRemove with host id after confirm', async () => {
       const user = setupUser()
       const onRemove = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onRemove })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onRemove })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       const removeBtn = screen.getByRole('button', { name: 'Remove' })
       await user.click(removeBtn)
       expect(onRemove).toHaveBeenCalledWith(1)
@@ -248,8 +319,8 @@ describe('ManagedHostsCard', () => {
     it('does not call onRemove when Cancel is clicked', async () => {
       const user = setupUser()
       const onRemove = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onRemove })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onRemove })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByText('Cancel'))
       expect(onRemove).not.toHaveBeenCalled()
     })
@@ -258,19 +329,19 @@ describe('ManagedHostsCard', () => {
 
   describe('add host wizard', () => {
     it('renders stepper with wizard steps', () => {
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       expect(screen.getByText('Host')).toBeDefined()
     })
 
     it('asks only for the host name on the first step', () => {
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       expect(screen.getByLabelText('Host Name')).toBeDefined()
       expect(screen.queryByLabelText('Docker capability')).toBeNull()
     })
 
     it('Next button advances to compose step', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
@@ -278,7 +349,7 @@ describe('ManagedHostsCard', () => {
 
     it('stays on the Host step when Next is pressed before a host name is entered', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
       expect(screen.getByTestId('step-host-name')).toBeDefined()
@@ -286,7 +357,7 @@ describe('ManagedHostsCard', () => {
 
     it('compose step shows compose file content', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('docker-compose.yml')).toBeDefined()
@@ -294,7 +365,7 @@ describe('ManagedHostsCard', () => {
 
     it('verify step shows the agent host and port fields', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       // Advance through host -> compose -> configuration -> verify
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -306,7 +377,7 @@ describe('ManagedHostsCard', () => {
 
     it('asks for the agent host when Verify Connection is pressed with it empty', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -317,7 +388,7 @@ describe('ManagedHostsCard', () => {
 
     it('Verify Connection button is enabled when fields are filled', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -330,7 +401,7 @@ describe('ManagedHostsCard', () => {
     it('composes the plain-HTTP URL from host and port when Verify Connection is clicked', async () => {
       const user = setupUser()
       const onVerify = mock(() => Promise.resolve(null))
-      render(<ManagedHostsCardView {...makeProps({ onVerify })} />)
+      render(<DockerHostsCardView {...wizardProps({ onVerify })} />)
       await enterHostName(user, '  server1  ')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -345,13 +416,13 @@ describe('ManagedHostsCard', () => {
 
     it('Verify Connection button is disabled while isProvisioning', async () => {
       const user = setupUser()
-      const { rerender } = render(<ManagedHostsCardView {...makeProps()} />)
+      const { rerender } = render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.type(screen.getByLabelText('Agent host or IP'), 'localhost')
-      rerender(<ManagedHostsCardView {...makeProps({ isProvisioning: true })} />)
+      rerender(<DockerHostsCardView {...wizardProps({ isProvisioning: true })} />)
       const btn = screen.getByRole('button', { name: /Verifying/ })
       expect(btn.hasAttribute('disabled')).toBe(true)
     })
@@ -359,7 +430,7 @@ describe('ManagedHostsCard', () => {
     it('shows the provisioning error with a re-run action on the verify step when provisionError is set', async () => {
       const user = setupUser()
       render(
-        <ManagedHostsCardView {...makeProps({ provisionError: { message: 'Agent health check failed', retryUseless: false } })} />
+        <DockerHostsCardView {...wizardProps({ provisionError: { message: 'Agent health check failed', retryUseless: false } })} />
       )
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -371,7 +442,7 @@ describe('ManagedHostsCard', () => {
 
     it('does not show an error when provisionError is null', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ provisionError: null })} />)
+      render(<DockerHostsCardView {...wizardProps({ provisionError: null })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -382,7 +453,7 @@ describe('ManagedHostsCard', () => {
 
     it('Back button goes to previous step', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
@@ -392,7 +463,7 @@ describe('ManagedHostsCard', () => {
 
     it('Reset button returns to first step', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Reset' }))
@@ -401,7 +472,7 @@ describe('ManagedHostsCard', () => {
 
     it('references the key in the compose and puts the real key in the .env', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose').textContent).toContain('AGENT_TRUSTED_PUBKEY: ${AGENT_TRUSTED_PUBKEY}')
@@ -412,7 +483,7 @@ describe('ManagedHostsCard', () => {
 
     it('does not show the verify-step pubkey display: the key lives in the compose', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps()} />)
+      render(<DockerHostsCardView {...wizardProps()} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -424,14 +495,14 @@ describe('ManagedHostsCard', () => {
 
   describe('edit host', () => {
     it('renders edit host button per row', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      expect(screen.getByLabelText('edit host')).toBeDefined()
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      expect(screen.getByLabelText('Edit server1')).toBeDefined()
     })
 
     it('opens edit dialog when edit button is clicked', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       expect(screen.getByRole('dialog')).toBeDefined()
       expect(screen.getByLabelText('Edit Host Name')).toBeDefined()
     })
@@ -439,16 +510,16 @@ describe('ManagedHostsCard', () => {
     it('pre-fills edit dialog with current host values', async () => {
       const user = setupUser()
       const host = makeHost({ name: 'myserver', agentUrl: 'http://10.0.0.1:9090' })
-      render(<ManagedHostsCardView {...makeProps({ hosts: [host] })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [host] })} />)
+      await user.click(screen.getByLabelText('Edit myserver'))
       expect((screen.getByLabelText('Edit Host Name') as HTMLInputElement).value).toBe('myserver')
       expect((screen.getByLabelText('Edit Agent URL') as HTMLInputElement).value).toBe('http://10.0.0.1:9090')
     })
 
     it('edit dialog does not have Socket Proxy URL field', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       expect(screen.queryByLabelText('Edit Socket Proxy URL')).toBeNull()
     })
 
@@ -456,8 +527,8 @@ describe('ManagedHostsCard', () => {
       const user = setupUser()
       const onUpdate = mock(() => Promise.resolve(null))
       const host = makeHost()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [host], onUpdate })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [host], onUpdate })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.clear(screen.getByLabelText('Edit Agent URL'))
       await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
       await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -467,16 +538,16 @@ describe('ManagedHostsCard', () => {
     it('does not call onUpdate when Cancel is clicked', async () => {
       const user = setupUser()
       const onUpdate = mock(() => Promise.resolve(null))
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       expect(onUpdate).not.toHaveBeenCalled()
     })
 
     it('Save button is disabled while isUpdating', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], isUpdating: true })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], isUpdating: true })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       // While isUpdating the Save label is replaced by a Spinner, so find the button by elimination.
       const dialog = screen.getByRole('dialog')
       const buttons = Array.from(dialog.querySelectorAll('button'))
@@ -488,7 +559,7 @@ describe('ManagedHostsCard', () => {
 
 })
 
-describe('ManagedHostsCard host actions', () => {
+describe('DockerHostsCardView host actions', () => {
   const hosts = [
     makeHost({ id: 1, name: 'server1' }),
     makeHost({ id: 2, name: 'server2', agentUrl: 'http://192.168.1.11:9090' }),
@@ -500,8 +571,8 @@ describe('ManagedHostsCard host actions', () => {
     it('checks the health of the second host', async () => {
       const user = setupUser()
       const onHealthCheck = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onHealthCheck })} />)
-      await user.click(screen.getAllByLabelText('check health')[1])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onHealthCheck })} />)
+      await user.click(screen.getByLabelText('Check server2'))
       expect(onHealthCheck).toHaveBeenCalledTimes(1)
       expect(onHealthCheck).toHaveBeenCalledWith(2)
     })
@@ -509,8 +580,8 @@ describe('ManagedHostsCard host actions', () => {
     it('rotates TLS for the second host', async () => {
       const user = setupUser()
       const onRotateTls = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onRotateTls })} />)
-      await user.click(screen.getAllByLabelText('rotate TLS')[1])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onRotateTls })} />)
+      await user.click(screen.getByLabelText('Rotate TLS on server2'))
       expect(onRotateTls).toHaveBeenCalledTimes(1)
       expect(onRotateTls).toHaveBeenCalledWith(2)
     })
@@ -518,9 +589,9 @@ describe('ManagedHostsCard host actions', () => {
     it('opens the keypair dialog for the second host and asks to load its key', async () => {
       const user = setupUser()
       const onViewKeypair = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onViewKeypair, keypairJwkJson: '{"kty":"OKP","x":"abc"}', keypairFingerprint: 'AB:CD:EF' })} />)
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onViewKeypair, keypairJwkJson: '{"kty":"OKP","x":"abc"}', keypairFingerprint: 'AB:CD:EF' })} />)
       expect(screen.queryAllByRole('dialog').length).toBe(0)
-      await user.click(screen.getAllByLabelText('agent keypair')[1])
+      await user.click(screen.getByLabelText('Agent keypair of server2'))
       expect(within(confirmDialog()).getByText('Agent Keypair')).toBeDefined()
       expect(within(confirmDialog()).getByText('server2')).toBeDefined()
       expect(onViewKeypair).toHaveBeenCalledTimes(1)
@@ -532,8 +603,8 @@ describe('ManagedHostsCard host actions', () => {
     it('rotates the keypair of the host whose dialog is open after the confirming click', async () => {
       const user = setupUser()
       const onRotateKeypair = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onRotateKeypair, keypairJwkJson: '{"kty":"OKP","x":"abc"}' })} />)
-      await user.click(screen.getAllByLabelText('agent keypair')[1])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onRotateKeypair, keypairJwkJson: '{"kty":"OKP","x":"abc"}' })} />)
+      await user.click(screen.getByLabelText('Agent keypair of server2'))
       await user.click(screen.getByRole('button', { name: 'Rotate keypair' }))
       expect(onRotateKeypair).not.toHaveBeenCalled()
       await user.click(screen.getByRole('button', { name: 'Confirm rotation' }))
@@ -543,24 +614,24 @@ describe('ManagedHostsCard host actions', () => {
 
     it('disables the keypair dialog actions while the keypair rotates', async () => {
       const user = setupUser()
-      const view = render(<ManagedHostsCardView {...makeProps({ hosts, keypairJwkJson: '{"kty":"OKP","x":"abc"}' })} />)
-      await user.click(screen.getAllByLabelText('agent keypair')[0])
+      const view = render(<DockerHostsCardView {...makeProps({ agents: hosts, keypairJwkJson: '{"kty":"OKP","x":"abc"}' })} />)
+      await user.click(screen.getByLabelText('Agent keypair of server1'))
       expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(false)
-      view.rerender(<ManagedHostsCardView {...makeProps({ hosts, keypairJwkJson: '{"kty":"OKP","x":"abc"}', keypairRotating: true })} />)
+      view.rerender(<DockerHostsCardView {...makeProps({ agents: hosts, keypairJwkJson: '{"kty":"OKP","x":"abc"}', keypairRotating: true })} />)
       expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
     })
 
     it('shows the loading state in the keypair dialog while the key loads', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts, keypairLoading: true })} />)
-      await user.click(screen.getAllByLabelText('agent keypair')[0])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, keypairLoading: true })} />)
+      await user.click(screen.getByLabelText('Agent keypair of server1'))
       expect(screen.getByText('Loading keypair…')).toBeDefined()
     })
 
     it('closes the keypair dialog with Close', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts })} />)
-      await user.click(screen.getAllByLabelText('agent keypair')[0])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
+      await user.click(screen.getByLabelText('Agent keypair of server1'))
       await user.click(screen.getByRole('button', { name: 'Close' }))
       await dialogGone()
     })
@@ -568,8 +639,8 @@ describe('ManagedHostsCard host actions', () => {
     it('opens the edit dialog for the second host and saves against its id', async () => {
       const user = setupUser()
       const onUpdate = mock(() => Promise.resolve(null))
-      render(<ManagedHostsCardView {...makeProps({ hosts, onUpdate })} />)
-      await user.click(screen.getAllByLabelText('edit host')[1])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onUpdate })} />)
+      await user.click(screen.getByLabelText('Edit server2'))
       expect(screen.getByLabelText<HTMLInputElement>('Edit Host Name').value).toBe('server2')
       await user.click(screen.getByRole('button', { name: 'Save' }))
       await dialogGone()
@@ -580,8 +651,8 @@ describe('ManagedHostsCard host actions', () => {
     it('confirms removal of the second host by name and removes its id', async () => {
       const user = setupUser()
       const onRemove = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onRemove })} />)
-      await user.click(screen.getAllByLabelText('remove host')[1])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onRemove })} />)
+      await user.click(screen.getByLabelText('Remove server2'))
       expect(within(confirmDialog()).getByText('server2')).toBeDefined()
       expect(within(confirmDialog()).queryAllByText('server1').length).toBe(0)
       await user.click(screen.getByRole('button', { name: 'Remove' }))
@@ -591,51 +662,50 @@ describe('ManagedHostsCard host actions', () => {
   })
 
   describe('row buttons while busy', () => {
-    const labels = ['check health', 'edit host', 'agent keypair', 'rotate TLS', 'remove host']
+    const labelsFor = (name: string) => [`Check ${name}`, `Edit ${name}`, `Agent keypair of ${name}`, `Rotate TLS on ${name}`, `Remove ${name}`]
+    const labels = labelsFor('server1')
 
     it('enables every row button when nothing is in flight', () => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
       for (const label of labels) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(false)
     })
 
     it.each([
       ['a health check is running', { checkingHostIds: new Set([1]) }],
-      ['a removal is running', { isRemoving: true }],
+      ['a removal is running', { removingHostId: 1 }],
       ['a TLS rotation is running', { rotatingTlsHostIds: new Set([1]) }],
     ])('disables every button of the host while %s', (_label, overrides) => {
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], ...overrides })} />)
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], ...overrides })} />)
       for (const label of labels) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(true)
     })
 
     it.each([
       ['running a health check', { checkingHostIds: new Set([2]) }],
+      ['being removed', { removingHostId: 2 }],
       ['rotating TLS', { rotatingTlsHostIds: new Set([2]) }],
     ])('leaves the other host\'s buttons enabled while the second host is %s', (_label, overrides) => {
-      render(<ManagedHostsCardView {...makeProps({ hosts, ...overrides })} />)
-      for (const label of labels) {
-        const [first, second] = screen.getAllByLabelText(label)
-        expect(first.hasAttribute('disabled')).toBe(false)
-        expect(second.hasAttribute('disabled')).toBe(true)
-      }
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, ...overrides })} />)
+      for (const label of labels) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(false)
+      for (const label of labelsFor('server2')) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(true)
     })
   })
 
   describe('dialogs', () => {
     it('closes the remove dialog after Remove is confirmed', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       await dialogGone()
     })
 
     it('closes the remove dialog with Cancel and with Escape', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       await dialogGone()
-      await user.click(screen.getByLabelText('remove host'))
+      await user.click(screen.getByLabelText('Remove server1'))
       expect(screen.getByRole('dialog')).toBeDefined()
       await user.keyboard('{Escape}')
       await dialogGone()
@@ -644,11 +714,11 @@ describe('ManagedHostsCard host actions', () => {
     it('does not remove a host after the dialog was cancelled and reopened for another host', async () => {
       const user = setupUser()
       const onRemove = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ hosts, onRemove })} />)
-      await user.click(screen.getAllByLabelText('remove host')[0])
+      render(<DockerHostsCardView {...makeProps({ agents: hosts, onRemove })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       await dialogGone()
-      await user.click(screen.getAllByLabelText('remove host')[1])
+      await user.click(screen.getByLabelText('Remove server2'))
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       expect(onRemove).toHaveBeenCalledTimes(1)
       expect(onRemove).toHaveBeenCalledWith(2)
@@ -656,11 +726,11 @@ describe('ManagedHostsCard host actions', () => {
 
     it('disables the remove dialog buttons while a removal is running', async () => {
       const user = setupUser()
-      const view = render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('remove host'))
+      const view = render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Remove server1'))
       expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false)
       expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false)
-      view.rerender(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], isRemoving: true })} />)
+      view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost()], removingHostId: 1 })} />)
       const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
       expect(cancelBtn.hasAttribute('disabled')).toBe(true)
       const confirmBtn = within(confirmDialog()).getAllByRole('button').find((b) => b !== cancelBtn)!
@@ -669,11 +739,11 @@ describe('ManagedHostsCard host actions', () => {
 
     it('closes the edit dialog with Cancel and with Escape', async () => {
       const user = setupUser()
-      render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('edit host'))
+      render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       await dialogGone()
-      await user.click(screen.getByLabelText('edit host'))
+      await user.click(screen.getByLabelText('Edit server1'))
       expect(screen.getByRole('dialog')).toBeDefined()
       await user.keyboard('{Escape}')
       await dialogGone()
@@ -681,9 +751,9 @@ describe('ManagedHostsCard host actions', () => {
 
     it('keeps the edit dialog open while an update is running and disables its buttons', async () => {
       const user = setupUser()
-      const view = render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
-      await user.click(screen.getByLabelText('edit host'))
-      view.rerender(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], isUpdating: true })} />)
+      const view = render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+      await user.click(screen.getByLabelText('Edit server1'))
+      view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost()], isUpdating: true })} />)
       expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
       expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').disabled).toBe(true)
     })
@@ -694,7 +764,7 @@ describe('ManagedHostsCard host actions', () => {
       function pendingUpdate() {
         let settle: (refusal: ServerFailureCopy | null) => void = () => undefined
         const result = new Promise<ServerFailureCopy | null>((resolve) => { settle = resolve })
-        const onUpdate = mock<ManagedHostsCardProps['onUpdate']>(() => result)
+        const onUpdate = mock<DockerHostsCardViewProps['onUpdate']>(() => result)
         const finish = (refusal: ServerFailureCopy | null) => act(() => Promise.resolve(settle(refusal)))
         return { onUpdate, finish }
       }
@@ -702,8 +772,8 @@ describe('ManagedHostsCard host actions', () => {
       it('closes the edit dialog once the update succeeds, after a single onUpdate call', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
-        render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
         await finish(null)
@@ -711,9 +781,9 @@ describe('ManagedHostsCard host actions', () => {
         expect(onUpdate).toHaveBeenCalledTimes(1)
       })
 
-      function PendingFlagCard({ onUpdate, hostList = [makeHost()] }: Readonly<{ onUpdate: ManagedHostsCardProps['onUpdate']; hostList?: HostListItem[] }>) {
+      function PendingFlagCard({ onUpdate, hostList = [makeHost()] }: Readonly<{ onUpdate: DockerHostsCardViewProps['onUpdate']; hostList?: AgentInventoryEntry[] }>) {
         const [isUpdating, setIsUpdating] = useState(false)
-        const trackedUpdate: ManagedHostsCardProps['onUpdate'] = async (hostId, name, agentUrl) => {
+        const trackedUpdate: DockerHostsCardViewProps['onUpdate'] = async (hostId, name, agentUrl) => {
           setIsUpdating(true)
           try {
             return await onUpdate(hostId, name, agentUrl)
@@ -721,14 +791,14 @@ describe('ManagedHostsCard host actions', () => {
             setIsUpdating(false)
           }
         }
-        return <ManagedHostsCardView {...makeProps({ hosts: hostList, onUpdate: trackedUpdate, isUpdating })} />
+        return <DockerHostsCardView {...makeProps({ agents: hostList, onUpdate: trackedUpdate, isUpdating })} />
       }
 
       it('ignores Escape and a backdrop click while the save is pending, then closes once it succeeds', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
         render(<PendingFlagCard onUpdate={onUpdate} />)
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').disabled).toBe(true)
 
@@ -747,7 +817,7 @@ describe('ManagedHostsCard host actions', () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
         render(<PendingFlagCard onUpdate={onUpdate} />)
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await user.keyboard('{Escape}')
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
@@ -758,7 +828,7 @@ describe('ManagedHostsCard host actions', () => {
         await dialogGone()
 
         onUpdate.mockImplementation(() => Promise.resolve(null))
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
         expect(onUpdate).toHaveBeenCalledTimes(2)
@@ -767,10 +837,10 @@ describe('ManagedHostsCard host actions', () => {
       it('closes on success even while the pending flag is still set for that render', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
-        const view = render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        const view = render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
-        view.rerender(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate, isUpdating: true })} />)
+        view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate, isUpdating: true })} />)
         await user.keyboard('{Escape}')
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
 
@@ -782,8 +852,8 @@ describe('ManagedHostsCard host actions', () => {
       it('calls onUpdate once when Save is double-clicked before the update settles', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
-        render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.dblClick(screen.getByRole('button', { name: 'Save' }))
         await finish(null)
         await dialogGone()
@@ -793,8 +863,8 @@ describe('ManagedHostsCard host actions', () => {
       it('keeps the edit dialog open with the edited URL when the update fails, and lets the user retry', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
-        render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
         await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
         await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -811,8 +881,8 @@ describe('ManagedHostsCard host actions', () => {
       it('keeps the dialog open on Escape while the save runs, even before the card is told it is updating', async () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
-        render(<ManagedHostsCardView {...makeProps({ hosts, onUpdate, isUpdating: false })} />)
-        await user.click(screen.getAllByLabelText('edit host')[0])
+        render(<DockerHostsCardView {...makeProps({ agents: hosts, onUpdate, isUpdating: false })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await user.keyboard('{Escape}')
         expect(screen.getAllByRole('dialog')).toHaveLength(1)
@@ -829,7 +899,7 @@ describe('ManagedHostsCard host actions', () => {
         const user = setupUser()
         const { onUpdate, finish } = pendingUpdate()
         render(<PendingFlagCard onUpdate={onUpdate} hostList={hosts} />)
-        await user.click(screen.getAllByLabelText('edit host')[0])
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.click(screen.getByRole('button', { name: 'Save' }))
 
         await user.keyboard('{Escape}')
@@ -848,11 +918,11 @@ describe('ManagedHostsCard host actions', () => {
       it('keeps the edits and still closes on success when the host list refreshes while the dialog is open', async () => {
         const user = setupUser()
         const onUpdate = mock(() => Promise.resolve(null))
-        const view = render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        const view = render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
         await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
-        view.rerender(<ManagedHostsCardView {...makeProps({ hosts: [makeHost({ updatedAt: '2024-02-01T00:00:00.000Z' })], onUpdate })} />)
+        view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost({ checkedAt: '2024-02-01T00:00:00.000Z' })], onUpdate })} />)
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://10.0.0.9:9090')
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
@@ -862,13 +932,13 @@ describe('ManagedHostsCard host actions', () => {
       it('shows the host\'s current values when the dialog is reopened after a successful save', async () => {
         const user = setupUser()
         const onUpdate = mock(() => Promise.resolve(null))
-        render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()], onUpdate })} />)
-        await user.click(screen.getByLabelText('edit host'))
+        render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onUpdate })} />)
+        await user.click(screen.getByLabelText('Edit server1'))
         await user.clear(screen.getByLabelText('Edit Agent URL'))
         await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.9:9090')
         await user.click(screen.getByRole('button', { name: 'Save' }))
         await dialogGone()
-        await user.click(screen.getByLabelText('edit host'))
+        await user.click(screen.getByLabelText('Edit server1'))
         expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://192.168.1.10:9090')
       })
     })
@@ -878,7 +948,7 @@ describe('ManagedHostsCard host actions', () => {
     it('creates the pending host with the entered name and capabilities when Next reaches the Compose step', async () => {
       const user = setupUser()
       const onCreateHost = mock(() => Promise.resolve(null))
-      render(<ManagedHostsCardView {...makeProps({ onCreateHost })} />)
+      render(<DockerHostsCardView {...wizardProps({ onCreateHost })} />)
       await enterHostName(user, 'newbox')
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(onCreateHost).toHaveBeenCalledTimes(1)
@@ -888,7 +958,7 @@ describe('ManagedHostsCard host actions', () => {
     it('discards the pending host when the wizard is reset', async () => {
       const user = setupUser()
       const onDiscard = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ onDiscard })} />)
+      render(<DockerHostsCardView {...wizardProps({ onDiscard })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Reset' }))
@@ -896,32 +966,95 @@ describe('ManagedHostsCard host actions', () => {
       expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
-    it('cancels the verification when Cancel is clicked while provisioning', async () => {
-      const user = setupUser()
-      const onCancelVerify = mock(() => undefined)
-      render(<ManagedHostsCardView {...makeProps({ onCancelVerify, isProvisioning: true })} />)
+    async function openVerifyStep(user: TestUser, props: DockerHostsCardViewProps) {
+      const view = render(<DockerHostsCardView {...props} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-verify')).toBeDefined()
-      await user.click(screen.getByTestId('cancel-provisioning'))
+      return view
+    }
+
+    it('keeps the dialog open while a verification runs, and Cancel still stops the run', async () => {
+      const user = setupUser()
+      const onCancelVerify = mock(() => undefined)
+      const onCloseAdd = mock(() => undefined)
+      const view = await openVerifyStep(user, wizardProps({ onCancelVerify, onCloseAdd }))
+      view.rerender(<DockerHostsCardView {...wizardProps({ onCancelVerify, onCloseAdd, isProvisioning: true })} />)
+
+      await user.keyboard('{Escape}')
+      await user.click(document.querySelectorAll('[data-slot="dialog-backdrop"]')[0])
+      expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
+      expect(onCloseAdd).not.toHaveBeenCalled()
+      expect(screen.getByTestId('step-verify')).toBeDefined()
+
+      const cancel = screen.getByTestId('cancel-provisioning')
+      expect(cancel.hasAttribute('disabled')).toBe(false)
+      await user.click(cancel)
       expect(onCancelVerify).toHaveBeenCalledTimes(1)
+
+      view.rerender(<DockerHostsCardView {...wizardProps({ onCancelVerify, onCloseAdd })} />)
+      await user.keyboard('{Escape}')
+      expect(onCloseAdd).toHaveBeenCalledTimes(1)
+    })
+
+    it('keeps the dialog open on Escape while the host is being created', async () => {
+      const user = setupUser()
+      const onCloseAdd = mock(() => undefined)
+      render(<DockerHostsCardView {...wizardProps({ onCloseAdd, isCreating: true })} />)
+      await user.keyboard('{Escape}')
+      expect(onCloseAdd).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeDefined()
+    })
+
+    it('titles the dialog and asks the parent to close it from Close and from Escape, without discarding the host', async () => {
+      const user = setupUser()
+      const onCloseAdd = mock(() => undefined)
+      const onDiscard = mock(() => undefined)
+      render(<DockerHostsCardView {...wizardProps({ onCloseAdd, onDiscard })} />)
+      expect(within(screen.getByRole('dialog')).getByRole('heading').textContent).toBe(ADD_DOCKER_HOST_LABEL)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onCloseAdd).toHaveBeenCalledTimes(1)
+      await user.keyboard('{Escape}')
+      expect(onCloseAdd).toHaveBeenCalledTimes(2)
+      expect(onDiscard).not.toHaveBeenCalled()
+    })
+
+    it('opens a half-set-up host on the Compose File step with the same key, without creating it again', () => {
+      const onCreateHost = mock(() => Promise.resolve(null))
+      render(<DockerHostsCardView {...wizardProps({ addDialog: { key: 2, resume: { id: 1, name: 'server1' } }, onCreateHost })} />)
+      expect(screen.getByTestId('step-compose').textContent).toContain('server1')
+      expect(screen.queryByTestId('step-host-name')).toBeNull()
+      expect(onCreateHost).not.toHaveBeenCalled()
+    })
+
+    it('starts from the first step again each time the dialog is opened', async () => {
+      const user = setupUser()
+      const view = render(<DockerHostsCardView {...wizardProps()} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-compose')).toBeDefined()
+      view.rerender(<DockerHostsCardView {...wizardProps({ addDialog: { key: 2, resume: null } })} />)
+      expect(screen.getByTestId('step-host-name')).toBeDefined()
+      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
     })
 
     it('passes the creation flags through to the wizard', async () => {
       const user = setupUser()
-      const view = render(<ManagedHostsCardView {...makeProps({ pendingHost: null })} />)
+      const view = render(<DockerHostsCardView {...wizardProps({ pendingHost: null })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      view.rerender(<ManagedHostsCardView {...makeProps({ pendingHost: null, isCreating: true })} />)
+      view.rerender(<DockerHostsCardView {...wizardProps({ pendingHost: null, isCreating: true })} />)
       expect(screen.getByTestId('step-compose-loading')).toBeDefined()
     })
 
     it('shows the keypair failure the create settles with on the Compose step', async () => {
       const user = setupUser()
       const onCreateHost = mock(() => Promise.resolve({ message: 'Failed to generate agent keypair: disk full', field: null }))
-      render(<ManagedHostsCardView {...makeProps({ pendingHost: null, onCreateHost })} />)
+      render(<DockerHostsCardView {...wizardProps({ pendingHost: null, onCreateHost })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(await screen.findByText('Failed to generate agent keypair: disk full')).toBeDefined()
@@ -941,7 +1074,7 @@ describe('bucketHostsByAgentChannel', () => {
     expect(buckets.unreported.map((h) => h.name)).toEqual(['c'])
   })
 
-  it.each(['pending', 'unhealthy', 'error'] as const)(
+  it.each(['offline', 'unreachable', 'awaiting-enrollment', 'unknown'] as const)(
     'does not call a %s host unreported, since we never heard from it',
     (status) => {
       const host = makeHost({ id: 4, name: 'offline', agentImage: null, agentImageTag: null, status })
@@ -993,13 +1126,13 @@ describe('agent channel notice', () => {
   }
 
   it('stays hidden when every host matches the default channel', () => {
-    render(<ManagedHostsCardView {...makeProps({ hosts: [makeHost()] })} />)
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('surfaces hosts on the wrong channel from the card', () => {
     const hosts = [makeHost({ id: 9, name: 'oddball', agentImage: 'ghcr.io/x/agent:main', agentImageTag: 'main' })]
-    render(<ManagedHostsCardView {...makeProps({ hosts })} />)
+    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
     const alert = within(screen.getByRole('alert'))
     expect(alert.getByText('1 host is not on the latest channel')).toBeTruthy()
     expect(alert.getByText('oddball')).toBeTruthy()
@@ -1009,7 +1142,9 @@ describe('agent channel notice', () => {
   it('names the channel and the images new hosts get', () => {
     render(<AgentChannelNotice {...noticeProps} />)
     expect(screen.getByText('Agents pinned to the 0.1 channel')).toBeTruthy()
-    expect(screen.getByText('ghcr.io/jaredglaser/homelab-manager-agent:0.1')).toBeTruthy()
+    expect(screen.getByText('ghcr.io/jaredglaser/homelab-manager-agent:0.1').closest('p')!.textContent).toBe(
+      'This dashboard is a 0.1 build, so hosts you add here are enrolled on ghcr.io/jaredglaser/homelab-manager-agent:0.1.',
+    )
   })
 
   it('lists each mismatched host with the image it actually runs', () => {
@@ -1060,7 +1195,7 @@ describe('agent channel notice', () => {
 
   it('surfaces an unreported host from the card, not just the notice', () => {
     const hosts = [makeHost({ id: 9, name: 'silent', agentImage: null, agentImageTag: null })]
-    render(<ManagedHostsCardView {...makeProps({ hosts })} />)
+    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
     const alert = within(screen.getByRole('alert'))
     expect(alert.getByText('1 host has not reported a usable image tag')).toBeTruthy()
     expect(alert.getByText(/No usable image tag from silent/)).toBeTruthy()
@@ -1068,7 +1203,7 @@ describe('agent channel notice', () => {
 
   it('shows no notice for a digest-pinned host on the default channel', () => {
     const hosts = [makeHost({ agentImage: 'ghcr.io/x/agent@sha256:abc', agentImageTag: null })]
-    render(<ManagedHostsCardView {...makeProps({ hosts })} />)
+    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 import { useFormContext } from 'react-hook-form'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import type { HostNameStepValues } from '@/components/settings/add-host-form'
+import type { HostNameStepValues } from '@/components/hosts/add-host-form'
 
 export default function HostNameStep() {
   const { register, formState: { errors } } = useFormContext<HostNameStepValues>()

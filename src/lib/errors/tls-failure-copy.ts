@@ -65,7 +65,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   cert_write_failed: CERT_CREATION_FAILED,
   restricted_plain_http: {
     headline: 'The agent is serving plain HTTP with its API restricted until a certificate is enrolled.',
-    fix: 'Enroll a certificate for this host from its row in the Managed Hosts card.',
+    fix: 'Enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
     retryUseless: false,
     includeDetail: false,
   },
@@ -77,7 +77,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
-    fix: 'If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row in the Managed Hosts card.',
+    fix: 'If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
     docAnchor: 'agent-tls-recovery-the-manager-lost-it',
     retryUseless: true,
     includeDetail: false,

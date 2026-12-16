@@ -125,7 +125,7 @@ Mixing tags across images is not tested, and one mismatch in particular breaks t
 
 The `web` image knows which release it was built from, so the Add Host wizard on a `v0.N.x` dashboard generates an agent stack pinned to `ghcr.io/jaredglaser/homelab-manager-agent:0.N` - the same minor line as the dashboard. The agent takes patches but never crosses into the next minor, where the agent protocol is allowed to change. A `main` dashboard pins new agents to `main`. Hosts you enrolled before a tag change keep whatever tag their own `.env` pins.
 
-Each agent reports the image it is running, so **Settings → Managed Hosts** shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set both variables in its `.env` on that host to that tag:
+Each agent reports the image it is running, so the **Hosts** page, under **Docker hosts**, shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set both variables in its `.env` on that host to that tag:
 
 ```env
 AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as your dashboard
@@ -200,11 +200,11 @@ Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular hom
 
 ### Agent Environment
 
-These variables are set on each **agent** container (not on the dashboard or worker). The Add Host wizard (**Settings → Managed Hosts → Add Host**) generates a ready-to-use compose stack for the agent, including a Docker socket proxy, so you normally never write this by hand. The variables below are for reference when customizing the generated stack.
+These variables are set on each **agent** container (not on the dashboard or worker). The Add Docker host dialog (**Hosts → Add Docker host**) generates a ready-to-use compose stack for the agent, including a Docker socket proxy, so you normally never write this by hand. The variables below are for reference when customizing the generated stack.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AGENT_HOST_NAME` | - | **Required.** Must equal the managed host's name as registered in **Settings → Managed Hosts**. Manager-issued JWTs carry this name as the `aud` claim, so a token minted for one host is rejected by another (protects against a reused or copy-pasted keypair). The agent exits at startup if it is unset. |
+| `AGENT_HOST_NAME` | - | **Required.** Must equal the managed host's name as registered on the **Hosts** page, under **Docker hosts**. Manager-issued JWTs carry this name as the `aud` claim, so a token minted for one host is rejected by another (protects against a reused or copy-pasted keypair). The agent exits at startup if it is unset. |
 | `AGENT_TRUSTED_PUBKEY` or `AGENT_TRUSTED_PUBKEY_FILE` | - | Trusted Ed25519 public JWK the agent verifies request JWTs against. The generated .env carries this value and the compose references it via `${AGENT_TRUSTED_PUBKEY}`, so deploying the generated pair sets it for you. Set one of the two; if both are set, the `_FILE` variant wins. |
 | `AGENT_PORT` | `9090` | Port the agent listens on |
 | `DOCKER_HOST` | - | Docker endpoint (socket proxy recommended, e.g. `tcp://socket-proxy:2375`). Enables the Docker capability. |
@@ -212,7 +212,7 @@ These variables are set on each **agent** container (not on the dashboard or wor
 
 ### Docker Monitoring
 
-Docker monitoring works through agent sidecars. Deploy the agent container on each host you want to monitor, then register the host in **Settings → Managed Hosts** with the `docker` capability enabled. The worker subscribes to the agent's SSE streams for stats and container inventory; no direct Docker socket access is required on the dashboard host.
+Docker monitoring works through agent sidecars. Deploy the agent container on each host you want to monitor, then add the host on the **Hosts** page with **Add Docker host**. The worker subscribes to the agent's SSE streams for stats and container inventory; no direct Docker socket access is required on the dashboard host.
 
 > **Setup:** See the [Docker Stack Management](#docker-stack-management) section below for the agent deploy flow. The same agent serves both monitoring and deploy operations.
 
@@ -243,15 +243,15 @@ Then select **I ran it, connect**. The dashboard reads the host key without logg
 
 ### Proxmox VE Monitoring
 
-Proxmox clusters are added in **Settings, under Proxmox** (admins only). Enter the address, port, token ID (`user@realm!token`) and token secret, use **Test connection** to check them, and save. The worker starts collecting within a few seconds, with no restart. One cluster can be added for now. The token secret is stored encrypted with `MASTER_KEY` and is never shown again: to change it, edit the cluster and enter the new one, or leave the field blank to keep it. A changed address, port or token ID needs the secret entered again.
+Proxmox clusters are added on the **Hosts** page, under **Proxmox clusters** (admins only). Enter the address, port, token ID (`user@realm!token`) and token secret, use **Test connection** to check them, and save. The worker starts collecting within a few seconds, with no restart. One cluster can be added for now. The token secret is stored encrypted with `MASTER_KEY` and is never shown again: to change it, edit the cluster and enter the new one, or leave the field blank to keep it. A changed address, port or token ID needs the secret entered again.
 
-Test connection runs from the web server. The worker connects on its own, and the Proxmox page and the cluster's row in Settings show what the worker sees, so a worker on another network than the web server shows up there as unreachable.
+Test connection runs from the web server. The worker connects on its own, and the Proxmox page and the cluster's row on the Hosts page show what the worker sees, so a worker on another network than the web server shows up there as unreachable.
 
 Removing a cluster stops its collection within a few seconds. The stats already collected are kept, and retention drops them on its usual schedule.
 
 > **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data.
 
-> **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster in Settings, under Proxmox, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
+> **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster on the Hosts page, under Proxmox clusters, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
 
 ### Docker Stack Management
 
@@ -264,13 +264,13 @@ Two separate credentials are involved, neither of which is an env var:
 
 > **How it works:** Each managed Docker host runs a lightweight agent container that the dashboard communicates with for deploy operations. When you enroll a host, the dashboard generates an Ed25519 keypair, encrypts the private key with `MASTER_KEY`, and gives you the public JWK in the wizard-generated .env, which you deploy alongside the agent's compose file. Each deploy request carries a short-lived signed JWT, and the agent verifies it against the trusted public key.
 >
-> **Adding a host:** Use **Settings → Managed Hosts → Add Host** in the dashboard. The wizard creates the host record and keypair when you enter the Compose File step. The generated .env carries the real `AGENT_TRUSTED_PUBKEY`, which the compose references, so the agent boots already trusting the manager. The Verify step then provisions TLS for the agent and moves the connection to HTTPS.
+> **Adding a host:** Use **Hosts → Add Docker host** in the dashboard. The dialog creates the host record and keypair when you enter the Compose File step. If you close it before verifying, the host stays in the list with **Finish setup**, which reopens it with the same files. The generated .env carries the real `AGENT_TRUSTED_PUBKEY`, which the compose references, so the agent boots already trusting the manager. The Verify step then provisions TLS for the agent and moves the connection to HTTPS.
 >
 > **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host and runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
 >
 ### Rotating a host keypair
 
-Use **Settings → Managed Hosts → key icon** on the host row, then **Rotate keypair** (the button arms on the first press, then press it again to confirm). The dialog shows the new public JWK. Copy it into the agent's `AGENT_TRUSTED_PUBKEY` (or `AGENT_TRUSTED_PUBKEY_FILE`) in that machine's `.env` and recreate the agent container. Until you do, every authenticated call to that agent fails with 401: the dashboard signs with the new key immediately, and the agent still trusts the old one. The dialog stays open with the new key until you close it.
+Use the key icon on the host's row under **Docker hosts** on the **Hosts** page, then **Rotate keypair** (the button arms on the first press, then press it again to confirm). The dialog shows the new public JWK. Copy it into the agent's `AGENT_TRUSTED_PUBKEY` (or `AGENT_TRUSTED_PUBKEY_FILE`) in that machine's `.env` and recreate the agent container. Until you do, every authenticated call to that agent fails with 401: the dashboard signs with the new key immediately, and the agent still trusts the old one. The dialog stays open with the new key until you close it.
 
 ### PostgreSQL Connection
 
@@ -404,13 +404,13 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 # Path B: no login, trusted network only (comment out the OIDC block above)
 # AUTH_DISABLED=true
 
-# Docker: no env vars needed; register hosts with the Docker capability
-# in Settings → Managed Hosts after deploying an agent sidecar.
+# Docker: no env vars needed. Add each host on the Hosts page with Add Docker host,
+# and deploy the agent stack it generates on that host.
 
 # ZFS: no env vars needed; add each node on the Hosts page under ZFS nodes
 # and run the setup script it shows on the node.
 
-# Proxmox VE: no env vars needed; add the cluster in Settings, under Proxmox.
+# Proxmox VE: no env vars needed. Add the cluster on the Hosts page, under Proxmox clusters.
 
 # Worker
 # WORKER_DOCKER_ENABLED=true
@@ -462,9 +462,9 @@ New versions are cut automatically: release-please keeps a standing release PR f
 - `docker compose ps` shows the web service's health state; `curl http://<ip>:3000/api/health` checks it from outside.
 
 **Proxmox page shows no data**
-- "Proxmox isn't set up" means no cluster is saved: add it in Settings, under Proxmox.
+- "Proxmox isn't set up" means no cluster is saved: add it on the Hosts page, under Proxmox clusters.
 - "Can't read the saved token secret" means the worker lacks the master key the secret was saved with: give the worker the same `MASTER_KEY` (and any `MASTER_KEY_<KID>`) as the web server and restart it.
-- Any other notice is the worker's own view of the cluster. When Test connection passes in Settings but the page says the worker can't reach Proxmox, the worker container cannot reach the address the web server can: check its network with the commands under **Dashboard shows no data**.
+- Any other notice is the worker's own view of the cluster. When Test connection passes on the Hosts page but the Proxmox page says the worker can't reach Proxmox, the worker container cannot reach the address the web server can: check its network with the commands under **Dashboard shows no data**.
 
 **Managed hosts aren't reachable / Stacks page shows no hosts**
 - Verify the agent is running on the target host: `curl http://<agent-ip>:9090/health`
@@ -475,7 +475,7 @@ New versions are cut automatically: release-please keeps a standing release PR f
 If the manager's per-host certificate record is lost (for example, a database restored without it), the manager can no longer verify the agent's self-signed certificate, and provisioning cannot verify that host over its stored https URL. Recover manually:
 
 1. SSH into the agent host and remove the certificate files: `rm /opt/homelab-manager/stacks/hlm-agent-tls/cert.pem /opt/homelab-manager/stacks/hlm-agent-tls/key.pem`. Then restart the agent so it re-reads its TLS state: `docker restart hlm-agent` (or `docker compose up -d` in the agent stack directory). The TLS decision is made once at startup, so removing those files from a running agent changes nothing until it restarts. An agent with no certificate serves plain HTTP, which is how the manager enrolls it.
-2. Use **Rotate TLS** in Settings → Managed Hosts (or re-run **Verify Connection** in the Add Host wizard). The manager reaches the agent over `http://<agent-ip>:9090` by itself, enrolls a fresh certificate, and the agent restarts itself into TLS (an agent without Docker capability must be restarted manually: `docker restart hlm-agent`). The manager verifies HTTPS and puts the host's URL back to https.
+2. Use **Rotate TLS** on the host's row under **Docker hosts** on the **Hosts** page (or, for a host that was never verified, **Finish setup** and **Verify Connection**). The manager reaches the agent over `http://<agent-ip>:9090` by itself, enrolls a fresh certificate, and the agent restarts itself into TLS (an agent without Docker capability must be restarted manually: `docker restart hlm-agent`). The manager verifies HTTPS and puts the host's URL back to https.
 
 If provisioning reports that the agent did not serve the new certificate over HTTPS within the retry window, and the agent has no Docker capability (its logs say `Docker capability: disabled`) or runs an agent version too old to restart itself, restart it manually with `docker restart hlm-agent` and re-run provisioning.
 

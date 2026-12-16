@@ -1,9 +1,10 @@
 import { useState, useRef } from 'react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { listHosts, createPendingHost, removeHost, checkHostHealth, updateHost, getHostPublicJwk, rotateHostKeypair, rotateHostTls } from '@/data/hosts/functions'
-import { ManagedHostsCardView } from '@/components/settings/ManagedHostsCard'
-import type { PendingHostState } from '@/components/settings/AddHostWizard'
-import type { HostListItem } from '@/lib/hosts/host-utils'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { createPendingHost, removeHost, checkHostHealth, updateHost, getHostPublicJwk, rotateHostKeypair, rotateHostTls } from '@/data/hosts/functions'
+import { DockerHostsCardView, type AddHostDialogState } from '@/components/hosts/DockerHostsCardView'
+import type { PendingHostState } from '@/components/hosts/AddHostWizard'
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
+import { AGENTS_INVENTORY_QUERY_KEY, useAgentInventory } from '@/hooks/useAgentInventory'
 import { useToast } from '@/hooks/toastAtom'
 import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
@@ -22,10 +23,12 @@ import {
   type ServerFailureCopy,
 } from '@/lib/errors/server-fn-error-copy'
 
-const HOSTS_QUERY_KEY = ['managed-hosts'] as const
-
-export function ManagedHostsCard({ filterHostName }: { filterHostName?: string } = {}) {
+export default function DockerHostsCard() {
   const queryClient = useQueryClient()
+  const inventory = useAgentInventory()
+  const hosts = inventory.agents
+  const [addDialog, setAddDialog] = useState<AddHostDialogState | null>(null)
+  const addDialogOpensRef = useRef(0)
   const [checkingHostIds, setCheckingHostIds] = useState<Set<number>>(new Set())
   const { showToast } = useToast()
   const [pendingHost, setPendingHost] = useState<PendingHostState | null>(null)
@@ -34,17 +37,12 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   const [keypairFingerprint, setKeypairFingerprint] = useState<string | null>(null)
   const [rotatingTlsHostIds, setRotatingTlsHostIds] = useState<Set<number>>(new Set())
 
-  const { data: hosts = [], isLoading } = useQuery({
-    queryKey: HOSTS_QUERY_KEY,
-    queryFn: () => listHosts(),
-  })
-
   // The snapshot's status is write-once from create-response time, but the server
   // flips the row later (worker sweep, health checks). Destructive actions must
-  // re-derive "still pending" from the hosts query before they can delete anything.
+  // re-derive "still pending" from the live host list before they can delete anything.
   const isStillPending = (host: PendingHostState) => {
     const liveHost = hosts.find((h) => h.id === host.id)
-    return (liveHost?.status ?? host.status) === 'pending'
+    return liveHost ? liveHost.pending : host.status === 'pending'
   }
 
   // A rename creates the new pending record before dropping the stale one, so a refused new name leaves the stale record and its keypair intact.
@@ -70,10 +68,10 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       return { replacedHost: pendingHost }
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
     },
     onSuccess: (result, _variables, context) => {
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       setPendingHost({ id: result.host.id, name: result.host.name, status: result.host.status, publicJwk: result.publicJwk })
       if (result.staleRemovalFailed && context.replacedHost) {
         showToast(stalePendingHostRemovalFailedMessage(context.replacedHost.name), 'warning')
@@ -110,8 +108,8 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         setProvisionError(tlsFailureGuidance(result.code, result.message))
         return
       }
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
-      setProvisionError(null)
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
+      closeAddDialog()
       setPlaintextConfirmHostIds((prev) => {
         if (!prev.has(result.hostId)) return prev
         const next = new Set(prev)
@@ -162,7 +160,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
           if (!isHostRemovalNoOp(err)) throw err
         })
         .then(() => {
-          void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+          void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
           setPendingHost((current) => (current?.id === hostId ? null : current))
           setProvisionError(null)
         })
@@ -183,7 +181,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         return { success: true }
       }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       showToast('Host removed', 'success')
     },
     onError: (err: unknown) => {
@@ -192,13 +190,14 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
   })
 
   const updateMutation = useMutation({
-    // The settings page and the host page each mount this card, so an update queues behind one still in flight from the other.
-    scope: { id: 'managed-host-update' },
+    // A card mounted again mid-save (the user left the Hosts page and came back) queues its update behind the one still in flight.
+    scope: { id: 'docker-host-update' },
     mutationFn: ({ hostId, name, agentUrl }: { hostId: number; name: string; agentUrl: string }) =>
       updateHost({ data: { hostId, name, agentUrl } }),
     onSuccess: (updated) => {
-      queryClient.setQueryData<HostListItem[]>(HOSTS_QUERY_KEY, (hosts) => hosts?.map((h) => (h.id === updated.id ? updated : h)))
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (entries) =>
+        entries?.map((entry) => (entry.id === updated.id ? { ...entry, name: updated.name, agentUrl: updated.agentUrl } : entry)))
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       showToast('Host updated', 'success')
     },
   })
@@ -244,7 +243,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
         )
         return
       }
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       showToast(`TLS certificate rotated for ${result.agentUrl}. The agent is now serving the new certificate.`, 'success')
     },
     onError: (err: unknown, hostId: number) => {
@@ -261,7 +260,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
     },
     onSuccess: (result, hostId) => {
       setCheckingHostIds(prev => { const next = new Set(prev); next.delete(hostId); return next })
-      void queryClient.invalidateQueries({ queryKey: HOSTS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       if (result.healthy) {
         showToast(`Host is healthy${result.version ? ` (v${result.version})` : ''}`, 'success')
       } else {
@@ -275,26 +274,52 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
     },
   })
 
-  const filteredHosts = filterHostName
-    ? hosts.filter((h) => h.name === filterHostName)
-    : hosts
+  const createHost = (name: string, capabilities: { docker: boolean }, resumeHostId?: number) => {
+    const stale = pendingHost && isStillPending(pendingHost) && pendingHost.name !== name ? pendingHost : null
+    return createHostMutation.mutateAsync({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId }).then(
+      () => null,
+      (err: unknown) => serverFailureCopy(err, {
+        labels: { name: 'Host name' },
+        taken: HOST_NAME_TAKEN_MESSAGE,
+        fallback: HOST_CREATE_FAILED_MESSAGE,
+      }),
+    )
+  }
+
+  const openAddDialog = (resume: AddHostDialogState['resume']) => {
+    addDialogOpensRef.current += 1
+    setAddDialog({ key: addDialogOpensRef.current, resume })
+  }
+
+  // Closing keeps a half-set-up host: only Reset discards it. Forgetting it here stops the next host added from replacing it as a rename.
+  const closeAddDialog = () => {
+    setAddDialog(null)
+    setPendingHost(null)
+    setProvisionError(null)
+  }
 
   return (
-    <ManagedHostsCardView
-      hosts={filteredHosts}
-      isLoading={isLoading}
-      onCreateHost={(name, capabilities) => {
-        const stale = pendingHost && isStillPending(pendingHost) && pendingHost.name !== name ? pendingHost : null
-        const resumeHostId = pendingHost?.name === name ? pendingHost.id : undefined
-        return createHostMutation.mutateAsync({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId }).then(
-          () => null,
-          (err: unknown) => serverFailureCopy(err, {
-            labels: { name: 'Host name' },
-            taken: HOST_NAME_TAKEN_MESSAGE,
-            fallback: HOST_CREATE_FAILED_MESSAGE,
-          }),
-        )
+    <DockerHostsCardView
+      agents={hosts}
+      isLoading={inventory.isLoading}
+      isError={inventory.isError}
+      onRetry={inventory.onRetry}
+      updatingHostIds={inventory.updatingHostIds}
+      feedbackByHost={inventory.feedbackByHost}
+      zfsNodes={inventory.zfsNodes}
+      onUpdateAgent={inventory.onUpdate}
+      addDialog={addDialog}
+      onOpenAdd={() => openAddDialog(null)}
+      onFinishSetup={(host) => {
+        openAddDialog({ id: host.id, name: host.name })
+        void createHost(host.name, { docker: true }, host.id).then((refusal) => {
+          if (!refusal) return
+          closeAddDialog()
+          showToast(refusal.message, 'error')
+        })
       }}
+      onCloseAdd={closeAddDialog}
+      onCreateHost={(name, capabilities) => createHost(name, capabilities, pendingHost?.name === name ? pendingHost.id : undefined)}
       isCreating={createHostMutation.isPending}
       isProvisioning={provisionMutation.isPending}
       provisionError={provisionError}
@@ -303,7 +328,7 @@ export function ManagedHostsCard({ filterHostName }: { filterHostName?: string }
       onCancelVerify={cancelVerification}
       onDiscard={discardPendingHost}
       onRemove={(hostId) => removeMutation.mutate(hostId)}
-      isRemoving={removeMutation.isPending}
+      removingHostId={removeMutation.isPending ? removeMutation.variables : null}
       onUpdate={(hostId, name, agentUrl) =>
         updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {
           const refusal = serverFailureCopy(err, {

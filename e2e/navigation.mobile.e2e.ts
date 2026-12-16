@@ -24,7 +24,7 @@ test('the drawer exposes submenus that desktop opens on hover', async ({ page })
   await page.getByRole('button', { name: 'Open navigation menu' }).click();
   await page.getByRole('button', { name: /expand settings menu/i }).click();
 
-  await expect(page.getByRole('menuitem', { name: 'Managed Hosts' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Data Retention' })).toBeVisible();
 });
 
 // Route bodies are widened by their tables and are covered by the per-route

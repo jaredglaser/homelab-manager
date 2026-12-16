@@ -100,7 +100,7 @@ flowchart LR
 2. **AgentStatsCollector** connects to each agent's `/stats/stream` endpoint and receives pre-computed Docker metrics (CPU%, memory, network/block I/O rates)
 3. **ZfsNodeCollector** holds one SSH session per ZFS node, reads `zpool_influxdb` counters once a second and `zpool status -j` every 5 seconds, and turns the counters into rates
 4. **ContainerInventoryCollector** connects to each agent's `/containers/events` endpoint and persists container inventory events to `docker_container_events`
-5. **Proxmox collectors**, one per connection saved in Settings, poll the Proxmox REST API at a configurable interval (1s or 10s), convert the cluster overview to flat rows, and insert into TimescaleDB
+5. **Proxmox collectors**, one per connection saved on the Hosts page, poll the Proxmox REST API at a configurable interval (1s or 10s), convert the cluster overview to flat rows, and insert into TimescaleDB
 6. Stats are **inserted** into TimescaleDB wide hypertables
 7. **StatsPollService** runs one `setInterval(1s)` per source (docker, zfs, proxmox), querying for new rows using seq-based cursors and broadcasting results to the WebSocket topic adapters behind `stats:*`
 8. **One WebSocket at `/api/mux`** (`server/routes/api/mux.ts`) carries every live topic: `inventory`, `agent-inventory`, `settings`, `user-settings`, `stack-status`, `image-updates`, `proxmox-state` (control class), `stats:docker|zfs|proxmox`, and `logs:<host>/<containerId>` (bulk class). Multiple browser tabs share the same connection and the same poll - only 1 DB query/sec per source
@@ -127,8 +127,8 @@ Proxmox uses a single wide `proxmox_stats` hypertable with an `entity_type` disc
 - **Bidirectional conversion**: `overviewToRows()` converts the Proxmox API overview to flat DB rows; `buildProxmoxOverview()` reconstructs the overview from latest rows per entity
 - **Runtime-configurable interval**: The Proxmox poll interval (1s or 10s) can be changed via the settings UI; changes propagate via `SettingsListener` -> `ProxmoxCollector.pollInterval` setter
 - **Entity ID convention**: nodes use `node` name, guests use `vmid`, storages use `${node}/${storage}` for cross-node uniqueness
-- **Connections** (`proxmox_connections`, migration 055): saved in Settings by admins, the token secret JWE-encrypted with the master keyring and re-encrypted by `migrate-secrets`. Stats rows carry the connection's address as `host`, so the address is unique per connection, a rename keeps the history together, and an address change starts a new series. The worker's `ProxmoxConnectionManager` (`src/worker/proxmox-connection-manager.ts`) runs one collector per connection and reconciles on `NOTIFY proxmox_connections_change`: a changed address, port, token or certificate setting restarts the collector, a rename or a re-encrypted secret does not, and a removed connection's in-flight request is aborted. The collector records its state in `proxmox_collector_state` under the connection id, and the `proxmox-state` topic lists every saved connection joined to that state, so a connection the worker has not reported on yet reads as collecting and no saved connection reads as not set up
-- **Test connection** (`testProxmoxConnection`) runs from the web server and never writes the worker's state, so the Proxmox page and the Settings row keep showing what the worker sees
+- **Connections** (`proxmox_connections`, migration 055): saved on the Hosts page by admins, the token secret JWE-encrypted with the master keyring and re-encrypted by `migrate-secrets`. Stats rows carry the connection's address as `host`, so the address is unique per connection, a rename keeps the history together, and an address change starts a new series. The worker's `ProxmoxConnectionManager` (`src/worker/proxmox-connection-manager.ts`) runs one collector per connection and reconciles on `NOTIFY proxmox_connections_change`: a changed address, port, token or certificate setting restarts the collector, a rename or a re-encrypted secret does not, and a removed connection's in-flight request is aborted. The collector records its state in `proxmox_collector_state` under the connection id, and the `proxmox-state` topic lists every saved connection joined to that state, so a connection the worker has not reported on yet reads as collecting and no saved connection reads as not set up
+- **Test connection** (`testProxmoxConnection`) runs from the web server and never writes the worker's state, so the Proxmox page and the Hosts page row keep showing what the worker sees
 
 ## Docker Stack Management
 
@@ -158,11 +158,11 @@ User's Browser --UI edit--> homelab-manager commits ----------------> Deploy Pip
 | Stack service | `src/lib/stacks/` | Stack CRUD, mapping, and status broadcast |
 | Host management | `src/data/hosts/` | Host CRUD handlers with keypair enrollment and JWT signer resolution |
 | Stacks UI | `src/components/stacks/` | Full stack management interface |
-| Settings UI | `src/components/settings/` | Managed hosts card, add-host wizard and Proxmox connections |
+| Hosts UI | `src/components/hosts/`, `src/components/zfs-nodes/`, `src/components/proxmox/ProxmoxConnectionsCard.tsx` | The Hosts page: Docker hosts with the Add Docker host dialog, ZFS nodes, and Proxmox clusters |
 
 ### Managed Hosts & Agent Architecture
 
-Hosts are registered via the Settings UI and stored in the `managed_hosts` database table with agent connection details and capabilities (docker).
+Hosts are registered on the Hosts page and stored in the `managed_hosts` database table with agent connection details and capabilities (docker).
 
 **Collector creation** (`src/worker/collector-factory.ts`):
 - `resolveAgentUrl()`: rewrites localhost agent URLs to Docker-internal hostnames via `WORKER_LOCALHOST_AGENT` env var
@@ -402,13 +402,13 @@ The scheduled refresher (`src/lib/image-updates/update-refresher.ts`) re-checks 
 
 Release notes come from GitHub Releases, resolved from the image's `org.opencontainers.image.source` label, and are fetched only when the dialog opens to stay inside GitHub's anonymous rate limit. A container label `homelab-manager.release-repo` overrides that resolution for images whose source label points at a wrapper repo (e.g. `caddyserver/caddy-docker` publishes no GitHub releases; the project's releases live at `caddyserver/caddy`). Its value is always a full repository URL and the host decides the provider, so adding a second forge later means adding its host and API grammar, not a new label syntax; only `github.com` is supported today, and other hosts get an error saying so. Empty and failed changelogs carry fix-it copy (add the label, fix its value) instead of a bare "no releases", and empty results are not cached so a label fix takes effect on the next dialog open. The dialog defaults to releases matching the running tag's constraint with an all-releases toggle, so an out-of-constraint major (3.0 while running `:2`) stays discoverable without being offered as the update. Releases render as collapsible rows (tag and date in the trigger, notes collapsed) with the newest expanded, so a long changelog does not take over the dialog.
 
-### Host Management (Settings UI)
+### Host Management (Hosts page)
 
-Managed hosts are configured via the Settings page:
+Docker hosts are set up in the Docker hosts section of the Hosts page (`src/components/hosts/`). Its rows come from the live agent inventory (`useAgentInventory`), so a host shows as soon as it is created:
 
 | Component | Purpose |
 |-----------|---------|
-| `AddHostWizard` | Multi-step wizard for onboarding new hosts: keypair generation, agent stack and .env generation, and TLS provisioning |
-| `ManagedHostsCard` | Host list with status, capabilities, and actions |
+| `AddHostWizard` | The steps inside the Add Docker host dialog: keypair generation, agent stack and .env generation, and TLS provisioning. Closing it keeps the half-set-up host, and Finish setup on its row reopens it |
+| `DockerHostsCard` | Host list with status, agent version, and actions |
 | `HostDialogs` | Edit and delete confirmation dialogs |
-| `HostRow` | Individual host row with health indicator |
+| `DockerHostRow` | One host: status, agent version and image tag, and its actions |

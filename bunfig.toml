@@ -3,7 +3,7 @@ preload = ["./src/lib/test/test-timeout.ts", "./src/lib/test/happydom.ts", "./sr
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = [
   "src/data/*/functions.tsx",
-  "src/components/settings/ManagedHostsCardConnected.tsx",
+  "src/components/hosts/DockerHostsCard.tsx",
   # Custom client entry: browser-only bootstrap, exercised by the e2e suite.
   "src/client.tsx",
   # MSW mock backend glue (worker setup + demo data sources). The pure logic

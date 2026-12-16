@@ -2,7 +2,7 @@ import { describe, it, expect, mock } from 'bun:test'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { setupUser } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
-import { KeypairDialog } from '@/components/settings/KeypairDialog'
+import { KeypairDialog } from '@/components/hosts/KeypairDialog'
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 

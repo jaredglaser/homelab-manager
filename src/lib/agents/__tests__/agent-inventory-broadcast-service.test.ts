@@ -12,6 +12,7 @@ function snapshot(id: number): AgentInventorySnapshot {
         name: `host-${id}`,
         agentUrl: `http://host-${id}:9090`,
         capabilities: {},
+        pending: false,
         status: 'online',
         version: '0.1.0',
         agentImage: null,

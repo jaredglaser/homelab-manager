@@ -16,10 +16,10 @@ function nextServerFnRequest(page: Page, name?: string): Promise<boolean> {
     .then(() => true, () => false);
 }
 
-async function openSettingsAs(page: Page, role: 'viewer' | 'operator' | 'admin') {
+async function openHostsAs(page: Page, role: 'viewer' | 'operator' | 'admin') {
   await overrideServerFn(page, 'getSession', { id: 7, email: `${role}@example.com`, name: role, role });
-  await page.goto('/settings');
-  const check = page.getByRole('button', { name: 'check health' }).first();
+  await page.goto('/hosts');
+  const check = page.getByRole('button', { name: 'Check homeserver', exact: true });
   await expect(check).toBeVisible();
   return check;
 }
@@ -27,8 +27,8 @@ async function openSettingsAs(page: Page, role: 'viewer' | 'operator' | 'admin')
 // The button also carries the reason in a visually hidden description, so only the popup proves the tooltip opened.
 const reasonTooltip = (page: Page) => page.locator('[data-slot="tooltip-content"]', { hasText: VIEWER_COPY });
 
-test('a viewer sees Check health disabled, with the reason on hover and on keyboard focus, and a click sends nothing', async ({ page }) => {
-  const check = await openSettingsAs(page, 'viewer');
+test('a viewer sees Check disabled, with the reason on hover and on keyboard focus, and a click sends nothing', async ({ page }) => {
+  const check = await openHostsAs(page, 'viewer');
   await expect(check).toHaveAttribute('aria-disabled', 'true');
 
   await check.hover();
@@ -36,7 +36,7 @@ test('a viewer sees Check health disabled, with the reason on hover and on keybo
   await page.mouse.move(0, 0);
   await expect(reasonTooltip(page)).toBeHidden();
 
-  await page.getByRole('button', { name: 'edit host' }).first().focus();
+  await page.getByRole('button', { name: 'Edit homeserver', exact: true }).focus();
   await page.keyboard.press('Shift+Tab');
   await expect(check).toBeFocused();
   await expect(reasonTooltip(page)).toBeVisible();
@@ -49,8 +49,8 @@ test('a viewer sees Check health disabled, with the reason on hover and on keybo
 test.describe('on a touch screen', () => {
   test.use({ hasTouch: true });
 
-  test('a viewer sees the reason when tapping Check health, and the tap sends nothing', async ({ page }) => {
-    const check = await openSettingsAs(page, 'viewer');
+  test('a viewer sees the reason when tapping Check, and the tap sends nothing', async ({ page }) => {
+    const check = await openHostsAs(page, 'viewer');
     await expect(check).toHaveAttribute('aria-disabled', 'true');
 
     const sent = nextServerFnRequest(page, 'checkHostHealth');
@@ -58,13 +58,13 @@ test.describe('on a touch screen', () => {
     await expect(reasonTooltip(page)).toBeVisible();
     expect(await sent).toBe(false);
 
-    await page.getByRole('heading', { name: 'Managed Hosts' }).tap();
+    await page.getByRole('heading', { name: 'Docker hosts' }).tap();
     await expect(reasonTooltip(page)).toBeHidden();
   });
 });
 
-test('an admin can run Check health, which sends its request', async ({ page }) => {
-  const check = await openSettingsAs(page, 'admin');
+test('an admin can run Check, which sends its request', async ({ page }) => {
+  const check = await openHostsAs(page, 'admin');
   await expect(check).not.toHaveAttribute('aria-disabled', 'true');
 
   const sent = nextServerFnRequest(page, 'checkHostHealth');
@@ -73,8 +73,8 @@ test('an admin can run Check health, which sends its request', async ({ page }) 
 });
 
 test('an operator sees Edit host disabled, with the admin-only reason on hover, and a click opens nothing and sends nothing', async ({ page }) => {
-  await openSettingsAs(page, 'operator');
-  const edit = page.getByRole('button', { name: 'edit host' }).first();
+  await openHostsAs(page, 'operator');
+  const edit = page.getByRole('button', { name: 'Edit homeserver', exact: true });
   await expect(edit).toHaveAttribute('aria-disabled', 'true');
 
   await edit.hover();
@@ -87,8 +87,8 @@ test('an operator sees Edit host disabled, with the admin-only reason on hover, 
 });
 
 test('an admin can open Edit host', async ({ page }) => {
-  await openSettingsAs(page, 'admin');
-  const edit = page.getByRole('button', { name: 'edit host' }).first();
+  await openHostsAs(page, 'admin');
+  const edit = page.getByRole('button', { name: 'Edit homeserver', exact: true });
   await expect(edit).not.toHaveAttribute('aria-disabled', 'true');
   await edit.click();
   await expect(page.getByRole('dialog', { name: 'Edit Host' })).toBeVisible();

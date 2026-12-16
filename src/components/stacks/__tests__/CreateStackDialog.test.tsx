@@ -216,7 +216,7 @@ describe('CreateStackDialog', () => {
     const onSubmit = refusing(null);
     render(<CreateStackDialog {...defaultProps} hosts={[]} onSubmit={onSubmit} />);
     const notice = screen.getByRole('status');
-    expect(notice.textContent).toBe('Add a host under Settings, then Managed Hosts.');
+    expect(notice.textContent).toBe('Add a Docker host on the Hosts page.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(notice.compareDocumentPosition(screen.getByLabelText('Stack Name')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.type(screen.getByLabelText('Stack Name'), 'my-app{Enter}');
@@ -231,7 +231,7 @@ describe('CreateStackDialog', () => {
     const view = render(<CreateStackDialog {...defaultProps} hosts={[]} onSubmit={onSubmit} />);
     await user.type(screen.getByLabelText('Stack Name'), 'my-app');
     view.rerender(<CreateStackDialog {...defaultProps} hosts={['server3']} onSubmit={onSubmit} />);
-    expect(screen.queryByText('Add a host under Settings, then Managed Hosts.')).toBeNull();
+    expect(screen.queryByText('Add a Docker host on the Hosts page.')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Create Stack' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ stackName: 'my-app', host: 'server3', autoDeploy: false }));
   });

@@ -2,7 +2,7 @@ import { describe, it, expect, mock } from 'bun:test'
 import { render, screen, waitFor, act } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
-import { RemoveDialog, EditDialog } from '@/components/settings/HostDialogs'
+import { RemoveDialog, EditDialog } from '@/components/hosts/HostDialogs'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 

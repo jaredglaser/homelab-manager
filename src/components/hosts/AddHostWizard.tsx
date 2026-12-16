@@ -11,10 +11,10 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Stepper } from '@/components/ui/stepper'
 import { getAgentImage } from '@/lib/hosts/host-utils'
 import { generateAgentStackCompose, generateAgentStackEnv } from '@/lib/templates/agent-stack-compose'
-import HostNameStep from '@/components/settings/wizard-steps/HostNameStep'
-import ComposeFileStep from '@/components/settings/wizard-steps/ComposeFileStep'
-import ConfigurationStep from '@/components/settings/wizard-steps/ConfigurationStep'
-import VerifyConnectionStep from '@/components/settings/wizard-steps/VerifyConnectionStep'
+import HostNameStep from '@/components/hosts/wizard-steps/HostNameStep'
+import ComposeFileStep from '@/components/hosts/wizard-steps/ComposeFileStep'
+import ConfigurationStep from '@/components/hosts/wizard-steps/ConfigurationStep'
+import VerifyConnectionStep from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import {
   ADD_HOST_FORM_DEFAULTS,
   firstContactAgentUrl,
@@ -23,7 +23,7 @@ import {
   type AddHostFormValues,
   type HostNameStepValues,
   type VerifyStepValues,
-} from '@/components/settings/add-host-form'
+} from '@/components/hosts/add-host-form'
 
 const WIZARD_STEPS = ['Host', 'Compose File', 'Configuration', 'Verify Connection'] as const
 
@@ -35,6 +35,8 @@ export interface PendingHostState {
 }
 
 interface AddHostWizardProps {
+  /** Name of a half-set-up host to finish. The wizard then opens on Compose File, and the caller loads that host's keypair. */
+  resumeName?: string
   isCreating: boolean
   isProvisioning: boolean
   provisionError: TlsFailureGuidance | null
@@ -45,6 +47,7 @@ interface AddHostWizardProps {
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
   onCancelVerify: () => void
   onDiscard: () => void
+  onClose: () => void
 }
 
 function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
@@ -62,6 +65,7 @@ function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<
 }
 
 export default function AddHostWizard({
+  resumeName,
   isCreating,
   isProvisioning,
   provisionError,
@@ -70,10 +74,11 @@ export default function AddHostWizard({
   onVerify,
   onCancelVerify,
   onDiscard,
+  onClose,
 }: AddHostWizardProps) {
-  const [activeStep, setActiveStep] = useState(0)
+  const [activeStep, setActiveStep] = useState(resumeName === undefined ? 0 : 1)
   // What each step's Next accepted, which the files in the later steps are made from.
-  const [values, setValues] = useState<AddHostFormValues>(ADD_HOST_FORM_DEFAULTS)
+  const [values, setValues] = useState<AddHostFormValues>({ ...ADD_HOST_FORM_DEFAULTS, name: resumeName ?? ADD_HOST_FORM_DEFAULTS.name })
   const [createRefusal, setCreateRefusal] = useState<ServerFailureCopy | null>(null)
   const { name } = values
 
@@ -81,7 +86,7 @@ export default function AddHostWizard({
   const hostNameForm = useForm<HostNameStepValues, unknown, HostNameStepValues>({
     mode: 'onTouched',
     resolver: zodResolver(hostNameStepSchema),
-    defaultValues: { name: ADD_HOST_FORM_DEFAULTS.name },
+    defaultValues: { name: resumeName ?? ADD_HOST_FORM_DEFAULTS.name },
   })
   const verifyForm = useForm<VerifyStepValues, unknown, VerifyStepValues>({
     mode: 'onTouched',
@@ -145,7 +150,7 @@ export default function AddHostWizard({
     setActiveStep(0)
     setValues(ADD_HOST_FORM_DEFAULTS)
     setCreateRefusal(null)
-    hostNameForm.reset()
+    hostNameForm.reset({ name: ADD_HOST_FORM_DEFAULTS.name })
     verifyForm.reset()
   }
 
@@ -160,6 +165,9 @@ export default function AddHostWizard({
           )}
         </div>
         <div className="flex min-w-0 items-start gap-2">
+          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose} disabled={busy}>
+            Close
+          </Button>
           <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
             Reset
           </Button>
@@ -237,8 +245,7 @@ export default function AddHostWizard({
   }
 
   return (
-    <div className="flex flex-col gap-4 pt-4 border-t border-border">
-      <p className="text-sm font-medium">Add Host</p>
+    <div className="flex flex-col gap-4">
       <Stepper steps={WIZARD_STEPS} activeStep={activeStep} />
       {step}
     </div>

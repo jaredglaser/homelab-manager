@@ -195,7 +195,7 @@ export class HostCollectorManager implements AsyncDisposable {
       if (!this.plaintextHttpSkipped.has(host.name)) {
         this.plaintextHttpSkipped.add(host.name);
         console.warn(
-          `[HostCollectorManager] skipping host '${host.name}': agent URL '${host.agentUrl}' uses plain http:// (TLS not provisioned yet). Collecting over plaintext is disabled; run TLS provisioning from the Managed Hosts card, or set WORKER_ALLOW_INSECURE_AGENTS=true to allow plaintext collection (development only).`,
+          `[HostCollectorManager] skipping host '${host.name}': agent URL '${host.agentUrl}' uses plain http:// (TLS not provisioned yet). Collecting over plaintext is disabled. Run TLS provisioning from its row under Docker hosts on the Hosts page, or set WORKER_ALLOW_INSECURE_AGENTS=true to allow plaintext collection (development only).`,
         );
       }
     }

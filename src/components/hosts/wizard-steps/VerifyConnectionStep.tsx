@@ -7,7 +7,7 @@ import { Plus } from 'lucide-react'
 import { Spinner } from '@/components/ui/spinner'
 import { DocLink } from '@/components/shared/DocLink'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import type { VerifyStepValues } from '@/components/settings/add-host-form'
+import type { VerifyStepValues } from '@/components/hosts/add-host-form'
 
 interface VerifyConnectionStepProps {
   isProvisioning: boolean
@@ -47,7 +47,7 @@ export default function VerifyConnectionStep({
       </div>
       <div className="flex items-start justify-end gap-2">
         {isProvisioning && (
-          <Button size="sm" variant="outline" onClick={onCancel} data-testid="cancel-provisioning">
+          <Button size="sm" variant="outline" allowWhileBusy onClick={onCancel} data-testid="cancel-provisioning">
             Cancel
           </Button>
         )}

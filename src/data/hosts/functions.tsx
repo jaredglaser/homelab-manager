@@ -6,7 +6,7 @@ import { removeHostSchema, checkHostHealthSchema, createPendingHostSchema, updat
 import { authMiddleware } from '@/middleware/auth-middleware';
 import { roleMiddleware } from '@/lib/auth/role-middleware';
 import {
-  handleListHosts, handleCheckHostHealth, handleRemoveHost,
+  handleCheckHostHealth, handleRemoveHost,
   handleUpdateHost, handleCreatePendingHost, handleUpdateAgent, handleListAgentsInventorySnapshot, handleGetHostPublicJwk, handleRotateHostKeypair, handleRotateHostTls,
   type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps,
 } from '@/data/hosts/handlers';
@@ -170,13 +170,6 @@ export const removeHost = createServerFn()
         },
       },
     }, data);
-  });
-
-export const listHosts = createServerFn()
-  .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
-  .handler(async (): Promise<HostListItem[]> => {
-    const deps = await loadDeps();
-    return handleListHosts(deps);
   });
 
 /**
