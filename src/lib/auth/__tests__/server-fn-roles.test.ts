@@ -56,7 +56,7 @@ const EXPECTED: Record<string, { method: Method; roles: readonly Role[] | typeof
   'src/data/stacks/functions.tsx:resolveDrift': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:resumeDeploy': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:saveComposeFile': { method: 'POST', roles: ['admin', 'operator'] },
-  'src/data/stacks/functions.tsx:scanDrift': { method: 'POST', roles: ['admin', 'operator'] },
+  'src/data/stacks/functions.tsx:scanDrift': { method: 'GET', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:setVariableValue': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:triggerDeploy': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:updateStackSettings': { method: 'POST', roles: ['admin', 'operator'] },

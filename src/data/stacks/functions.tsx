@@ -88,7 +88,7 @@ export const rejectDeploy = createServerFn({ method: 'POST' })
  * Operator-gated: the report names stacks read off host filesystems that the repo
  * does not track, which no other read path exposes.
  */
-export const scanDrift = createServerFn({ method: 'POST' })
+export const scanDrift = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .handler(async (): Promise<StackDriftReport> => {
     const { scanStackDrift } = await import('@/lib/stacks/stack-service');

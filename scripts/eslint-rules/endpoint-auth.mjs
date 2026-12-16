@@ -9,18 +9,23 @@ const isRoleMiddleware = (el) =>
 
 const HTTP_METHODS = ['GET', 'POST'];
 
+function unwrapTypeOnly(node) {
+  let current = node;
+  while (current.type === 'TSAsExpression' || current.type === 'TSSatisfiesExpression') current = current.expression;
+  return current;
+}
+
+const isMethodKey = (key) =>
+  (key.type === 'Identifier' && key.name === 'method') || (key.type === 'Literal' && key.value === 'method');
+
 function namesMethod(createServerFnCall) {
   const options = createServerFnCall.arguments[0];
   if (options?.type !== 'ObjectExpression') return false;
-  return options.properties.some(
-    (prop) =>
-      prop.type === 'Property' &&
-      !prop.computed &&
-      prop.key.type === 'Identifier' &&
-      prop.key.name === 'method' &&
-      prop.value.type === 'Literal' &&
-      HTTP_METHODS.includes(prop.value.value),
-  );
+  return options.properties.some((prop) => {
+    if (prop.type !== 'Property' || prop.computed || !isMethodKey(prop.key)) return false;
+    const value = unwrapTypeOnly(prop.value);
+    return value.type === 'Literal' && HTTP_METHODS.includes(value.value);
+  });
 }
 
 function chainMiddleware(createServerFnCall) {
@@ -52,7 +57,7 @@ export const endpointAuthRule = {
       routeMissingAuth:
         'Route references no auth enforcement call (authenticateWsUpgrade, authenticateRequest, authMiddleware, requireRole as a call callee or argument). resolveUserFromCookie does not qualify because it resolves a user without rejecting. Add auth enforcement or disable this rule at the top of the file with the reason it is unauthenticated by design.',
       fnMissingMethod:
-        "createServerFn names no HTTP method. Pass { method: 'POST' } when the function changes anything (a row, a file, a key, a recorded health or drift result), or { method: 'GET' } for a read.",
+        "createServerFn names no HTTP method. Pass { method: 'POST' } when the function changes anything (a row, a file, a key, a recorded health check), or { method: 'GET' } for a read.",
       fnMissingAuth:
         'createServerFn chain attaches no authMiddleware. Add it to .middleware([...]) or disable this rule on this line with the reason the function is unauthenticated by design.',
       fnMissingRole:

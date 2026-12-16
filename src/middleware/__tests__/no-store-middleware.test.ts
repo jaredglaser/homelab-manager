@@ -1,12 +1,12 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
-import type * as StartServerCore from '@tanstack/start-server-core';
+import type * as ReactStartServer from '@tanstack/react-start/server';
 
 const calls: string[] = [];
 const setResponseHeader = mock((name: string, value: string) => {
   calls.push(`header ${name}: ${value}`);
 });
-mockModule<typeof StartServerCore>('@tanstack/start-server-core', (real) => ({
+mockModule<typeof ReactStartServer>('@tanstack/react-start/server', (real) => ({
   ...real,
   setResponseHeader,
 }));
@@ -20,7 +20,7 @@ const server = noStoreMiddleware.options.server as unknown as RequestServer;
 describe('noStoreMiddleware', () => {
   it('is registered for every request in src/start.ts', async () => {
     const options = await startInstance.getOptions();
-    expect(options.requestMiddleware).toContain(noStoreMiddleware);
+    expect(options.requestMiddleware?.[0]).toBe(noStoreMiddleware);
   });
 
   it('sets Cache-Control: no-store on a server-function reply before any later middleware or the function runs', async () => {

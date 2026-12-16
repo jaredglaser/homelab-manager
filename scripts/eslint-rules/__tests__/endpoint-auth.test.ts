@@ -54,6 +54,33 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       `,
     },
     {
+      name: 'a method written as const',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'GET' as const })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+    },
+    {
+      name: 'a method checked with satisfies',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST' satisfies Method })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+    },
+    {
+      name: 'a quoted method key',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ 'method': 'POST' })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+    },
+    {
       name: 'a route that authenticates the request',
       filename: routeFile,
       code: `export default handler(async (event) => { await authenticateRequest(event); });`,
@@ -205,6 +232,36 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       filename: serverFnFile,
       code: `
         export const removeHost = createServerFn({ method: someMethod })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a method held in a variable',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a method spread in from another object',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ ...postOptions })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a lowercase method',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'post' })
           .middleware([authMiddleware, roleMiddleware('admin')])
           .handler(async () => remove());
       `,
