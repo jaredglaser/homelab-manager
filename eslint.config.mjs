@@ -83,8 +83,87 @@ export const WS_MUX_SEAM_RESTRICTIONS = [
   WS_MUX_TIMING_LITERAL,
   WS_MUX_TIMING_CONST,
   WS_MUX_SSE_TRIPWIRE,
-
 ];
+export const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
+const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
+
+const QUERY_CLIENT_SINGLETON = {
+  selector: "NewExpression[callee.name='QueryClient']",
+  message: 'Use the shared queryClient from @/lib/query-client. A second QueryClient splits the cache (AGENTS.md#routing).',
+};
+
+const PAGE_ROUTE_CLIENT_ONLY = {
+  selector:
+    ":matches(CallExpression[callee.callee.name=/^(?:createFileRoute|createRootRouteWithContext)$/], CallExpression[callee.name='createRootRoute']) > ObjectExpression:not(:has(> Property[key.name='ssr'][value.value=false])):not(:has(> Property[key.name='server']))",
+  message: 'Add ssr: false to this route. Every page route renders only in the browser (AGENTS.md#routing).',
+};
+
+const MOCK_LAYER_IMPORT = {
+  selector:
+    ':matches(ImportDeclaration, ImportExpression, ExportAllDeclaration, ExportNamedDeclaration)[source.value=/(?:^@\\/|\\/)lib\\/mock(?:\\/|$)/]',
+  message:
+    'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
+};
+
+// A hex is a color only where colors go: a Tailwind arbitrary value or a style, fill or stroke value. Ids, hashes and #fragments stay out.
+const HEX_COLOR = '(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])';
+const HEX_COLOR_MESSAGE =
+  'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a hex color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts.';
+const hexIn = (context) => `${context} :matches(Literal[value=/${HEX_COLOR}/], TemplateElement[value.raw=/${HEX_COLOR}/])`;
+const HEX_COLOR_CLASS = {
+  selector: `:matches(Literal[value=/-\\[[^\\]\\s]*${HEX_COLOR}/], TemplateElement[value.raw=/-\\[[^\\]\\s]*${HEX_COLOR}/])`,
+  message: HEX_COLOR_MESSAGE,
+};
+const COLOR_KEY = '/color|background|fill|stroke|border|shadow|outline/i';
+const HEX_COLOR_STYLE = {
+  selector: [
+    "JSXAttribute[name.name='style']",
+    'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
+    `Property[key.name=${COLOR_KEY}]`,
+    `Property[key.value=${COLOR_KEY}]`,
+    `AssignmentExpression[left.property.name=${COLOR_KEY}]`,
+  ]
+    .map(hexIn)
+    .join(', '),
+  message: HEX_COLOR_MESSAGE,
+};
+
+const RAW_TABLE_ELEMENT = {
+  selector: 'JSXOpeningElement[name.name=/^(?:table|thead|tbody|tfoot|tr|th|td)$/]',
+  message:
+    'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
+};
+
+export const APP_RESTRICTIONS = [
+  QUERY_CLIENT_SINGLETON,
+  PAGE_ROUTE_CLIENT_ONLY,
+  MOCK_LAYER_IMPORT,
+  HEX_COLOR_CLASS,
+  HEX_COLOR_STYLE,
+  RAW_TABLE_ELEMENT,
+];
+const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
+
+const TEST_RUNNER = '/^(?:test|it|describe)$/';
+const TEST_TIMEOUT_MESSAGE =
+  'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
+
+export const TEST_FILE_RESTRICTIONS = [
+  {
+    selector:
+      "AwaitExpression > NewExpression[callee.name='Promise'] > :function CallExpression[callee.name='setTimeout']",
+    message:
+      'Do not await a bare setTimeout to let async settle (AGENTS.md#no-bare-timers). Await a deterministic signal, use waitFor/findBy*, or spy on globalThis.setTimeout.',
+  },
+  {
+    selector: `MemberExpression[property.name=/^(?:only|skip|todo)$/]:matches([object.name=${TEST_RUNNER}], [object.object.name=${TEST_RUNNER}])`,
+    message:
+      'Remove .only, .skip or .todo: each drops tests from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
+  },
+  { selector: "CallExpression[callee.name='setDefaultTimeout']", message: TEST_TIMEOUT_MESSAGE },
+];
+
+const restrictSyntax = (selectors, ...lifted) => ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
 
 const flattenUnion = (node) =>
   node.types.flatMap((member) => (member.type === 'TSUnionType' ? flattenUnion(member) : [member]));
@@ -369,17 +448,12 @@ export default tseslint.config(
     },
   },
 
+  // Every block below that sets no-restricted-syntax replaces the options of the ones before it for its files,
+  // so each one spreads the shared lists and lifts only its own exemptions (scripts/__tests__/restricted-syntax.test.ts).
   // WS mux seam at call sites: everything outside the seam files below goes
   // through the mux instead of owning a socket, frames, or keepalive timing.
   {
-    files: [
-      'src/**/*.{ts,tsx}',
-      'server/**/*.ts',
-      'scripts/**/*.ts',
-      'e2e/**/*.ts',
-      'vite.config.ts',
-      'playwright.config.ts',
-    ],
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts'],
     ignores: [
       '**/__tests__/**',
       'src/lib/mux/**',
@@ -390,108 +464,86 @@ export default tseslint.config(
       'server/routes/api/docker-exec/**',
       'server/routes/api/mux.ts',
     ],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_SOCKET,
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS) },
   },
+  {
+    files: ['scripts/**/*.ts', 'e2e/**/*.ts', 'vite.config.ts', 'playwright.config.ts'],
+    ignores: ['**/__tests__/**'],
+    rules: { 'no-restricted-syntax': restrictSyntax(SOURCE_RESTRICTIONS) },
+  },
+  { files: ['src/lib/query-client.ts'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, QUERY_CLIENT_SINGLETON) } },
+  { files: ['src/client.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, MOCK_LAYER_IMPORT) } },
+  {
+    files: ['src/hooks/useLightPaletteEffect.ts'],
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, HEX_COLOR_CLASS, HEX_COLOR_STYLE) },
+  },
+  { files: ['src/components/ui/table.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, RAW_TABLE_ELEMENT) } },
   // The mux seam owns frame construction and its timing internals, and the mock
   // and test doubles emulate it, so only the socket and tripwire rules bind here.
   {
-    files: ['src/lib/mux/**/*.ts', 'src/lib/mock/**/*.ts', 'src/lib/test/**/*.ts'],
+    files: ['src/lib/mux/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**', 'src/lib/mux/mux-connection.ts'],
     rules: {
-      'no-restricted-syntax': ['error', WS_MUX_SOCKET, WS_MUX_SSE_TRIPWIRE, AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET],
+      'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_FRAME, WS_MUX_TIMING_LITERAL, WS_MUX_TIMING_CONST),
+    },
+  },
+  {
+    files: ['src/lib/mock/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': restrictSyntax(
+        APP_SOURCE_RESTRICTIONS,
+        WS_MUX_FRAME,
+        WS_MUX_TIMING_LITERAL,
+        WS_MUX_TIMING_CONST,
+        MOCK_LAYER_IMPORT,
+      ),
+    },
+  },
+  {
+    files: ['src/lib/test/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': restrictSyntax(
+        APP_SOURCE_RESTRICTIONS,
+        WS_MUX_FRAME,
+        WS_MUX_TIMING_LITERAL,
+        WS_MUX_TIMING_CONST,
+        MOCK_LAYER_IMPORT,
+        QUERY_CLIENT_SINGLETON,
+      ),
     },
   },
   // mux-connection.ts is the sanctioned client WebSocket site and imports its
   // timing from keepalive.ts, so only the timing and tripwire rules bind here.
   {
     files: ['src/lib/mux/mux-connection.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET, WS_MUX_FRAME) },
   },
   // agent-http.ts is the sanctioned server-to-agent socket seam: openAgentWebSocket
   // wraps Bun's WebSocket with the pinned per-host TLS certificate, so the socket
   // rule is lifted here while the rest still bind.
   {
     files: ['src/lib/clients/agent-http.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET) },
   },
   // The exec terminal keeps a direct socket end to end (hook plus server bridge).
   {
     files: ['src/hooks/useContainerTerminal.ts', 'server/routes/api/docker-exec/**/*.ts'],
     ignores: ['**/__tests__/**'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET) },
   },
   // The server endpoint originates ack and event frames and imports its timing
   // from keepalive.ts, so only the socket, timing, and tripwire rules bind here.
   {
     files: ['server/routes/api/mux.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_SOCKET,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_FRAME) },
   },
 
   {
     files: ['**/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            "AwaitExpression > NewExpression[callee.name='Promise'] > :function CallExpression[callee.name='setTimeout']",
-          message:
-            'Do not await a bare setTimeout to let async settle (AGENTS.md#no-bare-timers). Await a deterministic signal, use waitFor/findBy*, or spy on globalThis.setTimeout.',
-        },
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(TEST_FILE_RESTRICTIONS) },
   },
-  { files: ['src/lib/test/wait-for-condition.ts'], rules: { 'no-restricted-syntax': 'off' } },
 
   // ESLint 10 rejects redefining a plugin name for the same file, so every
   // local/ rule is registered in this one block; the rule blocks below only bind them.
