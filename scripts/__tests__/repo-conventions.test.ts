@@ -4,7 +4,6 @@ import { join, posix } from 'node:path';
 
 const root = join(import.meta.dir, '..', '..');
 const TRACKED = Bun.spawnSync(['git', 'ls-files'], { cwd: root }).stdout.toString().trim().split('\n');
-// A tracked file deleted in the working tree is skipped rather than read.
 const ON_DISK = TRACKED.filter((path) => existsSync(join(root, path)));
 const read = (path: string) => readFileSync(join(root, path), 'utf-8');
 
@@ -21,17 +20,22 @@ function misplacedTests(files: string[], source: (path: string) => string): stri
 }
 
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const KEPT_NAMES = new Set(['__tests__', '__snapshots__', 'README.md']);
+const KEPT_FOLDERS = new Set(['__tests__', '__snapshots__']);
 
 // Each dot-separated part before the extension is judged on its own, so zfs.functions.ts and sample-2.3.3.txt pass.
+function nameParts(file: string): string[] {
+  if (file === 'README.md') return [];
+  const parts = file.split('.');
+  return parts.length === 1 ? parts : parts.slice(0, -1);
+}
+
 function nonKebabSrcLib(files: string[]): string[] {
   return files
     .filter((path) => path.startsWith('src/lib/'))
     .filter((path) => {
-      const segments = path.split('/').slice(2).filter((segment) => !KEPT_NAMES.has(segment));
-      const name = segments.pop();
-      const nameParts = name === undefined ? [] : name.split('.').slice(0, -1);
-      return ![...segments, ...nameParts].every((part) => KEBAB.test(part));
+      const segments = path.split('/').slice(2);
+      const folders = segments.slice(0, -1).filter((folder) => !KEPT_FOLDERS.has(folder));
+      return ![...folders, ...nameParts(segments[segments.length - 1])].every((part) => KEBAB.test(part));
     });
 }
 
@@ -58,21 +62,21 @@ const LINK_TARGET = /\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 const inScope = (path: string) => PATH_TOKEN.test(path) && TOP_FOLDERS.has(path.split('/')[0]);
 
 function quotedPaths(doc: string, text: string): string[] {
-  const prose: string[] = [];
-  const fenced: string[] = [];
   let inFence = false;
-  for (const line of text.split('\n')) {
-    if (FENCE.test(line)) inFence = !inFence;
-    else (inFence ? fenced : prose).push(line);
-  }
-  const spans = [...prose.join('\n').matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
-  const fenceTokens = fenced.flatMap((line) => line.split(/\s+/));
-  const links = [...prose.join('\n').matchAll(LINK_TARGET)]
-    .map((match) => match[1].split('#')[0])
+  const prose = text
+    .split('\n')
+    .filter((line) => {
+      if (FENCE.test(line)) inFence = !inFence;
+      return !inFence && !FENCE.test(line);
+    })
+    .join('\n');
+  const spans = [...prose.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
+  const links = [...prose.matchAll(LINK_TARGET)]
+    .map((match) => match[1].split(/[?#]/)[0])
     .filter((target) => target !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(target))
     .map((target) => (target.startsWith('/') ? target.slice(1) : posix.normalize(posix.join(posix.dirname(doc), target))))
     .filter((target) => !target.startsWith('..'));
-  return [...[...spans, ...fenceTokens].filter(inScope), ...links.filter((target) => inScope(target) || !target.includes('/'))];
+  return [...spans.filter(inScope), ...links.filter((target) => inScope(target) || !target.includes('/'))];
 }
 
 function missingDocPaths(docs: string[], source: (path: string) => string, tracked: Set<string>): string[] {
@@ -121,6 +125,9 @@ describe('src/lib file names', () => {
         'src/lib/zfs/__tests__/fixtures/zpool-influxdb-2.3.3-sample1.txt',
         'src/lib/zfs/__tests__/fixtures/README.md',
         'src/lib/clients/__tests__/fixtures/Agent_Cert.pem',
+        'src/lib/Bad_Folder/README.md',
+        'src/lib/zfs/fixtures/Makefile',
+        'src/lib/zfs/fixtures/dockerfile',
         'src/components/DataTable.tsx',
       ]),
     ).toEqual([
@@ -128,6 +135,8 @@ describe('src/lib file names', () => {
       'src/lib/Mux/protocol.ts',
       'src/lib/mux/__tests__/mux_connection.test.ts',
       'src/lib/clients/__tests__/fixtures/Agent_Cert.pem',
+      'src/lib/Bad_Folder/README.md',
+      'src/lib/zfs/fixtures/Makefile',
     ]);
   });
 });
@@ -176,10 +185,10 @@ describe('paths quoted in the docs', () => {
     const text = [
       'See `src/lib/gone.ts`, `server/routes/api/mux.ts`, `docs/` and `.github/workflows/missing.yml`.',
       'Skipped: `data/dev-agent-pubkey.json`, `$HOME/.config/x`, `handlers/ws.ts`, `bun src/handover.ts`, `src/**/*.ts`, `src/lib/<name>.ts`.',
-      'Links: [ok](../server/routes/api/mux.ts), [gone](../scripts/gone.ts#L3), [root](/LICENSE), [web](https://x.dev/src/a.ts), [anchor](#setup).',
+      'Links: [ok](../server/routes/api/mux.ts?plain=1#L2), [gone](../scripts/gone.ts#L3), [root](/LICENSE), [web](https://x.dev/src/a.ts), [anchor](#setup).',
       '  ```bash',
-      '  bun scripts/in-an-indented-fence.ts',
-      '  bun run dev',
+      '  bun scripts/my-new-script.ts',
+      '  `src/in-an-indented-fence.ts`',
       '  ```',
       '`src/local-only.ts` is gitignored.',
     ].join('\n');
@@ -188,7 +197,6 @@ describe('paths quoted in the docs', () => {
       'docs/guide.md: src/lib/gone.ts',
       'docs/guide.md: .github/workflows/missing.yml',
       'docs/guide.md: src/local-only.ts',
-      'docs/guide.md: scripts/in-an-indented-fence.ts',
       'docs/guide.md: scripts/gone.ts',
       'docs/guide.md: LICENSE',
     ]);

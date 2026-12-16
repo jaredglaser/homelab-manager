@@ -93,6 +93,7 @@ const QUERY_CLIENT_SINGLETON = {
     "NewExpression:matches([callee.name='QueryClient'], [callee.property.name='QueryClient'])",
     `ImportDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][importKind!='type'] > ImportSpecifier[imported.name='QueryClient'][importKind!='type']`,
     `ExportNamedDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][exportKind!='type'] > ExportSpecifier[local.name='QueryClient'][exportKind!='type']`,
+    `ExportAllDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][exportKind!='type']`,
   ].join(', '),
   message: 'Use the shared queryClient from @/lib/query-client. A second QueryClient splits the cache (AGENTS.md#routing).',
 };
@@ -104,7 +105,7 @@ const PAGE_ROUTE_CLIENT_ONLY = {
   selector: [
     `${ROUTE_OPTIONS_CALL}[arguments.length=0]`,
     `${ROUTE_OPTIONS_CALL} > .arguments:first-child:not(ObjectExpression)`,
-    `${ROUTE_OPTIONS_CALL} > ObjectExpression:not(:has(> ${keyed("'ssr'")}[value.value=false])):not(:has(> ${keyed("'server'")}):not(:has(> ${keyed('/[cC]omponent$/')})))`,
+    `${ROUTE_OPTIONS_CALL} > ObjectExpression:not(:has(> ${keyed("'ssr'")}:matches([value.value=false], [value.expression.value=false]))):not(:has(> ${keyed("'server'")}):not(:has(> ${keyed('/[cC]omponent$|^(?:loader|beforeLoad)$/')})))`,
   ].join(', '),
   message:
     'Give this route an options object literal with ssr: false. Every page route renders only in the browser (AGENTS.md#routing).',
@@ -117,8 +118,8 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A hex counts as a color only where colors go: a Tailwind arbitrary value, a style, fill or stroke value, a
-// color-named key, or a property value that is exactly #rrggbb or #rrggbbaa. Ids like #123 and url(#fade) stay out.
+// A hex counts as a color only where colors go: a Tailwind arbitrary value, a JSX style, fill or stroke value, or a
+// key with a color word as a whole camelCase or kebab segment (backgroundImage, chartBg). Ids like #123 and url(#fade) stay out.
 const HEX_COLOR = '(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])';
 const TAILWIND_HEX = `-\\[[^\\]\\s]*${HEX_COLOR}|(?:^|[\\s:!])\\[[a-z-]+:[^\\]\\s]*${HEX_COLOR}`;
 const HEX_COLOR_MESSAGE =
@@ -128,26 +129,31 @@ const HEX_COLOR_CLASS = {
   selector: `:matches(Literal[value=/${TAILWIND_HEX}/], TemplateElement[value.raw=/${TAILWIND_HEX}/])`,
   message: HEX_COLOR_MESSAGE,
 };
-const COLOR_KEY_NAME =
-  '/^(?:color|colors|[a-zA-Z]+Color|bg|fg|accent|fill|stroke|fillStyle|strokeStyle|background|border(?:Top|Right|Bottom|Left)?|outline|shadow|boxShadow|textShadow)$/';
-const COLOR_KEY_STRING = '/^(?:--[a-z0-9-]+|[a-z-]*color|background|border(?:-(?:top|right|bottom|left))?|outline|box-shadow|text-shadow|fill|stroke)$/';
+const COLOR_WORDS = ['color', 'colors', 'background', 'border', 'outline', 'stroke', 'fill', 'shadow', 'bg', 'fg', 'accent'];
+const capitalized = (word) => word[0].toUpperCase() + word.slice(1);
+const COLOR_KEY_NAME = `/(?:^(?:${COLOR_WORDS.join('|')})|(?:${COLOR_WORDS.map(capitalized).join('|')}))(?![a-z])/`;
+const COLOR_KEY_STRING = `/^--|(?:^|-)(?:${COLOR_WORDS.join('|')})(?:-|$)/`;
 const HEX_COLOR_STYLE = {
   selector: [
-    ...[
-      "JSXAttribute[name.name='style']",
-      'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
-      `Property[key.name=${COLOR_KEY_NAME}]`,
-      `Property[key.value=${COLOR_KEY_STRING}]`,
-      `AssignmentExpression[left.property.name=${COLOR_KEY_NAME}]`,
-    ].map(hexIn),
-    'Property > Literal.value[value=/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/]',
-  ].join(', '),
+    "JSXAttribute[name.name='style']",
+    'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
+    `Property[key.name=${COLOR_KEY_NAME}]`,
+    `Property[key.value=${COLOR_KEY_STRING}]`,
+    `AssignmentExpression[left.property.name=${COLOR_KEY_NAME}]`,
+  ]
+    .map(hexIn)
+    .join(', '),
   message: HEX_COLOR_MESSAGE,
 };
 
 const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
+const CREATE_TABLE_ELEMENT = `CallExpression:matches([callee.name='createElement'], [callee.property.name='createElement'])`;
 const RAW_TABLE_ELEMENT = {
-  selector: `JSXOpeningElement[name.name=${TABLE_ELEMENT}], CallExpression:matches([callee.name='createElement'], [callee.property.name='createElement'])[arguments.0.value=${TABLE_ELEMENT}]`,
+  selector: [
+    `JSXOpeningElement[name.name=${TABLE_ELEMENT}]`,
+    `${CREATE_TABLE_ELEMENT}[arguments.0.value=${TABLE_ELEMENT}i]`,
+    `${CREATE_TABLE_ELEMENT}[arguments.0.type='TemplateLiteral'][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=${TABLE_ELEMENT}i]`,
+  ].join(', '),
   message:
     'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
 };
@@ -165,21 +171,28 @@ const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
 // Paths from a modifier to the runner at the root of its chain: test.only, test.describe.only, test.concurrent.each(table).only.
 const TEST_RUNNER = '/^(?:test|it|describe)$/';
 const TEST_CHAIN_PATHS = ['object', 'object.object', 'object.object.object', 'object.callee.object', 'object.callee.object.object'];
-const onTestChain = (prefix = '') => `:matches(${TEST_CHAIN_PATHS.map((path) => `[${prefix}${path}.name=${TEST_RUNNER}]`).join(', ')})`;
-const modifier = (names, prefix = '') => `:matches([${prefix}property.name=${names}], [${prefix}computed=true][${prefix}property.value=${names}])`;
+const onTestChain = (prefix = '') =>
+  `:matches(${TEST_CHAIN_PATHS.flatMap((path) => [`[${prefix}${path}.name=${TEST_RUNNER}]`, `[${prefix}${path}.property.name=${TEST_RUNNER}]`]).join(', ')})`;
+const modifier = (names, prefix = '') =>
+  `:matches([${prefix}property.name=${names}], [${prefix}computed=true][${prefix}property.value=${names}], [${prefix}computed=true][${prefix}property.expressions.length=0][${prefix}property.quasis.0.value.cooked=${names}])`;
+const SKIP_ALIAS = '/^(?:xit|xtest|xdescribe)$/';
 
 const FOCUSED_TEST = {
   selector: `MemberExpression${modifier('/^only$/')}${onTestChain()}`,
   message: 'Remove .only: it drops every other test from the run without failing it.',
 };
 const SKIPPED_TEST = {
-  selector: `MemberExpression${modifier('/^(?:skip|todo)$/')}${onTestChain()}, Identifier[name=/^(?:xit|xtest|xdescribe)$/]:not(ImportSpecifier > .local)`,
+  selector: [
+    `MemberExpression${modifier('/^(?:skip|todo)$/')}${onTestChain()}`,
+    `CallExpression:matches([callee.name=${SKIP_ALIAS}], [callee.property.name=${SKIP_ALIAS}], [callee.object.name=${SKIP_ALIAS}])`,
+    `ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name=${SKIP_ALIAS}]`,
+  ].join(', '),
   message:
     'Remove .skip, .todo, xit, xtest or xdescribe: each drops a test from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
 };
-// Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, or no arguments, skips for good.
+// Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, a test body, or no arguments skips for good.
 const SKIPPED_E2E_TEST = {
-  selector: `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${onTestChain('callee.')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/])`,
+  selector: `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${onTestChain('callee.')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
   message:
     'Remove this test.skip or test.fixme: it drops the test from the run without failing it. To skip on some browsers or setups, call test.skip(condition, reason).',
 };
@@ -197,7 +210,11 @@ export const TEST_FILE_RESTRICTIONS = [
   FOCUSED_TEST,
   SKIPPED_TEST,
   {
-    selector: "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.object.name='jest'][callee.property.name='setTimeout'])",
+    selector: [
+      "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.property.name='setDefaultTimeout'])",
+      "CallExpression[callee.property.name='setTimeout']:matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
+      "ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name='setDefaultTimeout']",
+    ].join(', '),
     message: TEST_TIMEOUT_MESSAGE,
   },
 ];

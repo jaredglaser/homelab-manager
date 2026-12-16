@@ -4,7 +4,7 @@
 
 **End of every task:**
 - Run `bun run typecheck:all` and `bun run test:all` after code changes (covers homelab-manager and agent).
-- Check if `README.md` and `AGENTS.md` need updates. `scripts/__tests__/repo-conventions.test.ts` fails a quoted repo path that does not exist.
+- Check if `README.md` and `AGENTS.md` need updates. In every `.md` but `CHANGELOG.md`, `repo-conventions.test.ts` fails code spans and links to untracked paths.
 
 **First-time setup / dependency changes:**
 - Run `bun run setup` (installs homelab-manager and agent). The agent is NOT a workspace member; its lockfile is independent so the docker build (`context: ./agent`) stays self-consistent.
