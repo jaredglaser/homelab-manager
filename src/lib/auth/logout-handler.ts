@@ -69,7 +69,7 @@ export async function handleLogout(
 }
 
 export async function logoutWithCookie(cookieHeader: string): Promise<Response> {
-  const { isAuthDisabled, isSecureCookie, loadAuthConfig } = await import(
+  const { isAuthDisabled, isSecureCookie, loadAuthConfig, oidcRedirectOrigin } = await import(
     '@/lib/config/auth-config'
   );
 
@@ -85,7 +85,9 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
 
   const config = loadAuthConfig();
   const isSecure = config.redirectUri.startsWith('https://');
-  const postLogoutRedirectUri = `${new URL(config.redirectUri).origin}/login`;
+  const redirectOrigin = oidcRedirectOrigin(config.redirectUri);
+  if (redirectOrigin === null) throw new Error(`OIDC_REDIRECT_URI is not an http or https URL: ${config.redirectUri}`);
+  const postLogoutRedirectUri = `${redirectOrigin}/login`;
 
   const token = parseSessionCookie(cookieHeader, isSecure);
 
