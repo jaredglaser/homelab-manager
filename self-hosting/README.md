@@ -190,10 +190,11 @@ If login succeeds at the provider but the dashboard shows "You don't have access
 
 ### Reverse Proxy
 
-Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Three dashboard-specific requirements:
+Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Four dashboard-specific requirements:
 
 - **Serve over HTTPS if you can.** The session cookie is only marked `Secure` when `OIDC_REDIRECT_URI` starts with `https://`, so an https reverse proxy plus an https redirect URI keeps the session cookie off plaintext connections.
 - **Do not buffer the WebSocket.** All real-time updates stream over one long-lived WebSocket at `/api/mux`. Disable response buffering for it (nginx: `proxy_buffering off;`) and raise the read/idle timeout well above its 60s default, or the dashboard will appear frozen or lose live updates.
+- **Pass the Host header through.** With `AUTH_DISABLED=true` over plain HTTP, the dashboard refuses calls whose Host differs from the browser's address (nginx: `proxy_set_header Host $host;`). Caddy, Traefik and Nginx Proxy Manager already do this.
 - **Forward client IPs.** The dashboard records `X-Forwarded-For` on login sessions for auditing, so pass it through.
 
 **Keep the dashboard on your LAN.** A reverse proxy does not change the security posture described in the warning above. Do not route this dashboard through a public-facing proxy.
