@@ -62,14 +62,14 @@ interface AddZfsNodeDialogProps {
   resumeNode?: ZfsNodeSummary | null
 }
 
-/** The script step and the Hosts page's setup script dialog are this wide, so every line of the script shows unwrapped. */
-export const SETUP_SCRIPT_DIALOG_WIDTH = 'max-w-5xl'
+/** The script step and the Hosts page's setup script dialog grow to fit the script's longest line, up to the window's width. */
+export const SETUP_SCRIPT_DIALOG_WIDTH = 'w-fit max-w-[calc(100%-64px)]'
 
 export function SetupScript({ name, script }: { name: string; script: string }) {
   return (
-    <div className="flex flex-col gap-3">
-      <p className="text-sm" data-testid="zfs-setup-intro">{setupScriptIntro(name)}</p>
-      <CodeBlock title="Setup script" copyLabel="setup script" text={script} wrapToggle testId="zfs-setup-script" />
+    <div className="flex w-min max-w-full flex-col gap-3">
+      <p className="text-sm wrap-anywhere" data-testid="zfs-setup-intro">{setupScriptIntro(name)}</p>
+      <CodeBlock title="Setup script" copyLabel="setup script" text={script} wrapToggle fitContent testId="zfs-setup-script" />
     </div>
   )
 }

@@ -14,10 +14,12 @@ interface CodeBlockProps {
   copyLabel: string
   /** Off on every mount, so the choice is never remembered. */
   wrapToggle?: boolean
+  /** As wide as its longest line, so a parent sized to its content fits the text unwrapped. */
+  fitContent?: boolean
   testId?: string
 }
 
-export function CodeBlock({ title, text, copyLabel, wrapToggle = false, testId }: CodeBlockProps) {
+export function CodeBlock({ title, text, copyLabel, wrapToggle = false, fitContent = false, testId }: CodeBlockProps) {
   const [wrap, setWrap] = useState(false)
   const titleId = useId()
   return (
@@ -51,6 +53,7 @@ export function CodeBlock({ title, text, copyLabel, wrapToggle = false, testId }
         className={cn(
           'max-h-[300px] overflow-auto rounded border border-border bg-level1 p-3 font-mono text-xs text-foreground',
           wrap ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre',
+          fitContent && 'w-max max-w-full',
         )}
         tabIndex={0}
         aria-labelledby={titleId}

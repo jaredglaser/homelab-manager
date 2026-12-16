@@ -41,6 +41,14 @@ describe('CodeBlock', () => {
     expect(box().className).not.toContain('whitespace-pre-wrap')
   })
 
+  it('sizes the box to its longest line only when asked to', () => {
+    const { unmount } = render(<CodeBlock title="Setup script" copyLabel="setup script" text={TEXT} fitContent testId="code" />)
+    expect(box().className).toContain('w-max')
+    unmount()
+    render(<CodeBlock title=".env" copyLabel=".env" text={TEXT} testId="code" />)
+    expect(box().className).not.toContain('w-max')
+  })
+
   it('lets a keyboard reach the box to scroll it, and names the box by its title', () => {
     render(<CodeBlock title="Setup script" copyLabel="setup script" text={TEXT} testId="code" />)
     expect(box().tabIndex).toBe(0)

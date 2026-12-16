@@ -56,7 +56,22 @@ function scrollsSideways(locator: Locator): Promise<string[]> {
   });
 }
 
-const dialogWidth = async (page: Page) => (await page.locator('[data-slot="dialog-content"]').boundingBox())!.width;
+const dialogWidth = async (page: Page) => Math.round((await page.locator('[data-slot="dialog-content"]').boundingBox())!.width);
+
+const fittedDialogWidth = (page: Page): Promise<number> =>
+  page.getByTestId('zfs-setup-script').evaluate((pre) => {
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    probe.style.font = getComputedStyle(pre).font;
+    probe.textContent = pre.textContent;
+    document.body.append(probe);
+    const longestLine = probe.getBoundingClientRect().width;
+    probe.remove();
+    const box = getComputedStyle(pre);
+    const body = getComputedStyle(pre.closest('[data-slot="dialog-body"]')!);
+    const sides = (style: CSSStyleDeclaration, prop: string) => parseFloat(style.getPropertyValue(`${prop}-left`)) + parseFloat(style.getPropertyValue(`${prop}-right`));
+    return Math.round(longestLine + sides(box, 'padding') + parseFloat(box.borderLeftWidth) + parseFloat(box.borderRightWidth) + sides(body, 'padding'));
+  });
 
 test('adds a ZFS node: setup script, host key confirm, connected', async ({ page }) => {
   await page.goto('/hosts');
@@ -91,11 +106,15 @@ for (const width of [390, 1200]) {
 }
 
 for (const width of [1366, 1440, 1920]) {
-  test(`widens the dialog for the script at ${width} px so every line shows without sideways scroll, and narrows it again for the host key`, async ({ page }) => {
+  test(`fits the dialog to the script's longest line at ${width} px, with or without wrap, and narrows it again for the host key`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await openScriptStep(page, 'n'.repeat(100));
-    expect(await dialogWidth(page)).toBe(1024);
-    expect(await scrollsSideways(page.getByTestId('zfs-setup-script'))).toEqual([]);
+    const script = page.getByTestId('zfs-setup-script');
+    expect(await scrollsSideways(script)).toEqual([]);
+    expect(await dialogWidth(page)).toBe(await fittedDialogWidth(page));
+    await page.getByRole('button', { name: WRAP_LINES_LABEL }).click();
+    await expect(page.getByRole('button', { name: WRAP_LINES_LABEL })).toHaveAttribute('aria-pressed', 'true');
+    expect(await dialogWidth(page)).toBe(await fittedDialogWidth(page));
     await page.getByRole('button', { name: 'I ran it, connect' }).click();
     await expect(page.getByTestId('zfs-host-key-confirm')).toBeVisible();
     expect(await dialogWidth(page)).toBe(672);
@@ -108,8 +127,8 @@ test('shows the setup script from the Hosts page at the same width, with the wra
   await page.getByRole('button', { name: /^Show setup script for / }).first().click();
   const script = page.getByTestId('zfs-setup-script');
   await expect(script).toContainText("sh <<'HLM_SETUP'");
-  expect(await dialogWidth(page)).toBe(1024);
   expect(await scrollsSideways(script)).toEqual([]);
+  expect(await dialogWidth(page)).toBe(await fittedDialogWidth(page));
   await expect(page.getByRole('button', { name: WRAP_LINES_LABEL })).toHaveAttribute('aria-pressed', 'false');
 });
 

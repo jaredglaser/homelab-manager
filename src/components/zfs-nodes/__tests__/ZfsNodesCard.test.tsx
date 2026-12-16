@@ -161,13 +161,13 @@ describe('ZfsNodesCard', () => {
 
     expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(setupScriptIntro('pve1'))
     expect(screen.getByTestId('zfs-setup-script').textContent).toBe('#!/bin/sh\necho setup\n')
-    expect(dialogContent().className).toContain('max-w-5xl')
+    expect(dialogContent().className).toContain('w-fit')
     expect(calls.find((call) => call.fn === 'createZfsNode')?.data).toEqual({ name: 'pve1', address: '192.168.1.10', port: 22, allowedFrom: '192.168.1.5' })
 
     await user.click(screen.getByText('I ran it, connect'))
     expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
     expect(dialogContent().className).toContain('max-w-2xl')
-    expect(dialogContent().className).not.toContain('max-w-5xl')
+    expect(dialogContent().className).not.toContain('w-fit')
     await user.click(screen.getByText('Confirm'))
     expect((await screen.findByTestId('zfs-node-connected')).textContent).toBe(connectedMessage('pve1', ['rpool', 'tank']))
     expect(calls.find((call) => call.fn === 'confirmZfsNodeHostKey')?.data).toEqual({ id: 1, fingerprint: FINGERPRINT })
@@ -309,7 +309,7 @@ describe('ZfsNodesCard', () => {
     for (let round = 0; round < 2; round++) {
       await user.click(await screen.findByLabelText('Show setup script for pve1'))
       await screen.findByTestId('zfs-setup-script')
-      expect(dialogContent().className).toContain('max-w-5xl')
+      expect(dialogContent().className).toContain('w-fit')
       expect(wrapSwitch().getAttribute('aria-pressed')).toBe('false')
       await user.click(wrapSwitch())
       expect(wrapSwitch().getAttribute('aria-pressed')).toBe('true')
