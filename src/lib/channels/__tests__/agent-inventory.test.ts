@@ -74,7 +74,8 @@ describe('agent inventory wire schema', () => {
     for (const enrollment of rejected) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ enrollment })).success, JSON.stringify(enrollment)).toBe(false);
     }
-    const { enrollment: _omitted, ...entryWithoutEnrollment } = snapshot().entries[0];
+    const entryWithoutEnrollment: Partial<ReturnType<typeof snapshot>['entries'][number]> = { ...snapshot().entries[0] };
+    delete entryWithoutEnrollment.enrollment;
     expect(zAgentInventorySnapshotWire.safeParse({ entries: [entryWithoutEnrollment], sweptAt: null }).success).toBe(false);
   });
 

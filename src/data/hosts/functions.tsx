@@ -8,7 +8,7 @@ import { roleMiddleware } from '@/lib/auth/role-middleware';
 import {
   handleCheckHostHealth, handleRemoveHost,
   handleUpdateHost, handleCreatePendingHost, handleUpdateAgent, handleListAgentsInventorySnapshot, handleGetHostPublicJwk, handleRotateHostKeypair, handleRotateHostTls,
-  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps,
+  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps, type RotateHostTlsDeps,
 } from '@/data/hosts/handlers';
 
 export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult, RotateHostTlsResult } from '@/data/hosts/handlers';
@@ -111,11 +111,7 @@ function makeKeypairsDep(
 function makeProvisionTls(
   keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository,
   tlsCerts: import('@/lib/database/repositories/agent-tls-certificates-repository').AgentTlsCertificatesRepository,
-): (
-  hostName: string,
-  agentUrl: string,
-  options: { allowPlaintextEnrollment: boolean },
-) => Promise<{ agentUrl: string; enrolledOverPlainHttp: boolean; fingerprint: string }> {
+): RotateHostTlsDeps['provisionTls'] {
   return async (hostName, agentUrl, options) => {
     const { provisionHostTls } = await import('@/lib/services/agent-provisioning-service');
     const { checkAgentHealth } = await import('@/lib/services/agent-health-service');

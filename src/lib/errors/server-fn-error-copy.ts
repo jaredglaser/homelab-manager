@@ -10,7 +10,6 @@ export const HOST_CREATE_FAILED_MESSAGE = 'The host could not be added. Try agai
 
 export const HOST_UPDATE_FAILED_MESSAGE = 'The host could not be updated. Try again.';
 
-
 export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try again.';
 
 export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved. Try again.';

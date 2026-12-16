@@ -1,5 +1,4 @@
-import type { AgentRowFeedback } from '@/hooks/useAgentInventory'
-import type { AgentInventoryEntry, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import type { AgentInventoryEntry, AgentRowFeedback, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
 import { tlsFailureCopy, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 
 export const ENROLLMENT_RUNNING_MESSAGE = 'Enrolling a certificate. This usually takes under a minute.'

@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listAgentsInventory, rotateHostTls, updateAgent } from '@/data/hosts/functions'
 import type { AgentInventoryEntry, RotateHostTlsResult, UpdateAgentResult } from '@/data/hosts/functions'
-import type { AgentUpdateResult, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import type { AgentRowFeedback, AgentUpdateResult, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
 import { ENROLLMENT_START_FAILED_MESSAGE, enrollmentRowFeedback, type EndedTlsEnrollment } from '@/lib/hosts/enrollment-feedback'
 import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
 import { DASHBOARD_UNREACHABLE_MESSAGE, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
@@ -22,11 +22,6 @@ export const AGENT_UPDATE_INTERRUPTED_MESSAGE =
 
 export const AGENT_UPDATE_ERRORED_MESSAGE =
   "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
-
-export type AgentRowFeedback = {
-  severity: 'success' | 'info' | 'warning' | 'error'
-  message: string
-}
 
 function isUpdateResult(value: unknown): value is UpdateAgentResult {
   if (typeof value !== 'object' || value === null || !('healthy' in value)) return false
@@ -99,17 +94,10 @@ function rowEnrollmentFeedback(agent: AgentInventoryEntry, baselineAt: string | 
   return { ...enrollmentRowFeedback(enrollment, agent), at: enrollment.at }
 }
 
-/** The end of the enrollment that started at `startedAt`. Undefined while it has not ended. */
 function endedEnrollment(entry: AgentInventoryEntry, startedAt: string): EndedTlsEnrollment | undefined {
   const enrollment = entry.enrollment
   if (!enrollment || enrollment.state === 'running' || enrollment.at <= startedAt) return undefined
   return enrollment
-}
-
-function withRunningEnrollment(entries: AgentInventoryEntry[] | undefined, hostId: number, at: string) {
-  return entries?.map((entry) =>
-    entry.id === hostId && (entry.enrollment === null || entry.enrollment.at < at) ? { ...entry, enrollment: { state: 'running' as const, at } } : entry,
-  )
 }
 
 function newest(...candidates: (TimedFeedback | null | undefined)[]): TimedFeedback | undefined {
@@ -129,10 +117,36 @@ export interface EnrollmentOptions {
 /** `ended` settles with the run's end from the live host list. It never settles for a host removed mid-run. */
 export type EnrollmentStart = { started: true; ended: Promise<EndedTlsEnrollment> } | { started: false }
 
-function withRunningUpdate(entries: AgentInventoryEntry[] | undefined, hostId: number, at: string) {
-  return entries?.map((entry) =>
-    entry.id === hostId && (entry.update === null || entry.update.at < at) ? { ...entry, update: { state: 'running' as const, at } } : entry,
-  )
+type RunKey = 'update' | 'enrollment'
+
+function withRunning(entries: AgentInventoryEntry[] | undefined, key: RunKey, hostId: number, at: string) {
+  const running = { state: 'running', at } as const satisfies NonNullable<AgentInventoryEntry[RunKey]>
+  return entries?.map((entry) => {
+    const run = entry[key]
+    return entry.id === hostId && (run === null || run.at < at) ? { ...entry, [key]: running } : entry
+  })
+}
+
+function baselineFor(baselines: Partial<Record<number, string | null>>, entry: AgentInventoryEntry, key: RunKey): string | null {
+  return entry.id in baselines ? (baselines[entry.id] ?? null) : (entry[key]?.at ?? null)
+}
+
+function without<V>(byHost: Partial<Record<number, V>>, hostId: number): Partial<Record<number, V>> {
+  const rest = { ...byHost }
+  delete rest[hostId]
+  return rest
+}
+
+function withUnseenBaselines(prev: Partial<Record<number, string | null>>, entries: AgentInventoryEntry[], key: RunKey) {
+  const unseen = entries.filter((entry) => !(entry.id in prev))
+  return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry[key]?.at ?? null])) }
+}
+
+/** A start failure is stamped with the row's newest run. It still shows on a tie only because it is the last argument to newest(). */
+function latestRunAt(entry: AgentInventoryEntry | undefined): string {
+  const update = entry?.update?.at ?? ''
+  const enrollment = entry?.enrollment?.at ?? ''
+  return update > enrollment ? update : enrollment
 }
 
 export interface AgentInventoryState {
@@ -162,14 +176,8 @@ export function useAgentInventory(): AgentInventoryState {
   const enrollmentWaitersRef = useRef(new Map<number, { startedAt: string; resolve: (end: EndedTlsEnrollment) => void }>())
 
   const recordBaseline = useCallback((entries: AgentInventoryEntry[]) => {
-    setBaselineByHost((prev) => {
-      const unseen = entries.filter((entry) => !(entry.id in prev))
-      return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry.update?.at ?? null])) }
-    })
-    setEnrollmentBaselineByHost((prev) => {
-      const unseen = entries.filter((entry) => !(entry.id in prev))
-      return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry.enrollment?.at ?? null])) }
-    })
+    setBaselineByHost((prev) => withUnseenBaselines(prev, entries, 'update'))
+    setEnrollmentBaselineByHost((prev) => withUnseenBaselines(prev, entries, 'enrollment'))
   }, [])
 
   const settleEnrollmentWaiters = useCallback((entries: AgentInventoryEntry[]) => {
@@ -218,10 +226,11 @@ export function useAgentInventory(): AgentInventoryState {
   const enrollingHostIds = new Set<number>()
   const feedbackByHost: Record<number, AgentRowFeedback> = {}
   for (const agent of agents) {
-    const baselineAt = agent.id in baselineByHost ? (baselineByHost[agent.id] ?? null) : (agent.update?.at ?? null)
-    const enrollmentBaselineAt =
-      agent.id in enrollmentBaselineByHost ? (enrollmentBaselineByHost[agent.id] ?? null) : (agent.enrollment?.at ?? null)
-    const shown = newest(rowUpdateFeedback(agent, baselineAt), rowEnrollmentFeedback(agent, enrollmentBaselineAt), localByHost[agent.id])
+    const shown = newest(
+      rowUpdateFeedback(agent, baselineFor(baselineByHost, agent, 'update')),
+      rowEnrollmentFeedback(agent, baselineFor(enrollmentBaselineByHost, agent, 'enrollment')),
+      localByHost[agent.id],
+    )
     if (shown) feedbackByHost[agent.id] = { severity: shown.severity, message: shown.message }
     if (pendingByHost[agent.id] || agent.update?.state === 'running') updatingHostIds.add(agent.id)
     if (startingEnrollmentByHost[agent.id] || agent.enrollment?.state === 'running') enrollingHostIds.add(agent.id)
@@ -240,17 +249,17 @@ export function useAgentInventory(): AgentInventoryState {
     },
     onMutate: (hostId) => {
       setPendingByHost((prev) => ({ ...prev, [hostId]: true }))
-      setLocalByHost(({ [hostId]: _cleared, ...rest }) => rest)
+      setLocalByHost((prev) => without(prev, hostId))
       const shownAt = currentEntry(hostId)?.update?.at ?? null
       setBaselineByHost((prev) => ({ ...prev, [hostId]: shownAt }))
     },
     onSuccess: (result, hostId) => {
-      setPendingByHost(({ [hostId]: _done, ...rest }) => rest)
+      setPendingByHost((prev) => without(prev, hostId))
       if (result.healthy) {
         // The result can reach this tab on the live channel before this answer does.
         const toast = endedUpdateToast(currentEntry(hostId), result.at)
         if (toast === undefined) {
-          queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (entries) => withRunningUpdate(entries, hostId, result.at))
+          queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (entries) => withRunning(entries, 'update', hostId, result.at))
           startedHereRef.current[hostId] = result.at
         } else if (toast !== null) {
           showToast(toast, 'error')
@@ -263,16 +272,16 @@ export function useAgentInventory(): AgentInventoryState {
       showToast(message, 'error')
     },
     onError: (err: unknown, hostId) => {
-      setPendingByHost(({ [hostId]: _done, ...rest }) => rest)
+      setPendingByHost((prev) => without(prev, hostId))
       const message = serverFnErrorMessage(err, UPDATE_CALL_FAILED_MESSAGE)
-      setLocal(hostId, { severity: 'error', message, at: currentEntry(hostId)?.update?.at ?? '' })
+      setLocal(hostId, { severity: 'error', message, at: latestRunAt(currentEntry(hostId)) })
       showToast(message, 'error')
     },
   })
 
   async function enroll(hostId: number, options: EnrollmentOptions = {}): Promise<EnrollmentStart> {
     setStartingEnrollmentByHost((prev) => ({ ...prev, [hostId]: true }))
-    setLocalByHost(({ [hostId]: _cleared, ...rest }) => rest)
+    setLocalByHost((prev) => without(prev, hostId))
     const shownAt = currentEntry(hostId)?.enrollment?.at ?? null
     setEnrollmentBaselineByHost((prev) => ({ ...prev, [hostId]: shownAt }))
     try {
@@ -287,7 +296,7 @@ export function useAgentInventory(): AgentInventoryState {
       const entries = queryClient.getQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY)
       const current = entries?.find((entry) => entry.id === hostId)
       if (current && endedEnrollment(current, result.at) === undefined) {
-        queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunningEnrollment(cached, hostId, result.at))
+        queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
       }
       if (entries) settleEnrollmentWaiters(entries)
       return { started: true, ended }
@@ -296,11 +305,11 @@ export function useAgentInventory(): AgentInventoryState {
       if (!(err instanceof TaggedServerError && err.code === 'invalid_input')) {
         // The caller words and logs the error it is handed, so this only picks the row's line.
         const message = err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : ENROLLMENT_START_FAILED_MESSAGE
-        setLocal(hostId, { severity: 'error', message, at: currentEntry(hostId)?.enrollment?.at ?? '' })
+        setLocal(hostId, { severity: 'error', message, at: latestRunAt(currentEntry(hostId)) })
       }
       throw err
     } finally {
-      setStartingEnrollmentByHost(({ [hostId]: _done, ...rest }) => rest)
+      setStartingEnrollmentByHost((prev) => without(prev, hostId))
     }
   }
 

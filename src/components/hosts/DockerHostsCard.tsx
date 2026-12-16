@@ -144,7 +144,7 @@ export default function DockerHostsCard() {
   async function rotateTls(host: { id: number; name: string }, acceptPlaintextEnrollment: boolean) {
     let start
     try {
-      start = await inventory.onEnroll(host.id, acceptPlaintextEnrollment ? { acceptPlaintextEnrollment } : {})
+      start = await inventory.onEnroll(host.id, { acceptPlaintextEnrollment })
     } catch (err) {
       showToast(serverFnErrorMessage(err, ENROLLMENT_START_FAILED_MESSAGE), 'error')
       return

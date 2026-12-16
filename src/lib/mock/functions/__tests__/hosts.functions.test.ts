@@ -5,7 +5,7 @@ import {
   createPendingHost,
   listAgentsInventory,
   removeHost,
-  resetMockAgentUpdates,
+  resetMockHostState,
   rotateHostTls,
   updateAgent,
   updateHost,
@@ -55,7 +55,7 @@ describe('mock removeHost', () => {
 })
 
 describe('mock updateAgent', () => {
-  afterEach(() => resetMockAgentUpdates())
+  afterEach(() => resetMockHostState())
 
   it('starts the update at once, shows it running, then publishes the success after a moment', async () => {
     const timers = mockSetTimeout()
@@ -96,7 +96,7 @@ describe('mock updateAgent', () => {
 })
 
 describe('mock rotateHostTls', () => {
-  afterEach(() => resetMockAgentUpdates())
+  afterEach(() => resetMockHostState())
 
   it('starts the enrollment at once, shows it running, then publishes the rotation after a moment', async () => {
     const timers = mockSetTimeout()
@@ -167,7 +167,7 @@ describe('mock rotateHostTls', () => {
       const { host } = await createPendingHost({ name: 'newbox' })
       await rotateHostTls({ hostId: host.id, agentUrl: 'http://10.0.0.9:9090' })
       await rotateHostTls({ hostId: 1 })
-      resetMockAgentUpdates()
+      resetMockHostState()
       const entries = await listAgentsInventory()
       expect(entries.map((entry) => entry.name)).toEqual(['homeserver', 'media-server'])
       expect(entries.map((entry) => entry.enrollment)).toEqual([null, null])

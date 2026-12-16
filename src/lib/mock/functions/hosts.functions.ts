@@ -68,7 +68,6 @@ let nextMockId = mockHosts.length + 1;
 /** Hosts added in this session. One joins the demo inventory once its verification has started, so the wizard has a row to follow. */
 const mockCreatedHosts = new Map<number, HostListItem>();
 
-/** Returns a plausible result without mutating mockHosts. */
 export async function createPendingHost(data: {
   name: string;
   capabilities?: { docker?: boolean; zfs?: boolean };
@@ -173,7 +172,7 @@ export const MOCK_AGENT_UPDATE_MS = 2500;
 const mockAgentUpdates = new Map<number, AgentUpdateStatus>();
 const mockTlsEnrollments = new Map<number, TlsEnrollmentStatus>();
 
-export function resetMockAgentUpdates(): void {
+export function resetMockHostState(): void {
   mockAgentUpdates.clear();
   mockTlsEnrollments.clear();
   mockCreatedHosts.clear();

@@ -54,8 +54,15 @@ async function startHostRunRecovery(): Promise<void> {
   const dbClient = await dbm.getClient(loadDatabaseConfig());
   const repo = new HostRepository(dbClient.getPool());
   const processStartedAt = new Date(performance.timeOrigin);
-  await recoverInterruptedAgentUpdates(repo, processStartedAt);
-  await recoverInterruptedTlsEnrollments(repo, processStartedAt);
+  const recoveries = {
+    'Agent update': recoverInterruptedAgentUpdates(repo, processStartedAt),
+    'Certificate enrollment': recoverInterruptedTlsEnrollments(repo, processStartedAt),
+  };
+  const outcomes = await Promise.allSettled(Object.values(recoveries));
+  Object.keys(recoveries).forEach((label, i) => {
+    const outcome = outcomes[i];
+    if (outcome.status === 'rejected') console.error(`[Server] ${label} recovery failed:`, outcome.reason);
+  });
 }
 
 async function startGitTokenHashBackfill(): Promise<void> {
@@ -163,7 +170,7 @@ export function initServer(): void {
   });
 
   startHostRunRecovery().catch((err) => {
-    console.error('[Server] Agent update and certificate enrollment recovery failed:', err);
+    console.error('[Server] Host run recovery could not start:', err);
   });
 
   startGitTokenHashBackfill().catch((err) => {

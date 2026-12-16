@@ -184,3 +184,8 @@ export function buildAgentInventorySnapshot(hosts: ManagedHost[]): AgentInventor
     sweptAt: sweptAt ? sweptAt.toISOString() : null,
   };
 }
+
+export type AgentRowFeedback = {
+  severity: 'success' | 'info' | 'warning' | 'error';
+  message: string;
+};

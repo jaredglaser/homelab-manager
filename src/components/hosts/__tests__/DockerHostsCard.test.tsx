@@ -78,7 +78,7 @@ const rotateHostTls = async (data: {
 }): Promise<RotateHostTlsResult> => {
   rotateTlsCalls.push(data)
   if (rotateTlsStartGate) await rotateTlsStartGate
-  if (rotateTlsStartError != null) return rejectWith(rotateTlsStartError)
+  if (rotateTlsStartError != null) return await rejectWith(rotateTlsStartError)
   const { hostId } = data.data
   const at = nextEnrollmentAt()
   if (rotateTlsAlreadyRunning) return { hostId, at, started: false, code: 'enrollment_already_running' }
@@ -320,7 +320,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
   it('starts a run and returns, shows the row as enrolling, then reports the rotation on the row without a toast', async () => {
     const user = setupUser()
     await pressRotate(user)
-    expect(rotateTlsCalls).toEqual([{ data: { hostId: 1 } }])
+    expect(rotateTlsCalls).toEqual([{ data: { hostId: 1, acceptPlaintextEnrollment: false } }])
     await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
     expect(rotateButton().disabled).toBe(true)
     expect(updateButton().disabled).toBe(true)
@@ -374,7 +374,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
   })
 
   describe('when the start request fails', () => {
-    let errorSpy: ReturnType<typeof spyOn>
+    let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>
     beforeEach(() => {
       errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     })
@@ -410,7 +410,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       const user = setupUser()
       await reachTheQuestion(user)
       expect(question().getByText(plaintextEnrollMessage('server1'))).toBeDefined()
-      expect(rotateTlsCalls).toEqual([{ data: { hostId: 1 } }])
+      expect(rotateTlsCalls).toEqual([{ data: { hostId: 1, acceptPlaintextEnrollment: false } }])
       expect(toasts).toEqual([])
     })
 
@@ -429,7 +429,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       const user = setupUser()
       await reachTheQuestion(user)
       await user.click(screen.getByRole('button', { name: PLAINTEXT_ENROLL_CONFIRM_LABEL }))
-      await waitFor(() => expect(rotateTlsCalls).toEqual([{ data: { hostId: 1 } }, { data: { hostId: 1, acceptPlaintextEnrollment: true } }]))
+      await waitFor(() => expect(rotateTlsCalls).toEqual([{ data: { hostId: 1, acceptPlaintextEnrollment: false } }, { data: { hostId: 1, acceptPlaintextEnrollment: true } }]))
       expect(screen.queryByRole('dialog')).toBeNull()
       await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
 
@@ -447,7 +447,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       await user.click(rotateButton())
       await endEnrollment(1, PLAIN_HTTP)
       await waitFor(() => expect(question().getByText(PLAINTEXT_ENROLL_TITLE)).toBeDefined())
-      expect(rotateTlsCalls).toEqual([{ data: { hostId: 1 } }, { data: { hostId: 1 } }])
+      expect(rotateTlsCalls).toEqual([{ data: { hostId: 1, acceptPlaintextEnrollment: false } }, { data: { hostId: 1, acceptPlaintextEnrollment: false } }])
     })
   })
 
@@ -740,7 +740,7 @@ describe('DockerHostsCard row actions', () => {
     })
 
     describe('when the removal fails', () => {
-      let errorSpy: ReturnType<typeof spyOn>
+      let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>
 
       beforeEach(() => {
         errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
@@ -980,7 +980,7 @@ describe('DockerHostsCard row actions', () => {
     await waitFor(() => expect(healthCheckCalls).toEqual([2]))
 
     await user.click(screen.getByLabelText('Rotate TLS on server2'))
-    await waitFor(() => expect(rotateTlsCalls).toEqual([{ data: { hostId: 2 } }]))
+    await waitFor(() => expect(rotateTlsCalls).toEqual([{ data: { hostId: 2, acceptPlaintextEnrollment: false } }]))
     await endEnrollment(2, { ok: true, agentUrl: 'https://192.168.1.10:9090' })
     await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>('Agent keypair of server2').disabled).toBe(false))
 
