@@ -87,49 +87,67 @@ export const WS_MUX_SEAM_RESTRICTIONS = [
 export const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
 const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
 
+const QUERY_CLIENT_PACKAGE = "/^@tanstack\\/(?:react-query|query-core)$/";
 const QUERY_CLIENT_SINGLETON = {
-  selector: "NewExpression[callee.name='QueryClient']",
+  selector: [
+    "NewExpression:matches([callee.name='QueryClient'], [callee.property.name='QueryClient'])",
+    `ImportDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][importKind!='type'] > ImportSpecifier[imported.name='QueryClient'][importKind!='type']`,
+    `ExportNamedDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][exportKind!='type'] > ExportSpecifier[local.name='QueryClient'][exportKind!='type']`,
+  ].join(', '),
   message: 'Use the shared queryClient from @/lib/query-client. A second QueryClient splits the cache (AGENTS.md#routing).',
 };
 
+const keyed = (name) => `Property:matches([key.name=${name}], [key.value=${name}])`;
+const ROUTE_OPTIONS_CALL =
+  ":matches(CallExpression[callee.callee.name=/^(?:createFileRoute|createRootRouteWithContext)$/], CallExpression[callee.name='createRootRoute'])";
 const PAGE_ROUTE_CLIENT_ONLY = {
-  selector:
-    ":matches(CallExpression[callee.callee.name=/^(?:createFileRoute|createRootRouteWithContext)$/], CallExpression[callee.name='createRootRoute']) > ObjectExpression:not(:has(> Property[key.name='ssr'][value.value=false])):not(:has(> Property[key.name='server']))",
-  message: 'Add ssr: false to this route. Every page route renders only in the browser (AGENTS.md#routing).',
+  selector: [
+    `${ROUTE_OPTIONS_CALL}[arguments.length=0]`,
+    `${ROUTE_OPTIONS_CALL} > .arguments:first-child:not(ObjectExpression)`,
+    `${ROUTE_OPTIONS_CALL} > ObjectExpression:not(:has(> ${keyed("'ssr'")}[value.value=false])):not(:has(> ${keyed("'server'")}):not(:has(> ${keyed('/[cC]omponent$/')})))`,
+  ].join(', '),
+  message:
+    'Give this route an options object literal with ssr: false. Every page route renders only in the browser (AGENTS.md#routing).',
 };
 
 const MOCK_LAYER_IMPORT = {
   selector:
-    ':matches(ImportDeclaration, ImportExpression, ExportAllDeclaration, ExportNamedDeclaration)[source.value=/(?:^@\\/|\\/)lib\\/mock(?:\\/|$)/]',
+    ':matches(ImportDeclaration, ImportExpression, ExportAllDeclaration, ExportNamedDeclaration)[source.value=/(?:^@\\/|\\/)lib\\/mock(?:\\/|$)|^\\.\\.?\\/(?:.*\\/)?mock\\//]',
   message:
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A hex is a color only where colors go: a Tailwind arbitrary value or a style, fill or stroke value. Ids, hashes and #fragments stay out.
+// A hex counts as a color only where colors go: a Tailwind arbitrary value, a style, fill or stroke value, a
+// color-named key, or a property value that is exactly #rrggbb or #rrggbbaa. Ids like #123 and url(#fade) stay out.
 const HEX_COLOR = '(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])';
+const TAILWIND_HEX = `-\\[[^\\]\\s]*${HEX_COLOR}|(?:^|[\\s:!])\\[[a-z-]+:[^\\]\\s]*${HEX_COLOR}`;
 const HEX_COLOR_MESSAGE =
   'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a hex color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts.';
 const hexIn = (context) => `${context} :matches(Literal[value=/${HEX_COLOR}/], TemplateElement[value.raw=/${HEX_COLOR}/])`;
 const HEX_COLOR_CLASS = {
-  selector: `:matches(Literal[value=/-\\[[^\\]\\s]*${HEX_COLOR}/], TemplateElement[value.raw=/-\\[[^\\]\\s]*${HEX_COLOR}/])`,
+  selector: `:matches(Literal[value=/${TAILWIND_HEX}/], TemplateElement[value.raw=/${TAILWIND_HEX}/])`,
   message: HEX_COLOR_MESSAGE,
 };
-const COLOR_KEY = '/color|background|fill|stroke|border|shadow|outline/i';
+const COLOR_KEY_NAME =
+  '/^(?:color|colors|[a-zA-Z]+Color|bg|fg|accent|fill|stroke|fillStyle|strokeStyle|background|border(?:Top|Right|Bottom|Left)?|outline|shadow|boxShadow|textShadow)$/';
+const COLOR_KEY_STRING = '/^(?:--[a-z0-9-]+|[a-z-]*color|background|border(?:-(?:top|right|bottom|left))?|outline|box-shadow|text-shadow|fill|stroke)$/';
 const HEX_COLOR_STYLE = {
   selector: [
-    "JSXAttribute[name.name='style']",
-    'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
-    `Property[key.name=${COLOR_KEY}]`,
-    `Property[key.value=${COLOR_KEY}]`,
-    `AssignmentExpression[left.property.name=${COLOR_KEY}]`,
-  ]
-    .map(hexIn)
-    .join(', '),
+    ...[
+      "JSXAttribute[name.name='style']",
+      'JSXAttribute[name.name=/^(?:fill|stroke|color|stopColor|floodColor|lightingColor)$/]',
+      `Property[key.name=${COLOR_KEY_NAME}]`,
+      `Property[key.value=${COLOR_KEY_STRING}]`,
+      `AssignmentExpression[left.property.name=${COLOR_KEY_NAME}]`,
+    ].map(hexIn),
+    'Property > Literal.value[value=/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/]',
+  ].join(', '),
   message: HEX_COLOR_MESSAGE,
 };
 
+const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
 const RAW_TABLE_ELEMENT = {
-  selector: 'JSXOpeningElement[name.name=/^(?:table|thead|tbody|tfoot|tr|th|td)$/]',
+  selector: `JSXOpeningElement[name.name=${TABLE_ELEMENT}], CallExpression:matches([callee.name='createElement'], [callee.property.name='createElement'])[arguments.0.value=${TABLE_ELEMENT}]`,
   message:
     'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
 };
@@ -144,7 +162,28 @@ export const APP_RESTRICTIONS = [
 ];
 const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
 
+// Paths from a modifier to the runner at the root of its chain: test.only, test.describe.only, test.concurrent.each(table).only.
 const TEST_RUNNER = '/^(?:test|it|describe)$/';
+const TEST_CHAIN_PATHS = ['object', 'object.object', 'object.object.object', 'object.callee.object', 'object.callee.object.object'];
+const onTestChain = (prefix = '') => `:matches(${TEST_CHAIN_PATHS.map((path) => `[${prefix}${path}.name=${TEST_RUNNER}]`).join(', ')})`;
+const modifier = (names, prefix = '') => `:matches([${prefix}property.name=${names}], [${prefix}computed=true][${prefix}property.value=${names}])`;
+
+const FOCUSED_TEST = {
+  selector: `MemberExpression${modifier('/^only$/')}${onTestChain()}`,
+  message: 'Remove .only: it drops every other test from the run without failing it.',
+};
+const SKIPPED_TEST = {
+  selector: `MemberExpression${modifier('/^(?:skip|todo)$/')}${onTestChain()}, Identifier[name=/^(?:xit|xtest|xdescribe)$/]:not(ImportSpecifier > .local)`,
+  message:
+    'Remove .skip, .todo, xit, xtest or xdescribe: each drops a test from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
+};
+// Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, or no arguments, skips for good.
+const SKIPPED_E2E_TEST = {
+  selector: `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${onTestChain('callee.')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/])`,
+  message:
+    'Remove this test.skip or test.fixme: it drops the test from the run without failing it. To skip on some browsers or setups, call test.skip(condition, reason).',
+};
+
 const TEST_TIMEOUT_MESSAGE =
   'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
 
@@ -155,15 +194,34 @@ export const TEST_FILE_RESTRICTIONS = [
     message:
       'Do not await a bare setTimeout to let async settle (AGENTS.md#no-bare-timers). Await a deterministic signal, use waitFor/findBy*, or spy on globalThis.setTimeout.',
   },
+  FOCUSED_TEST,
+  SKIPPED_TEST,
   {
-    selector: `MemberExpression[property.name=/^(?:only|skip|todo)$/]:matches([object.name=${TEST_RUNNER}], [object.object.name=${TEST_RUNNER}])`,
-    message:
-      'Remove .only, .skip or .todo: each drops tests from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
+    selector: "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.object.name='jest'][callee.property.name='setTimeout'])",
+    message: TEST_TIMEOUT_MESSAGE,
   },
-  { selector: "CallExpression[callee.name='setDefaultTimeout']", message: TEST_TIMEOUT_MESSAGE },
 ];
+export const E2E_RESTRICTIONS = [FOCUSED_TEST, SKIPPED_E2E_TEST];
 
-const restrictSyntax = (selectors, ...lifted) => ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
+export const RESTRICTED_SYNTAX = {
+  WS_MUX_SOCKET,
+  WS_MUX_FRAME,
+  WS_MUX_TIMING_LITERAL,
+  WS_MUX_TIMING_CONST,
+  WS_MUX_SSE_TRIPWIRE,
+  QUERY_CLIENT_SINGLETON,
+  PAGE_ROUTE_CLIENT_ONLY,
+  MOCK_LAYER_IMPORT,
+  HEX_COLOR_CLASS,
+  HEX_COLOR_STYLE,
+  RAW_TABLE_ELEMENT,
+};
+
+const restrictSyntax = (selectors, ...lifted) => {
+  const unknown = lifted.filter((entry) => !selectors.includes(entry));
+  if (unknown.length > 0) throw new Error(`restrictSyntax lifts selectors its list does not hold: ${unknown.map((entry) => entry.selector).join(' | ')}`);
+  return ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
+};
 
 const flattenUnion = (node) =>
   node.types.flatMap((member) => (member.type === 'TSUnionType' ? flattenUnion(member) : [member]));
@@ -467,10 +525,11 @@ export default tseslint.config(
     rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS) },
   },
   {
-    files: ['scripts/**/*.ts', 'e2e/**/*.ts', 'vite.config.ts', 'playwright.config.ts'],
+    files: ['scripts/**/*.ts', 'vite.config.ts', 'playwright.config.ts'],
     ignores: ['**/__tests__/**'],
     rules: { 'no-restricted-syntax': restrictSyntax(SOURCE_RESTRICTIONS) },
   },
+  { files: ['e2e/**/*.ts'], rules: { 'no-restricted-syntax': restrictSyntax([...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS]) } },
   { files: ['src/lib/query-client.ts'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, QUERY_CLIENT_SINGLETON) } },
   { files: ['src/client.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, MOCK_LAYER_IMPORT) } },
   {
