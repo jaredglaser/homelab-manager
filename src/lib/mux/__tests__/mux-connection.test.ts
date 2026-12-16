@@ -4,7 +4,7 @@ import { MuxConnection, type MuxStatus, type MuxTopicHandlers, type MuxSubscribe
 import { MAX_SUB_BATCH, type MuxTopicFrame } from '@/lib/mux/protocol';
 
 const mockToastError = mock((_message: string) => {});
-mockModule<typeof import('sonner')>('sonner', (real) => ({ ...real, toast: Object.assign((...args: Parameters<typeof real.toast>) => real.toast(...args), real.toast, { error: mockToastError }) }));
+mockModule<typeof import('sonner')>('sonner', (real) => ({ ...real, toast: { error: mockToastError } }));
 
 class FakeSocket {
   readyState = 0;

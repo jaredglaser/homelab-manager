@@ -79,9 +79,9 @@ describe('useVisibleRAF', () => {
   }
 
   it('accepts only callbacks that return a boolean or nothing', () => {
-    // @ts-expect-error An async callback never holds full rate, and its rejection escapes the hook's catch.
+    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
     const asyncTick: Parameters<typeof useVisibleRAF>[1] = async () => true;
-    // @ts-expect-error A number is not a tick result.
+    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
     const numberTick: Parameters<typeof useVisibleRAF>[1] = (now: number) => now + 1;
     expect([asyncTick, numberTick]).toHaveLength(2);
   });
