@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, type Query } from '@tanstack/react-query'
 import { listZfsNodes } from '@/data/zfs/functions'
 import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import type { ZFSStatsRow } from '@/types/zfs'
@@ -71,7 +71,7 @@ export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, 
       queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt],
       queryFn: () => fetchLastSample(node.name, node.lastSuccessAt),
       staleTime: Infinity,
-      refetchInterval: (query: { state: { status: string } }) => (query.state.status === 'error' ? LAST_SAMPLE_RETRY_MS : false),
+      refetchInterval: (query: Query) => (query.state.status === 'error' ? LAST_SAMPLE_RETRY_MS : false),
     })),
     combine: combineLastSamples,
   })

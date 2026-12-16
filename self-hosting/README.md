@@ -224,7 +224,7 @@ The worker and the dashboard both need to reach each node's SSH port: the worker
 
 **Add a node:** on the **Hosts** page, under **ZFS nodes**, select **Add ZFS node** and enter a name, the node's address and its SSH port. The worker address is optional: when given, the node accepts the key only from that address (`from=` in `authorized_keys`).
 
-The next step shows a setup script. Run it on the node as root. It:
+The next step shows a setup script. Open a root shell on the node (SSH in as root, or the node's **Shell** in the Proxmox web interface), paste the script and press Enter. It:
 
 - stops before changing anything if the node has no ed25519 host key (`ssh-keygen -A` creates one), if a user named `hlm` exists that the script did not create, or if `/var/lib/hlm`, `/var/lib/hlm/.ssh`, the dispatcher's directory or its parents is a link, not owned by root, or writable by other users;
 - creates a system user `hlm` with no password, no login shell (its shell is the dispatcher below) and `nogroup` as its group;
@@ -235,7 +235,7 @@ The next step shows a setup script. Run it on the node as root. It:
 
 `hlm` is a dedicated user because Proxmox shares root's `authorized_keys` across the cluster. The read ioctls behind both commands need no privilege, and the kernel refuses pool actions (destroy, export, scrub) to a non-root user.
 
-Then select **I ran it, connect**. The dashboard reads the host key without logging in and shows its fingerprint. Compare it with the last line of the setup script and confirm. The fingerprint is pinned, and the dashboard runs both commands once and lists the pools it found. Collection starts within a few seconds.
+Then select **I ran it, connect**. The dashboard reads the host key without logging in and shows its fingerprint. Compare it with the last line of the setup script (or run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the node) and confirm. The fingerprint is pinned, and the dashboard runs both commands once and lists the pools it found. Collection starts within a few seconds.
 
 **When a node's host key changes**, the app reads nothing from it and the node shows a notice on the Hosts and ZFS pages. It retries every 5 minutes, so a node that comes back with the confirmed key collects again on its own. If you reinstalled the node, run the setup script again (its last line prints the new fingerprint) and select **Confirm new key** on the node's row. If you did not, something may be impersonating the node: do not confirm.
 

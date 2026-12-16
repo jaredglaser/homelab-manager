@@ -1,4 +1,4 @@
-import CopyButton from '@/components/settings/CopyButton'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 
 interface ComposeFileStepProps {
   composeYaml: string
@@ -11,15 +11,7 @@ export default function ComposeFileStep({ composeYaml }: ComposeFileStepProps) {
         Create this file on the target host:
       </p>
 
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <span className="text-xs font-semibold">docker-compose.yml</span>
-          <CopyButton text={composeYaml} label="docker-compose.yml" />
-        </div>
-        <pre className="p-3 rounded text-xs overflow-x-auto max-h-[300px] bg-level1 text-foreground">
-          {composeYaml}
-        </pre>
-      </div>
+      <CodeBlock title="docker-compose.yml" copyLabel="docker-compose.yml" text={composeYaml} />
     </div>
   )
 }
