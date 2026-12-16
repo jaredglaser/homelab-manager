@@ -31,8 +31,13 @@ export interface ZfsNodeSummary {
 
 export type ZfsNodeFailure = Exclude<ZfsNodeState, 'pending' | 'ok'>;
 
-export function hostKeyConfirmMessage(name: string, fingerprint: string): string {
-  return `Confirm this is ${name}'s host key: ${fingerprint} Compare it with the output of the last line of the setup script.`;
+export function hostKeyConfirmPrompt(name: string): string {
+  return `Confirm this is ${name}'s host key:`;
+}
+
+/** The command is marked with backticks for `CommandText`. */
+export function hostKeyWhereToFind(name: string): string {
+  return `It should match the last line the setup script printed on ${name}. To print it again, run \`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\` on the node and compare the part that starts with SHA256.`;
 }
 
 export function connectedMessage(name: string, pools: readonly string[]): string {
@@ -40,8 +45,9 @@ export function connectedMessage(name: string, pools: readonly string[]): string
   return `Connected to ${name}. Found ${pools.length} pool${pools.length === 1 ? '' : 's'}: ${pools.join(', ')}.`;
 }
 
-export const SETUP_SCRIPT_INTRO =
-  'Run this on the node as root. It adds a user named hlm that can read your pools but cannot change them, and allows only this app\'s key to run two read-only ZFS commands.';
+export function setupScriptIntro(name: string): string {
+  return `Open a root shell on ${name}: SSH in as root, or open the node's Shell in the Proxmox web interface. Paste this and press Enter. It adds a user named hlm that can read your pools but cannot change them, and lets only this app's key run two read-only ZFS commands. When it finishes, it prints the node's host key fingerprint, which you check on the next step.`;
+}
 
 export const AGENT_ZFS_MOVED_MESSAGE =
   'ZFS is no longer read through the agent. Add this machine as a ZFS node to see its pools.';
