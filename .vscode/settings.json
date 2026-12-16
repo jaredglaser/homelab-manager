@@ -8,6 +8,9 @@
   "files.readonlyInclude": {
     "**/routeTree.gen.ts": true
   },
+  "eslint.options": {
+    "applySuppressions": true
+  },
   "sonarlint.connectedMode.project": {
     "connectionId": "jared-glaser",
     "projectKey": "jared-glaser_homelab-manager"
