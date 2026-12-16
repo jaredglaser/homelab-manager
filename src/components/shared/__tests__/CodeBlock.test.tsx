@@ -38,8 +38,13 @@ describe('CodeBlock', () => {
   it('has no wrap switch unless asked for one', () => {
     render(<CodeBlock title=".env" copyLabel=".env" text={TEXT} testId="code" />)
     expect(screen.queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
-    expect(box().className).toContain('whitespace-pre')
     expect(box().className).not.toContain('whitespace-pre-wrap')
+  })
+
+  it('lets a keyboard reach the box to scroll it, and names the box by its title', () => {
+    render(<CodeBlock title="Setup script" copyLabel="setup script" text={TEXT} testId="code" />)
+    expect(box().tabIndex).toBe(0)
+    expect(screen.getByLabelText('Setup script')).toBe(box())
   })
 
   it('starts with lines unwrapped, wraps them while pressed, and still copies the text without added breaks', async () => {

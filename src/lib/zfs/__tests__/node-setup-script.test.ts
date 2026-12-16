@@ -593,7 +593,6 @@ describe('pasted text', () => {
     expect([lines[0], lines[1], lines.at(-3), lines.at(-2), lines.at(-1)]).toEqual(["sh <<'HLM_SETUP'", '{', '} </dev/null', 'HLM_SETUP', '']);
   });
 
-  /** Names and addresses the form accepts, out to their longest. */
   function* inputs(): Generator<SetupScriptInput> {
     let seed = 7;
     const next = (max: number) => {

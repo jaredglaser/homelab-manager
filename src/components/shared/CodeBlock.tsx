@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { TextWrap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -19,10 +19,11 @@ interface CodeBlockProps {
 
 export function CodeBlock({ title, text, copyLabel, wrapToggle = false, testId }: CodeBlockProps) {
   const [wrap, setWrap] = useState(false)
+  const titleId = useId()
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold">{title}</span>
+        <span id={titleId} className="text-xs font-semibold">{title}</span>
         <div className="flex shrink-0 items-center gap-1">
           {wrapToggle && (
             <Tooltip>
@@ -51,6 +52,8 @@ export function CodeBlock({ title, text, copyLabel, wrapToggle = false, testId }
           'max-h-[300px] overflow-auto rounded border border-border bg-level1 p-3 font-mono text-xs text-foreground',
           wrap ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre',
         )}
+        tabIndex={0}
+        aria-labelledby={titleId}
         data-testid={testId}
       >
         {text}
