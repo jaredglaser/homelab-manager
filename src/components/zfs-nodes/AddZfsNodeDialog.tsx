@@ -42,11 +42,15 @@ export function zfsProbeFailureMessage(node: Pick<ZfsNodeSummary, 'name' | 'port
 
 const ZFS_NODE_FORM_DEFAULTS: ZfsNodeFormValues = { name: '', address: '', port: '22', allowedFrom: '' }
 
-const ZFS_NODE_FIELD_LABELS: Readonly<Record<string, string>> = {
+const ZFS_NODE_FIELD_LABELS: Readonly<Record<keyof ZfsNodeFormValues, string>> = {
   name: 'Name',
   address: 'Address',
   port: 'SSH port',
   allowedFrom: 'Worker address',
+}
+
+function isFormField(field: string): field is keyof ZfsNodeFormValues {
+  return Object.hasOwn(ZFS_NODE_FIELD_LABELS, field)
 }
 
 type Step =
@@ -116,8 +120,8 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
     },
     onError: (err) => {
       const refusal = serverFailureCopy(err, { labels: ZFS_NODE_FIELD_LABELS, fallback: ZFS_NODE_ADD_FAILED_MESSAGE })
-      if (refusal.field && refusal.field in ZFS_NODE_FIELD_LABELS) {
-        form.setError(refusal.field as keyof ZfsNodeFormValues, { type: 'server', message: refusal.message })
+      if (refusal.field && isFormField(refusal.field)) {
+        form.setError(refusal.field, { type: 'server', message: refusal.message })
       } else {
         setFormError(refusal.message)
       }

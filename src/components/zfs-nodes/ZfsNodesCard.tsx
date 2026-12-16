@@ -111,22 +111,27 @@ function NodeRow({
   )
 }
 
-function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onClose: () => void }) {
+function SetupScriptBody({ node }: { node: ZfsNodeSummary }) {
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['zfs-node-setup-script', node?.id],
-    queryFn: () => getZfsNodeSetupScript({ data: { id: node!.id } }),
-    enabled: node !== null,
+    queryKey: ['zfs-node-setup-script', node.id],
+    queryFn: () => getZfsNodeSetupScript({ data: { id: node.id } }),
   })
+  return (
+    <DialogBody className="pt-1">
+      {isLoading && <Spinner className="size-4" />}
+      {isError && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_SCRIPT_FAILED_MESSAGE}</p>}
+      {data && <SetupScript name={node.name} script={data.setupScript} />}
+      {data === null && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_REMOVED_MESSAGE}</p>}
+    </DialogBody>
+  )
+}
+
+function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onClose: () => void }) {
   return (
     <Dialog open={node !== null} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent className={SETUP_SCRIPT_DIALOG_WIDTH}>
         <DialogTitle>Setup script for {node?.name}</DialogTitle>
-        <DialogBody className="pt-1">
-          {isLoading && <Spinner className="size-4" />}
-          {isError && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_SCRIPT_FAILED_MESSAGE}</p>}
-          {data && node && <SetupScript name={node.name} script={data.setupScript} />}
-          {data === null && <p role="alert" className="text-sm text-destructive">{ZFS_NODE_REMOVED_MESSAGE}</p>}
-        </DialogBody>
+        {node && <SetupScriptBody node={node} />}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Close</Button>
         </DialogFooter>
