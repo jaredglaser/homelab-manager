@@ -93,10 +93,11 @@ function declaredMethod(call: ts.CallExpression): Declared['method'] {
   const options = call.arguments.at(0);
   if (!options || !ts.isObjectLiteralExpression(options)) return 'unset';
   for (const prop of options.properties) {
-    if (ts.isPropertyAssignment(prop) && prop.name.getText() === 'method' && ts.isStringLiteral(prop.initializer)) {
-      const value = prop.initializer.text;
-      if (value === 'GET' || value === 'POST') return value;
-    }
+    if (!ts.isPropertyAssignment(prop) || !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) continue;
+    if (prop.name.text !== 'method') continue;
+    let value = prop.initializer;
+    while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
+    if (ts.isStringLiteral(value) && (value.text === 'GET' || value.text === 'POST')) return value.text;
   }
   return 'unset';
 }
@@ -135,4 +136,20 @@ describe('server function methods and roles', () => {
     expect(await declaredMethodsAndRoles()).toEqual(EXPECTED);
   });
 
+  it('reads a method in every form local/endpoint-auth accepts, and nothing else', () => {
+    const methodOf = (options: string) => {
+      const source = ts.createSourceFile('fixture.ts', `createServerFn(${options})`, ts.ScriptTarget.Latest, true);
+      const statement = source.statements[0] as ts.ExpressionStatement;
+      return declaredMethod(statement.expression as ts.CallExpression);
+    };
+    expect(methodOf("{ method: 'GET' }")).toBe('GET');
+    expect(methodOf("{ method: 'POST' as const }")).toBe('POST');
+    expect(methodOf("{ method: 'POST' satisfies Method }")).toBe('POST');
+    expect(methodOf("{ 'method': 'POST' }")).toBe('POST');
+    expect(methodOf("{ ['method']: 'POST' }")).toBe('unset');
+    expect(methodOf("{ method: 'post' }")).toBe('unset');
+    expect(methodOf('{ method: someMethod }')).toBe('unset');
+    expect(methodOf('{ method }')).toBe('unset');
+    expect(methodOf('')).toBe('unset');
+  });
 });
