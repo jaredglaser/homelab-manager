@@ -20,6 +20,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
         agentOutOfDate: false,
         failure: null,
         update: null,
+        enrollment: null,
         checkedAt: '2026-03-01T00:00:00.000Z',
         ...overrides,
       },
@@ -50,6 +51,31 @@ describe('agent inventory wire schema', () => {
     for (const update of rejected) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ update })).success, JSON.stringify(update)).toBe(false);
     }
+  });
+
+  it('carries a running, finished, errored and interrupted enrollment, and rejects one this build cannot show', () => {
+    const at = '2026-12-16T10:00:00.000Z';
+    const accepted = [
+      { state: 'running', at },
+      { state: 'interrupted', at },
+      { state: 'errored', at },
+      { state: 'done', at, result: { ok: true, agentUrl: 'https://192.168.1.10:9090', enrolledOverPlainHttp: true, firstVerification: false } },
+      { state: 'done', at, result: { ok: false, code: 'plaintext_confirmation_required', message: '' } },
+    ];
+    for (const enrollment of accepted) {
+      expect(zAgentInventorySnapshotWire.safeParse(snapshot({ enrollment })).success, JSON.stringify(enrollment)).toBe(true);
+    }
+    const rejected = [
+      { state: 'paused', at },
+      { state: 'done', at },
+      { state: 'done', at, result: { ok: true, agentUrl: 'https://192.168.1.10:9090' } },
+      { state: 'done', at, result: { ok: false, code: 'from_a_newer_build', message: '' } },
+    ];
+    for (const enrollment of rejected) {
+      expect(zAgentInventorySnapshotWire.safeParse(snapshot({ enrollment })).success, JSON.stringify(enrollment)).toBe(false);
+    }
+    const { enrollment: _omitted, ...entryWithoutEnrollment } = snapshot().entries[0];
+    expect(zAgentInventorySnapshotWire.safeParse({ entries: [entryWithoutEnrollment], sweptAt: null }).success).toBe(false);
   });
 
   it('accepts every status the inventory can report', () => {

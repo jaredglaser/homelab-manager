@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { HOST_PROBE_FAILURE_CODES } from '@/lib/errors/host-failure-copy';
-import { AGENT_UPDATE_STALE_AFTER_MS, buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
+import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 
 const NOW = new Date('2026-03-01T00:00:00Z');
 
@@ -22,6 +22,7 @@ function host(overrides: Partial<ManagedHost> = {}): ManagedHost {
     updatedAt: NOW,
     lastSweptAt: NOW,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   };
 }
@@ -78,5 +79,33 @@ describe('agent update on the inventory entry', () => {
     expect(AGENT_UPDATE_STALE_AFTER_MS).toBe(10 * 60_000);
     expect(entry('2026-11-27T10:09:59.999Z')).toEqual({ state: 'running', at: '2026-11-27T10:00:00.000Z' });
     expect(entry('2026-11-27T10:10:00.000Z')).toEqual({ state: 'errored', at: '2026-11-27T10:10:00.000Z' });
+  });
+});
+
+describe('certificate enrollment on the inventory entry', () => {
+  it('sends the stored enrollment with its time as an ISO string, and none when the host has none', () => {
+    const at = new Date('2026-12-16T10:00:00.123Z');
+    const now = new Date('2026-12-16T10:01:00Z');
+    const result = { ok: true as const, agentUrl: 'https://192.168.1.10:9090', enrolledOverPlainHttp: false, firstVerification: true };
+    expect(buildStoredAgentInventoryEntry(host({ tlsEnrollment: { state: 'running', at } }), now).enrollment).toEqual({
+      state: 'running',
+      at: '2026-12-16T10:00:00.123Z',
+    });
+    expect(buildStoredAgentInventoryEntry(host({ tlsEnrollment: { state: 'done', at, result } }), now).enrollment).toEqual({
+      state: 'done',
+      at: '2026-12-16T10:00:00.123Z',
+      result,
+    });
+    expect(buildStoredAgentInventoryEntry(host()).enrollment).toBeNull();
+  });
+
+  it('reads a running enrollment older than the stale bound as errored, ending at the bound, and leaves an update on the same host alone', () => {
+    const at = new Date('2026-12-16T10:00:00.000Z');
+    const entry = (now: string) =>
+      buildStoredAgentInventoryEntry(host({ tlsEnrollment: { state: 'running', at }, agentUpdate: { state: 'running', at: new Date(now) } }), new Date(now));
+    expect(TLS_ENROLLMENT_STALE_AFTER_MS).toBe(15 * 60_000);
+    expect(entry('2026-12-16T10:14:59.999Z').enrollment).toEqual({ state: 'running', at: '2026-12-16T10:00:00.000Z' });
+    expect(entry('2026-12-16T10:15:00.000Z').enrollment).toEqual({ state: 'errored', at: '2026-12-16T10:15:00.000Z' });
+    expect(entry('2026-12-16T10:15:00.000Z').update).toEqual({ state: 'running', at: '2026-12-16T10:15:00.000Z' });
   });
 });

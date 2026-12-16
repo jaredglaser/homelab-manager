@@ -21,6 +21,7 @@ function snapshot(id: number): AgentInventorySnapshot {
         agentOutOfDate: false,
         failure: null,
         update: null,
+        enrollment: null,
         checkedAt: new Date().toISOString(),
       },
     ],

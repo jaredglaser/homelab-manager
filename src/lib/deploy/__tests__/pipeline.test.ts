@@ -93,6 +93,7 @@ const testHost: ManagedHost = {
   updatedAt: new Date(),
   lastSweptAt: null,
   agentUpdate: null,
+  tlsEnrollment: null,
 };
 
 const testRequest: DeployRequest = {

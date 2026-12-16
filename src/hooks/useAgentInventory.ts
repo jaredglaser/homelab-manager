@@ -1,10 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { listAgentsInventory, updateAgent } from '@/data/hosts/functions'
-import type { AgentInventoryEntry, UpdateAgentResult } from '@/data/hosts/functions'
-import type { AgentUpdateResult } from '@/lib/hosts/agent-inventory'
+import { listAgentsInventory, rotateHostTls, updateAgent } from '@/data/hosts/functions'
+import type { AgentInventoryEntry, RotateHostTlsResult, UpdateAgentResult } from '@/data/hosts/functions'
+import type { AgentUpdateResult, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import { ENROLLMENT_START_FAILED_MESSAGE, enrollmentRowFeedback, type EndedTlsEnrollment } from '@/lib/hosts/enrollment-feedback'
 import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
-import { serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
+import { DASHBOARD_UNREACHABLE_MESSAGE, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { useMuxChannel } from '@/lib/mux/use-mux-channel'
 import { agentInventoryChannel } from '@/lib/channels/agent-inventory'
 import { useToast } from '@/hooks/toastAtom'
@@ -22,7 +24,7 @@ export const AGENT_UPDATE_ERRORED_MESSAGE =
   "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
 
 export type AgentRowFeedback = {
-  severity: 'success' | 'info' | 'error'
+  severity: 'success' | 'info' | 'warning' | 'error'
   message: string
 }
 
@@ -74,6 +76,59 @@ function endedUpdateToast(entry: AgentInventoryEntry | undefined, startedAt: str
   return null
 }
 
+function isEnrollmentStart(value: unknown): value is RotateHostTlsResult {
+  if (typeof value !== 'object' || value === null || !('started' in value)) return false
+  if (!('at' in value) || typeof value.at !== 'string') return false
+  if (value.started === true) return true
+  return value.started === false && 'code' in value && value.code === 'enrollment_already_running'
+}
+
+/** The host cannot work until someone acts on this result: an unverified host whose verification did not succeed, or an agent waiting for the plain HTTP confirmation. */
+function stillNeedsAction(agent: AgentInventoryEntry, enrollment: TlsEnrollmentStatus): boolean {
+  if (enrollment.state === 'running') return false
+  if (enrollment.state !== 'done') return agent.pending
+  if (enrollment.result.ok) return false
+  return agent.pending || enrollment.result.code === 'plaintext_confirmation_required'
+}
+
+/** A finished enrollment only shows when it ended after this tab first saw the row, so a reload shows the row as usual. A result the host still needs action on shows in every tab until the next run. */
+function rowEnrollmentFeedback(agent: AgentInventoryEntry, baselineAt: string | null): TimedFeedback | null {
+  const enrollment = agent.enrollment
+  if (!enrollment) return null
+  if (enrollment.state !== 'running' && enrollment.at === baselineAt && !stillNeedsAction(agent, enrollment)) return null
+  return { ...enrollmentRowFeedback(enrollment, agent), at: enrollment.at }
+}
+
+/** The end of the enrollment that started at `startedAt`. Undefined while it has not ended. */
+function endedEnrollment(entry: AgentInventoryEntry, startedAt: string): EndedTlsEnrollment | undefined {
+  const enrollment = entry.enrollment
+  if (!enrollment || enrollment.state === 'running' || enrollment.at <= startedAt) return undefined
+  return enrollment
+}
+
+function withRunningEnrollment(entries: AgentInventoryEntry[] | undefined, hostId: number, at: string) {
+  return entries?.map((entry) =>
+    entry.id === hostId && (entry.enrollment === null || entry.enrollment.at < at) ? { ...entry, enrollment: { state: 'running' as const, at } } : entry,
+  )
+}
+
+function newest(...candidates: (TimedFeedback | null | undefined)[]): TimedFeedback | undefined {
+  let shown: TimedFeedback | undefined
+  for (const candidate of candidates) {
+    if (candidate && (!shown || candidate.at >= shown.at)) shown = candidate
+  }
+  return shown
+}
+
+export interface EnrollmentOptions {
+  /** Re-points the host: the run enrolls at this address and stores it only when it succeeds. */
+  agentUrl?: string
+  acceptPlaintextEnrollment?: boolean
+}
+
+/** `ended` settles with the run's end from the live host list. It never settles for a host removed mid-run. */
+export type EnrollmentStart = { started: true; ended: Promise<EndedTlsEnrollment> } | { started: false }
+
 function withRunningUpdate(entries: AgentInventoryEntry[] | undefined, hostId: number, at: string) {
   return entries?.map((entry) =>
     entry.id === hostId && (entry.update === null || entry.update.at < at) ? { ...entry, update: { state: 'running' as const, at } } : entry,
@@ -85,10 +140,13 @@ export interface AgentInventoryState {
   isLoading: boolean
   isError: boolean
   updatingHostIds: ReadonlySet<number>
+  enrollingHostIds: ReadonlySet<number>
   feedbackByHost: Record<number, AgentRowFeedback>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: ZfsNodeSummary[] | null
   onUpdate: (hostId: number) => void
+  /** Rejects when the run could not be started. Its progress and result show on the host's row either way. */
+  onEnroll: (hostId: number, options?: EnrollmentOptions) => Promise<EnrollmentStart>
   onRetry: () => void
 }
 
@@ -99,12 +157,30 @@ export function useAgentInventory(): AgentInventoryState {
   const [localByHost, setLocalByHost] = useState<Partial<Record<number, TimedFeedback>>>({})
   const [baselineByHost, setBaselineByHost] = useState<Partial<Record<number, string | null>>>({})
   const startedHereRef = useRef<Partial<Record<number, string>>>({})
+  const [startingEnrollmentByHost, setStartingEnrollmentByHost] = useState<Partial<Record<number, true>>>({})
+  const [enrollmentBaselineByHost, setEnrollmentBaselineByHost] = useState<Partial<Record<number, string | null>>>({})
+  const enrollmentWaitersRef = useRef(new Map<number, { startedAt: string; resolve: (end: EndedTlsEnrollment) => void }>())
 
   const recordBaseline = useCallback((entries: AgentInventoryEntry[]) => {
     setBaselineByHost((prev) => {
       const unseen = entries.filter((entry) => !(entry.id in prev))
       return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry.update?.at ?? null])) }
     })
+    setEnrollmentBaselineByHost((prev) => {
+      const unseen = entries.filter((entry) => !(entry.id in prev))
+      return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry.enrollment?.at ?? null])) }
+    })
+  }, [])
+
+  const settleEnrollmentWaiters = useCallback((entries: AgentInventoryEntry[]) => {
+    for (const [hostId, waiter] of enrollmentWaitersRef.current) {
+      // A host missing from one snapshot may only be missing from a stale one, so it never counts as an end.
+      const entry = entries.find((candidate) => candidate.id === hostId)
+      const end = entry && endedEnrollment(entry, waiter.startedAt)
+      if (end === undefined) continue
+      enrollmentWaitersRef.current.delete(hostId)
+      waiter.resolve(end)
+    }
   }, [])
 
   const { data: zfsNodes } = useZfsNodes()
@@ -113,6 +189,7 @@ export function useAgentInventory(): AgentInventoryState {
     queryFn: async () => {
       const entries = await listAgentsInventory()
       recordBaseline(entries)
+      settleEnrollmentWaiters(entries)
       return entries
     },
   })
@@ -123,6 +200,7 @@ export function useAgentInventory(): AgentInventoryState {
       (snapshot: { entries: AgentInventoryEntry[] }) => {
         recordBaseline(snapshot.entries)
         queryClient.setQueryData(AGENTS_INVENTORY_QUERY_KEY, snapshot.entries)
+        settleEnrollmentWaiters(snapshot.entries)
         for (const entry of snapshot.entries) {
           const startedAt = startedHereRef.current[entry.id]
           const toast = startedAt === undefined ? undefined : endedUpdateToast(entry, startedAt)
@@ -131,20 +209,22 @@ export function useAgentInventory(): AgentInventoryState {
           if (toast !== null) showToast(toast, 'error')
         }
       },
-      [queryClient, recordBaseline, showToast],
+      [queryClient, recordBaseline, settleEnrollmentWaiters, showToast],
     ),
     serviceErrorMessage: 'Agent inventory stream unavailable',
   })
 
   const updatingHostIds = new Set<number>()
+  const enrollingHostIds = new Set<number>()
   const feedbackByHost: Record<number, AgentRowFeedback> = {}
   for (const agent of agents) {
     const baselineAt = agent.id in baselineByHost ? (baselineByHost[agent.id] ?? null) : (agent.update?.at ?? null)
-    const fromRow = rowUpdateFeedback(agent, baselineAt)
-    const local = localByHost[agent.id]
-    const shown = local && (!fromRow || local.at >= fromRow.at) ? local : fromRow
+    const enrollmentBaselineAt =
+      agent.id in enrollmentBaselineByHost ? (enrollmentBaselineByHost[agent.id] ?? null) : (agent.enrollment?.at ?? null)
+    const shown = newest(rowUpdateFeedback(agent, baselineAt), rowEnrollmentFeedback(agent, enrollmentBaselineAt), localByHost[agent.id])
     if (shown) feedbackByHost[agent.id] = { severity: shown.severity, message: shown.message }
     if (pendingByHost[agent.id] || agent.update?.state === 'running') updatingHostIds.add(agent.id)
+    if (startingEnrollmentByHost[agent.id] || agent.enrollment?.state === 'running') enrollingHostIds.add(agent.id)
   }
 
   const setLocal = (hostId: number, feedback: TimedFeedback) => setLocalByHost((prev) => ({ ...prev, [hostId]: feedback }))
@@ -190,14 +270,50 @@ export function useAgentInventory(): AgentInventoryState {
     },
   })
 
+  async function enroll(hostId: number, options: EnrollmentOptions = {}): Promise<EnrollmentStart> {
+    setStartingEnrollmentByHost((prev) => ({ ...prev, [hostId]: true }))
+    setLocalByHost(({ [hostId]: _cleared, ...rest }) => rest)
+    const shownAt = currentEntry(hostId)?.enrollment?.at ?? null
+    setEnrollmentBaselineByHost((prev) => ({ ...prev, [hostId]: shownAt }))
+    try {
+      const result = await rotateHostTls({ data: { hostId, ...options } })
+      // The fetcher resolves a non-Start response (a proxy or login page) as the result instead of rejecting.
+      if (!isEnrollmentStart(result)) throw new Error('The enrollment call answered with something other than a start result', { cause: result })
+      if (!result.started) return { started: false }
+      const ended = new Promise<EndedTlsEnrollment>((resolve) => {
+        enrollmentWaitersRef.current.set(hostId, { startedAt: result.at, resolve })
+      })
+      // The result can reach this tab on the live channel before this answer does.
+      const entries = queryClient.getQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY)
+      const current = entries?.find((entry) => entry.id === hostId)
+      if (current && endedEnrollment(current, result.at) === undefined) {
+        queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunningEnrollment(cached, hostId, result.at))
+      }
+      if (entries) settleEnrollmentWaiters(entries)
+      return { started: true, ended }
+    } catch (err) {
+      // A refused value is shown under its field by the form that sent it.
+      if (!(err instanceof TaggedServerError && err.code === 'invalid_input')) {
+        // The caller words and logs the error it is handed, so this only picks the row's line.
+        const message = err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : ENROLLMENT_START_FAILED_MESSAGE
+        setLocal(hostId, { severity: 'error', message, at: currentEntry(hostId)?.enrollment?.at ?? '' })
+      }
+      throw err
+    } finally {
+      setStartingEnrollmentByHost(({ [hostId]: _done, ...rest }) => rest)
+    }
+  }
+
   return {
     agents,
     isLoading,
     isError,
     updatingHostIds,
+    enrollingHostIds,
     feedbackByHost,
     zfsNodes: zfsNodes ?? null,
     onUpdate: (hostId) => updateMutation.mutate(hostId),
+    onEnroll: enroll,
     onRetry: () => void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY }),
   }
 }

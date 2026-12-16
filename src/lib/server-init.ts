@@ -45,14 +45,17 @@ async function startDeployRecovery(): Promise<void> {
   });
 }
 
-async function startAgentUpdateRecovery(): Promise<void> {
+async function startHostRunRecovery(): Promise<void> {
   const { databaseConnectionManager: dbm } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
-  const { recoverInterruptedAgentUpdates } = await import('@/data/hosts/handlers');
+  const { recoverInterruptedAgentUpdates, recoverInterruptedTlsEnrollments } = await import('@/data/hosts/handlers');
 
   const dbClient = await dbm.getClient(loadDatabaseConfig());
-  await recoverInterruptedAgentUpdates(new HostRepository(dbClient.getPool()), new Date(performance.timeOrigin));
+  const repo = new HostRepository(dbClient.getPool());
+  const processStartedAt = new Date(performance.timeOrigin);
+  await recoverInterruptedAgentUpdates(repo, processStartedAt);
+  await recoverInterruptedTlsEnrollments(repo, processStartedAt);
 }
 
 async function startGitTokenHashBackfill(): Promise<void> {
@@ -159,8 +162,8 @@ export function initServer(): void {
     console.error('[Server] Deploy recovery / watchdog startup failed:', err);
   });
 
-  startAgentUpdateRecovery().catch((err) => {
-    console.error('[Server] Agent update recovery failed:', err);
+  startHostRunRecovery().catch((err) => {
+    console.error('[Server] Agent update and certificate enrollment recovery failed:', err);
   });
 
   startGitTokenHashBackfill().catch((err) => {

@@ -41,6 +41,7 @@ function makeHost(name: string, overrides?: Partial<ManagedHost>): ManagedHost {
     updatedAt: new Date(),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   };
 }

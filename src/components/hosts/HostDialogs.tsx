@@ -46,6 +46,37 @@ export function RemoveDialog({ open, hostName, isRemoving, onConfirm, onClose }:
   )
 }
 
+export const PLAINTEXT_ENROLL_TITLE = 'Enroll over plain HTTP?'
+export const PLAINTEXT_ENROLL_CONFIRM_LABEL = 'Enroll over plain HTTP'
+
+export function plaintextEnrollMessage(hostName: string): string {
+  return `The agent on ${hostName} has no certificate and answers over plain HTTP. The dashboard cannot check that the certificate it gets back comes from this agent, and would trust it from then on. Continue only if you removed the agent's certificate files yourself.`
+}
+
+interface PlaintextEnrollDialogProps {
+  open: boolean
+  hostName: string
+  onConfirm: () => void
+  onClose: () => void
+}
+
+export function PlaintextEnrollDialog({ open, hostName, onConfirm, onClose }: PlaintextEnrollDialogProps) {
+  return (
+    <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
+      <DialogContent className="max-w-md">
+        <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
+        <DialogBody>
+          <DialogDescription className="px-0">{plaintextEnrollMessage(hostName)}</DialogDescription>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onConfirm}>{PLAINTEXT_ENROLL_CONFIRM_LABEL}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 interface EditDialogProps {
   open: boolean
   host: Pick<AgentInventoryEntry, 'id' | 'name' | 'agentUrl'> | null

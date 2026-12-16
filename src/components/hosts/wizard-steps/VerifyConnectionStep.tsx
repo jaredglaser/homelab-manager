@@ -9,12 +9,14 @@ import { DocLink } from '@/components/shared/DocLink'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import type { VerifyStepValues } from '@/components/hosts/add-host-form'
 
+export const VERIFY_KEEPS_RUNNING_MESSAGE = "Verification keeps running if you close this. The result shows on this host's row under Docker hosts."
+
 interface VerifyConnectionStepProps {
   isProvisioning: boolean
   isSubmitting: boolean
   canVerify: boolean
   error: TlsFailureGuidance | null
-  onCancel: () => void
+  onClose: () => void
 }
 
 export default function VerifyConnectionStep({
@@ -22,7 +24,7 @@ export default function VerifyConnectionStep({
   isSubmitting,
   canVerify,
   error,
-  onCancel,
+  onClose,
 }: VerifyConnectionStepProps) {
   const { register, formState: { errors } } = useFormContext<VerifyStepValues>()
 
@@ -47,8 +49,8 @@ export default function VerifyConnectionStep({
       </div>
       <div className="flex items-start justify-end gap-2">
         {isProvisioning && (
-          <Button size="sm" variant="outline" allowWhileBusy onClick={onCancel} data-testid="cancel-provisioning">
-            Cancel
+          <Button size="sm" variant="outline" onClick={onClose} data-testid="close-while-verifying">
+            Close
           </Button>
         )}
         <Button
@@ -61,6 +63,9 @@ export default function VerifyConnectionStep({
           {isProvisioning ? 'Verifying…' : 'Verify Connection'}
         </Button>
       </div>
+      {isProvisioning && (
+        <p className="text-xs text-muted-foreground text-right" role="status">{VERIFY_KEEPS_RUNNING_MESSAGE}</p>
+      )}
 
       {error && (
         <Alert variant="error" className="mt-2">

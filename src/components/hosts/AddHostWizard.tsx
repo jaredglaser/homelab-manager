@@ -45,7 +45,6 @@ interface AddHostWizardProps {
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   /** Settles with a refusal of the agent address, or null. Every other failure arrives as `provisionError`. */
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onCancelVerify: () => void
   onDiscard: () => void
   onClose: () => void
 }
@@ -72,7 +71,6 @@ export default function AddHostWizard({
   pendingHost,
   onCreateHost,
   onVerify,
-  onCancelVerify,
   onDiscard,
   onClose,
 }: AddHostWizardProps) {
@@ -165,7 +163,7 @@ export default function AddHostWizard({
           )}
         </div>
         <div className="flex min-w-0 items-start gap-2">
-          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose} disabled={busy}>
+          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose} disabled={isCreating}>
             Close
           </Button>
           <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
@@ -205,7 +203,7 @@ export default function AddHostWizard({
             isSubmitting={verifyForm.formState.isSubmitting}
             canVerify={!!pendingHost}
             error={provisionError}
-            onCancel={onCancelVerify}
+            onClose={onClose}
           />
         </div>
         {footer(null)}

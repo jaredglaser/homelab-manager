@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 import { parseNullableRowEnum, parseRowEnum, parseRowEnumOr } from '@/lib/database/repositories/row-enum';
-import { AGENT_INVENTORY_NOTIFY_CHANNEL, zAgentUpdateResult } from '@/lib/hosts/agent-inventory';
-import type { AgentUpdateResult, StoredAgentUpdate } from '@/lib/hosts/agent-inventory';
+import { AGENT_INVENTORY_NOTIFY_CHANNEL, zAgentUpdateResult, zTlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
+import type { AgentUpdateResult, StoredAgentUpdate, StoredTlsEnrollment, TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
 import type { HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
 
@@ -49,9 +49,11 @@ export interface ManagedHost {
    */
   lastSweptAt: Date | null;
   agentUpdate: StoredAgentUpdate | null;
+  tlsEnrollment: StoredTlsEnrollment | null;
 }
 
 export type SettledAgentUpdate = { state: 'done'; result: AgentUpdateResult } | { state: 'interrupted' } | { state: 'errored' };
+export type SettledTlsEnrollment = { state: 'done'; result: TlsEnrollmentResult } | { state: 'interrupted' } | { state: 'errored' };
 
 export interface CreateHostInput {
   name: string;
@@ -92,6 +94,9 @@ interface ManagedHostRow {
   agent_update_state: string | null;
   agent_update_result: Record<string, unknown> | null;
   agent_update_at: Date | null;
+  tls_enrollment_state: string | null;
+  tls_enrollment_result: Record<string, unknown> | null;
+  tls_enrollment_at: Date | null;
 }
 
 interface HostIdRow {
@@ -107,12 +112,12 @@ function toFailureRecord(row: ManagedHostRow): HostFailureRecord | null {
   return code === null ? null : { code, detail: row.failure_detail };
 }
 
-const AGENT_UPDATE_STATES = ['running', 'done', 'interrupted', 'errored'] as const;
+const RUN_STATES = ['running', 'done', 'interrupted', 'errored'] as const;
 
 // A row a newer build wrote reads as no update, so one unknown value cannot blank the whole Hosts page.
 function toAgentUpdate(row: ManagedHostRow): StoredAgentUpdate | null {
   if (row.agent_update_state === null || row.agent_update_at === null) return null;
-  const state = parseRowEnumOr('managed_hosts.agent_update_state', row.agent_update_state, AGENT_UPDATE_STATES, null);
+  const state = parseRowEnumOr('managed_hosts.agent_update_state', row.agent_update_state, RUN_STATES, null);
   if (state === null) return null;
   if (state !== 'done') return { state, at: row.agent_update_at };
   const result = zAgentUpdateResult.safeParse(row.agent_update_result);
@@ -126,6 +131,23 @@ function toAgentUpdate(row: ManagedHostRow): StoredAgentUpdate | null {
 /** The agent's own refusal text is broadcast to every viewer, so it is cut like a probe's failure detail. */
 function boundedResult(result: AgentUpdateResult): AgentUpdateResult {
   return result.healthy ? result : { ...result, message: result.message.slice(0, MAX_FAILURE_DETAIL_LENGTH) };
+}
+
+function toTlsEnrollment(row: ManagedHostRow): StoredTlsEnrollment | null {
+  if (row.tls_enrollment_state === null || row.tls_enrollment_at === null) return null;
+  const state = parseRowEnumOr('managed_hosts.tls_enrollment_state', row.tls_enrollment_state, RUN_STATES, null);
+  if (state === null) return null;
+  if (state !== 'done') return { state, at: row.tls_enrollment_at };
+  const result = zTlsEnrollmentResult.safeParse(row.tls_enrollment_result);
+  if (!result.success) {
+    console.error(`[repositories] Unrecognized managed_hosts.tls_enrollment_result for host ${row.id}, read as no enrollment`);
+    return null;
+  }
+  return { state, at: row.tls_enrollment_at, result: result.data };
+}
+
+function boundedEnrollmentResult(result: TlsEnrollmentResult): TlsEnrollmentResult {
+  return result.ok ? result : { ...result, message: result.message.slice(0, MAX_FAILURE_DETAIL_LENGTH) };
 }
 
 function toManagedHost(row: ManagedHostRow): ManagedHost {
@@ -145,6 +167,7 @@ function toManagedHost(row: ManagedHostRow): ManagedHost {
     updatedAt: row.updated_at,
     lastSweptAt: row.last_swept_at,
     agentUpdate: toAgentUpdate(row),
+    tlsEnrollment: toTlsEnrollment(row),
   };
 }
 
@@ -231,6 +254,48 @@ export class HostRepository {
     const result = await this.pool.query<HostIdRow>(
       `UPDATE managed_hosts SET agent_update_state = 'interrupted', agent_update_at = $2
        WHERE agent_update_state = 'running' AND agent_update_at < $1
+       RETURNING id`,
+      [startedBefore, at],
+    );
+    const ids = result.rows.map((row) => row.id);
+    if (ids.length > 0) await this.notifyInventoryChange(ids);
+    return ids;
+  }
+
+  /** False when an enrollment is already running on the host. A running row that started before `runningBefore` has no live run behind it and is taken over. */
+  async claimTlsEnrollment(id: number, startedAt: Date, runningBefore: Date): Promise<boolean> {
+    const result = await this.pool.query<HostIdRow>(
+      `UPDATE managed_hosts SET tls_enrollment_state = 'running', tls_enrollment_result = NULL, tls_enrollment_at = $2
+       WHERE id = $1 AND (tls_enrollment_state IS DISTINCT FROM 'running' OR tls_enrollment_at < $3)
+       RETURNING id`,
+      [id, startedAt, runningBefore],
+    );
+    if (result.rows.length === 0) return false;
+    await this.notifyInventoryChange([id]);
+    return true;
+  }
+
+  /** Ends only the enrollment that started at `startedAt`, so a late write never ends a newer one. */
+  async settleTlsEnrollment(id: number, startedAt: Date, settled: SettledTlsEnrollment, at: Date): Promise<void> {
+    const result = await this.pool.query<HostIdRow>(
+      `UPDATE managed_hosts SET tls_enrollment_state = $3, tls_enrollment_result = $4::jsonb, tls_enrollment_at = $5
+       WHERE id = $1 AND tls_enrollment_state = 'running' AND tls_enrollment_at = $2
+       RETURNING id`,
+      [
+        id,
+        startedAt,
+        settled.state,
+        settled.state === 'done' ? JSON.stringify(boundedEnrollmentResult(settled.result)) : null,
+        at,
+      ],
+    );
+    if (result.rows.length > 0) await this.notifyInventoryChange([id]);
+  }
+
+  async interruptTlsEnrollments(startedBefore: Date, at: Date): Promise<number[]> {
+    const result = await this.pool.query<HostIdRow>(
+      `UPDATE managed_hosts SET tls_enrollment_state = 'interrupted', tls_enrollment_at = $2
+       WHERE tls_enrollment_state = 'running' AND tls_enrollment_at < $1
        RETURNING id`,
       [startedBefore, at],
     );

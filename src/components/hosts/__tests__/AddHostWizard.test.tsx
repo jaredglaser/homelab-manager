@@ -6,6 +6,7 @@ import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import '@/lib/test/testing-library'
 import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
+import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 
 interface WizardProps {
@@ -15,7 +16,6 @@ interface WizardProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onCancelVerify: () => void
   onDiscard: () => void
   onClose: () => void
   resumeName?: string
@@ -39,7 +39,6 @@ function makeProps(overrides?: Partial<WizardProps>): WizardProps {
     pendingHost: makePendingHost(),
     onCreateHost: mock(() => Promise.resolve(null)),
     onVerify: mock(() => Promise.resolve(null)),
-    onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
     onClose: mock(() => undefined),
     ...overrides,
@@ -317,7 +316,7 @@ describe('AddHostWizard', () => {
       expect(onVerify).not.toHaveBeenCalled()
     })
 
-    it('shows a Verifying loading state and a cancel action while provisioning', async () => {
+    it('shows a Verifying loading state, a Close action and the line that the run carries on while provisioning', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
       await enterHostName(user)
@@ -326,31 +325,28 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByRole('button', { name: /Verifying/ })).toBeDefined()
       expect(screen.queryByRole('button', { name: 'Verify Connection' })).toBeNull()
-      expect(screen.getByTestId('cancel-provisioning')).toBeDefined()
+      expect(screen.getByTestId('close-while-verifying').textContent).toBe('Close')
+      expect(VERIFY_KEEPS_RUNNING_MESSAGE).toBe(
+        "Verification keeps running if you close this. The result shows on this host's row under Docker hosts.",
+      )
+      expect(screen.getByRole('status').textContent).toBe(VERIFY_KEEPS_RUNNING_MESSAGE)
     })
 
-    it('cancel button calls onCancelVerify', async () => {
+    it.each([
+      ['a click', (user: TestUser, button: HTMLElement) => user.click(button)],
+      ['the keyboard', (user: TestUser, button: HTMLElement) => activateWithKey(user, button, ' ')],
+    ])('Close while verifying asks the parent to close, on %s, and discards nothing', async (_label, activate) => {
       const user = setupUser()
-      const onCancelVerify = mock(() => undefined)
-      render(<AddHostWizard {...makeProps({ onCancelVerify, isProvisioning: true })} />)
+      const onClose = mock(() => undefined)
+      const onDiscard = mock(() => undefined)
+      render(<AddHostWizard {...makeProps({ onClose, onDiscard, isProvisioning: true })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByTestId('cancel-provisioning'))
-      expect(onCancelVerify).toHaveBeenCalledTimes(1)
-    })
-
-    it('cancel button calls onCancelVerify when activated from the keyboard', async () => {
-      const user = setupUser()
-      const onCancelVerify = mock()
-      render(<AddHostWizard {...makeProps({ onCancelVerify, isProvisioning: true })} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await activateWithKey(user, screen.getByTestId('cancel-provisioning'), ' ')
-      expect(onCancelVerify).toHaveBeenCalledTimes(1)
+      await activate(user, screen.getByTestId('close-while-verifying'))
+      expect(onClose).toHaveBeenCalledTimes(1)
+      expect(onDiscard).not.toHaveBeenCalled()
     })
 
     it('does not show a pubkey display on the verify step: the key lives in the compose', async () => {
@@ -584,12 +580,21 @@ describe('AddHostWizard', () => {
       expect(onDiscard).not.toHaveBeenCalled()
     })
 
-    it.each([
-      ['the host is being created', { isCreating: true }],
-      ['a verification runs', { isProvisioning: true }],
-    ])('is disabled while %s', (_label, overrides) => {
-      render(<AddHostWizard {...makeProps(overrides)} />)
+    it('is disabled while the host is being created', () => {
+      render(<AddHostWizard {...makeProps({ isCreating: true })} />)
       expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
+    })
+
+    it('stays enabled while a verification runs, and Back and Reset do not', async () => {
+      const user = setupUser()
+      const onClose = mock(() => undefined)
+      const view = render(<AddHostWizard {...makeProps({ onClose })} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      view.rerender(<AddHostWizard {...makeProps({ onClose, isProvisioning: true })} />)
+      for (const name of ['Back', 'Reset']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onClose).toHaveBeenCalledTimes(1)
     })
   })
 
@@ -1095,18 +1100,18 @@ describe('AddHostWizard', () => {
     })
 
     describe('Verify step while provisioning', () => {
-      it('disables both agent fields and shows Cancel only while provisioning', async () => {
+      it('disables both agent fields and shows the step\'s Close only while provisioning', async () => {
         const user = setupUser()
         const view = render(<AddHostWizard {...makeProps()} />)
         await enterHostName(user)
         await advanceToVerify(user)
         expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').disabled).toBe(false)
         expect(screen.getByLabelText<HTMLInputElement>('Agent port').disabled).toBe(false)
-        expect(screen.queryAllByTestId('cancel-provisioning').length).toBe(0)
+        expect(screen.queryAllByTestId('close-while-verifying').length).toBe(0)
         view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
         expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').disabled).toBe(true)
         expect(screen.getByLabelText<HTMLInputElement>('Agent port').disabled).toBe(true)
-        expect(screen.getByTestId('cancel-provisioning').textContent).toBe('Cancel')
+        expect(screen.getByTestId('close-while-verifying').textContent).toBe('Close')
       })
 
       it('shows the re-run hint only when retrying can help', async () => {

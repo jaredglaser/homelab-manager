@@ -68,6 +68,7 @@ function mockHost(overrides: Partial<ManagedHost> & Pick<ManagedHost, 'id' | 'na
     updatedAt: new Date(0),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   };
 }

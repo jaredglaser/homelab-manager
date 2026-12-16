@@ -51,6 +51,12 @@ describe('tlsFailureCopy', () => {
     );
   });
 
+  it('tells the user who meets an unconfirmed plain HTTP agent where the confirmation is asked', () => {
+    expect(tlsFailureMessage('plaintext_confirmation_required', 'internal detail')).toBe(
+      'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use. Run Rotate TLS on this host and confirm when asked.',
+    );
+  });
+
   it('appends the detail only where it carries the diagnosis', () => {
     expect(tlsFailureMessage('unexpected_agent_response', 'the agent said no')).toContain('the agent said no');
     expect(tlsFailureMessage('no_keypair', 'internal detail')).not.toContain('internal detail');

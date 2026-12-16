@@ -98,7 +98,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   plaintext_confirmation_required: {
     headline: 'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use.',
-    fix: 'Confirm the enrollment to continue, then compare the fingerprint it reports with the one the agent prints at startup (docker logs hlm-agent).',
+    fix: 'Run Rotate TLS on this host and confirm when asked.',
     retryUseless: false,
     includeDetail: false,
   },

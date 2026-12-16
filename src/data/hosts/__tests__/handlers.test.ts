@@ -4,8 +4,8 @@ import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
 import { getAgentImage } from '@/lib/hosts/host-utils';
 import type { JWK } from 'jose';
-import type { HostHandlerDeps, HostRepo, KeypairsDep, UpdateAgentDeps } from '../handlers';
-import type { SettledAgentUpdate } from '@/lib/database/repositories/host-repository';
+import type { HostHandlerDeps, HostRepo, KeypairsDep, RotateHostTlsDeps, UpdateAgentDeps } from '../handlers';
+import type { SettledAgentUpdate, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
 import {
   handleCheckHostHealth,
   handleRemoveHost,
@@ -16,6 +16,7 @@ import {
   handleRotateHostTls,
   handleUpdateAgent,
   recoverInterruptedAgentUpdates,
+  recoverInterruptedTlsEnrollments,
 } from '../handlers';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
 import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
@@ -42,6 +43,7 @@ function mockRow(overrides?: Record<string, unknown>) {
     createdAt: NOW, updatedAt: NOW,
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   };
 }
@@ -59,6 +61,8 @@ function mockRepo(overrides?: Partial<HostRepo>): HostRepo {
     updateAgentInfo: mock(() => Promise.resolve()),
     claimAgentUpdate: mock(() => Promise.resolve(true)),
     settleAgentUpdate: mock(() => Promise.resolve()),
+    claimTlsEnrollment: mock(() => Promise.resolve(true)),
+    settleTlsEnrollment: mock(() => Promise.resolve()),
     ...overrides,
   } as HostRepo;
 }
@@ -368,137 +372,277 @@ describe('handleCreatePendingHost', () => {
 });
 
 describe('handleRotateHostTls', () => {
-  it('re-runs provisioning against the current agent URL and stores the resulting https URL', async () => {
-    const repo = mockRepo({
-      findById: mock(() => Promise.resolve(mockRow({ id: 7, name: 'rot-host', agentUrl: 'https://old:9090', status: 'healthy' }))),
-      update: mock(() => Promise.resolve(mockRow({ id: 7, agentUrl: 'https://new:9090' }))),
-    });
-    const provisionTls = mock(async (_hostName: string, _agentUrl: string) => ({ agentUrl: 'https://new:9090' }));
-    const result = await handleRotateHostTls({ repo, provisionTls, checkHealth: healthyProbe() }, { hostId: 7 });
-    expect(provisionTls).toHaveBeenCalledWith('rot-host', 'https://old:9090', {
-      allowPlaintextEnrollment: false,
-    });
-    expect(repo.update).toHaveBeenCalledWith(7, { agentUrl: 'https://new:9090' });
-    expect(result).toEqual({ ok: true, hostId: 7, agentUrl: 'https://new:9090', enrolledOverPlainHttp: false, fingerprint: '' });
-  });
+  const STARTED = new Date('2026-12-16T10:00:00.000Z');
+  const ENDED = new Date('2026-12-16T10:00:40.000Z');
+  const PROCESS_STARTED = new Date('2026-12-16T09:00:00.000Z');
+  const STALE_BOUND = new Date('2026-12-16T09:45:00.000Z');
+  const STARTED_ANSWER = { hostId: 7, at: STARTED.toISOString(), started: true } as const;
 
-  it('provisions against an explicit agentUrl override and persists only the flipped https URL', async () => {
-    const repo = mockRepo({
-      findById: mock(() => Promise.resolve(mockRow({ id: 7, name: 'rot-host', agentUrl: 'https://old:9090', status: 'healthy' }))),
-      update: mock(() => Promise.resolve(mockRow({ id: 7, agentUrl: 'https://new:9090' }))),
-    });
-    const provisionTls = mock(async (_hostName: string, _agentUrl: string) => ({ agentUrl: 'https://new:9090' }));
-    const result = await handleRotateHostTls({ repo, provisionTls, checkHealth: healthyProbe() }, { hostId: 7, agentUrl: 'http://candidate:9090' });
-    expect(provisionTls).toHaveBeenCalledWith('rot-host', 'http://candidate:9090', {
-      allowPlaintextEnrollment: false,
-    });
-    expect(repo.update).toHaveBeenCalledWith(7, { agentUrl: 'https://new:9090' });
-    expect(result).toEqual({ ok: true, hostId: 7, agentUrl: 'https://new:9090', enrolledOverPlainHttp: false, fingerprint: '' });
-  });
+  function verifiedHost(overrides?: Record<string, unknown>) {
+    return mockRow({ id: 7, name: 'rot-host', agentUrl: 'https://old:9090', status: 'healthy', ...overrides });
+  }
 
-  it('never writes the row when provisioning with an agentUrl override fails', async () => {
-    const repo = mockRepo({
-      findById: mock(() => Promise.resolve(mockRow({ id: 7, name: 'rot-host', agentUrl: 'https://working:9090' }))),
-    });
-    const deps = {
-      repo,
-      checkHealth: healthyProbe(),
-      provisionTls: mock(async (_hostName: string, _agentUrl: string) => {
-        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from its row under Docker hosts on the Hosts page.');
-      }),
-    };
-    await expect(handleRotateHostTls(deps, { hostId: 7, agentUrl: 'http://candidate:9090' })).rejects.toThrow(/TLS provisioning failed/);
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(repo.delete).not.toHaveBeenCalled();
-  });
-
-  it('propagates an uncoded provisioning error without touching the host record', async () => {
-    const repo = mockRepo();
-    const deps = {
-      repo,
-      checkHealth: healthyProbe(),
-      provisionTls: mock(async () => {
-        throw new Error('TLS provisioning failed: the agent could not be reached to create its certificate (unreachable). Fix the agent, then re-run TLS provisioning from its row under Docker hosts on the Hosts page.');
-      }),
-    };
-    await expect(handleRotateHostTls(deps, { hostId: 1 })).rejects.toThrow(/TLS provisioning failed/);
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(repo.delete).not.toHaveBeenCalled();
-  });
-
-  it('returns the failure code as data instead of throwing, so the UI can map it', async () => {
-    const repo = mockRepo();
-    const deps = {
-      repo,
-      checkHealth: healthyProbe(),
-      provisionTls: mock(async () => {
-        throw new TlsProvisionFailure('signature_invalid', 'the agent does not trust this keypair');
-      }),
-    };
-    expect(await handleRotateHostTls(deps, { hostId: 1 })).toEqual({
-      ok: false,
-      code: 'signature_invalid',
-      message: 'the agent does not trust this keypair',
-    });
-    expect(repo.update).not.toHaveBeenCalled();
-  });
-
-  it('re-probes the rotated host and records its verdict, so a cause about the old certificate does not outlive the rotation', async () => {
-    let row = mockRow({
-      id: 7,
-      name: 'rot-host',
-      status: 'unhealthy',
-      agentUrl: 'https://old:9090',
-      failure: { code: 'certificate-rejected', detail: 'self signed certificate' },
-    });
-    const updateHealth = mock(() => Promise.resolve());
-    const repo = mockRepo({
+  function enrollmentRepo(host: ReturnType<typeof mockRow>, overrides?: Partial<HostRepo>) {
+    let row = host;
+    return mockRepo({
       findById: mock(() => Promise.resolve(row)),
       update: mock((id: number, fields: { agentUrl?: string }) => {
         row = { ...row, id, ...fields };
         return Promise.resolve(row);
       }),
-      updateHealth,
+      ...overrides,
     });
-    const checkHealth = healthyProbe();
-    const provisionTls = mock(() => Promise.resolve({ agentUrl: 'https://new:9090' }));
+  }
 
-    await handleRotateHostTls({ repo, provisionTls, checkHealth }, { hostId: 7 });
+  function enrollmentDeps(overrides: Partial<RotateHostTlsDeps> = {}) {
+    const tasks: Array<() => Promise<void>> = [];
+    const clock = [STARTED, ENDED];
+    const deps: RotateHostTlsDeps = {
+      repo: enrollmentRepo(verifiedHost()),
+      checkHealth: healthyProbe(),
+      provisionTls: mock(async (_hostName: string, _agentUrl: string) => ({ agentUrl: 'https://new:9090' })),
+      sleep: () => Promise.resolve(),
+      now: () => clock.shift() ?? ENDED,
+      processStartedAt: PROCESS_STARTED,
+      runDetached: (task) => { tasks.push(task); },
+      ...overrides,
+    };
+    return { deps, tasks };
+  }
 
-    expect(checkHealth).toHaveBeenCalledWith('https://new:9090', 'rot-host');
+  function settledWith(deps: RotateHostTlsDeps): SettledTlsEnrollment {
+    return (deps.repo.settleTlsEnrollment as ReturnType<typeof mock>).mock.calls[0]?.[2] as SettledTlsEnrollment;
+  }
+
+  it('answers as soon as it holds the row, before it reaches the agent, and records the result on the row when it ends', async () => {
+    const { deps, tasks } = enrollmentDeps();
+    const answer = await handleRotateHostTls(deps, { hostId: 7 });
+    expect(answer).toEqual(STARTED_ANSWER);
+    expect(deps.repo.claimTlsEnrollment).toHaveBeenCalledWith(7, STARTED, STALE_BOUND);
+    expect(deps.provisionTls).not.toHaveBeenCalled();
+    expect(deps.repo.settleTlsEnrollment).not.toHaveBeenCalled();
+    expect(tasks).toHaveLength(1);
+
+    await tasks[0]();
+    expect(deps.provisionTls).toHaveBeenCalledWith('rot-host', 'https://old:9090', { allowPlaintextEnrollment: false });
+    expect(deps.repo.update).toHaveBeenCalledWith(7, { agentUrl: 'https://new:9090' });
+    expect(deps.repo.settleTlsEnrollment).toHaveBeenCalledTimes(1);
+    expect(deps.repo.settleTlsEnrollment).toHaveBeenCalledWith(
+      7,
+      STARTED,
+      { state: 'done', result: { ok: true, agentUrl: 'https://new:9090', enrolledOverPlainHttp: false, firstVerification: false } },
+      ENDED,
+    );
+  });
+
+  it('throws for a host that does not exist, before it claims anything', async () => {
+    const { deps, tasks } = enrollmentDeps({ repo: mockRepo({ findById: mock(() => Promise.resolve(null)) }) });
+    await expect(handleRotateHostTls(deps, { hostId: 999 })).rejects.toThrow('Host with id 999 not found');
+    expect(deps.repo.claimTlsEnrollment).not.toHaveBeenCalled();
+    expect(tasks).toHaveLength(0);
+  });
+
+  it('refuses without reaching the agent while another enrollment holds the row', async () => {
+    const { deps, tasks } = enrollmentDeps({
+      repo: enrollmentRepo(verifiedHost(), { claimTlsEnrollment: mock(() => Promise.resolve(false)) }),
+    });
+    expect(await handleRotateHostTls(deps, { hostId: 7 })).toEqual({
+      hostId: 7,
+      at: STARTED.toISOString(),
+      started: false,
+      code: 'enrollment_already_running',
+    });
+    expect(deps.provisionTls).not.toHaveBeenCalled();
+    expect(deps.repo.settleTlsEnrollment).not.toHaveBeenCalled();
+    expect(tasks).toHaveLength(0);
+  });
+
+  it('enrolls once when two requests for the same host arrive together', async () => {
+    let held = false;
+    const { deps, tasks } = enrollmentDeps({
+      repo: enrollmentRepo(verifiedHost(), {
+        claimTlsEnrollment: mock(() => {
+          const free = !held;
+          held = true;
+          return Promise.resolve(free);
+        }),
+      }),
+    });
+    const answers = await Promise.all([handleRotateHostTls(deps, { hostId: 7 }), handleRotateHostTls(deps, { hostId: 7 })]);
+    expect(answers.map((answer) => answer.started).sort()).toEqual([false, true]);
+    await Promise.all(tasks.map((task) => task()));
+    expect(deps.provisionTls).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a new run take over a running row older than the stale bound, or one that started before this process', async () => {
+    const { deps } = enrollmentDeps({ processStartedAt: new Date('2026-12-16T09:55:00.000Z') });
+    await handleRotateHostTls(deps, { hostId: 7 });
+    expect(deps.repo.claimTlsEnrollment).toHaveBeenCalledWith(7, STARTED, new Date('2026-12-16T09:55:00.000Z'));
+
+    const { deps: longRunning } = enrollmentDeps();
+    await handleRotateHostTls(longRunning, { hostId: 7 });
+    expect(longRunning.repo.claimTlsEnrollment).toHaveBeenCalledWith(7, STARTED, STALE_BOUND);
+  });
+
+  it('provisions against an explicit agentUrl override and persists only the flipped https URL', async () => {
+    const { deps, tasks } = enrollmentDeps();
+    await handleRotateHostTls(deps, { hostId: 7, agentUrl: 'http://candidate:9090' });
+    await tasks[0]();
+    expect(deps.provisionTls).toHaveBeenCalledWith('rot-host', 'http://candidate:9090', { allowPlaintextEnrollment: false });
+    expect(deps.repo.update).toHaveBeenCalledWith(7, { agentUrl: 'https://new:9090' });
+  });
+
+  it('records the failure code on the row and never writes the host when provisioning with an agentUrl override fails', async () => {
+    const { deps, tasks } = enrollmentDeps({
+      provisionTls: mock(() => Promise.reject(new TlsProvisionFailure('signature_invalid', 'the agent does not trust this keypair'))),
+    });
+    await handleRotateHostTls(deps, { hostId: 7, agentUrl: 'http://candidate:9090' });
+    await tasks[0]();
+    expect(settledWith(deps)).toEqual({
+      state: 'done',
+      result: { ok: false, code: 'signature_invalid', message: 'the agent does not trust this keypair' },
+    });
+    expect(deps.repo.update).not.toHaveBeenCalled();
+    expect(deps.repo.delete).not.toHaveBeenCalled();
+    expect(deps.checkHealth).not.toHaveBeenCalled();
+  });
+
+  it('records a missing keypair as no_keypair', async () => {
+    const { deps, tasks } = enrollmentDeps({ provisionTls: mock(() => Promise.reject(missingAgentKeypairError('rot-host'))) });
+    await handleRotateHostTls(deps, { hostId: 7 });
+    await tasks[0]();
+    expect(settledWith(deps)).toMatchObject({ state: 'done', result: { ok: false, code: 'no_keypair' } });
+    expect(deps.repo.update).not.toHaveBeenCalled();
+  });
+
+  it('records an end time after the start when the run ends in the millisecond it started', async () => {
+    const { deps, tasks } = enrollmentDeps({ now: () => STARTED });
+    await handleRotateHostTls(deps, { hostId: 7 });
+    await tasks[0]();
+    expect(deps.repo.settleTlsEnrollment).toHaveBeenCalledWith(7, STARTED, settledWith(deps), new Date(STARTED.getTime() + 1));
+  });
+
+  it('marks the row errored, not interrupted, when the enrollment crashes, and leaves the host as it was', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const { deps, tasks } = enrollmentDeps({ provisionTls: mock(() => Promise.reject(new Error('pool exhausted'))) });
+      await handleRotateHostTls(deps, { hostId: 7 });
+      await tasks[0]();
+      expect(deps.repo.settleTlsEnrollment).toHaveBeenCalledWith(7, STARTED, { state: 'errored' }, ENDED);
+      expect(deps.repo.update).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls[0]?.[0]).toBe('[hosts] The certificate enrollment on rot-host crashed:');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('refuses plain HTTP on a verified host until the request carries the confirmation', async () => {
+    const { deps, tasks } = enrollmentDeps();
+    await handleRotateHostTls(deps, { hostId: 7 });
+    await tasks[0]();
+    expect(deps.provisionTls).toHaveBeenLastCalledWith('rot-host', 'https://old:9090', { allowPlaintextEnrollment: false });
+
+    const { deps: confirmed, tasks: confirmedTasks } = enrollmentDeps({
+      provisionTls: mock(async () => ({ agentUrl: 'https://new:9090', enrolledOverPlainHttp: true })),
+    });
+    await handleRotateHostTls(confirmed, { hostId: 7, acceptPlaintextEnrollment: true });
+    await confirmedTasks[0]();
+    expect(confirmed.provisionTls).toHaveBeenLastCalledWith('rot-host', 'https://old:9090', { allowPlaintextEnrollment: true });
+    expect(settledWith(confirmed)).toEqual({
+      state: 'done',
+      result: { ok: true, agentUrl: 'https://new:9090', enrolledOverPlainHttp: true, firstVerification: false },
+    });
+  });
+
+  it('needs no plain HTTP confirmation for the first verification of a new host', async () => {
+    const { deps, tasks } = enrollmentDeps({
+      repo: enrollmentRepo(verifiedHost({ status: 'pending', agentUrl: 'http://new-host:9090' })),
+    });
+    await handleRotateHostTls(deps, { hostId: 7 });
+    await tasks[0]();
+    expect(deps.provisionTls).toHaveBeenCalledWith('rot-host', 'http://new-host:9090', { allowPlaintextEnrollment: true });
+    expect(settledWith(deps)).toEqual({
+      state: 'done',
+      result: { ok: true, agentUrl: 'https://new:9090', enrolledOverPlainHttp: false, firstVerification: true },
+    });
+  });
+
+  it('re-probes the rotated host and records its verdict, so a cause about the old certificate does not outlive the rotation', async () => {
+    const updateHealth = mock(() => Promise.resolve());
+    const { deps, tasks } = enrollmentDeps({
+      repo: enrollmentRepo(
+        verifiedHost({ status: 'unhealthy', failure: { code: 'certificate-rejected', detail: 'self signed certificate' } }),
+        { updateHealth },
+      ),
+    });
+    await handleRotateHostTls(deps, { hostId: 7 });
+    await tasks[0]();
+    expect(deps.checkHealth).toHaveBeenCalledWith('https://new:9090', 'rot-host');
     expect(updateHealth).toHaveBeenCalledWith(7, { status: 'healthy', failure: null }, 'https://new:9090');
   });
 
-  it('does not probe after a failed rotation', async () => {
-    const repo = mockRepo({
-      findById: mock(() => Promise.resolve(mockRow({ status: 'unhealthy', failure: { code: 'offline', detail: null } }))),
-    });
-    const checkHealth = healthyProbe();
-    await handleRotateHostTls(
-      {
-        repo,
-        checkHealth,
-        provisionTls: mock(() => Promise.reject(new TlsProvisionFailure('signature_invalid', 'the agent does not trust this keypair'))),
-      },
-      { hostId: 1 },
-    );
-    expect(checkHealth).not.toHaveBeenCalled();
+  it('retries the final row write, so one failed write does not leave the row enrolling', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      let writes = 0;
+      const delays: number[] = [];
+      const settleTlsEnrollment = mock(() => (++writes < 3 ? Promise.reject(new Error('connection reset')) : Promise.resolve()));
+      const { deps, tasks } = enrollmentDeps({
+        repo: enrollmentRepo(verifiedHost(), { settleTlsEnrollment }),
+        sleep: (ms) => { delays.push(ms); return Promise.resolve(); },
+      });
+      await handleRotateHostTls(deps, { hostId: 7 });
+      await tasks[0]();
+      expect(settleTlsEnrollment).toHaveBeenCalledTimes(3);
+      expect(delays).toEqual([1000, 2000]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
-  it('maps a missing keypair to no_keypair rather than a throw', async () => {
-    const repo = mockRepo();
-    const deps = {
-      repo,
-      checkHealth: healthyProbe(),
-      provisionTls: mock(async () => {
-        throw missingAgentKeypairError('test-host');
-      }),
-    };
-    const result = await handleRotateHostTls(deps, { hostId: 1 });
-    expect(result).toMatchObject({ ok: false, code: 'no_keypair' });
-    expect(repo.update).not.toHaveBeenCalled();
+  it('gives up after the retries without throwing, leaving the stale bound to free the row', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const settleTlsEnrollment = mock(() => Promise.reject(new Error('connection reset')));
+      const { deps, tasks } = enrollmentDeps({ repo: enrollmentRepo(verifiedHost(), { settleTlsEnrollment }) });
+      await handleRotateHostTls(deps, { hostId: 7 });
+      await tasks[0]();
+      expect(settleTlsEnrollment).toHaveBeenCalledTimes(4);
+      expect(errorSpy.mock.calls.at(-1)?.[0]).toBe(
+        '[hosts] Could not record the end of the certificate enrollment on rot-host, the row reads as stopped after 15 minutes:',
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
+
+describe('recoverInterruptedTlsEnrollments', () => {
+  it('marks every enrollment that started before this process as interrupted', async () => {
+    const infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const interruptTlsEnrollments = mock(() => Promise.resolve([3]));
+      const processStartedAt = new Date('2026-12-16T10:00:00Z');
+      const now = new Date('2026-12-16T10:00:05Z');
+      await recoverInterruptedTlsEnrollments({ interruptTlsEnrollments }, processStartedAt, now);
+      expect(interruptTlsEnrollments).toHaveBeenCalledWith(processStartedAt, now);
+      expect(infoSpy).toHaveBeenCalledWith('[Server] Marked 1 certificate enrollment(s) interrupted by the restart');
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
+  it('says nothing when no enrollment was running', async () => {
+    const infoSpy = spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      await recoverInterruptedTlsEnrollments({ interruptTlsEnrollments: mock(() => Promise.resolve([])) }, new Date(), new Date());
+      expect(infoSpy).not.toHaveBeenCalled();
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+});
+
 describe('handleUpdateHost', () => {
   it('updates agentUrl and returns mapped HostListItem when name is unchanged', async () => {
     const updatedRow = mockRow({ name: 'test-host', agentUrl: 'http://new-url:9090' });

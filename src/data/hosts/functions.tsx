@@ -11,7 +11,7 @@ import {
   type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps,
 } from '@/data/hosts/handlers';
 
-export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult } from '@/data/hosts/handlers';
+export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult, RotateHostTlsResult } from '@/data/hosts/handlers';
 export type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agent-inventory';
 
 async function loadDeps(): Promise<HostHandlerDeps> {
@@ -225,7 +225,7 @@ export const rotateHostKeypair = createServerFn()
     return handleRotateHostKeypair({ ...baseDeps, keypairs: makeKeypairsDep(keypairs) }, data);
   });
 
-export const rotateHostTls = createServerFn()
+export const rotateHostTls = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(rotateHostTlsSchema)
   .handler(async ({ data }): Promise<import('@/data/hosts/handlers').RotateHostTlsResult> => {

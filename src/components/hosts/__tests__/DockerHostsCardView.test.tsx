@@ -13,6 +13,8 @@ import {
 } from '@/components/hosts/DockerHostsCardView'
 import type { AddHostDialogState, DockerHostsCardViewProps } from '@/components/hosts/DockerHostsCardView'
 import { AGENT_UPDATE_AVAILABLE_MESSAGE } from '@/components/hosts/DockerHostRow'
+import { PLAINTEXT_ENROLL_CONFIRM_LABEL, PLAINTEXT_ENROLL_TITLE, plaintextEnrollMessage } from '@/components/hosts/HostDialogs'
+import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
@@ -31,6 +33,7 @@ const makeHost = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry
   agentOutOfDate: false,
   failure: null,
   update: null,
+  enrollment: null,
   checkedAt: '2024-01-01T00:00:00.000Z',
   ...overrides,
 })
@@ -44,6 +47,7 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     isError: false,
     onRetry: mock(() => undefined),
     updatingHostIds: new Set<number>(),
+    enrollingHostIds: new Set<number>(),
     feedbackByHost: {},
     zfsNodes: [],
     onUpdateAgent: mock(() => undefined),
@@ -62,7 +66,6 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     },
     onCreateHost: mock(() => Promise.resolve(null)),
     onVerify: mock(() => Promise.resolve(null)),
-    onCancelVerify: mock(() => undefined),
     onDiscard: mock(() => undefined),
     onRemove: mock(() => undefined),
     removingHostId: null,
@@ -76,7 +79,9 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     keypairRotating: false,
     keypairJwkJson: null,
     onRotateTls: mock(() => undefined),
-    rotatingTlsHostIds: new Set<number>(),
+    plaintextConfirmHost: null,
+    onConfirmPlaintextEnrollment: mock(() => undefined),
+    onCancelPlaintextEnrollment: mock(() => undefined),
     ...overrides,
   }
 }
@@ -583,7 +588,7 @@ describe('DockerHostsCardView host actions', () => {
       render(<DockerHostsCardView {...makeProps({ agents: hosts, onRotateTls })} />)
       await user.click(screen.getByLabelText('Rotate TLS on server2'))
       expect(onRotateTls).toHaveBeenCalledTimes(1)
-      expect(onRotateTls).toHaveBeenCalledWith(2)
+      expect(onRotateTls).toHaveBeenCalledWith(hosts[1])
     })
 
     it('opens the keypair dialog for the second host and asks to load its key', async () => {
@@ -673,7 +678,7 @@ describe('DockerHostsCardView host actions', () => {
     it.each([
       ['a health check is running', { checkingHostIds: new Set([1]) }],
       ['a removal is running', { removingHostId: 1 }],
-      ['a TLS rotation is running', { rotatingTlsHostIds: new Set([1]) }],
+      ['a certificate enrollment is running', { enrollingHostIds: new Set([1]) }],
     ])('disables every button of the host while %s', (_label, overrides) => {
       render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], ...overrides })} />)
       for (const label of labels) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(true)
@@ -682,7 +687,7 @@ describe('DockerHostsCardView host actions', () => {
     it.each([
       ['running a health check', { checkingHostIds: new Set([2]) }],
       ['being removed', { removingHostId: 2 }],
-      ['rotating TLS', { rotatingTlsHostIds: new Set([2]) }],
+      ['enrolling a certificate', { enrollingHostIds: new Set([2]) }],
     ])('leaves the other host\'s buttons enabled while the second host is %s', (_label, overrides) => {
       render(<DockerHostsCardView {...makeProps({ agents: hosts, ...overrides })} />)
       for (const label of labels) expect(screen.getByLabelText(label).hasAttribute('disabled')).toBe(false)
@@ -691,6 +696,45 @@ describe('DockerHostsCardView host actions', () => {
   })
 
   describe('dialogs', () => {
+    describe('plain HTTP enrollment question', () => {
+      const asked = { id: 2, name: 'server2' }
+
+      it('asks about the host it was raised for and hands that host back on confirm', async () => {
+        const user = setupUser()
+        const onConfirmPlaintextEnrollment = mock(() => undefined)
+        const onCancelPlaintextEnrollment = mock(() => undefined)
+        render(<DockerHostsCardView {...makeProps({ agents: hosts, plaintextConfirmHost: asked, onConfirmPlaintextEnrollment, onCancelPlaintextEnrollment })} />)
+        expect(within(confirmDialog()).getByText(PLAINTEXT_ENROLL_TITLE)).toBeDefined()
+        expect(within(confirmDialog()).getByText(plaintextEnrollMessage('server2'))).toBeDefined()
+        await user.click(screen.getByRole('button', { name: PLAINTEXT_ENROLL_CONFIRM_LABEL }))
+        expect(onConfirmPlaintextEnrollment).toHaveBeenCalledTimes(1)
+        expect(onConfirmPlaintextEnrollment).toHaveBeenCalledWith(asked)
+        expect(onCancelPlaintextEnrollment).not.toHaveBeenCalled()
+      })
+
+      it('cancels without confirming', async () => {
+        const user = setupUser()
+        const onConfirmPlaintextEnrollment = mock(() => undefined)
+        const onCancelPlaintextEnrollment = mock(() => undefined)
+        render(<DockerHostsCardView {...makeProps({ agents: hosts, plaintextConfirmHost: asked, onConfirmPlaintextEnrollment, onCancelPlaintextEnrollment })} />)
+        await user.click(screen.getByRole('button', { name: 'Cancel' }))
+        expect(onCancelPlaintextEnrollment).toHaveBeenCalledTimes(1)
+        expect(onConfirmPlaintextEnrollment).not.toHaveBeenCalled()
+      })
+
+      it('waits behind a dialog the user opened meanwhile, so two dialogs are never open at once', async () => {
+        const user = setupUser()
+        const view = render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
+        await user.click(screen.getByLabelText('Remove server1'))
+        view.rerender(<DockerHostsCardView {...makeProps({ agents: hosts, plaintextConfirmHost: asked })} />)
+        expect(screen.getAllByRole('dialog')).toHaveLength(1)
+        expect(within(confirmDialog()).queryByText(PLAINTEXT_ENROLL_TITLE)).toBeNull()
+
+        await user.click(screen.getByRole('button', { name: 'Cancel' }))
+        await waitFor(() => expect(within(confirmDialog()).getByText(PLAINTEXT_ENROLL_TITLE)).toBeDefined())
+      })
+    })
+
     it('closes the remove dialog after Remove is confirmed', async () => {
       const user = setupUser()
       render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
@@ -976,27 +1020,27 @@ describe('DockerHostsCardView host actions', () => {
       return view
     }
 
-    it('keeps the dialog open while a verification runs, and Cancel still stops the run', async () => {
+    it('tells the user a running verification carries on, and closes on Close, Escape and a click outside', async () => {
       const user = setupUser()
-      const onCancelVerify = mock(() => undefined)
       const onCloseAdd = mock(() => undefined)
-      const view = await openVerifyStep(user, wizardProps({ onCancelVerify, onCloseAdd }))
-      view.rerender(<DockerHostsCardView {...wizardProps({ onCancelVerify, onCloseAdd, isProvisioning: true })} />)
+      const view = await openVerifyStep(user, wizardProps({ onCloseAdd }))
+      expect(screen.queryByTestId('close-while-verifying')).toBeNull()
+      expect(screen.queryByText(VERIFY_KEEPS_RUNNING_MESSAGE)).toBeNull()
 
-      await user.keyboard('{Escape}')
-      await user.click(document.querySelectorAll('[data-slot="dialog-backdrop"]')[0])
-      expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
-      expect(onCloseAdd).not.toHaveBeenCalled()
-      expect(screen.getByTestId('step-verify')).toBeDefined()
+      view.rerender(<DockerHostsCardView {...wizardProps({ onCloseAdd, isProvisioning: true })} />)
+      expect(screen.getByText(VERIFY_KEEPS_RUNNING_MESSAGE)).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
+      expect(screen.getByLabelText('Agent host or IP').hasAttribute('disabled')).toBe(true)
+      for (const name of ['Back', 'Reset']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
 
-      const cancel = screen.getByTestId('cancel-provisioning')
-      expect(cancel.hasAttribute('disabled')).toBe(false)
-      await user.click(cancel)
-      expect(onCancelVerify).toHaveBeenCalledTimes(1)
-
-      view.rerender(<DockerHostsCardView {...wizardProps({ onCancelVerify, onCloseAdd })} />)
-      await user.keyboard('{Escape}')
+      const close = screen.getByTestId('close-while-verifying')
+      expect(close.textContent).toBe('Close')
+      await user.click(close)
       expect(onCloseAdd).toHaveBeenCalledTimes(1)
+      await user.keyboard('{Escape}')
+      expect(onCloseAdd).toHaveBeenCalledTimes(2)
+      await user.click(document.querySelectorAll('[data-slot="dialog-backdrop"]')[0])
+      expect(onCloseAdd).toHaveBeenCalledTimes(3)
     })
 
     it('keeps the dialog open on Escape while the host is being created', async () => {

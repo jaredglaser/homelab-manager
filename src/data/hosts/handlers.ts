@@ -1,8 +1,8 @@
-import type { ManagedHost, HostHealthVerdict, HostRepository, SettledAgentUpdate } from '@/lib/database/repositories/host-repository';
+import type { ManagedHost, HostHealthVerdict, HostRepository, SettledAgentUpdate, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
 import { toHostListItem, getAgentImage } from '@/lib/hosts/host-utils';
 import { MissingAgentKeypairError, missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
-import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent, type TlsFailureCode } from '@homelab-manager/agent/types';
+import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
@@ -12,7 +12,7 @@ import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine }
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
-import { AGENT_UPDATE_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult } from '@/lib/hosts/agent-inventory';
+import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult, type TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
 import type { JWK } from 'jose';
 
 export type { HostListItem } from '@/lib/hosts/host-utils';
@@ -93,6 +93,8 @@ export interface HostRepo {
   update(id: number, fields: { name?: string; agentUrl?: string; capabilities?: { docker?: boolean; zfs?: boolean } }): Promise<ManagedHost>;
   claimAgentUpdate(id: number, startedAt: Date, runningBefore: Date): Promise<boolean>;
   settleAgentUpdate(id: number, startedAt: Date, settled: SettledAgentUpdate, at: Date): Promise<void>;
+  claimTlsEnrollment(id: number, startedAt: Date, runningBefore: Date): Promise<boolean>;
+  settleTlsEnrollment(id: number, startedAt: Date, settled: SettledTlsEnrollment, at: Date): Promise<void>;
 }
 
 export interface HostHandlerDeps {
@@ -295,40 +297,78 @@ export async function handleCreatePendingHost(
   };
 }
 
-/**
- * Runs TLS provisioning for a host: the Add Host wizard's first contact, or a
- * re-run for an enrolled host. Failure leaves the host record and its enrolled
- * keypair untouched.
- *
- * An explicit `agentUrl` re-points the host: provisioning runs against it, and
- * only a successful run (which flips the URL to https) is persisted. A failed
- * attempt never writes, so a bad address cannot clobber a working one.
- */
-/**
- * Expected failures come back as data rather than as a throw, so the UI maps a code to its fix
- * instead of matching on prose. A rejected session, a transport failure or a bug still throws.
- */
-export type RotateHostTlsResult =
-  | { ok: true; hostId: number; agentUrl: string; enrolledOverPlainHttp: boolean; fingerprint: string }
-  | { ok: false; code: TlsFailureCode; message: string };
+/** The enrollment itself reports on the host row. `at` orders this answer against the row's own `at`. */
+export type RotateHostTlsResult = { hostId: number; at: string } & (
+  | { started: true }
+  | { started: false; code: 'enrollment_already_running' }
+);
 
+export type RotateHostTlsDeps = HostHandlerDeps & {
+  checkHealth: CheckHealthDep;
+  provisionTls: (
+    hostName: string,
+    agentUrl: string,
+    options: { allowPlaintextEnrollment: boolean },
+  ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean }>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
+  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear an enrollment this process never ran. */
+  processStartedAt?: Date;
+  runDetached?: (task: () => Promise<void>) => void;
+};
+
+/**
+ * Starts TLS provisioning for a host and returns: the Add Host wizard's first contact, or a re-run
+ * for an enrolled host. The run can take minutes, longer than a reverse proxy holds a silent request
+ * open, so its result is recorded on the host row and reaches the page on the inventory channel.
+ *
+ * An explicit `agentUrl` re-points the host: provisioning runs against it, and only a successful run
+ * (which flips the URL to https) is persisted. A failed attempt never writes, so a bad address cannot
+ * clobber a working one, and it leaves the host record and its enrolled keypair untouched.
+ */
 export async function handleRotateHostTls(
-  deps: HostHandlerDeps & {
-    checkHealth: CheckHealthDep;
-    provisionTls: (
-      hostName: string,
-      agentUrl: string,
-      options: { allowPlaintextEnrollment: boolean },
-    ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean; fingerprint?: string }>;
-  },
+  deps: RotateHostTlsDeps,
   data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
 ): Promise<RotateHostTlsResult> {
+  const now = deps.now ?? (() => new Date());
   const host = await deps.repo.findById(data.hostId);
   if (!host) throw new Error(`Host with id ${data.hostId} not found`);
 
+  const startedAt = now();
+  const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
+  const runningBefore = new Date(Math.max(startedAt.getTime() - TLS_ENROLLMENT_STALE_AFTER_MS, processStartedAt.getTime()));
+  if (!(await deps.repo.claimTlsEnrollment(host.id, startedAt, runningBefore))) {
+    return { hostId: host.id, at: startedAt.toISOString(), started: false, code: 'enrollment_already_running' };
+  }
+
+  const runDetached = deps.runDetached ?? ((task) => void task());
+  runDetached(async () => {
+    let settled: SettledTlsEnrollment;
+    try {
+      settled = { state: 'done', result: await runTlsEnrollment(deps, host, data) };
+    } catch (err) {
+      console.error(`[hosts] The certificate enrollment on ${host.name} crashed:`, err);
+      settled = { state: 'errored' };
+    }
+    await settleRun(
+      { sleep: deps.sleep, hostName: host.name, what: 'certificate enrollment', staleAfterMs: TLS_ENROLLMENT_STALE_AFTER_MS },
+      // The page tells this run's end from an earlier result by its time, so a run that fails at once must not end in the millisecond it started.
+      () => deps.repo.settleTlsEnrollment(host.id, startedAt, settled, new Date(Math.max(now().getTime(), startedAt.getTime() + 1))),
+    );
+  });
+  return { hostId: host.id, at: startedAt.toISOString(), started: true };
+}
+
+/** Expected failures are the run's result, so the row maps a code to its fix instead of matching on prose. A bug still throws. */
+async function runTlsEnrollment(
+  deps: RotateHostTlsDeps,
+  host: ManagedHost,
+  data: { agentUrl?: string; acceptPlaintextEnrollment?: boolean },
+): Promise<TlsEnrollmentResult> {
   // A host the wizard is still enrolling has no established trust to protect, so it confirms by existing.
-  const allowPlaintextEnrollment = host.status === 'pending' || data.acceptPlaintextEnrollment === true;
-  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean; fingerprint?: string };
+  const firstVerification = host.status === 'pending';
+  const allowPlaintextEnrollment = firstVerification || data.acceptPlaintextEnrollment === true;
+  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean };
   try {
     provisioned = await deps.provisionTls(host.name, data.agentUrl ?? host.agentUrl, { allowPlaintextEnrollment });
   } catch (err) {
@@ -341,10 +381,9 @@ export async function handleRotateHostTls(
   await reprobeAfterRepair(deps, host.id);
   return {
     ok: true,
-    hostId: host.id,
     agentUrl: provisioned.agentUrl,
     enrolledOverPlainHttp: provisioned.enrolledOverPlainHttp === true,
-    fingerprint: provisioned.fingerprint ?? '',
+    firstVerification,
   };
 }
 
@@ -363,25 +402,22 @@ export type UpdateAgentDeps = HostHandlerDeps & {
 
 const SETTLE_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
-async function settleUpdate(
-  deps: UpdateAgentDeps,
-  host: ManagedHost,
-  startedAt: Date,
-  settled: SettledAgentUpdate,
-  at: Date,
+async function settleRun(
+  run: { sleep?: (ms: number) => Promise<void>; hostName: string; what: 'agent update' | 'certificate enrollment'; staleAfterMs: number },
+  settle: () => Promise<void>,
 ): Promise<void> {
-  const sleep = deps.sleep ?? sleepMs;
+  const sleep = run.sleep ?? sleepMs;
   for (let attempt = 0; ; attempt++) {
     try {
-      await deps.repo.settleAgentUpdate(host.id, startedAt, settled, at);
+      await settle();
       return;
     } catch (err) {
       const message = err instanceof Error ? err.message : err;
       if (attempt >= SETTLE_RETRY_DELAYS_MS.length) {
-        console.error(`[hosts] Could not record the end of the agent update on ${host.name}, the row reads as stopped after ${AGENT_UPDATE_STALE_AFTER_MS / 60_000} minutes:`, message);
+        console.error(`[hosts] Could not record the end of the ${run.what} on ${run.hostName}, the row reads as stopped after ${run.staleAfterMs / 60_000} minutes:`, message);
         return;
       }
-      console.error(`[hosts] Recording the end of the agent update on ${host.name} failed, retrying:`, message);
+      console.error(`[hosts] Recording the end of the ${run.what} on ${run.hostName} failed, retrying:`, message);
       await sleep(SETTLE_RETRY_DELAYS_MS[attempt]);
     }
   }
@@ -409,7 +445,10 @@ export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: n
       console.error(`[hosts] The agent update on ${host.name} crashed:`, err);
       settled = { state: 'errored' };
     }
-    await settleUpdate(deps, host, startedAt, settled, now());
+    await settleRun(
+      { sleep: deps.sleep, hostName: host.name, what: 'agent update', staleAfterMs: AGENT_UPDATE_STALE_AFTER_MS },
+      () => deps.repo.settleAgentUpdate(host.id, startedAt, settled, now()),
+    );
   });
   return { hostId: host.id, at: startedAt.toISOString(), healthy: true, outcome: 'started' };
 }
@@ -588,6 +627,16 @@ export async function recoverInterruptedAgentUpdates(
 ): Promise<void> {
   const ids = await repo.interruptAgentUpdates(processStartedAt, now);
   if (ids.length > 0) console.info(`[Server] Marked ${ids.length} agent update(s) interrupted by the restart`);
+}
+
+/** Startup step, for the same reason as agent updates. An interrupted enrollment may have left the agent on a certificate the manager never stored. */
+export async function recoverInterruptedTlsEnrollments(
+  repo: Pick<HostRepository, 'interruptTlsEnrollments'>,
+  processStartedAt: Date,
+  now: Date = new Date(),
+): Promise<void> {
+  const ids = await repo.interruptTlsEnrollments(processStartedAt, now);
+  if (ids.length > 0) console.info(`[Server] Marked ${ids.length} certificate enrollment(s) interrupted by the restart`);
 }
 
 export interface AgentsInventoryDeps extends HostHandlerDeps {

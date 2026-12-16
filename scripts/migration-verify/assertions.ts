@@ -203,6 +203,75 @@ async function assertManagedHostAgentUpdate(pool: Pool, checks: Checks): Promise
   }
 }
 
+async function assertManagedHostTlsEnrollment(pool: Pool, checks: Checks): Promise<void> {
+  const client = await pool.connect();
+  const accepts = async (state: string | null, result: string | null, at: string | null): Promise<boolean> => {
+    await client.query('SAVEPOINT enrollment_attempt');
+    try {
+      await client.query(
+        `UPDATE managed_hosts SET tls_enrollment_state = $2, tls_enrollment_result = $3::jsonb, tls_enrollment_at = $4 WHERE name = $1`,
+        ['tls-enrollment-host', state, result, at]
+      );
+      return true;
+    } catch (err) {
+      if ((err as { code?: string }).code !== FAILURE_CHECK_VIOLATION) throw err;
+      return false;
+    } finally {
+      await client.query('ROLLBACK TO SAVEPOINT enrollment_attempt');
+    }
+  };
+  const NOW = '2026-12-16T10:00:00Z';
+  const ENROLLED = { ok: true as const, agentUrl: 'https://localhost:9090', enrolledOverPlainHttp: false, firstVerification: true };
+  const RESULT = JSON.stringify(ENROLLED);
+
+  try {
+    await client.query('BEGIN');
+    await client.query(`INSERT INTO managed_hosts (name, agent_url) VALUES ('tls-enrollment-host', 'http://localhost:9090')`);
+    checks.equal('managed_hosts accepts a row with no certificate enrollment', await accepts(null, null, null), true);
+    checks.equal('managed_hosts accepts a running certificate enrollment', await accepts('running', null, NOW), true);
+    checks.equal('managed_hosts accepts an interrupted certificate enrollment', await accepts('interrupted', null, NOW), true);
+    checks.equal('managed_hosts accepts an errored certificate enrollment', await accepts('errored', null, NOW), true);
+    checks.equal('managed_hosts accepts a finished certificate enrollment with its result', await accepts('done', RESULT, NOW), true);
+    checks.equal('managed_hosts rejects a finished certificate enrollment with no result', await accepts('done', null, NOW), false);
+    checks.equal('managed_hosts rejects a running certificate enrollment carrying a result', await accepts('running', RESULT, NOW), false);
+    checks.equal('managed_hosts rejects a certificate enrollment with no time', await accepts('running', null, null), false);
+    checks.equal('managed_hosts rejects a certificate enrollment state outside the set', await accepts('paused', null, NOW), false);
+
+    const repo = new HostRepository({ query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool);
+    const id = Number(((await client.query(`SELECT id FROM managed_hosts WHERE name = 'tls-enrollment-host'`)).rows[0] as { id: number }).id);
+    const startedAt = new Date('2026-12-16T10:00:00.123Z');
+    const endedAt = new Date('2026-12-16T10:00:40.456Z');
+    const longAgo = new Date('2026-12-16T09:00:00Z');
+    checks.equal('a certificate enrollment claims a host with none running', await repo.claimTlsEnrollment(id, startedAt, longAgo), true);
+    checks.equal('a second certificate enrollment is refused while the first runs', await repo.claimTlsEnrollment(id, endedAt, longAgo), false);
+    checks.equal('an agent update still claims a host whose certificate is being enrolled', await repo.claimAgentUpdate(id, startedAt, longAgo), true);
+    await repo.settleTlsEnrollment(id, endedAt, { state: 'interrupted' }, endedAt);
+    checks.equal('a settle for another start time leaves the running enrollment alone', (await repo.findById(id))?.tlsEnrollment?.state, 'running');
+    await repo.settleTlsEnrollment(id, startedAt, { state: 'done', result: ENROLLED }, endedAt);
+    checks.equal(
+      'a settled certificate enrollment reads back with its result and end time',
+      JSON.stringify((await repo.findById(id))?.tlsEnrollment),
+      JSON.stringify({ state: 'done', at: endedAt, result: ENROLLED })
+    );
+    checks.equal('settling an enrollment leaves the agent update on the same host running', (await repo.findById(id))?.agentUpdate?.state, 'running');
+    await repo.claimTlsEnrollment(id, startedAt, longAgo);
+    checks.equal('a running enrollment that started before the given bound is taken over', await repo.claimTlsEnrollment(id, endedAt, endedAt), true);
+    await repo.settleTlsEnrollment(id, endedAt, { state: 'done', result: { ok: false, code: 'unexpected_agent_response', message: 'x'.repeat(2000) } }, endedAt);
+    checks.equal(
+      'a stored enrollment failure message is cut to the failure detail limit',
+      Number(((await client.query(`SELECT char_length(tls_enrollment_result->>'message') AS n FROM managed_hosts WHERE id = ${id}`)).rows[0] as { n: number }).n),
+      MAX_FAILURE_DETAIL_LENGTH
+    );
+    await repo.claimTlsEnrollment(id, startedAt, longAgo);
+    checks.equal('recovery leaves an enrollment that started after the process alone', (await repo.interruptTlsEnrollments(new Date('2026-12-16T09:00:00Z'), endedAt)).length, 0);
+    checks.equal('recovery marks an enrollment that started before the process', JSON.stringify(await repo.interruptTlsEnrollments(endedAt, endedAt)), JSON.stringify([id]));
+    checks.equal('a recovered certificate enrollment reads as interrupted', (await repo.findById(id))?.tlsEnrollment?.state, 'interrupted');
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
 const RELATIVE_EPSILON = 1e-9;
 /** uptime is the slowest counter in the fixture; its bucket AVG trails its LAST by ~29.5. */
 const COUNTER_AVG_MIN_SEPARATION = 1;
@@ -490,6 +559,7 @@ export async function assertSchema(pool: Pool, checks: Checks): Promise<void> {
 
   await assertManagedHostFailureCheck(pool, checks);
   await assertManagedHostAgentUpdate(pool, checks);
+  await assertManagedHostTlsEnrollment(pool, checks);
 
   const zfsHost = await selectRow<{ is_nullable: string }>(
     pool,

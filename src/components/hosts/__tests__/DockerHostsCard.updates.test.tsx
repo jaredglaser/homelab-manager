@@ -20,6 +20,7 @@ const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntr
   agentOutOfDate: false,
   failure: null,
   update: null,
+  enrollment: null,
   checkedAt: '2026-09-25T23:00:00.000Z',
   ...overrides,
 })
