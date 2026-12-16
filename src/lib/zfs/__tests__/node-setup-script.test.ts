@@ -17,11 +17,16 @@ import {
   buildSetupScript,
   buildPathGuard,
   buildSshdDropIn,
+  SETUP_SCRIPT_MAX_LINE,
   ZFS_SSHD_DROP_IN,
+  type SetupScriptInput,
 } from '../node-setup-script';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 
 const PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3uexample';
+const REAL_LENGTH_KEY = `ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${'Q'.repeat(43)}`;
+const FROM_CHARS = 'abcXYZ019.:/*?!,_-';
+const LONGEST_FROM = Array.from({ length: 255 }, (_, index) => FROM_CHARS[index % FROM_CHARS.length]).join('');
 
 let dir: string;
 let dispatcher: string;
@@ -204,8 +209,18 @@ describe('authorized_keys line', () => {
   });
 });
 
+/** What sh runs from the pasted text: the lines inside the heredoc and brace group, with `'a'\` + `'b'` pieces joined as sh joins them. */
+function insideWrapper(pasted: string): string {
+  const lines = pasted.split('\n');
+  const head = lines.slice(0, 2).join('\n');
+  const tail = lines.slice(-3).join('\n');
+  if (head !== "sh <<'HLM_SETUP'\n{" || tail !== '} </dev/null\nHLM_SETUP\n') throw new Error(`Unexpected wrapper:\n${head}\n...\n${tail}`);
+  return `${lines.slice(2, -3).join('\n')}\n`.replaceAll("'\\\n'", '');
+}
+
 describe('setup script', () => {
-  const script = buildSetupScript({ nodeName: 'pve1', publicKey: PUBLIC_KEY, allowedFrom: null });
+  const pasted = buildSetupScript({ nodeName: 'pve1', publicKey: PUBLIC_KEY, allowedFrom: null });
+  const script = insideWrapper(pasted);
 
   test('parses as a POSIX shell script', () => {
     const path = join(dir, 'setup.sh');
@@ -341,8 +356,8 @@ Match all
       'ssh-keygen': 'echo "256 SHA256:scratch root@node (ED25519)"',
     };
 
-    function scratchScript(): string {
-      return script.replace('PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"', `PATH="$PATH:${root}/sbin"`).replaceAll('/usr/local', `${root}/usr/local`).replaceAll('/var/lib/hlm', `${root}/var/lib/hlm`).replaceAll('/etc/ssh', `${root}/etc/ssh`);
+    function scratchScript(text = script): string {
+      return text.replace('PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"', `PATH="$PATH:${root}/sbin"`).replaceAll('/usr/local', `${root}/usr/local`).replaceAll('/var/lib/hlm', `${root}/var/lib/hlm`).replaceAll('/etc/ssh', `${root}/etc/ssh`);
     }
 
     function runSetup(env: Record<string, string> = {}, stubDir = stubs) {
@@ -354,9 +369,26 @@ Match all
       return { code: result.exitCode, stderr: result.stderr.toString(), log: existsSync(log) ? readFileSync(log, 'utf-8') : '' };
     }
 
-    function writeStub(stubDir: string, name: string) {
-      writeFileSync(join(stubDir, name), `#!/bin/sh\n${STUBS[name]}\n`);
+    function writeStub(stubDir: string, name: string, body = STUBS[name]) {
+      writeFileSync(join(stubDir, name), `#!/bin/sh\n${body}\n`);
       chmodSync(join(stubDir, name), 0o755);
+    }
+
+    function stubDirWith(name: string, bodyFor: (stub: string) => string): string {
+      const stubDir = join(dir, name);
+      mkdirSync(stubDir, { recursive: true });
+      for (const stub of Object.keys(STUBS)) writeStub(stubDir, stub, bodyFor(stub));
+      return stubDir;
+    }
+
+    const STILL_OPEN = 'the shell the text was pasted into is still running';
+
+    /** Runs the text as the shell it is pasted into would, then a command after it, which runs only if that shell is still there. */
+    function runPasted(text: string, stubDir = stubs) {
+      const result = Bun.spawnSync(['/bin/sh', '-c', `${scratchScript(text)}echo '${STILL_OPEN}'\n`], {
+        env: { PATH: `${stubDir}:/usr/bin:/bin`, LOG: log },
+      });
+      return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString(), log: existsSync(log) ? readFileSync(log, 'utf-8') : '' };
     }
 
     beforeAll(() => {
@@ -448,6 +480,103 @@ Match all
         rmSync(root, { recursive: true, force: true });
       }
     });
+
+    test('pasted, runs, ends with the fingerprint and leaves the shell it was pasted into open', () => {
+      freshRoot();
+      try {
+        const result = runPasted(pasted);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toBe(`Host key fingerprint: SHA256:scratch\n${STILL_OPEN}\n`);
+        expect(readFileSync(join(root, 'var/lib/hlm/.ssh/authorized_keys'), 'utf-8')).toBe(
+          `${buildAuthorizedKeysLine({ nodeName: 'pve1', publicKey: PUBLIC_KEY, allowedFrom: null }).replace('/usr/local', `${root}/usr/local`)}\n`,
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('pasted as a user who is not root, says how to become root, changes nothing, and leaves the shell open', () => {
+      freshRoot();
+      try {
+        const notRoot = stubDirWith('stubs-not-root', (stub) => (stub === 'id' ? 'echo 1000' : STUBS[stub]));
+        expect(runPasted(pasted, notRoot)).toEqual({
+          code: 0,
+          stdout: `${STILL_OPEN}\n`,
+          stderr: 'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on Ubuntu), then paste it again.\n',
+          log: '',
+        });
+        expect(existsSync(join(root, 'usr/local/libexec/homelab-manager'))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('stopping partway ends only the pasted block, and its message stays on screen', () => {
+      freshRoot();
+      try {
+        const broken = stubDirWith('stubs-broken-sshd', (stub) => (stub === 'sshd' ? 'echo "/etc/ssh/sshd_config line 3: Bad configuration option: BogusDirective" >&2\nexit 255' : STUBS[stub]));
+        const result = runPasted(pasted, broken);
+        expect(result.stdout).toBe(`${STILL_OPEN}\n`);
+        expect(result.stderr).toEndWith('The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.\n');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    // dash reads its script 8 KiB at a time, so only bash, which reads a pipe a byte at a time, shows a command eating the rest.
+    test.each(['/bin/dash', '/bin/bash'].filter((shell) => existsSync(shell)))('a command that reads standard input cannot swallow the rest of the pasted script, with sh as %s', (shell) => {
+      const readingStdin = stubDirWith(`stubs-reading-stdin-${shell.slice(5)}`, (stub) => `cat > /dev/null\n${STUBS[stub]}`);
+      writeStub(readingStdin, 'sh', `exec ${shell} "$@"`);
+      const withoutGroup = pasted.replace("sh <<'HLM_SETUP'\n{\n", "sh <<'HLM_SETUP'\n").replace('} </dev/null\nHLM_SETUP\n', 'HLM_SETUP\n');
+      const cases: [string, string, boolean][] = [['grouped', pasted, true]];
+      if (shell === '/bin/bash') cases.push(['without the group', withoutGroup, false]);
+      for (const [label, text, expected] of cases) {
+        freshRoot();
+        try {
+          const result = runPasted(text, readingStdin);
+          expect({ label, ranToTheEnd: result.stdout === `Host key fingerprint: SHA256:scratch\n${STILL_OPEN}\n` }).toEqual({ label, ranToTheEnd: expected });
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }
+    });
+
+    test('running it again on a node it already set up replaces what it installed and ends with the fingerprint again', () => {
+      freshRoot();
+      try {
+        const first = runPasted(pasted);
+        const installed = ['usr/local/libexec/homelab-manager/zfs-read', 'var/lib/hlm/.ssh/authorized_keys', 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf']
+          .map((path) => readFileSync(join(root, path), 'utf-8'));
+        writeFileSync(join(root, 'var/lib/hlm/.ssh/authorized_keys'), 'a key line someone changed\n');
+        writeFileSync(join(root, 'var/lib/hlm/.ssh/authorized_keys2'), 'a second key file\n');
+        const second = runPasted(pasted);
+        expect(second).toEqual({ ...first, log: second.log });
+        expect(second.stdout).toEndWith(`Host key fingerprint: SHA256:scratch\n${STILL_OPEN}\n`);
+        expect(['usr/local/libexec/homelab-manager/zfs-read', 'var/lib/hlm/.ssh/authorized_keys', 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf']
+          .map((path) => readFileSync(join(root, path), 'utf-8'))).toEqual(installed);
+        expect(existsSync(join(root, 'var/lib/hlm/.ssh/authorized_keys2'))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    test('writes the longest name and worker address in pieces that fit a line, and the node gets the one key line', () => {
+      const input: SetupScriptInput = { nodeName: 'n'.repeat(100), publicKey: REAL_LENGTH_KEY, allowedFrom: LONGEST_FROM };
+      const longest = buildSetupScript(input);
+      const start = longest.indexOf("printf '%s\\n' ");
+      const keyPieces = longest.slice(start, longest.indexOf(' > /var/lib/hlm/.ssh/authorized_keys.new\n', start)).split('\n');
+      expect(keyPieces.length).toBeGreaterThan(3);
+      for (const line of keyPieces) expect({ line, fits: line.length <= SETUP_SCRIPT_MAX_LINE }).toEqual({ line, fits: true });
+      freshRoot();
+      try {
+        expect(runPasted(longest).code).toBe(0);
+        expect(readFileSync(join(root, 'var/lib/hlm/.ssh/authorized_keys'), 'utf-8')).toBe(
+          `${buildAuthorizedKeysLine(input).replace('/usr/local', `${root}/usr/local`)}\n`,
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   test('ends by printing the ed25519 host key fingerprint', () => {
@@ -455,5 +584,42 @@ Match all
     expect(lines.at(-1)).toBe(
       `echo "Host key fingerprint: $(ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"`,
     );
+  });
+});
+
+describe('pasted text', () => {
+  test('wraps the script in a heredoc that runs it in its own sh, so pasting the text runs it', () => {
+    const lines = buildSetupScript({ nodeName: 'pve1', publicKey: PUBLIC_KEY, allowedFrom: null }).split('\n');
+    expect([lines[0], lines[1], lines.at(-3), lines.at(-2), lines.at(-1)]).toEqual(["sh <<'HLM_SETUP'", '{', '} </dev/null', 'HLM_SETUP', '']);
+  });
+
+  /** Names and addresses the form accepts, out to their longest. */
+  function* inputs(): Generator<SetupScriptInput> {
+    let seed = 7;
+    const next = (max: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % max;
+    };
+    const nameChars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+    for (const allowedFrom of [null, '10.0.0.5', '10.0.0.0/24,worker.lan,!10.0.0.9', 'fe80::1', LONGEST_FROM, 'a'.repeat(255), ','.repeat(255)]) {
+      for (const nodeName of ['p', 'pve1', 'n'.repeat(100), '-'.repeat(100)]) {
+        yield { nodeName, publicKey: REAL_LENGTH_KEY, allowedFrom };
+      }
+    }
+    for (let i = 0; i < 300; i++) {
+      const nodeName = Array.from({ length: 1 + next(100) }, () => nameChars[next(nameChars.length)]).join('');
+      const allowedFrom = next(5) === 0 ? null : Array.from({ length: 1 + next(255) }, () => FROM_CHARS[next(FROM_CHARS.length)]).join('');
+      yield { nodeName, publicKey: next(2) === 0 ? REAL_LENGTH_KEY : PUBLIC_KEY, allowedFrom };
+    }
+  }
+
+  test('keeps every line within the limit, with no tab a shell would read as completion, and the key line whole once sh joins it', () => {
+    expect(SETUP_SCRIPT_MAX_LINE).toBe(100);
+    for (const input of inputs()) {
+      const text = buildSetupScript(input);
+      const long = text.split('\n').filter((line) => line.length > SETUP_SCRIPT_MAX_LINE);
+      expect({ input, long, tab: text.includes('\t') }).toEqual({ input, long: [], tab: false });
+      expect(insideWrapper(text)).toContain(`printf '%s\\n' '${buildAuthorizedKeysLine(input)}' > /var/lib/hlm/.ssh/authorized_keys.new\n`);
+    }
   });
 });

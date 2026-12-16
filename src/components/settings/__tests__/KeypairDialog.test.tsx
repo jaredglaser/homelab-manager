@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { setupUser } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import { KeypairDialog } from '@/components/settings/KeypairDialog'
+import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 
 function makeHost(overrides?: Partial<HostListItem>): HostListItem {
@@ -43,6 +44,14 @@ describe('KeypairDialog', () => {
   it('shows the pinned fingerprint so it can be compared with the agent log', () => {
     render(<KeypairDialog {...makeProps({ fingerprint: 'AB:CD:EF' })} />)
     expect(screen.getByTestId('host-fingerprint-display').textContent).toBe('AB:CD:EF')
+  })
+
+  it('shows the public key and fingerprint in code boxes with Copy and no wrap switch', () => {
+    render(<KeypairDialog {...makeProps({ fingerprint: 'AB:CD:EF' })} />)
+    expect(screen.getByTestId('host-pubkey-display').textContent).toBe(OLD_JWK)
+    expect(screen.getByRole('button', { name: 'Copy public key' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Copy certificate fingerprint' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
   })
 
   it('omits the fingerprint when the host has no pinned certificate', () => {

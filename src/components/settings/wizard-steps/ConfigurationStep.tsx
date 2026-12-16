@@ -1,5 +1,5 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import CopyButton from '@/components/settings/CopyButton'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 
 interface ConfigurationStepProps {
   envFile: string
@@ -12,15 +12,7 @@ export default function ConfigurationStep({ envFile }: ConfigurationStepProps) {
         Create this file alongside the compose file, then run <code>docker compose up -d</code>:
       </p>
 
-      <div>
-        <div className="flex items-center justify-between mb-1">
-          <span className="text-xs font-semibold">.env</span>
-          <CopyButton text={envFile} label=".env" />
-        </div>
-        <pre className="p-3 rounded text-xs overflow-x-auto max-h-[300px] bg-level1 text-foreground">
-          {envFile}
-        </pre>
-      </div>
+      <CodeBlock title=".env" copyLabel=".env" text={envFile} />
 
       <Alert variant="info">
         <AlertDescription>

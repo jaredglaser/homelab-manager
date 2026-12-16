@@ -3,7 +3,7 @@ import type { NewZfsNode, ZfsNodeConnection } from '@/lib/database/repositories/
 import { ZfsNodeNameTakenError } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure, ZfsNodeSummary } from '@/lib/zfs/node-state';
 import { createZfsNodeSchema } from '@/data/zfs/schemas';
-import { ZFS_DISPATCH_PATH } from '@/lib/zfs/node-setup-script';
+import { buildSetupScript } from '@/lib/zfs/node-setup-script';
 import { ZfsSshError } from '@/lib/zfs/ssh-transport';
 import { EMPTY_STATUS, FakeZfsTransport, immediateTimer } from '@/lib/test/fake-zfs-ssh';
 import {
@@ -102,7 +102,7 @@ describe('ZFS node handlers', () => {
     const created = await handleCreateZfsNode(d, { name: 'pve1', address: 'pve1.lan', port: 2222, allowedFrom: '10.0.0.5' });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    expect(created.setupScript).toContain(`restrict,command="${ZFS_DISPATCH_PATH}",from="10.0.0.5" ${PUBLIC_KEY} homelab-manager:pve1`);
+    expect(created.setupScript).toBe(buildSetupScript({ nodeName: 'pve1', publicKey: PUBLIC_KEY, allowedFrom: '10.0.0.5' }));
     expect(JSON.stringify(created)).not.toContain('PRIVATE KEY TEXT');
     expect(JSON.stringify(await handleListZfsNodes(d))).not.toContain('PRIVATE KEY TEXT');
     expect((await handleGetZfsNodeSetupScript(d, { id: created.node.id }))?.setupScript).toBe(created.setupScript);

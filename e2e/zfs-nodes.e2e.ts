@@ -1,5 +1,7 @@
 import { test, expect, overrideServerFn } from './fixtures';
-import { AGENT_ZFS_MOVED_MESSAGE, SETUP_SCRIPT_INTRO, connectedMessage, hostKeyConfirmMessage, zfsNodeNotice, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state';
+import type { Locator, Page } from '@playwright/test';
+import { AGENT_ZFS_MOVED_MESSAGE, connectedMessage, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state';
+import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock';
 import { MOCK_HOST_KEY_FINGERPRINT } from '@/lib/mock/functions/zfs.functions';
 
 test.use({ timezoneId: 'UTC' });
@@ -29,6 +31,33 @@ function node(state: ZfsNodeState, lastSuccessAt: number | null = Date.UTC(2026,
   };
 }
 
+async function expectHostKeyLayout(page: Page, name: string) {
+  const confirm = page.getByTestId('zfs-host-key-confirm');
+  await expect(confirm.locator(':scope > *')).toHaveText([hostKeyConfirmPrompt(name), MOCK_HOST_KEY_FINGERPRINT, hostKeyWhereToFind(name).replaceAll('`', '')]);
+  await expect(confirm.locator('code')).toHaveText('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub');
+}
+
+async function openScriptStep(page: Page, name = 'pve1') {
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Add ZFS node' }).click();
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await page.getByLabel('Address', { exact: true }).fill('192.168.1.40');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByTestId('zfs-setup-script')).toBeVisible();
+}
+
+function scrollsSideways(locator: Locator): Promise<string[]> {
+  return locator.evaluate((start) => {
+    const wide: string[] = [];
+    for (let el: Element | null = start; el; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 1) wide.push(`${el.tagName}.${el.getAttribute('data-slot') ?? el.getAttribute('data-testid') ?? ''} ${el.scrollWidth} > ${el.clientWidth}`);
+    }
+    return wide;
+  });
+}
+
+const dialogWidth = async (page: Page) => (await page.locator('[data-slot="dialog-content"]').boundingBox())!.width;
+
 test('adds a ZFS node: setup script, host key confirm, connected', async ({ page }) => {
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Add ZFS node' }).click();
@@ -36,11 +65,11 @@ test('adds a ZFS node: setup script, host key confirm, connected', async ({ page
   await page.getByLabel('Address', { exact: true }).fill('192.168.1.40');
   await page.getByRole('button', { name: 'Next' }).click();
 
-  await expect(page.getByTestId('zfs-setup-intro')).toHaveText(SETUP_SCRIPT_INTRO);
+  await expect(page.getByTestId('zfs-setup-intro')).toHaveText(setupScriptIntro('pve1'));
   await expect(page.getByTestId('zfs-setup-script')).toContainText('restrict,command="/usr/local/libexec/homelab-manager/zfs-read"');
   await page.getByRole('button', { name: 'I ran it, connect' }).click();
 
-  await expect(page.getByTestId('zfs-host-key-confirm')).toHaveText(hostKeyConfirmMessage('pve1', MOCK_HOST_KEY_FINGERPRINT));
+  await expectHostKeyLayout(page, 'pve1');
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.getByTestId('zfs-node-connected')).toHaveText(connectedMessage('pve1', ['rpool', 'tank']));
 });
@@ -60,6 +89,84 @@ for (const width of [390, 1200]) {
     expect(copyBox.y + copyBox.height).toBeLessThanOrEqual(scriptBox.y);
   });
 }
+
+for (const width of [1366, 1440, 1920]) {
+  test(`widens the dialog for the script at ${width} px so every line shows without sideways scroll, and narrows it again for the host key`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openScriptStep(page, 'n'.repeat(100));
+    expect(await dialogWidth(page)).toBe(1024);
+    expect(await scrollsSideways(page.getByTestId('zfs-setup-script'))).toEqual([]);
+    await page.getByRole('button', { name: 'I ran it, connect' }).click();
+    await expect(page.getByTestId('zfs-host-key-confirm')).toBeVisible();
+    expect(await dialogWidth(page)).toBe(672);
+  });
+}
+
+test('shows the setup script from the Hosts page at the same width, with the wrap switch off', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: /^Show setup script for / }).first().click();
+  const script = page.getByTestId('zfs-setup-script');
+  await expect(script).toContainText("sh <<'HLM_SETUP'");
+  expect(await dialogWidth(page)).toBe(1024);
+  expect(await scrollsSideways(script)).toEqual([]);
+  await expect(page.getByRole('button', { name: WRAP_LINES_LABEL })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('puts the wrap switch beside Copy above the script, off, with its name in a tooltip', async ({ page }) => {
+  await openScriptStep(page);
+  const wrap = page.getByRole('button', { name: WRAP_LINES_LABEL });
+  const copy = page.getByRole('button', { name: 'Copy setup script' });
+  await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+  await expect(wrap.locator('svg.lucide-text-wrap')).toBeVisible();
+  const [wrapBox, copyBox, scriptBox] = await Promise.all([wrap.boundingBox(), copy.boundingBox(), page.getByTestId('zfs-setup-script').boundingBox()]);
+  expect(Math.abs(wrapBox!.y - copyBox!.y)).toBeLessThan(2);
+  expect(wrapBox!.x + wrapBox!.width).toBeLessThanOrEqual(copyBox!.x + 1);
+  expect(wrapBox!.y + wrapBox!.height).toBeLessThanOrEqual(scriptBox!.y);
+  await wrap.hover();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText(WRAP_LINES_LABEL);
+});
+
+test('on a phone, fits the dialog to the screen and scrolls the script sideways inside its box only', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openScriptStep(page);
+  const box = (await page.locator('[data-slot="dialog-content"]').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  const script = page.getByTestId('zfs-setup-script');
+  expect(await scrollsSideways(script)).toEqual([expect.stringMatching(/^PRE\.zfs-setup-script /)]);
+  for (const name of [WRAP_LINES_LABEL, 'Copy setup script']) {
+    const button = (await page.getByRole('button', { name }).boundingBox())!;
+    expect(button.x).toBeGreaterThanOrEqual(box.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(box.x + box.width);
+  }
+});
+
+test('with Wrap lines on, wraps long lines inside the box, and Copy still copies the exact text', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openScriptStep(page);
+  const script = page.getByTestId('zfs-setup-script');
+  await page.getByRole('button', { name: WRAP_LINES_LABEL }).click();
+  await expect(page.getByRole('button', { name: WRAP_LINES_LABEL })).toHaveAttribute('aria-pressed', 'true');
+  expect(await scrollsSideways(script)).toEqual([]);
+  await page.getByRole('button', { name: 'Copy setup script' }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toBe(await script.evaluate((el) => el.textContent));
+  expect(copied.startsWith("sh <<'HLM_SETUP'\n{\n")).toBe(true);
+  expect(copied.endsWith('} </dev/null\nHLM_SETUP\n')).toBe(true);
+});
+
+test('on a phone, wraps the fingerprint inside its block on the host key step', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openScriptStep(page);
+  await page.getByRole('button', { name: 'I ran it, connect' }).click();
+  const fingerprint = page.getByTestId('zfs-host-key-fingerprint');
+  await expect(fingerprint).toHaveText(MOCK_HOST_KEY_FINGERPRINT);
+  expect(await scrollsSideways(fingerprint)).toEqual([]);
+  const box = (await page.locator('[data-slot="dialog-content"]').boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(320);
+});
 
 test('shows a failing node\'s notice on its ZFS page row and its Hosts row, with its command ready to copy', async ({ page }) => {
   const timedOut = node('timeout');

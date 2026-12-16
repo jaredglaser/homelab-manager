@@ -1,11 +1,12 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import '@/lib/test/testing-library'
 import AddHostWizard, { type PendingHostState } from '@/components/settings/AddHostWizard'
+import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 
 interface WizardProps {
   isCreating: boolean
@@ -1070,6 +1071,8 @@ describe('AddHostWizard', () => {
       expect(composeStep).toBeDefined()
       const preElements = composeStep.querySelectorAll('pre')
       expect(preElements.length).toBe(1)
+      expect(within(composeStep).getByRole('button', { name: 'Copy docker-compose.yml' })).toBeDefined()
+      expect(within(composeStep).queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
     })
 
     it('shows .env in the Configuration step', async () => {
@@ -1082,6 +1085,8 @@ describe('AddHostWizard', () => {
       expect(envStep).toBeDefined()
       const preElements = envStep.querySelectorAll('pre')
       expect(preElements.length).toBe(1)
+      expect(within(envStep).getByRole('button', { name: 'Copy .env' })).toBeDefined()
+      expect(within(envStep).queryByRole('button', { name: WRAP_LINES_LABEL })).toBeNull()
     })
   })
 })
