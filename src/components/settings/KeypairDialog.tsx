@@ -9,7 +9,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import CopyButton from '@/components/settings/CopyButton'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 import { Spinner } from '@/components/ui/spinner';
 
@@ -93,29 +93,20 @@ export function KeypairDialog({
                 Public key for <strong>{host?.name}</strong>. The agent must trust this key via{' '}
                 <code>AGENT_TRUSTED_PUBKEY</code> in its environment.
               </DialogDescription>
-              <Alert variant="info">
-                <AlertDescription className="w-full">
-                  <pre className="text-xs w-full overflow-auto p-2 rounded bg-level1 text-foreground" data-testid="host-pubkey-display">
-                    {publicJwkJson}
-                  </pre>
-                  <CopyButton text={publicJwkJson} label="public key" />
-                </AlertDescription>
-              </Alert>
+              <CodeBlock title="Public key" copyLabel="public key" text={publicJwkJson} testId="host-pubkey-display" />
               {fingerprint && (
-                <Alert variant="info">
-                  <AlertDescription className="w-full">
-                    <p className="text-xs mb-1">
-                      Pinned certificate fingerprint. Compare it with the one the agent prints at startup
-                      (docker logs hlm-agent).
-                    </p>
-                    <pre
-                      className="text-xs w-full overflow-auto p-2 rounded bg-level1 text-foreground"
-                      data-testid="host-fingerprint-display"
-                    >
-                      {fingerprint}
-                    </pre>
-                  </AlertDescription>
-                </Alert>
+                <div className="flex flex-col gap-1">
+                  <p className="text-xs text-muted-foreground">
+                    Pinned certificate fingerprint. Compare it with the one the agent prints at startup
+                    (docker logs hlm-agent).
+                  </p>
+                  <CodeBlock
+                    title="Certificate fingerprint"
+                    copyLabel="certificate fingerprint"
+                    text={fingerprint}
+                    testId="host-fingerprint-display"
+                  />
+                </div>
               )}
               {confirmingRotate && (
                 <Alert variant="error">

@@ -5,7 +5,8 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
-import { SETUP_SCRIPT_INTRO, connectedMessage, formatNoticeTime, hostKeyConfirmMessage, zfsNodeNotice } from '@/lib/zfs/node-state'
+import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice } from '@/lib/zfs/node-state'
+import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
 import { zfsNodeFormSchema, type ZfsNodeFormValues } from '@/data/zfs/schemas'
 import { valueRejectedMessage } from '@/lib/errors/server-fn-error-copy'
@@ -29,6 +30,17 @@ function formMessage(field: keyof ZfsNodeFormValues, value: string): string {
   const message = zfsNodeFormSchema.safeParse(values).error?.issues.find((issue) => issue.path[0] === field)?.message
   if (message === undefined) throw new Error(`The form schema accepts ${field} ${JSON.stringify(value)}`)
   return message
+}
+
+const dialogContent = () => document.querySelector<HTMLElement>('[data-slot="dialog-content"]')!
+
+function expectHostKeyLayout(confirm: HTMLElement, name: string) {
+  const parts = [...confirm.children].map((child) => child.textContent)
+  expect(parts).toEqual([hostKeyConfirmPrompt(name), FINGERPRINT, hostKeyWhereToFind(name).replaceAll('`', '')])
+  expect(within(confirm).getByTestId('zfs-host-key-fingerprint').textContent).toBe(FINGERPRINT)
+  const command = 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
+  expect(within(confirm).getByText(command).tagName).toBe('CODE')
+  expect(within(confirm).getByLabelText(`Copy ${command}`)).toBeDefined()
 }
 
 function makeNode(overrides: Partial<ZfsNodeSummary> = {}): ZfsNodeSummary {
@@ -147,12 +159,15 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Worker address (optional)'), '192.168.1.5')
     await user.click(screen.getByText('Next'))
 
-    expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(SETUP_SCRIPT_INTRO)
+    expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(setupScriptIntro('pve1'))
     expect(screen.getByTestId('zfs-setup-script').textContent).toBe('#!/bin/sh\necho setup\n')
+    expect(dialogContent().className).toContain('w-fit')
     expect(calls.find((call) => call.fn === 'createZfsNode')?.data).toEqual({ name: 'pve1', address: '192.168.1.10', port: 22, allowedFrom: '192.168.1.5' })
 
     await user.click(screen.getByText('I ran it, connect'))
-    expect((await screen.findByTestId('zfs-host-key-confirm')).textContent).toBe(hostKeyConfirmMessage('pve1', FINGERPRINT))
+    expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
+    expect(dialogContent().className).toContain('max-w-2xl')
+    expect(dialogContent().className).not.toContain('w-fit')
     await user.click(screen.getByText('Confirm'))
     expect((await screen.findByTestId('zfs-node-connected')).textContent).toBe(connectedMessage('pve1', ['rpool', 'tank']))
     expect(calls.find((call) => call.fn === 'confirmZfsNodeHostKey')?.data).toEqual({ id: 1, fingerprint: FINGERPRINT })
@@ -256,10 +271,63 @@ describe('ZfsNodesCard', () => {
     await renderCard()
     const user = setupUser()
     await user.click(await screen.findByLabelText('Confirm host key of pve1'))
-    expect((await screen.findByTestId('zfs-host-key-confirm')).textContent).toContain(FINGERPRINT)
+    expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
     await user.click(screen.getByText('Confirm'))
     expect(await screen.findByTestId('zfs-node-connected')).toBeDefined()
     expect(calls.filter((call) => call.fn === 'scanZfsNodeHostKey')).toHaveLength(1)
+  })
+
+  it('shows the same host key layout and command when a pending node is confirmed from its row', async () => {
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
+    expect(dialogContent().className).toContain('max-w-2xl')
+  })
+
+  it('copies exactly the setup script the box shows', async () => {
+    await renderCard()
+    const user = setupUser()
+    const writeText = mock(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, writable: true, configurable: true })
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), '192.168.1.10')
+    await user.click(screen.getByText('Next'))
+    const script = await screen.findByTestId('zfs-setup-script')
+    await user.click(screen.getByRole('button', { name: 'Copy setup script' }))
+    expect(writeText).toHaveBeenCalledWith(script.textContent)
+    expect(script.textContent).toBe(createResult.ok ? createResult.setupScript : '')
+  })
+
+  it('starts the wrap switch off each time the setup script is shown, in both dialogs', async () => {
+    nodes = [makeNode({ state: 'key_refused' })]
+    await renderCard()
+    const user = setupUser()
+    const wrapSwitch = () => screen.getByRole('button', { name: WRAP_LINES_LABEL })
+    for (let round = 0; round < 2; round++) {
+      await user.click(await screen.findByLabelText('Show setup script for pve1'))
+      await screen.findByTestId('zfs-setup-script')
+      expect(dialogContent().className).toContain('w-fit')
+      expect(wrapSwitch().getAttribute('aria-pressed')).toBe('false')
+      await user.click(wrapSwitch())
+      expect(wrapSwitch().getAttribute('aria-pressed')).toBe('true')
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(screen.queryByTestId('zfs-setup-script')).toBeNull())
+    }
+    for (let round = 0; round < 2; round++) {
+      await user.click(screen.getByText('Add ZFS node'))
+      await user.type(screen.getByLabelText('Name'), 'pve9')
+      await user.type(screen.getByLabelText('Address'), '192.168.1.19')
+      await user.click(screen.getByText('Next'))
+      await screen.findByTestId('zfs-setup-script')
+      expect(wrapSwitch().getAttribute('aria-pressed')).toBe('false')
+      await user.click(wrapSwitch())
+      expect(wrapSwitch().getAttribute('aria-pressed')).toBe('true')
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(screen.queryByTestId('zfs-setup-script')).toBeNull())
+    }
   })
 
   it('checks a node again and shows the result on its row', async () => {

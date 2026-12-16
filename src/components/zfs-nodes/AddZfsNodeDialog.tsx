@@ -8,7 +8,7 @@ import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import CopyButton from '@/components/settings/CopyButton'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 import { CommandText } from '@/components/shared/CommandText'
 import {
   confirmZfsNodeHostKey,
@@ -20,9 +20,10 @@ import {
 import { zfsNodeFormSchema, type ZfsNodeFormOutput, type ZfsNodeFormValues } from '@/data/zfs/schemas'
 import { serverFailureCopy, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import {
-  SETUP_SCRIPT_INTRO,
   connectedMessage,
-  hostKeyConfirmMessage,
+  hostKeyConfirmPrompt,
+  hostKeyWhereToFind,
+  setupScriptIntro,
   zfsNodeNotice,
   type ZfsNodeFailure,
   type ZfsNodeSummary,
@@ -61,14 +62,14 @@ interface AddZfsNodeDialogProps {
   resumeNode?: ZfsNodeSummary | null
 }
 
-export function SetupScript({ script }: { script: string }) {
+/** The script step and the Hosts page's setup script dialog grow to fit the script's longest line, up to the window's width. */
+export const SETUP_SCRIPT_DIALOG_WIDTH = 'w-fit max-w-[calc(100%-64px)]'
+
+export function SetupScript({ name, script }: { name: string; script: string }) {
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-sm" data-testid="zfs-setup-intro">{SETUP_SCRIPT_INTRO}</p>
-      <div className="flex justify-end">
-        <CopyButton text={script} label="setup script" />
-      </div>
-      <pre className="text-xs font-mono bg-level1 border border-border rounded p-2 max-h-64 overflow-auto whitespace-pre" data-testid="zfs-setup-script">{script}</pre>
+    <div className="flex w-min max-w-full flex-col gap-3">
+      <p className="text-sm wrap-anywhere" data-testid="zfs-setup-intro">{setupScriptIntro(name)}</p>
+      <CodeBlock title="Setup script" copyLabel="setup script" text={script} wrapToggle fitContent testId="zfs-setup-script" />
     </div>
   )
 }
@@ -168,7 +169,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
 
   return (
     <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className={step.kind === 'script' ? SETUP_SCRIPT_DIALOG_WIDTH : 'max-w-2xl'}>
         <DialogTitle>{title}</DialogTitle>
         {step.kind === 'form' && (
           <form noValidate onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>
@@ -207,7 +208,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
         {step.kind === 'script' && (
           <>
             <DialogBody className="pt-1">
-              <SetupScript script={step.setupScript} />
+              <SetupScript name={step.node.name} script={step.setupScript} />
             </DialogBody>
             <DialogFooter>
               <Button variant="ghost" onClick={onClose}>Close</Button>
@@ -268,7 +269,13 @@ function VerifyStep({ node, scan, verify, callError, scanning, confirming, onSca
     body = <p className="text-sm">The host key matches the one confirmed before.</p>
     primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Connect</Button>
   } else if (scan?.ok) {
-    body = <p className="text-sm break-words" data-testid="zfs-host-key-confirm">{hostKeyConfirmMessage(node.name, scan.fingerprint)}</p>
+    body = (
+      <div className="flex flex-col gap-2 text-sm" data-testid="zfs-host-key-confirm">
+        <p>{hostKeyConfirmPrompt(node.name)}</p>
+        <p className="rounded border border-border bg-level1 px-3 py-2 font-mono wrap-anywhere" data-testid="zfs-host-key-fingerprint">{scan.fingerprint}</p>
+        <p className="break-words"><CommandText text={hostKeyWhereToFind(node.name)} /></p>
+      </div>
+    )
     primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Confirm</Button>
   } else if (!scanning) {
     primary = <Button onClick={onScan}>Connect</Button>

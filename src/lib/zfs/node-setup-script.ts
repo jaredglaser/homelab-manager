@@ -50,13 +50,15 @@ function pathList(paths: readonly string[]): string {
 /** It never echoes the command back, so a crafted command cannot write escapes to the caller's terminal. */
 export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHER_PATHS, limits: DispatcherLimits = DEFAULT_DISPATCHER_LIMITS): string {
   return `#!/bin/sh
-# Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user and refuses the rest.
+# Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user
+# and refuses the rest.
 run_read() {
   for limit in ${pathList(paths.timeout)}; do
     if [ -x "$limit" ]; then
       "$limit" -k ${limits.killAfterSeconds} ${limits.timeoutSeconds} /usr/bin/env -i PATH=${DISPATCH_ENV_PATH} "$@"
       status=$?
-      # GNU timeout dies by its own SIGKILL (137), uutils 0.10 exits 137, and uutils 0.0.24 and 0.2.2 exit 125 when -k is given and the command obeyed SIGTERM.
+      # GNU timeout dies by its own SIGKILL (137), uutils 0.10 exits 137, and uutils 0.0.24
+      # and 0.2.2 exit 125 when -k is given and the command obeyed SIGTERM.
       case $status in 125|137) exit ${DISPATCH_EXIT_TIMEOUT} ;; esac
       exit $status
     fi
@@ -134,18 +136,47 @@ Match all
 `;
 }
 
+/** Every line of the pasted text fits this, so a narrow terminal or dialog never cuts a command in two. */
+export const SETUP_SCRIPT_MAX_LINE = 100;
+
+const NOT_ROOT_MESSAGE =
+  'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on Ubuntu), then paste it again.';
+
+/** One single-quoted sh word written as pieces sh joins back (`'a'\` then `'b'`), so no line passes the limit. */
+function quotedInPieces(prefix: string, text: string, suffix = ''): string {
+  if (text.includes("'")) throw new Error('Text for a single-quoted word cannot hold a quote');
+  const lines: string[] = [];
+  let lead = prefix;
+  let rest = text;
+  while (lead.length + rest.length + 2 + suffix.length > SETUP_SCRIPT_MAX_LINE) {
+    const room = SETUP_SCRIPT_MAX_LINE - lead.length - 3;
+    let cut = room;
+    while (cut > 0 && rest[cut] !== ' ' && rest[cut - 1] !== ',') cut--;
+    if (cut === 0) cut = room;
+    lines.push(`${lead}'${rest.slice(0, cut)}'\\`);
+    rest = rest.slice(cut);
+    lead = '';
+  }
+  lines.push(`${lead}'${rest}'${suffix}`);
+  return lines.join('\n');
+}
+
 /**
  * `install -d -o root` would chown through a link and `rm` would delete inside it, so a link or a path another user owns stops the script.
  * A parent another user can write to lets them rename a checked directory and put their own in its place after the check.
  */
 export function buildPathGuard(paths: readonly string[]): string {
-  return `for path in ${pathList(paths)}; do
+  const list = pathList(paths).split(' ').map((path) => `  ${path}`).join(' \\\n');
+  return `for path in \\
+${list}; do
   if [ -L "$path" ] || { [ -e "$path" ] && [ "$(stat -c %u "$path")" != 0 ]; }; then
     fail "$path is a link or is not owned by root. Remove it, then run this script again."
   fi
   if [ -e "$path" ]; then
     case "$(stat -c %A "$path")" in
-      ?????w*|????????w*) fail "$path can be changed by users other than root. To remove write access for everyone but root, run:
+      ?????w*|????????w*)
+        fail "$path can be changed by users other than root.\\
+ To remove write access for everyone but root, run:
     chmod go-w $path
 Then run this script again." ;;
     esac
@@ -154,35 +185,40 @@ done
 `;
 }
 
-/** Running it again replaces everything it installs, which is how a node whose key was refused is repaired. */
-export function buildSetupScript(input: SetupScriptInput): string {
+function buildSetupBody(input: SetupScriptInput): string {
   const keyLine = buildAuthorizedKeysLine(input);
   const dispatcher = buildDispatcherScript(input.paths);
   const dispatchDir = ZFS_DISPATCH_PATH.slice(0, ZFS_DISPATCH_PATH.lastIndexOf('/'));
   const influxdbPaths = pathList((input.paths ?? DEFAULT_DISPATCHER_PATHS).influxdb);
   const user = ZFS_NODE_USER;
-  return `#!/bin/sh
-# homelab-manager: read-only ZFS access for ${input.nodeName}. Run as root.
+  return `# homelab-manager: read-only ZFS access for this node. Run as root.
 set -eu
-# A root shell from a plain su keeps the user's PATH, which has no sbin, so sshd, useradd and usermod would not be found.
+# A root shell from a plain su keeps the user's PATH, which has no sbin,
+# so sshd, useradd and usermod would not be found.
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 export PATH
-# Every file starts private to root and gets its final mode after it is written, so no other user can open it in between.
+# Every file starts private to root and gets its final mode after it is written,
+# so no other user can open it in between.
 umask 077
 fail() {
   echo "$1" >&2
   exit 1
 }
-[ "$(id -u)" -eq 0 ] || fail 'Run this script as root.'
-[ -f ${HOST_KEY} ] || fail 'This node has no ed25519 SSH host key, which the app needs. Run:
+[ "$(id -u)" -eq 0 ] ||
+${quotedInPieces('  fail ', NOT_ROOT_MESSAGE)}
+[ -f ${HOST_KEY} ] ||
+  fail 'This node has no ed25519 SSH host key, which the app needs. Run:
     ssh-keygen -A
 Then run this script again.'
 if getent passwd ${user} >/dev/null; then
-  [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] || fail 'A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.'
+  [ "$(getent passwd ${user} | cut -d: -f7)" = ${ZFS_DISPATCH_PATH} ] ||
+${quotedInPieces('    fail ', `A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.`)}
 fi
 ${buildPathGuard(['/usr/local', '/usr/local/libexec', dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
-command -v sshd >/dev/null || fail 'sshd is not installed on this node. Install the openssh-server package, then run this script again.'
-sshd -t || fail 'The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.'
+command -v sshd >/dev/null ||
+${quotedInPieces('  fail ', 'sshd is not installed on this node. Install the openssh-server package, then run this script again.')}
+sshd -t ||
+${quotedInPieces('  fail ', 'The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.')}
 install -d -o root -g root -m 0755 ${dispatchDir}
 rm -f ${ZFS_DISPATCH_PATH}.new
 cat > ${ZFS_DISPATCH_PATH}.new <<'HLM_DISPATCH'
@@ -191,16 +227,18 @@ chown root:root ${ZFS_DISPATCH_PATH}.new
 chmod 0755 ${ZFS_DISPATCH_PATH}.new
 mv ${ZFS_DISPATCH_PATH}.new ${ZFS_DISPATCH_PATH}
 
-# The primary group is nogroup, so an existing group named ${user} neither stops useradd nor gains the user.
+# The primary group is nogroup, so an existing group named ${user} neither stops useradd
+# nor gains the user.
 if ! getent passwd ${user} >/dev/null; then
-  useradd --system --no-create-home --no-user-group --gid nogroup --home-dir ${ZFS_NODE_HOME} --shell ${ZFS_DISPATCH_PATH} ${user}
+  useradd --system --no-create-home --no-user-group --gid nogroup \\
+    --home-dir ${ZFS_NODE_HOME} --shell ${ZFS_DISPATCH_PATH} ${user}
 fi
 # '*' matches no password but, unlike '!', does not lock the account, which sshd would refuse.
 usermod --home ${ZFS_NODE_HOME} --shell ${ZFS_DISPATCH_PATH} --password '*' ${user}
 
 install -d -o root -g root -m 0755 ${ZFS_NODE_HOME} ${ZFS_NODE_HOME}/.ssh
 rm -f ${ZFS_NODE_HOME}/.ssh/authorized_keys2 ${ZFS_NODE_HOME}/.ssh/authorized_keys.new
-printf '%s\\n' '${keyLine}' > ${ZFS_NODE_HOME}/.ssh/authorized_keys.new
+${quotedInPieces("printf '%s\\n' ", keyLine, ` > ${ZFS_NODE_HOME}/.ssh/authorized_keys.new`)}
 chown root:root ${ZFS_NODE_HOME}/.ssh/authorized_keys.new
 chmod 0644 ${ZFS_NODE_HOME}/.ssh/authorized_keys.new
 mv ${ZFS_NODE_HOME}/.ssh/authorized_keys.new ${ZFS_NODE_HOME}/.ssh/authorized_keys
@@ -210,20 +248,21 @@ rm -f ${ZFS_SSHD_DROP_IN}.new
 cat > ${ZFS_SSHD_DROP_IN}.new <<'HLM_SSHD'
 ${buildSshdDropIn()}HLM_SSHD
 chmod 0644 ${ZFS_SSHD_DROP_IN}.new
-mv ${ZFS_SSHD_DROP_IN}.new ${ZFS_SSHD_DROP_IN}
+mv ${ZFS_SSHD_DROP_IN}.new \\
+  ${ZFS_SSHD_DROP_IN}
 if ! sshd -t; then
   rm -f ${ZFS_SSHD_DROP_IN}
-  fail 'sshd refused the hlm settings, so they were removed. The key line still limits the key to the two reads.'
+${quotedInPieces('  fail ', `sshd refused the ${user} settings, so they were removed. The key line still limits the key to the two reads.`)}
 fi
 if ! sshd -T -C user=${user},host=localhost,addr=127.0.0.1 | grep -qx 'permittty no'; then
-  echo 'sshd does not read /etc/ssh/sshd_config.d, so the hlm settings do not apply. The key line still limits the key to the two reads.' >&2
+${quotedInPieces('  echo ', `sshd does not read /etc/ssh/sshd_config.d, so the ${user} settings do not apply. The key line still limits the key to the two reads.`, ' >&2')}
 fi
 if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
   systemctl reload ssh
 elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
   systemctl reload sshd
 else
-  echo 'Reload sshd to apply the hlm settings.' >&2
+  echo 'Reload sshd to apply the ${user} settings.' >&2
 fi
 
 found=no
@@ -236,4 +275,15 @@ fi
 
 echo "Host key fingerprint: $(ssh-keygen -lf ${HOST_KEY} | awk '{print $2}')"
 `;
+}
+
+export const SETUP_SCRIPT_HEREDOC = 'HLM_SETUP';
+
+/**
+ * Pasted into a root shell, the heredoc runs the script in a child sh, so a failure ends only that sh.
+ * sh parses the whole brace group before running it, and every command in it reads /dev/null, so none can swallow the rest of the pasted text.
+ * Running it again replaces everything it installs, which is how a node whose key was refused is repaired.
+ */
+export function buildSetupScript(input: SetupScriptInput): string {
+  return `sh <<'${SETUP_SCRIPT_HEREDOC}'\n{\n${buildSetupBody(input)}} </dev/null\n${SETUP_SCRIPT_HEREDOC}\n`;
 }
