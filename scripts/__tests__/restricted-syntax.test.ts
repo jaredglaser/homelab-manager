@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { ESLint, Linter } from 'eslint';
+import betterTailwind from 'eslint-plugin-better-tailwindcss';
 import tseslint from 'typescript-eslint';
 
 interface Restriction {
@@ -286,5 +287,45 @@ describe('app source selectors', () => {
     'const a = createElement(`t${able}`);',
   ])('stays quiet on %s', (code) => {
     expect(fired(APP_RESTRICTIONS, code)).toEqual([]);
+  });
+});
+
+describe('tailwind classes', () => {
+  const TAILWIND_RULE = 'better-tailwindcss/no-unknown-classes';
+  const appFiles = LINTED.flatMap((file, index) => (/^src\/.*\.tsx?$/.test(file) && !file.includes('/__tests__/') ? [index] : []));
+  const ruleOf = (index: number) => (configs[index] as { rules?: Record<string, unknown[]> }).rules?.[TAILWIND_RULE]?.[0];
+  const settings = (configs[appFiles[0]] as { settings?: Record<string, unknown> }).settings;
+
+  function unknownClasses(className: string): string[] {
+    return linter
+      .verify(
+        `const a = <div className="${className}" />;`,
+        [
+          {
+            files: ['**/*.tsx'],
+            languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } },
+            plugins: { 'better-tailwindcss': betterTailwind },
+            settings,
+            rules: { [TAILWIND_RULE]: 'error' },
+          },
+        ],
+        { filename: join(root, 'src', 'sample.tsx') },
+      )
+      .map((message) => message.message);
+  }
+
+  test('the rule is on for every app source file', () => {
+    expect(appFiles.length).toBeGreaterThan(300);
+    expect(appFiles.filter((index) => ruleOf(index) !== 2).map((index) => LINTED[index])).toEqual([]);
+  });
+
+  test.each(['text-white', 'bg-black/50', 'bg-green-500', 'bg-sucess'])('fails %s, which the theme does not define', (className) => {
+    expect(unknownClasses(`p-2 ${className}`)).toEqual([`Unknown class detected: ${className}`]);
+  });
+
+  test('passes token classes, color keywords and the App.css utilities', () => {
+    expect(
+      unknownClasses('text-success bg-scrim/50 bg-indicator-active bg-transparent text-current text-inherit themed-scrollbar hover:bg-primary/10'),
+    ).toEqual([]);
   });
 });

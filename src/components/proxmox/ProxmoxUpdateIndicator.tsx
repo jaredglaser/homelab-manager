@@ -13,24 +13,24 @@ export function UpdateIndicator({ expectedInterval }: { expectedInterval: number
     const ping = pingRef.current
 
     if (lastUpdate === 0) {
-      if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-neutral-400 opacity-40' }
-      if (ping) { ping.className = 'absolute w-2 h-2 bg-neutral-400 rounded-full opacity-0' }
+      if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-muted-foreground opacity-40' }
+      if (ping) { ping.className = 'absolute w-2 h-2 bg-muted-foreground rounded-full opacity-0' }
       return
     }
 
     // Reset to active state
-    if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-green-500 opacity-100' }
-    if (ping) { ping.className = 'absolute w-2 h-2 bg-green-500 rounded-full animate-ping opacity-75' }
+    if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-indicator-active opacity-100' }
+    if (ping) { ping.className = 'absolute w-2 h-2 bg-indicator-active rounded-full animate-ping opacity-75' }
 
     const pulseTimer = setTimeout(() => {
-      if (ping) { ping.className = 'absolute w-2 h-2 bg-green-500 rounded-full opacity-0' }
+      if (ping) { ping.className = 'absolute w-2 h-2 bg-indicator-active rounded-full opacity-0' }
     }, 1000)
 
     // After twice the expected interval plus a 5s grace period, dim the dot to signal stale data
     const lateThreshold = expectedInterval * 2 + 5000
     const lateCheckTimer = setTimeout(() => {
-      if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-orange-500 opacity-30' }
-      if (ping) { ping.className = 'absolute w-2 h-2 bg-green-500 rounded-full opacity-0' }
+      if (dot) { dot.className = 'absolute w-2 h-2 rounded-full transition-all duration-300 bg-indicator-late opacity-30' }
+      if (ping) { ping.className = 'absolute w-2 h-2 bg-indicator-active rounded-full opacity-0' }
     }, lateThreshold)
 
     return () => {
@@ -58,11 +58,11 @@ export function UpdateIndicator({ expectedInterval }: { expectedInterval: number
       >
         <div
           ref={dotRef}
-          className="absolute w-2 h-2 rounded-full transition-all duration-300 bg-neutral-400 opacity-40"
+          className="absolute w-2 h-2 rounded-full transition-all duration-300 bg-muted-foreground opacity-40"
         />
         <div
           ref={pingRef}
-          className="absolute w-2 h-2 bg-green-500 rounded-full opacity-0"
+          className="absolute w-2 h-2 bg-indicator-active rounded-full opacity-0"
         />
       </TooltipTrigger>
       <TooltipContent side="bottom">{tooltipTitle}</TooltipContent>

@@ -247,15 +247,15 @@ describe('paths quoted in the docs', () => {
         '## Fenced heading',
         '```',
         'Same file: [ok](#set-up-bun-once), [repeat](#set-up-bun-once-1), [gone](#setup), [fenced](#fenced-heading).',
-        'Other file: [ok](../AGENTS.md#critical-rules), [gone](../AGENTS.md#no-such-rule), [code](../src/a.ts#L2).',
+        'Other file: [ok](../README.md#quick-start), [gone](../README.md#no-such-heading), [code](../src/a.ts#L2).',
       ].join('\n'),
-      'AGENTS.md': '# Project\n\n## Critical Rules\n',
+      'README.md': '# Project\n\n## Quick start\n',
     };
-    const tracked = new Set(['docs', 'docs/guide.md', 'AGENTS.md', 'src', 'src/a.ts']);
+    const tracked = new Set(['docs', 'docs/guide.md', 'README.md', 'src', 'src/a.ts']);
     expect(brokenDocReferences(['docs/guide.md'], (path) => sources[path], tracked)).toEqual([
       'docs/guide.md: #setup',
       'docs/guide.md: #fenced-heading',
-      'docs/guide.md: ../AGENTS.md#no-such-rule',
+      'docs/guide.md: ../README.md#no-such-heading',
     ]);
   });
 });
