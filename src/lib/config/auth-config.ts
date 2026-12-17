@@ -79,9 +79,8 @@ export function isSecureCookie(): boolean {
 
 /** The dashboard's public origin, taken from OIDC_REDIRECT_URI. Null when it is unset or not an http(s) URL, so a bad value never widens a check. */
 export function oidcRedirectOrigin(raw: string | undefined = process.env.OIDC_REDIRECT_URI): string | null {
-  if (!raw || !URL.canParse(raw)) return null;
-  const url = new URL(raw);
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;
+  const url = URL.parse(raw ?? '');
+  return url?.protocol === 'http:' || url?.protocol === 'https:' ? url.origin : null;
 }
 
 export function loadAuthConfig(): AuthConfig {

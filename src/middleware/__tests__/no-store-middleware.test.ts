@@ -11,18 +11,12 @@ mockModule<typeof ReactStartServer>('@tanstack/react-start/server', (real) => ({
   setResponseHeader,
 }));
 
-const { noStoreMiddleware } = await import('../no-store-middleware');
-const { startInstance } = await import('@/start');
+const { noStoreMiddleware } = await import('@/middleware/no-store-middleware');
 
 type RequestServer = (ctx: { handlerType: 'serverFn' | 'router'; next: () => unknown }) => Promise<unknown>;
 const server = noStoreMiddleware.options.server as unknown as RequestServer;
 
 describe('noStoreMiddleware', () => {
-  it('is registered for every request in src/start.ts', async () => {
-    const options = await startInstance.getOptions();
-    expect(options.requestMiddleware?.[0]).toBe(noStoreMiddleware);
-  });
-
   it('sets Cache-Control: no-store on a server-function reply before any later middleware or the function runs', async () => {
     calls.length = 0;
     const result = { response: new Response(null) };

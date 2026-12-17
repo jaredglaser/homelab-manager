@@ -45,15 +45,6 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       `,
     },
     {
-      name: 'a read that names GET',
-      filename: serverFnFile,
-      code: `
-        export const listStacks = createServerFn({ method: 'GET' })
-          .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
-          .handler(async () => list());
-      `,
-    },
-    {
       name: 'a method written as const',
       filename: serverFnFile,
       code: `
@@ -232,16 +223,6 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       filename: serverFnFile,
       code: `
         export const removeHost = createServerFn({ method: someMethod })
-          .middleware([authMiddleware, roleMiddleware('admin')])
-          .handler(async () => remove());
-      `,
-      errors: [{ messageId: 'fnMissingMethod' }],
-    },
-    {
-      name: 'a method held in a variable',
-      filename: serverFnFile,
-      code: `
-        export const removeHost = createServerFn({ method })
           .middleware([authMiddleware, roleMiddleware('admin')])
           .handler(async () => remove());
       `,

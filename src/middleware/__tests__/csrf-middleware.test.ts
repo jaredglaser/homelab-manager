@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('csrfMiddleware', () => {
-  it('runs after noStoreMiddleware in src/start.ts', async () => {
+  it('runs after noStoreMiddleware on every request in src/start.ts', async () => {
     const options = await startInstance.getOptions();
     expect(options.requestMiddleware).toEqual([noStoreMiddleware, csrfMiddleware]);
   });

@@ -321,7 +321,7 @@ describe('logoutGetHandler', () => {
     expect(mockRevokeSession).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a redirect URI that is not http or https, without logging the URI', async () => {
+  it('rejects a redirect URI that is not http or https, with a message that leaves the URI out', async () => {
     mockIsAuthDisabled.mockImplementation(() => false);
     mockLoadAuthConfig.mockImplementation(() => ({
       issuerUrl: 'https://pocketid.example.com',
@@ -332,8 +332,7 @@ describe('logoutGetHandler', () => {
     }));
 
     const error = await logoutWithCookie('').then(() => null, (err: unknown) => err);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe('OIDC_REDIRECT_URI is not an http or https URL');
+    expect(error).toEqual(new Error('OIDC_REDIRECT_URI is not an http or https URL'));
   });
 
   it('redirects to /login?prompt=login when auth is enabled but loadAuthConfig throws', async () => {
