@@ -146,6 +146,7 @@ describe('test file selectors', () => {
     "import { setDefaultTimeout as sdt } from 'bun:test';",
     "export { setDefaultTimeout } from 'bun:test';",
     "export { xit } from 'bun:test';",
+    "import * as bt from 'bun:test';",
     "bt['test'].only('a', () => {});",
     "test('a', () => {}, 20000);",
     "it('a', async () => {}, { timeout: 5000 });",
@@ -172,6 +173,7 @@ describe('test file selectors', () => {
     'test[`only${suffix}`];',
     'await readUntil(response, () => true, 2000);',
     'page.setDefaultTimeout(5000);',
+    "import * as path from 'node:path';",
     'bt.setDefaultTimeout(5000);',
     "test('a', () => {}, { retry: 2 });",
     'beforeAll(() => {});',
@@ -296,10 +298,10 @@ describe('tailwind classes', () => {
   const ruleOf = (index: number) => (configs[index] as { rules?: Record<string, unknown[]> }).rules?.[TAILWIND_RULE]?.[0];
   const settings = (configs[appFiles[0]] as { settings?: Record<string, unknown> }).settings;
 
-  function unknownClasses(className: string): string[] {
+  function unknownClasses(code: string): string[] {
     return linter
       .verify(
-        `const a = <div className="${className}" />;`,
+        code,
         [
           {
             files: ['**/*.tsx'],
@@ -320,12 +322,26 @@ describe('tailwind classes', () => {
   });
 
   test.each(['text-white', 'bg-black/50', 'bg-green-500', 'bg-sucess'])('fails %s, which the theme does not define', (className) => {
-    expect(unknownClasses(`p-2 ${className}`)).toEqual([`Unknown class detected: ${className}`]);
+    expect(unknownClasses(`const a = <div className="p-2 ${className}" />;`)).toEqual([`Unknown class detected: ${className}`]);
   });
 
-  test('passes token classes, color keywords and the App.css utilities', () => {
-    expect(
-      unknownClasses('text-success bg-scrim/50 bg-indicator-active bg-transparent text-current text-inherit themed-scrollbar hover:bg-primary/10'),
-    ).toEqual([]);
+  test.each([
+    "const a = <div className={cn('p-2', on && 'bg-green-500')} />;",
+    "const DOT_CLASS = { idle: 'p-2 bg-green-500' };",
+    "const rowClassName = (row: Row) => (row.old ? 'p-2 bg-green-500' : '');",
+    "const barClasses = on ? { bar: 'p-2 bg-green-500' } : { bar: 'p-2' };",
+    "const a = <Gate wrapper={{ label: 'x', className: 'p-2 bg-green-500' }} />;",
+    "const a = <Row innerClassName='p-2 bg-green-500' />;",
+    "dot.classList.add('p-2', 'bg-green-500');",
+  ])('reads the class string in %s', (code) => {
+    expect(unknownClasses(code)).toEqual(['Unknown class detected: bg-green-500']);
+  });
+
+  test.each([
+    'const a = <div className="text-success bg-scrim/50 bg-indicator-active bg-transparent text-current text-inherit themed-scrollbar hover:bg-primary/10" />;',
+    "const TOPICS = new Map([['inventory', { class: 'control' }]]);",
+    "const label = 'Start container';",
+  ])('passes %s', (code) => {
+    expect(unknownClasses(code)).toEqual([]);
   });
 });

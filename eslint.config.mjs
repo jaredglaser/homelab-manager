@@ -196,6 +196,10 @@ export const TEST_FILE_RESTRICTIONS = [
   FOCUSED_TEST,
   SKIPPED_TEST,
   {
+    selector: "ImportDeclaration[source.value='bun:test'] > ImportNamespaceSpecifier",
+    message: 'Import what you use from bun:test by name. Lint cannot tell a namespace call such as bt.setDefaultTimeout from page.setDefaultTimeout.',
+  },
+  {
     selector: [
       "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.computed=true][callee.property.value='setDefaultTimeout'])",
       "CallExpression:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout']):matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
@@ -420,6 +424,20 @@ const asErrors = (config) =>
   config.rules
     ? { ...config, rules: Object.fromEntries(Object.entries(config.rules).map(([name, entry]) => [name, raiseWarning(entry)])) }
     : config;
+
+// no-unknown-classes reads only these places, so every class string goes in one: className, cn(), cva(), classList calls,
+// a variable or prop whose name ends in Class, Classes, ClassName or CLASS, or such a key in an object passed as a prop.
+const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
+const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
+const CLASS_STRING_SELECTORS = [
+  ...['variable', 'attribute'].map((kind) => ({
+    kind,
+    name: `^.*${CLASS_KEY}$`,
+    match: [...CLASS_VALUES, { type: 'anonymousFunctionReturn', match: CLASS_VALUES }],
+  })),
+  { kind: 'attribute', name: '^.*$', match: [{ type: 'objectValues', path: `^(?:.*\\.)?\\w*${CLASS_KEY}(?:\\..*)?$` }] },
+  { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
+];
 
 const MODAL_PRIMITIVE_MESSAGE =
   'Use the Dialog, AlertDialog or Sheet wrapper from @/components/ui, which requires busy (AGENTS.md#modal-busy). The Base UI primitive skips it.';
@@ -672,7 +690,12 @@ export default tseslint.config(
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**'],
     plugins: { 'better-tailwindcss': betterTailwind },
-    settings: { 'better-tailwindcss': { entryPoint: 'src/App.css' } },
+    settings: {
+      'better-tailwindcss': {
+        entryPoint: 'src/App.css',
+        selectors: { extends: CLASS_STRING_SELECTORS },
+      },
+    },
     rules: { 'better-tailwindcss/no-unknown-classes': 'error' },
   },
 

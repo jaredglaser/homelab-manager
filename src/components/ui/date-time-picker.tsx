@@ -119,7 +119,7 @@ export function DateTimePicker({
     return (min != null && end < min) || (max != null && start > max);
   };
 
-  const inputCls =
+  const inputClass =
     'h-8 w-12 rounded-lg border border-foreground/25 bg-transparent px-1 text-center text-sm tabular-nums outline-none focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary';
 
   return (
@@ -207,7 +207,7 @@ export function DateTimePicker({
                 setHours24(Math.min(23, Math.max(0, raw)));
               }
             }}
-            className={inputCls}
+            className={inputClass}
           />
           <span className="text-muted-foreground">:</span>
           <input
@@ -221,7 +221,7 @@ export function DateTimePicker({
               if (Number.isNaN(raw)) return;
               setMinutes(Math.min(59, Math.max(0, raw)));
             }}
-            className={inputCls}
+            className={inputClass}
           />
           {use12Hour && (
             <button

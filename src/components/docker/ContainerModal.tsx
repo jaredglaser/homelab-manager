@@ -5,6 +5,7 @@ import IconTooltip from '@/components/docker/IconTooltip';
 import ShellSelect from '@/components/docker/ShellSelect';
 import { ScrollText, Terminal, History, X, WrapText } from 'lucide-react';
 import { getIconUrl, FALLBACK_ICON_URL } from '@/lib/utils/icon-resolver';
+import { cn } from '@/lib/utils/cn';
 import ContainerLogViewer from '@/components/docker/ContainerLogViewer';
 import ContainerTerminal from '@/components/docker/ContainerTerminal';
 import ContainerHistoryPage from '@/components/docker/ContainerHistoryPage';
@@ -55,10 +56,10 @@ function TabSwitch({
               variant="ghost"
               disabled={disabled}
               onClick={() => onChange(key)}
-              className={[
+              className={cn(
                 'h-auto gap-1.5 px-3 py-1 rounded-full text-xs font-medium normal-case tracking-normal transition-all hover:bg-transparent',
                 active ? 'bg-popover shadow-(--shadow-1) text-foreground' : 'text-muted-foreground',
-              ].join(' ')}
+              )}
             >
               <Icon size={12} />
               {label}
@@ -71,15 +72,15 @@ function TabSwitch({
             type="button"
             disabled={disabled}
             onClick={() => onChange(key)}
-            className={[
+            className={cn(
               'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all',
-              active ? 'bg-popover shadow-(--shadow-1)' : '',
+              active && 'bg-popover shadow-(--shadow-1)',
               disabled
                 ? 'text-(--text-disabled) cursor-not-allowed'
                 : active
                   ? 'text-foreground cursor-pointer'
                   : 'text-muted-foreground cursor-pointer',
-            ].join(' ')}
+            )}
           >
             <Icon size={12} />
             {label}
