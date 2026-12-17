@@ -21,7 +21,7 @@ const mockValidateSession = mock(async (_token: string) => null as AuthUser | nu
 mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-manager', (real) => ({ ...real, 
   buildSessionManager: mock(async () => ({ validateSession: mockValidateSession })),
   resetSessionManagerState: () => {},
-  SessionManager: class {},
+  SessionManager: function SessionManager() {},
 }));
 
 const mockLoadAuthConfig = mock(() => ({

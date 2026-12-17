@@ -52,7 +52,7 @@ describe('buildStateCookie', () => {
   it('encodes state, nonce, and code verifier as JSON in the cookie value', () => {
     const cookie = buildStateCookie('my-state', 'my-nonce', 'my-verifier', false);
     expect(cookie).toMatch(/^oidc_state=/);
-    const match = cookie.match(/^oidc_state=([^;]+)/);
+    const match = /^oidc_state=([^;]+)/.exec(cookie);
     expect(match).not.toBeNull();
     const parsed = JSON.parse(decodeURIComponent(match![1]));
     expect(parsed.state).toBe('my-state');

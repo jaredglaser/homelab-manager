@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { subscribeRafTicker } from '@/lib/utils/raf-ticker';
+import { subscribeRafTicker, type TickCallback } from '@/lib/utils/raf-ticker';
 
 /**
  * Small rootMargin so charts start animating just before scrolling into view.
@@ -27,7 +27,7 @@ const ROOT_MARGIN = '100px';
  */
 export function useVisibleRAF(
   targetRef: RefObject<Element | null>,
-  callback: ((timestamp: number) => boolean | void) | undefined,
+  callback: TickCallback | undefined,
   onActiveChange?: (active: boolean) => void,
 ): void {
   const callbackRef = useRef(callback);
@@ -63,13 +63,13 @@ export function useVisibleRAF(
       }
     };
 
-    const tick = (ts: number) => {
+    const tick: TickCallback = (ts) => {
       try {
-        if (!callbackRef.current) return;
-        return callbackRef.current(ts);
+        return callbackRef.current?.(ts);
       } catch (err) {
         console.error('useVisibleRAF: callback threw, unsubscribing this mount from the rAF ticker.', err);
         stop();
+        return undefined;
       }
     };
 

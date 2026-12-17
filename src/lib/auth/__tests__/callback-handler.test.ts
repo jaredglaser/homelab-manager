@@ -591,11 +591,9 @@ describe('callbackGetHandler with OIDC configured', () => {
     const createSession = mock(() => Promise.resolve('raw-session-token-xyz'));
 
     void mock.module('@/lib/auth/oidc-client', () => ({
-      OidcClient: class {
-        constructor(config: unknown) {
-          oidcConfigs.push(config);
-          return oidc;
-        }
+      OidcClient: function OidcClient(config: unknown) {
+        oidcConfigs.push(config);
+        return oidc;
       },
     }));
     void mock.module('@/lib/auth/oidc-secrets', () => ({ getOidcClientSecret: () => Promise.resolve('secret-from-store') }));
@@ -603,11 +601,9 @@ describe('callbackGetHandler with OIDC configured', () => {
       databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
     }));
     void mock.module('@/lib/database/repositories/user-repository', () => ({
-      UserRepository: class {
-        constructor(p: unknown) {
-          repoPools.push(p);
-          return { upsertFromOidc };
-        }
+      UserRepository: function UserRepository(p: unknown) {
+        repoPools.push(p);
+        return { upsertFromOidc };
       },
     }));
     void mock.module('@/lib/auth/session-manager', () => ({ buildSessionManager: () => Promise.resolve({ createSession }) }));

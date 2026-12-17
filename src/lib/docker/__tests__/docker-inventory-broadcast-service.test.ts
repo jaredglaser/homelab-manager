@@ -491,6 +491,12 @@ describe('notifyPayloadToInventory', () => {
     ports: [{ containerPort: 80, protocol: 'tcp', hostIp: null, hostPort: 8080 }],
   };
 
+  function payloadWithout(field: keyof typeof basePayload): Record<string, unknown> {
+    const payload: Record<string, unknown> = { ...basePayload };
+    delete payload[field];
+    return payload;
+  }
+
   it('maps all fields from a NOTIFY payload', () => {
     const result = notifyPayloadToInventory(basePayload);
     expect(result.host).toBe('server1');
@@ -512,9 +518,7 @@ describe('notifyPayloadToInventory', () => {
   });
 
   it('leaves ports undefined (not []) when the field is absent from the payload', () => {
-    const { ports: _ports, ...withoutPorts } = basePayload;
-    void _ports;
-    const result = notifyPayloadToInventory(withoutPorts);
+    const result = notifyPayloadToInventory(payloadWithout('ports'));
     expect(result.ports).toBeUndefined();
   });
 
@@ -564,27 +568,19 @@ describe('notifyPayloadToInventory', () => {
   });
 
   it('throws when host is missing', () => {
-    const { host: _host, ...withoutHost } = basePayload;
-    void _host;
-    expect(() => notifyPayloadToInventory(withoutHost)).toThrow(/missing required field 'host'/);
+    expect(() => notifyPayloadToInventory(payloadWithout('host'))).toThrow(/missing required field 'host'/);
   });
 
   it('throws when container_id is missing', () => {
-    const { container_id: _cid, ...withoutCid } = basePayload;
-    void _cid;
-    expect(() => notifyPayloadToInventory(withoutCid)).toThrow(/missing required field 'container_id'/);
+    expect(() => notifyPayloadToInventory(payloadWithout('container_id'))).toThrow(/missing required field 'container_id'/);
   });
 
   it('throws when event_type is missing', () => {
-    const { event_type: _et, ...withoutEt } = basePayload;
-    void _et;
-    expect(() => notifyPayloadToInventory(withoutEt)).toThrow(/missing required field 'event_type'/);
+    expect(() => notifyPayloadToInventory(payloadWithout('event_type'))).toThrow(/missing required field 'event_type'/);
   });
 
   it('throws when at is missing', () => {
-    const { at: _at, ...withoutAt } = basePayload;
-    void _at;
-    expect(() => notifyPayloadToInventory(withoutAt)).toThrow(/missing required field 'at'/);
+    expect(() => notifyPayloadToInventory(payloadWithout('at'))).toThrow(/missing required field 'at'/);
   });
 });
 

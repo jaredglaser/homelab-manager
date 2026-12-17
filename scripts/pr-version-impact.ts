@@ -80,7 +80,7 @@ export function bumpVersion(version: string, kind: Kind): string {
       return `${major}.${minor + 1}.0`;
     case 'patch':
       return `${major}.${minor}.${patch + 1}`;
-    default:
+    case 'none':
       return version;
   }
 }
