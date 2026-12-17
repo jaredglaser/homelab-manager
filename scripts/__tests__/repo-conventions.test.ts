@@ -57,7 +57,7 @@ const TRACKED_PATHS = new Set(TRACKED.flatMap((path) => path.split('/').map((_, 
 // A whole path with no spaces, globs or placeholders, so `bun src/handover.ts` and `src/**/*.ts` stay out.
 const PATH_TOKEN = /^[\w.$@-]+(?:\/[\w.$@-]+)+\/?$/;
 const FENCE = /^\s*(?:```|~~~)/;
-const LINK_TARGET = /\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm;
+const LINK_TARGETS = [/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/gm];
 
 const inScope = (path: string) => PATH_TOKEN.test(path) && TOP_FOLDERS.has(path.split('/')[0]);
 
@@ -73,8 +73,7 @@ function outsideFences(text: string): string {
 }
 
 function localLinks(doc: string, prose: string): { path: string; fragment: string; target: string }[] {
-  return [...prose.matchAll(LINK_TARGET)]
-    .map(([, inline, reference]) => inline ?? reference)
+  return LINK_TARGETS.flatMap((pattern) => [...prose.matchAll(pattern)].map(([, target]) => target))
     .map((target) => ({ target, file: target.split(/[?#]/)[0], fragment: /#(.*)$/.exec(target)?.[1] ?? '' }))
     .filter(({ target }) => !/^[a-z][a-z0-9+.-]*:/i.test(target))
     .map(({ target, file, fragment }) => ({
