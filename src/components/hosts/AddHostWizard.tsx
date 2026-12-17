@@ -2,8 +2,10 @@ import { useState, useMemo, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { FormProvider, useForm, type FieldValues, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import type { JWK } from 'jose'
 import { Button } from '@/components/ui/button'
 import { useFocusRefusedField } from '@/components/ui/field'
+import type { HostStatus } from '@/lib/database/repositories/host-repository'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { Spinner } from '@/components/ui/spinner'
@@ -31,8 +33,8 @@ const WIZARD_STEPS = ['Host', 'Compose file', 'Configuration', 'Verify connectio
 export interface PendingHostState {
   id: number
   name: string
-  status: string
-  publicJwk: unknown
+  status: HostStatus
+  publicJwk: JWK
 }
 
 interface AddHostWizardProps {
