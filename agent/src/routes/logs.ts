@@ -105,13 +105,20 @@ async function streamLogs(
       } satisfies LogErrorFrame);
     } else {
       console.error(`Log stream failed for container ${containerId}:`, error);
-      emit.event('error', { error: error instanceof Error ? error.message : String(error) } satisfies LogErrorFrame);
+      emit.event('error', {
+        error: error instanceof Error ? error.message : String(error),
+        gone: isUnreadable(error) || undefined,
+      } satisfies LogErrorFrame);
     }
     emit.close();
   }
 }
 
-/** Resolves when Docker ends the follow, which it does when the container stops, or when `stopped` aborts. */
+/** Docker answers 501 for a logging driver that keeps nothing to read, and would answer it again on every attempt. */
+function isUnreadable(error: unknown): boolean {
+  return error instanceof Error && 'statusCode' in error && error.statusCode === 501;
+}
+
 async function followUntilEnd(
   container: Dockerode.Container,
   sinceSeconds: number,

@@ -83,7 +83,7 @@ export const zAgentContainerEvent = z.discriminatedUnion('op', [
 ]);
 export type AgentContainerEvent = z.infer<typeof zAgentContainerEvent>;
 
-/** The `error` event of GET /logs/:containerId. `gone` means the container no longer exists, so opening the stream again cannot work. */
+/** The `error` event of GET /logs/:containerId. `gone` means opening the stream again cannot work: the container no longer exists, or Docker cannot read its logs. */
 export const zLogErrorFrame = z.object({
   error: z.string(),
   gone: z.literal(true).optional(),

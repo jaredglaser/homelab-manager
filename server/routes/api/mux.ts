@@ -342,6 +342,7 @@ async function pipeAgentSse(
           return 'ended';
         } else if (event === 'error') {
           const frame = zLogErrorFrame.safeParse(parseJsonOrNull(data));
+          // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
           emit({ topic, kind: 'error', payload: { message: frame.data?.error ?? 'Log stream error', gone: false } });
           if (frame.data?.gone) return 'gone';
         }

@@ -46,7 +46,7 @@ class FollowStream extends EventEmitter {
 
 interface OpenOptions {
   tty?: boolean;
-  backlog?: Buffer;
+  backlog?: Buffer | Error;
   running?: boolean;
   startedAt?: string;
   inspectFailure?: unknown;
@@ -68,7 +68,7 @@ function openLogs(options: OpenOptions = {}) {
         : Promise.reject(inspectFailure),
     ),
     logs: mock((opts: { follow: boolean; since?: number }) => {
-      if (!opts.follow) return Promise.resolve(backlog);
+      if (!opts.follow) return backlog instanceof Error ? Promise.reject(backlog) : Promise.resolve(backlog);
       const stream = new FollowStream();
       follows.push(stream);
       sinces.push(opts.since ?? Number.NaN);
@@ -325,7 +325,6 @@ describe('handleLogStream', () => {
       logs.dockerEvent('start');
       expect(logs.follows).toHaveLength(1);
     });
-
   });
 
   describe('failures', () => {
@@ -352,6 +351,14 @@ describe('handleLogStream', () => {
 
       await logs.closed();
       expect(logs.body()).toContain(sseError({ error: 'Container not found', gone: true }));
+    });
+
+    test('logs that Docker cannot read are reported as an error no reconnect can fix', async () => {
+      const message = '(HTTP code 501) unexpected - configured logging driver does not support reading';
+      const logs = openLogs({ backlog: Object.assign(new Error(message), { statusCode: 501 }) });
+
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: message, gone: true }));
     });
   });
 
