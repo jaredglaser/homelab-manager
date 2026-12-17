@@ -82,7 +82,7 @@ test('closing Add Docker host after the compose step leaves the form empty for t
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Add Docker host' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
-  await dialog.getByLabel('Host Name').fill('dev-box');
+  await dialog.getByLabel('Host name').fill('dev-box');
   await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
 
@@ -90,7 +90,7 @@ test('closing Add Docker host after the compose step leaves the form empty for t
   await expect(dialog).toBeHidden();
 
   await page.getByRole('button', { name: 'Add Docker host' }).click();
-  await expect(dialog.getByLabel('Host Name')).toHaveValue('');
+  await expect(dialog.getByLabel('Host name')).toHaveValue('');
 });
 
 test('a half-set-up host shows as Awaiting enrollment, and Finish setup opens its compose file with its key', async ({ page }) => {

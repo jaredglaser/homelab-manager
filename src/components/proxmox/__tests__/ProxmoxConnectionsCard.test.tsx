@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import '@/lib/test/testing-library'
 import { setupUser } from '@/lib/test/user-event'
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session'
@@ -114,6 +114,25 @@ describe('ProxmoxConnectionsCardView', () => {
 
     await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
     expect((props.onSave as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({ name: 'homelab' })
+  })
+
+  it.each(['Test connection', 'Save'] as const)('keeps %s named while its call runs, with a spinner beside the label', async (name) => {
+    let settle: () => void = () => undefined
+    const pending = new Promise<void>((resolve) => { settle = resolve })
+    renderCard({
+      connections: [],
+      onTest: mock(() => pending.then(() => reached)),
+      onSave: mock(() => pending.then(() => null)),
+    })
+    const user = setupUser()
+    const dialog = await fillNewConnection(user)
+
+    await user.click(within(dialog).getByRole('button', { name }))
+    const button = within(dialog).getByRole('button', { name })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull()
+    await act(async () => { settle(); await pending })
+    expect(document.querySelector('[data-slot="spinner"]')).toBeNull()
   })
 
   it.each([
@@ -271,12 +290,12 @@ describe('ProxmoxConnectionsCardView', () => {
     const user = setupUser()
 
     await user.click(screen.getByRole('button', { name: 'Remove homelab' }))
-    const dialog = await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove Proxmox cluster' })
     expect(within(dialog).getByText(W8)).toBeDefined()
     await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(props.onRemove).toHaveBeenCalledWith(saved))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
   it('says so when no cluster is added', () => {
@@ -299,6 +318,7 @@ describe('ProxmoxConnectionsCardView', () => {
     await user.hover(screen.getByRole('button', { name: 'Edit homelab' }))
     expect(await findOpenTooltip()).toBe(W9)
     expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(props.onRemove).not.toHaveBeenCalled()
   })
 

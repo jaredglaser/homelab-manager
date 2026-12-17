@@ -35,27 +35,27 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
     await openAddDockerHost(page, { demo });
     await page.getByRole('button', { name: 'Next' }).click();
     await expectMessages(page, ['Enter a name for this host.']);
-    await expect(page.getByLabel('Host Name')).toBeFocused();
+    await expect(page.getByLabel('Host name')).toBeFocused();
   });
 
-  test('Verify Connection asks for the agent host and port', async ({ page }) => {
+  test('Verify connection asks for the agent host and port', async ({ page }) => {
     await openAddDockerHost(page, { demo });
-    await page.getByLabel('Host Name').fill('dev-box');
+    await page.getByLabel('Host name').fill('dev-box');
     const next = page.getByRole('button', { name: 'Next' });
     await next.click();
     await expect(page.getByText('docker-compose.yml').first()).toBeVisible();
     await next.click();
     await next.click();
     await page.getByLabel('Agent port').fill('');
-    await page.getByRole('button', { name: 'Verify Connection' }).click();
+    await page.getByRole('button', { name: 'Verify connection' }).click();
     await expectMessages(page, ['Enter the host name or IP address of the agent.', 'Enter a port from 1 to 65535.']);
   });
 
-  test('Edit Host asks for the full agent URL from Save', async ({ page }) => {
+  test('Edit host asks for the full agent URL from Save', async ({ page }) => {
     await openPage(page, '/hosts', demo);
     await page.getByRole('button', { name: 'Edit homeserver', exact: true }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Edit Agent URL').fill('nas.local');
+    await dialog.getByLabel('Edit agent URL').fill('nas.local');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expectMessages(page, ['Enter the full agent URL, such as https://192.168.1.10:9090.']);
   });
