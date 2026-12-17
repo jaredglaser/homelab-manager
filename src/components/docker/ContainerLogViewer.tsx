@@ -180,7 +180,7 @@ export default memo(function ContainerLogViewer({
         </div>
       )}
       {error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded-sm">
+        <div className="absolute inset-0 flex items-center justify-center bg-scrim/30 rounded-sm">
           <p className="text-sm text-destructive">{error.message}</p>
         </div>
       )}

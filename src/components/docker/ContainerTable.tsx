@@ -42,6 +42,21 @@ const EMPTY_CHART_DATA: DockerStatsRow[] = [];
 /** Sparkline accumulator key source: only container rows have a per-entity series. */
 const sparklineEntityId = (row: DockerTableRow) => (row.type === 'container' ? row.id : undefined);
 
+const rowClassName = (row: DockerTableRow) => {
+  if (row.type === 'host') {
+    // scroll-mt clears the DataTable's sticky column header (~37px) when scrollIntoView is called
+    return row.isStale ? 'bg-[var(--row-stale-tint)]! scroll-mt-10' : 'bg-level1! scroll-mt-10';
+  }
+  if (row.isStale) {
+    return 'bg-[var(--row-stale-tint)]! opacity-70!';
+  }
+  const { state } = row.inventory;
+  if (state !== 'running' && state !== 'restarting') {
+    return 'opacity-60!';
+  }
+  return '';
+};
+
 /** Per-entity chart derivations cached by chartData array identity */
 type ChartArtifacts = { chartData: DockerStatsRow[] } & ReturnType<typeof buildContainerChartData>;
 
@@ -372,22 +387,6 @@ export default function ContainerTable({
     [entityIcons, onIconChange],
   );
 
-  const rowClassName = useCallback((row: DockerTableRow) => {
-    if (row.type === 'host') {
-      const base = row.isStale ? 'bg-[var(--row-stale-tint)]!' : 'bg-level1!';
-      // scroll-mt clears the DataTable's sticky column header (~37px) when scrollIntoView is called
-      return `${base} scroll-mt-10`;
-    }
-    if (row.isStale) {
-      return 'bg-[var(--row-stale-tint)]! opacity-70!';
-    }
-    const { state } = row.inventory;
-    if (state !== 'running' && state !== 'restarting') {
-      return 'opacity-60!';
-    }
-    return '';
-  }, []);
-
   const rowAttributes = useCallback((row: DockerTableRow): Record<`data-${string}`, string> => {
     if (row.type === 'host') {
       return { 'data-row-variant': row.isStale ? 'stale' : 'host', 'data-host-id': row.hostName };
@@ -416,7 +415,7 @@ export default function ContainerTable({
         />
       );
     },
-    [columns, renderContainerDetail, rowClassName, rowAttributes, isContainerExpanded, toggleContainerExpanded],
+    [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
   // Loading / error states

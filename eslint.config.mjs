@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import pluginQuery from '@tanstack/eslint-plugin-query';
 import pluginRouter from '@tanstack/eslint-plugin-router';
+import betterTailwind from 'eslint-plugin-better-tailwindcss';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -77,14 +78,185 @@ const AGENT_TLS_WEBSOCKET = {
     'Raw WebSocket() to an agent URL bypasses the pinned per-host TLS certificate and fails the TLS handshake on wss agents. Use openAgentWebSocket from src/lib/clients/agent-http.ts with the host caCertPem (null for ws URLs).',
 };
 
-export const WS_MUX_SEAM_RESTRICTIONS = [
+const WS_MUX_SEAM_RESTRICTIONS = [
   WS_MUX_SOCKET,
   WS_MUX_FRAME,
   WS_MUX_TIMING_LITERAL,
   WS_MUX_TIMING_CONST,
   WS_MUX_SSE_TRIPWIRE,
-
 ];
+const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
+export const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
+
+const QUERY_CLIENT_PACKAGE = "/^@tanstack\\/(?:react-query|query-core)$/";
+const QUERY_CLIENT_SINGLETON = {
+  selector: [
+    "NewExpression:matches([callee.name='QueryClient'], [callee.property.name='QueryClient'])",
+    `ImportDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][importKind!='type'] > ImportSpecifier[imported.name='QueryClient'][importKind!='type']`,
+    `ExportNamedDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][exportKind!='type'] > ExportSpecifier[local.name='QueryClient'][exportKind!='type']`,
+    `ExportAllDeclaration[source.value=${QUERY_CLIENT_PACKAGE}][exportKind!='type']`,
+  ].join(', '),
+  message: 'Use the shared queryClient from @/lib/query-client. A second QueryClient splits the cache (AGENTS.md#routing).',
+};
+
+const keyed = (name) => `Property:matches([key.name=${name}], [key.value=${name}])`;
+const ROUTE_OPTIONS_CALL =
+  ":matches(CallExpression[callee.callee.name=/^(?:createFileRoute|createRootRouteWithContext)$/], CallExpression[callee.name='createRootRoute'])";
+const PAGE_ROUTE_CLIENT_ONLY = {
+  selector: [
+    `${ROUTE_OPTIONS_CALL}[arguments.length=0]`,
+    `${ROUTE_OPTIONS_CALL} > .arguments:first-child:not(ObjectExpression)`,
+    `${ROUTE_OPTIONS_CALL} > ObjectExpression:not(:has(> ${keyed("'ssr'")}:matches([value.value=false], [value.expression.value=false]))):not(:has(> ${keyed("'server'")}):not(:has(> ${keyed('/[cC]omponent$|^(?:loader|beforeLoad)$/')})))`,
+  ].join(', '),
+  message:
+    'Give this route an options object literal with ssr: false. Every page route renders only in the browser (AGENTS.md#routing).',
+};
+
+const MOCK_LAYER_IMPORT = {
+  selector:
+    ':matches(ImportDeclaration, ImportExpression, ExportAllDeclaration, ExportNamedDeclaration)[source.value=/(?:^@\\/|\\/)lib\\/mock(?:\\/|$)|^\\.\\.?\\/(?:.*\\/)?mock\\//]',
+  message:
+    'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
+};
+
+// A hex or a CSS color function, also after _ in a Tailwind arbitrary value. color-mix(), &#123;, url(#id) and href anchors pass.
+const COLOR_LITERAL_PATTERN =
+  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|(?<![a-z-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?<![a-z-])color\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
+const COLOR_LITERAL = {
+  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}]):not(JSXAttribute[name.name='href'] Literal)`,
+  message:
+    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts. For text such as #123, or a color built from tokens, disable this line with the reason.',
+};
+
+const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
+const CREATE_TABLE_ELEMENT = `CallExpression:matches([callee.name='createElement'], [callee.property.name='createElement'])`;
+const RAW_TABLE_ELEMENT = {
+  selector: [
+    `JSXOpeningElement[name.name=${TABLE_ELEMENT}]`,
+    `${CREATE_TABLE_ELEMENT}[arguments.0.value=${TABLE_ELEMENT}i]`,
+    `${CREATE_TABLE_ELEMENT}[arguments.0.type='TemplateLiteral'][arguments.0.expressions.length=0][arguments.0.quasis.0.value.cooked=${TABLE_ELEMENT}i]`,
+  ].join(', '),
+  message:
+    'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
+};
+
+// no-unknown-classes reads only these places, so every class string goes in one: className, cn(), cva(), classList calls,
+// a variable or prop whose name ends in Class, Classes, ClassName or CLASS, or such a key in an object passed as a prop.
+const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
+const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
+const CLASS_STRING_SELECTORS = [
+  ...['variable', 'attribute'].map((kind) => ({
+    kind,
+    name: `^.*${CLASS_KEY}$`,
+    match: [...CLASS_VALUES, { type: 'anonymousFunctionReturn', match: CLASS_VALUES }],
+  })),
+  { kind: 'attribute', name: '^.*$', match: [{ type: 'objectValues', path: `^(?:.*\\.)?\\w*${CLASS_KEY}(?:\\..*)?$` }] },
+  { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
+];
+
+const CLASS_HOLDER = `/${CLASS_KEY}$/`;
+const stringsIn = (parent) =>
+  [
+    `${parent} > :matches(Literal[value=type(string)], TemplateLiteral)`,
+    `${parent} > :matches(ConditionalExpression, LogicalExpression) > :matches(Literal[value=type(string)], TemplateLiteral)`,
+  ].join(', ');
+const UNREAD_CLASS_STRING = {
+  selector: [
+    stringsIn("AssignmentExpression[left.property.name='className']"),
+    stringsIn(
+      `:matches(VariableDeclarator[id.name=${CLASS_HOLDER}] > CallExpression, FunctionDeclaration[id.name=${CLASS_HOLDER}]) :matches(ReturnStatement, ArrowFunctionExpression)`,
+    ),
+    stringsIn(`Property[key.name=${CLASS_HOLDER}]:not(JSXAttribute Property, VariableDeclarator[id.name=${CLASS_HOLDER}] Property)`),
+  ].join(', '),
+  message:
+    'The Tailwind lint cannot read a class string here. Put it in cn(), or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
+};
+
+export const APP_RESTRICTIONS = [
+  QUERY_CLIENT_SINGLETON,
+  PAGE_ROUTE_CLIENT_ONLY,
+  MOCK_LAYER_IMPORT,
+  COLOR_LITERAL,
+  RAW_TABLE_ELEMENT,
+  UNREAD_CLASS_STRING,
+];
+const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
+
+// Paths from a node to the runner at the root of its chain: test, bt.test, test.describe, test.concurrent.each(table).
+const TEST_RUNNER = '/^(?:test|it|describe)$/';
+const RUNNER_PATHS = ['', '.object', '.object.object', '.callee.object', '.callee.object.object'];
+const runnerAt = (base) =>
+  `:matches(${RUNNER_PATHS.flatMap((path) => ['name', 'property.name', 'property.value'].map((key) => `[${base}${path}.${key}=${TEST_RUNNER}]`)).join(', ')})`;
+const modifier = (names, prefix = '') =>
+  `:matches([${prefix}property.name=${names}], [${prefix}computed=true][${prefix}property.value=${names}], [${prefix}computed=true][${prefix}property.expressions.length=0][${prefix}property.quasis.0.value.cooked=${names}])`;
+const SKIP_ALIAS = '/^(?:xit|xtest|xdescribe)$/';
+
+const FOCUSED_TEST = {
+  selector: `MemberExpression${modifier('/^only$/')}${runnerAt('object')}`,
+  message: 'Remove .only: it drops every other test from the run without failing it.',
+};
+const SKIPPED_TEST = {
+  selector: [
+    `MemberExpression${modifier('/^(?:skip|todo)$/')}${runnerAt('object')}`,
+    `CallExpression:matches([callee.name=${SKIP_ALIAS}], [callee.property.name=${SKIP_ALIAS}], [callee.object.name=${SKIP_ALIAS}])`,
+    `ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name=${SKIP_ALIAS}]`,
+    `ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name=${SKIP_ALIAS}]`,
+  ].join(', '),
+  message:
+    'Remove .skip, .todo, xit, xtest or xdescribe: each drops a test from the run without failing it. For a test some machines cannot run, use test.skipIf(condition).',
+};
+// Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, a test body, or no arguments skips for good.
+const SKIPPED_E2E_TEST = {
+  selector: [
+    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${runnerAt('callee.object')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=type(string)], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
+    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}:matches([callee.object.name='describe'], [callee.object.property.name='describe'])`,
+  ].join(', '),
+  message:
+    'Remove this test.skip or test.fixme: it drops the test from the run without failing it. To skip on some browsers or setups, call test.skip(condition, reason).',
+};
+
+const HOOK = '/^(?:before|after)(?:All|Each)$/';
+const TIMEOUT_OPTION = ":matches(ObjectExpression:has(> Property[key.name='timeout']))";
+const TEST_TIMEOUT_MESSAGE =
+  'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
+
+export const TEST_FILE_RESTRICTIONS = [
+  {
+    selector:
+      "AwaitExpression > NewExpression[callee.name='Promise'] > :function CallExpression[callee.name='setTimeout']",
+    message:
+      'Do not await a bare setTimeout to let async settle (AGENTS.md#no-bare-timers). Await a deterministic signal, use waitFor/findBy*, or spy on globalThis.setTimeout.',
+  },
+  FOCUSED_TEST,
+  SKIPPED_TEST,
+  {
+    selector: "ImportDeclaration[source.value='bun:test'] > ImportNamespaceSpecifier",
+    message: 'Import what you use from bun:test by name. Lint cannot tell a namespace call such as bt.setDefaultTimeout from page.setDefaultTimeout.',
+  },
+  {
+    selector: [
+      "CallExpression:matches([callee.name='setDefaultTimeout'], [callee.computed=true][callee.property.value='setDefaultTimeout'])",
+      "CallExpression:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout']):matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
+      "ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name='setDefaultTimeout']",
+      "ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name='setDefaultTimeout']",
+      // Bun reads a timeout from an options object, or from a number passed after the body.
+      `CallExpression${runnerAt('callee')} > .arguments${TIMEOUT_OPTION}`,
+      `CallExpression${runnerAt('callee')} > .arguments:nth-child(3):not(:function, ObjectExpression)`,
+      `CallExpression[callee.name=${HOOK}] > .arguments${TIMEOUT_OPTION}`,
+      `CallExpression[callee.name=${HOOK}] > .arguments:nth-child(2):not(:function, ObjectExpression)`,
+    ].join(', '),
+    message: TEST_TIMEOUT_MESSAGE,
+  },
+];
+export const E2E_RESTRICTIONS = [FOCUSED_TEST, SKIPPED_E2E_TEST];
+
+export const LIFTED_RESTRICTIONS = new Set();
+const restrictSyntax = (selectors, ...lifted) => {
+  const unknown = lifted.filter((entry) => !selectors.includes(entry));
+  if (unknown.length > 0) throw new Error(`restrictSyntax lifts selectors its list does not hold: ${unknown.map((entry) => entry.selector).join(' | ')}`);
+  for (const entry of lifted) LIFTED_RESTRICTIONS.add(entry);
+  return ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
+};
 
 const flattenUnion = (node) =>
   node.types.flatMap((member) => (member.type === 'TSUnionType' ? flattenUnion(member) : [member]));
@@ -369,17 +541,12 @@ export default tseslint.config(
     },
   },
 
+  // Every block below that sets no-restricted-syntax replaces the options of the ones before it for its files,
+  // so each one spreads the shared lists and lifts only its own exemptions (scripts/__tests__/restricted-syntax.test.ts).
   // WS mux seam at call sites: everything outside the seam files below goes
   // through the mux instead of owning a socket, frames, or keepalive timing.
   {
-    files: [
-      'src/**/*.{ts,tsx}',
-      'server/**/*.ts',
-      'scripts/**/*.ts',
-      'e2e/**/*.ts',
-      'vite.config.ts',
-      'playwright.config.ts',
-    ],
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts'],
     ignores: [
       '**/__tests__/**',
       'src/lib/mux/**',
@@ -390,108 +557,87 @@ export default tseslint.config(
       'server/routes/api/docker-exec/**',
       'server/routes/api/mux.ts',
     ],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_SOCKET,
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS) },
   },
+  {
+    files: ['scripts/**/*.ts', 'vite.config.ts', 'playwright.config.ts'],
+    ignores: ['**/__tests__/**'],
+    rules: { 'no-restricted-syntax': restrictSyntax(SOURCE_RESTRICTIONS) },
+  },
+  { files: ['e2e/**/*.ts'], rules: { 'no-restricted-syntax': restrictSyntax([...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS]) } },
+  { files: ['src/lib/query-client.ts'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, QUERY_CLIENT_SINGLETON) } },
+  { files: ['src/client.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, MOCK_LAYER_IMPORT) } },
+  {
+    files: ['src/hooks/useLightPaletteEffect.ts'],
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, COLOR_LITERAL) },
+  },
+  { files: ['src/components/ui/table.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, RAW_TABLE_ELEMENT) } },
   // The mux seam owns frame construction and its timing internals, and the mock
   // and test doubles emulate it, so only the socket and tripwire rules bind here.
   {
-    files: ['src/lib/mux/**/*.ts', 'src/lib/mock/**/*.ts', 'src/lib/test/**/*.ts'],
+    files: ['src/lib/mux/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**', 'src/lib/mux/mux-connection.ts'],
     rules: {
-      'no-restricted-syntax': ['error', WS_MUX_SOCKET, WS_MUX_SSE_TRIPWIRE, AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET],
+      'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_FRAME, WS_MUX_TIMING_LITERAL, WS_MUX_TIMING_CONST),
+    },
+  },
+  {
+    files: ['src/lib/mock/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': restrictSyntax(
+        APP_SOURCE_RESTRICTIONS,
+        WS_MUX_FRAME,
+        WS_MUX_TIMING_LITERAL,
+        WS_MUX_TIMING_CONST,
+        MOCK_LAYER_IMPORT,
+      ),
+    },
+  },
+  {
+    files: ['src/lib/test/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**'],
+    rules: {
+      'no-restricted-syntax': restrictSyntax(
+        APP_SOURCE_RESTRICTIONS,
+        WS_MUX_FRAME,
+        WS_MUX_TIMING_LITERAL,
+        WS_MUX_TIMING_CONST,
+        MOCK_LAYER_IMPORT,
+        QUERY_CLIENT_SINGLETON,
+      ),
     },
   },
   // mux-connection.ts is the sanctioned client WebSocket site and imports its
   // timing from keepalive.ts, so only the timing and tripwire rules bind here.
   {
     files: ['src/lib/mux/mux-connection.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET, WS_MUX_FRAME) },
   },
   // agent-http.ts is the sanctioned server-to-agent socket seam: openAgentWebSocket
   // wraps Bun's WebSocket with the pinned per-host TLS certificate, so the socket
   // rule is lifted here while the rest still bind.
   {
     files: ['src/lib/clients/agent-http.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET) },
   },
   // The exec terminal keeps a direct socket end to end (hook plus server bridge).
   {
     files: ['src/hooks/useContainerTerminal.ts', 'server/routes/api/docker-exec/**/*.ts'],
     ignores: ['**/__tests__/**'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_FRAME,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_SOCKET) },
   },
   // The server endpoint originates ack and event frames and imports its timing
   // from keepalive.ts, so only the socket, timing, and tripwire rules bind here.
   {
     files: ['server/routes/api/mux.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        WS_MUX_SOCKET,
-        WS_MUX_TIMING_LITERAL,
-        WS_MUX_TIMING_CONST,
-        WS_MUX_SSE_TRIPWIRE,
-        AGENT_TLS_FETCH,
-        AGENT_TLS_WEBSOCKET,
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, WS_MUX_FRAME) },
   },
 
   {
     files: ['**/__tests__/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            "AwaitExpression > NewExpression[callee.name='Promise'] > :function CallExpression[callee.name='setTimeout']",
-          message:
-            'Do not await a bare setTimeout to let async settle (AGENTS.md#no-bare-timers). Await a deterministic signal, use waitFor/findBy*, or spy on globalThis.setTimeout.',
-        },
-      ],
-    },
+    rules: { 'no-restricted-syntax': restrictSyntax(TEST_FILE_RESTRICTIONS) },
   },
-  { files: ['src/lib/test/wait-for-condition.ts'], rules: { 'no-restricted-syntax': 'off' } },
 
   // ESLint 10 rejects redefining a plugin name for the same file, so every
   // local/ rule is registered in this one block; the rule blocks below only bind them.
@@ -550,6 +696,19 @@ export default tseslint.config(
     files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.{ts,js,mjs}'],
     ignores: ['**/__tests__/**', 'src/lib/database/pg-listener.ts'],
     rules: { 'local/shared-pg-listener': 'error' },
+  },
+
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**'],
+    plugins: { 'better-tailwindcss': betterTailwind },
+    settings: {
+      'better-tailwindcss': {
+        entryPoint: 'src/App.css',
+        selectors: { extends: CLASS_STRING_SELECTORS },
+      },
+    },
+    rules: { 'better-tailwindcss/no-unknown-classes': 'error' },
   },
 
   // A stale eslint-disable is enforcement that reads as done, so it fails the build instead of warning.

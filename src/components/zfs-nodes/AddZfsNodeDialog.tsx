@@ -67,7 +67,7 @@ interface AddZfsNodeDialogProps {
 }
 
 /** The script step and the Hosts page's setup script dialog grow to fit the script's longest line, up to the window's width. */
-export const SETUP_SCRIPT_DIALOG_WIDTH = 'w-fit max-w-[calc(100%-64px)]'
+export const SETUP_SCRIPT_DIALOG_CLASS = 'w-fit max-w-[calc(100%-64px)]'
 
 export function SetupScript({ name, script }: { name: string; script: string }) {
   return (
@@ -173,7 +173,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
 
   return (
     <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className={step.kind === 'script' ? SETUP_SCRIPT_DIALOG_WIDTH : 'max-w-2xl'}>
+      <DialogContent className={step.kind === 'script' ? SETUP_SCRIPT_DIALOG_CLASS : 'max-w-2xl'}>
         <DialogTitle>{title}</DialogTitle>
         {step.kind === 'form' && (
           <form noValidate onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>

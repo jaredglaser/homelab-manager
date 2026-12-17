@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils/cn'
 import type { RoleRequirement } from '@/hooks/useAuth'
 import type { AgentRowFeedback } from '@/hooks/useAgentInventory'
 import type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agent-inventory'
@@ -154,10 +155,10 @@ export interface DockerHostRowProps {
   onFinishSetup: () => void
 }
 
-function feedbackClass(severity: AgentRowFeedback['severity']): string {
-  if (severity === 'error') return 'text-xs text-destructive mt-1.5'
-  if (severity === 'success') return 'text-xs text-success mt-1.5'
-  return 'text-xs text-muted-foreground mt-1.5'
+const FEEDBACK_TONE_CLASS: Record<AgentRowFeedback['severity'], string> = {
+  error: 'text-destructive',
+  success: 'text-success',
+  info: 'text-muted-foreground',
 }
 
 export default function DockerHostRow({
@@ -245,7 +246,7 @@ export default function DockerHostRow({
         </div>
       </div>
       {feedback && (
-        <p role="status" aria-live="polite" className={feedbackClass(feedback.severity)}>
+        <p role="status" aria-live="polite" className={cn('text-xs mt-1.5', FEEDBACK_TONE_CLASS[feedback.severity])}>
           {feedback.message}
         </p>
       )}

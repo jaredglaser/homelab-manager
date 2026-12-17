@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { CommandText } from '@/components/shared/CommandText'
-import { AddZfsNodeDialog, SETUP_SCRIPT_DIALOG_WIDTH, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
+import { AddZfsNodeDialog, SETUP_SCRIPT_DIALOG_CLASS, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
 const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
   ok: { label: 'Connected', variant: 'success' },
@@ -129,7 +129,7 @@ function SetupScriptBody({ node }: { node: ZfsNodeSummary }) {
 function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onClose: () => void }) {
   return (
     <Dialog open={node !== null} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className={SETUP_SCRIPT_DIALOG_WIDTH}>
+      <DialogContent className={SETUP_SCRIPT_DIALOG_CLASS}>
         <DialogTitle>Setup script for {node?.name}</DialogTitle>
         {node && <SetupScriptBody node={node} />}
         <DialogFooter>

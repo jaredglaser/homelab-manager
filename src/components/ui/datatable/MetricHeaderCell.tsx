@@ -10,7 +10,7 @@ import { useGeneralSettings } from '@/hooks/useSettings';
 export const MetricHeaderCell = memo(function MetricHeaderCell({ children }: { children: ReactNode }) {
   const { general } = useGeneralSettings();
   const { useAbbreviatedUnits, showSparklines } = general;
-  const unitWidth = useAbbreviatedUnits ? 'w-10' : 'w-14';
+  const unitWidthClass = useAbbreviatedUnits ? 'w-10' : 'w-14';
 
   return (
     <div className="flex items-center gap-2">
@@ -18,7 +18,7 @@ export const MetricHeaderCell = memo(function MetricHeaderCell({ children }: { c
         <div className="hidden min-[1428px]:block shrink-0" style={{ width: 60 }} />
       )}
       <span className="shrink-0 font-semibold text-sm whitespace-nowrap">{children}</span>
-      <span className={`${unitWidth} min-w-0`} />
+      <span className={`${unitWidthClass} min-w-0`} />
     </div>
   );
 });
