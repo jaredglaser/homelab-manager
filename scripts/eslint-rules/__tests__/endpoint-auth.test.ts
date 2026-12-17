@@ -19,7 +19,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware after authMiddleware',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
           .handler(async () => scan());
       `,
@@ -28,7 +28,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'a read open to every signed-in role, with another middleware after the role check',
       filename: serverFnFile,
       code: `
-        export const listStacks = createServerFn()
+        export const listStacks = createServerFn({ method: 'GET' })
           .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
           .validator(schema)
           .handler(async () => list());
@@ -38,10 +38,37 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware opening the next .middleware call',
       filename: serverFnFile,
       code: `
-        export const fn = createServerFn()
+        export const fn = createServerFn({ method: 'GET' })
           .middleware([authMiddleware])
           .middleware([roleMiddleware('admin'), databaseMiddleware])
           .handler(async () => null);
+      `,
+    },
+    {
+      name: 'a method written as const',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'GET' as const })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+    },
+    {
+      name: 'a method checked with satisfies',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST' satisfies Method })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+    },
+    {
+      name: 'a quoted method key',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ 'method': 'POST' })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
       `,
     },
     {
@@ -55,7 +82,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware missing',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([authMiddleware])
           .handler(async () => scan());
       `,
@@ -65,7 +92,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roles checked inside the handler instead of the chain',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([authMiddleware, databaseMiddleware])
           .handler(async ({ context }) => { requireRole('admin')(context.user); });
       `,
@@ -75,7 +102,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware before authMiddleware',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([roleMiddleware('admin', 'operator'), authMiddleware])
           .handler(async () => scan());
       `,
@@ -85,7 +112,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'another middleware between authMiddleware and roleMiddleware',
       filename: serverFnFile,
       code: `
-        export const setVariableValue = createServerFn()
+        export const setVariableValue = createServerFn({ method: 'POST' })
           .middleware([authMiddleware, databaseMiddleware, stackSecretsMiddleware, roleMiddleware('admin')])
           .handler(async () => save());
       `,
@@ -95,7 +122,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'another middleware before authMiddleware',
       filename: serverFnFile,
       code: `
-        export const setVariableValue = createServerFn()
+        export const setVariableValue = createServerFn({ method: 'POST' })
           .middleware([stackSecretsMiddleware, authMiddleware, roleMiddleware('admin')])
           .handler(async () => save());
       `,
@@ -105,7 +132,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'another middleware in an earlier .middleware call than authMiddleware',
       filename: serverFnFile,
       code: `
-        export const setVariableValue = createServerFn()
+        export const setVariableValue = createServerFn({ method: 'POST' })
           .middleware([stackSecretsMiddleware])
           .middleware([authMiddleware, roleMiddleware('admin')])
           .handler(async () => save());
@@ -116,7 +143,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'authMiddleware and databaseMiddleware in one call, roleMiddleware in the next',
       filename: serverFnFile,
       code: `
-        export const listStacks = createServerFn()
+        export const listStacks = createServerFn({ method: 'GET' })
           .middleware([authMiddleware, databaseMiddleware])
           .middleware([roleMiddleware('admin', 'operator', 'viewer')])
           .handler(async () => list());
@@ -127,7 +154,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware in one call and authMiddleware in a later one',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([roleMiddleware('admin', 'operator')])
           .middleware([authMiddleware])
           .handler(async () => scan());
@@ -138,7 +165,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'a second roleMiddleware in the same chain',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([authMiddleware, roleMiddleware('admin', 'operator'), roleMiddleware('viewer')])
           .handler(async () => scan());
       `,
@@ -148,7 +175,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'a second roleMiddleware in a later .middleware call',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
           .middleware([roleMiddleware('admin')])
           .handler(async () => scan());
@@ -159,7 +186,7 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       name: 'roleMiddleware without authMiddleware',
       filename: serverFnFile,
       code: `
-        export const scanDrift = createServerFn()
+        export const scanDrift = createServerFn({ method: 'POST' })
           .middleware([roleMiddleware('admin')])
           .handler(async () => scan());
       `,
@@ -168,8 +195,64 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
     {
       name: 'no middleware at all',
       filename: serverFnFile,
-      code: `export const scanDrift = createServerFn().handler(async () => scan());`,
+      code: `export const scanDrift = createServerFn({ method: 'POST' }).handler(async () => scan());`,
       errors: [{ messageId: 'fnMissingAuth' }],
+    },
+    {
+      name: 'a server function that names no method',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn()
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'options without a method',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ strict: true })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a method that is not a GET or POST literal',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: someMethod })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a method spread in from another object',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ ...postOptions })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a lowercase method',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'post' })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'no method and no auth report both',
+      filename: serverFnFile,
+      code: `export const removeHost = createServerFn().handler(async () => remove());`,
+      errors: [{ messageId: 'fnMissingMethod' }, { messageId: 'fnMissingAuth' }],
     },
     {
       name: 'a route with no auth enforcement',
@@ -178,6 +261,14 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       errors: [{ messageId: 'routeMissingAuth' }],
     },
   ],
+});
+
+describe('endpoint-auth missing method message', () => {
+  it('tells the author to name GET or POST', () => {
+    const message = endpointAuthRule.meta?.messages?.fnMissingMethod ?? '';
+    expect(message).toContain("{ method: 'GET' }");
+    expect(message).toContain("{ method: 'POST' }");
+  });
 });
 
 describe('endpoint-auth inline disable', () => {
@@ -195,7 +286,7 @@ describe('endpoint-auth inline disable', () => {
   const getSession = (directive: string) => `
     // Unauthenticated by design: session bootstrap, callable without an existing session.
     ${directive}
-    export const getSession = createServerFn()
+    export const getSession = createServerFn({ method: 'GET' })
       .middleware([sessionReadMiddleware])
       .handler(async ({ context }) => context.sessionUser);
   `;

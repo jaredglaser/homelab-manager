@@ -321,6 +321,20 @@ describe('logoutGetHandler', () => {
     expect(mockRevokeSession).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects a redirect URI that is not http or https, with a message that leaves the URI out', async () => {
+    mockIsAuthDisabled.mockImplementation(() => false);
+    mockLoadAuthConfig.mockImplementation(() => ({
+      issuerUrl: 'https://pocketid.example.com',
+      clientId: 'homelab-manager',
+      redirectUri: 'data:text/plain,user:secret',
+      sessionTtlHours: 8,
+      roleMapping: { admin: 'homelab-admins', operator: 'homelab-operators', viewer: 'homelab-viewers' },
+    }));
+
+    const error = await logoutWithCookie('').then(() => null, (err: unknown) => err);
+    expect(error).toEqual(new Error('OIDC_REDIRECT_URI is not an http or https URL'));
+  });
+
   it('redirects to /login?prompt=login when auth is enabled but loadAuthConfig throws', async () => {
     // When isAuthDisabled returns false, logoutGetHandler calls loadAuthConfig which may throw
     // if OIDC vars are missing. Because the throw bubbles before handleLogout, the response

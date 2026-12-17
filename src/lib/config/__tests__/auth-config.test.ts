@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, spyOn } from 'bun:test';
-import { loadAuthConfig, isAuthDisabled, enforceAuthConfig } from '@/lib/config/auth-config';
+import { loadAuthConfig, isAuthDisabled, enforceAuthConfig, oidcRedirectOrigin } from '@/lib/config/auth-config';
 
 describe('loadAuthConfig', () => {
   const originalEnv = { ...process.env };
@@ -192,5 +192,15 @@ describe('enforceAuthConfig', () => {
     expect(() => enforceAuthConfig()).toThrow(
       /Authentication is required by default.*OIDC configuration incomplete.*Set AUTH_DISABLED=true/s,
     );
+  });
+});
+
+describe('oidcRedirectOrigin', () => {
+  it('returns the origin of an http or https URI passed to it, and null for anything else', () => {
+    expect(oidcRedirectOrigin('https://dash.example.com:8443/api/auth/callback')).toBe('https://dash.example.com:8443');
+    expect(oidcRedirectOrigin('http://192.168.1.20:3000/api/auth/callback')).toBe('http://192.168.1.20:3000');
+    expect(oidcRedirectOrigin('data:text/plain,x')).toBeNull();
+    expect(oidcRedirectOrigin('not a url')).toBeNull();
+    expect(oidcRedirectOrigin('')).toBeNull();
   });
 });
