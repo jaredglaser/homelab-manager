@@ -8,10 +8,10 @@ import { roleMiddleware } from '@/lib/auth/role-middleware';
 import {
   handleCheckHostHealth, handleRemoveHost,
   handleUpdateHost, handleCreatePendingHost, handleUpdateAgent, handleListAgentsInventorySnapshot, handleGetHostPublicJwk, handleRotateHostKeypair, handleRotateHostTls,
-  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps,
+  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps, type RotateHostTlsDeps,
 } from '@/data/hosts/handlers';
 
-export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult } from '@/data/hosts/handlers';
+export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult, RotateHostTlsResult } from '@/data/hosts/handlers';
 export type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agent-inventory';
 
 async function loadDeps(): Promise<HostHandlerDeps> {
@@ -111,11 +111,7 @@ function makeKeypairsDep(
 function makeProvisionTls(
   keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository,
   tlsCerts: import('@/lib/database/repositories/agent-tls-certificates-repository').AgentTlsCertificatesRepository,
-): (
-  hostName: string,
-  agentUrl: string,
-  options: { allowPlaintextEnrollment: boolean },
-) => Promise<{ agentUrl: string; enrolledOverPlainHttp: boolean; fingerprint: string }> {
+): RotateHostTlsDeps['provisionTls'] {
   return async (hostName, agentUrl, options) => {
     const { provisionHostTls } = await import('@/lib/services/agent-provisioning-service');
     const { checkAgentHealth } = await import('@/lib/services/agent-health-service');
@@ -225,7 +221,7 @@ export const rotateHostKeypair = createServerFn()
     return handleRotateHostKeypair({ ...baseDeps, keypairs: makeKeypairsDep(keypairs) }, data);
   });
 
-export const rotateHostTls = createServerFn()
+export const rotateHostTls = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(rotateHostTlsSchema)
   .handler(async ({ data }): Promise<import('@/data/hosts/handlers').RotateHostTlsResult> => {

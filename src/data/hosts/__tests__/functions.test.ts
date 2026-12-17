@@ -147,3 +147,36 @@ describe('updateAgent', () => {
     expect(mockGetClient).toHaveBeenCalled();
   });
 });
+
+describe('rotateHostTls', () => {
+  beforeEach(() => {
+    mockGetClient.mockClear();
+  });
+
+  it('is a POST, so a proxy or the browser never resends a request that starts an enrollment', async () => {
+    const { rotateHostTls } = await import('../functions');
+    expect(rotateHostTls.method).toBe('POST');
+  });
+
+  it.each([
+    ['viewer', { hostId: 7 }],
+    ['operator', { hostId: 7 }],
+    ['operator', { hostId: 7, acceptPlaintextEnrollment: true }],
+  ] as const)('refuses a %s before it reaches the database, with or without the plain HTTP confirmation', async (role, data) => {
+    const { rotateHostTls } = await import('../functions');
+    const error = await withRole(role, () =>
+      withStartContext(() => rotateHostTls({ data })),
+    ).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(mockGetClient).not.toHaveBeenCalled();
+  });
+
+  it('lets an admin through to the handler', async () => {
+    const { rotateHostTls } = await import('../functions');
+    const error = await withRole('admin', () =>
+      withStartContext(() => rotateHostTls({ data: { hostId: 7 } })),
+    ).catch((err: unknown) => err);
+    expect(error).not.toBeInstanceOf(ForbiddenError);
+    expect(mockGetClient).toHaveBeenCalled();
+  });
+});

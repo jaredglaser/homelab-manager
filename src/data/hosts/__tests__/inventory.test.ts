@@ -24,6 +24,7 @@ function mockRow(overrides?: Partial<ManagedHost>): ManagedHost {
     updatedAt: NOW,
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   } as ManagedHost;
 }

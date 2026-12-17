@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
+import { ENROLLMENT_RUNNING_MESSAGE, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
@@ -20,6 +21,7 @@ function host(overrides: Partial<AgentInventoryEntry> = {}): AgentInventoryEntry
     agentOutOfDate: false,
     failure: null,
     update: null,
+    enrollment: null,
     checkedAt: new Date().toISOString(),
     ...overrides,
   };
@@ -110,6 +112,19 @@ test('a half-set-up host shows as Awaiting enrollment, and Finish setup opens it
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(row.getByRole('button', { name: 'Finish setup of dev-box' })).toBeVisible();
+});
+
+test('Rotate TLS runs in the background: the row says it is enrolling, then shows the result from the live host list', async ({ page }) => {
+  await page.goto('/hosts');
+  const row = page.getByTestId('agent-row-homeserver');
+  const rotate = row.getByRole('button', { name: 'Rotate TLS on homeserver' });
+  await rotate.click();
+  await expect(row.getByRole('status')).toHaveText(ENROLLMENT_RUNNING_MESSAGE);
+  await expect(rotate).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Update agent on homeserver' })).toBeDisabled();
+
+  await expect(row.getByRole('status')).toHaveText(tlsRotatedMessage('https://192.168.1.10:9090'));
+  await expect(rotate).toBeEnabled();
 });
 
 test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {

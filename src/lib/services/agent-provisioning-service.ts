@@ -1,7 +1,6 @@
 import { agentFetch, isTlsUrl, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
-import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { isTlsFailureCode, type TlsFailureCode } from '@homelab-manager/agent/types';
 
@@ -28,8 +27,6 @@ export interface TlsProvisionResult {
   certPem: string;
   /** True when the enrollment ran over plain HTTP, so the certificate was accepted on first use. */
   enrolledOverPlainHttp: boolean;
-  /** Digest of the enrolled certificate, for comparison with the fingerprint the agent logs at startup. */
-  fingerprint: string;
 }
 
 /** A transport-level failure. It may mean the agent serves the other scheme, so it is worth trying. */
@@ -159,7 +156,7 @@ async function runProvisionHostTls(
       // new certificate, so a failed rotation never leaves the DB pin pointing
       // at a certificate the agent is not serving.
       await wrapFailure('store_failed', 'the certificate could not be stored', () => deps.storeCert(hostName, certPem));
-      return { agentUrl: httpsUrl, certPem, enrolledOverPlainHttp, fingerprint: certificateFingerprint(certPem) };
+      return { agentUrl: httpsUrl, certPem, enrolledOverPlainHttp };
     }
   }
 

@@ -1,7 +1,5 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { provisionHostTls, isRestartConnectionLoss, isServedCertUnverifiable, isTransientEnrollmentFailure, toHttpsAgentUrl, TlsProvisionFailure } from '../agent-provisioning-service';
-import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { agentResponse } from '@/lib/test/agent-response';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
@@ -729,12 +727,6 @@ describe('provisionHostTls', () => {
 });
 
 describe('provisionHostTls enrollment handshake', () => {
-  it('digests a certificate the way the agent prints it', () => {
-    const pem = `-----BEGIN CERTIFICATE-----\n${Buffer.from('hello').toString('base64')}\n-----END CERTIFICATE-----\n`;
-    const expected = 'SHA256:' + createHash('sha256').update('hello').digest('base64').replace(/=+$/, '');
-    expect(certificateFingerprint(pem)).toBe(expected);
-  });
-
   it('pins the enrollment payload format the agent rebuilds', () => {
     // Same fixture as the agent's copy of this test, so a change on either
     // builder fails both suites instead of only failing at runtime.

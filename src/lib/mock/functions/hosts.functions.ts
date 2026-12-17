@@ -2,9 +2,10 @@ import type {
   HostListItem,
   HealthCheckResult,
   UpdateAgentResult,
+  RotateHostTlsResult,
   AgentInventoryEntry,
 } from '@/data/hosts/functions';
-import type { AgentUpdateStatus } from '@/lib/hosts/agent-inventory';
+import type { AgentUpdateStatus, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory';
 import { agentInventoryUpdates } from '@/lib/mock/live-updates';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -64,15 +65,16 @@ const mockHosts: readonly HostListItem[] = [
 
 let nextMockId = mockHosts.length + 1;
 
-/** Intentionally stateless: returns a plausible result without mutating mockHosts. Demo mode shows a fixed set of hosts. */
+/** Hosts added in this session. One joins the demo inventory once its verification has started, so the wizard has a row to follow. */
+const mockCreatedHosts = new Map<number, HostListItem>();
+
 export async function createPendingHost(data: {
   name: string;
   capabilities?: { docker?: boolean; zfs?: boolean };
 }): Promise<{ host: HostListItem; publicJwk: Record<string, string> }> {
-  return {
-    host: buildHost({ name: data.name, agentUrl: '', capabilities: data.capabilities }),
-    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' },
-  };
+  const host = buildHost({ name: data.name, agentUrl: '', capabilities: data.capabilities });
+  mockCreatedHosts.set(host.id, host);
+  return { host, publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' } };
 }
 
 export async function updateHost(data: {
@@ -119,16 +121,6 @@ export async function rotateHostKeypair(_data: {
   return { hostId: _data.hostId, publicJwk: { ...MOCK_PUBLIC_JWK, x: 'rotated-key-x' } };
 }
 
-/** Intentionally stateless: mirrors handleRotateHostTls (https-flipped override or the stored URL). */
-export async function rotateHostTls(data: {
-  hostId: number;
-  agentUrl?: string;
-}): Promise<{ hostId: number; agentUrl: string }> {
-  if (data.agentUrl) return { hostId: data.hostId, agentUrl: data.agentUrl.replace(/^http:/, 'https:') };
-  const host = mockHosts.find((h) => h.id === data.hostId);
-  return { hostId: data.hostId, agentUrl: host ? host.agentUrl.replace(/^http:/, 'https:') : 'https://mock-host:9090' };
-}
-
 function mockInventoryEntry(host: HostListItem, live: Pick<AgentInventoryEntry, 'status' | 'failure'>): AgentInventoryEntry {
   return {
     id: host.id,
@@ -142,6 +134,7 @@ function mockInventoryEntry(host: HostListItem, live: Pick<AgentInventoryEntry, 
     agentImageDigest: 'sha256:' + 'a'.repeat(64),
     agentOutOfDate: false,
     update: mockAgentUpdates.get(host.id) ?? null,
+    enrollment: mockTlsEnrollments.get(host.id) ?? null,
     checkedAt: new Date().toISOString(),
     ...live,
   };
@@ -152,6 +145,12 @@ export async function listAgentsInventory(): Promise<AgentInventoryEntry[]> {
   return [
     mockInventoryEntry(mockHosts[0], { status: 'online', failure: null }),
     mockInventoryEntry(mockHosts[1], { status: 'offline', failure: { code: 'offline', message: 'Health check timed out after 5000ms' } }),
+    ...[...mockTlsEnrollments].flatMap(([hostId, enrollment]) => {
+      const host = mockCreatedHosts.get(hostId);
+      if (!host) return [];
+      const verified = enrollment.state === 'done';
+      return [{ ...mockInventoryEntry(host, { status: verified ? 'online' : 'unknown', failure: null }), pending: !verified }];
+    }),
   ];
 }
 
@@ -171,9 +170,12 @@ export async function checkHostHealth(_data: {
 export const MOCK_AGENT_UPDATE_MS = 2500;
 
 const mockAgentUpdates = new Map<number, AgentUpdateStatus>();
+const mockTlsEnrollments = new Map<number, TlsEnrollmentStatus>();
 
-export function resetMockAgentUpdates(): void {
+export function resetMockHostState(): void {
   mockAgentUpdates.clear();
+  mockTlsEnrollments.clear();
+  mockCreatedHosts.clear();
 }
 
 async function publishAgentInventory(): Promise<void> {
@@ -200,3 +202,30 @@ export async function updateAgent(data: {
   return { hostId: data.hostId, at, healthy: true, outcome: 'started' };
 }
 
+export const MOCK_TLS_ENROLLMENT_MS = 1500;
+
+/** Mirrors handleRotateHostTls: the answer only says the run started, and its end arrives on the inventory topic. */
+export async function rotateHostTls(data: {
+  hostId: number;
+  agentUrl?: string;
+}): Promise<RotateHostTlsResult> {
+  const at = new Date().toISOString();
+  if (mockTlsEnrollments.get(data.hostId)?.state === 'running') {
+    return { hostId: data.hostId, at, started: false, code: 'enrollment_already_running' };
+  }
+  const created = mockCreatedHosts.get(data.hostId);
+  const host = created ?? mockHosts.find((h) => h.id === data.hostId);
+  const agentUrl = (data.agentUrl ?? host?.agentUrl ?? 'https://mock-host:9090').replace(/^http:/, 'https:');
+  if (created) mockCreatedHosts.set(data.hostId, { ...created, agentUrl });
+  mockTlsEnrollments.set(data.hostId, { state: 'running', at });
+  void publishAgentInventory();
+  setTimeout(() => {
+    mockTlsEnrollments.set(data.hostId, {
+      state: 'done',
+      at: new Date().toISOString(),
+      result: { ok: true, agentUrl, enrolledOverPlainHttp: false, firstVerification: created !== undefined },
+    });
+    void publishAgentInventory();
+  }, MOCK_TLS_ENROLLMENT_MS);
+  return { hostId: data.hostId, at, started: true };
+}

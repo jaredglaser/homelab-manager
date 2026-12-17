@@ -5,6 +5,7 @@ import { OPERATOR_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
+import { ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -20,6 +21,7 @@ const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntr
   agentOutOfDate: false,
   failure: null,
   update: null,
+  enrollment: null,
   checkedAt: '2026-09-25T23:00:00.000Z',
   ...overrides,
 })
@@ -156,6 +158,21 @@ describe('DockerHostsCard agent updates', () => {
     expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain('Update confirmed')
   })
 
+  it('shows a certificate start failure over the update result the row already shows', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(noop)
+    try {
+      await renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
+      await finishUpdate()
+      await waitFor(() => expect(screen.getByText('Update confirmed, agent now on v0.3.0')).toBeDefined())
+      fireEvent.click(screen.getByLabelText('Rotate TLS on homeserver'))
+      await waitFor(() => expect(within(screen.getByTestId('agent-row-homeserver')).getByText(ENROLLMENT_START_FAILED_MESSAGE)).toBeDefined())
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   describe('when the update call fails', () => {
     const NETWORK_COPY = "Couldn't reach the dashboard. Check your connection and try again."
     const FALLBACK_COPY = "Couldn't start the update. Reload the page and try again."
@@ -228,6 +245,16 @@ describe('DockerHostsCard agent updates', () => {
         ([first]) => first instanceof Error && 'cause' in first && first.cause === value,
       )
       expect(logged).toHaveLength(1)
+    })
+
+    it('shows the failure over a certificate question the row still carries', async () => {
+      inventoryResponse = [
+        makeAgent({ enrollment: { state: 'done', at: '2026-11-27T09:00:00.000Z', result: { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' } } }),
+        makeAgent({ id: 2, name: 'media-server' }),
+      ]
+      await rejectUpdateWith(new TypeError('Failed to fetch'))
+      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
+      expectCopyOnRowAndToast(NETWORK_COPY, 'Failed to fetch')
     })
 
     it('shows the fallback copy for a non-Error rejection and logs it once', async () => {

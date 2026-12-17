@@ -45,14 +45,24 @@ async function startDeployRecovery(): Promise<void> {
   });
 }
 
-async function startAgentUpdateRecovery(): Promise<void> {
+async function startHostRunRecovery(): Promise<void> {
   const { databaseConnectionManager: dbm } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
-  const { recoverInterruptedAgentUpdates } = await import('@/data/hosts/handlers');
+  const { recoverInterruptedAgentUpdates, recoverInterruptedTlsEnrollments } = await import('@/data/hosts/handlers');
 
   const dbClient = await dbm.getClient(loadDatabaseConfig());
-  await recoverInterruptedAgentUpdates(new HostRepository(dbClient.getPool()), new Date(performance.timeOrigin));
+  const repo = new HostRepository(dbClient.getPool());
+  const processStartedAt = new Date(performance.timeOrigin);
+  const recoveries = {
+    'Agent update': recoverInterruptedAgentUpdates(repo, processStartedAt),
+    'Certificate enrollment': recoverInterruptedTlsEnrollments(repo, processStartedAt),
+  };
+  const outcomes = await Promise.allSettled(Object.values(recoveries));
+  Object.keys(recoveries).forEach((label, i) => {
+    const outcome = outcomes[i];
+    if (outcome.status === 'rejected') console.error(`[Server] ${label} recovery failed:`, outcome.reason);
+  });
 }
 
 async function startGitTokenHashBackfill(): Promise<void> {
@@ -159,8 +169,8 @@ export function initServer(): void {
     console.error('[Server] Deploy recovery / watchdog startup failed:', err);
   });
 
-  startAgentUpdateRecovery().catch((err) => {
-    console.error('[Server] Agent update recovery failed:', err);
+  startHostRunRecovery().catch((err) => {
+    console.error('[Server] Host run recovery could not start:', err);
   });
 
   startGitTokenHashBackfill().catch((err) => {
