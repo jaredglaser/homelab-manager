@@ -119,16 +119,13 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A literal color is a hex or a CSS color function. A function whose channels are all var() or calc() over var() stays
-// allowed, and so do &#123;, url(#id) and an href anchor.
-const VAR_CALL = 'var\\([^()]*\\)';
-const TOKEN_CHANNEL = `(?:${VAR_CALL}|calc\\((?:[^()]*${VAR_CALL})+[^()]*\\))`;
-const TOKEN_ARGUMENTS = `\\s*(?:from\\s+${VAR_CALL}[^)]*|${TOKEN_CHANNEL}(?:[\\s,]+${TOKEN_CHANNEL})*(?:\\s*\\x2F[^)]*)?)\\s*\\)`;
-const COLOR_LITERAL_PATTERN = `/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\((?!${TOKEN_ARGUMENTS})|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i`;
+// A literal color is a hex or a CSS color function, whatever its arguments. color-mix(), &#123;, url(#id) and an href anchor stay allowed.
+const COLOR_LITERAL_PATTERN =
+  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
 const COLOR_LITERAL = {
-  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}]):not(JSXAttribute[name.name='href'] > Literal)`,
+  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}]):not(JSXAttribute[name.name='href'] Literal)`,
   message:
-    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts. For text such as #123 that is not a color, disable this line with the reason.',
+    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts. For text such as #123, or a color built from tokens, disable this line with the reason.',
 };
 
 const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
@@ -253,9 +250,11 @@ export const TEST_FILE_RESTRICTIONS = [
 ];
 export const E2E_RESTRICTIONS = [FOCUSED_TEST, SKIPPED_E2E_TEST];
 
+export const LIFTED_RESTRICTIONS = new Set();
 const restrictSyntax = (selectors, ...lifted) => {
   const unknown = lifted.filter((entry) => !selectors.includes(entry));
   if (unknown.length > 0) throw new Error(`restrictSyntax lifts selectors its list does not hold: ${unknown.map((entry) => entry.selector).join(' | ')}`);
+  for (const entry of lifted) LIFTED_RESTRICTIONS.add(entry);
   return ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
 };
 
