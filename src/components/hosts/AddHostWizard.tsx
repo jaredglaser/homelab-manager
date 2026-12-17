@@ -45,8 +45,12 @@ interface AddHostWizardProps {
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   /** Settles with a refusal of the agent address, or null. Every other failure arrives as `provisionError`. */
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onDiscard: () => void
   onClose: () => void
+}
+
+function verifyLabel(isProvisioning: boolean, error: TlsFailureGuidance | null): string {
+  if (isProvisioning) return 'Verifying…'
+  return error ? 'Re-run provisioning' : 'Verify Connection'
 }
 
 function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
@@ -71,7 +75,6 @@ export default function AddHostWizard({
   pendingHost,
   onCreateHost,
   onVerify,
-  onDiscard,
   onClose,
 }: AddHostWizardProps) {
   const [activeStep, setActiveStep] = useState(resumeName === undefined ? 0 : 1)
@@ -94,7 +97,6 @@ export default function AddHostWizard({
   useFocusRefusedField(verifyForm, isProvisioning)
 
   const currentStepName = WIZARD_STEPS[activeStep]
-  const busy = isCreating || isProvisioning
 
   const agentStackConfig = useMemo(() => ({
     hostName: name,
@@ -143,46 +145,39 @@ export default function AddHostWizard({
     if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
-  function handleReset() {
-    onDiscard()
-    setActiveStep(0)
-    setValues(ADD_HOST_FORM_DEFAULTS)
-    setCreateRefusal(null)
-    hostNameForm.reset({ name: ADD_HOST_FORM_DEFAULTS.name })
-    verifyForm.reset()
-  }
-
-  function footer(next: 'submit' | (() => void) | null, submitting = false) {
+  // The dialog is busy while the host is created, which disables every button here, so none checks isCreating itself.
+  function footer(primary: ReactNode) {
     return (
       <div className="flex items-start justify-between gap-2">
         <div className="shrink-0">
-          {activeStep > 0 && (
-            <Button size="sm" variant="ghost" className="text-foreground" onClick={() => setActiveStep(activeStep - 1)} disabled={busy}>
+          {activeStep > 0 && !isProvisioning && (
+            <Button size="sm" variant="ghost" className="text-foreground" onClick={() => setActiveStep(activeStep - 1)}>
               Back
             </Button>
           )}
         </div>
         <div className="flex min-w-0 items-start gap-2">
-          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose} disabled={isCreating}>
+          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose}>
             Close
           </Button>
-          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
-            Reset
-          </Button>
-          {next !== null && (
-            <Button
-              requires="admin"
-              size="sm"
-              className="shrink-0"
-              type={next === 'submit' ? 'submit' : 'button'}
-              onClick={next === 'submit' ? undefined : next}
-              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
-            >
-              Next
-            </Button>
-          )}
+          {primary}
         </div>
       </div>
+    )
+  }
+
+  function nextButton(next: 'submit' | (() => void), disabled = false) {
+    return (
+      <Button
+        requires="admin"
+        size="sm"
+        className="shrink-0"
+        type={next === 'submit' ? 'submit' : 'button'}
+        onClick={next === 'submit' ? undefined : next}
+        disabled={disabled}
+      >
+        Next
+      </Button>
     )
   }
 
@@ -191,22 +186,27 @@ export default function AddHostWizard({
     step = (
       <StepForm form={hostNameForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
         <div className="min-h-[200px]"><HostNameStep /></div>
-        {footer('submit', hostNameForm.formState.isSubmitting)}
+        {footer(nextButton('submit', hostNameForm.formState.isSubmitting))}
       </StepForm>
     )
   } else if (currentStepName === 'Verify Connection') {
     step = (
       <StepForm form={verifyForm} onSubmit={handleVerify}>
         <div className="min-h-[200px]">
-          <VerifyConnectionStep
-            isProvisioning={isProvisioning}
-            isSubmitting={verifyForm.formState.isSubmitting}
-            canVerify={!!pendingHost}
-            error={provisionError}
-            onClose={onClose}
-          />
+          <VerifyConnectionStep isProvisioning={isProvisioning} error={provisionError} />
         </div>
-        {footer(null)}
+        {footer(
+          <Button
+            requires="admin"
+            size="sm"
+            className="shrink-0"
+            type="submit"
+            disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}
+          >
+            {isProvisioning && <Spinner className="size-3.5" />}
+            {verifyLabel(isProvisioning, provisionError)}
+          </Button>,
+        )}
       </StepForm>
     )
   } else {
@@ -237,7 +237,7 @@ export default function AddHostWizard({
             <ConfigurationStep envFile={envFile ?? ''} />
           )}
         </div>
-        {footer(() => setActiveStep(activeStep + 1))}
+        {footer(nextButton(() => setActiveStep(activeStep + 1), currentStepName === 'Compose File' && !pendingHost))}
       </div>
     )
   }

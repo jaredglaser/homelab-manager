@@ -1379,7 +1379,7 @@ describe('DockerHostsCard add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'the agent could not be reached to create its certificate' })
     await waitFor(() => {
-      expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
     expect(updateHostCalls).toEqual([])
   })
@@ -1388,10 +1388,11 @@ describe('DockerHostsCard add-host flow', () => {
     const user = setupUser()
     await startVerify(user)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
-    await waitFor(() => expect(screen.getByTestId('close-while-verifying')).toBeDefined())
-    expect(screen.getByRole('button', { name: 'Reset' }).hasAttribute('disabled')).toBe(true)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
+    expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
 
-    await user.click(screen.getByTestId('close-while-verifying'))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
     await dialogGone()
     expect(removeHostCalls).toEqual([])
     await waitFor(() => expect(hostRowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
@@ -1417,7 +1418,7 @@ describe('DockerHostsCard add-host flow', () => {
     const user = setupUser()
     await startVerify(user)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
-    await waitFor(() => expect(screen.getByTestId('close-while-verifying')).toBeDefined())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
     await user.keyboard('{Escape}')
     await dialogGone()
 
@@ -1438,7 +1439,7 @@ describe('DockerHostsCard add-host flow', () => {
     const shown = await screen.findByText(message)
     expect(shown.closest('[data-slot="alert"]')).not.toBeNull()
     expect(screen.getByText('Use Re-run provisioning below.')).toBeDefined()
-    expect(screen.getByTestId('rerun-provisioning').hasAttribute('disabled')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Re-run provisioning' }).hasAttribute('disabled')).toBe(false)
     expect(toasts).toEqual([])
   })
 
@@ -1465,7 +1466,7 @@ describe('DockerHostsCard add-host flow', () => {
     await waitFor(() => {
       expect(within(screen.getByRole('dialog')).getByText(/does not match this host/)).toBeDefined()
     })
-    expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
   })
 
   it('shows the provisioning error with a re-run action when provisioning fails', async () => {
@@ -1479,7 +1480,7 @@ describe('DockerHostsCard add-host flow', () => {
     await endEnrollment(1, { ok: false, code: 'poll_timeout', message: 'the agent did not serve the new certificate in time (connection refused)' })
 
     await waitFor(() => {
-      expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
     expect(within(screen.getByRole('dialog')).getByText(/did not serve the new certificate over HTTPS in time/)).toBeDefined()
   })
@@ -1514,46 +1515,6 @@ describe('DockerHostsCard add-host flow', () => {
     expect(removeHostCalls).toEqual([1])
   })
 
-  it('Reset treats a no-longer-pending rejection as a silent success and clears the wizard', async () => {
-    const user = setupUser()
-    // Stale-cache simulation: the list still serves the row as pending, but the
-    // server flips it between the snapshot and the removal, so removeHost rejects.
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = new TaggedServerError('host_not_pending', 'reworded by the server')
-    const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKey() })
-    })
-    expect(screen.queryAllByTestId('step-compose').length).toBe(0)
-    expect(removeHostCalls).toEqual([1])
-    expect(removeHostData).toEqual([{ hostId: 1, expectStatus: 'pending' }])
-    expect(toasts).toEqual([])
-  })
-
-  it('Reset reads an untagged error with the no-longer-pending text as a failure, since only the code makes it a no-op', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
-    try {
-      const user = setupUser()
-      await renderWizard(user)
-      await user.type(screen.getByLabelText('Host Name'), 'newhost')
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await waitForPendingHost()
-      removeHostError = new Error('Host server1 is no longer pending')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      await waitFor(() => {
-        expect(toasts).toEqual([
-          { message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' },
-        ])
-      })
-    } finally {
-      errorSpy.mockRestore()
-    }
-  })
-
   it('a rename treats a no-longer-pending stale record as gone and still creates the renamed one', async () => {
     const user = setupUser()
     await renderWizard(user)
@@ -1575,21 +1536,6 @@ describe('DockerHostsCard add-host flow', () => {
     })
     expect(screen.getByTestId('step-compose')).toBeDefined()
     expect(screen.queryAllByRole('alert').length).toBe(0)
-    expect(toasts).toEqual([])
-  })
-
-  it('treats a discard whose pending row was already removed elsewhere as a silent success', async () => {
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = new TaggedServerError('host_not_found', 'reworded by the server')
-    const invalidate = spyOn(lastQueryClient!, 'invalidateQueries')
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: inventoryKey() })
-    })
     expect(toasts).toEqual([])
   })
 
@@ -1689,30 +1635,6 @@ describe('DockerHostsCard add-host flow', () => {
     }
   })
 
-  it('Reset removes the wizard-created pending host', async () => {
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(removeHostCalls).toEqual([1])
-  })
-
-  it('Reset does not remove an enrolled host returned by get-or-create', async () => {
-    const user = setupUser()
-    createPendingHostResult = Promise.resolve({
-      host: makeHost({ status: 'healthy' }),
-      publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'wizard-key-x' },
-    })
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(removeHostCalls).toEqual([])
-  })
-
   it('a server-side status flip keeps a rename from deleting the enrolled host', async () => {
     const user = setupUser()
     await renderWizard(user)
@@ -1729,18 +1651,6 @@ describe('DockerHostsCard add-host flow', () => {
     await waitFor(() => {
       expect(createPendingHostCalls).toEqual([{ name: 'host-a' }, { name: 'host-b' }])
     })
-    expect(removeHostCalls).toEqual([])
-  })
-
-  it('a server-side status flip keeps Reset from deleting the enrolled host', async () => {
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    await flipHostToHealthy()
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await act(async () => {})
     expect(removeHostCalls).toEqual([])
   })
 
@@ -1832,10 +1742,10 @@ describe('DockerHostsCard add-host flow', () => {
     await startVerify(user)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await endEnrollment(1, { ok: false, code: 'poll_timeout', message: 'timed out' })
-    await waitFor(() => expect(screen.getByTestId('rerun-provisioning')).toBeDefined())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined())
 
-    await user.click(screen.getByTestId('rerun-provisioning'))
-    await waitFor(() => expect(screen.getByTestId('close-while-verifying')).toBeDefined())
+    await user.click(screen.getByRole('button', { name: 'Re-run provisioning' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
     expect(screen.queryAllByRole('alert').length).toBe(0)
     expect(rotateTlsCalls).toHaveLength(2)
   })
@@ -1847,13 +1757,13 @@ describe('DockerHostsCard add-host flow', () => {
       await startVerify(user)
       await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
       await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'unreachable' })
-      await waitFor(() => expect(screen.getByTestId('rerun-provisioning')).toBeDefined())
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined())
 
       rotateTlsStartError = new TaggedServerError('invalid_input', 'server copy', 'agentUrl')
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await user.click(screen.getByRole('button', { name: 'Re-run provisioning' }))
       const message = await screen.findByText('The value for "Agent host or IP" was not accepted. Check it and try again.')
       expect(screen.getAllByRole('alert')).toEqual([message])
-      expect(screen.queryByTestId('rerun-provisioning')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Re-run provisioning' })).toBeNull()
       await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Agent host or IP')))
     } finally {
       errorSpy.mockRestore()
@@ -1870,7 +1780,7 @@ describe('DockerHostsCard add-host flow', () => {
     })
     expect(screen.queryByText('Session expired')).toBeNull()
     expect(screen.queryByText('Use Re-run provisioning below.')).toBeNull()
-    expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     expect(toasts).toEqual([])
   })
 
@@ -1883,8 +1793,8 @@ describe('DockerHostsCard add-host flow', () => {
       rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
       rotateTlsStartError = new Error('late throw after close')
       await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
-      await waitFor(() => expect(screen.getByTestId('close-while-verifying')).toBeDefined())
-      await user.click(screen.getByTestId('close-while-verifying'))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
+      await user.click(screen.getByRole('button', { name: 'Close' }))
       await dialogGone()
 
       await act(async () => {
@@ -1942,65 +1852,6 @@ describe('DockerHostsCard add-host flow', () => {
       expect(createPendingHostCalls).toEqual([{ name: 'host-a' }, { name: 'host-a' }])
     })
     expect(removeHostCalls).toEqual([])
-  })
-
-  it('tells the operator in user words when the pending host could not be removed on Reset', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = new Error('database is locked')
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
-    })
-    expect(errorSpy).toHaveBeenCalledWith(expect.objectContaining({ message: 'database is locked' }))
-    errorSpy.mockRestore()
-  })
-
-  it('words a Reset whose removal the server refused as input the same way, not as a value the user entered', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = new TaggedServerError('invalid_input', 'server copy', 'hostId')
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
-    })
-    errorSpy.mockRestore()
-  })
-
-  it('words a Reset that fails without an Error the same way', async () => {
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = 'boom'
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(toasts).toEqual([{ message: 'The pending host "server1" could not be removed. Remove it from the host list.', severity: 'warning' }])
-    })
-  })
-
-  it('still says the dashboard could not be reached when the Reset removal fails in the browser', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
-    const user = setupUser()
-    await renderWizard(user)
-    await user.type(screen.getByLabelText('Host Name'), 'newhost')
-    await user.click(screen.getByRole('button', { name: 'Next' }))
-    await waitForPendingHost()
-    removeHostError = new TypeError('Failed to fetch')
-    await user.click(screen.getByRole('button', { name: 'Reset' }))
-    await waitFor(() => {
-      expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'warning' }])
-    })
-    errorSpy.mockRestore()
   })
 })
 
@@ -2093,15 +1944,6 @@ describe('DockerHostsCard add dialog', () => {
       expect(toasts).toEqual([])
     })
 
-    it('discards that host when Reset is pressed', async () => {
-      const user = setupUser()
-      await finishSetup(user)
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false))
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      await waitFor(() => expect(removeHostData).toEqual([{ hostId: 7, expectStatus: 'pending' }]))
-      expect(screen.getByTestId('step-host-name')).toBeDefined()
-    })
-
     it('closes the dialog and says so in a toast when the host could not be loaded, and leaves it in the list', async () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
       try {
@@ -2129,7 +1971,7 @@ describe('DockerHostsCard add dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }))
     await user.type(screen.getByLabelText('Agent host or IP'), '10.1.1.99')
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
-    await waitFor(() => expect(screen.getByTestId('close-while-verifying')).toBeDefined())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
 
     await close(user)
     await dialogGone()

@@ -23,7 +23,6 @@ import {
   HOST_UPDATE_FAILED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
-  pendingHostDiscardFailedMessage,
   serverFailureCopy,
   serverFnErrorMessage,
   stalePendingHostRemovalFailedMessage,
@@ -159,28 +158,6 @@ export default function DockerHostsCard() {
     else toastFailedEnrollment(host.id, end)
   }
 
-  const discardPendingHost = () => {
-    if (pendingHost && isStillPending(pendingHost)) {
-      const { id: hostId, name: hostName } = pendingHost
-      void removeHost({ data: { hostId, expectStatus: 'pending' } })
-        .catch((err: unknown) => {
-          // The row may already be gone or no longer pending, which makes discard a no-op, not a failure.
-          if (!isHostRemovalNoOp(err)) throw err
-        })
-        .then(() => {
-          void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-          setPendingHost((current) => (current?.id === hostId ? null : current))
-          setProvisionError(null)
-        })
-        .catch((err: unknown) => {
-          showToast(serverFnErrorMessage(err, pendingHostDiscardFailedMessage(hostName)), 'warning')
-        })
-      return
-    }
-    setPendingHost(null)
-    setProvisionError(null)
-  }
-
   const removeMutation = useMutation({
     mutationFn: (hostId: number) =>
       removeHost({ data: { hostId } }).catch((err: unknown) => {
@@ -274,7 +251,7 @@ export default function DockerHostsCard() {
     setAddDialog({ key: addDialogOpensRef.current, resume })
   }
 
-  // Closing keeps a half-set-up host: only Reset discards it. Forgetting it here stops the next host added from replacing it as a rename.
+  // Closing keeps a half-set-up host, which its row can finish or remove. Forgetting it here stops the next host added from replacing it as a rename.
   const closeAddDialog = () => {
     provisionGenerationRef.current += 1
     setVerifyingHostId(null)
@@ -311,7 +288,6 @@ export default function DockerHostsCard() {
       provisionError={provisionError}
       pendingHost={pendingHost}
       onVerify={verify}
-      onDiscard={discardPendingHost}
       onRemove={(hostId) => removeMutation.mutate(hostId)}
       removingHostId={removeMutation.isPending ? removeMutation.variables : null}
       onUpdate={(hostId, name, agentUrl) =>

@@ -800,7 +800,7 @@
   },
   "src/components/hosts/__tests__/AddHostWizard.test.tsx": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
+      "count": 1
     }
   },
   "src/components/hosts/__tests__/DockerHostsCard.test.tsx": {

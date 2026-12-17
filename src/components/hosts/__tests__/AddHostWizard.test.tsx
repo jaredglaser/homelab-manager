@@ -16,7 +16,6 @@ interface WizardProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onDiscard: () => void
   onClose: () => void
   resumeName?: string
 }
@@ -39,7 +38,6 @@ function makeProps(overrides?: Partial<WizardProps>): WizardProps {
     pendingHost: makePendingHost(),
     onCreateHost: mock(() => Promise.resolve(null)),
     onVerify: mock(() => Promise.resolve(null)),
-    onDiscard: mock(() => undefined),
     onClose: mock(() => undefined),
     ...overrides,
   }
@@ -96,6 +94,27 @@ describe('AddHostWizard', () => {
   })
 
   describe('step navigation', () => {
+    it('shows one action row per step, with Back from the second step and no Reset', async () => {
+      const user = setupUser()
+      const view = render(<AddHostWizard {...makeProps()} />)
+      const actions = () => screen.getAllByRole('button')
+        .filter((button) => !button.closest('[data-testid^="step-"]'))
+        .map((button) => button.textContent)
+      expect(actions()).toEqual(['Close', 'Next'])
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-compose')).toBeDefined()
+      expect(actions()).toEqual(['Back', 'Close', 'Next'])
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-env')).toBeDefined()
+      expect(actions()).toEqual(['Back', 'Close', 'Next'])
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByTestId('step-verify')).toBeDefined()
+      expect(actions()).toEqual(['Back', 'Close', 'Verify Connection'])
+      view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
+      expect(actions()).toEqual(['Close', 'Verifying…'])
+    })
+
     it('advances from Host to Compose File when Next is clicked', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
@@ -316,16 +335,17 @@ describe('AddHostWizard', () => {
       expect(onVerify).not.toHaveBeenCalled()
     })
 
-    it('shows a Verifying loading state, a Close action and the line that the run carries on while provisioning', async () => {
+    it('shows a Verifying loading state, one Close, no Back and the line that the run carries on while provisioning', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByRole('button', { name: /Verifying/ })).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
       expect(screen.queryByRole('button', { name: 'Verify Connection' })).toBeNull()
-      expect(screen.getByTestId('close-while-verifying').textContent).toBe('Close')
+      expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
       expect(VERIFY_KEEPS_RUNNING_MESSAGE).toBe(
         "Verification keeps running if you close this. The result shows on this host's row under Docker hosts.",
       )
@@ -335,18 +355,16 @@ describe('AddHostWizard', () => {
     it.each([
       ['a click', (user: TestUser, button: HTMLElement) => user.click(button)],
       ['the keyboard', (user: TestUser, button: HTMLElement) => activateWithKey(user, button, ' ')],
-    ])('Close while verifying asks the parent to close, on %s, and discards nothing', async (_label, activate) => {
+    ])('Close while verifying asks the parent to close, on %s', async (_label, activate) => {
       const user = setupUser()
       const onClose = mock(() => undefined)
-      const onDiscard = mock(() => undefined)
-      render(<AddHostWizard {...makeProps({ onClose, onDiscard, isProvisioning: true })} />)
+      render(<AddHostWizard {...makeProps({ onClose, isProvisioning: true })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      await activate(user, screen.getByTestId('close-while-verifying'))
+      await activate(user, screen.getByRole('button', { name: 'Close' }))
       expect(onClose).toHaveBeenCalledTimes(1)
-      expect(onDiscard).not.toHaveBeenCalled()
     })
 
     it('does not show a pubkey display on the verify step: the key lives in the compose', async () => {
@@ -363,7 +381,8 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Verify Connection' })).toBeNull()
       expect(screen.getByText(/TLS provisioning failed/)).toBeDefined()
     })
 
@@ -371,7 +390,8 @@ describe('AddHostWizard', () => {
       const user = setupUser()
       await navigateToVerify(user)
       expect(screen.getByTestId('step-verify')).toBeDefined()
-      expect(screen.queryByTestId('rerun-provisioning')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Re-run provisioning' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Verify Connection' })).toBeDefined()
     })
   })
 
@@ -461,7 +481,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('Connection refused')).toBeDefined()
-      expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
 
     it('links the runbook recovery steps when the failure names a section', async () => {
@@ -499,100 +519,27 @@ describe('AddHostWizard', () => {
     })
   })
 
-  describe('Reset', () => {
-    it('resets back to the Host step', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      // Advance to Compose File
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-compose')).toBeDefined()
-      // Reset
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.getByTestId('step-host-name')).toBeDefined()
-    })
-
-    it('discards the pending host on reset', async () => {
-      const user = setupUser()
-      const onDiscard = mock(() => undefined)
-      render(<AddHostWizard {...makeProps({ onDiscard })} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(onDiscard).toHaveBeenCalledTimes(1)
-    })
-
-    it('discards the pending host when Reset is activated from the keyboard', async () => {
-      const user = setupUser()
-      const onDiscard = mock()
-      render(<AddHostWizard {...makeProps({ onDiscard })} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await activateWithKey(user, screen.getByRole('button', { name: 'Reset' }), '{Enter}')
-      expect(onDiscard).toHaveBeenCalledTimes(1)
-    })
-
-    it('clears the host name on reset', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user, 'dev-machine')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect((screen.getByLabelText('Host Name') as HTMLInputElement).value).toBe('')
-    })
-
-    it('clears the agent host and restores the default port', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.type(screen.getByLabelText('Agent host or IP'), '10.0.0.5')
-      await user.clear(screen.getByLabelText('Agent port'))
-      await user.type(screen.getByLabelText('Agent port'), '8080')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      expect(screen.getByTestId('step-verify')).toBeDefined()
-      expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').value).toBe('')
-      expect(screen.getByLabelText<HTMLInputElement>('Agent port').value).toBe('9090')
-    })
-
-    it('Reset button is disabled while creating or provisioning', () => {
-      render(<AddHostWizard {...makeProps({ isCreating: true })} />)
-      const resetBtn = screen.getByRole('button', { name: 'Reset' })
-      expect(resetBtn.hasAttribute('disabled')).toBe(true)
-    })
-  })
-
   describe('Close', () => {
-    it('asks the parent to close and discards nothing', async () => {
+    it('asks the parent to close', async () => {
       const user = setupUser()
       const onClose = mock(() => undefined)
-      const onDiscard = mock(() => undefined)
-      render(<AddHostWizard {...makeProps({ onClose, onDiscard })} />)
+      render(<AddHostWizard {...makeProps({ onClose })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Close' }))
       expect(onClose).toHaveBeenCalledTimes(1)
-      expect(onDiscard).not.toHaveBeenCalled()
     })
 
-    it('is disabled while the host is being created', () => {
-      render(<AddHostWizard {...makeProps({ isCreating: true })} />)
-      expect(screen.getByRole('button', { name: 'Close' }).hasAttribute('disabled')).toBe(true)
-    })
-
-    it('stays enabled while a verification runs, and Back and Reset do not', async () => {
+    it('stays enabled while a verification runs, and Back is hidden', async () => {
       const user = setupUser()
       const onClose = mock(() => undefined)
       const view = render(<AddHostWizard {...makeProps({ onClose })} />)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
       view.rerender(<AddHostWizard {...makeProps({ onClose, isProvisioning: true })} />)
-      for (const name of ['Back', 'Reset']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
       await user.click(screen.getByRole('button', { name: 'Close' }))
       expect(onClose).toHaveBeenCalledTimes(1)
     })
@@ -623,15 +570,6 @@ describe('AddHostWizard', () => {
       render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine' })} />)
       await user.click(screen.getByRole('button', { name: 'Back' }))
       expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
-    })
-
-    it('clears the name and discards the host on Reset', async () => {
-      const user = setupUser()
-      const onDiscard = mock(() => undefined)
-      render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', onDiscard })} />)
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(onDiscard).toHaveBeenCalledTimes(1)
-      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
     })
   })
 
@@ -795,17 +733,6 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).toHaveBeenCalledTimes(3)
     })
 
-    it('drops a refused name on Reset', async () => {
-      const user = setupUser()
-      render(<AddHostWizard {...makeProps({ pendingHost: null, onCreateHost: mock(() => Promise.resolve(TAKEN)) })} />)
-      await enterHostName(user, 'dev-box')
-      await user.click(nextButton())
-      await screen.findByRole('alert')
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('')
-    })
-
     it('sends one create when Next is pressed again before the wizard has left the step', async () => {
       const user = setupUser()
       let presses = 0
@@ -941,37 +868,14 @@ describe('AddHostWizard', () => {
       expect(nextButton().hasAttribute('disabled')).toBe(true)
     })
 
-    it('keeps Next disabled on the Compose step while the keypair is being created, even though one exists', async () => {
-      const user = setupUser()
-      const view = render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(nextButton())
-      expect(nextButton().hasAttribute('disabled')).toBe(false)
-      view.rerender(<AddHostWizard {...makeProps({ isCreating: true })} />)
-      expect(screen.getByTestId('step-compose-loading')).toBeDefined()
-      expect(nextButton().hasAttribute('disabled')).toBe(true)
-    })
-
-    it('disables Back while the keypair is being created', async () => {
-      const user = setupUser()
-      const view = render(<AddHostWizard {...makeProps()} />)
-      await enterHostName(user)
-      await user.click(nextButton())
-      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(false)
-      view.rerender(<AddHostWizard {...makeProps({ isCreating: true })} />)
-      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
-    })
-
-    it('disables Back and Reset while provisioning', async () => {
+    it('hides Back while provisioning', async () => {
       const user = setupUser()
       const view = render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
       await advanceToVerify(user)
-      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(false)
-      expect(screen.getByRole('button', { name: 'Reset' }).hasAttribute('disabled')).toBe(false)
+      expect(screen.getByRole('button', { name: 'Back' })).toBeDefined()
       view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
-      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
-      expect(screen.getByRole('button', { name: 'Reset' }).hasAttribute('disabled')).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
     })
 
     async function verifyWith(host: string, port = '9090') {
@@ -1040,6 +944,7 @@ describe('AddHostWizard', () => {
 
     describe('Re-run provisioning', () => {
       const failure = { message: 'Connection refused', retryUseless: false }
+      const rerunButton = () => screen.getByRole('button', { name: 'Re-run provisioning' })
 
       async function openFailedVerify(user: TestUser, onVerify: ReturnType<typeof mock>) {
         const view = render(<AddHostWizard {...makeProps({ onVerify, provisionError: failure })} />)
@@ -1053,7 +958,7 @@ describe('AddHostWizard', () => {
         const onVerify = mock(() => Promise.resolve(null))
         await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
-        await user.click(screen.getByTestId('rerun-provisioning'))
+        await user.click(rerunButton())
         expect(onVerify).toHaveBeenCalledTimes(1)
         expect(onVerify).toHaveBeenCalledWith(1, 'http://192.168.1.10:9090')
       })
@@ -1062,7 +967,7 @@ describe('AddHostWizard', () => {
         const user = setupUser()
         const onVerify = mock(() => Promise.resolve(null))
         await openFailedVerify(user, onVerify)
-        await user.click(screen.getByTestId('rerun-provisioning'))
+        await user.click(rerunButton())
         expect(onVerify).not.toHaveBeenCalled()
       })
 
@@ -1073,7 +978,7 @@ describe('AddHostWizard', () => {
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         await user.clear(screen.getByLabelText('Agent port'))
         await user.type(screen.getByLabelText('Agent port'), '99999')
-        await user.click(screen.getByTestId('rerun-provisioning'))
+        await user.click(rerunButton())
         expect(onVerify).not.toHaveBeenCalled()
       })
 
@@ -1083,35 +988,37 @@ describe('AddHostWizard', () => {
         const view = await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         view.rerender(<AddHostWizard {...makeProps({ onVerify, provisionError: failure, pendingHost: null })} />)
-        await user.click(screen.getByTestId('rerun-provisioning'))
+        await user.click(rerunButton())
         expect(onVerify).not.toHaveBeenCalled()
       })
 
-      it('is disabled while provisioning', async () => {
+      it('turns into a disabled Verifying… button while provisioning', async () => {
         const user = setupUser()
         const onVerify = mock(() => Promise.resolve(null))
         const view = await openFailedVerify(user, onVerify)
         await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
         view.rerender(<AddHostWizard {...makeProps({ onVerify, provisionError: failure, isProvisioning: true })} />)
-        expect(screen.getByTestId('rerun-provisioning').hasAttribute('disabled')).toBe(true)
-        await user.click(screen.getByTestId('rerun-provisioning'))
+        expect(screen.queryByRole('button', { name: 'Re-run provisioning' })).toBeNull()
+        const verifying = screen.getByRole('button', { name: 'Verifying…' })
+        expect(verifying.hasAttribute('disabled')).toBe(true)
+        await user.click(verifying)
         expect(onVerify).not.toHaveBeenCalled()
       })
     })
 
     describe('Verify step while provisioning', () => {
-      it('disables both agent fields and shows the step\'s Close only while provisioning', async () => {
+      it('disables both agent fields and keeps a single Close while provisioning', async () => {
         const user = setupUser()
         const view = render(<AddHostWizard {...makeProps()} />)
         await enterHostName(user)
         await advanceToVerify(user)
         expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').disabled).toBe(false)
         expect(screen.getByLabelText<HTMLInputElement>('Agent port').disabled).toBe(false)
-        expect(screen.queryAllByTestId('close-while-verifying').length).toBe(0)
+        expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
         view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
         expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').disabled).toBe(true)
         expect(screen.getByLabelText<HTMLInputElement>('Agent port').disabled).toBe(true)
-        expect(screen.getByTestId('close-while-verifying').textContent).toBe('Close')
+        expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
       })
 
       it('shows the re-run hint only when retrying can help', async () => {

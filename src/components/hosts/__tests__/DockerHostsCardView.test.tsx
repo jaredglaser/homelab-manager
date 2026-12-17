@@ -66,7 +66,6 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     },
     onCreateHost: mock(() => Promise.resolve(null)),
     onVerify: mock(() => Promise.resolve(null)),
-    onDiscard: mock(() => undefined),
     onRemove: mock(() => undefined),
     removingHostId: null,
     onUpdate: mock(() => Promise.resolve(null)),
@@ -442,7 +441,7 @@ describe('DockerHostsCardView', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('Agent health check failed')).toBeDefined()
-      expect(screen.getByTestId('rerun-provisioning')).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
 
     it('does not show an error when provisionError is null', async () => {
@@ -463,15 +462,6 @@ describe('DockerHostsCardView', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
       await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByTestId('step-host-name')).toBeDefined()
-    })
-
-    it('Reset button returns to first step', async () => {
-      const user = setupUser()
-      render(<DockerHostsCardView {...wizardProps()} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
       expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
@@ -999,17 +989,6 @@ describe('DockerHostsCardView host actions', () => {
       expect(onCreateHost).toHaveBeenCalledWith('newbox', { docker: true })
     })
 
-    it('discards the pending host when the wizard is reset', async () => {
-      const user = setupUser()
-      const onDiscard = mock(() => undefined)
-      render(<DockerHostsCardView {...wizardProps({ onDiscard })} />)
-      await enterHostName(user)
-      await user.click(screen.getByRole('button', { name: 'Next' }))
-      await user.click(screen.getByRole('button', { name: 'Reset' }))
-      expect(onDiscard).toHaveBeenCalledTimes(1)
-      expect(screen.getByTestId('step-host-name')).toBeDefined()
-    })
-
     async function openVerifyStep(user: TestUser, props: DockerHostsCardViewProps) {
       const view = render(<DockerHostsCardView {...props} />)
       await enterHostName(user)
@@ -1024,18 +1003,16 @@ describe('DockerHostsCardView host actions', () => {
       const user = setupUser()
       const onCloseAdd = mock(() => undefined)
       const view = await openVerifyStep(user, wizardProps({ onCloseAdd }))
-      expect(screen.queryByTestId('close-while-verifying')).toBeNull()
       expect(screen.queryByText(VERIFY_KEEPS_RUNNING_MESSAGE)).toBeNull()
 
       view.rerender(<DockerHostsCardView {...wizardProps({ onCloseAdd, isProvisioning: true })} />)
       expect(screen.getByText(VERIFY_KEEPS_RUNNING_MESSAGE)).toBeDefined()
       expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
       expect(screen.getByLabelText('Agent host or IP').hasAttribute('disabled')).toBe(true)
-      for (const name of ['Back', 'Reset']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
 
-      const close = screen.getByTestId('close-while-verifying')
-      expect(close.textContent).toBe('Close')
-      await user.click(close)
+      expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
+      await user.click(screen.getByRole('button', { name: 'Close' }))
       expect(onCloseAdd).toHaveBeenCalledTimes(1)
       await user.keyboard('{Escape}')
       expect(onCloseAdd).toHaveBeenCalledTimes(2)
@@ -1052,11 +1029,24 @@ describe('DockerHostsCardView host actions', () => {
       expect(screen.getByRole('dialog')).toBeDefined()
     })
 
-    it('titles the dialog and asks the parent to close it from Close and from Escape, without discarding the host', async () => {
+    it('disables Back, Close and Next while the host is being created', async () => {
       const user = setupUser()
       const onCloseAdd = mock(() => undefined)
-      const onDiscard = mock(() => undefined)
-      render(<DockerHostsCardView {...wizardProps({ onCloseAdd, onDiscard })} />)
+      const view = render(<DockerHostsCardView {...wizardProps({ onCloseAdd })} />)
+      await enterHostName(user)
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      for (const name of ['Back', 'Close', 'Next']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(false)
+      view.rerender(<DockerHostsCardView {...wizardProps({ onCloseAdd, isCreating: true })} />)
+      expect(screen.getByTestId('step-compose-loading')).toBeDefined()
+      for (const name of ['Back', 'Close', 'Next']) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      expect(onCloseAdd).not.toHaveBeenCalled()
+    })
+
+    it('titles the dialog and asks the parent to close it from Close and from Escape', async () => {
+      const user = setupUser()
+      const onCloseAdd = mock(() => undefined)
+      render(<DockerHostsCardView {...wizardProps({ onCloseAdd })} />)
       expect(within(screen.getByRole('dialog')).getByRole('heading').textContent).toBe(ADD_DOCKER_HOST_LABEL)
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -1064,7 +1054,6 @@ describe('DockerHostsCardView host actions', () => {
       expect(onCloseAdd).toHaveBeenCalledTimes(1)
       await user.keyboard('{Escape}')
       expect(onCloseAdd).toHaveBeenCalledTimes(2)
-      expect(onDiscard).not.toHaveBeenCalled()
     })
 
     it('opens a half-set-up host on the Compose File step with the same key, without creating it again', () => {

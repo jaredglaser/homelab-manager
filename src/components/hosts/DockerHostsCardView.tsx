@@ -47,7 +47,6 @@ export interface DockerHostsCardViewProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onDiscard: () => void
   onRemove: (hostId: number) => void
   removingHostId: number | null
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
@@ -180,7 +179,6 @@ export function DockerHostsCardView({
   pendingHost,
   onCreateHost,
   onVerify,
-  onDiscard,
   onRemove,
   removingHostId,
   onUpdate,
@@ -309,7 +307,6 @@ export function DockerHostsCardView({
                 pendingHost={pendingHost}
                 onCreateHost={onCreateHost}
                 onVerify={onVerify}
-                onDiscard={onDiscard}
                 onClose={onCloseAdd}
               />
             )}
