@@ -12,8 +12,7 @@ export interface LogLine {
 export interface LogStreamSubscriber {
   onLine: (line: LogLine) => void;
   onConnect: () => void;
-  /** Called when the connection drops. `cleanEnd` is true when the agent sent a stream_end event (container stopped normally). */
-  onDisconnect: (cleanEnd: boolean) => void;
+  onDisconnect: () => void;
   onError: (error: Error) => void;
   onClear: () => void;
 }
@@ -29,7 +28,6 @@ type LogPayload = { lines: LogLine[] } | LogLine;
 class LogStream {
   private readonly subscribers = new Set<LogStreamSubscriber>();
   private buffer: LogLine[] = [];
-  private streamEnded = false;
   private connected = false;
   private error: Error | null = null;
   private readonly unsubscribe: () => void;
@@ -70,11 +68,6 @@ class LogStream {
       for (const sub of this.subscribers) sub.onClear();
       return;
     }
-    if (frame.kind === 'stream_end') {
-      this.streamEnded = true;
-      for (const sub of this.subscribers) sub.onDisconnect(true);
-      return;
-    }
     if (frame.kind === 'error') {
       const payload = frame.payload as { message?: string; gone?: boolean } | null;
       const msg = payload?.message ?? 'Log stream error';
@@ -102,8 +95,7 @@ class LogStream {
       for (const sub of this.subscribers) sub.onConnect();
       return;
     }
-    if (this.streamEnded) return;
-    for (const sub of this.subscribers) sub.onDisconnect(false);
+    for (const sub of this.subscribers) sub.onDisconnect();
   }
 
   private handleSubscribeRejected(error: MuxSubscribeError): void {

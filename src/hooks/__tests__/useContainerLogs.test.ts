@@ -116,19 +116,7 @@ describe('useContainerLogs', () => {
     expect(fakeMux.subscriptionCount('logs:server/abc123')).toBe(0);
   });
 
-  it('reports a clean disconnect on stream_end without a Connection lost line', () => {
-    const { result } = mountLogs();
-    act(() => {
-      fakeMux.setStatus({ connected: true, error: null });
-      fakeMux.emit('logs:server/abc123', 'stream_end', {});
-    });
-
-    expect(result.current.isConnected).toBe(false);
-    expect(result.current.error).toBeNull();
-    expect(mockTerminal.writeln).not.toHaveBeenCalled();
-  });
-
-  it('writes a Connection lost line on unclean connection loss', () => {
+  it('writes a Connection lost line on connection loss', () => {
     const origSetTimeout = globalThis.setTimeout;
     (globalThis as unknown as Record<string, unknown>).setTimeout = ((_fn: () => void) => 0) as unknown as typeof setTimeout;
     try {

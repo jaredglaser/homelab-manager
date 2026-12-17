@@ -1,16 +1,19 @@
-import { describe, expect, test, mock, beforeAll } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { handleLogStream } from '../routes/logs';
+import type Dockerode from 'dockerode';
+import { _resetBroadcasterForTesting } from '../lib/docker-events-broadcaster';
 import { waitForCondition } from '../lib/test/wait-for-condition';
+import { CONTAINER_REMOVED_MESSAGE, handleLogStream } from '../routes/logs';
+
+const CONTAINER_ID = 'abc123';
 
 beforeAll(() => {
   console.error = mock(() => {});
 });
 
-function makeRequest(abortController?: AbortController): Request {
-  const ctrl = abortController ?? new AbortController();
-  return new Request('http://localhost/logs/abc123', { signal: ctrl.signal });
-}
+afterEach(() => {
+  _resetBroadcasterForTesting();
+});
 
 /** Build a Docker muxed frame: 8-byte header + payload. */
 function buildMuxedFrame(streamType: number, payload: string): Buffer {
@@ -21,554 +24,413 @@ function buildMuxedFrame(streamType: number, payload: string): Buffer {
   return Buffer.concat([header, payloadBuf]);
 }
 
-/** Drain an SSE ReadableStream to a string, timing out after `ms` ms. */
-async function drainStream(response: Response, ms = 500): Promise<string> {
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  let result = '';
-  const timeout = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error('stream drain timeout')), ms)
-  );
-  while (true) {
-    const { value, done } = await Promise.race([
-      reader.read(),
-      timeout,
-    ] as [Promise<ReadableStreamReadResult<Uint8Array>>, Promise<never>]);
-    if (done) break;
-    result += decoder.decode(value);
-  }
-  return result;
+function sseData(text: string, stream = 'stdout'): string {
+  return `data: ${JSON.stringify({ stream, text })}`;
 }
 
-/** Create two-phase mock container: Buffer for backlog, EventEmitter for live. */
-function makeTwoPhaseContainer(isTty: boolean, backlogData: Buffer = Buffer.alloc(0)) {
-  const liveEmitter = new EventEmitter();
-  const mockContainer = {
-    inspect: mock(() => Promise.resolve({ Config: { Tty: isTty } })),
-    logs: mock((opts: Record<string, unknown>) => {
-      if (!opts.follow) return Promise.resolve(backlogData);
-      return Promise.resolve(liveEmitter);
+function sseError(frame: { error: string; gone?: true }): string {
+  return `event: error\ndata: ${JSON.stringify(frame)}`;
+}
+
+/** A follow stream as Dockerode returns it: `destroy()` ends in `close` with no `end`. */
+class FollowStream extends EventEmitter {
+  destroyed = false;
+  destroy(): void {
+    this.destroyed = true;
+    this.emit('close');
+  }
+  line(text: string): void {
+    this.emit('data', Buffer.from(`${text}\n`));
+  }
+}
+
+interface OpenOptions {
+  tty?: boolean;
+  backlog?: Buffer;
+  running?: boolean;
+  startedAt?: string;
+  inspectFailure?: unknown;
+}
+
+/** Opens a log stream on a fake Docker whose container state, follow streams and events feed the test drives. */
+function openLogs(options: OpenOptions = {}) {
+  const { tty = true, backlog = Buffer.alloc(0), running = true, startedAt = 'run-1' } = options;
+  const state = { Running: running, StartedAt: startedAt };
+  const follows: FollowStream[] = [];
+  const sinces: number[] = [];
+  const events = new FollowStream();
+  let inspectFailure = options.inspectFailure;
+
+  const container = {
+    inspect: mock(() =>
+      inspectFailure === undefined
+        ? Promise.resolve({ Id: CONTAINER_ID, Name: '/web', Image: 'sha256:1', Config: { Tty: tty }, State: { ...state } })
+        : Promise.reject(inspectFailure),
+    ),
+    logs: mock((opts: { follow: boolean; since?: number }) => {
+      if (!opts.follow) return Promise.resolve(backlog);
+      const stream = new FollowStream();
+      follows.push(stream);
+      sinces.push(opts.since ?? Number.NaN);
+      return Promise.resolve(stream);
     }),
   };
-  return { liveEmitter, mockContainer };
+  const docker = {
+    getContainer: mock(() => container),
+    getEvents: mock(() => Promise.resolve(events)),
+    listContainers: mock(() => Promise.resolve([])),
+    getImage: mock(() => ({ inspect: () => Promise.resolve({ RepoDigests: [] }) })),
+  };
+
+  const abortController = new AbortController();
+  const request = new Request(`http://localhost/logs/${CONTAINER_ID}`, { signal: abortController.signal });
+  const response = handleLogStream(docker as unknown as Dockerode, CONTAINER_ID, request);
+
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let body = '';
+  let closed = false;
+  void (async () => {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      body += decoder.decode(value);
+    }
+    closed = true;
+  })();
+
+  const following = async (count: number): Promise<FollowStream> => {
+    await waitForCondition(() => follows.length === count && follows[count - 1].listenerCount('data') > 0);
+    return follows[count - 1];
+  };
+
+  return {
+    response,
+    container,
+    docker,
+    follows,
+    sinces,
+    events,
+    body: () => body,
+    /** Resolves with the `count`th follow stream once the route listens to it. */
+    following,
+    /** Resolves once the route waits on the Docker events feed for the next run. */
+    waitingForNextRun: () => waitForCondition(() => events.listenerCount('data') > 0),
+    setState: (next: Partial<typeof state>) => Object.assign(state, next),
+    failInspect: (error: unknown) => {
+      inspectFailure = error;
+    },
+    dockerEvent: (action: string) => {
+      events.emit('data', Buffer.from(`${JSON.stringify({ Type: 'container', Action: action, Actor: { ID: CONTAINER_ID } })}\n`));
+    },
+    sent: (text: string) => waitForCondition(() => body.includes(text), { message: `never sent: ${text}` }),
+    closed: () => waitForCondition(() => closed, { message: 'the SSE stream stayed open' }),
+    isClosed: () => closed,
+    abort: async () => {
+      abortController.abort();
+      await waitForCondition(() => closed);
+    },
+  };
 }
 
 describe('handleLogStream', () => {
-  test('returns SSE response with correct headers', () => {
-    const { mockContainer } = makeTwoPhaseContainer(false);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+  test('returns SSE response with correct headers', async () => {
+    const logs = openLogs();
 
-    expect(response.headers.get('Content-Type')).toBe('text/event-stream');
-    expect(response.headers.get('Cache-Control')).toBe('no-cache');
-    expect(response.headers.get('Connection')).toBe('keep-alive');
-    expect(response.status).toBe(200);
+    expect(logs.response.headers.get('Content-Type')).toBe('text/event-stream');
+    expect(logs.response.headers.get('Cache-Control')).toBe('no-cache');
+    expect(logs.response.headers.get('Connection')).toBe('keep-alive');
+    expect(logs.response.status).toBe(200);
+    await logs.abort();
   });
 
-  test('TTY mode: streams log lines as SSE events', async () => {
-    const backlogData = Buffer.from('2026-03-29T12:00:00Z hello world\n2026-03-29T12:00:01Z foo bar\n');
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, backlogData);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+  describe('line parsing', () => {
+    test('TTY mode: sends each non-empty line as stdout', async () => {
+      const logs = openLogs({ backlog: Buffer.from('2026-03-29T12:00:00Z hello world\n\n2026-03-29T12:00:01Z foo bar\n') });
+      await logs.following(1);
+      await logs.abort();
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+      expect(logs.body().split('\n').filter((line) => line.startsWith('data: {"stream"'))).toEqual([
+        sseData('2026-03-29T12:00:00Z hello world'),
+        sseData('2026-03-29T12:00:01Z foo bar'),
+      ]);
+    });
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+    test('muxed mode: parses stdout and stderr frames', async () => {
+      const logs = openLogs({
+        tty: false,
+        backlog: Buffer.concat([buildMuxedFrame(1, 'stdout line'), buildMuxedFrame(2, 'stderr line')]),
+      });
+      await logs.following(1);
+      await logs.abort();
 
-    liveEmitter.emit('end');
+      expect(logs.body()).toContain(sseData('stdout line'));
+      expect(logs.body()).toContain(sseData('stderr line', 'stderr'));
+    });
 
-    const body = await drainStream(response);
+    test('muxed mode: joins a frame split across live chunks', async () => {
+      const logs = openLogs({ tty: false });
+      const live = await logs.following(1);
+      const frame = buildMuxedFrame(1, 'split across chunks');
 
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stdout', text: '2026-03-29T12:00:00Z hello world' })}`);
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stdout', text: '2026-03-29T12:00:01Z foo bar' })}`);
+      live.emit('data', frame.subarray(0, 12));
+      live.emit('data', frame.subarray(12));
+
+      await logs.sent(sseData('split across chunks'));
+      await logs.abort();
+    });
   });
 
-  test('TTY mode: empty lines are filtered out', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('\n\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+  describe('backlog, then live', () => {
+    test('sends the backlog, then backlog_done, then live lines', async () => {
+      const logs = openLogs({ backlog: Buffer.from('history line\n') });
+      const live = await logs.following(1);
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+      live.line('live line');
+      await logs.sent(sseData('live line'));
+      await logs.abort();
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+      const order = [sseData('history line'), 'event: backlog_done', sseData('live line')].map((part) => logs.body().indexOf(part));
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+      expect(order.every((index) => index >= 0)).toBe(true);
+      expect(logs.container.logs.mock.calls[0][0]).toMatchObject({ follow: false, tail: 200, timestamps: true });
+    });
 
-    liveEmitter.emit('end');
+    test('follows from 1 ms after the last backlog line, since Docker would send that line again', async () => {
+      const timestamp = '2026-03-29T12:30:45.123Z';
+      const logs = openLogs({ tty: false, backlog: buildMuxedFrame(1, `${timestamp} some log line`) });
+      await logs.following(1);
+      await logs.abort();
 
-    const body = await drainStream(response);
-    // Only backlog_done event, no data events
-    const dataLines = body.split('\n').filter((l) => l.startsWith('data:') && !l.includes('backlog_done'));
-    expect(dataLines.filter((l) => !l.includes('{}')).length).toBe(0);
+      expect(logs.sinces[0]).toBeCloseTo((new Date(timestamp).getTime() + 1) / 1000, 3);
+    });
+
+    test.each([
+      ['a short first token', 'short tok rest of line\n'],
+      ['a long first token that is not a timestamp', 'abcdefghijklmnop rest of line\n'],
+      ['no lines', ''],
+    ])('follows from the time the stream opened when the backlog has %s', async (_, backlog) => {
+      const before = Date.now() / 1000;
+      const logs = openLogs({ backlog: Buffer.from(backlog) });
+      await logs.following(1);
+      await logs.abort();
+
+      expect(logs.sinces[0]).toBeGreaterThanOrEqual(before);
+      expect(logs.sinces[0]).toBeLessThanOrEqual(Date.now() / 1000);
+    });
   });
 
-  test('muxed (non-TTY) mode: parses stdout and stderr mux frames', async () => {
-    const backlogData = Buffer.concat([
-      buildMuxedFrame(1, 'stdout line'),
-      buildMuxedFrame(2, 'stderr line'),
-    ]);
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(false, backlogData);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+  describe('across container runs', () => {
+    test('keeps the stream open when the container stops and follows its next run from the last line sent', async () => {
+      const logs = openLogs();
+      const firstRun = await logs.following(1);
+      firstRun.line('2026-03-29T12:00:05.250Z shutting down');
+      logs.setState({ Running: false });
+      firstRun.emit('end');
+      await logs.waitingForNextRun();
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+      logs.setState({ Running: true, StartedAt: 'run-2' });
+      logs.dockerEvent('start');
+      const secondRun = await logs.following(2);
+      secondRun.line('2026-03-29T12:00:06.000Z booted');
+      await logs.sent(sseData('2026-03-29T12:00:06.000Z booted'));
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+      expect(logs.sinces[1]).toBeCloseTo((new Date('2026-03-29T12:00:05.250Z').getTime() + 1) / 1000, 3);
+      expect(logs.body()).not.toContain('event: error');
+      expect(logs.body()).not.toContain('event: stream_end');
+      expect(logs.isClosed()).toBe(false);
+      await logs.abort();
+    });
 
-    liveEmitter.emit('end');
+    test('follows a run that started before it began to wait', async () => {
+      const logs = openLogs();
+      const firstRun = await logs.following(1);
+      logs.setState({ StartedAt: 'run-2' });
 
-    const body = await drainStream(response);
+      firstRun.emit('end');
 
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stdout', text: 'stdout line' })}`);
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stderr', text: 'stderr line' })}`);
+      await logs.following(2);
+      await logs.abort();
+    });
+
+    test('follows a container that was stopped when its logs were opened, once it starts', async () => {
+      const logs = openLogs({ running: false, backlog: Buffer.from('last words\n') });
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+      await logs.sent(sseData('last words'));
+
+      logs.setState({ Running: true, StartedAt: 'run-2' });
+      logs.dockerEvent('start');
+
+      await logs.following(2);
+      await logs.abort();
+    });
+
+    test('follows each run once: a follow that ends while Docker still reports the same run waits for the next', async () => {
+      const logs = openLogs();
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+      const inspectsBefore = logs.container.inspect.mock.calls.length;
+
+      logs.dockerEvent('die');
+      await waitForCondition(() => logs.container.inspect.mock.calls.length >= inspectsBefore + 2);
+
+      expect(logs.follows).toHaveLength(1);
+      expect(logs.isClosed()).toBe(false);
+      await logs.abort();
+    });
+
+    test('follows every run of a container that keeps restarting', async () => {
+      const logs = openLogs();
+      for (let run = 1; run <= 3; run++) {
+        const follow = await logs.following(run);
+        logs.setState({ Running: false });
+        follow.emit('end');
+        await logs.waitingForNextRun();
+        logs.setState({ Running: true, StartedAt: `run-${run + 1}` });
+        logs.dockerEvent('start');
+      }
+
+      await logs.following(4);
+      expect(logs.follows).toHaveLength(4);
+      await logs.abort();
+    });
+
+    test('pins the line a viewer sees when the container is removed', () => {
+      expect(CONTAINER_REMOVED_MESSAGE).toBe('This container was removed, so its logs have ended.');
+    });
+
+    test('says the container was removed and closes when it is removed while stopped', async () => {
+      const logs = openLogs({ backlog: Buffer.from('last words\n') });
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+
+      logs.failInspect(new Error('(HTTP code 404) no such container'));
+      logs.dockerEvent('destroy');
+
+      await logs.closed();
+      expect(logs.body()).toContain(sseData('last words'));
+      expect(logs.body()).toContain(sseError({ error: CONTAINER_REMOVED_MESSAGE, gone: true }));
+    });
+
+    test('stops waiting and leaves the Docker events feed when the viewer leaves while the container is stopped', async () => {
+      const logs = openLogs();
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+
+      await logs.abort();
+      await waitForCondition(() => logs.events.destroyed);
+
+      logs.setState({ Running: true, StartedAt: 'run-2' });
+      logs.dockerEvent('start');
+      expect(logs.follows).toHaveLength(1);
+    });
+
   });
 
-  test('muxed mode: handles frames split across live stream chunks', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(false);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+  describe('failures', () => {
+    test('a follow error is reported and closes the stream', async () => {
+      const logs = openLogs();
+      (await logs.following(1)).emit('error', new Error('socket hang up'));
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: 'socket hang up' }));
+    });
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+    test.each([
+      ['an Error', new Error('container not found'), 'container not found'],
+      ['a thrown string', 'string error', 'string error'],
+    ])('an inspect failure with %s is reported and closes the stream', async (_, failure, message) => {
+      const logs = openLogs({ inspectFailure: failure });
 
-    const fullFrame = buildMuxedFrame(1, 'split across chunks');
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: message }));
+    });
 
-    // Split the frame in the middle of the payload
-    const splitPoint = 12; // 8-byte header + 4 bytes of payload
-    liveEmitter.emit('data', fullFrame.subarray(0, splitPoint));
-    liveEmitter.emit('data', fullFrame.subarray(splitPoint));
-    liveEmitter.emit('end');
+    test.each(['404', '409'])('a container that is gone when its logs are opened (%s) is reported as not found', async (code) => {
+      const logs = openLogs({ inspectFailure: new Error(`(HTTP code ${code}) no such container`) });
 
-    const body = await drainStream(response);
-
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stdout', text: 'split across chunks' })}`);
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: 'Container not found', gone: true }));
+    });
   });
 
-  test('stream end: closes the SSE stream cleanly', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+  describe('viewer disconnect', () => {
+    test('destroys the Docker follow stream', async () => {
+      const logs = openLogs();
+      const live = await logs.following(1);
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+      await logs.abort();
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+      expect(live.destroyed).toBe(true);
+    });
 
-    liveEmitter.emit('end');
+    test('sends nothing after the disconnect', async () => {
+      const logs = openLogs();
+      const live = await logs.following(1);
+      live.line('before abort');
+      await logs.sent(sseData('before abort'));
 
-    const body = await drainStream(response);
-    expect(body).toContain('event: backlog_done');
-  });
+      await logs.abort();
+      live.line('after abort');
 
-  test('stream error: enqueues an SSE error event and closes', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+      expect(logs.body()).not.toContain('after abort');
+    });
 
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+    test('a disconnect after a follow error does not throw', async () => {
+      const logs = openLogs();
+      (await logs.following(1)).emit('error', new Error('pipe broken'));
+      await logs.closed();
 
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
+      await logs.abort();
 
-    liveEmitter.emit('error', new Error('socket hang up'));
+      expect(logs.body()).toContain(sseError({ error: 'pipe broken' }));
+    });
 
-    const body = await drainStream(response);
-
-    expect(body).toContain('event: error');
-    expect(body).toContain(`data: ${JSON.stringify({ error: 'socket hang up' })}`);
-  });
-
-  test('container inspect failure: enqueues SSE error event and closes', async () => {
-    const mockContainer = {
-      inspect: mock(() => Promise.reject(new Error('container not found'))),
-      logs: mock(() => Promise.resolve(new EventEmitter())),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    const body = await drainStream(response);
-
-    expect(body).toContain('event: error');
-    expect(body).toContain(`data: ${JSON.stringify({ error: 'container not found' })}`);
-  });
-
-  test('container inspect failure with non-Error throw: enqueues SSE error event', async () => {
-    const mockContainer = {
-      inspect: mock(() => Promise.reject('string error')),
-      logs: mock(() => Promise.resolve(new EventEmitter())),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    const body = await drainStream(response);
-
-    expect(body).toContain('event: error');
-    expect(body).toContain(`data: ${JSON.stringify({ error: 'string error' })}`);
-  });
-
-  test('abort signal: destroys the underlying Docker log stream', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-    const destroySpy = mock(() => {});
-    (liveEmitter as any).destroy = destroySpy;
-    const abortController = new AbortController();
-
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest(abortController);
-    handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    abortController.abort();
-    await waitForCondition(() => destroySpy.mock.calls.length > 0);
-
-    expect(destroySpy).toHaveBeenCalledTimes(1);
-  });
-
-  test('abort after stream error does not throw (double close)', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-    const abortController = new AbortController();
-
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest(abortController);
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    // Stream error closes the controller
-    liveEmitter.emit('error', new Error('pipe broken'));
-
-    // Abort after error; controller.close() will throw TypeError (already closed)
-    abortController.abort();
-
-    const body = await drainStream(response);
-    expect(body).toContain('event: error');
-    expect(body).toContain('pipe broken');
-  });
-
-  test('abort signal: stops enqueuing data after client disconnects', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-    const abortController = new AbortController();
-
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest(abortController);
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    // Send some data before abort
-    liveEmitter.emit('data', Buffer.from('before abort\n'));
-
-    // Abort the request
-    abortController.abort();
-
-    // Data emitted after abort should be silently dropped (no enqueue-after-close error)
-    liveEmitter.emit('data', Buffer.from('after abort\n'));
-
-    const body = await drainStream(response);
-    expect(body).toContain(`data: ${JSON.stringify({ stream: 'stdout', text: 'before abort' })}`);
-    expect(body).not.toContain('after abort');
-  });
-
-  test('two-phase: sends backlog lines then backlog_done event', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('backlog line 1\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('end');
-
-    const body = await drainStream(response);
-
-    // Backlog line must appear before backlog_done
-    const backlogLineIdx = body.indexOf(JSON.stringify({ stream: 'stdout', text: 'backlog line 1' }));
-    const backlogDoneIdx = body.indexOf('event: backlog_done');
-    expect(backlogLineIdx).toBeGreaterThan(-1);
-    expect(backlogDoneIdx).toBeGreaterThan(-1);
-    expect(backlogLineIdx).toBeLessThan(backlogDoneIdx);
-
-    // container.logs must have been called twice (backlog + live)
-    expect(mockContainer.logs).toHaveBeenCalledTimes(2);
-  });
-
-  test('two-phase: live stream uses since timestamp from last backlog line', async () => {
-    const timestamp = '2026-03-29T12:30:45.123Z';
-    const backlogData = buildMuxedFrame(1, `${timestamp} some log line`);
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(false, backlogData);
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('end');
-    await drainStream(response);
-
-    // The second call should be the live stream with follow: true and since
-    // bumped by 1ms to avoid the inclusive duplicate from Docker's `since`
-    const secondCall = mockContainer.logs.mock.calls[1]![0] as Record<string, unknown>;
-    expect(secondCall.follow).toBe(true);
-    const expectedSince = (new Date(timestamp).getTime() + 1) / 1000;
-    expect(secondCall.since).toBeCloseTo(expectedSince, 3);
-  });
-
-  test('two-phase: live lines stream after backlog_done', async () => {
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('history line\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('data', Buffer.from('live line\n'));
-    liveEmitter.emit('end');
-
-    const body = await drainStream(response);
-
-    const backlogDoneIdx = body.indexOf('event: backlog_done');
-    const liveLineIdx = body.indexOf(JSON.stringify({ stream: 'stdout', text: 'live line' }));
-    expect(backlogDoneIdx).toBeGreaterThan(-1);
-    expect(liveLineIdx).toBeGreaterThan(-1);
-    expect(backlogDoneIdx).toBeLessThan(liveLineIdx);
-  });
-
-  test('container gone (404): sends SSE error with gone flag', async () => {
-    const goneError = new Error('(HTTP code 404) no such container');
-    const mockContainer = {
-      inspect: mock(() => Promise.reject(goneError)),
-      logs: mock(() => Promise.resolve(new EventEmitter())),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    const body = await drainStream(response);
-
-    expect(body).toContain('event: error');
-    expect(body).toContain('"gone":true');
-  });
-
-  test('container gone (409): sends SSE error with gone flag', async () => {
-    const goneError = new Error('(HTTP code 409) container is restarting');
-    const mockContainer = {
-      inspect: mock(() => Promise.reject(goneError)),
-      logs: mock(() => Promise.resolve(new EventEmitter())),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    const body = await drainStream(response);
-
-    expect(body).toContain('event: error');
-    expect(body).toContain('"gone":true');
-  });
-
-  test('heartbeat: sends SSE comment when interval fires', async () => {
-    // Override setInterval to fire the callback immediately
-    const originalSetInterval = globalThis.setInterval;
-    const originalClearInterval = globalThis.clearInterval;
-    let heartbeatCb: (() => void) | null = null;
-    const heartbeatDelays: number[] = [];
-    const fakeTimerId = 999;
-    globalThis.setInterval = ((cb: () => void, ms: number) => {
-      heartbeatCb = cb;
-      heartbeatDelays.push(ms);
-      return fakeTimerId as unknown as ReturnType<typeof setInterval>;
-    }) as typeof setInterval;
-    globalThis.clearInterval = mock(() => {}) as typeof clearInterval;
-
-    try {
-      const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true);
-      const mockDocker = { getContainer: mock(() => mockContainer) };
-
-      const request = makeRequest();
-      const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-      await waitForCondition(() => heartbeatCb !== null);
-
-      expect(heartbeatCb).not.toBeNull();
-      expect(heartbeatDelays).toEqual([5000]);
-      heartbeatCb!();
-
-      await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-      liveEmitter.emit('end');
-
-      const body = await drainStream(response);
-      // SSE comment is ":\n\n"
-      expect(body).toContain(':\n\n');
-    } finally {
-      globalThis.setInterval = originalSetInterval;
-      globalThis.clearInterval = originalClearInterval;
-    }
-  });
-
-  test('heartbeat: clears interval when stream is closed', async () => {
-    const originalSetInterval = globalThis.setInterval;
-    const originalClearInterval = globalThis.clearInterval;
-    let heartbeatCb: (() => void) | null = null;
-    const clearedIds: unknown[] = [];
-    const fakeTimerId = 888;
-    globalThis.setInterval = ((cb: () => void) => {
-      heartbeatCb = cb;
-      return fakeTimerId as unknown as ReturnType<typeof setInterval>;
-    }) as typeof setInterval;
-    globalThis.clearInterval = ((id: unknown) => { clearedIds.push(id); }) as typeof clearInterval;
-
-    try {
-      const { mockContainer } = makeTwoPhaseContainer(true);
-      const mockDocker = { getContainer: mock(() => mockContainer) };
-
-      const abortController = new AbortController();
-      const request = makeRequest(abortController);
-      handleLogStream(mockDocker as any, 'abc123', request);
-
-      await waitForCondition(() => heartbeatCb !== null);
-
-      // Close the stream, then fire heartbeat; it should clearInterval
-      abortController.abort();
-      heartbeatCb!();
-      expect(clearedIds).toContain(fakeTimerId);
-    } finally {
-      globalThis.setInterval = originalSetInterval;
-      globalThis.clearInterval = originalClearInterval;
-    }
-  });
-
-  test('onAbortDuringAwait: destroys liveStream when abort fires after assignment', async () => {
-    const abortController = new AbortController();
-    const liveEmitter = new EventEmitter();
-    const destroySpy = mock(() => {});
-    (liveEmitter as any).destroy = destroySpy;
-
-    let resolveLogsPromise: ((value: any) => void) | null = null;
-    const mockContainer = {
-      inspect: mock(() => Promise.resolve({ Config: { Tty: true } })),
-      logs: mock((opts: Record<string, unknown>) => {
+    test('destroys a follow stream that Docker hands over after the disconnect', async () => {
+      const logs = openLogs();
+      const handedOver = new FollowStream();
+      logs.container.logs.mockImplementation((opts: { follow: boolean }) => {
         if (!opts.follow) return Promise.resolve(Buffer.alloc(0));
-        // Return a promise that we control; abort will fire while it's pending
-        return new Promise((resolve) => { resolveLogsPromise = resolve; });
-      }),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+        void logs.abort();
+        return Promise.resolve(handedOver);
+      });
 
-    const request = makeRequest(abortController);
-    handleLogStream(mockDocker as any, 'abc123', request);
+      await waitForCondition(() => handedOver.destroyed);
 
-    await waitForCondition(() => resolveLogsPromise !== null);
-
-    resolveLogsPromise!(liveEmitter);
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-    abortController.abort();
-    await waitForCondition(() => destroySpy.mock.calls.length > 0);
-
-    // The liveStream.destroy should have been called via the abort handler or post-await check
-    expect(destroySpy).toHaveBeenCalled();
+      expect(handedOver.listenerCount('data')).toBe(0);
+      expect(logs.body()).toContain('event: backlog_done');
+    });
   });
 
-  test('abort during live stream await: destroys stream via onAbortDuringAwait', async () => {
-    const abortController = new AbortController();
-    const liveEmitter = new EventEmitter();
-    const destroySpy = mock(() => {});
-    (liveEmitter as any).destroy = destroySpy;
+  describe('heartbeat', () => {
+    test('sends an SSE comment every 5 seconds and stops when the stream closes', async () => {
+      const originalSetInterval = globalThis.setInterval;
+      const originalClearInterval = globalThis.clearInterval;
+      const heartbeats: { beat: () => void; ms: number }[] = [];
+      const cleared: unknown[] = [];
+      globalThis.setInterval = ((beat: () => void, ms: number) => {
+        heartbeats.push({ beat, ms });
+        return 999;
+      }) as typeof setInterval;
+      globalThis.clearInterval = (id: unknown) => {
+        cleared.push(id);
+      };
 
-    // Make container.logs for the live phase hang until we abort
-    const mockContainer = {
-      inspect: mock(() => Promise.resolve({ Config: { Tty: true } })),
-      logs: mock((opts: Record<string, unknown>) => {
-        if (!opts.follow) return Promise.resolve(Buffer.alloc(0));
-        // Abort while the live stream promise is pending
-        abortController.abort();
-        return Promise.resolve(liveEmitter);
-      }),
-    };
-    const mockDocker = { getContainer: mock(() => mockContainer) };
+      try {
+        const logs = openLogs();
+        await waitForCondition(() => heartbeats.length > 0);
 
-    const request = makeRequest(abortController);
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
+        expect(heartbeats.map((heartbeat) => heartbeat.ms)).toEqual([5000]);
+        heartbeats[0].beat();
+        await logs.sent(':\n\n');
 
-    await waitForCondition(() => destroySpy.mock.calls.length > 0);
-
-    const body = await drainStream(response, 200);
-    expect(body).toContain('event: backlog_done');
-    // The stream should have been destroyed since abort happened during await
-    expect(liveEmitter.listenerCount('data')).toBe(0);
-  });
-
-  test('extractTimestamp: returns null for lines with short first tokens', async () => {
-    // A backlog line where the first space-delimited token is short (<=10 chars)
-    // should not be parsed as a timestamp, so live phase falls back to Date.now()
-    const nowBefore = Date.now() / 1000;
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('short tok rest of line\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('end');
-    await drainStream(response);
-    const nowAfter = Date.now() / 1000;
-
-    const secondCall = mockContainer.logs.mock.calls[1]![0] as Record<string, unknown>;
-    const since = secondCall.since as number;
-    expect(since).toBeGreaterThanOrEqual(nowBefore - 1);
-    expect(since).toBeLessThanOrEqual(nowAfter + 1);
-  });
-
-  test('extractTimestamp: returns null for long tokens without dash at index 4', async () => {
-    // Token is long enough but doesn't have '-' at index 4 and no 'T'
-    const nowBefore = Date.now() / 1000;
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('abcdefghijklmnop rest of line\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('end');
-    await drainStream(response);
-    const nowAfter = Date.now() / 1000;
-
-    const secondCall = mockContainer.logs.mock.calls[1]![0] as Record<string, unknown>;
-    const since = secondCall.since as number;
-    expect(since).toBeGreaterThanOrEqual(nowBefore - 1);
-    expect(since).toBeLessThanOrEqual(nowAfter + 1);
-  });
-
-  test('two-phase: falls back to current time when backlog has no parseable timestamps', async () => {
-    const nowBefore = Date.now() / 1000;
-    const { liveEmitter, mockContainer } = makeTwoPhaseContainer(true, Buffer.from('no timestamp here\n'));
-    const mockDocker = { getContainer: mock(() => mockContainer) };
-
-    const request = makeRequest();
-    const response = handleLogStream(mockDocker as any, 'abc123', request);
-
-    await waitForCondition(() => liveEmitter.listenerCount('data') > 0);
-
-    liveEmitter.emit('end');
-    await drainStream(response);
-
-    const nowAfter = Date.now() / 1000;
-
-    // The second call should use a since value close to current time
-    const secondCall = mockContainer.logs.mock.calls[1]![0] as Record<string, unknown>;
-    expect(secondCall.follow).toBe(true);
-    const since = secondCall.since as number;
-    expect(since).toBeGreaterThanOrEqual(nowBefore - 1);
-    expect(since).toBeLessThanOrEqual(nowAfter + 1);
+        await logs.abort();
+        expect(cleared).toContain(999);
+      } finally {
+        globalThis.setInterval = originalSetInterval;
+        globalThis.clearInterval = originalClearInterval;
+      }
+    });
   });
 });

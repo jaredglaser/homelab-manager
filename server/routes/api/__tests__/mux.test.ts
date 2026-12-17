@@ -668,64 +668,132 @@ describe('logs adapter pipe', () => {
     mockGetCertForHost.mockImplementation(async () => null);
   });
 
-  it('re-emits agent frames as mux frames', async () => {
-    (globalThis as unknown as Record<string, unknown>).fetch = mock(async () =>
-      new Response(sseBody(
-        'data: {"lines":[{"text":"hi","stream":"stdout"}]}\n\n' +
-        'event: backlog_done\ndata: {}\n\n' +
-        'event: stream_end\ndata: {}\n\n',
-      ))) as unknown as typeof fetch;
+  const GONE_FRAME = 'event: error\ndata: {"error":"Container not found","gone":true}\n\n';
 
-    const h = createMuxWsHandlers({ topicAdapter: defaultTopicAdapter });
-    const peer = makePeer('pipe-peer');
-    await h.open(peer as unknown as Peer);
-    await h.message(peer as unknown as Peer, command('sub', ['logs:server1/abc'], 1));
-    await new Promise<void>((resolve) => setImmediate(resolve));
-
-    const events = peer.sent.filter((f) => f.type === 'event');
-    expect(events.map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'stream_end']);
-    expect(events[1].payload).toEqual({ lines: [{ text: 'hi', stream: 'stdout' }] });
-    h.close(peer as unknown as Peer);
-  });
-
-  it('retries the agent fetch with capped backoff, reports degradation once, and recovers', async () => {
-    let pending: { fn: () => void; ms: number }[] = [];
+  function captureTimers(): { delays: number[]; fire: () => Promise<void> } {
+    let pending: (() => void)[] = [];
     const delays: number[] = [];
     spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      pending.push({ fn, ms: ms ?? 0 });
+      pending.push(fn);
       delays.push(ms ?? 0);
       return pending.length;
     }) as unknown as typeof setTimeout);
+    return {
+      delays,
+      fire: async () => {
+        const queue = pending;
+        pending = [];
+        for (const fn of queue) fn();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      },
+    };
+  }
+
+  function fetchBodies(...bodies: string[]) {
+    const fetchMock = mock(async () => new Response(sseBody(bodies.shift() ?? GONE_FRAME)));
+    (globalThis as unknown as Record<string, unknown>).fetch = fetchMock;
+    return fetchMock;
+  }
+
+  async function subscribeToLogs(peerId: string) {
+    const h = createMuxWsHandlers({ topicAdapter: defaultTopicAdapter });
+    const peer = makePeer(peerId);
+    await h.open(peer as unknown as Peer);
+    await h.message(peer as unknown as Peer, command('sub', ['logs:server1/abc'], 1));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return {
+      events: () => peer.sent.filter((f) => f.type === 'event'),
+      close: () => h.close(peer as unknown as Peer),
+    };
+  }
+
+  it('re-emits agent frames as mux frames and stops when the container is gone', async () => {
+    const timers = captureTimers();
+    const fetchMock = fetchBodies(
+      'data: {"lines":[{"text":"hi","stream":"stdout"}]}\n\n' +
+      'event: backlog_done\ndata: {}\n\n' +
+      GONE_FRAME,
+    );
+
+    const logs = await subscribeToLogs('pipe-peer');
+
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'error']);
+    expect(logs.events()[1].payload).toEqual({ lines: [{ text: 'hi', stream: 'stdout' }] });
+    expect(logs.events()[3].payload).toEqual({ message: 'Container not found', gone: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(timers.delays).toEqual([]);
+    logs.close();
+  });
+
+  it('reports an error frame off the contract with the default message and keeps the stream', async () => {
+    captureTimers();
+    fetchBodies('event: error\ndata: {"message":"not the contract"}\n\n');
+
+    const logs = await subscribeToLogs('pipe-peer-off-contract');
+
+    expect(logs.events().at(-1)?.payload).toEqual({ message: 'Log stream error', gone: false });
+    logs.close();
+  });
+
+  it('does not reconnect to an older agent that ends its stream when the container stops', async () => {
+    const timers = captureTimers();
+    const fetchMock = fetchBodies(
+      'data: {"lines":[{"text":"bye","stream":"stdout"}]}\n\n' +
+      'event: backlog_done\ndata: {}\n\n' +
+      'event: stream_end\ndata: {}\n\n',
+    );
+
+    const logs = await subscribeToLogs('pipe-peer-old-agent');
+
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(timers.delays).toEqual([]);
+    logs.close();
+  });
+
+  it('reconnects when the agent closes its stream, backing off until a stream goes live', async () => {
+    const timers = captureTimers();
+    const fetchMock = fetchBodies(
+      'event: error\ndata: {"error":"read failed"}\n\n',
+      '',
+      'event: backlog_done\ndata: {}\n\n',
+    );
+
+    const logs = await subscribeToLogs('pipe-peer-reconnect');
+    for (let i = 0; i < 3; i++) await timers.fire();
+
+    expect(timers.delays).toEqual([1000, 2000, 1000]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(logs.events().map((e) => e.kind)).toEqual([
+      'backlog_start', 'error',
+      'backlog_start',
+      'backlog_start', 'backlog_done',
+      'backlog_start', 'error',
+    ]);
+    expect(logs.events()[1].payload).toEqual({ message: 'read failed', gone: false });
+    logs.close();
+  });
+
+  it('retries the agent fetch with capped backoff, reports degradation once, and recovers', async () => {
+    const timers = captureTimers();
     let attempts = 0;
     (globalThis as unknown as Record<string, unknown>).fetch = mock(async () => {
       attempts++;
       if (attempts <= 2) throw new Error('agent down');
-      return new Response(sseBody('data: {"lines":[{"text":"back","stream":"stdout"}]}\n\n'));
+      return new Response(sseBody('data: {"lines":[{"text":"back","stream":"stdout"}]}\n\n' + GONE_FRAME));
     }) as unknown as typeof fetch;
-    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-    const h = createMuxWsHandlers({ topicAdapter: defaultTopicAdapter });
-    const peer = makePeer('pipe-peer-2');
-    await h.open(peer as unknown as Peer);
-    await h.message(peer as unknown as Peer, command('sub', ['logs:server1/abc'], 1));
-    await settle();
+    const logs = await subscribeToLogs('pipe-peer-2');
+    for (let i = 0; i < 2; i++) await timers.fire();
 
-    for (let i = 0; i < 2; i++) {
-      const queue = pending;
-      pending = [];
-      for (const timer of queue) timer.fn();
-      await settle();
-    }
-
-    const events = peer.sent.filter((f) => f.type === 'event');
-    expect(delays).toEqual([1000, 2000]);
-    expect(events.filter((e) => e.kind === 'backlog_start')).toHaveLength(1);
-    expect(events.filter((e) => e.kind === 'data')).toHaveLength(1);
-    const errors = events.filter((e) => e.kind === 'error');
-    expect(errors).toHaveLength(1);
+    expect(timers.delays).toEqual([1000, 2000]);
+    expect(logs.events().filter((e) => e.kind === 'backlog_start')).toHaveLength(1);
+    expect(logs.events().filter((e) => e.kind === 'data')).toHaveLength(1);
+    const errors = logs.events().filter((e) => e.kind === 'error');
+    expect(errors).toHaveLength(2);
     expect((errors[0].payload as { gone?: boolean }).gone).toBe(false);
     expect((errors[0].payload as { message?: string }).message).toContain('retrying');
-    h.close(peer as unknown as Peer);
+    logs.close();
   });
 
   it.each([
@@ -741,7 +809,7 @@ describe('logs adapter pipe', () => {
     const user: AuthUser = { id: 1, email: 'alice@example.com', name: 'Alice', role: 'viewer' };
     const fetchMock = mock((_url: string, init?: RequestInit) => Promise.resolve().then(() => {
       if (init?.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-      return new Response(sseBody(''));
+      return new Response(sseBody(GONE_FRAME));
     }));
     (globalThis as unknown as Record<string, unknown>).fetch = fetchMock;
     const steps = [mockFindByName, mockLoadMasterKeyring, mockGetPrivateKeyForHost, mockGetCertForHost, mockSignAgentJwt, fetchMock];
@@ -1141,14 +1209,12 @@ describe('frame wire format', () => {
     calls[0].emit({ topic: 'inventory', kind: 'data', payload: { type: 'init', containers: [] } });
     calls[0].emit({ topic: 'inventory', kind: 'backlog_start', payload: {} });
     calls[0].emit({ topic: 'inventory', kind: 'backlog_done', payload: {} });
-    calls[0].emit({ topic: 'inventory', kind: 'stream_end', payload: {} });
     calls[0].emit({ topic: 'inventory', kind: 'error', payload: { message: 'x', gone: true } });
 
     expect(peer.sentRaw.slice(1)).toEqual([
       '{"type":"event","topic":"inventory","kind":"data","payload":{"type":"init","containers":[]}}',
       '{"type":"event","topic":"inventory","kind":"backlog_start","payload":{}}',
       '{"type":"event","topic":"inventory","kind":"backlog_done","payload":{}}',
-      '{"type":"event","topic":"inventory","kind":"stream_end","payload":{}}',
       '{"type":"event","topic":"inventory","kind":"error","payload":{"message":"x","gone":true}}',
     ]);
     h.close(peer as unknown as Peer);
