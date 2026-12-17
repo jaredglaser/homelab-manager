@@ -43,9 +43,9 @@ describe('RemoveDialog', () => {
     expect(screen.getByText('server1')).toBeDefined()
   })
 
-  it('renders Remove Host title', () => {
+  it('asks in an alert dialog titled Remove host', () => {
     render(<RemoveDialog {...defaultProps} />)
-    expect(screen.getByText('Remove Host')).toBeDefined()
+    expect(screen.getByRole('alertdialog', { name: 'Remove host' })).toBeDefined()
   })
 
   it('calls onConfirm when Remove button is clicked', async () => {
@@ -82,12 +82,8 @@ describe('RemoveDialog', () => {
 
   it('disables Remove and Cancel buttons while isRemoving', () => {
     render(<RemoveDialog {...defaultProps} isRemoving={true} />)
-    const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
-    expect(cancelBtn.hasAttribute('disabled')).toBe(true)
-    // The Spinner replaces the Remove label, so find the button by elimination.
-    const buttons = screen.getAllByRole('button')
-    const removeBtn = buttons.find((b) => b !== cancelBtn)
-    expect(removeBtn?.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(true)
   })
 
   it('calls onClose when Escape is pressed', async () => {
@@ -104,21 +100,29 @@ describe('RemoveDialog', () => {
     render(<RemoveDialog {...defaultProps} isRemoving={true} onClose={onClose} />)
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalledTimes(0)
-    expect(screen.queryAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(1)
   })
 
   it('does not call onConfirm while isRemoving', async () => {
     const user = setupUser()
     const onConfirm = mock(() => undefined)
     render(<RemoveDialog {...defaultProps} isRemoving={true} onConfirm={onConfirm} />)
-    const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
-    await user.click(screen.getAllByRole('button').find((b) => b !== cancelBtn)!)
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
     expect(onConfirm).not.toHaveBeenCalled()
+  })
+
+  it('stays open on a backdrop click', async () => {
+    const user = setupUser()
+    const onClose = mock(() => undefined)
+    render(<RemoveDialog {...defaultProps} onClose={onClose} />)
+    await user.click(document.querySelectorAll('[data-slot="alert-dialog-backdrop"]')[0])
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(1)
   })
 
   it('does not render when open is false', () => {
     render(<RemoveDialog {...defaultProps} open={false} />)
-    expect(screen.queryByText('Remove Host')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('shows the warning about deploy history deletion', () => {
@@ -136,20 +140,20 @@ describe('EditDialog', () => {
     onClose: mock(() => undefined),
   }
 
-  it('renders Edit Host title', () => {
+  it('renders Edit host title', () => {
     render(<EditDialog {...defaultProps} />)
-    expect(screen.getByText('Edit Host')).toBeDefined()
+    expect(screen.getByRole('dialog', { name: 'Edit host' })).toBeDefined()
   })
 
-  it('pre-fills Host Name field from host prop', () => {
+  it('pre-fills Host name field from host prop', () => {
     render(<EditDialog {...defaultProps} />)
-    const nameInput = screen.getByLabelText('Edit Host Name') as HTMLInputElement
+    const nameInput = screen.getByLabelText('Edit host name') as HTMLInputElement
     expect(nameInput.value).toBe('server1')
   })
 
   it('pre-fills Agent URL field from host prop', () => {
     render(<EditDialog {...defaultProps} />)
-    const urlInput = screen.getByLabelText('Edit Agent URL') as HTMLInputElement
+    const urlInput = screen.getByLabelText('Edit agent URL') as HTMLInputElement
     expect(urlInput.value).toBe('http://192.168.1.10:9090')
   })
 
@@ -159,9 +163,9 @@ describe('EditDialog', () => {
     expect(saveBtn.hasAttribute('disabled')).toBe(false)
   })
 
-  it('renders the Host Name field as read-only', () => {
+  it('renders the Host name field as read-only', () => {
     render(<EditDialog {...defaultProps} />)
-    const nameInput = screen.getByLabelText('Edit Host Name') as HTMLInputElement
+    const nameInput = screen.getByLabelText('Edit host name') as HTMLInputElement
     expect(nameInput.disabled).toBe(true)
   })
 
@@ -180,7 +184,7 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
-    const input = screen.getByLabelText('Edit Agent URL')
+    const input = screen.getByLabelText('Edit agent URL')
     await user.clear(input)
     if (value) await user.type(input, value)
     const saveBtn = screen.getByRole('button', { name: 'Save' })
@@ -195,7 +199,7 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
-    const input = screen.getByLabelText('Edit Agent URL')
+    const input = screen.getByLabelText('Edit agent URL')
     await user.clear(input)
     await user.type(input, value)
     await user.tab()
@@ -208,7 +212,7 @@ describe('EditDialog', () => {
   it('clears the message from Save as a valid URL is typed, without leaving the field', async () => {
     const user = setupUser()
     render(<EditDialog {...defaultProps} />)
-    const input = screen.getByLabelText('Edit Agent URL')
+    const input = screen.getByLabelText('Edit agent URL')
     await user.clear(input)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByRole('alert')
@@ -221,7 +225,7 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
-    const input = screen.getByLabelText('Edit Agent URL')
+    const input = screen.getByLabelText('Edit agent URL')
     await user.clear(input)
     await user.type(input, 'nas.local{Enter}')
     expect((await screen.findByRole('alert')).textContent).toBe('Enter the full agent URL, such as https://192.168.1.10:9090.')
@@ -239,9 +243,9 @@ describe('EditDialog', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(refusal.message)
     expect(alert.closest('[data-slot="field"]')).not.toBeNull()
-    expect(screen.getByLabelText('Edit Agent URL').getAttribute('aria-invalid')).toBe('true')
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Edit Agent URL')))
-    await user.type(screen.getByLabelText('Edit Agent URL'), '/')
+    expect(screen.getByLabelText('Edit agent URL').getAttribute('aria-invalid')).toBe('true')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Edit agent URL')))
+    await user.type(screen.getByLabelText('Edit agent URL'), '/')
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 
@@ -269,7 +273,7 @@ describe('EditDialog', () => {
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await user.click(screen.getAllByRole('button').at(-1)!)
-    await user.type(screen.getByLabelText('Edit Agent URL'), '{Enter}')
+    await user.type(screen.getByLabelText('Edit agent URL'), '{Enter}')
     await act(async () => { settle(null); await pending })
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
@@ -277,19 +281,19 @@ describe('EditDialog', () => {
   it('drops a message when the dialog is closed and opened again', async () => {
     const user = setupUser()
     const view = render(<EditDialog {...defaultProps} />)
-    await user.clear(screen.getByLabelText('Edit Agent URL'))
+    await user.clear(screen.getByLabelText('Edit agent URL'))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await screen.findByRole('alert')
     view.rerender(<EditDialog {...defaultProps} open={false} host={null} />)
     view.rerender(<EditDialog {...defaultProps} />)
-    expect(screen.getByLabelText<HTMLInputElement>('Edit Agent URL').value).toBe('http://192.168.1.10:9090')
+    expect(screen.getByLabelText<HTMLInputElement>('Edit agent URL').value).toBe('http://192.168.1.10:9090')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('clears the Agent URL message once the URL is valid', async () => {
     const user = setupUser()
     render(<EditDialog {...defaultProps} />)
-    const input = screen.getByLabelText('Edit Agent URL')
+    const input = screen.getByLabelText('Edit agent URL')
     await user.clear(input)
     await user.tab()
     await screen.findByRole('alert')
@@ -301,8 +305,8 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
-    await user.clear(screen.getByLabelText('Edit Agent URL'))
-    await user.type(screen.getByLabelText('Edit Agent URL'), '  http://10.0.0.1:9090  ')
+    await user.clear(screen.getByLabelText('Edit agent URL'))
+    await user.type(screen.getByLabelText('Edit agent URL'), '  http://10.0.0.1:9090  ')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
     expect(onConfirm).toHaveBeenCalledWith(1, 'server1', 'http://10.0.0.1:9090')
@@ -343,8 +347,8 @@ describe('EditDialog', () => {
 
   it('disables inputs and buttons while isUpdating', () => {
     render(<EditDialog {...defaultProps} isUpdating={true} />)
-    const nameInput = screen.getByLabelText('Edit Host Name') as HTMLInputElement
-    const urlInput = screen.getByLabelText('Edit Agent URL') as HTMLInputElement
+    const nameInput = screen.getByLabelText('Edit host name') as HTMLInputElement
+    const urlInput = screen.getByLabelText('Edit agent URL') as HTMLInputElement
     const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
     expect(nameInput.disabled).toBe(true)
     expect(urlInput.disabled).toBe(true)
@@ -355,7 +359,7 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} host={null} onConfirm={onConfirm} />)
-    await user.type(screen.getByLabelText('Edit Agent URL'), 'http://10.0.0.1:9090{Enter}')
+    await user.type(screen.getByLabelText('Edit agent URL'), 'http://10.0.0.1:9090{Enter}')
     const saveBtn = screen.getByRole('button', { name: 'Save' })
     expect(saveBtn.hasAttribute('disabled')).toBe(true)
     await user.click(saveBtn)
@@ -366,7 +370,7 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} onConfirm={onConfirm} />)
-    await user.clear(screen.getByLabelText('Edit Agent URL'))
+    await user.clear(screen.getByLabelText('Edit agent URL'))
     await user.click(screen.getByRole('button', { name: 'Save' }))
     expect(onConfirm).not.toHaveBeenCalled()
   })
@@ -375,9 +379,8 @@ describe('EditDialog', () => {
     const user = setupUser()
     const onConfirm = mock(() => Promise.resolve<ServerFailureCopy | null>(null))
     render(<EditDialog {...defaultProps} isUpdating={true} onConfirm={onConfirm} />)
-    const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
-    const saveBtn = screen.getAllByRole('button').find((b) => b !== cancelBtn)!
-    expect(saveBtn.textContent).not.toBe('Save')
+    const saveBtn = screen.getByRole('button', { name: 'Save' })
+    expect(saveBtn.querySelector('[data-slot="spinner"]')).not.toBeNull()
     expect(saveBtn.hasAttribute('disabled')).toBe(true)
     await user.click(saveBtn)
     expect(onConfirm).not.toHaveBeenCalled()
@@ -402,15 +405,15 @@ describe('EditDialog', () => {
 
   it('does not render when open is false', () => {
     render(<EditDialog {...defaultProps} open={false} />)
-    expect(screen.queryByText('Edit Host')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('resets fields when host prop changes', () => {
     const { rerender } = render(<EditDialog {...defaultProps} />)
     const newHost = makeHost({ id: 2, name: 'server2', agentUrl: 'http://10.0.0.2:9090' })
     rerender(<EditDialog {...defaultProps} host={newHost} />)
-    const nameInput = screen.getByLabelText('Edit Host Name') as HTMLInputElement
-    const urlInput = screen.getByLabelText('Edit Agent URL') as HTMLInputElement
+    const nameInput = screen.getByLabelText('Edit host name') as HTMLInputElement
+    const urlInput = screen.getByLabelText('Edit agent URL') as HTMLInputElement
     expect(nameInput.value).toBe('server2')
     expect(urlInput.value).toBe('http://10.0.0.2:9090')
   })
@@ -433,7 +436,7 @@ describe('PlaintextEnrollDialog', () => {
 
   it('shows the title, the message for its host, and a Cancel and a confirm button', () => {
     renderDialog()
-    const dialog = screen.getByRole('dialog')
+    const dialog = screen.getByRole('alertdialog')
     expect(dialog.textContent).toContain(PLAINTEXT_ENROLL_TITLE)
     expect(dialog.textContent).toContain(plaintextEnrollMessage('server1'))
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', PLAINTEXT_ENROLL_CONFIRM_LABEL])
@@ -459,6 +462,6 @@ describe('PlaintextEnrollDialog', () => {
 
   it('renders nothing while closed', () => {
     renderDialog({ open: false })
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })

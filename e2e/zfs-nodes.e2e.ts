@@ -286,7 +286,7 @@ test('says what removing a node does before it removes it', async ({ page }) => 
   await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Remove pve1' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Remove ZFS node' });
+  const dialog = page.getByRole('alertdialog', { name: 'Remove ZFS node' });
   await expect(dialog.locator('code')).toHaveText('userdel hlm');
   await expect(dialog.getByRole('button', { name: 'Copy userdel hlm' })).toBeVisible();
 });

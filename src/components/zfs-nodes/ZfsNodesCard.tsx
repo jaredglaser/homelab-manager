@@ -9,7 +9,8 @@ import { connectedMessage, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { CommandText } from '@/components/shared/CommandText'
 import { AddZfsNodeDialog, SETUP_SCRIPT_DIALOG_WIDTH, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
@@ -133,7 +134,7 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
         <DialogTitle>Setup script for {node?.name}</DialogTitle>
         {node && <SetupScriptBody node={node} />}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -142,20 +143,15 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
 
 function RemoveNodeDialog({ node, removing, onConfirm, onClose }: { node: ZfsNodeSummary | null; removing: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
-    <Dialog open={node !== null} busy={removing} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="w-auto min-w-75 max-w-lg">
-        <DialogTitle>Remove ZFS node</DialogTitle>
-        <DialogBody>
-          <DialogDescription className="px-0">{node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}</DialogDescription>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="ghost" className="text-destructive" onClick={onConfirm}>
-            {removing ? <Spinner className="size-4" /> : 'Remove'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={node !== null}
+      title="Remove ZFS node"
+      description={node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}
+      confirmLabel="Remove"
+      busy={removing}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   )
 }
 

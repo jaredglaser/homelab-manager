@@ -84,7 +84,7 @@ function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn('flex items-center justify-end gap-2 p-2', className)}
+      className={cn('flex flex-wrap items-center justify-end gap-2 p-2', className)}
       {...props}
     />
   );

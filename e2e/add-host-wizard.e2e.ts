@@ -11,7 +11,7 @@ function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> 
 
 test('the Configuration note keeps the variable name inside its sentence', async ({ page }) => {
   await openAddDockerHost(page);
-  await page.getByLabel('Host Name').fill('dev-box');
+  await page.getByLabel('Host name').fill('dev-box');
   const next = page.getByRole('button', { name: 'Next' });
   await next.click();
   await expect(page.getByText('docker-compose.yml').first()).toBeVisible();
@@ -36,7 +36,7 @@ test.describe('the messages from each button', () => {
 
 test('a message under a field does not move the wizard buttons', async ({ page }) => {
   await openAddDockerHost(page);
-  const name = page.getByLabel('Host Name');
+  const name = page.getByLabel('Host name');
   await expect(name).toBeVisible();
 
   const close = page.getByRole('button', { name: 'Close' });
@@ -54,7 +54,7 @@ test('a host name the server says is taken returns the wizard to the name, clear
     message: 'A host named "dev-box" already exists. Choose another name.',
   });
   await openAddDockerHost(page);
-  const name = page.getByLabel('Host Name');
+  const name = page.getByLabel('Host name');
   const next = page.getByRole('button', { name: 'Next' });
   const taken = page.getByTestId('step-host-name').getByRole('alert');
   await name.fill('dev-box');
@@ -98,16 +98,16 @@ test.describe('at phone width', () => {
     await expectStill(page, next, () => next.click(), 'Enter a name for this host.', 'step-host-name');
   });
 
-  test('Verify Connection stays put when it shows the agent messages', async ({ page }) => {
+  test('Verify connection stays put when it shows the agent messages', async ({ page }) => {
     await openAddDockerHost(page);
-    await page.getByLabel('Host Name').fill('dev-box');
+    await page.getByLabel('Host name').fill('dev-box');
     const next = page.getByRole('button', { name: 'Next' });
     await next.click();
     await expect(page.getByText('docker-compose.yml').first()).toBeVisible();
     await next.click();
     await next.click();
     await page.getByLabel('Agent port').fill('');
-    const verify = page.getByRole('button', { name: 'Verify Connection' });
+    const verify = page.getByRole('button', { name: 'Verify connection' });
     await expectStill(page, verify, () => verify.click(), 'Enter a port from 1 to 65535.', 'step-verify');
   });
 
@@ -118,11 +118,11 @@ test.describe('at phone width', () => {
     await expectStill(page, create, () => create.click(), 'Enter a name for this stack.');
   });
 
-  test('the Edit Host buttons stay put when the URL message shows', async ({ page }) => {
+  test('the Edit host buttons stay put when the URL message shows', async ({ page }) => {
     await page.goto('/hosts');
     await page.getByRole('button', { name: 'Edit homeserver', exact: true }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('Edit Agent URL').fill('');
+    await dialog.getByLabel('Edit agent URL').fill('');
     const save = dialog.getByRole('button', { name: 'Save' });
     await expectStill(page, save, () => save.click(), 'Enter the full agent URL, such as https://192.168.1.10:9090.');
   });

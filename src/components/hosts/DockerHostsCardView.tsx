@@ -12,7 +12,7 @@ import { RemoveDialog, EditDialog, PlaintextEnrollDialog } from '@/components/ho
 import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 
 export const DOCKER_HOSTS_HEADING = 'Docker hosts'
@@ -296,21 +296,19 @@ export function DockerHostsCardView({
       <Dialog open={addDialog !== null} busy={isCreating} onOpenChange={(isOpen) => { if (!isOpen) onCloseAdd() }}>
         <DialogContent className="max-w-2xl">
           <DialogTitle>{ADD_DOCKER_HOST_LABEL}</DialogTitle>
-          <DialogBody className="pt-1">
-            {addDialog && (
-              <AddHostWizard
-                key={addDialog.key}
-                resumeName={addDialog.resume?.name}
-                isCreating={isCreating}
-                isProvisioning={isProvisioning}
-                provisionError={provisionError}
-                pendingHost={pendingHost}
-                onCreateHost={onCreateHost}
-                onVerify={onVerify}
-                onClose={onCloseAdd}
-              />
-            )}
-          </DialogBody>
+          {addDialog && (
+            <AddHostWizard
+              key={addDialog.key}
+              resumeName={addDialog.resume?.name}
+              isCreating={isCreating}
+              isProvisioning={isProvisioning}
+              provisionError={provisionError}
+              pendingHost={pendingHost}
+              onCreateHost={onCreateHost}
+              onVerify={onVerify}
+              onClose={onCloseAdd}
+            />
+          )}
         </DialogContent>
       </Dialog>
 

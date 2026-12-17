@@ -80,7 +80,7 @@ export function KeypairDialog({
   return (
     <Dialog open={open} busy={isRotating} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
-        <DialogTitle>Agent Keypair</DialogTitle>
+        <DialogTitle>Agent keypair</DialogTitle>
         <DialogBody className="flex flex-col gap-4 pt-1">
           {isLoading ? (
             <div className="flex items-center gap-2 py-2">
@@ -133,13 +133,13 @@ export function KeypairDialog({
           )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
           {publicJwkJson && !rotated && (
             <Button
               variant={confirmingRotate ? 'destructive' : 'ghost'}
               onClick={handleRotate}
             >
-              {isRotating ? <Spinner className="size-4" /> : null}
+              {isRotating && <Spinner className="size-4" />}
               {confirmingRotate ? 'Confirm rotation' : 'Rotate keypair'}
             </Button>
           )}

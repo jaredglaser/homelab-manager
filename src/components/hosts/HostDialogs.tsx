@@ -2,20 +2,14 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-  DialogBody,
-  DialogFooter,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogTitle, DialogBody, DialogFooter } from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { agentUrlSchema } from '@/data/hosts/schemas'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
-import { Spinner } from '@/components/ui/spinner';
+import { Spinner } from '@/components/ui/spinner'
 
 interface RemoveDialogProps {
   open: boolean
@@ -27,22 +21,15 @@ interface RemoveDialogProps {
 
 export function RemoveDialog({ open, hostName, isRemoving, onConfirm, onClose }: RemoveDialogProps) {
   return (
-    <Dialog open={open} busy={isRemoving} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="w-auto min-w-75">
-        <DialogTitle>Remove Host</DialogTitle>
-        <DialogBody>
-          <DialogDescription className="px-0">
-            Remove <strong>{hostName}</strong>? This will also delete all deploy history for this host. The agent stack on that host will need to be stopped manually.
-          </DialogDescription>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="ghost" className="text-destructive" onClick={onConfirm}>
-            {isRemoving ? <Spinner className="size-4" /> : 'Remove'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={open}
+      title="Remove host"
+      description={<>Remove <strong>{hostName}</strong>? This will also delete all deploy history for this host. The agent stack on that host will need to be stopped manually.</>}
+      confirmLabel="Remove"
+      busy={isRemoving}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   )
 }
 
@@ -62,18 +49,16 @@ interface PlaintextEnrollDialogProps {
 
 export function PlaintextEnrollDialog({ open, hostName, onConfirm, onClose }: PlaintextEnrollDialogProps) {
   return (
-    <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="max-w-md">
-        <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
-        <DialogBody>
-          <DialogDescription className="px-0">{plaintextEnrollMessage(hostName)}</DialogDescription>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="ghost" onClick={onConfirm}>{PLAINTEXT_ENROLL_CONFIRM_LABEL}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      open={open}
+      title={PLAINTEXT_ENROLL_TITLE}
+      description={plaintextEnrollMessage(hostName)}
+      confirmLabel={PLAINTEXT_ENROLL_CONFIRM_LABEL}
+      // Confirming closes this and the enrollment runs in the background, so nothing here is ever in flight.
+      busy={false}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
   )
 }
 
@@ -109,26 +94,27 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
   return (
     <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
-        <DialogTitle>Edit Host</DialogTitle>
+        <DialogTitle>Edit host</DialogTitle>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleSave(event) }}>
           <DialogBody className="flex flex-col gap-4 pt-1">
             <Field
               id="edit-host-name"
-              label="Host Name"
+              label="Host name"
               hint="Name is fixed after enrollment. To rename, remove and re-add the host."
             >
-              {(control) => <Input {...control} value={host?.name ?? ''} disabled aria-label="Edit Host Name" />}
+              {(control) => <Input {...control} value={host?.name ?? ''} disabled aria-label="Edit host name" />}
             </Field>
             <Field id="edit-agent-url" label="Agent URL" error={errors.agentUrl?.message}>
               {(control) => (
-                <Input {...control} disabled={busy} aria-label="Edit Agent URL" {...form.register('agentUrl')} />
+                <Input {...control} disabled={busy} aria-label="Edit agent URL" {...form.register('agentUrl')} />
               )}
             </Field>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button variant="ghost" className="text-foreground" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!host}>
-              {busy ? <Spinner className="size-4" /> : 'Save'}
+              {busy && <Spinner className="size-4" />}
+              Save
             </Button>
           </DialogFooter>
         </form>
