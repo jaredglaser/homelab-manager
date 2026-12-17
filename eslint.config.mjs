@@ -268,6 +268,17 @@ const TAILWIND_ONLY_IMPORTS = {
   message: 'TailwindCSS only. The single allowed stylesheet is src/App.css (AGENTS.md#tailwind-only).',
 };
 
+// Every rule that is on is an error. Existing findings live in eslint-suppressions.json (AGENTS.md#lint-suppressions).
+const raiseWarning = (entry) => {
+  if (entry === 'warn' || entry === 1) return 'error';
+  if (Array.isArray(entry) && (entry[0] === 'warn' || entry[0] === 1)) return ['error', ...entry.slice(1)];
+  return entry;
+};
+const asErrors = (config) =>
+  config.rules
+    ? { ...config, rules: Object.fromEntries(Object.entries(config.rules).map(([name, entry]) => [name, raiseWarning(entry)])) }
+    : config;
+
 const MODAL_PRIMITIVE_MESSAGE =
   'Use the Dialog, AlertDialog or Sheet wrapper from @/components/ui, which requires busy (AGENTS.md#modal-busy). The Base UI primitive skips it.';
 
@@ -286,8 +297,8 @@ export default tseslint.config(
     ],
   },
 
-  js.configs.recommended,
-  ...tseslint.configs.recommendedTypeChecked,
+  asErrors(js.configs.recommended),
+  ...tseslint.configs.recommendedTypeChecked.map(asErrors),
 
   {
     files: ['src/**/*.{ts,tsx}', 'scripts/**/*.ts', 'scripts/eslint-rules/*.d.mts', 'server/**/*.ts', 'e2e/**/*.ts', 'vite.config.ts', 'playwright.config.ts', 'playwright.auth.config.ts'],
@@ -306,28 +317,10 @@ export default tseslint.config(
 
   {
     files: ['src/**/*.{ts,tsx}'],
-    ...reactHooks.configs.flat.recommended,
+    ...asErrors(reactHooks.configs.flat.recommended),
   },
-  ...pluginQuery.configs['flat/recommended'],
-  ...pluginRouter.configs['flat/recommended'],
-
-  // 68 existing violations, so warn. These are real bugs rather than style, but each needs a
-  // judgement call about the component; no follow-up PR is scheduled to clear them yet.
-  {
-    files: ['src/**/*.{ts,tsx}'],
-    rules: {
-      'react-hooks/refs': 'warn',
-      'react-hooks/set-state-in-effect': 'warn',
-      'react-hooks/purity': 'warn',
-      'react-hooks/rules-of-hooks': 'warn',
-      'react-hooks/use-memo': 'warn',
-      'react-hooks/exhaustive-deps': 'warn',
-    },
-  },
-  {
-    files: ['src/routes/**/*.tsx'],
-    rules: { '@tanstack/router/create-route-property-order': 'warn' },
-  },
+  ...pluginQuery.configs['flat/recommended'].map(asErrors),
+  ...pluginRouter.configs['flat/recommended'].map(asErrors),
 
   {
     files: ['**/*.{ts,tsx}'],
@@ -361,7 +354,7 @@ export default tseslint.config(
     ignores: ['src/**/__tests__/**', 'src/lib/test/**'],
     rules: {
       '@typescript-eslint/no-restricted-imports': [
-        'warn',
+        'error',
         {
           patterns: [
             {
@@ -482,7 +475,6 @@ export default tseslint.config(
     },
   },
 
-  // 0 findings since the AGENTS.md#no-bare-timers cleanup, so it lands as error per the calibration rule.
   {
     files: ['**/__tests__/**/*.{ts,tsx}'],
     rules: {
@@ -539,13 +531,10 @@ export default tseslint.config(
     rules: { 'local/no-error-message-matching': 'error' },
   },
 
-  // no-local-agent-schema: 0 findings, so error per the calibration rule. no-agent-body-cast: 3
-  // findings (agent-client.ts success path, agent-provisioning-service.ts, agent-health-service.ts),
-  // so warn until they parse with the contract schemas.
   {
     files: AGENT_WIRE_READERS,
     ignores: ['**/__tests__/**'],
-    rules: { 'local/no-local-agent-schema': 'error', 'local/no-agent-body-cast': 'warn' },
+    rules: { 'local/no-local-agent-schema': 'error', 'local/no-agent-body-cast': 'error' },
   },
 
   {
@@ -567,94 +556,66 @@ export default tseslint.config(
   // AGENTS.md#console-usage.
   {
     files: ['src/**/*.{ts,tsx}', 'agent/src/**/*.ts'],
-    rules: { 'no-console': ['warn', { allow: ['error', 'info', 'warn'] }] },
-  },
-
-  // Everything below has existing violations, so it lands as warn to keep this PR at zero errors.
-  // These still carry findings, so they stay warn until worked down.
-  {
-    files: ['**/*.{ts,tsx}'],
-    rules: {
-      'prefer-const': 'warn',
-      '@typescript-eslint/no-import-type-side-effects': 'warn',
-      '@typescript-eslint/no-duplicate-type-constituents': 'warn',
-      '@typescript-eslint/return-await': ['warn', 'always'],
-      '@typescript-eslint/no-unnecessary-type-assertion': 'warn',
-
-      'no-empty': 'warn',
-      'no-useless-assignment': 'warn',
-      'preserve-caught-error': 'warn',
-      'require-yield': 'warn',
-      '@typescript-eslint/no-base-to-string': 'warn',
-      '@typescript-eslint/no-redundant-type-constituents': 'warn',
-      '@typescript-eslint/no-require-imports': 'warn',
-      '@typescript-eslint/no-this-alias': 'warn',
-      '@typescript-eslint/no-unsafe-function-type': 'warn',
-      '@typescript-eslint/prefer-promise-reject-errors': 'warn',
-      '@typescript-eslint/restrict-template-expressions': 'warn',
-
-      '@typescript-eslint/no-floating-promises': 'warn',
-      '@typescript-eslint/no-misused-promises': 'warn',
-      '@typescript-eslint/require-await': 'warn',
-      '@typescript-eslint/no-unnecessary-condition': 'warn',
-      '@typescript-eslint/consistent-type-imports': 'warn',
-      '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-unused-vars': 'warn',
-      '@typescript-eslint/no-unsafe-assignment': 'warn',
-      '@typescript-eslint/no-unsafe-member-access': 'warn',
-      '@typescript-eslint/no-unsafe-argument': 'warn',
-      '@typescript-eslint/no-unsafe-call': 'warn',
-      '@typescript-eslint/no-unsafe-return': 'warn',
-      '@typescript-eslint/no-empty-function': 'warn',
-      '@typescript-eslint/unbound-method': 'warn',
-      '@typescript-eslint/await-thenable': 'warn',
-      '@typescript-eslint/only-throw-error': 'warn',
-    },
-  },
-
-  // Add a tree here only after its findings reach zero, and confirm with eslint --print-config.
-  {
-    files: [
-      'src/components/**/*.{ts,tsx}',
-      'src/data/**/*.{ts,tsx}',
-      'src/routes/**/*.{ts,tsx}',
-      'server/**/*.ts',
-    ],
-    ignores: ['**/__tests__/**'],
     rules: { 'no-console': ['error', { allow: ['error', 'info', 'warn'] }] },
   },
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['server/**/*.ts'],
     ignores: ['**/__tests__/**'],
-    rules: { 'prefer-const': 'error', 'no-empty': 'error' },
+    rules: { 'no-console': ['error', { allow: ['error', 'info', 'warn'] }] },
   },
+
   {
-    files: ['src/data/**/*.{ts,tsx}', 'src/hooks/**/*.{ts,tsx}', 'server/**/*.ts', 'scripts/**/*.ts'],
-    ignores: ['**/__tests__/**'],
+    files: ['**/*.{ts,tsx}'],
     rules: {
+      'prefer-const': 'error',
+      '@typescript-eslint/no-import-type-side-effects': 'error',
+      '@typescript-eslint/no-duplicate-type-constituents': 'error',
+      '@typescript-eslint/return-await': ['error', 'always'],
+      '@typescript-eslint/no-unnecessary-type-assertion': 'error',
+
+      'no-empty': 'error',
+      'no-useless-assignment': 'error',
+      'preserve-caught-error': 'error',
+      'require-yield': 'error',
+      '@typescript-eslint/no-base-to-string': 'error',
+      '@typescript-eslint/no-redundant-type-constituents': 'error',
+      '@typescript-eslint/no-require-imports': 'error',
+      '@typescript-eslint/no-this-alias': 'error',
+      '@typescript-eslint/no-unsafe-function-type': 'error',
+      '@typescript-eslint/prefer-promise-reject-errors': 'error',
+      '@typescript-eslint/restrict-template-expressions': 'error',
+
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/require-await': 'error',
+      '@typescript-eslint/no-unnecessary-condition': 'error',
+      '@typescript-eslint/consistent-type-imports': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unused-vars': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
+      '@typescript-eslint/no-empty-function': 'error',
+      '@typescript-eslint/unbound-method': 'error',
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/only-throw-error': 'error',
     },
   },
+
+  // Test stubs and expect(obj.method) are the normal shape of a test, not a finding.
   {
-    files: [
-      'src/lib/**/*.{ts,tsx}',
-      'src/data/**/*.{ts,tsx}',
-      'agent/src/**/*.ts',
-      'server/**/*.ts',
-      'scripts/**/*.ts',
-    ],
-    ignores: ['**/__tests__/**'],
-    rules: { '@typescript-eslint/no-import-type-side-effects': 'error' },
+    files: ['**/__tests__/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-empty-function': 'off',
+      '@typescript-eslint/unbound-method': 'off',
+    },
   },
   {
     files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'scripts/**/*.ts', 'e2e/**/*.ts', 'agent/src/**/*.ts'],
     rules: { '@typescript-eslint/no-deprecated': 'error' },
-  },
-  {
-    files: ['src/**/*.{ts,tsx}', 'agent/src/**/*.ts'],
-    ignores: ['**/__tests__/**', 'src/worker/**'],
-    rules: { '@typescript-eslint/no-duplicate-type-constituents': 'error' },
   },
 
   // Binds local/agent-error-code for agent route modules; the rule itself is
