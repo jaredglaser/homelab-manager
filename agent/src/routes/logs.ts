@@ -94,7 +94,7 @@ async function streamLogs(
     for (;;) {
       muxedRemainder = Buffer.alloc(0);
       await followUntilEnd(container, sinceSeconds(), emitLines, stopped);
-      run = await nextRun(docker, containerId, run, stopped);
+      run = await nextRun(docker, info.Id, run, stopped);
     }
   } catch (error) {
     if (stopped.aborted) return;
@@ -157,7 +157,7 @@ async function followUntilEnd(
  */
 function nextRun(
   docker: Dockerode,
-  containerId: string,
+  fullId: string,
   endedRun: string,
   stopped: AbortSignal,
 ): Promise<string> {
@@ -165,7 +165,7 @@ function nextRun(
 
   const check = async () => {
     try {
-      const { State } = await docker.getContainer(containerId).inspect();
+      const { State } = await docker.getContainer(fullId).inspect();
       if (State.Running && State.StartedAt !== endedRun) resolve(State.StartedAt);
     } catch (error) {
       reject(error);
@@ -174,7 +174,7 @@ function nextRun(
 
   // The feed's `init` arrives on subscribe and again after it reconnects, so a start it missed is still seen.
   const subscription = subscribeToContainerEvents(docker, (event) => {
-    if (event.op === 'init' || (event.op === 'upsert' ? event.container.Id : event.containerId) === containerId) {
+    if (event.op === 'init' || (event.op === 'upsert' ? event.container.Id : event.containerId) === fullId) {
       void check();
     }
   });

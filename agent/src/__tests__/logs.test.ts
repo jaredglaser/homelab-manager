@@ -50,11 +50,13 @@ interface OpenOptions {
   running?: boolean;
   startedAt?: string;
   inspectFailure?: unknown;
+  /** What the request names the container by. Docker events always carry the full id. */
+  openedAs?: string;
 }
 
 /** Opens a log stream on a fake Docker whose container state, follow streams and events feed the test drives. */
 function openLogs(options: OpenOptions = {}) {
-  const { tty = true, backlog = Buffer.alloc(0), running = true, startedAt = 'run-1' } = options;
+  const { tty = true, backlog = Buffer.alloc(0), running = true, startedAt = 'run-1', openedAs = CONTAINER_ID } = options;
   const state = { Running: running, StartedAt: startedAt };
   const follows: FollowStream[] = [];
   const sinces: number[] = [];
@@ -83,8 +85,8 @@ function openLogs(options: OpenOptions = {}) {
   };
 
   const abortController = new AbortController();
-  const request = new Request(`http://localhost/logs/${CONTAINER_ID}`, { signal: abortController.signal });
-  const response = handleLogStream(docker as unknown as Dockerode, CONTAINER_ID, request);
+  const request = new Request(`http://localhost/logs/${openedAs}`, { signal: abortController.signal });
+  const response = handleLogStream(docker as unknown as Dockerode, openedAs, request);
 
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -258,6 +260,19 @@ describe('handleLogStream', () => {
       (await logs.following(1)).emit('end');
       await logs.waitingForNextRun();
       await logs.sent(sseData('last words'));
+
+      logs.setState({ Running: true, StartedAt: 'run-2' });
+      logs.dockerEvent('start');
+
+      await logs.following(2);
+      await logs.abort();
+    });
+
+    test('follows the next run of a container whose logs were opened by name', async () => {
+      const logs = openLogs({ openedAs: 'web', running: false });
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+      await waitForCondition(() => logs.container.inspect.mock.calls.length === 2);
 
       logs.setState({ Running: true, StartedAt: 'run-2' });
       logs.dockerEvent('start');
