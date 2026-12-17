@@ -70,6 +70,7 @@
         "eslint-plugin-better-tailwindcss": "4.12.0",
         "eslint-plugin-react-hooks": "7.1.1",
         "globals": "17.14.0",
+        "marked": "14.0.0",
         "msw": "3.0.9",
         "seroval": "1.8.2",
         "typescript": "npm:@typescript/typescript6@6.0.2",

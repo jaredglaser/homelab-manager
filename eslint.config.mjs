@@ -86,7 +86,7 @@ const WS_MUX_SEAM_RESTRICTIONS = [
   WS_MUX_SSE_TRIPWIRE,
 ];
 const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
-const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
+export const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
 
 const QUERY_CLIENT_PACKAGE = "/^@tanstack\\/(?:react-query|query-core)$/";
 const QUERY_CLIENT_SINGLETON = {
@@ -119,11 +119,14 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A literal color is a hex or a CSS color function. A function over var() tokens stays allowed, and so do &#123; and url(#id).
-const COLOR_LITERAL_PATTERN =
-  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\((?!\\s*var\\()|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
+// A literal color is a hex or a CSS color function. A function whose channels are all var() or calc() over var() stays
+// allowed, and so do &#123;, url(#id) and an href anchor.
+const VAR_CALL = 'var\\([^()]*\\)';
+const TOKEN_CHANNEL = `(?:${VAR_CALL}|calc\\((?:[^()]*${VAR_CALL})+[^()]*\\))`;
+const TOKEN_ARGUMENTS = `\\s*(?:from\\s+${VAR_CALL}[^)]*|${TOKEN_CHANNEL}(?:[\\s,]+${TOKEN_CHANNEL})*(?:\\s*\\x2F[^)]*)?)\\s*\\)`;
+const COLOR_LITERAL_PATTERN = `/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\((?!${TOKEN_ARGUMENTS})|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i`;
 const COLOR_LITERAL = {
-  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}])`,
+  selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}]):not(JSXAttribute[name.name='href'] > Literal)`,
   message:
     'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts. For text such as #123 that is not a color, disable this line with the reason.',
 };

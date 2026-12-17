@@ -10,8 +10,8 @@ interface Restriction {
 }
 
 const root = join(import.meta.dir, '..', '..');
-const { APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(join(root, 'eslint.config.mjs'))) as unknown as Record<
-  'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS',
+const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(join(root, 'eslint.config.mjs'))) as unknown as Record<
+  'SOURCE_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS',
   Restriction[]
 >;
 
@@ -45,13 +45,31 @@ function fired(selectors: Restriction[], code: string): string[] {
     .map((message) => message.message);
 }
 
-test('every linted source and test file sets no-restricted-syntax', () => {
-  const unset = LINTED.filter((file, index) => {
-    const entry = (configs[index] as { rules?: Record<string, unknown[]> } | undefined)?.rules?.['no-restricted-syntax'];
-    return /^(?:src|server|e2e|scripts)\/.*\.tsx?$/.test(file) && (!entry || entry[0] === 0);
-  });
+const appliedSelectors = (file: string) => {
+  const entry = (configs[LINTED.indexOf(file)] as { rules?: Record<string, unknown[]> } | undefined)?.rules?.['no-restricted-syntax'];
+  return !entry || entry[0] === 0 ? [] : entry.slice(1).map((option) => (option as Restriction).selector);
+};
+
+test('every linted file under src, server, e2e and scripts sets no-restricted-syntax', () => {
+  const unset = LINTED.filter((file) => /^(?:src|server|e2e|scripts)\/.*\.tsx?$/.test(file) && appliedSelectors(file).length === 0);
   expect(LINTED).toContain('src/routes/index.tsx');
   expect(unset).toEqual([]);
+});
+
+// A later config block replaces the rule's options for its files, so it can drop the shared lists without a lift.
+test.each([
+  ...['src/components/hosts/DockerHostRow.tsx', 'src/routes/index.tsx', 'src/hooks/useAuth.ts', 'src/lib/zfs/node-state.ts', 'src/data/auth.functions.tsx', 'src/middleware/auth-middleware.ts'].map(
+    (file) => [file, [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS]] as const,
+  ),
+  ['e2e/fixtures.ts', [...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS]] as const,
+  ['scripts/migration-verify/run.ts', SOURCE_RESTRICTIONS] as const,
+  ['vite.config.ts', SOURCE_RESTRICTIONS] as const,
+  ['src/components/hosts/__tests__/DockerHostRow.test.tsx', TEST_FILE_RESTRICTIONS] as const,
+  ['scripts/__tests__/restricted-syntax.test.ts', TEST_FILE_RESTRICTIONS] as const,
+])('%s keeps every shared selector of its scope', (file, shared) => {
+  expect(LINTED).toContain(file);
+  const applied = appliedSelectors(file);
+  expect(shared.filter((entry) => !applied.includes(entry.selector)).map((entry) => entry.message)).toEqual([]);
 });
 
 describe('test file selectors', () => {
@@ -187,6 +205,9 @@ describe('app source selectors', () => {
     ["const border = '1px solid rgb(0 0 0)';", 'design token'],
     ['const a = `hsl(${h} 50% 50%)`;', 'design token'],
     ["ctx.fillStyle = '#000';", 'design token'],
+    ...['hsl(var(--hue) 70% 50%)', 'rgb(var(--r), 0, 0)', 'lab(var(--l) 20 30)', 'hsl(calc(10 + 5) var(--s) var(--l))'].map(
+      (color): [string, string] => [`const a = '${color}';`, 'design token'],
+    ),
     ...['rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'hsl(0 0% 0%)', 'hsla(0, 0%, 0%, 0.5)', 'hwb(0 0% 0%)', 'lab(50% 0 0)', 'lch(50% 0 0)', 'oklab(0.5 0 0)', 'oklch(0.5 0 0)', 'color(srgb 0 0 0)', 'RGB(0 0 0)'].map(
       (color): [string, string] => [`const a = '${color}';`, 'design token'],
     ),
@@ -238,6 +259,9 @@ describe('app source selectors', () => {
     "const a = 'hsl(var(--primary) / 0.5)';",
     "const a = 'rgb(var(--x) / 50%)';",
     "const a = 'Pick a color(s)';",
+    "const a = 'hsl(var(--h) calc(var(--s) * 1%) var(--l))';",
+    "const a = 'oklch(from var(--primary) l c h)';",
+    'const a = <a href="#add" />;',
     "el.className = cn('p-2', on && 'p-1');",
     'el.className = DOT_CLASS[state];',
     "el.title = 'Start';",

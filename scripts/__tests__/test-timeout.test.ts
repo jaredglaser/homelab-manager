@@ -7,6 +7,8 @@ const fixture = join(import.meta.dir, 'fixtures', 'never-settles.ts');
 async function runFixture(cwd: string) {
   const proc = Bun.spawn([process.execPath, 'test', '--isolate', fixture], {
     cwd,
+    // Kills a child whose preload sets no limit, so the guard fails instead of hanging.
+    timeout: 10_000,
     stdout: 'pipe',
     stderr: 'pipe',
   });
