@@ -53,9 +53,10 @@ export interface AgentStackComposeResponse {
  * (HTTP 200 when healthy, 503 when unhealthy). Status only:
  * version and capability detail require the authenticated /info endpoint.
  */
-export interface AgentHealthCheckResponse {
-  status: 'healthy' | 'unhealthy';
-}
+export const zAgentHealthCheckResponse = z.object({
+  status: z.enum(['healthy', 'unhealthy']),
+});
+export type AgentHealthCheckResponse = z.infer<typeof zAgentHealthCheckResponse>;
 
 /**
  * Why a TLS enrollment call failed. The agent reports these in its JSON error bodies and the manager

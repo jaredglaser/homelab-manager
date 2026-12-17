@@ -1,4 +1,4 @@
-import type { AgentHealthCheckResponse, AgentInfoResponse } from '@homelab-manager/agent/types';
+import { zAgentHealthCheckResponse, type AgentInfoResponse } from '@homelab-manager/agent/types';
 import { agentFetch, isCertificateRejectionError, isMissingPinError, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
@@ -146,13 +146,14 @@ export async function checkAgentHealth(
 
     // Validate the body shape to confirm this is an agent response, not an
     // unrelated HTTP server that happens to return 200.
-    let body: AgentHealthCheckResponse;
+    let body: unknown;
     try {
-      body = (await response.json()) as AgentHealthCheckResponse;
+      body = await response.json();
     } catch {
       return { healthy: false, reason: 'unreachable', error: `Agent returned non-JSON response (status ${response.status})` };
     }
-    if (body?.status !== 'healthy') {
+    const health = zAgentHealthCheckResponse.safeParse(body);
+    if (!health.success || health.data.status !== 'healthy') {
       return { healthy: false, reason: 'unreachable', error: 'Agent /health response missing expected status field' };
     }
 
@@ -202,7 +203,8 @@ async function reportsItselfUnhealthy(response: Response): Promise<boolean> {
   const text = await readBoundedText(response, MAX_UNHEALTHY_BODY_BYTES);
   if (text === null) return false;
   try {
-    return (JSON.parse(text) as AgentHealthCheckResponse | null)?.status === 'unhealthy';
+    const parsed = zAgentHealthCheckResponse.safeParse(JSON.parse(text));
+    return parsed.success && parsed.data.status === 'unhealthy';
   } catch {
     return false;
   }
