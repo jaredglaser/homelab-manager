@@ -35,7 +35,7 @@ export interface DockerHostsCardViewProps {
   enrollingHostIds: ReadonlySet<number>
   feedbackByHost: Record<number, AgentRowFeedback>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
-  zfsNodes?: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
+  zfsNodes: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
   onUpdateAgent: (hostId: number) => void
   addDialog: AddHostDialogState | null
   onOpenAdd: () => void
@@ -69,7 +69,7 @@ export interface DockerHostsCardViewProps {
 
 export interface AgentChannelBuckets {
   mismatched: AgentInventoryEntry[]
-  /** Healthy hosts with no usable tag, whether the agent sent none or sent one we rejected. */
+  /** Online hosts with no usable tag, whether the agent sent none or sent one we rejected. */
   unreported: AgentInventoryEntry[]
 }
 
@@ -167,7 +167,7 @@ export function DockerHostsCardView({
   updatingHostIds,
   enrollingHostIds,
   feedbackByHost,
-  zfsNodes = [],
+  zfsNodes,
   onUpdateAgent,
   addDialog,
   onOpenAdd,
