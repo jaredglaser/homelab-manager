@@ -18,7 +18,6 @@ async function runFixture(cwd: string, fixture: string) {
   return { code, output: stdout + stderr };
 }
 
-
 describe('unit test network guard', () => {
   test.concurrent.each([
     ['homelab-manager', root],

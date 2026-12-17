@@ -78,14 +78,14 @@ const AGENT_TLS_WEBSOCKET = {
     'Raw WebSocket() to an agent URL bypasses the pinned per-host TLS certificate and fails the TLS handshake on wss agents. Use openAgentWebSocket from src/lib/clients/agent-http.ts with the host caCertPem (null for ws URLs).',
 };
 
-export const WS_MUX_SEAM_RESTRICTIONS = [
+const WS_MUX_SEAM_RESTRICTIONS = [
   WS_MUX_SOCKET,
   WS_MUX_FRAME,
   WS_MUX_TIMING_LITERAL,
   WS_MUX_TIMING_CONST,
   WS_MUX_SSE_TRIPWIRE,
 ];
-export const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
+const AGENT_TLS_RESTRICTIONS = [AGENT_TLS_FETCH, AGENT_TLS_WEBSOCKET];
 const SOURCE_RESTRICTIONS = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
 
 const QUERY_CLIENT_PACKAGE = "/^@tanstack\\/(?:react-query|query-core)$/";
@@ -119,13 +119,13 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A literal color is a hex or a CSS color function. color-mix() over var() tokens stays allowed, and so do &#123; and url(#id).
+// A literal color is a hex or a CSS color function. A function over var() tokens stays allowed, and so do &#123; and url(#id).
 const COLOR_LITERAL_PATTERN =
-  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\(/i';
+  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\((?!\\s*var\\()|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
 const COLOR_LITERAL = {
   selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}])`,
   message:
-    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts.',
+    'Use a design token from src/App.css (bg-card, text-muted-foreground, border-border, var(--chart-cpu)) instead of a literal color (AGENTS.md#tailwind-only). Literal palette colors live only in src/hooks/useLightPaletteEffect.ts. For text such as #123 that is not a color, disable this line with the reason.',
 };
 
 const TABLE_ELEMENT = '/^(?:table|thead|tbody|tfoot|tr|th|td)$/';
@@ -140,12 +140,45 @@ const RAW_TABLE_ELEMENT = {
     'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
 };
 
+// no-unknown-classes reads only these places, so every class string goes in one: className, cn(), cva(), classList calls,
+// a variable or prop whose name ends in Class, Classes, ClassName or CLASS, or such a key in an object passed as a prop.
+const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
+const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
+const CLASS_STRING_SELECTORS = [
+  ...['variable', 'attribute'].map((kind) => ({
+    kind,
+    name: `^.*${CLASS_KEY}$`,
+    match: [...CLASS_VALUES, { type: 'anonymousFunctionReturn', match: CLASS_VALUES }],
+  })),
+  { kind: 'attribute', name: '^.*$', match: [{ type: 'objectValues', path: `^(?:.*\\.)?\\w*${CLASS_KEY}(?:\\..*)?$` }] },
+  { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
+];
+
+const CLASS_HOLDER = `/${CLASS_KEY}$/`;
+const stringsIn = (parent) =>
+  [
+    `${parent} > :matches(Literal[value=type(string)], TemplateLiteral)`,
+    `${parent} > :matches(ConditionalExpression, LogicalExpression) > :matches(Literal[value=type(string)], TemplateLiteral)`,
+  ].join(', ');
+const UNREAD_CLASS_STRING = {
+  selector: [
+    stringsIn("AssignmentExpression[left.property.name='className']"),
+    stringsIn(
+      `:matches(VariableDeclarator[id.name=${CLASS_HOLDER}] > CallExpression, FunctionDeclaration[id.name=${CLASS_HOLDER}]) :matches(ReturnStatement, ArrowFunctionExpression)`,
+    ),
+    stringsIn(`Property[key.name=${CLASS_HOLDER}]:not(JSXAttribute Property, VariableDeclarator[id.name=${CLASS_HOLDER}] Property)`),
+  ].join(', '),
+  message:
+    'The Tailwind lint cannot read a class string here. Put it in cn(), or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
+};
+
 export const APP_RESTRICTIONS = [
   QUERY_CLIENT_SINGLETON,
   PAGE_ROUTE_CLIENT_ONLY,
   MOCK_LAYER_IMPORT,
   COLOR_LITERAL,
   RAW_TABLE_ELEMENT,
+  UNREAD_CLASS_STRING,
 ];
 const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
 
@@ -175,14 +208,15 @@ const SKIPPED_TEST = {
 // Playwright's test.skip(condition, reason) is a runtime skip and stays allowed. A title first, a test body, or no arguments skips for good.
 const SKIPPED_E2E_TEST = {
   selector: [
-    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${runnerAt('callee.object')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=/[\\s\\S]*/], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
+    `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}${runnerAt('callee.object')}:matches([arguments.length=0], [arguments.0.type='TemplateLiteral'], [arguments.0.value=type(string)], :has(> .arguments:nth-child(2):function), :has(> .arguments:nth-child(3):function))`,
     `CallExpression${modifier('/^(?:skip|fixme)$/', 'callee.')}:matches([callee.object.name='describe'], [callee.object.property.name='describe'])`,
   ].join(', '),
   message:
     'Remove this test.skip or test.fixme: it drops the test from the run without failing it. To skip on some browsers or setups, call test.skip(condition, reason).',
 };
 
-const TIMEOUT_ARGUMENT = ":not(ObjectExpression:not(:has(> Property[key.name='timeout'])))";
+const HOOK = '/^(?:before|after)(?:All|Each)$/';
+const TIMEOUT_OPTION = ":matches(ObjectExpression:has(> Property[key.name='timeout']))";
 const TEST_TIMEOUT_MESSAGE =
   'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
 
@@ -205,26 +239,16 @@ export const TEST_FILE_RESTRICTIONS = [
       "CallExpression:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout']):matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
       "ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name='setDefaultTimeout']",
       "ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name='setDefaultTimeout']",
-      `CallExpression${runnerAt('callee')} > .arguments:nth-child(3)${TIMEOUT_ARGUMENT}`,
-      `CallExpression[callee.name=/^(?:before|after)(?:All|Each)$/] > .arguments:nth-child(2)${TIMEOUT_ARGUMENT}`,
+      // Bun reads a timeout from an options object, or from a number passed after the body.
+      `CallExpression${runnerAt('callee')} > .arguments${TIMEOUT_OPTION}`,
+      `CallExpression${runnerAt('callee')} > .arguments:nth-child(3):not(:function, ObjectExpression)`,
+      `CallExpression[callee.name=${HOOK}] > .arguments${TIMEOUT_OPTION}`,
+      `CallExpression[callee.name=${HOOK}] > .arguments:nth-child(2):not(:function, ObjectExpression)`,
     ].join(', '),
     message: TEST_TIMEOUT_MESSAGE,
   },
 ];
 export const E2E_RESTRICTIONS = [FOCUSED_TEST, SKIPPED_E2E_TEST];
-
-export const RESTRICTED_SYNTAX = {
-  WS_MUX_SOCKET,
-  WS_MUX_FRAME,
-  WS_MUX_TIMING_LITERAL,
-  WS_MUX_TIMING_CONST,
-  WS_MUX_SSE_TRIPWIRE,
-  QUERY_CLIENT_SINGLETON,
-  PAGE_ROUTE_CLIENT_ONLY,
-  MOCK_LAYER_IMPORT,
-  COLOR_LITERAL,
-  RAW_TABLE_ELEMENT,
-};
 
 const restrictSyntax = (selectors, ...lifted) => {
   const unknown = lifted.filter((entry) => !selectors.includes(entry));
@@ -424,20 +448,6 @@ const asErrors = (config) =>
   config.rules
     ? { ...config, rules: Object.fromEntries(Object.entries(config.rules).map(([name, entry]) => [name, raiseWarning(entry)])) }
     : config;
-
-// no-unknown-classes reads only these places, so every class string goes in one: className, cn(), cva(), classList calls,
-// a variable or prop whose name ends in Class, Classes, ClassName or CLASS, or such a key in an object passed as a prop.
-const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
-const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
-const CLASS_STRING_SELECTORS = [
-  ...['variable', 'attribute'].map((kind) => ({
-    kind,
-    name: `^.*${CLASS_KEY}$`,
-    match: [...CLASS_VALUES, { type: 'anonymousFunctionReturn', match: CLASS_VALUES }],
-  })),
-  { kind: 'attribute', name: '^.*$', match: [{ type: 'objectValues', path: `^(?:.*\\.)?\\w*${CLASS_KEY}(?:\\..*)?$` }] },
-  { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
-];
 
 const MODAL_PRIMITIVE_MESSAGE =
   'Use the Dialog, AlertDialog or Sheet wrapper from @/components/ui, which requires busy (AGENTS.md#modal-busy). The Base UI primitive skips it.';

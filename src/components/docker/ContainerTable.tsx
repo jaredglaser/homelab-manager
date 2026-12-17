@@ -387,7 +387,6 @@ export default function ContainerTable({
     [entityIcons, onIconChange],
   );
 
-
   const rowAttributes = useCallback((row: DockerTableRow): Record<`data-${string}`, string> => {
     if (row.type === 'host') {
       return { 'data-row-variant': row.isStale ? 'stale' : 'host', 'data-host-id': row.hostName };

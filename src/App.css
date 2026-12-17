@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @source not "../CLAUDE.md";
+@source not "../scripts";
 
 /* shadcn components style dark mode with the `dark:` variant; the app signals
    color scheme via the data-color-scheme attribute, set before first paint by
@@ -90,9 +91,7 @@ body {
   --destructive: #d32f2f;
   --destructive-foreground: #fff;
   --success: #2e7d32;
-  --success-foreground: #fff;
   --warning: #ed6c02;
-  --warning-foreground: #fff;
   --info: #0288d1;
   --tooltip: #616161;
   --tooltip-foreground: #fff;
@@ -103,7 +102,6 @@ body {
   --level2: #b0bdd3;
   --level3: #9dacc3;
   --chart-bg: #edf2fb;
-  --scrim: #000;
 }
 
 @theme inline {

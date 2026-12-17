@@ -77,12 +77,12 @@ interface ZFSPoolsTableProps {
 }
 
 const NO_NOTICES: ReadonlyMap<string, string> = new Map();
+const NO_HOSTS: ReadonlySet<string> = new Set();
 
 const rowClassName = (row: ZFSTableRow) => {
   if (row.type !== 'host') return '';
   return row.old ? 'bg-level1! *:opacity-60' : 'bg-level1!';
 };
-const NO_HOSTS: ReadonlySet<string> = new Set();
 
 function emptyHost(hostName: string): ZFSHostStats {
   return {
@@ -241,7 +241,6 @@ export default function ZFSPoolsTable({
     ],
     [zfs.decimals.diskSpeed, general.showSparklines, general.useAbbreviatedUnits],
   );
-
 
   const rowAttributes = useCallback(
     (row: ZFSTableRow): Record<`data-${string}`, string> => (row.old ? { 'data-old': 'true' } : {}),

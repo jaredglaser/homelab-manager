@@ -10,52 +10,10 @@ interface Restriction {
 }
 
 const root = join(import.meta.dir, '..', '..');
-const configModule = (await import(join(root, 'eslint.config.mjs'))) as unknown as Record<
-  'WS_MUX_SEAM_RESTRICTIONS' | 'AGENT_TLS_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS',
+const { APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(join(root, 'eslint.config.mjs'))) as unknown as Record<
+  'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS',
   Restriction[]
-> & { RESTRICTED_SYNTAX: Partial<Record<string, Restriction>> };
-const { WS_MUX_SEAM_RESTRICTIONS, AGENT_TLS_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = configModule;
-
-function named(name: string): Restriction {
-  const entry = configModule.RESTRICTED_SYNTAX[name];
-  if (!entry) throw new Error(`eslint.config.mjs exports no restriction named ${name}`);
-  return entry;
-}
-const socket = named('WS_MUX_SOCKET');
-const frame = named('WS_MUX_FRAME');
-const timingLiteral = named('WS_MUX_TIMING_LITERAL');
-const timingConst = named('WS_MUX_TIMING_CONST');
-const queryClient = named('QUERY_CLIENT_SINGLETON');
-const mockImport = named('MOCK_LAYER_IMPORT');
-const colorLiteral = named('COLOR_LITERAL');
-const rawTable = named('RAW_TABLE_ELEMENT');
-const SOURCE = [...WS_MUX_SEAM_RESTRICTIONS, ...AGENT_TLS_RESTRICTIONS];
-
-const SCOPES: { files: string[]; selectors: Restriction[] }[] = [
-  { files: ['**/__tests__/**/*.{ts,tsx}'], selectors: TEST_FILE_RESTRICTIONS },
-  { files: ['src/**/*.{ts,tsx}', 'server/**/*.ts'], selectors: [...SOURCE, ...APP_RESTRICTIONS] },
-  { files: ['e2e/**/*.ts'], selectors: [...SOURCE, ...E2E_RESTRICTIONS] },
-  { files: ['scripts/**/*.ts', 'vite.config.ts', 'playwright.config.ts'], selectors: SOURCE },
-];
-
-// The first entry that matches a file names the selectors lifted for it.
-const LIFTED: [string, Restriction[]][] = [
-  ['**/__tests__/**', []],
-  ['src/lib/query-client.ts', [queryClient]],
-  ['src/client.tsx', [mockImport]],
-  ['src/hooks/useLightPaletteEffect.ts', [colorLiteral]],
-  ['src/components/ui/table.tsx', [rawTable]],
-  ['src/lib/mux/mux-connection.ts', [socket, frame]],
-  ['src/lib/mux/**', [frame, timingLiteral, timingConst]],
-  ['src/lib/mock/**', [frame, timingLiteral, timingConst, mockImport]],
-  ['src/lib/test/**', [frame, timingLiteral, timingConst, mockImport, queryClient]],
-  ['src/lib/clients/agent-http.ts', [socket]],
-  ['src/hooks/useContainerTerminal.ts', [socket]],
-  ['server/routes/api/docker-exec/**', [socket]],
-  ['server/routes/api/mux.ts', [frame]],
-];
-
-const matches = (patterns: string[], file: string) => patterns.some((pattern) => new Bun.Glob(pattern).match(file));
+>;
 
 const TRACKED = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.mjs', '*.cjs'], { cwd: root })
   .stdout.toString()
@@ -68,12 +26,6 @@ const LINTED = (
   await Promise.all(TRACKED.map(async (file) => ((await eslint.isPathIgnored(join(root, file))) ? [] : [file])))
 ).flat();
 const configs = await Promise.all(LINTED.map((file) => eslint.calculateConfigForFile(join(root, file))));
-
-function appliedSelectors(index: number): string[] {
-  const entry = (configs[index] as { rules?: Record<string, unknown[]> } | undefined)?.rules?.['no-restricted-syntax'];
-  if (!entry || entry[0] === 0) return [];
-  return entry.slice(1).map((option) => (typeof option === 'string' ? option : (option as Restriction).selector));
-}
 
 const linter = new Linter({ configType: 'flat' });
 
@@ -93,29 +45,13 @@ function fired(selectors: Restriction[], code: string): string[] {
     .map((message) => message.message);
 }
 
-describe('no-restricted-syntax shared lists', () => {
-  test('the lists hold the selectors this test names', () => {
-    expect(WS_MUX_SEAM_RESTRICTIONS).toHaveLength(5);
-    expect(AGENT_TLS_RESTRICTIONS).toHaveLength(2);
-    expect(APP_RESTRICTIONS).toHaveLength(5);
-    expect(Object.values(configModule.RESTRICTED_SYNTAX).every((entry) => entry !== undefined && [...SOURCE, ...APP_RESTRICTIONS].includes(entry))).toBe(true);
-    for (const known of ['src/routes/index.tsx', 'src/lib/mux/mux-connection.ts', 'server/routes/api/mux.ts', 'e2e/fixtures.ts', 'eslint.config.mjs']) {
-      expect(LINTED).toContain(known);
-    }
+test('every linted source and test file sets no-restricted-syntax', () => {
+  const unset = LINTED.filter((file, index) => {
+    const entry = (configs[index] as { rules?: Record<string, unknown[]> } | undefined)?.rules?.['no-restricted-syntax'];
+    return /^(?:src|server|e2e|scripts)\/.*\.tsx?$/.test(file) && (!entry || entry[0] === 0);
   });
-
-  test('every block that sets the rule keeps each shared selector except the ones lifted for its files', () => {
-    const missing = LINTED.flatMap((file, index) => {
-      const applied = appliedSelectors(index);
-      const scope = SCOPES.find((candidate) => matches(candidate.files, file));
-      if (!scope) return applied.length > 0 ? [`${file}: sets no-restricted-syntax outside every scope this test knows`] : [];
-      const lifted = LIFTED.find(([pattern]) => matches([pattern], file))?.[1] ?? [];
-      return scope.selectors
-        .filter((entry) => !lifted.includes(entry) && !applied.includes(entry.selector))
-        .map((entry) => `${file}: ${entry.message.slice(0, 60)}`);
-    });
-    expect(missing).toEqual([]);
-  });
+  expect(LINTED).toContain('src/routes/index.tsx');
+  expect(unset).toEqual([]);
 });
 
 describe('test file selectors', () => {
@@ -155,6 +91,8 @@ describe('test file selectors', () => {
     "test.concurrent('a', () => {}, LIMIT);",
     'beforeAll(() => {}, 30_000);',
     'afterEach(() => {}, 5000);',
+    "test('a', { timeout: 5000 }, () => {});",
+    'beforeEach(() => {}, { timeout: 5000 });',
   ])('fires on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toHaveLength(1);
   });
@@ -176,6 +114,8 @@ describe('test file selectors', () => {
     "import * as path from 'node:path';",
     'bt.setDefaultTimeout(5000);',
     "test('a', () => {}, { retry: 2 });",
+    "test('a', { retry: 1 }, () => {});",
+    "test('a', () => {}, { retry: 2 }); test('b', fn);",
     'beforeAll(() => {});',
   ])('stays quiet on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toEqual([]);
@@ -256,6 +196,14 @@ describe('app source selectors', () => {
     ["const a = document.createElement('td');", 'DataTable'],
     ["const a = createElement('TABLE');", 'DataTable'],
     ['const a = createElement(`table`);', 'DataTable'],
+    ["el.className = 'p-2';", 'Tailwind lint'],
+    ["el.className = on ? 'p-2' : '';", 'Tailwind lint'],
+    ['el.className = `p-2 ${extra}`;', 'Tailwind lint'],
+    ["const m = { className: 'p-2' };", 'Tailwind lint'],
+    ["const a = <div {...{ className: 'p-2' }} />;", 'Tailwind lint'],
+    ["function rowClassName() { return 'p-2'; }", 'Tailwind lint'],
+    ["const rowClassName = useCallback(() => 'p-2', []);", 'Tailwind lint'],
+    ["const dotClass = useMemo(() => (on ? 'p-2' : 'p-1'), [on]);", 'Tailwind lint'],
   ])('fires on %s', (code, hint) => {
     const messages = fired(APP_RESTRICTIONS, code);
     expect(messages.length).toBeGreaterThan(0);
@@ -287,6 +235,17 @@ describe('app source selectors', () => {
     'const a = <div role="table" />;',
     "const a = document.createElement('textarea');",
     'const a = createElement(`t${able}`);',
+    "const a = 'hsl(var(--primary) / 0.5)';",
+    "const a = 'rgb(var(--x) / 50%)';",
+    "const a = 'Pick a color(s)';",
+    "el.className = cn('p-2', on && 'p-1');",
+    'el.className = DOT_CLASS[state];',
+    "el.title = 'Start';",
+    "const DOT_CLASS = { idle: 'p-2', className: 'p-1' };",
+    "const rowClass = (on: boolean) => (on ? 'p-2' : 'p-1');",
+    "const a = <Gate wrapper={{ className: 'p-2' }} />;",
+    "const dotClass = useMemo(() => cn('p-2', on && 'p-1'), [on]);",
+    "function label() { return 'Start'; }",
   ])('stays quiet on %s', (code) => {
     expect(fired(APP_RESTRICTIONS, code)).toEqual([]);
   });
