@@ -1,19 +1,23 @@
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
-import { createSseStream } from '../lib/sse-stream';
+import { subscribe as subscribeToContainerEvents } from '../lib/docker-events-broadcaster';
+import { createSseStream, type SseEmitter } from '../lib/sse-stream';
+import type { LogErrorFrame } from '../types/protocol';
 import { isContainerGone } from './stats';
+
+export const CONTAINER_REMOVED_MESSAGE = 'This container was removed, so its logs have ended.';
 
 /**
  * Stream a Docker container's logs to the client over a Server-Sent Events (SSE) connection.
  *
- * Uses a two-phase approach:
  * 1. **Backlog phase** - Fetches the last 200 lines without following, sends them as SSE data
  *    events, then emits a `backlog_done` event.
- * 2. **Live phase** - Opens a following stream starting from the last backlog timestamp, streaming
- *    new lines as they arrive.
+ * 2. **Live phase** - Follows new lines from the last timestamp sent. Docker ends a follow when
+ *    the container stops, so the stream then waits for the container's next run and follows
+ *    that, until the client disconnects or the container is removed.
  *
  * Clients MUST handle the `error` SSE event since the HTTP status is always 200
- * (the Response is returned before the async start() runs).
+ * (the Response is returned before the stream starts).
  *
  * @param docker - Dockerode client used to interact with the Docker daemon
  * @param containerId - The ID or name of the container whose logs will be streamed
@@ -26,126 +30,161 @@ export function handleLogStream(
   request: Request
 ): Response {
   return createSseStream(request, {
-    onStart: async (emit, signal) => {
-      let activeStream: Readable | null = null;
-      const destroyActiveStream = () => {
-        if (typeof activeStream?.destroy === 'function') {
-          activeStream.destroy();
-        }
-      };
-
-      try {
-        const container = docker.getContainer(containerId);
-        const info = await container.inspect();
-        const isTty = info.Config?.Tty ?? false;
-
-        let muxedRemainder: Buffer = Buffer.alloc(0);
-        let lastTimestamp: string | null = null;
-
-        /** Process a chunk and emit parsed lines. Returns parsed lines for timestamp tracking. */
-        function processChunk(chunk: Buffer): LogLine[] {
-          let lines: LogLine[];
-          if (isTty) {
-            lines = parseTtyChunk(chunk);
-          } else {
-            const input = muxedRemainder.length > 0
-              ? Buffer.concat([muxedRemainder, chunk])
-              : chunk;
-            const result = parseMuxedChunk(input);
-            lines = result.lines;
-            muxedRemainder = result.remainder;
-          }
-
-          for (const line of lines) {
-            emit.data(line);
-          }
-
-          return lines;
-        }
-
-        // Capture the current time BEFORE fetching backlog so the live phase
-        // `since` value covers any logs emitted during the backlog fetch.
-        const fallbackSinceSeconds = Date.now() / 1000;
-
-        /** Backlog phase: fetch tail lines without following. */
-        const backlogResult = await container.logs({
-          follow: false,
-          stdout: true,
-          stderr: true,
-          tail: 200,
-          timestamps: true,
-        });
-
-        // Dockerode returns a Buffer (not a stream) when follow is false
-        const backlogBuffer = Buffer.isBuffer(backlogResult)
-          ? backlogResult
-          : Buffer.from(String(backlogResult));
-
-        for (const line of processChunk(backlogBuffer)) {
-          const ts = extractTimestamp(line.text);
-          if (ts) lastTimestamp = ts;
-        }
-
-        if (signal.aborted) return destroyActiveStream;
-
-        emit.event('backlog_done', {});
-
-        // Reset muxed remainder for the live phase
-        muxedRemainder = Buffer.alloc(0);
-
-        // Docker's `since` is inclusive and JS Date truncates to millisecond
-        // precision, so the last backlog line always matches again. Bump by
-        // 1 ms to make it effectively exclusive (< 1 ms gap is negligible).
-        const sinceSeconds = lastTimestamp
-          ? (new Date(lastTimestamp).getTime() + 1) / 1000
-          : fallbackSinceSeconds;
-
-        /** Live phase: follow new logs from the last backlog timestamp. */
-        // @types/dockerode 4.0.1 types logs() stream result as any; cast required to use Readable API
-        const liveStream = (await container.logs({
-          follow: true,
-          stdout: true,
-          stderr: true,
-          since: sinceSeconds,
-          timestamps: true,
-        })) as unknown as Readable;
-
-        activeStream = liveStream;
-
-        if (signal.aborted) {
-          liveStream.destroy();
-          return destroyActiveStream;
-        }
-
-        liveStream.on('data', (chunk: Buffer) => {
-          processChunk(chunk);
-        });
-
-        liveStream.on('end', () => {
-          // Signal to the client that the stream ended cleanly (container stopped)
-          // so it can suppress the reconnect loop.
-          emit.event('stream_end', {});
-          emit.close();
-        });
-
-        liveStream.on('error', (error: Error) => {
-          console.error(`Log stream error for container ${containerId}:`, error);
-          emit.event('error', { error: error.message });
-          emit.close();
-        });
-
-        return destroyActiveStream;
-      } catch (error) {
-        if (error instanceof Error && isContainerGone(error)) {
-          emit.event('error', { error: 'Container not found', gone: true });
-        } else {
-          console.error(`Failed to start log stream for container ${containerId}:`, error);
-          emit.event('error', { error: error instanceof Error ? error.message : String(error) });
-        }
-        emit.close();
-        return destroyActiveStream;
-      }
+    onStart: (emit) => {
+      const stopped = new AbortController();
+      void streamLogs(docker, containerId, emit, stopped.signal);
+      return () => stopped.abort();
     },
+  });
+}
+
+async function streamLogs(
+  docker: Dockerode,
+  containerId: string,
+  emit: SseEmitter,
+  stopped: AbortSignal,
+): Promise<void> {
+  const container = docker.getContainer(containerId);
+  let backlogSent = false;
+
+  try {
+    const info = await container.inspect();
+    const isTty = info.Config.Tty;
+
+    let muxedRemainder: Buffer = Buffer.alloc(0);
+    let lastTimestamp: string | null = null;
+
+    const emitLines = (chunk: Buffer): void => {
+      let lines: LogLine[];
+      if (isTty) {
+        lines = parseTtyChunk(chunk);
+      } else {
+        const result = parseMuxedChunk(muxedRemainder.length > 0 ? Buffer.concat([muxedRemainder, chunk]) : chunk);
+        lines = result.lines;
+        muxedRemainder = result.remainder;
+      }
+
+      for (const line of lines) {
+        emit.data(line);
+        lastTimestamp = extractTimestamp(line.text) ?? lastTimestamp;
+      }
+    };
+
+    // Captured before the backlog fetch so a follow with no timestamp to resume from still covers lines written during it.
+    const fallbackSinceSeconds = Date.now() / 1000;
+    // Docker's `since` is inclusive and a JS Date holds milliseconds, so the last line sent would match again. 1 ms later skips it.
+    const sinceSeconds = (): number =>
+      lastTimestamp ? (new Date(lastTimestamp).getTime() + 1) / 1000 : fallbackSinceSeconds;
+
+    const backlog = await container.logs({
+      follow: false,
+      stdout: true,
+      stderr: true,
+      tail: 200,
+      timestamps: true,
+    });
+    // Dockerode returns a Buffer (not a stream) when follow is false
+    emitLines(Buffer.isBuffer(backlog) ? backlog : Buffer.from(String(backlog)));
+
+    if (stopped.aborted) return;
+    emit.event('backlog_done', {});
+    backlogSent = true;
+
+    let run = info.State.StartedAt;
+    for (;;) {
+      muxedRemainder = Buffer.alloc(0);
+      await followUntilEnd(container, sinceSeconds(), emitLines, stopped);
+      run = await nextRun(docker, info.Id, run, stopped);
+    }
+  } catch (error) {
+    if (stopped.aborted) return;
+    if (error instanceof Error && isContainerGone(error)) {
+      emit.event('error', {
+        error: backlogSent ? CONTAINER_REMOVED_MESSAGE : 'Container not found',
+        gone: true,
+      } satisfies LogErrorFrame);
+    } else {
+      console.error(`Log stream failed for container ${containerId}:`, error);
+      emit.event('error', {
+        error: error instanceof Error ? error.message : String(error),
+        gone: isUnreadable(error) || undefined,
+      } satisfies LogErrorFrame);
+    }
+    emit.close();
+  }
+}
+
+/** Docker answers 501 for a logging driver that keeps nothing to read, and would answer it again on every attempt. */
+function isUnreadable(error: unknown): boolean {
+  return error instanceof Error && 'statusCode' in error && error.statusCode === 501;
+}
+
+async function followUntilEnd(
+  container: Dockerode.Container,
+  sinceSeconds: number,
+  onChunk: (chunk: Buffer) => void,
+  stopped: AbortSignal,
+): Promise<void> {
+  // @types/dockerode 4.0.1 types the follow result as any, so the cast is what gives it the Readable API.
+  const stream = (await container.logs({
+    follow: true,
+    stdout: true,
+    stderr: true,
+    since: sinceSeconds,
+    timestamps: true,
+  })) as unknown as Readable;
+
+  const destroy = () => {
+    stream.destroy();
+  };
+  if (stopped.aborted) return destroy();
+  stopped.addEventListener('abort', destroy, { once: true });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      stream.on('data', onChunk);
+      stream.on('end', resolve);
+      stream.on('close', resolve);
+      stream.on('error', reject);
+    });
+  } finally {
+    stopped.removeEventListener('abort', destroy);
+  }
+}
+
+/**
+ * Resolves with the start time of the container's next run. Rejects when the container is gone or `stopped` aborts.
+ * Waiting for a start time other than `endedRun` is what stops a spin: Docker can report the ended run as running for a moment after its follow ends.
+ */
+function nextRun(
+  docker: Dockerode,
+  fullId: string,
+  endedRun: string,
+  stopped: AbortSignal,
+): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+
+  const check = async () => {
+    try {
+      const { State } = await docker.getContainer(fullId).inspect();
+      if (State.Running && State.StartedAt !== endedRun) resolve(State.StartedAt);
+    } catch (error) {
+      reject(error);
+    }
+  };
+
+  // The feed's `init` arrives on subscribe and again after it reconnects, so a start it missed is still seen.
+  const subscription = subscribeToContainerEvents(docker, (event) => {
+    if (event.op === 'init' || (event.op === 'upsert' ? event.container.Id : event.containerId) === fullId) {
+      void check();
+    }
+  });
+  const abort = () => reject(stopped.reason);
+  stopped.addEventListener('abort', abort, { once: true });
+  if (stopped.aborted) abort();
+
+  return promise.finally(() => {
+    stopped.removeEventListener('abort', abort);
+    void subscription.then((unsubscribe) => unsubscribe());
   });
 }
 

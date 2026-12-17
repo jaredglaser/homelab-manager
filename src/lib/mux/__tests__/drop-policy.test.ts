@@ -120,20 +120,18 @@ describe('MuxWriteQueue drop policy', () => {
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'backlog_start', payload: {} })).toBe('delivered');
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'data', payload: { lines: [] } })).toBe('shed');
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'backlog_done', payload: {} })).toBe('delivered');
-    expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'stream_end', payload: {} })).toBe('delivered');
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'error', payload: { message: 'x', gone: false } })).toBe('delivered');
     expect(queue.pushFrame({ topic: 'stats:docker', kind: 'dropped', count: 2 })).toBe('delivered');
 
     expect(sent).toEqual([
       '{"type":"event","topic":"logs:s/abc","kind":"backlog_start","payload":{}}',
       '{"type":"event","topic":"logs:s/abc","kind":"backlog_done","payload":{}}',
-      '{"type":"event","topic":"logs:s/abc","kind":"stream_end","payload":{}}',
       '{"type":"event","topic":"logs:s/abc","kind":"error","payload":{"message":"x","gone":false}}',
       '{"type":"event","topic":"stats:docker","kind":"dropped","count":2}',
     ]);
 
     timers.fireNext();
-    expect(sent[5]).toBe('{"type":"event","topic":"logs:s/abc","kind":"dropped","count":1}');
+    expect(sent[4]).toBe('{"type":"event","topic":"logs:s/abc","kind":"dropped","count":1}');
   });
 
   it('keeps shedding between the watermarks and resumes on the low-water mark', () => {

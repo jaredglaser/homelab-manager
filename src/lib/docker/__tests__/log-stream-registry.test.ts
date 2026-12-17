@@ -171,18 +171,7 @@ describe('log-stream-registry', () => {
     expect(sub.errors.length).toBe(0);
   });
 
-  it('reports a clean disconnect on stream_end', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
-    fakeMux.setStatus({ connected: true, error: null });
-
-    fakeMux.emit('logs:server/abc', 'stream_end', {});
-
-    expect(sub.disconnects).toBe(1);
-    expect(sub.errors.length).toBe(0);
-  });
-
-  it('reports an unclean disconnect on connection loss', () => {
+  it('reports a disconnect on connection loss', () => {
     const sub = makeSubscriber();
     subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
     fakeMux.setStatus({ connected: true, error: null });
