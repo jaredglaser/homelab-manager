@@ -119,9 +119,9 @@ const MOCK_LAYER_IMPORT = {
     'Only src/client.tsx starts the mock layer. Branch on IS_MOCK_ENABLED from @/lib/constants/mock and keep mock code in src/lib/mock.',
 };
 
-// A literal color is a hex or a CSS color function, whatever its arguments. color-mix(), &#123;, url(#id) and an href anchor stay allowed.
+// A hex or a CSS color function, also after _ in a Tailwind arbitrary value. color-mix(), &#123;, url(#id) and href anchors pass.
 const COLOR_LITERAL_PATTERN =
-  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|\\bcolor\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
+  '/(?<![0-9A-Za-z&]|url\\()#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z])|(?<![a-z-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\\(|(?<![a-z-])color\\(\\s*(?:srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020|xyz|xyz-d50|xyz-d65)\\b/i';
 const COLOR_LITERAL = {
   selector: `:matches(Literal[value=${COLOR_LITERAL_PATTERN}], TemplateElement[value.raw=${COLOR_LITERAL_PATTERN}]):not(JSXAttribute[name.name='href'] Literal)`,
   message:

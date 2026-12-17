@@ -204,6 +204,8 @@ describe('app source selectors', () => {
     ["const border = '1px solid rgb(0 0 0)';", 'design token'],
     ['const a = `hsl(${h} 50% 50%)`;', 'design token'],
     ["ctx.fillStyle = '#000';", 'design token'],
+    ['const a = <div className="shadow-[0_8px_32px_rgba(0,0,0,0.1)]" />;', 'design token'],
+    ["const a = 'bg-[rgb(0,0,0)]';", 'design token'],
     ...['hsl(var(--primary) / 0.5)', 'rgb(var(--r), var(--g), var(--b))', 'oklch(from var(--primary) l c h)', 'rgb(from var(--x) 255 0 0)'].map(
       (color): [string, string] => [`const a = '${color}';`, 'design token'],
     ),
