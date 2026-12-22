@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { ESLint } from 'eslint';
 
 const root = join(import.meta.dir, '..', '..');
@@ -70,6 +70,12 @@ const [samplesResult] = await eslint.lintText(samplesText, { filePath: samplesPa
 describe('strict typescript-eslint rules', () => {
   test('the samples file has one sample for each rule', () => {
     expect([...SAMPLE_LINES.keys()].sort()).toEqual([...STRICT_RULES].sort());
+  });
+
+  test('only the generated route tree and the samples are ignored', async () => {
+    const lintRunEslint = new ESLint({ cwd: root });
+    const isIgnored = await Promise.all(TYPESCRIPT_FILES.map((file) => lintRunEslint.isPathIgnored(join(root, file))));
+    expect(TYPESCRIPT_FILES.filter((_, index) => isIgnored[index])).toEqual([relative(root, samplesPath), 'src/routeTree.gen.ts']);
   });
 
   test('every rule is an error in every tracked TypeScript file', async () => {

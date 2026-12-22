@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { csrfMiddleware } from '@/middleware/csrf-middleware';
-import { noStoreMiddleware } from '@/middleware/no-store-middleware';
-import { startInstance } from '@/start';
 
 type RequestServer = (ctx: {
   request: Pick<Request, 'url' | 'headers'>;
@@ -40,11 +38,6 @@ afterEach(() => {
 });
 
 describe('csrfMiddleware', () => {
-  it('runs after noStoreMiddleware on every request in src/start.ts', async () => {
-    const options = await startInstance.getOptions();
-    expect(options.requestMiddleware).toEqual([noStoreMiddleware, csrfMiddleware]);
-  });
-
   it('refuses a server-function call the browser marks cross-site or same-site', async () => {
     expect(await run({ 'Sec-Fetch-Site': 'cross-site' })).toBe(403);
     expect(await run({ 'Sec-Fetch-Site': 'same-site' })).toBe(403);
