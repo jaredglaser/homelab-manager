@@ -10,9 +10,9 @@ interface Restriction {
 }
 
 const root = join(import.meta.dir, '..', '..');
-const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(
+const { SOURCE_RESTRICTIONS, REPO_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(
   join(root, 'eslint.config.mjs')
-)) as unknown as Record<'SOURCE_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS', Restriction[]>;
+)) as unknown as Record<'SOURCE_RESTRICTIONS' | 'REPO_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS', Restriction[]>;
 
 const TRACKED = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.mjs', '*.cjs'], { cwd: root })
   .stdout.toString()
@@ -59,7 +59,8 @@ const sharedFor = (file: string) => {
   if (file.includes('/__tests__/')) return TEST_FILE_RESTRICTIONS;
   if (file.startsWith('e2e/')) return [...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS];
   if (/^(?:src|server)\//.test(file)) return [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
-  return /^(?:scripts\/.*|(?:vite|playwright)\.config)\.ts$/.test(file) ? SOURCE_RESTRICTIONS : [];
+  if (file.startsWith('agent/src/')) return REPO_RESTRICTIONS;
+  return /^(?:scripts\/.*|(?:vite|playwright)\.config)\.ts$/.test(file) ? [...SOURCE_RESTRICTIONS, ...REPO_RESTRICTIONS] : [];
 };
 
 // A later config block replaces the rule's options for its files, so it can drop a shared selector.
@@ -116,6 +117,8 @@ describe('test file selectors', () => {
     "test('a', { timeout: 5000 }, () => {});",
     "test('a', { 'timeout': 5000 }, () => {});",
     'beforeEach(() => {}, { timeout: 5000 });',
+    "test('a', SLOW, () => {});",
+    "test('a', () => {}, { ...SLOW });",
   ])('fires on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toHaveLength(1);
   });
@@ -138,6 +141,8 @@ describe('test file selectors', () => {
     'bt.setDefaultTimeout(5000);',
     "test('a', () => {}, { retry: 2 });",
     "test('a', { retry: 1 }, () => {});",
+    "test.skipIf(slow)('a', () => {}, { retry: 2 });",
+    "test.each(cases)('a %p', body);",
     "test('a', () => {}, { retry: 2 }); test('b', fn);",
     'beforeAll(() => {});',
   ])('stays quiet on %s', (code) => {
@@ -240,6 +245,9 @@ describe('app source selectors', () => {
       "const a = <div className={on ? ['p-2', dim].join(' ') : ''} />;",
       "const a = <div className={() => { return 'p-2'; }} />;",
       "const a = <div className={cn(['p-2', dim].join(' '))} />;",
+      "const a = <div className={(on && 'p-2') || 'p-1'} />;",
+      "const a = cn((on ? 'p-2' : undefined) ?? 'p-1');",
+      "const a = <div className={className || (on && 'p-2') || 'p-1'} />;",
       "const a = <Gate wrapper={{ className: ['p-2', dim].join(' ') }} />;",
       "const dotClass = ['p-2', dim].join(' ');",
       "function rowClassName() { return 'p-2'; }",
@@ -287,6 +295,8 @@ describe('app source selectors', () => {
     'const a = <div className="p-2" />;',
     "const a = <div className={on ? (dim ? 'p-2' : 'p-1') : ''} />;",
     "const a = <span title={names.join(' ')} />;",
+    "const a = <div className={className || extra || 'p-1'} />;",
+    "const a = cn((state === 'idle' || (on && !dim)) && 'p-2', rowClass?.(row) ?? 'p-1');",
     "el.title = 'Start';",
     "const DOT_CLASS = { idle: 'p-2', className: 'p-1' };",
     "const rowClass = (on: boolean) => (on ? 'p-2' : 'p-1');",

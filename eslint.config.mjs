@@ -141,7 +141,8 @@ const RAW_TABLE_ELEMENT = {
 };
 
 // no-unknown-classes reads a class string in className, cn(), cva(), a classList call, a variable or prop whose name ends in
-// CLASS_KEY, or such a key in an object written in a prop. It skips .join(), other calls and ref.current!.classList.
+// CLASS_KEY, or such a key in an object written in a prop. It skips .join(), the left of || and ??, other calls and
+// ref.current!.classList.
 const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
 const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
 const CLASS_STRING_SELECTORS = [
@@ -170,23 +171,19 @@ const UNREAD_CLASS_POSITIONS = [
   `:matches(${CLASS_VARIABLE} > CallExpression, ${CLASS_PROPERTY}) > ArrowFunctionExpression > .body:not(BlockStatement)`,
 ];
 const JOIN = "[callee.property.name='join']";
+const FALLBACK_LEFT =
+  "LogicalExpression[operator!='&&'] > .left:has(:matches(ConditionalExpression, LogicalExpression) > :matches(Literal[value=type(string)], TemplateLiteral))";
 const UNREAD_CLASS_STRING = {
   selector: [
     `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, TSNonNullExpression, CallExpression:not(${JOIN}))`,
-    `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn']) CallExpression${JOIN}`,
+    `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn']) :matches(CallExpression${JOIN}, ${FALLBACK_LEFT})`,
   ].join(', '),
   message:
-    'The Tailwind lint cannot read a class string here. Put it in cn() without .join, or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
+    'The Tailwind lint cannot read a class string here. Put it in cn() without .join and not on the left of || or ??, or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
 };
 
-export const APP_RESTRICTIONS = [
-  QUERY_CLIENT_SINGLETON,
-  PAGE_ROUTE_CLIENT_ONLY,
-  MOCK_LAYER_IMPORT,
-  COLOR_LITERAL,
-  RAW_TABLE_ELEMENT,
-  UNREAD_CLASS_STRING,
-];
+export const REPO_RESTRICTIONS = [QUERY_CLIENT_SINGLETON, MOCK_LAYER_IMPORT, COLOR_LITERAL, RAW_TABLE_ELEMENT];
+export const APP_RESTRICTIONS = [...REPO_RESTRICTIONS, PAGE_ROUTE_CLIENT_ONLY, UNREAD_CLASS_STRING];
 const APP_SOURCE_RESTRICTIONS = [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
 
 // Paths from a node to the runner at the root of its chain: test, bt.test, test.describe, test.concurrent.each(table).
@@ -223,7 +220,7 @@ const SKIPPED_E2E_TEST = {
 };
 
 const HOOK = '/^(?:(?:before|after)(?:All|Each)|onTestFinished)$/';
-const TIMEOUT_OPTION = `:matches(ObjectExpression:has(> ${keyed("'timeout'")}))`;
+const TIMEOUT_OPTION = `:matches(ObjectExpression:has(> SpreadElement, > ${keyed("'timeout'")}))`;
 const TEST_TIMEOUT_MESSAGE =
   'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
 
@@ -246,9 +243,9 @@ export const TEST_FILE_RESTRICTIONS = [
       "CallExpression:matches([callee.property.name='setTimeout'], [callee.property.value='setTimeout']):matches([callee.object.name='jest'], [callee.object.property.name='jest'])",
       "ImportDeclaration[source.value='bun:test'] > ImportSpecifier[imported.name='setDefaultTimeout']",
       "ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name='setDefaultTimeout']",
-      // Bun reads a timeout from an options object, or from a number passed after the body.
+      // Bun reads a timeout from an options object, or from a number passed after the body. Neither a variable nor a spread shows what it holds.
       `CallExpression${runnerAt('callee')} > .arguments${TIMEOUT_OPTION}`,
-      `CallExpression${runnerAt('callee')} > .arguments:nth-child(3):not(:function, ObjectExpression)`,
+      `CallExpression${runnerAt('callee')}[arguments.length=3] > .arguments:not(:first-child, :function, ObjectExpression)`,
       `CallExpression[callee.name=${HOOK}] > .arguments${TIMEOUT_OPTION}`,
       `CallExpression[callee.name=${HOOK}] > .arguments:nth-child(2):not(:function, ObjectExpression)`,
     ].join(', '),
@@ -567,8 +564,9 @@ export default tseslint.config(
   {
     files: ['scripts/**/*.ts', 'vite.config.ts', 'playwright.config.ts'],
     ignores: ['**/__tests__/**'],
-    rules: { 'no-restricted-syntax': restrictSyntax(SOURCE_RESTRICTIONS) },
+    rules: { 'no-restricted-syntax': restrictSyntax([...SOURCE_RESTRICTIONS, ...REPO_RESTRICTIONS]) },
   },
+  { files: ['agent/src/**/*.ts'], ignores: ['**/__tests__/**'], rules: { 'no-restricted-syntax': restrictSyntax(REPO_RESTRICTIONS) } },
   { files: ['e2e/**/*.ts'], rules: { 'no-restricted-syntax': restrictSyntax([...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS]) } },
   { files: ['src/lib/query-client.ts'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, QUERY_CLIENT_SINGLETON) } },
   { files: ['src/client.tsx'], rules: { 'no-restricted-syntax': restrictSyntax(APP_SOURCE_RESTRICTIONS, MOCK_LAYER_IMPORT) } },
