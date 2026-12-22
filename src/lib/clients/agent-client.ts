@@ -41,6 +41,21 @@ export class AgentClientError extends Error {
   }
 }
 
+/** The error for a request that got no response: a network failure or a time limit that ran out. */
+export function agentRequestFailure(err: unknown, agentUrl?: string): AgentClientError {
+  // DOMException('...', 'TimeoutError') is the canonical AbortSignal.timeout()
+  // rejection, but some runtimes surface a plain AbortError, treat both as
+  // "our timeout" to be safe.
+  const wasTimeout =
+    err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+  return new AgentClientError(
+    `Agent request failed: ${err instanceof Error ? err.message : String(err)}`,
+    undefined,
+    agentUrl,
+    wasTimeout,
+  );
+}
+
 interface AgentClientConfig {
   agentUrl: string;
   signer: () => Promise<string>;
@@ -238,18 +253,7 @@ export class AgentClient {
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
     } catch (err) {
-      // Distinguish our own per-attempt timeout from a genuine network failure.
-      // DOMException('...', 'TimeoutError') is the canonical AbortSignal.timeout()
-      // rejection, but some runtimes surface a plain AbortError, treat both as
-      // "our timeout" to be safe.
-      const wasTimeout =
-        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-      throw new AgentClientError(
-        `Agent request failed: ${err instanceof Error ? err.message : String(err)}`,
-        undefined,
-        url,
-        wasTimeout,
-      );
+      throw agentRequestFailure(err, url);
     }
 
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
