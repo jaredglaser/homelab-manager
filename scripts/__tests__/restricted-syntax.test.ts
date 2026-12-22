@@ -143,6 +143,7 @@ describe('test file selectors', () => {
     "test('a', { retry: 1 }, () => {});",
     "test.skipIf(slow)('a', () => {}, { retry: 2 });",
     "test.each(cases)('a %p', body);",
+    "await test({ ...form, tokenSecret: '' });",
     "test('a', () => {}, { retry: 2 }); test('b', fn);",
     'beforeAll(() => {});',
   ])('stays quiet on %s', (code) => {

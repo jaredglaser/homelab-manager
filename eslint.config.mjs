@@ -220,7 +220,7 @@ const SKIPPED_E2E_TEST = {
 };
 
 const HOOK = '/^(?:(?:before|after)(?:All|Each)|onTestFinished)$/';
-const TIMEOUT_OPTION = `:matches(ObjectExpression:has(> SpreadElement, > ${keyed("'timeout'")}))`;
+const TIMEOUT_OPTION = `:matches(ObjectExpression:not(:first-child):has(> SpreadElement, > ${keyed("'timeout'")}))`;
 const TEST_TIMEOUT_MESSAGE =
   'Do not change the test timeout. Every test and hook has the 2000ms limit from src/lib/test/test-timeout.ts (AGENTS.md#test-timeout). Fix the slow test at its cause.';
 
