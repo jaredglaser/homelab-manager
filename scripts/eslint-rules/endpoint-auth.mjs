@@ -9,23 +9,17 @@ const isRoleMiddleware = (el) =>
 
 const HTTP_METHODS = ['GET', 'POST'];
 
-function unwrapTypeOnly(node) {
-  let current = node;
-  while (current.type === 'TSAsExpression' || current.type === 'TSSatisfiesExpression') current = current.expression;
-  return current;
-}
-
-const isMethodKey = (key) =>
-  (key.type === 'Identifier' && key.name === 'method') || (key.type === 'Literal' && key.value === 'method');
-
 function namesMethod(createServerFnCall) {
   const options = createServerFnCall.arguments[0];
   if (options?.type !== 'ObjectExpression') return false;
-  return options.properties.some((prop) => {
-    if (prop.type !== 'Property' || prop.computed || !isMethodKey(prop.key)) return false;
-    const value = unwrapTypeOnly(prop.value);
-    return value.type === 'Literal' && HTTP_METHODS.includes(value.value);
-  });
+  return options.properties.some(
+    (prop) =>
+      prop.type === 'Property' &&
+      !prop.computed &&
+      prop.key.name === 'method' &&
+      prop.value.type === 'Literal' &&
+      HTTP_METHODS.includes(prop.value.value),
+  );
 }
 
 function chainMiddleware(createServerFnCall) {

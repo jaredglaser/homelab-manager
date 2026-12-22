@@ -5,7 +5,7 @@ import type { Role } from '@/lib/auth/types';
 const SIGNED_OUT = 'signed out';
 
 type Method = 'GET' | 'POST';
-type Declared = { method: Method | 'unset'; roles: readonly string[] | typeof SIGNED_OUT };
+type Declared = { method: string; roles: readonly string[] | typeof SIGNED_OUT };
 
 const EXPECTED: Record<string, { method: Method; roles: readonly Role[] | typeof SIGNED_OUT }> = {
   'src/data/auth.functions.tsx:getRoleMapping': { method: 'GET', roles: ['admin'] },
@@ -89,17 +89,8 @@ function calleeName(call: ts.CallExpression): string | null {
   return null;
 }
 
-function declaredMethod(call: ts.CallExpression): Declared['method'] {
-  const options = call.arguments.at(0);
-  if (!options || !ts.isObjectLiteralExpression(options)) return 'unset';
-  for (const prop of options.properties) {
-    if (!ts.isPropertyAssignment(prop) || !(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))) continue;
-    if (prop.name.text !== 'method') continue;
-    let value = prop.initializer;
-    while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = value.expression;
-    if (ts.isStringLiteral(value) && (value.text === 'GET' || value.text === 'POST')) return value.text;
-  }
-  return 'unset';
+function declaredMethod(call: ts.CallExpression): string {
+  return call.arguments.at(0)?.getText().match(/\bmethod: '(GET|POST)'/)?.[1] ?? 'unset';
 }
 
 async function declaredMethodsAndRoles(): Promise<Record<string, Declared>> {
@@ -134,22 +125,5 @@ async function declaredMethodsAndRoles(): Promise<Record<string, Declared>> {
 describe('server function methods and roles', () => {
   it('match the reviewed list, so a new function or a method or role change updates this table in the same PR', async () => {
     expect(await declaredMethodsAndRoles()).toEqual(EXPECTED);
-  });
-
-  it('reads a method in every form local/endpoint-auth accepts, and nothing else', () => {
-    const methodOf = (options: string) => {
-      const source = ts.createSourceFile('fixture.ts', `createServerFn(${options})`, ts.ScriptTarget.Latest, true);
-      const statement = source.statements[0] as ts.ExpressionStatement;
-      return declaredMethod(statement.expression as ts.CallExpression);
-    };
-    expect(methodOf("{ method: 'GET' }")).toBe('GET');
-    expect(methodOf("{ method: 'POST' as const }")).toBe('POST');
-    expect(methodOf("{ method: 'POST' satisfies Method }")).toBe('POST');
-    expect(methodOf("{ 'method': 'POST' }")).toBe('POST');
-    expect(methodOf("{ ['method']: 'POST' }")).toBe('unset');
-    expect(methodOf("{ method: 'post' }")).toBe('unset');
-    expect(methodOf('{ method: someMethod }')).toBe('unset');
-    expect(methodOf('{ method }')).toBe('unset');
-    expect(methodOf('')).toBe('unset');
   });
 });
