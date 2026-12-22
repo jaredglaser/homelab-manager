@@ -119,6 +119,8 @@ describe('test file selectors', () => {
     'beforeEach(() => {}, { timeout: 5000 });',
     "test('a', SLOW, () => {});",
     "test('a', () => {}, { ...SLOW });",
+    "test('a', () => {}, SLOW);",
+    "test('a', { ...SLOW }, () => {});",
   ])('fires on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toHaveLength(1);
   });
@@ -143,6 +145,9 @@ describe('test file selectors', () => {
     "test('a', { retry: 1 }, () => {});",
     "test.skipIf(slow)('a', () => {}, { retry: 2 });",
     "test.each(cases)('a %p', body);",
+    "test('a', body, { retry: 2 });",
+    "test('a', { retry: 2 }, body);",
+    "test.each(cases)('a %p', body, { retry: 2 });",
     "await test({ ...form, tokenSecret: '' });",
     "test('a', () => {}, { retry: 2 }); test('b', fn);",
     'beforeAll(() => {});',
@@ -248,6 +253,7 @@ describe('app source selectors', () => {
       "const a = <div className={cn(['p-2', dim].join(' '))} />;",
       "const a = <div className={(on && 'p-2') || 'p-1'} />;",
       "const a = cn((on ? 'p-2' : undefined) ?? 'p-1');",
+      "const a = cn({ a: 'p-2' }[tone] || 'p-1');",
       "const a = <div className={className || (on && 'p-2') || 'p-1'} />;",
       "const a = <Gate wrapper={{ className: ['p-2', dim].join(' ') }} />;",
       "const dotClass = ['p-2', dim].join(' ');",
@@ -297,6 +303,9 @@ describe('app source selectors', () => {
     "const a = <div className={on ? (dim ? 'p-2' : 'p-1') : ''} />;",
     "const a = <span title={names.join(' ')} />;",
     "const a = <div className={className || extra || 'p-1'} />;",
+    "const a = cn(TONE[status ?? 'unknown'] ?? 'p-1');",
+    "const a = cn(((name ?? '').length > 0 || open) && 'p-2');",
+    "const a = cn(toneFor(kind || 'default') || 'p-1');",
     "const a = cn((state === 'idle' || (on && !dim)) && 'p-2', rowClass?.(row) ?? 'p-1');",
     "el.title = 'Start';",
     "const DOT_CLASS = { idle: 'p-2', className: 'p-1' };",

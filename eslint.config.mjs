@@ -172,7 +172,7 @@ const UNREAD_CLASS_POSITIONS = [
 ];
 const JOIN = "[callee.property.name='join']";
 const FALLBACK_LEFT =
-  "LogicalExpression[operator!='&&'] > .left:has(:matches(ConditionalExpression, LogicalExpression) > :matches(Literal[value=type(string)], TemplateLiteral))";
+  "LogicalExpression[operator!='&&'] > .left:matches(LogicalExpression, ConditionalExpression, MemberExpression):has(:matches(LogicalExpression[operator='&&'], ConditionalExpression) > :matches(Literal[value=type(string)], TemplateLiteral), MemberExpression > :matches(ObjectExpression, ArrayExpression))";
 const UNREAD_CLASS_STRING = {
   selector: [
     `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, TSNonNullExpression, CallExpression:not(${JOIN}))`,
@@ -245,7 +245,7 @@ export const TEST_FILE_RESTRICTIONS = [
       "ExportNamedDeclaration[source.value='bun:test'] > ExportSpecifier[local.name='setDefaultTimeout']",
       // Bun reads a timeout from an options object, or from a number passed after the body. Neither a variable nor a spread shows what it holds.
       `CallExpression${runnerAt('callee')} > .arguments${TIMEOUT_OPTION}`,
-      `CallExpression${runnerAt('callee')}[arguments.length=3] > .arguments:not(:first-child, :function, ObjectExpression)`,
+      `CallExpression${runnerAt('callee')}[arguments.length=3]:not(:has(> ObjectExpression.arguments)) > .arguments:not(:first-child, :function)`,
       `CallExpression[callee.name=${HOOK}] > .arguments${TIMEOUT_OPTION}`,
       `CallExpression[callee.name=${HOOK}] > .arguments:nth-child(2):not(:function, ObjectExpression)`,
     ].join(', '),
