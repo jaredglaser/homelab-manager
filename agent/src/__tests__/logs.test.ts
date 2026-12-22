@@ -295,6 +295,18 @@ describe('handleLogStream', () => {
       await logs.abort();
     });
 
+    test('follows a run that had already ended when it was inspected', async () => {
+      const logs = openLogs();
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+
+      logs.setState({ Running: false, StartedAt: 'run-2' });
+      logs.dockerEvent('die');
+
+      await logs.following(2);
+      await logs.abort();
+    });
+
     test('follows every run of a container that keeps restarting', async () => {
       const logs = openLogs();
       for (let run = 1; run <= 3; run++) {
@@ -385,6 +397,18 @@ describe('handleLogStream', () => {
       await logs.abort();
 
       expect(live.destroyed).toBe(true);
+    });
+
+    test('does not open the Docker events feed when the viewer leaves a live follow', async () => {
+      const logs = openLogs();
+      const live = await logs.following(1);
+
+      await logs.abort();
+      await waitForCondition(() => live.destroyed);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(logs.docker.getEvents).not.toHaveBeenCalled();
+      expect(logs.docker.listContainers).not.toHaveBeenCalled();
     });
 
     test('sends nothing after the disconnect', async () => {

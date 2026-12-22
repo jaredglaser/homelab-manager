@@ -751,27 +751,105 @@ describe('logs adapter pipe', () => {
     logs.close();
   });
 
-  it('reconnects when the agent closes its stream, backing off until a stream goes live', async () => {
+  // The agent opens every stream with a comment, before it knows whether it can read the container's logs.
+  const unreadable = (error: string) => `: ok\n\nevent: error\ndata: {"error":"${error}"}\n\n`;
+  const backlogOf = (text: string) => `: ok\n\ndata: {"text":"${text}","stream":"stdout"}\n\nevent: backlog_done\ndata: {}\n\n`;
+
+  it('keeps the shown lines and reports a repeated failure once until the logs can be read again', async () => {
     const timers = captureTimers();
-    const fetchMock = fetchBodies(
-      'event: error\ndata: {"error":"read failed"}\n\n',
-      '',
-      'event: backlog_done\ndata: {}\n\n',
+    fetchBodies(
+      backlogOf('before'),
+      unreadable('docker down'),
+      unreadable('docker down'),
+      unreadable('still starting'),
+      backlogOf('after'),
     );
 
-    const logs = await subscribeToLogs('pipe-peer-reconnect');
-    for (let i = 0; i < 3; i++) await timers.fire();
+    const logs = await subscribeToLogs('pipe-peer-keep-lines');
+    for (let i = 0; i < 4; i++) await timers.fire();
 
-    expect(timers.delays).toEqual([1000, 2000, 1000]);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(logs.events().map((e) => e.kind)).toEqual([
-      'backlog_start', 'error',
-      'backlog_start',
-      'backlog_start', 'backlog_done',
-      'backlog_start', 'error',
+    expect(logs.events().map(({ kind, payload }) => ({ kind, payload }))).toEqual([
+      { kind: 'backlog_start', payload: {} },
+      { kind: 'data', payload: { text: 'before', stream: 'stdout' } },
+      { kind: 'backlog_done', payload: {} },
+      { kind: 'error', payload: { message: 'docker down', gone: false } },
+      { kind: 'error', payload: { message: 'still starting', gone: false } },
+      { kind: 'backlog_start', payload: {} },
+      { kind: 'data', payload: { text: 'after', stream: 'stdout' } },
+      { kind: 'backlog_done', payload: {} },
     ]);
-    expect(logs.events()[1].payload).toEqual({ message: 'read failed', gone: false });
     logs.close();
+  });
+
+  it('clears the shown lines for a backlog with no lines', async () => {
+    const timers = captureTimers();
+    fetchBodies(backlogOf('before'), ': ok\n\nevent: backlog_done\ndata: {}\n\n');
+
+    const logs = await subscribeToLogs('pipe-peer-empty-backlog');
+    await timers.fire();
+
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'backlog_start', 'backlog_done']);
+    logs.close();
+  });
+
+  it('backs off until a stream goes live, and does not count one that ended in an error', async () => {
+    const timers = captureTimers();
+    const failsAfterBacklog = backlogOf('line') + unreadable('follow failed');
+    const fetchMock = fetchBodies(unreadable('read failed'), '', failsAfterBacklog, failsAfterBacklog, backlogOf('line'));
+
+    const logs = await subscribeToLogs('pipe-peer-reconnect');
+    for (let i = 0; i < 5; i++) await timers.fire();
+
+    expect(timers.delays).toEqual([1000, 2000, 4000, 8000, 1000]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+    logs.close();
+  });
+
+  it('starts the backoff over when the connection to a live stream is cut', async () => {
+    const timers = captureTimers();
+    const cutAfterBacklog = () => {
+      const chunks = [new TextEncoder().encode(backlogOf('line'))];
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks.shift();
+          if (chunk) controller.enqueue(chunk);
+          else controller.error(new Error('socket reset'));
+        },
+      });
+    };
+    (globalThis as unknown as Record<string, unknown>).fetch = mock(() => Promise.resolve(new Response(cutAfterBacklog())));
+
+    const logs = await subscribeToLogs('pipe-peer-cut');
+    await timers.fire();
+
+    expect(timers.delays).toEqual([1000, 1000]);
+    logs.close();
+  });
+
+  it('ends without another request when the topic is aborted while it waits to reconnect', async () => {
+    const setTimeoutSpy = spyOn(globalThis, 'setTimeout');
+    const clearTimeoutSpy = spyOn(globalThis, 'clearTimeout');
+    try {
+      const fetchMock = fetchBodies(backlogOf('line'));
+      const emitted: MuxFrameBody[] = [];
+      const controller = new AbortController();
+      const user: AuthUser = { id: 1, email: 'alice@example.com', name: 'Alice', role: 'viewer' };
+      const isReconnectWait = ([, ms]: unknown[]) => ms === 1000;
+
+      const running = defaultTopicAdapter('logs:server1/abc', (frame) => emitted.push(frame), controller.signal, user);
+      await waitForCondition(() => setTimeoutSpy.mock.calls.some(isReconnectWait));
+      const wait = setTimeoutSpy.mock.results[setTimeoutSpy.mock.calls.findIndex(isReconnectWait)].value;
+      const emittedAtAbort = emitted.length;
+      controller.abort();
+      await running;
+
+      expect(clearTimeoutSpy.mock.calls.some(([timer]) => timer === wait)).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(emitted).toHaveLength(emittedAtAbort);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+    }
   });
 
   it('retries the agent fetch with capped backoff, reports degradation once, and recovers', async () => {

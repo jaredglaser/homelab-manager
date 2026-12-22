@@ -178,3 +178,12 @@ export function singleLine(text: string): string {
   const flat = text.replace(/\p{Cc}+/gu, ' ').trim();
   return flat.length > MAX_AGENT_FAILURE_DETAIL_CHARS ? `${flat.slice(0, MAX_AGENT_FAILURE_DETAIL_CHARS)}...` : flat;
 }
+
+/** Undefined when the text is not JSON, which every agent schema refuses. */
+export function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}

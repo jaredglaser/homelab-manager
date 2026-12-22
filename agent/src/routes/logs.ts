@@ -152,8 +152,8 @@ async function followUntilEnd(
 }
 
 /**
- * Resolves with the start time of the container's next run. Rejects when the container is gone or `stopped` aborts.
- * Waiting for a start time other than `endedRun` is what stops a spin: Docker can report the ended run as running for a moment after its follow ends.
+ * Resolves with the start time of the container's next run, which may already have ended. Rejects when the container is gone or `stopped` aborts.
+ * Only the start time decides. A short run is over before the inspect, so `State.Running` would hide its lines, and Docker can report the ended run as running for a moment after its follow ends.
  */
 function nextRun(
   docker: Dockerode,
@@ -161,12 +161,14 @@ function nextRun(
   endedRun: string,
   stopped: AbortSignal,
 ): Promise<string> {
+  // The first subscriber to the events feed makes it list and inspect every container.
+  stopped.throwIfAborted();
   const { promise, resolve, reject } = Promise.withResolvers<string>();
 
   const check = async () => {
     try {
       const { State } = await docker.getContainer(fullId).inspect();
-      if (State.Running && State.StartedAt !== endedRun) resolve(State.StartedAt);
+      if (State.StartedAt !== endedRun) resolve(State.StartedAt);
     } catch (error) {
       reject(error);
     }
@@ -180,7 +182,6 @@ function nextRun(
   });
   const abort = () => reject(stopped.reason);
   stopped.addEventListener('abort', abort, { once: true });
-  if (stopped.aborted) abort();
 
   return promise.finally(() => {
     stopped.removeEventListener('abort', abort);

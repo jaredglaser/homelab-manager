@@ -1,7 +1,8 @@
 import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
 import { zLogErrorFrame } from '../../../agent/src/types/protocol';
-import { agentFetch, isTlsUrl, missingPinMessage } from '../../../src/lib/clients/agent-http';
+import { agentFetch, isTlsUrl, missingPinMessage, parseJson } from '../../../src/lib/clients/agent-http';
+import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import type { AuthUser } from '../../../src/lib/auth/types';
 import type { MuxDropPolicyConfig, MuxWriteQueue } from '../../../src/lib/mux/drop-policy';
@@ -264,9 +265,26 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
   const agentUrl = `${managedHost.agentUrl}/logs/${encodeURIComponent(containerId)}`;
 
   let attempt = 0;
-  let degraded = false;
-  for (;;) {
-    if (isAborted(signal)) return;
+  let lastError: string | null = null;
+  /** Returns whether the viewer got a new line. The same failure on every reconnect must not print the same line again. */
+  const showError = (message: string): boolean => {
+    if (message === lastError) return false;
+    lastError = message;
+    // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
+    emit({ topic, kind: 'error', payload: { message, gone: false } });
+    return true;
+  };
+
+  while (!isAborted(signal)) {
+    let replayStarted = false;
+    let live = false;
+    /** The viewer clears its lines on `backlog_start`, so that goes out only once there is something to replace them with. */
+    const show = (frame: MuxFrameBody): void => {
+      if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
+      replayStarted = true;
+      lastError = null;
+      emit(frame);
+    };
     try {
       const agentResponse = await agentFetch(agentUrl, {
         headers: { Authorization: 'Bearer ' + jwt },
@@ -277,87 +295,55 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
       if (!agentResponse.ok || !agentResponse.body) {
         throw new Error(`Agent request failed with status ${agentResponse.status}`);
       }
-      degraded = false;
-      emit({ topic, kind: 'backlog_start', payload: {} });
-      const end = await pipeAgentSse(agentResponse.body, topic, emit, signal, () => {
-        attempt = 0;
-      });
-      if (end !== 'closed' || isAborted(signal)) return;
+      for await (const { event, data } of readAgentSse(agentResponse.body)) {
+        if (isAborted(signal)) return;
+        // An older agent ends its stream when the container stops. Reconnecting to it would clear the viewer and replay the backlog on every attempt.
+        if (event === 'stream_end') return;
+        if (event === 'error') {
+          const frame = zLogErrorFrame.safeParse(parseJson(data));
+          showError(frame.data?.error ?? 'Log stream error');
+          if (frame.data?.gone) return;
+          live = false;
+        } else if (event === 'backlog_done') {
+          show({ topic, kind: 'backlog_done', payload: {} });
+          live = true;
+        } else if (event === 'message') {
+          // The agent's heartbeat comments also arrive here, with no data.
+          const payload = parseJson(data);
+          if (payload !== undefined) show({ topic, kind: 'data', payload });
+        }
+      }
     } catch (err) {
       if (isAborted(signal)) return;
-      if (!degraded) {
-        degraded = true;
+      if (showError(LOGS_DEGRADED_MESSAGE)) {
         console.error('[mux-ws] log upstream degraded:', err instanceof Error ? err.message : String(err), { host, containerId });
-        emit({ topic, kind: 'error', payload: { message: LOGS_DEGRADED_MESSAGE, gone: false } });
       }
     }
-    attempt++;
+    attempt = live ? 1 : attempt + 1;
     const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, delay);
-      signal.addEventListener('abort', () => {
-        clearTimeout(timer);
-        resolve();
-      }, { once: true });
-    });
+    // Only an abort rejects, and the loop condition ends on it.
+    await abortableSleep(delay, signal).catch(() => undefined);
   }
 }
 
-/** `closed` is the only end worth another connection: the agent's stream stopped while the container still exists. */
-type AgentLogStreamEnd = 'closed' | 'gone' | 'ended';
-
-async function pipeAgentSse(
-  body: ReadableStream<Uint8Array>,
-  topic: string,
-  emit: EmitFrame,
-  signal: AbortSignal,
-  onLive: () => void,
-): Promise<AgentLogStreamEnd> {
+async function* readAgentSse(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: string }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done || signal.aborted) return 'closed';
+      if (done) return;
       buffer += decoder.decode(value, { stream: true });
       let sep: number;
       while ((sep = buffer.indexOf('\n\n')) !== -1) {
         const block = buffer.slice(0, sep);
         buffer = buffer.slice(sep + 2);
-        const { event, data } = parseAgentSseBlock(block);
-        if (event === 'message') {
-          let payload: unknown = null;
-          try {
-            payload = data ? JSON.parse(data) : null;
-          } catch {
-            continue;
-          }
-          emit({ topic, kind: 'data', payload });
-        } else if (event === 'backlog_done') {
-          emit({ topic, kind: 'backlog_done', payload: {} });
-          onLive();
-        } else if (event === 'stream_end') {
-          // An older agent ends its stream when the container stops. Reconnecting to it would clear the viewer and replay the backlog on every attempt.
-          return 'ended';
-        } else if (event === 'error') {
-          const frame = zLogErrorFrame.safeParse(parseJsonOrNull(data));
-          // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
-          emit({ topic, kind: 'error', payload: { message: frame.data?.error ?? 'Log stream error', gone: false } });
-          if (frame.data?.gone) return 'gone';
-        }
+        yield parseAgentSseBlock(block);
       }
     }
   } finally {
     reader.releaseLock();
-  }
-}
-
-function parseJsonOrNull(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
   }
 }
 
