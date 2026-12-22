@@ -831,6 +831,54 @@ describe('logs adapter pipe', () => {
     logs.close();
   });
 
+  it('keeps the shown lines and retries when signing the token for a reconnect fails', async () => {
+    const timers = captureTimers();
+    mockSignAgentJwt
+      .mockImplementationOnce(() => Promise.resolve('first'))
+      .mockImplementationOnce(() => Promise.reject(new Error('signing failed')));
+    const fetchMock = fetchBodies(backlogOf('before'), backlogOf('after'));
+
+    const logs = await subscribeToLogs('pipe-peer-signing-fails');
+    await timers.fire();
+
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'error']);
+    expect(logs.events()[3].payload).toMatchObject({ gone: false });
+
+    await timers.fire();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(logs.events().at(-2)?.payload).toEqual({ text: 'after', stream: 'stdout' });
+    logs.close();
+  });
+
+  it('logs each cause of an outage once, and shows the viewer one line', async () => {
+    const timers = captureTimers();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const answers = [
+        () => Promise.reject(new Error('refused')),
+        () => Promise.reject(new Error('refused')),
+        () => Promise.resolve(new Response(null, { status: 401 })),
+        () => Promise.resolve(new Response(null, { status: 401 })),
+        () => Promise.resolve(new Response(sseBody(backlogOf('back')))),
+        () => Promise.reject(new Error('refused')),
+      ];
+      (globalThis as unknown as Record<string, unknown>).fetch = mock(() => answers.shift()?.());
+
+      const logs = await subscribeToLogs('pipe-peer-causes');
+      for (let i = 0; i < 5; i++) await timers.fire();
+
+      expect(logged.mock.calls.map(([line]) => String(line))).toEqual([
+        '[mux-ws] log upstream degraded: refused',
+        '[mux-ws] log upstream degraded: Agent request failed with status 401',
+        '[mux-ws] log upstream degraded: refused',
+      ]);
+      expect(logs.events().map((e) => e.kind)).toEqual(['error', 'backlog_start', 'data', 'backlog_done', 'error']);
+      logs.close();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it.each([
     ['closes', (stream: ReadableStreamDefaultController<Uint8Array>) => stream.close()],
     ['is cut', (stream: ReadableStreamDefaultController<Uint8Array>) => stream.error(new Error('socket reset'))],
@@ -838,7 +886,7 @@ describe('logs adapter pipe', () => {
       stream.enqueue(new TextEncoder().encode(unreadable('follow failed')));
       stream.close();
     }],
-  ])('starts the backoff over only after a stream that stayed live, when it %s', async (_, end) => {
+  ])('starts the backoff over only after a stream that lasted, when it %s', async (_, end) => {
     const timers = captureTimers();
     let now = 0;
     const clock = spyOn(Date, 'now').mockImplementation(() => now);

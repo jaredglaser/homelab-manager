@@ -264,30 +264,32 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
   const agentUrl = `${managedHost.agentUrl}/logs/${encodeURIComponent(containerId)}`;
 
   let attempt = 0;
-  const shownErrors = new Set<string>();
-  /** Returns whether the viewer got a new line. A failure that repeats on every reconnect must not fill the view. */
-  const showError = (message: string): boolean => {
-    if (shownErrors.has(message)) return false;
-    shownErrors.add(message);
-    // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
-    emit({ topic, kind: 'error', payload: { message, gone: false } });
+  const reported = new Set<string>();
+  /** A failure that repeats on every reconnect must not fill the view or the server log. */
+  const isFirstReport = (text: string): boolean => {
+    if (reported.has(text)) return false;
+    reported.add(text);
     return true;
+  };
+  const showError = (message: string): void => {
+    // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
+    if (isFirstReport(message)) emit({ topic, kind: 'error', payload: { message, gone: false } });
   };
 
   while (!isAborted(signal)) {
-    // The token expires in seconds, so one signed before the loop would fail every later reconnect.
-    const jwt = await signAgentJwt(privateKey, host);
-    if (isAborted(signal)) return;
+    const startedAt = Date.now();
     let replayStarted = false;
-    let liveSince = Infinity;
     /** The viewer clears its lines on `backlog_start`, so that goes out only once there is something to replace them with. */
     const show = (frame: MuxFrameBody): void => {
       if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
       replayStarted = true;
-      shownErrors.clear();
+      reported.clear();
       emit(frame);
     };
     try {
+      // The token expires in seconds, so one signed before the loop would fail every later reconnect.
+      const jwt = await signAgentJwt(privateKey, host);
+      if (isAborted(signal)) return;
       const agentResponse = await agentFetch(agentUrl, {
         headers: { Authorization: 'Bearer ' + jwt },
         signal,
@@ -307,7 +309,6 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
           if (frame.data?.gone) return;
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
-          liveSince = Date.now();
         } else if (event === 'message') {
           // The agent's heartbeat comments also arrive here, with no data.
           const payload = parseJson(data);
@@ -316,12 +317,12 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
       }
     } catch (err) {
       if (isAborted(signal)) return;
-      if (showError(LOGS_DEGRADED_MESSAGE)) {
-        console.error('[mux-ws] log upstream degraded:', err instanceof Error ? err.message : String(err), { host, containerId });
-      }
+      showError(LOGS_DEGRADED_MESSAGE);
+      const logLine = `[mux-ws] log upstream degraded: ${err instanceof Error ? err.message : String(err)}`;
+      if (isFirstReport(logLine)) console.error(logLine, { host, containerId });
     }
-    // A stream that fails soon after its backlog replays that backlog on every reconnect, so only one that stayed live starts the backoff over.
-    attempt = Date.now() - liveSince > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
+    // A stream that fails soon after its backlog replays that backlog on every reconnect, so only an attempt that lasted starts the backoff over.
+    attempt = Date.now() - startedAt > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
     const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
     // Only an abort rejects, and the loop condition ends on it.
     await abortableSleep(delay, signal).catch(() => undefined);
