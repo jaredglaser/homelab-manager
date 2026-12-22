@@ -82,12 +82,13 @@ describe('mock updateAgent', () => {
     }
   })
 
-  it('refuses a second update while one runs', async () => {
+  it('refuses a second update, and an enrollment, while one runs', async () => {
     const timers = mockSetTimeout()
     try {
       const [host] = await listAgentsInventory()
       await updateAgent({ hostId: host.id })
-      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'update_already_running', message: '' })
+      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'update_already_running' })
+      expect(await rotateHostTls({ hostId: host.id })).toMatchObject({ started: false, code: 'update_already_running' })
       expect(timers.delays).toHaveLength(1)
     } finally {
       timers.restore()
@@ -126,12 +127,13 @@ describe('mock rotateHostTls', () => {
     }
   })
 
-  it('refuses a second enrollment while one runs', async () => {
+  it('refuses a second enrollment, and an update, while one runs', async () => {
     const timers = mockSetTimeout()
     try {
       const [host] = await listAgentsInventory()
       await rotateHostTls({ hostId: host.id })
       expect(await rotateHostTls({ hostId: host.id })).toMatchObject({ started: false, code: 'enrollment_already_running' })
+      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'enrollment_already_running' })
       expect(timers.delays).toHaveLength(1)
     } finally {
       timers.restore()

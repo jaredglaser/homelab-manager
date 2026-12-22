@@ -6,7 +6,6 @@ import type { PendingHostState } from '@/components/hosts/AddHostWizard'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import { AGENTS_INVENTORY_QUERY_KEY, useAgentInventory } from '@/hooks/useAgentInventory'
 import {
-  ENROLLMENT_ALREADY_RUNNING_MESSAGE,
   ENROLLMENT_START_FAILED_MESSAGE,
   VERIFY_ERRORED_MESSAGE,
   VERIFY_INTERRUPTED_MESSAGE,
@@ -41,7 +40,7 @@ export default function DockerHostsCard() {
   const [provisionError, setProvisionError] = useState<TlsFailureGuidance | null>(null)
   const [keypairJwkJson, setKeypairJwkJson] = useState<string | null>(null)
   const [keypairFingerprint, setKeypairFingerprint] = useState<string | null>(null)
-  const [plaintextConfirmHost, setPlaintextConfirmHost] = useState<{ id: number; name: string } | null>(null)
+  const [plaintextQuestions, setPlaintextQuestions] = useState<{ id: number; name: string; askedAt: string }[]>([])
   const [verifyingHostId, setVerifyingHostId] = useState<number | null>(null)
 
   // The snapshot's status is write-once from create-response time, but the server
@@ -94,6 +93,9 @@ export default function DockerHostsCard() {
 
   const isHostPending = (hostId: number) => hosts.find((host) => host.id === hostId)?.pending ?? false
 
+  // A run on a host that was removed never reports an end. A list that has not loaded says nothing about its hosts.
+  const isHostRemoved = (hostId: number) => !inventory.isLoading && !inventory.isError && !hosts.some((host) => host.id === hostId)
+
   /** The toast a failed run owes the tab that started it. The row's line says the same in every tab. */
   const toastFailedEnrollment = (hostId: number, end: EndedTlsEnrollment) => {
     if (end.state === 'interrupted') return
@@ -121,15 +123,20 @@ export default function DockerHostsCard() {
       else showToast(refusal.message, 'error')
       return null
     }
+    // An enrollment that already holds the host verifies the same host, so its end is what this dialog waits for too.
     if (!start.started) {
       settle()
-      setProvisionError({ message: ENROLLMENT_ALREADY_RUNNING_MESSAGE, retryUseless: true })
-      return null
+      if (shown()) setProvisionError({ message: start.refusal, retryUseless: true })
+      else showToast(start.refusal, 'error')
     }
     void start.ended.then((end) => {
       settle()
+      if (end === null) {
+        if (shown()) setProvisionError(null)
+        return
+      }
       if (!shown()) {
-        toastFailedEnrollment(hostId, end)
+        if (start.started) toastFailedEnrollment(hostId, end)
         return
       }
       if (end.state === 'interrupted') setProvisionError({ message: VERIFY_INTERRUPTED_MESSAGE, retryUseless: false })
@@ -149,14 +156,19 @@ export default function DockerHostsCard() {
       return
     }
     if (!start.started) {
-      showToast(ENROLLMENT_ALREADY_RUNNING_MESSAGE, 'error')
+      showToast(start.refusal, 'error')
       return
     }
     const end = await start.ended
     // A plaintext enrollment trusts whatever certificate comes back, so the operator is asked before anything changes.
-    if (end.state === 'done' && !end.result.ok && end.result.code === 'plaintext_confirmation_required') setPlaintextConfirmHost(host)
-    else toastFailedEnrollment(host.id, end)
+    if (end.state === 'done' && !end.result.ok && end.result.code === 'plaintext_confirmation_required') {
+      setPlaintextQuestions((prev) => [...prev, { id: host.id, name: host.name, askedAt: end.at }])
+    } else toastFailedEnrollment(host.id, end)
   }
+
+  // A question stands only while its host's row still shows the result that raised it: another tab may have answered it, or removed the host.
+  const plaintextConfirmHost = plaintextQuestions.find(({ id, askedAt }) => hosts.find((host) => host.id === id)?.enrollment?.at === askedAt) ?? null
+  const dropPlaintextQuestion = (hostId: number) => setPlaintextQuestions((prev) => prev.filter(({ id }) => id !== hostId))
 
   const removeMutation = useMutation({
     mutationFn: (hostId: number) =>
@@ -284,7 +296,7 @@ export default function DockerHostsCard() {
       onCloseAdd={closeAddDialog}
       onCreateHost={(name, capabilities) => createHost(name, capabilities, pendingHost?.name === name ? pendingHost.id : undefined)}
       isCreating={createHostMutation.isPending}
-      isProvisioning={pendingHost !== null && (verifyingHostId === pendingHost.id || inventory.enrollingHostIds.has(pendingHost.id))}
+      isProvisioning={pendingHost !== null && ((verifyingHostId === pendingHost.id && !isHostRemoved(pendingHost.id)) || inventory.enrollingHostIds.has(pendingHost.id))}
       provisionError={provisionError}
       pendingHost={pendingHost}
       onVerify={verify}
@@ -315,10 +327,10 @@ export default function DockerHostsCard() {
       onRotateTls={(host) => void rotateTls(host, false)}
       plaintextConfirmHost={plaintextConfirmHost}
       onConfirmPlaintextEnrollment={(host) => {
-        setPlaintextConfirmHost(null)
+        dropPlaintextQuestion(host.id)
         void rotateTls(host, true)
       }}
-      onCancelPlaintextEnrollment={() => setPlaintextConfirmHost(null)}
+      onCancelPlaintextEnrollment={(host) => dropPlaintextQuestion(host.id)}
     />
   )
 }

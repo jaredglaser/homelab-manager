@@ -1,5 +1,5 @@
 import { describe, it, expect, mock } from 'bun:test'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import {
@@ -417,10 +417,13 @@ describe('EditDialog', () => {
 })
 
 describe('PlaintextEnrollDialog', () => {
-  function renderDialog(overrides?: Partial<Parameters<typeof PlaintextEnrollDialog>[0]>) {
-    const props = { open: true, hostName: 'server1', onConfirm: mock(() => undefined), onClose: mock(() => undefined), ...overrides }
-    render(<PlaintextEnrollDialog {...props} />)
-    return props
+  const server1 = { id: 1, name: 'server1' }
+  const server2 = { id: 2, name: 'server2' }
+
+  function renderDialog(host: typeof server1 | null = server1) {
+    const props = { host, onConfirm: mock(() => undefined), onClose: mock(() => undefined) }
+    const view = render(<PlaintextEnrollDialog {...props} />)
+    return { ...props, ask: (next: typeof server1 | null) => view.rerender(<PlaintextEnrollDialog {...props} host={next} />) }
   }
 
   it('asks the question in words that say what trusting plain HTTP means', () => {
@@ -444,7 +447,24 @@ describe('PlaintextEnrollDialog', () => {
     const props = renderDialog()
     await user.click(screen.getByRole('button', { name: PLAINTEXT_ENROLL_CONFIRM_LABEL }))
     expect(props.onConfirm).toHaveBeenCalledTimes(1)
+    expect(props.onConfirm).toHaveBeenCalledWith(server1)
     expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes on its host before it asks about the next one, and its old buttons answer for neither', async () => {
+    const { ask, onConfirm, onClose } = renderDialog()
+    const popup = screen.getByRole('dialog')
+    const [cancel, confirm] = screen.getAllByRole('button')
+
+    ask(server2)
+    expect(popup.textContent).toContain(plaintextEnrollMessage('server1'))
+    fireEvent.click(confirm)
+    fireEvent.click(cancel)
+    expect(onConfirm).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(plaintextEnrollMessage('server2')))
+    expect(screen.getByRole('dialog')).not.toBe(popup)
   })
 
   it('closes without confirming on Cancel and on Escape', async () => {
@@ -458,7 +478,7 @@ describe('PlaintextEnrollDialog', () => {
   })
 
   it('renders nothing while closed', () => {
-    renderDialog({ open: false })
+    renderDialog(null)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

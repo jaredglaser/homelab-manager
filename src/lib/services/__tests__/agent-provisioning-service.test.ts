@@ -607,6 +607,22 @@ describe('provisionHostTls', () => {
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
 
+  it('refuses a plaintext enrollment at a stored http address too, before it sends anything', async () => {
+    const { deps, fetchCalls, stored } = makeDeps({ caCertPem: CERT_PEM, allowPlaintextEnrollment: false });
+    const refusal = await provisionHostTls('myhost', 'http://myhost.lan:9090', deps).catch((err: unknown) => err);
+    expect(refusal).toMatchObject({ code: 'plaintext_confirmation_required' });
+    expect(fetchCalls).toEqual([]);
+    expect(stored).toEqual([]);
+  });
+
+  it.each([
+    ['http://myhost.lan:9090', true],
+    ['https://myhost.lan:9090', false],
+  ])('reports an enrollment answered at %s as over plain HTTP: %p', async (agentUrl, enrolledOverPlainHttp) => {
+    const { deps } = makeDeps({ fetchResponses: [challengeResponse(), selfRestartEnrollResponse()], healthResults: [true], caCertPem: CERT_PEM });
+    expect(await provisionHostTls('myhost', agentUrl, deps)).toMatchObject({ enrolledOverPlainHttp });
+  });
+
   it('sends no TLS pin over the plain http enrollment channel', async () => {
     const { deps, fetchCalls } = makeDeps({
       fetchResponses: [challengeResponse(), enrollResponse()],

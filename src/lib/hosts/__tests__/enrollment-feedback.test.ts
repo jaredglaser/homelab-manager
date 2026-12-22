@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test'
 import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types'
 import type { TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { tlsFailureCopy, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 import {
   ENROLLMENT_ALREADY_RUNNING_MESSAGE,
@@ -16,6 +17,7 @@ import {
   VERIFY_INTERRUPTED_MESSAGE,
   enrolledOverPlainHttpMessage,
   enrollmentRowFeedback,
+  hostRunRefusalMessage,
   hostVerifiedMessage,
   tlsRotatedMessage,
 } from '../enrollment-feedback'
@@ -57,6 +59,13 @@ describe('enrollment copy', () => {
   })
 })
 
+describe('hostRunRefusalMessage', () => {
+  it('names the run that holds the host', () => {
+    expect(hostRunRefusalMessage('enrollment_already_running')).toBe(ENROLLMENT_ALREADY_RUNNING_MESSAGE)
+    expect(hostRunRefusalMessage('update_already_running')).toBe(hostFailureMessage('update_already_running', ''))
+  })
+})
+
 describe('enrollmentRowFeedback', () => {
   it('says an enrollment is running, on a verified host and a half-set-up one alike', () => {
     for (const host of [VERIFIED, HALF_SET_UP]) {
@@ -69,8 +78,8 @@ describe('enrollmentRowFeedback', () => {
     expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({ severity: 'success', message: tlsRotatedMessage('https://10.0.0.5:9090') })
   })
 
-  it('reports a first verification as the host being verified', () => {
-    const status = done({ ok: true, agentUrl: 'https://10.0.0.5:9090', enrolledOverPlainHttp: false, firstVerification: true })
+  it.each([false, true])('reports a first verification as the host being verified (over plain HTTP: %p)', (enrolledOverPlainHttp) => {
+    const status = done({ ok: true, agentUrl: 'https://10.0.0.5:9090', enrolledOverPlainHttp, firstVerification: true })
     expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({ severity: 'success', message: hostVerifiedMessage('https://10.0.0.5:9090') })
   })
 

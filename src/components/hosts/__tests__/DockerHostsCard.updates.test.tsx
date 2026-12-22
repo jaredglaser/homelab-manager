@@ -5,7 +5,7 @@ import { OPERATOR_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
-import { ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
+import { ENROLLMENT_ALREADY_RUNNING_MESSAGE, ENROLLMENT_ERRORED_MESSAGE, ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -483,7 +483,7 @@ describe('DockerHostsCard agent updates', () => {
     })
 
     it('shows the already-running refusal on the row and in a toast, until the running update ends', async () => {
-      updateResult = Promise.resolve({ hostId: 1, at: '2026-11-27T10:00:05.000Z', healthy: false, code: 'update_already_running', message: '' })
+      updateResult = Promise.resolve({ hostId: 1, at: '2026-11-27T10:00:05.000Z', healthy: false, code: 'update_already_running' })
       await renderConnected()
       await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
       inventoryResponse = [makeAgent({ update: running }), media]
@@ -498,6 +498,22 @@ describe('DockerHostsCard agent updates', () => {
 
       pushSnapshot(makeAgent({ update: { state: 'done', at: ENDED_AT, result: { healthy: true, outcome: 'updated' } } }), media)
       await waitFor(() => expect(within(row()).getByText('Update confirmed, agent restarted on the new image')).toBeDefined())
+    })
+
+    it('names the enrollment on the row and in a toast when that is what holds the host, until it ends', async () => {
+      updateResult = Promise.resolve({ hostId: 1, at: '2026-11-27T10:00:05.000Z', healthy: false, code: 'enrollment_already_running' })
+      void renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      const enrolling = makeAgent({ enrollment: { state: 'running', at: ANSWERED_AT } })
+      inventoryResponse = [enrolling, media]
+      fireEvent.click(button())
+      await waitFor(() => expect(within(row()).getByText(ENROLLMENT_ALREADY_RUNNING_MESSAGE)).toBeDefined())
+      expect(mockShowToast.mock.calls).toEqual([[ENROLLMENT_ALREADY_RUNNING_MESSAGE, 'error']])
+      await waitFor(() => expect(button().hasAttribute('disabled')).toBe(true))
+
+      pushSnapshot(makeAgent({ enrollment: { state: 'errored', at: ENDED_AT } }), media)
+      await waitFor(() => expect(within(row()).getByText(ENROLLMENT_ERRORED_MESSAGE)).toBeDefined())
+      expect(button().hasAttribute('disabled')).toBe(false)
     })
 
     it('shows the stopped-with-an-error copy, not the restart copy, for an update that errored', async () => {

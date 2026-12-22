@@ -88,6 +88,9 @@ export type StoredTlsEnrollment = StoredRun<TlsEnrollmentResult>;
 /** The longest enrollment is about 10 minutes (two addresses, three attempts of two 30 s calls each, a 30 s restart, then eight polls), so a running row older than this belongs to no live enrollment. */
 export const TLS_ENROLLMENT_STALE_AFTER_MS = 15 * 60_000;
 
+/** Names the run that already holds the host. */
+export type HostRunRefusalCode = 'update_already_running' | 'enrollment_already_running';
+
 function wireRun<Result>(run: StoredRun<Result> | null, staleAfterMs: number, now: Date) {
   if (run === null) return null;
   const staleAt = run.at.getTime() + staleAfterMs;

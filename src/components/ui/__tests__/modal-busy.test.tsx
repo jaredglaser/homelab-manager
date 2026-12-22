@@ -447,6 +447,68 @@ describe('one modal at a time', () => {
     });
   });
 
+  function Yielding({ title, open = true }: Readonly<{ title: string; open?: boolean }>) {
+    return (
+      <Dialog busy={false} open={open} yieldToOtherModals>
+        <DialogContent>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  it.each(KINDS)('keeps a yielding dialog closed while a $name is open, whichever asked first', async (kind) => {
+    await withErrorSpy(async (spy) => {
+      const page = (other: boolean, yielding: boolean) => (
+        <>
+          <Yielding title="Yielding title" open={yielding} />
+          <kind.Modal open={other} busy={false} onOpenChange={() => undefined} />
+        </>
+      );
+      const { rerender } = render(page(true, false));
+      await screen.findByText('Modal title');
+      rerender(page(true, true));
+      expect(screen.queryByText('Yielding title')).toBeNull();
+      rerender(page(false, true));
+      await screen.findByText('Yielding title');
+      expect(spy).not.toHaveBeenCalled();
+
+      rerender(page(true, true));
+      await screen.findByText('Modal title');
+      await waitFor(() => expect(screen.queryByText('Yielding title')).toBeNull());
+      rerender(page(false, true));
+      await screen.findByText('Yielding title');
+    });
+  });
+
+  it('shows a yielding dialog again when the modal in front of it unmounts while open', async () => {
+    const page = (other: boolean) => (
+      <>
+        {other && <Two first second={false} />}
+        <Yielding title="Yielding title" />
+      </>
+    );
+    const { rerender } = render(page(true));
+    await screen.findByText('First title');
+    await waitFor(() => expect(screen.queryByText('Yielding title')).toBeNull());
+    rerender(page(false));
+    await screen.findByText('Yielding title');
+  });
+
+  it('logs two yielding dialogs like any other two, instead of closing each for the other', async () => {
+    await withErrorSpy(async (spy) => {
+      render(
+        <>
+          <Yielding title="First yielding" />
+          <Yielding title="Second yielding" />
+        </>,
+      );
+      await screen.findByText('Second yielding');
+      expect(screen.getByText('First yielding')).toBeDefined();
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('logs again for a later conflict after the earlier one cleared', async () => {
     await withErrorSpy(async (spy) => {
       const { rerender } = render(<Two first second />);

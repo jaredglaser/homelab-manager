@@ -499,18 +499,19 @@ describe('HostRepository', () => {
     });
 
     it('claims a host only while no live update is running on it, and announces the claim on the inventory channel', async () => {
-      const runningBefore = new Date('2026-11-27T09:50:00Z');
+      const liveSince = { agentUpdate: new Date('2026-11-27T09:50:00Z'), tlsEnrollment: new Date('2026-11-27T09:45:00Z') };
       mock.pushResult([{ id: 1 }]);
-      expect(await repo.claimAgentUpdate(1, STARTED, runningBefore)).toBe(true);
+      expect(await repo.claimAgentUpdate(1, STARTED, liveSince)).toBe(true);
       expect(mock.queries[0].sql).toContain("(agent_update_state IS DISTINCT FROM 'running' OR agent_update_at < $3)");
-      expect(mock.queries[0].params).toEqual([1, STARTED, runningBefore]);
+      expect(mock.queries[0].sql).toContain("(tls_enrollment_state IS DISTINCT FROM 'running' OR tls_enrollment_at < $4)");
+      expect(mock.queries[0].params).toEqual([1, STARTED, liveSince.agentUpdate, liveSince.tlsEnrollment]);
       expect(notifies()).toHaveLength(1);
       expect(notifies()[0].params).toEqual(['agent_inventory_change', JSON.stringify({ hostIds: [1] })]);
     });
 
     it('reports a refused claim without announcing anything', async () => {
       mock.pushResult([]);
-      expect(await repo.claimAgentUpdate(1, STARTED, STARTED)).toBe(false);
+      expect(await repo.claimAgentUpdate(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED })).toBe(false);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -530,6 +531,18 @@ describe('HostRepository', () => {
       expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
     });
 
+    // A real Postgres refuses each of these as jsonb, which scripts/migration-verify asserts.
+    it.each([
+      ['a NUL', 'a\0b', 'ab'],
+      ['half a surrogate pair', 'a\ud83d b', 'a b'],
+      ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
+      ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
+    ])('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });
+    });
+
     it('stores an errored update with no result', async () => {
       mock.pushResult([{ id: 1 }]);
       await repo.settleAgentUpdate(1, STARTED, { state: 'errored' }, ENDED);
@@ -538,7 +551,7 @@ describe('HostRepository', () => {
 
     it('does not announce a settle that matched no running update', async () => {
       mock.pushResult([]);
-      await repo.settleAgentUpdate(1, STARTED, { state: 'interrupted' }, ENDED);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'errored' }, ENDED);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -612,18 +625,19 @@ describe('HostRepository', () => {
     });
 
     it('claims a host only while no live enrollment is running on it, and announces the claim on the inventory channel', async () => {
-      const runningBefore = new Date('2026-12-16T09:45:00Z');
+      const liveSince = { agentUpdate: new Date('2026-12-16T09:50:00Z'), tlsEnrollment: new Date('2026-12-16T09:45:00Z') };
       mock.pushResult([{ id: 1 }]);
-      expect(await repo.claimTlsEnrollment(1, STARTED, runningBefore)).toBe(true);
+      expect(await repo.claimTlsEnrollment(1, STARTED, liveSince)).toBe(true);
       expect(mock.queries[0].sql).toContain("(tls_enrollment_state IS DISTINCT FROM 'running' OR tls_enrollment_at < $3)");
-      expect(mock.queries[0].params).toEqual([1, STARTED, runningBefore]);
+      expect(mock.queries[0].sql).toContain("(agent_update_state IS DISTINCT FROM 'running' OR agent_update_at < $4)");
+      expect(mock.queries[0].params).toEqual([1, STARTED, liveSince.tlsEnrollment, liveSince.agentUpdate]);
       expect(notifies()).toHaveLength(1);
       expect(notifies()[0].params).toEqual(['agent_inventory_change', JSON.stringify({ hostIds: [1] })]);
     });
 
     it('reports a refused claim without announcing anything', async () => {
       mock.pushResult([]);
-      expect(await repo.claimTlsEnrollment(1, STARTED, STARTED)).toBe(false);
+      expect(await repo.claimTlsEnrollment(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED })).toBe(false);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -642,6 +656,18 @@ describe('HostRepository', () => {
       expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
     });
 
+    // A real Postgres refuses each of these as jsonb, which scripts/migration-verify asserts.
+    it.each([
+      ['a NUL', 'a\0b', 'ab'],
+      ['half a surrogate pair', 'a\ud83d b', 'a b'],
+      ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
+      ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
+    ])('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'done', result: { ok: false, code: 'internal_error', message } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });
+    });
+
     it('stores an errored enrollment with no result', async () => {
       mock.pushResult([{ id: 1 }]);
       await repo.settleTlsEnrollment(1, STARTED, { state: 'errored' }, ENDED);
@@ -650,7 +676,7 @@ describe('HostRepository', () => {
 
     it('does not announce a settle that matched no running enrollment', async () => {
       mock.pushResult([]);
-      await repo.settleTlsEnrollment(1, STARTED, { state: 'interrupted' }, ENDED);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'errored' }, ENDED);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -669,12 +695,12 @@ describe('HostRepository', () => {
       expect(notifies()).toHaveLength(0);
     });
 
-    it('keeps an agent update and an enrollment on one host apart', async () => {
+    it('leaves the stored update alone when it claims, and both runs alone when health is written', async () => {
       mock.pushResult([{ id: 1 }]);
-      await repo.claimTlsEnrollment(1, STARTED, STARTED);
-      expect(mock.queries[0].sql).not.toContain('agent_update_');
+      await repo.claimTlsEnrollment(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED });
+      expect(mock.queries[0].sql.split('WHERE')[0]).not.toContain('agent_update_');
       await repo.updateHealth(1, { status: 'healthy', failure: null }, 'http://192.168.1.10:9090');
-      for (const query of mock.queries.slice(1)) expect(query.sql).not.toContain('tls_enrollment_');
+      for (const query of mock.queries.slice(1)) expect(query.sql).not.toMatch(/tls_enrollment_|agent_update_/);
     });
   });
 

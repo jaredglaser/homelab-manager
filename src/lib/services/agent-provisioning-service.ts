@@ -131,10 +131,10 @@ async function runProvisionHostTls(
     sleepFn,
     pin !== null,
   );
-  const enrolledOverPlainHttp = enrolled.baseUrl !== baseUrl;
+  const enrolledOverPlainHttp = !isTlsUrl(enrolled.baseUrl);
   if (enrolledOverPlainHttp) {
     console.warn(
-      `[hosts] enrolled host '${hostName}' over plain HTTP: the agent served no certificate on ${baseUrl}, so the certificate it returned was accepted on first use.`,
+      `[hosts] enrolled host '${hostName}' over plain HTTP at ${enrolled.baseUrl}, so the certificate it returned was accepted on first use.`,
     );
   }
 
@@ -458,10 +458,10 @@ async function enrollAgainstCandidates(
   // rotation can land inside that window and see the connection refused.
   const ENROLL_RETRIES = 2;
   let sawUnverifiableCert = false;
-  for (const [index, candidate] of candidates.entries()) {
-    // The plaintext sibling only happens for a host the manager already knows, and it trusts whatever
-    // certificate comes back, so it needs an explicit confirmation before anything is changed.
-    if (index > 0 && !deps.allowPlaintextEnrollment) {
+  for (const candidate of candidates) {
+    // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
+    // confirmation before anything is changed, whichever address the host is stored with.
+    if (!isTlsUrl(candidate) && !deps.allowPlaintextEnrollment) {
       throw new TlsProvisionFailure(
         'plaintext_confirmation_required',
         `Plaintext enrollment confirmation required: host '${hostName}' is serving plain HTTP, so the certificate it presents would be accepted on first use.`,

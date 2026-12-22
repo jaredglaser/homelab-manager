@@ -1,4 +1,5 @@
-import type { AgentInventoryEntry, AgentRowFeedback, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import type { AgentInventoryEntry, AgentRowFeedback, HostRunRefusalCode, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { tlsFailureCopy, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 
 export const ENROLLMENT_RUNNING_MESSAGE = 'Enrolling a certificate. This usually takes under a minute.'
@@ -27,6 +28,10 @@ export function enrolledOverPlainHttpMessage(agentUrl: string): string {
   return `Certificate enrolled over plain HTTP and accepted on first use. The agent is now served over ${agentUrl}. Compare the fingerprint in this host's keypair dialog with the one the agent prints at startup (docker logs hlm-agent).`
 }
 
+export function hostRunRefusalMessage(code: HostRunRefusalCode): string {
+  return code === 'enrollment_already_running' ? ENROLLMENT_ALREADY_RUNNING_MESSAGE : hostFailureMessage(code, '')
+}
+
 export type EndedTlsEnrollment = Exclude<TlsEnrollmentStatus, { state: 'running' }>
 
 /** What the host's row says about its last enrollment. A half-set-up host has no Rotate TLS, so its retry goes through Finish setup. */
@@ -40,8 +45,9 @@ export function enrollmentRowFeedback(status: TlsEnrollmentStatus, host: Pick<Ag
   }
   const { result } = status
   if (result.ok) {
+    if (result.firstVerification) return { severity: 'success', message: hostVerifiedMessage(result.agentUrl) }
     if (result.enrolledOverPlainHttp) return { severity: 'warning', message: enrolledOverPlainHttpMessage(result.agentUrl) }
-    return { severity: 'success', message: result.firstVerification ? hostVerifiedMessage(result.agentUrl) : tlsRotatedMessage(result.agentUrl) }
+    return { severity: 'success', message: tlsRotatedMessage(result.agentUrl) }
   }
   const message = tlsFailureMessage(result.code, result.message)
   if (result.code === 'plaintext_confirmation_required') return { severity: 'warning', message }

@@ -3,13 +3,17 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { cn } from '@/lib/utils/cn';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
-type DialogProps = ComponentProps<typeof DialogPrimitive.Root> & ModalBusyProps;
+type DialogProps = ComponentProps<typeof DialogPrimitive.Root> &
+  ModalBusyProps & {
+    /** For a dialog the app opens by itself: it stays closed while any other modal on the page is open, and shows once that one closes. */
+    yieldToOtherModals?: boolean;
+  };
 
-function Dialog({ busy, onOpenChange, ...props }: Readonly<DialogProps>) {
-  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange });
+function Dialog({ busy, yieldToOtherModals = false, onOpenChange, ...props }: Readonly<DialogProps>) {
+  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange, yields: yieldToOtherModals });
   return (
     <ModalRootProvider value={root.value}>
-      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} />
+      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} open={yieldToOtherModals ? root.value.open : props.open} />
     </ModalRootProvider>
   );
 }

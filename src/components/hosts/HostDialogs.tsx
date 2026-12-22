@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -53,24 +54,30 @@ export function plaintextEnrollMessage(hostName: string): string {
   return `The agent on ${hostName} has no certificate and answers over plain HTTP. The dashboard cannot check that the certificate it gets back comes from this agent, and would trust it from then on. Continue only if you removed the agent's certificate files yourself.`
 }
 
-interface PlaintextEnrollDialogProps {
-  open: boolean
-  hostName: string
-  onConfirm: () => void
-  onClose: () => void
+interface PlaintextEnrollDialogProps<Host> {
+  /** The host to ask about next, or null when there is nothing to ask. */
+  host: Host | null
+  onConfirm: (host: Host) => void
+  onClose: (host: Host) => void
 }
 
-export function PlaintextEnrollDialog({ open, hostName, onConfirm, onClose }: PlaintextEnrollDialogProps) {
+export function PlaintextEnrollDialog<Host extends { id: number; name: string }>({ host, onConfirm, onClose }: PlaintextEnrollDialogProps<Host>) {
+  const [popup, setPopup] = useState<HTMLElement | null>(null)
+  const [asked, setAsked] = useState(host)
+  // The host only changes once the popup is gone, so a click meant for one host never consents for the next.
+  if (popup === null && asked?.id !== host?.id) setAsked(host)
+  const answerable = host !== null && asked?.id === host.id
+
   return (
-    <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <DialogContent className="max-w-md">
+    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && answerable) onClose(host) }}>
+      <DialogContent ref={setPopup} className="max-w-md">
         <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
         <DialogBody>
-          <DialogDescription className="px-0">{plaintextEnrollMessage(hostName)}</DialogDescription>
+          <DialogDescription className="px-0">{asked && plaintextEnrollMessage(asked.name)}</DialogDescription>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="ghost" onClick={onConfirm}>{PLAINTEXT_ENROLL_CONFIRM_LABEL}</Button>
+          <Button variant="ghost" onClick={() => { if (answerable) onClose(host) }}>Cancel</Button>
+          <Button variant="ghost" onClick={() => { if (answerable) onConfirm(host) }}>{PLAINTEXT_ENROLL_CONFIRM_LABEL}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
