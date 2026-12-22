@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
@@ -8,7 +8,6 @@ import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { StackManifest } from '@/lib/git/manifest';
 import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
-import { agentRequestFailure } from '@/lib/clients/agent-client';
 import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
 import { MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
@@ -28,15 +27,14 @@ let managedHosts: ManagedHost[] = [];
 let inventoryByHost = new Map<string, AgentStackInventoryEntry[]>();
 let inventoryErrorsByHost = new Map<string, AgentStackInventoryError[]>();
 let unreachableHosts = new Set<string>();
-let silentHosts = new Set<string>();
+let silentHosts = new Map<string, (signal?: AbortSignal) => Promise<never>>();
 let silentKeyLookups = new Set<string>();
-let onSilentCall: () => void = () => {};
-let clientTimeouts: { host: string; timeoutMs: number | undefined }[] = [];
+let hostList: () => Promise<ManagedHost[]> = () => Promise.resolve(managedHosts);
+let onWait: (host: string) => void = () => {};
+let onInventoryRead: (host: string) => void = () => {};
+let inventoryCalls: { host: string; signal: AbortSignal | undefined }[] = [];
 
-function neverAnswers(): Promise<never> {
-  onSilentCall();
-  return new Promise<never>(() => {});
-}
+const never = () => new Promise<never>(() => {});
 
 mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({ ...real, 
   databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => ({}) }) },
@@ -58,27 +56,34 @@ mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/li
 
 mockModule<typeof import('@/lib/database/repositories/host-repository')>('@/lib/database/repositories/host-repository', (real) => ({ ...real, 
   HostRepository: class {
-    findAll = () => Promise.resolve(managedHosts);
+    findAll = () => hostList();
     findByName = (name: string) => Promise.resolve(managedHosts.find((h) => h.name === name) ?? null);
   },
 }));
 
 mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => ({ ...real, 
   AgentClient: class {
-    getStackInventory: () => Promise<{
+    getStackInventory: (signal?: AbortSignal) => Promise<{
       stacks: AgentStackInventoryEntry[];
       errors: AgentStackInventoryError[];
     }>;
 
-    constructor(opts: { agentUrl: string; timeoutMs?: number }) {
+    constructor(opts: { agentUrl: string }) {
       const host = managedHosts.find((h) => h.agentUrl === opts.agentUrl)?.name ?? '';
-      clientTimeouts.push({ host, timeoutMs: opts.timeoutMs });
-      this.getStackInventory = () => {
-        if (silentHosts.has(host)) return neverAnswers();
+      this.getStackInventory = (signal) => {
+        inventoryCalls.push({ host, signal });
+        const silent = silentHosts.get(host);
+        if (silent) {
+          onWait(host);
+          return silent(signal);
+        }
         if (unreachableHosts.has(host)) return Promise.reject(new Error(`agent ${host} unreachable`));
         return Promise.resolve({
           stacks: inventoryByHost.get(host) ?? [],
-          errors: inventoryErrorsByHost.get(host) ?? [],
+          get errors() {
+            onInventoryRead(host);
+            return inventoryErrorsByHost.get(host) ?? [];
+          },
         });
       };
     }
@@ -87,7 +92,11 @@ mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-cli
 
 mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository')>('@/lib/database/repositories/agent-keypairs-repository', (real) => ({ ...real, 
   AgentKeypairsRepository: class {
-    getPrivateKeyForHost = (name: string) => silentKeyLookups.has(name) ? neverAnswers() : Promise.resolve({ kty: 'OKP', crv: 'Ed25519', x: 'x', d: 'd' });
+    getPrivateKeyForHost = (name: string) => {
+      if (!silentKeyLookups.has(name)) return Promise.resolve({ kty: 'OKP', crv: 'Ed25519', x: 'x', d: 'd' });
+      onWait(name);
+      return never();
+    };
   },
 }));
 
@@ -165,10 +174,12 @@ describe('stack-service repo-backed operations', () => {
     inventoryByHost = new Map();
     inventoryErrorsByHost = new Map();
     unreachableHosts = new Set();
-    silentHosts = new Set();
+    silentHosts = new Map();
     silentKeyLookups = new Set();
-    onSilentCall = () => {};
-    clientTimeouts = [];
+    hostList = () => Promise.resolve(managedHosts);
+    onWait = () => {};
+    onInventoryRead = () => {};
+    inventoryCalls = [];
 
     testDir = mkdtempSync(join(getTestTmpDir(), 'stack-service-repo-'));
     repoPath = join(testDir, 'test.git');
@@ -525,58 +536,98 @@ describe('stack-service repo-backed operations', () => {
       errorSpy.mockRestore();
     });
 
-    test.each([
-      ['its agent accepts the call and never answers', () => silentHosts.add('beta')],
-      ['its keypair lookup never returns', () => silentKeyLookups.add('beta')],
-    ])('gives a host 8 seconds and still reports the others when %s', async (_label, silenceBeta) => {
-      managedHosts = [host('alpha', true), host('beta', true)];
-      await seed({});
-      silenceBeta();
-      inventoryByHost.set('alpha', [
-        { name: 'plex', hasComposeFile: true, composeHash: await hashOf(PLEX_COMPOSE) },
-      ]);
-      const timedOut = new DOMException('The operation timed out.', 'TimeoutError');
-      const deadlines: { ms: number; controller: AbortController }[] = [];
-      const timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
-        const controller = new AbortController();
-        deadlines.push({ ms, controller });
-        return controller.signal;
-      });
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    describe('time limit', () => {
+      const TIMED_OUT = new DOMException('The operation timed out.', 'TimeoutError');
+      let deadline: AbortController;
+      let timeoutSpy: Mock<typeof AbortSignal.timeout>;
+      let errorSpy: Mock<typeof console.error>;
 
-      try {
+      beforeEach(async () => {
+        managedHosts = [host('alpha', true), host('beta', true)];
+        await seed({});
+        inventoryByHost.set('alpha', [
+          { name: 'plex', hasComposeFile: true, composeHash: await hashOf(PLEX_COMPOSE) },
+        ]);
+        deadline = new AbortController();
+        timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation(() => deadline.signal);
+        errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        timeoutSpy.mockRestore();
+        errorSpy.mockRestore();
+      });
+
+      let failRequest: () => void;
+
+      test.each<[string, () => void]>([
+        ['its agent never answers', () => { silentHosts.set('beta', never); }],
+        ['its aborted request fails before the scan sees the deadline', () => {
+          spyOn(deadline.signal, 'addEventListener').mockImplementation(() => {});
+          silentHosts.set('beta', () => new Promise((_resolve, reject) => {
+            failRequest = () => reject(new Error('Agent request failed: The operation timed out.'));
+          }));
+        }],
+        ['its keypair lookup never returns', () => { silentKeyLookups.add('beta'); }],
+      ])('lists a host as timed out and still reports the others when %s', async (_label, silenceBeta) => {
+        failRequest = () => {};
+        silenceBeta();
         const { scanStackDrift } = await import('@/lib/stacks/stack-service');
-        const silent = new Promise<void>((resolve) => { onSilentCall = resolve; });
+        const betaWaits = new Promise<string>((resolve) => { onWait = resolve; });
+        const alphaRecorded = new Promise<string>((resolve) => { onInventoryRead = resolve; });
         const scan = scanStackDrift();
-        await silent;
-        expect(deadlines.map(({ ms }) => ms)).toEqual([8000, 8000]);
-        deadlines[1].controller.abort(timedOut);
+        await Promise.all([betaWaits, alphaRecorded]);
+        failRequest();
+        deadline.abort(TIMED_OUT);
         const report = await scan;
 
-        expect(report.scanErrors).toEqual([{ host: 'beta', message: agentRequestFailure(timedOut).message }]);
+        expect(report.scanErrors).toEqual([{ host: 'beta', message: 'The operation timed out.' }]);
         expect(report.items).toHaveLength(1);
         expect(report.items[0]).toMatchObject({ kind: 'untracked', host: 'alpha', stack: 'plex' });
-      } finally {
-        errorSpy.mockRestore();
-        timeoutSpy.mockRestore();
-      }
-    });
+      });
 
-    test('limits the agent client to 8 seconds in the full scan and leaves the rescan before a drift action alone', async () => {
-      await seed({});
-      const { scanStackDrift, resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+      test('counts the load before the hosts against the 8 seconds, and calls no agent once they are over', async () => {
+        const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+        let finishLoad: () => void = () => {};
+        const loading = new Promise<void>((resolve) => {
+          hostList = () => {
+            resolve();
+            return new Promise((done) => { finishLoad = () => done(managedHosts); });
+          };
+        });
+        const scan = scanStackDrift();
+        await loading;
+        expect(timeoutSpy.mock.calls).toEqual([[8000]]);
+        deadline.abort(TIMED_OUT);
+        finishLoad();
+        const report = await scan;
 
-      await scanStackDrift();
-      const refusal: unknown = await resolveStackDriftItem({
-        host: 'alpha', stack: 'plex', kind: 'content', resolution: 'trust_repo',
-      }).catch((err: unknown) => err);
+        expect(timeoutSpy).toHaveBeenCalledTimes(1);
+        expect(inventoryCalls).toEqual([]);
+        expect(report.scanErrors).toEqual([
+          { host: 'alpha', message: 'The operation timed out.' },
+          { host: 'beta', message: 'The operation timed out.' },
+        ]);
+      });
 
-      expect(String(refusal)).toMatch(/no longer drifted/);
+      test('shares one deadline between the hosts and leaves the rescan before a drift action without one', async () => {
+        const { scanStackDrift, resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+        await scanStackDrift();
+        expect(inventoryCalls).toEqual([
+          { host: 'alpha', signal: deadline.signal },
+          { host: 'beta', signal: deadline.signal },
+        ]);
+        expect(inventoryCalls[0].signal).toBe(deadline.signal);
 
-      expect(clientTimeouts).toEqual([
-        { host: 'alpha', timeoutMs: 8000 },
-        { host: 'alpha', timeoutMs: undefined },
-      ]);
+        inventoryCalls = [];
+        const refusal: unknown = await resolveStackDriftItem({
+          host: 'beta', stack: 'plex', kind: 'content', resolution: 'trust_repo',
+        }).catch((err: unknown) => err);
+
+        expect(String(refusal)).toMatch(/no longer drifted/);
+        expect(inventoryCalls).toEqual([{ host: 'beta', signal: undefined }]);
+        expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      });
     });
 
     test('surfaces per-stack agent inventory errors', async () => {

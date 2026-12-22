@@ -45,7 +45,7 @@ export { resolveDeleteStack } from '@/lib/stacks/delete-stack-resolver';
 export type { DeleteStackDeps, DeleteStackResult } from '@/lib/stacks/delete-stack-resolver';
 
 /** The scan is a GET, and the production server drops one after 10 to 12 seconds, taking every host's results with it. */
-const DRIFT_SCAN_HOST_TIMEOUT_MS = 8000;
+const DRIFT_SCAN_TIMEOUT_MS = 8000;
 
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 
@@ -461,7 +461,7 @@ async function dispatchControlAction(
  * Build an AgentClient for a host, signing requests with that host's Ed25519
  * private key decrypted from `agent_keypairs` via the master keyring.
  */
-async function getAgentClientForHost(host: string, timeoutMs?: number): Promise<AgentClient> {
+async function getAgentClientForHost(host: string): Promise<AgentClient> {
   const { databaseConnectionManager } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
@@ -495,7 +495,7 @@ async function getAgentClientForHost(host: string, timeoutMs?: number): Promise<
       err instanceof Error ? err.message : err,
     );
   }
-  return new AgentClient({ agentUrl: managedHost.agentUrl, signer, caCertPem, timeoutMs });
+  return new AgentClient({ agentUrl: managedHost.agentUrl, signer, caCertPem });
 }
 
 export async function controlStackForHost(
@@ -585,14 +585,13 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
-/** Bounds everything one host needs in a scan. The agent client's own limit starts over on each retry. */
-async function getStackInventoryForScan(host: string): ReturnType<AgentClient['getStackInventory']> {
-  const { agentRequestFailure } = await import('@/lib/clients/agent-client');
-  const deadline = AbortSignal.timeout(DRIFT_SCAN_HOST_TIMEOUT_MS);
+/** The race covers the waits that take no signal, such as a key lookup in the database. */
+async function getStackInventoryBefore(deadline: AbortSignal, host: string): ReturnType<AgentClient['getStackInventory']> {
+  deadline.throwIfAborted();
   const expired = new Promise<never>((_resolve, reject) => {
-    deadline.addEventListener('abort', () => reject(agentRequestFailure(deadline.reason)), { once: true });
+    deadline.addEventListener('abort', () => reject(deadline.reason as Error), { once: true });
   });
-  const inventory = getAgentClientForHost(host, DRIFT_SCAN_HOST_TIMEOUT_MS).then((agent) => agent.getStackInventory());
+  const inventory = getAgentClientForHost(host).then((agent) => agent.getStackInventory(deadline));
   return await Promise.race([inventory, expired]);
 }
 
@@ -601,6 +600,7 @@ async function getStackInventoryForScan(host: string): ReturnType<AgentClient['g
  * Read-only: one agent inventory call per host, no writes anywhere.
  */
 export async function scanStackDrift(): Promise<StackDriftReport> {
+  const deadline = AbortSignal.timeout(DRIFT_SCAN_TIMEOUT_MS);
   const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
   const { repoStacks, hosts, latestDeploys, currentHeadSha } = await loadDriftScanInputs();
 
@@ -623,11 +623,13 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
   // abort the other host scans and lose visibility on hosts that are reachable.
   await Promise.all(dockerHosts.map(async (host) => {
     try {
-      const inventory = await getStackInventoryForScan(host.name);
+      const inventory = await getStackInventoryBefore(deadline, host.name);
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      // The aborted request and the deadline can reject in either order, and the request's error is worded differently.
+      const cause: unknown = deadline.aborted ? deadline.reason : err;
+      const message = cause instanceof Error ? cause.message : String(cause);
       console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
       scanErrors.push({ host: host.name, message });
     }
