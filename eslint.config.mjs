@@ -154,22 +154,26 @@ const CLASS_STRING_SELECTORS = [
   { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
 ];
 
-const CLASS_HOLDER = `/${CLASS_KEY}$/`;
-const stringsIn = (parent) =>
-  [
-    `${parent} > :matches(Literal[value=type(string)], TemplateLiteral)`,
-    `${parent} > :matches(ConditionalExpression, LogicalExpression) > :matches(Literal[value=type(string)], TemplateLiteral)`,
-  ].join(', ');
+const held = (type, ...paths) => `${type}:matches(${paths.map((path) => `[${path}=/${CLASS_KEY}$/]`).join(', ')})`;
+const CLASS_ATTRIBUTE = held('JSXAttribute', 'name.name');
+const CLASS_VARIABLE = held('VariableDeclarator', 'id.name');
+const CLASS_PROPERTY = held('Property', 'key.name', 'key.value');
+const UNREAD_CLASS_POSITIONS = [
+  `${held('AssignmentExpression', 'left.name', 'left.property.name', 'left.property.value')} > .right`,
+  `:matches(${held('AssignmentPattern', 'left.name')}, ${CLASS_PROPERTY} > AssignmentPattern) > .right`,
+  `:matches(${CLASS_PROPERTY}:not(JSXAttribute Property, ${CLASS_VARIABLE} Property), CallExpression > ObjectExpression > ${CLASS_PROPERTY}) > .value:not(AssignmentPattern)`,
+  "CallExpression[callee.property.name='setAttribute'][arguments.0.value='class'] > .arguments:nth-child(2)",
+  `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE} > CallExpression, ${held('FunctionDeclaration', 'id.name')}) ReturnStatement > .argument`,
+  `${CLASS_VARIABLE} > CallExpression > ArrowFunctionExpression > .body:not(BlockStatement)`,
+];
+const JOIN = "[callee.property.name='join']";
 const UNREAD_CLASS_STRING = {
   selector: [
-    stringsIn("AssignmentExpression[left.property.name='className']"),
-    stringsIn(
-      `:matches(VariableDeclarator[id.name=${CLASS_HOLDER}] > CallExpression, FunctionDeclaration[id.name=${CLASS_HOLDER}]) :matches(ReturnStatement, ArrowFunctionExpression)`,
-    ),
-    stringsIn(`Property[key.name=${CLASS_HOLDER}]:not(JSXAttribute Property, VariableDeclarator[id.name=${CLASS_HOLDER}] Property)`),
+    `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, CallExpression:not(${JOIN}))`,
+    `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn']) CallExpression${JOIN}`,
   ].join(', '),
   message:
-    'The Tailwind lint cannot read a class string here. Put it in cn(), or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
+    'The Tailwind lint cannot read a class string here. Put it in cn() without .join, or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
 };
 
 export const APP_RESTRICTIONS = [
