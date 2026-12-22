@@ -261,28 +261,30 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
     return;
   }
 
-  const jwt = await signAgentJwt(privateKey, host);
   const agentUrl = `${managedHost.agentUrl}/logs/${encodeURIComponent(containerId)}`;
 
   let attempt = 0;
-  let lastError: string | null = null;
-  /** Returns whether the viewer got a new line. The same failure on every reconnect must not print the same line again. */
+  const shownErrors = new Set<string>();
+  /** Returns whether the viewer got a new line. A failure that repeats on every reconnect must not fill the view. */
   const showError = (message: string): boolean => {
-    if (message === lastError) return false;
-    lastError = message;
+    if (shownErrors.has(message)) return false;
+    shownErrors.add(message);
     // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
     emit({ topic, kind: 'error', payload: { message, gone: false } });
     return true;
   };
 
   while (!isAborted(signal)) {
+    // The token expires in seconds, so one signed before the loop would fail every later reconnect.
+    const jwt = await signAgentJwt(privateKey, host);
+    if (isAborted(signal)) return;
     let replayStarted = false;
-    let live = false;
+    let liveSince = Infinity;
     /** The viewer clears its lines on `backlog_start`, so that goes out only once there is something to replace them with. */
     const show = (frame: MuxFrameBody): void => {
       if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
       replayStarted = true;
-      lastError = null;
+      shownErrors.clear();
       emit(frame);
     };
     try {
@@ -303,10 +305,9 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
           const frame = zLogErrorFrame.safeParse(parseJson(data));
           showError(frame.data?.error ?? 'Log stream error');
           if (frame.data?.gone) return;
-          live = false;
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
-          live = true;
+          liveSince = Date.now();
         } else if (event === 'message') {
           // The agent's heartbeat comments also arrive here, with no data.
           const payload = parseJson(data);
@@ -319,7 +320,8 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
         console.error('[mux-ws] log upstream degraded:', err instanceof Error ? err.message : String(err), { host, containerId });
       }
     }
-    attempt = live ? 1 : attempt + 1;
+    // A stream that fails soon after its backlog replays that backlog on every reconnect, so only one that stayed live starts the backoff over.
+    attempt = Date.now() - liveSince > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
     const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
     // Only an abort rejects, and the loop condition ends on it.
     await abortableSleep(delay, signal).catch(() => undefined);

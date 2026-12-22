@@ -164,6 +164,7 @@ import {
   parseAgentSseBlock,
   subscribeUntilAborted,
 } from '../mux';
+import { RECONNECT_MAX_BACKOFF_MS } from '@/lib/mux/keepalive';
 import { MAX_SESSION_TOPICS, MAX_SUB_BATCH, isValidTopic, type MuxFrameBody } from '@/lib/mux/protocol';
 import type { Peer } from 'crossws';
 import { mockSetTimeout, mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
@@ -792,38 +793,82 @@ describe('logs adapter pipe', () => {
     logs.close();
   });
 
-  it('backs off until a stream goes live, and does not count one that ended in an error', async () => {
+  it('reports the same failure again once lines were shown in between', async () => {
     const timers = captureTimers();
-    const failsAfterBacklog = backlogOf('line') + unreadable('follow failed');
-    const fetchMock = fetchBodies(unreadable('read failed'), '', failsAfterBacklog, failsAfterBacklog, backlogOf('line'));
+    fetchBodies(unreadable('docker down'), backlogOf('back'), unreadable('docker down'));
 
-    const logs = await subscribeToLogs('pipe-peer-reconnect');
-    for (let i = 0; i < 5; i++) await timers.fire();
+    const logs = await subscribeToLogs('pipe-peer-second-outage');
+    for (let i = 0; i < 2; i++) await timers.fire();
 
-    expect(timers.delays).toEqual([1000, 2000, 4000, 8000, 1000]);
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    expect(logs.events().map((e) => e.kind)).toEqual(['error', 'backlog_start', 'data', 'backlog_done', 'error']);
     logs.close();
   });
 
-  it('starts the backoff over when the connection to a live stream is cut', async () => {
+  it('reports failures that alternate once each', async () => {
     const timers = captureTimers();
-    const cutAfterBacklog = () => {
-      const chunks = [new TextEncoder().encode(backlogOf('line'))];
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          const chunk = chunks.shift();
-          if (chunk) controller.enqueue(chunk);
-          else controller.error(new Error('socket reset'));
-        },
-      });
-    };
-    (globalThis as unknown as Record<string, unknown>).fetch = mock(() => Promise.resolve(new Response(cutAfterBacklog())));
+    fetchBodies(unreadable('aborted'), unreadable('refused'), unreadable('aborted'), unreadable('refused'));
 
-    const logs = await subscribeToLogs('pipe-peer-cut');
+    const logs = await subscribeToLogs('pipe-peer-alternating');
+    for (let i = 0; i < 3; i++) await timers.fire();
+
+    expect(logs.events().map((e) => (e.payload as { message: string }).message)).toEqual(['aborted', 'refused']);
+    logs.close();
+  });
+
+  it('signs a new token for every connection, since one expires while a view stays open', async () => {
+    const timers = captureTimers();
+    for (const token of ['first', 'second']) mockSignAgentJwt.mockImplementationOnce(() => Promise.resolve(token));
+    const authorization: (string | null)[] = [];
+    (globalThis as unknown as Record<string, unknown>).fetch = mock((_url: string, init?: RequestInit) => {
+      authorization.push(new Headers(init?.headers).get('Authorization'));
+      return Promise.resolve(new Response(sseBody(backlogOf('line'))));
+    });
+
+    const logs = await subscribeToLogs('pipe-peer-token');
     await timers.fire();
 
-    expect(timers.delays).toEqual([1000, 1000]);
+    expect(authorization).toEqual(['Bearer first', 'Bearer second']);
     logs.close();
+  });
+
+  it.each([
+    ['closes', (stream: ReadableStreamDefaultController<Uint8Array>) => stream.close()],
+    ['is cut', (stream: ReadableStreamDefaultController<Uint8Array>) => stream.error(new Error('socket reset'))],
+    ['ends in an error', (stream: ReadableStreamDefaultController<Uint8Array>) => {
+      stream.enqueue(new TextEncoder().encode(unreadable('follow failed')));
+      stream.close();
+    }],
+  ])('starts the backoff over only after a stream that stayed live, when it %s', async (_, end) => {
+    const timers = captureTimers();
+    let now = 0;
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const liveFor = [0, RECONNECT_MAX_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS + 1, 0];
+      const liveStream = (liveMs: number) => {
+        let backlogSent = false;
+        // With no read-ahead, the second pull comes only after the adapter handled the backlog.
+        return new ReadableStream<Uint8Array>({
+          pull(stream) {
+            if (!backlogSent) {
+              backlogSent = true;
+              stream.enqueue(new TextEncoder().encode(backlogOf('line')));
+              return;
+            }
+            now += liveMs;
+            end(stream);
+          },
+        }, { highWaterMark: 0 });
+      };
+      (globalThis as unknown as Record<string, unknown>).fetch = mock(() => Promise.resolve(new Response(liveStream(liveFor.shift() ?? 0))));
+
+      const logs = await subscribeToLogs('pipe-peer-backoff');
+      for (let i = 0; i < 3; i++) await timers.fire();
+
+      expect(timers.delays).toEqual([1000, 2000, 1000, 2000]);
+      logs.close();
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('ends without another request when the topic is aborted while it waits to reconnect', async () => {

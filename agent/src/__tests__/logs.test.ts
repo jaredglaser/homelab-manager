@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type Dockerode from 'dockerode';
-import { _resetBroadcasterForTesting } from '../lib/docker-events-broadcaster';
+import { _resetBroadcasterForTesting, subscribe } from '../lib/docker-events-broadcaster';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 import { CONTAINER_REMOVED_MESSAGE, handleLogStream } from '../routes/logs';
 
@@ -405,10 +405,13 @@ describe('handleLogStream', () => {
 
       await logs.abort();
       await waitForCondition(() => live.destroyed);
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      const unsubscribe = await subscribe(logs.docker as unknown as Dockerode, () => {});
 
-      expect(logs.docker.getEvents).not.toHaveBeenCalled();
-      expect(logs.docker.listContainers).not.toHaveBeenCalled();
+      unsubscribe();
+
+      // One call and a closed feed mean the subscription above was the only one.
+      expect(logs.docker.getEvents).toHaveBeenCalledTimes(1);
+      expect(logs.events.destroyed).toBe(true);
     });
 
     test('sends nothing after the disconnect', async () => {
