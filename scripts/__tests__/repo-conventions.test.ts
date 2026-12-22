@@ -223,7 +223,7 @@ describe('paths quoted in the docs', () => {
   test('every linked path and every quoted path under a top-level folder is tracked, and every linked heading exists', () => {
     expect(DOCS).toContain('AGENTS.md');
     expect(DOCS).toContain('docs/architecture.md');
-    expect(brokenDocReferences(DOCS, read, TRACKED_PATHS), 'Fix or remove these paths and links').toEqual([]);
+    expect(brokenDocReferences(DOCS, read, TRACKED_PATHS), 'Fix or remove these paths and links, or git add a new file').toEqual([]);
   });
 
   test('names the doc and a missing path, and skips paths that are not repo paths by their shape', () => {

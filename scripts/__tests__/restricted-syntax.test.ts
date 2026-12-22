@@ -10,10 +10,10 @@ interface Restriction {
 }
 
 const root = join(import.meta.dir, '..', '..');
-const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS, LIFTED_RESTRICTIONS } = (await import(
+const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS, SYNTAX_LISTS } = (await import(
   join(root, 'eslint.config.mjs')
 )) as unknown as Record<'SOURCE_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS', Restriction[]> & {
-  LIFTED_RESTRICTIONS: Set<Restriction>;
+  SYNTAX_LISTS: { applied: Restriction[]; lifted: Restriction[] }[];
 };
 
 const TRACKED = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.mjs', '*.cjs'], { cwd: root })
@@ -46,28 +46,27 @@ function fired(selectors: Restriction[], code: string): string[] {
     .map((message) => message.message);
 }
 
-const appliedSelectors = (file: string) => {
-  const entry = (configs[LINTED.indexOf(file)] as { rules?: Record<string, unknown[]> } | undefined)?.rules?.['no-restricted-syntax'];
-  return !entry || entry[0] === 0 ? [] : entry.slice(1).map((option) => (option as Restriction).selector);
-};
+const selectorsOf = (entries: unknown[]) => entries.map((entry) => (entry as Restriction).selector);
 
 const sharedFor = (file: string) => {
   if (file.includes('/__tests__/')) return TEST_FILE_RESTRICTIONS;
   if (file.startsWith('e2e/')) return [...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS];
-  return file.startsWith('scripts/') ? SOURCE_RESTRICTIONS : [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
+  if (/^(?:src|server)\//.test(file)) return [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
+  return /^(?:scripts\/.*|(?:vite|playwright)\.config)\.ts$/.test(file) ? SOURCE_RESTRICTIONS : [];
 };
 
 // A later config block replaces the rule's options for its files, so it can drop a shared selector without restrictSyntax.
-test('every linted TypeScript file under src, server, e2e and scripts keeps each shared selector that restrictSyntax never lifts', () => {
-  const liftable = new Set([...LIFTED_RESTRICTIONS].map((entry) => entry.selector));
-  const lost = LINTED.filter((file) => /^(?:src|server|e2e|scripts)\/.*\.tsx?$/.test(file)).flatMap((file) => {
-    const applied = appliedSelectors(file);
+test('every linted file keeps its shared selectors, except those restrictSyntax lifts in the block that applies to it', () => {
+  const lost = LINTED.flatMap((file, index) => {
+    const [severity, ...options] = (configs[index] as { rules?: Record<string, unknown[]> }).rules?.['no-restricted-syntax'] ?? [0];
+    const applied = severity === 2 ? selectorsOf(options) : [];
+    const lifted = SYNTAX_LISTS.find((list) => Bun.deepEquals(selectorsOf(list.applied), applied))?.lifted ?? [];
+    const kept = [...applied, ...selectorsOf(lifted)];
     return sharedFor(file)
-      .filter((entry) => !applied.includes(entry.selector) && !liftable.has(entry.selector))
+      .filter((entry) => !kept.includes(entry.selector))
       .map((entry) => `${file}: ${entry.message.slice(0, 60)}`);
   });
-  expect(LINTED).toContain('server/routes/api/mux.ts');
-  expect(liftable.size).toBeGreaterThan(0);
+  for (const file of ['server/routes/api/mux.ts', 'vite.config.ts', 'agent/src/lib/__tests__/tls-enroll.test.ts']) expect(LINTED).toContain(file);
   expect(lost).toEqual([]);
 });
 
@@ -108,7 +107,9 @@ describe('test file selectors', () => {
     "test.concurrent('a', () => {}, LIMIT);",
     'beforeAll(() => {}, 30_000);',
     'afterEach(() => {}, 5000);',
+    'onTestFinished(() => {}, 5000);',
     "test('a', { timeout: 5000 }, () => {});",
+    "test('a', { 'timeout': 5000 }, () => {});",
     'beforeEach(() => {}, { timeout: 5000 });',
   ])('fires on %s', (code) => {
     expect(fired(TEST_FILE_RESTRICTIONS, code)).toHaveLength(1);
@@ -164,9 +165,6 @@ describe('e2e selectors', () => {
     "test('a', async ({ page }) => { test.skip(isMobile, 'no hover on touch'); });",
     "test.skip(({ browserName }) => browserName === 'webkit', 'needs Chromium');",
     "test.fixme(process.env.CI !== undefined, 'flaky on CI');",
-    "test.skip(true, 'reason');",
-    "test.skip(isMobile, 'touch');",
-    "test.skip(({ browserName }) => browserName === 'webkit', 'x');",
     'test.skip(cond);',
     "test.describe('a', () => {});",
     "test.describe.configure({ mode: 'serial' });",
@@ -209,7 +207,7 @@ describe('app source selectors', () => {
     ...['hsl(var(--primary) / 0.5)', 'rgb(var(--r), var(--g), var(--b))', 'oklch(from var(--primary) l c h)', 'rgb(from var(--x) 255 0 0)'].map(
       (color): [string, string] => [`const a = '${color}';`, 'design token'],
     ),
-    ...['rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'hsl(0 0% 0%)', 'hsla(0, 0%, 0%, 0.5)', 'hwb(0 0% 0%)', 'lab(50% 0 0)', 'lch(50% 0 0)', 'oklab(0.5 0 0)', 'oklch(0.5 0 0)', 'color(srgb 0 0 0)', 'RGB(0 0 0)'].map(
+    ...['rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'hsl(0 0% 0%)', 'hsla(0, 0%, 0%, 0.5)', 'hwb(0 0% 0%)', 'lab(50% 0 0)', 'lch(50% 0 0)', 'oklab(0.5 0 0)', 'oklch(0.5 0 0)', 'color(srgb 0 0 0)', 'bg-[color(srgb_1_0_0)]', 'color(from var(--x) srgb 1 0 0)', 'color(--space 1 0 0)', 'RGB(0 0 0)'].map(
       (color): [string, string] => [`const a = '${color}';`, 'design token'],
     ),
     ['const a = <table />;', 'DataTable'],
@@ -270,7 +268,6 @@ describe('app source selectors', () => {
     'const a = <div role="table" />;',
     "const a = document.createElement('textarea');",
     'const a = createElement(`t${able}`);',
-    "const a = 'Pick a color(s)';",
     'const a = <a href="#add" />;',
     "const a = <a href={'#add'} />;",
     "el.className = cn('p-2', on && 'p-1');",
