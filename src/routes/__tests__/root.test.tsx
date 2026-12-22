@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 
 // Loading the real shell adds the whole app header to the coverage table and drops line coverage below the gate.
-mock.module('@/components/AppShell', () => ({ default: () => null }));
+await mock.module('@/components/AppShell', () => ({ default: () => null }));
 
 const { Route } = await import('@/routes/__root');
 
