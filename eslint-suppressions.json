@@ -2501,7 +2501,7 @@
   },
   "src/lib/services/__tests__/agent-provisioning-service.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 17
+      "count": 16
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1

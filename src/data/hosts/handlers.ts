@@ -311,6 +311,7 @@ const HOST_RUNS = {
 } as const satisfies Record<keyof RunsLiveSince, { what: string; staleAfterMs: number; refusal: HostRunRefusalCode }>;
 
 type HostRunKind = keyof typeof HOST_RUNS;
+const HOST_RUN_KINDS = ['agentUpdate', 'tlsEnrollment'] as const satisfies readonly HostRunKind[];
 type HostRunStart = { at: string; started: true } | { at: string; started: false; code: HostRunRefusalCode };
 
 interface HostRun<Result> {
@@ -326,18 +327,25 @@ async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: Host
   const now = deps.now ?? (() => new Date());
   const { name } = await requireHost(deps, hostId);
 
-  const startedAt = now();
   const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  const at = startedAt.toISOString();
-  const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
-  const liveSince: RunsLiveSince = { agentUpdate: liveSinceFor('agentUpdate'), tlsEnrollment: liveSinceFor('tlsEnrollment') };
-  if (!(await run.claim(startedAt, liveSince))) {
+  const claim = async () => {
+    const startedAt = now();
+    const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
+    const liveSince: RunsLiveSince = { agentUpdate: liveSinceFor('agentUpdate'), tlsEnrollment: liveSinceFor('tlsEnrollment') };
+    if (await run.claim(startedAt, liveSince)) return { startedAt, claimed: true, holder: undefined };
     const held = await requireHost(deps, hostId);
-    const otherKind = run.kind === 'agentUpdate' ? 'tlsEnrollment' : 'agentUpdate';
-    const other = held[otherKind];
-    const holder = other?.state === 'running' && other.at >= liveSince[otherKind] ? otherKind : run.kind;
-    return { at, started: false, code: HOST_RUNS[holder].refusal };
-  }
+    const holder = HOST_RUN_KINDS.find((kind) => {
+      const other = held[kind];
+      return other?.state === 'running' && other.at >= liveSince[kind];
+    });
+    return { startedAt, claimed: false, holder };
+  };
+  let attempt = await claim();
+  // The run in the way ended before the row was read again, so nothing holds the host. A refusal here would name a run that never reports an end.
+  if (!attempt.claimed && !attempt.holder) attempt = await claim();
+  const { startedAt, claimed, holder } = attempt;
+  const at = startedAt.toISOString();
+  if (!claimed) return { at, started: false, code: HOST_RUNS[holder ?? run.kind].refusal };
 
   const runDetached = deps.runDetached ?? ((task) => void task());
   runDetached(async () => {

@@ -138,13 +138,14 @@ function toStoredRun<Result>(row: ManagedHostRow, kind: 'agent_update' | 'tls_en
   return { state, at, result: result.data };
 }
 
-/** The agent's own text is broadcast to every viewer, so it is cut like a probe's failure detail. jsonb refuses a NUL or half a surrogate pair, which would leave the run unrecorded. */
+/** The agent's own message is broadcast to every viewer, so it is cut like a probe's failure detail. jsonb refuses a NUL or half a surrogate pair in any text, which would leave the run unrecorded. */
 function storedResult<Result extends AgentUpdateResult | TlsEnrollmentResult>(settled: SettledRun<Result>): string | null {
   if (settled.state !== 'done') return null;
-  const { result } = settled;
-  if (!('message' in result)) return JSON.stringify(result);
-  const message = result.message.slice(0, MAX_FAILURE_DETAIL_LENGTH).replaceAll('\0', '').replace(/\p{Surrogate}/gu, '');
-  return JSON.stringify({ ...result, message });
+  return JSON.stringify(settled.result, (key, value: unknown) => {
+    if (typeof value !== 'string') return value;
+    const text = key === 'message' ? value.slice(0, MAX_FAILURE_DETAIL_LENGTH) : value;
+    return text.replaceAll('\0', '').replace(/\p{Surrogate}/gu, '');
+  });
 }
 
 function toManagedHost(row: ManagedHostRow): ManagedHost {

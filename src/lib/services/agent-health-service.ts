@@ -29,7 +29,7 @@ export type AgentHealthResult =
   | ({ healthy: true } & AgentInfoDetail)
   | { healthy: false; reason?: AgentHealthFailureReason; error: string };
 
-const HEALTH_CHECK_TIMEOUT_MS = 5000;
+export const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
 // The agent-side parsers are not a control here: a hostile agent puts what it likes in
 // the JSON body, and these land in unbounded TEXT columns every user then loads.
@@ -238,12 +238,10 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
 }
 
 /** A plain-HTTP /health body carrying a status field identifies the agent, whether it reports healthy or not. */
-async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: typeof fetch): Promise<boolean> {
+export async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: typeof fetch): Promise<boolean> {
   let plainHttpUrl: string;
   try {
-    const parsed = new URL(agentUrl);
-    if (parsed.protocol !== 'https:') return false;
-    plainHttpUrl = toPlainHttpUrl(parsed);
+    plainHttpUrl = toPlainHttpUrl(new URL(agentUrl));
   } catch {
     return false;
   }

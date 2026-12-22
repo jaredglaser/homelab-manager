@@ -197,6 +197,9 @@ async function assertManagedHostAgentUpdate(pool: Pool, checks: Checks): Promise
     await repo.settleAgentUpdate(id, startedAt, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message: HOSTILE_MESSAGE } }, endedAt);
     checks.equal('a refusal message with a NUL and a split surrogate pair is stored', (await repo.findById(id))?.agentUpdate?.state, 'done');
     await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
+    await repo.settleAgentUpdate(id, startedAt, { state: 'done', result: { healthy: true, outcome: 'updated', version: '1\0\ud83d' } }, endedAt);
+    checks.equal('an agent version with a NUL and half a surrogate pair is stored', (await repo.findById(id))?.agentUpdate?.state, 'done');
+    await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
     checks.equal('recovery leaves an update that started after the process alone', (await repo.interruptAgentUpdates(new Date('2026-11-27T09:00:00Z'), endedAt)).length, 0);
     checks.equal('recovery marks an update that started before the process', JSON.stringify(await repo.interruptAgentUpdates(endedAt, endedAt)), JSON.stringify([id]));
     checks.equal('a recovered agent update reads as interrupted', (await repo.findById(id))?.agentUpdate?.state, 'interrupted');

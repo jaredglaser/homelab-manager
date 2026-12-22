@@ -43,6 +43,14 @@ const sampleRow = {
   tls_enrollment_at: null,
 };
 
+// Real jsonb refuses the first two, and the third once it is cut. scripts/migration-verify asserts it.
+const UNUSUAL_TEXT: [name: string, message: string, stored: string][] = [
+  ['a NUL', 'a\0b', 'ab'],
+  ['half a surrogate pair', 'a\ud83d b', 'a b'],
+  ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
+  ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
+];
+
 describe('HostRepository', () => {
   let repo: HostRepository;
   let mock: ReturnType<typeof createMockPool>;
@@ -531,16 +539,16 @@ describe('HostRepository', () => {
       expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
     });
 
-    // A real Postgres refuses each of these as jsonb, which scripts/migration-verify asserts.
-    it.each([
-      ['a NUL', 'a\0b', 'ab'],
-      ['half a surrogate pair', 'a\ud83d b', 'a b'],
-      ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
-      ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
-    ])('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+    it.each(UNUSUAL_TEXT)('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
       mock.pushResult([{ id: 1 }]);
       await repo.settleAgentUpdate(1, STARTED, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message } }, ENDED);
       expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });
+    });
+
+    it('stores an agent version with a NUL or half a surrogate pair as text jsonb accepts', async () => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'done', result: { healthy: true, outcome: 'updated', version: '1\0.2\ud83d' } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ version: '1.2' });
     });
 
     it('stores an errored update with no result', async () => {
@@ -656,13 +664,7 @@ describe('HostRepository', () => {
       expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
     });
 
-    // A real Postgres refuses each of these as jsonb, which scripts/migration-verify asserts.
-    it.each([
-      ['a NUL', 'a\0b', 'ab'],
-      ['half a surrogate pair', 'a\ud83d b', 'a b'],
-      ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
-      ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
-    ])('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+    it.each(UNUSUAL_TEXT)('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
       mock.pushResult([{ id: 1 }]);
       await repo.settleTlsEnrollment(1, STARTED, { state: 'done', result: { ok: false, code: 'internal_error', message } }, ENDED);
       expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });

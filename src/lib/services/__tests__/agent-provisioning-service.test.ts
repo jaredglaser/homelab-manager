@@ -594,32 +594,49 @@ describe('provisionHostTls', () => {
     expect(enrollInit.tls?.ca).toContain('OLD');
   });
 
-  it('refuses a plaintext enrollment of a known host until the operator confirms it', async () => {
-    const { deps, fetchCalls } = makeDeps({
-      fetchResponses: [new Error('Was there a typo in the url or port?')],
+  const HEALTH_URL = 'http://myhost.lan:9090/health';
+
+  it.each(['https://myhost.lan:9090', 'http://myhost.lan:9090'])('asks for confirmation once the agent answered over plain HTTP, for a host given as %s', async (agentUrl) => {
+    const { deps, fetchCalls, stored } = makeDeps({
+      fetchResponses: [new Error('Was there a typo in the url or port?'), jsonResponse({ status: 'healthy' })],
       caCertPem: CERT_PEM,
       allowPlaintextEnrollment: false,
     });
-    await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
-      /Plaintext enrollment confirmation required/,
-    );
-    // Nothing was enrolled and nothing was stored, so the host is exactly as it was.
-    expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
+    const refusal = await provisionHostTls('myhost', agentUrl, deps).catch((err: unknown) => err);
+    expect(refusal).toMatchObject({ code: 'plaintext_confirmation_required' });
+    expect(fetchCalls.map((c) => c.url)).toEqual(['https://myhost.lan:9090/tls/challenge', HEALTH_URL]);
+    expect(fetchCalls[1].init.headers).toBeUndefined();
+    expect(stored).toEqual([]);
   });
 
-  it('refuses a plaintext enrollment at a stored http address too, before it sends anything', async () => {
-    const { deps, fetchCalls, stored } = makeDeps({ caCertPem: CERT_PEM, allowPlaintextEnrollment: false });
-    const refusal = await provisionHostTls('myhost', 'http://myhost.lan:9090', deps).catch((err: unknown) => err);
-    expect(refusal).toMatchObject({ code: 'plaintext_confirmation_required' });
-    expect(fetchCalls).toEqual([]);
-    expect(stored).toEqual([]);
+  it.each([
+    ['agent_unreachable', 'nothing answers', CERT_PEM, [new Error('no route'), new Error('no route')]],
+    ['agent_unreachable', 'something else answers', CERT_PEM, [new Error('no route'), new Response('<html></html>')]],
+    ['cert_unverifiable', 'the agent serves a certificate that is not the pinned one', CERT_PEM, [staleCertError(), resetError()]],
+    ['pin_missing', 'nothing answers and no pin is held', null, [new Error('no route')]],
+  ] as const)('fails with %s instead of asking when %s on plain HTTP', async (code, _name, caCertPem, fetchResponses) => {
+    const { deps, fetchCalls } = makeDeps({ fetchResponses: [...fetchResponses], caCertPem, allowPlaintextEnrollment: false });
+    const failure = await provisionHostTls('myhost', 'http://myhost.lan:9090', deps).catch((err: unknown) => err);
+    expect(failure).toMatchObject({ code });
+    expect(fetchCalls.at(-1)?.url).toBe(HEALTH_URL);
+  });
+
+  it('enrolls over HTTPS at an http address when the manager holds the pin the agent serves', async () => {
+    const { deps, fetchCalls } = makeDeps({
+      fetchResponses: [challengeResponse(), selfRestartEnrollResponse()],
+      healthResults: [true],
+      caCertPem: CERT_PEM,
+      allowPlaintextEnrollment: false,
+    });
+    expect(await provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).toMatchObject({ agentUrl: 'https://myhost.lan:9090', enrolledOverPlainHttp: false });
+    expect(fetchCalls.map((c) => c.url)).toEqual(['https://myhost.lan:9090/tls/challenge', 'https://myhost.lan:9090/tls/enroll']);
   });
 
   it.each([
     ['http://myhost.lan:9090', true],
     ['https://myhost.lan:9090', false],
   ])('reports an enrollment answered at %s as over plain HTTP: %p', async (agentUrl, enrolledOverPlainHttp) => {
-    const { deps } = makeDeps({ fetchResponses: [challengeResponse(), selfRestartEnrollResponse()], healthResults: [true], caCertPem: CERT_PEM });
+    const { deps } = makeDeps({ fetchResponses: [challengeResponse(), selfRestartEnrollResponse()], healthResults: [true], caCertPem: enrolledOverPlainHttp ? null : CERT_PEM });
     expect(await provisionHostTls('myhost', agentUrl, deps)).toMatchObject({ enrolledOverPlainHttp });
   });
 
@@ -985,7 +1002,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
     it.each(cases)('fails the %s request with unexpected_redirect and the pinned copy, logging status and Location', async (step, fetchResponses, agentUrl) => {
       const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
       try {
-        const { deps, checkHealth, stored } = makeDeps({ fetchResponses, caCertPem: OLD_CERT_PEM });
+        const { deps, checkHealth, stored } = makeDeps({ fetchResponses, caCertPem: agentUrl.startsWith('https') ? OLD_CERT_PEM : null });
         const err = await expectFailure(provisionHostTls('myhost', agentUrl, deps), 'unexpected_redirect');
         expect(tlsFailureMessage(err.code, err.message)).toBe(REDIRECT_MESSAGE);
         expect(err.message).toBe(`TLS ${step} failed: the agent URL redirected the request (HTTP 301).`);
@@ -1068,7 +1085,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
   });
 
   it('leaves a network error to its own failure code', async () => {
-    const { deps } = makeDeps({ fetchResponses: [new Error('boom')], caCertPem: CERT_PEM });
+    const { deps } = makeDeps({ fetchResponses: [new Error('boom'), new Error('boom')], caCertPem: CERT_PEM });
     await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_unreachable');
   });
 });

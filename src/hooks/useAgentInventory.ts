@@ -319,12 +319,8 @@ export function useAgentInventory(): AgentInventoryState {
         return { started: false, refusal, ended: waitForEnd(hostId, (entry) => (hasEndedUpdate(entry, shownUpdateAt) ? null : undefined)) }
       }
       const ended = waitForEnd(hostId, (entry) => endedEnrollment(entry, result.at))
+      const entries = queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
       // The result can reach this tab on the live channel before this answer does.
-      const entries = queryClient.getQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY)
-      const current = entries?.find((entry) => entry.id === hostId)
-      if (current && endedEnrollment(current, result.at) === undefined) {
-        queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
-      }
       if (entries) settleRunWaiters(entries)
       return { started: true, ended }
     } catch (err) {

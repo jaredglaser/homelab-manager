@@ -84,7 +84,7 @@ interface RootOptions<D extends CloseDetails> {
 export function useModalRoot<D extends CloseDetails>({ kind, busy, open, defaultOpen, onOpenChange, yields = false }: RootOptions<D>) {
   const id = useId();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
-  const blocked = useSyncExternalStore(subscribeToRegistry, () => yields && anotherModalOpen(id));
+  const blocked = useSyncExternalStore(subscribeToRegistry, () => yields && anotherModalOpen(id), () => false);
   const isOpen = (open ?? uncontrolledOpen) && !blocked;
 
   useLayoutEffect(() => {

@@ -74,6 +74,8 @@ let rotateTlsStartError: unknown = null
 let rotateTlsRefusal: HostRunRefusalCode | null = null
 let updates: Partial<Record<number, AgentUpdateStatus>> = {}
 let rotateTlsStartGate: Promise<void> | null = null
+/** Runs after the server started the run and before its answer reaches the tab. */
+let beforeStartAnswer: (() => void) | null = null
 let enrollments: Partial<Record<number, TlsEnrollmentStatus>> = {}
 let enrollmentTick = 0
 const nextEnrollmentAt = () => new Date(Date.UTC(2026, 11, 16, 10, 0, enrollmentTick++)).toISOString()
@@ -88,6 +90,7 @@ const rotateHostTls = async (data: {
   const at = nextEnrollmentAt()
   if (rotateTlsRefusal) return { hostId, at, started: false, code: rotateTlsRefusal }
   enrollments[hostId] = { state: 'running', at }
+  beforeStartAnswer?.()
   return { hostId, at, started: true }
 }
 
@@ -282,6 +285,7 @@ beforeEach(() => {
   rotateTlsRefusal = null
   updates = {}
   rotateTlsStartGate = null
+  beforeStartAnswer = null
   enrollments = {}
   enrollmentTick = 0
   removeHostCalls.length = 0
@@ -350,6 +354,28 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       answer()
       await rotateTlsStartGate
     })
+    await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+  })
+
+  it('reports a run that ended before the answer that started it arrived', async () => {
+    const user = setupUser()
+    beforeStartAnswer = () => {
+      enrollments[1] = { state: 'done', at: nextEnrollmentAt(), result: UNREACHABLE }
+      pushInventory?.({ entries: hostsRows.map(toInventoryEntry) })
+    }
+    await pressRotate(user)
+    const message = `${tlsFailureMessage('agent_unreachable', 'ECONNREFUSED')} ${RETRY_WITH_ROTATE_TLS}`
+    await waitFor(() => expect(toasts).toEqual([{ message, severity: 'error' }]))
+    expect(rowLine()).toBe(message)
+  })
+
+  it('reads the list again after a refusal, so the run in the way shows without a live update', async () => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    rotateTlsRefusal = 'enrollment_already_running'
+    enrollments[1] = { state: 'running', at: nextEnrollmentAt() }
+    await user.click(rotateButton())
     await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
   })
 
@@ -1630,7 +1656,55 @@ describe('DockerHostsCard add-host flow', () => {
     expect(enrollments).toEqual({})
   })
 
+  it.each([
+    ['is still loading', () => new Promise<HostListItem[]>(() => undefined)],
+    ['cannot be loaded', () => Promise.reject(new Error('the list failed'))],
+  ])('keeps showing a verification as running while the host list %s', async (_name, list) => {
+    const user = setupUser()
+    await startVerify(user)
+    listHostsGate = list()
+    listHostsGate.catch(() => undefined)
+    // waitForPendingHost needs a list that answers, so the list goes back to never loaded afterwards.
+    await act(() => {
+      void lastQueryClient!.resetQueries({ queryKey: inventoryKey() })
+      return Promise.resolve()
+    })
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(enrollments[1]?.state).toBe('running'))
+    await act(() => Promise.resolve())
+    expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined()
+  })
+
+  it('toasts the refusal of a verification whose dialog was closed before the answer', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    let answer!: () => void
+    rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+    rotateTlsRefusal = 'enrollment_already_running'
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await dialogGone()
+    answer()
+    await waitFor(() => expect(toasts).toEqual([{ message: ENROLLMENT_ALREADY_RUNNING_MESSAGE, severity: 'error' }]))
+  })
+
   describe('when the run that holds the host ends after a refused start', () => {
+    it.each([
+      ['enrollment', 'enrollment_already_running', (at: string) => { enrollments[1] = { state: 'errored', at } }],
+      ['update', 'update_already_running', (at: string) => { updates[1] = { state: 'errored', at } }],
+    ] as const)('does not take an %s that ended before the press for the end of that run', async (_name, code, endedEarlier) => {
+      const user = setupUser()
+      endedEarlier(nextEnrollmentAt())
+      await startVerify(user)
+      rotateTlsRefusal = code
+      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      const refusal = hostRunRefusalMessage(code)
+      await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(refusal))
+      await pushHosts()
+      expect(screen.getByRole('dialog').textContent).toContain(refusal)
+    })
+
     async function startRefused(user: TestUser) {
       await startVerify(user)
       rotateTlsRefusal = 'enrollment_already_running'

@@ -1,4 +1,4 @@
-import { describe, it, expect, mock } from 'bun:test'
+import { describe, it, expect, mock, spyOn } from 'bun:test'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
@@ -451,20 +451,31 @@ describe('PlaintextEnrollDialog', () => {
     expect(props.onClose).not.toHaveBeenCalled()
   })
 
-  it('closes on its host before it asks about the next one, and its old buttons answer for neither', async () => {
-    const { ask, onConfirm, onClose } = renderDialog()
-    const popup = screen.getByRole('dialog')
-    const [cancel, confirm] = screen.getAllByRole('button')
+  it('closes on its host before it asks about the next one, and its buttons answer for neither while it fades out', async () => {
+    let fadedOut!: () => void
+    const fade = { finished: new Promise<void>((resolve) => { fadedOut = resolve }), playState: 'running', pending: false, effect: null }
+    const getAnimations = spyOn(Element.prototype, 'getAnimations').mockImplementation(() => [fade as unknown as Animation])
+    globalThis.BASE_UI_ANIMATIONS_DISABLED = false
+    try {
+      const { ask, onConfirm, onClose } = renderDialog()
+      const popup = screen.getByRole('dialog')
+      const [cancel, confirm] = screen.getAllByRole('button')
 
-    ask(server2)
-    expect(popup.textContent).toContain(plaintextEnrollMessage('server1'))
-    fireEvent.click(confirm)
-    fireEvent.click(cancel)
-    expect(onConfirm).not.toHaveBeenCalled()
-    expect(onClose).not.toHaveBeenCalled()
+      ask(server2)
+      expect(document.contains(confirm)).toBe(true)
+      expect(popup.textContent).toContain(plaintextEnrollMessage('server1'))
+      fireEvent.click(confirm)
+      fireEvent.click(cancel)
+      expect(onConfirm).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
 
-    await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(plaintextEnrollMessage('server2')))
-    expect(screen.getByRole('dialog')).not.toBe(popup)
+      fadedOut()
+      await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(plaintextEnrollMessage('server2')))
+      expect(document.contains(popup)).toBe(false)
+    } finally {
+      globalThis.BASE_UI_ANIMATIONS_DISABLED = true
+      getAnimations.mockRestore()
+    }
   })
 
   it('closes without confirming on Cancel and on Escape', async () => {

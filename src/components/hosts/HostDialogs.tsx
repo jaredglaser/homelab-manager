@@ -54,14 +54,14 @@ export function plaintextEnrollMessage(hostName: string): string {
   return `The agent on ${hostName} has no certificate and answers over plain HTTP. The dashboard cannot check that the certificate it gets back comes from this agent, and would trust it from then on. Continue only if you removed the agent's certificate files yourself.`
 }
 
-interface PlaintextEnrollDialogProps<Host> {
+interface PlaintextEnrollDialogProps {
   /** The host to ask about next, or null when there is nothing to ask. */
-  host: Host | null
-  onConfirm: (host: Host) => void
-  onClose: (host: Host) => void
+  host: { id: number; name: string } | null
+  onConfirm: (host: { id: number; name: string }) => void
+  onClose: (host: { id: number; name: string }) => void
 }
 
-export function PlaintextEnrollDialog<Host extends { id: number; name: string }>({ host, onConfirm, onClose }: PlaintextEnrollDialogProps<Host>) {
+export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnrollDialogProps) {
   const [popup, setPopup] = useState<HTMLElement | null>(null)
   const [asked, setAsked] = useState(host)
   // The host only changes once the popup is gone, so a click meant for one host never consents for the next.
@@ -69,7 +69,7 @@ export function PlaintextEnrollDialog<Host extends { id: number; name: string }>
   const answerable = host !== null && asked?.id === host.id
 
   return (
-    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && answerable) onClose(host) }}>
+    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && host) onClose(host) }}>
       <DialogContent ref={setPopup} className="max-w-md">
         <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
         <DialogBody>
