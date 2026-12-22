@@ -311,7 +311,7 @@ const HOST_RUNS = {
 } as const satisfies Record<keyof RunsLiveSince, { what: string; staleAfterMs: number; refusal: HostRunRefusalCode }>;
 
 type HostRunKind = keyof typeof HOST_RUNS;
-const MAX_CLAIM_RETRIES = 5;
+const MAX_CLAIM_ATTEMPTS = 6;
 const HOST_RUN_KINDS = ['agentUpdate', 'tlsEnrollment'] as const satisfies readonly HostRunKind[];
 type HostRunStart = { at: string; started: true } | { at: string; started: false; code: HostRunRefusalCode };
 
@@ -342,8 +342,8 @@ async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: Host
     });
     return holder ? { startedAt, refusal: HOST_RUNS[holder].refusal } : null;
   };
-  let attempt = await tryClaim();
-  for (let retries = 0; !attempt && retries < MAX_CLAIM_RETRIES; retries++) attempt = await tryClaim();
+  let attempt: Awaited<ReturnType<typeof tryClaim>> = null;
+  for (let tries = 0; !attempt && tries < MAX_CLAIM_ATTEMPTS; tries++) attempt = await tryClaim();
   // A refusal here would name a run that never reports an end, and the page would wait for it.
   if (!attempt) throw new Error(`Could not claim ${name} for the ${what}: other runs kept starting and ending`);
   const { startedAt, refusal } = attempt;

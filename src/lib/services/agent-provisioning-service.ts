@@ -127,6 +127,7 @@ async function runProvisionHostTls(
 
   const enrolled = await enrollAgainstCandidates(
     enrollmentCandidates,
+    isTlsUrl(agentUrl),
     sans,
     hostName,
     deps,
@@ -212,8 +213,10 @@ async function fetchChallenge(
       `TLS enrollment failed: the agent refused the enrollment challenge (${detail.message}).`,
     );
   }
+  const unread = response.clone();
   const body = (await response.json().catch(() => null)) as { nonce?: unknown; tlsConfigured?: unknown } | null;
   if (typeof body?.nonce !== 'string' || body.nonce === '') {
+    await throwIfNotAnswering(unread, baseUrl, 'enrollment challenge');
     throw new TlsProvisionFailure(
       'unexpected_agent_response',
       'TLS enrollment failed: the agent returned no usable enrollment challenge.',
@@ -430,6 +433,10 @@ async function throwIfNotAnswering(response: Response, baseUrl: string, step: st
   throw new TlsProvisionFailure(failure.code, failure.detail);
 }
 
+function isNotTheAgent(err: unknown): boolean {
+  return err instanceof TlsProvisionFailure && (err.code === 'unexpected_redirect' || err.code === 'agent_not_answering');
+}
+
 interface AgentErrorDetail {
   message: string;
   /** The agent's machine-readable reason. Absent when it sent prose only, or a code this manager does not know. */
@@ -457,6 +464,7 @@ async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
  */
 async function enrollAgainstCandidates(
   candidates: string[],
+  givenHttps: boolean,
   sans: string[],
   hostName: string,
   deps: ProvisionHostTlsDeps,
@@ -465,8 +473,8 @@ async function enrollAgainstCandidates(
   pinHeld: boolean,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean; baseUrl: string }> {
   // A rotation restarts the agent for up to ~10s (docker stop + start), so an immediately following
-  // rotation can land inside that window and see the connection refused.
-  const ENROLL_RETRIES = 2;
+  // rotation can land inside that window and see the connection refused. Tries at 0, 2, 6 and 12s outlast it.
+  const ENROLL_RETRIES = 3;
   let sawUnverifiableCert = false;
   for (const candidate of candidates) {
     for (let attempt = 0; ; attempt++) {
@@ -474,6 +482,8 @@ async function enrollAgainstCandidates(
         const enrolled = await enrollCert(candidate, sans, hostName, deps, fetchFn);
         return { ...enrolled, baseUrl: candidate };
       } catch (err) {
+        // Another service on the plain-HTTP sibling says nothing about the stored https address, so the HTTPS failure stands.
+        if (givenHttps && !isTlsUrl(candidate) && isNotTheAgent(err)) break;
         if (!(err instanceof AgentChannelError)) throw err;
         if (isServedCertUnverifiable(err.cause)) sawUnverifiableCert = true;
         // Retry only a transient transport failure, read from the cause the wrapper would otherwise flatten.
