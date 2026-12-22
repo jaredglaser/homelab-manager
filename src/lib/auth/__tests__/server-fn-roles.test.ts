@@ -90,7 +90,10 @@ function calleeName(call: ts.CallExpression): string | null {
 }
 
 function declaredMethod(call: ts.CallExpression): string {
-  return call.arguments.at(0)?.getText().match(/\bmethod: '(GET|POST)'/)?.[1] ?? 'unset';
+  const options = call.arguments.at(0);
+  if (!options || !ts.isObjectLiteralExpression(options)) return 'unset';
+  const method = options.properties.filter(ts.isPropertyAssignment).find((prop) => prop.name.getText() === 'method');
+  return method && ts.isStringLiteral(method.initializer) ? method.initializer.text : 'unset';
 }
 
 async function declaredMethodsAndRoles(): Promise<Record<string, Declared>> {

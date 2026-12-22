@@ -212,6 +212,26 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       errors: [{ messageId: 'fnMissingMethod' }],
     },
     {
+      name: 'a method that a later spread can replace',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST', ...other })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a method written as const',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST' as const })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
       name: 'a lowercase method',
       filename: serverFnFile,
       code: `
