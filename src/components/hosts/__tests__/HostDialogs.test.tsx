@@ -407,7 +407,7 @@ describe('EditDialog', () => {
 
   it('does not render when open is false', () => {
     render(<EditDialog {...defaultProps} open={false} />)
-    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('resets fields when host prop changes', () => {

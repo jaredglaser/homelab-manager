@@ -7,7 +7,7 @@ import { useRoleAccess, type RoleRequirement } from '@/hooks/useAuth';
 import { useModalBusy } from '@/components/ui/modal-busy';
 
 /*
- * default = filled, outline = outlined, ghost = text. Uppercase + tracking
+ * default = filled, outline = outlined, ghost = text, neutral = text for a dialog's dismiss and Back. Uppercase + tracking
  * mirrors the MUI default to avoid visible regressions.
  */
 const buttonVariants = cva(
@@ -20,6 +20,7 @@ const buttonVariants = cva(
         outline: 'border border-primary/50 text-primary hover:bg-primary/5 hover:border-primary',
         secondary: 'bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
         ghost: 'text-primary hover:bg-primary/10',
+        neutral: 'text-foreground hover:bg-primary/10',
         link: 'text-primary underline-offset-4 hover:underline normal-case tracking-normal',
       },
       size: {

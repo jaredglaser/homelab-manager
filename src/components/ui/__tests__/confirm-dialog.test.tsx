@@ -1,5 +1,6 @@
 import { describe, it, expect, mock } from 'bun:test';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { withSlowFade } from '@/lib/test/slow-fade';
 import { setupUser } from '@/lib/test/user-event';
 import '@/lib/test/testing-library';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -75,6 +76,24 @@ describe('ConfirmDialog', () => {
   it('shows no spinner while idle', () => {
     renderDialog();
     expect(document.querySelector('[data-slot="spinner"]')).toBeNull();
+  });
+
+  it('keeps its last text while it fades out, and shows new text when it opens again', async () => {
+    const props = { busy: false, onConfirm: () => undefined, onClose: () => undefined };
+    const forHost = (name: string) => ({ ...props, open: name !== '', title: `Remove ${name}`, description: <>Remove <strong>{name}</strong>?</>, confirmLabel: `Remove ${name}` });
+    const view = render(<ConfirmDialog {...forHost('server1')} />);
+    const popup = screen.getByRole('alertdialog');
+    const text = popup.textContent;
+    expect(text).toContain('Remove server1?');
+    await withSlowFade(async (fadedOut) => {
+      view.rerender(<ConfirmDialog {...forHost('')} />);
+      await waitFor(() => expect(popup.hasAttribute('data-closed')).toBe(true));
+      expect(popup.textContent).toBe(text);
+      fadedOut();
+      await waitFor(() => expect(document.contains(popup)).toBe(false));
+    });
+    view.rerender(<ConfirmDialog {...forHost('server2')} />);
+    expect(screen.getByRole('alertdialog').textContent).toBe(text.replaceAll('server1', 'server2'));
   });
 
   it('renders nothing while closed', () => {

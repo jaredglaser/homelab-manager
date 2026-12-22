@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog';
 import { cn } from '@/lib/utils/cn';
+import { DIALOG_FOOTER_CLASS } from '@/components/ui/dialog';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
 /*
@@ -81,7 +82,7 @@ function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="alert-dialog-footer"
-      className={cn('flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow', className)}
+      className={cn(DIALOG_FOOTER_CLASS, className)}
       {...props}
     />
   );

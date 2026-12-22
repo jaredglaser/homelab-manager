@@ -156,12 +156,12 @@ export default function AddHostWizard({
           <div className="min-h-[200px]">{body}</div>
         </DialogBody>
         <DialogFooter>
-          {activeStep > 0 && !isProvisioning && (
-            <Button variant="ghost" className="mr-auto text-foreground" onClick={() => setActiveStep(activeStep - 1)}>
+          {activeStep > 0 && (
+            <Button variant="neutral" className="mr-auto" disabled={isProvisioning} onClick={() => setActiveStep(activeStep - 1)}>
               Back
             </Button>
           )}
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>
+          <Button variant="neutral" onClick={onClose}>
             Close
           </Button>
           {primary}
@@ -195,7 +195,7 @@ export default function AddHostWizard({
       <StepForm form={verifyForm} onSubmit={handleVerify}>
         {layout(
           <VerifyConnectionStep isProvisioning={isProvisioning} error={provisionError} />,
-          <Button requires="admin" type="submit" disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}>
+          <Button requires="admin" type="submit" className="max-sm:basis-full" disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}>
             {isProvisioning && <Spinner className="size-4" />}
             {verifyLabel(isProvisioning, provisionError)}
           </Button>,

@@ -17,8 +17,7 @@ interface VerifyConnectionStepProps {
 export default function VerifyConnectionStep({ isProvisioning, error }: VerifyConnectionStepProps) {
   const { register, formState: { errors } } = useFormContext<VerifyStepValues>()
   const errorRef = useRef<HTMLDivElement>(null)
-  // Also when the run ends, because the Back button returning can wrap the footer onto a second line.
-  useLayoutEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error, isProvisioning])
+  useLayoutEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error])
 
   return (
     <div className="flex flex-col gap-3" data-testid="step-verify">

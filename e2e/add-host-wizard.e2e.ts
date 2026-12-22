@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
-import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
-import { openAddDockerHost, openSettingsAsAdmin, registerFormMessageTests } from './form-messages';
+import { test, expect, rejectServerFn } from './fixtures';
+import { openAddDockerHost, openSettingsAsAdmin, openVerifyStep, registerFormMessageTests } from './form-messages';
 
 function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> {
   return button.evaluate(
@@ -78,36 +77,7 @@ test('a host name the server says is taken returns the wizard to the name, clear
 });
 
 async function failVerify(page: Page, code: 'pin_missing' | 'internal_error', message: string): Promise<Locator> {
-  const devBox: AgentInventoryEntry = {
-    id: 3,
-    name: 'dev-box',
-    agentUrl: '',
-    capabilities: { docker: true },
-    status: 'unknown',
-    pending: true,
-    version: null,
-    agentImage: null,
-    agentImageTag: null,
-    agentImageDigest: null,
-    agentOutOfDate: false,
-    failure: null,
-    update: null,
-    enrollment: { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } },
-    checkedAt: '2026-01-01T00:00:00.000Z',
-  };
-  await overrideServerFn(page, 'listAgentsInventory', [devBox]);
-  await overrideServerFn(page, 'createPendingHost', {
-    host: { id: devBox.id, name: devBox.name, status: 'pending' },
-    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' },
-  });
-  await overrideServerFn(page, 'rotateHostTls', { hostId: devBox.id, at: '2020-01-01T00:00:00.000Z', started: true });
-  await page.goto('/hosts');
-  await page.getByRole('button', { name: 'Finish setup of dev-box' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
-  await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
-  await dialog.getByRole('button', { name: 'Next' }).click();
-  await dialog.getByRole('button', { name: 'Next' }).click();
-  await dialog.getByLabel('Agent host or IP').fill('192.168.1.50');
+  const dialog = await openVerifyStep(page, { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } });
   await dialog.getByRole('button', { name: 'Verify connection' }).click();
   await expect(dialog.getByRole('button', { name: 'Re-run provisioning' })).toBeEnabled();
   return dialog.locator('[data-slot="dialog-body"]');

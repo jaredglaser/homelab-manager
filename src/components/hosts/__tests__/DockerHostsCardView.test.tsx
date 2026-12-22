@@ -1030,7 +1030,7 @@ describe('DockerHostsCardView host actions', () => {
       expect(screen.getByText(VERIFY_KEEPS_RUNNING_MESSAGE)).toBeDefined()
       expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
       expect(screen.getByLabelText('Agent host or IP').hasAttribute('disabled')).toBe(true)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
 
       expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
       await user.click(screen.getByRole('button', { name: 'Close' }))

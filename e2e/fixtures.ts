@@ -61,6 +61,17 @@ export async function rejectServerFn(
   );
 }
 
+/** Keeps every later call of a server function in flight, for the busy state. Call it after `page.goto`, because a promise cannot be passed into the page. */
+export async function stallServerFn(page: Page, functionName: string): Promise<void> {
+  if (!registeredServerFnNames.includes(functionName)) {
+    throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);
+  }
+  await page.evaluate((name) => {
+    const w = window as typeof window & { __mockServerFnOverrides?: Record<string, unknown> };
+    w.__mockServerFnOverrides = { ...w.__mockServerFnOverrides, [name]: new Promise(() => undefined) };
+  }, functionName);
+}
+
 /**
  * A single change is also produced by the page settling after load, so two are
  * required: only the second one rules out a stream that sent one frame and died.

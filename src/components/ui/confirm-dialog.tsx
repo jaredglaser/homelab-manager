@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -34,16 +34,22 @@ function ConfirmDialog({
   onConfirm,
   onClose,
 }: Readonly<ConfirmDialogProps>) {
+  // Kept from the last open render, because callers clear what the text is about while the dialog is still fading out.
+  const [shown, setShown] = useState({ title, description, confirmLabel });
+  if (open && (shown.title !== title || shown.description !== description || shown.confirmLabel !== confirmLabel)) {
+    setShown({ title, description, confirmLabel });
+  }
+
   return (
     <AlertDialog open={open} busy={busy} yieldToOtherModals={yieldToOtherModals} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <AlertDialogContent ref={ref}>
-        <AlertDialogTitle>{title}</AlertDialogTitle>
-        <AlertDialogDescription>{description}</AlertDialogDescription>
+        <AlertDialogTitle>{shown.title}</AlertDialogTitle>
+        <AlertDialogDescription>{shown.description}</AlertDialogDescription>
         <AlertDialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>{cancelLabel}</Button>
+          <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
           <Button variant="destructive" onClick={onConfirm}>
             {busy && <Spinner className="size-4" />}
-            {confirmLabel}
+            {shown.confirmLabel}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

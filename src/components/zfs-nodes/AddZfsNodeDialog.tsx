@@ -212,7 +212,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
               {formError && <p role="alert" className="text-xs text-destructive">{formError}</p>}
             </DialogBody>
             <DialogFooter>
-              <Button type="button" variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
+              <Button type="button" variant="neutral" onClick={onClose}>Close</Button>
               <Button type="submit">
                 {create.isPending && <Spinner className="size-4" />}
                 Next
@@ -227,7 +227,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
               <SetupScript name={step.node.name} script={step.setupScript} />
             </DialogBody>
             <DialogFooter>
-              <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
+              <Button variant="neutral" onClick={onClose}>Close</Button>
               <Button onClick={() => goVerify(step)}>I ran it, connect</Button>
             </DialogFooter>
           </>
@@ -239,7 +239,6 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
             scan={scan}
             verify={verify}
             callError={callError}
-            scanning={scanKey.isPending}
             confirming={confirmKey.isPending}
             onScan={() => scanKey.mutate(step.node.id)}
             onConfirm={(fingerprint) => confirmKey.mutate({ id: step.node.id, fingerprint })}
@@ -257,7 +256,6 @@ interface VerifyStepProps {
   scan: ScanZfsNodeResult | null
   verify: VerifyZfsNodeResult | null
   callError: string | null
-  scanning: boolean
   confirming: boolean
   onScan: () => void
   onConfirm: (fingerprint: string) => void
@@ -265,46 +263,47 @@ interface VerifyStepProps {
   onClose: () => void
 }
 
-function VerifyStep({ node, scan, verify, callError, scanning, confirming, onScan, onConfirm, onBack, onClose }: VerifyStepProps) {
+function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfirm, onBack, onClose }: VerifyStepProps) {
   let body: React.ReactNode = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Connecting to {node.name}…</div>
-  let primary: React.ReactNode = null
+  const [retried, setRetried] = useState(false)
+  const connect = (label: string) => <Button onClick={() => { setRetried(true); onScan() }}>{label}</Button>
+  let primary = connect(retried ? 'Try again' : 'Connect')
 
   if (callError) {
     body = <p role="alert" className="text-sm text-destructive">{callError}</p>
-    primary = <Button onClick={onScan}>Try again</Button>
+    primary = connect('Try again')
   } else if (verify?.ok) {
     body = <p role="status" className="text-sm text-success" data-testid="zfs-node-connected">{connectedMessage(node.name, verify.pools)}</p>
     primary = <Button onClick={onClose}>Done</Button>
   } else if (verify && !verify.ok) {
     body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, verify.failure)} /></AlertDescription></Alert>
-    primary = <Button onClick={onScan}>Try again</Button>
+    primary = connect('Try again')
   } else if (scan && !scan.ok) {
     body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, scan.failure)} /></AlertDescription></Alert>
-    primary = <Button onClick={onScan}>Try again</Button>
-  } else if (scan?.ok && confirming) {
-    body = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Reading pools on {node.name}…</div>
-  } else if (scan?.ok && scan.confirmed) {
-    body = <p className="text-sm">The host key matches the one confirmed before.</p>
-    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Connect</Button>
+    primary = connect('Try again')
   } else if (scan?.ok) {
-    body = (
-      <div className="flex flex-col gap-2 text-sm" data-testid="zfs-host-key-confirm">
-        <p>{hostKeyConfirmPrompt(node.name)}</p>
-        <p className="rounded border border-border bg-level1 px-3 py-2 font-mono wrap-anywhere" data-testid="zfs-host-key-fingerprint">{scan.fingerprint}</p>
-        <p className="break-words"><CommandText text={hostKeyWhereToFind(node.name)} /></p>
-      </div>
-    )
-    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Confirm</Button>
-  } else if (!scanning) {
-    primary = <Button onClick={onScan}>Connect</Button>
+    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>{scan.confirmed ? 'Connect' : 'Confirm'}</Button>
+    if (confirming) {
+      body = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Reading pools on {node.name}…</div>
+    } else if (scan.confirmed) {
+      body = <p className="text-sm">The host key matches the one confirmed before.</p>
+    } else {
+      body = (
+        <div className="flex flex-col gap-2 text-sm" data-testid="zfs-host-key-confirm">
+          <p>{hostKeyConfirmPrompt(node.name)}</p>
+          <p className="rounded border border-border bg-level1 px-3 py-2 font-mono wrap-anywhere" data-testid="zfs-host-key-fingerprint">{scan.fingerprint}</p>
+          <p className="break-words"><CommandText text={hostKeyWhereToFind(node.name)} /></p>
+        </div>
+      )
+    }
   }
 
   return (
     <>
       <DialogBody className="pt-1 flex flex-col gap-3">{body}</DialogBody>
       <DialogFooter>
-        {onBack && !verify?.ok && <Button variant="ghost" className="mr-auto text-foreground" onClick={onBack}>Back</Button>}
-        {!verify?.ok && <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>}
+        {onBack && !verify?.ok && <Button variant="neutral" className="mr-auto" onClick={onBack}>Back</Button>}
+        {!verify?.ok && <Button variant="neutral" onClick={onClose}>Close</Button>}
         {primary}
       </DialogFooter>
     </>

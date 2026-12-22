@@ -115,7 +115,7 @@ describe('AddHostWizard', () => {
       expect(currentStep()).toBe('Verify connection')
       expect(actions()).toEqual(['Back', 'Close', 'Verify connection'])
       view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
-      expect(actions()).toEqual(['Close', 'Verifying…'])
+      expect(actions()).toEqual(['Back', 'Close', 'Verifying…'])
     })
 
     it('advances from Host to Compose file when Next is clicked', async () => {
@@ -338,7 +338,7 @@ describe('AddHostWizard', () => {
       expect(onVerify).not.toHaveBeenCalled()
     })
 
-    it('shows a Verifying loading state, one Close, no Back and the line that the run carries on while provisioning', async () => {
+    it('shows a Verifying loading state, one Close, Back disabled and the line that the run carries on while provisioning', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
       await enterHostName(user)
@@ -348,7 +348,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
       expect(screen.queryByRole('button', { name: 'Verify connection' })).toBeNull()
       expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
       expect(VERIFY_KEEPS_RUNNING_MESSAGE).toBe(
         "Verification keeps running if you close this. The result shows on this host's row under Docker hosts.",
       )
@@ -533,7 +533,7 @@ describe('AddHostWizard', () => {
       expect(onClose).toHaveBeenCalledTimes(1)
     })
 
-    it('stays enabled while a verification runs, and Back is hidden', async () => {
+    it('stays enabled while a verification runs, and Back is disabled', async () => {
       const user = setupUser()
       const onClose = mock(() => undefined)
       const view = render(<AddHostWizard {...makeProps({ onClose })} />)
@@ -542,7 +542,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       view.rerender(<AddHostWizard {...makeProps({ onClose, isProvisioning: true })} />)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
       await user.click(screen.getByRole('button', { name: 'Close' }))
       expect(onClose).toHaveBeenCalledTimes(1)
     })
@@ -871,14 +871,14 @@ describe('AddHostWizard', () => {
       expect(nextButton().hasAttribute('disabled')).toBe(true)
     })
 
-    it('hides Back while provisioning', async () => {
+    it('disables Back while provisioning', async () => {
       const user = setupUser()
       const view = render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
       await advanceToVerify(user)
       expect(screen.getByRole('button', { name: 'Back' })).toBeDefined()
       view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
     })
 
     async function verifyWith(host: string, port = '9090') {
@@ -956,7 +956,7 @@ describe('AddHostWizard', () => {
         return view
       }
 
-      it('scrolls the failure into view, and again when the run it waited for ends', async () => {
+      it('scrolls each new failure into view', async () => {
         const user = setupUser()
         // Chrome returns a promise from it, which React would call as the effect's cleanup.
         const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
@@ -967,9 +967,9 @@ describe('AddHostWizard', () => {
 
           await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
           expect(scrollIntoView).toHaveBeenCalledTimes(1)
-          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure, isProvisioning: true })} />)
+          view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
           view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
-          expect(scrollIntoView).toHaveBeenCalledTimes(3)
+          expect(scrollIntoView).toHaveBeenCalledTimes(2)
         } finally {
           scrollIntoView.mockRestore()
         }

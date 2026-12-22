@@ -134,7 +134,7 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
         <DialogTitle>Setup script for {node?.name}</DialogTitle>
         {node && <SetupScriptBody node={node} />}
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
+          <Button variant="neutral" onClick={onClose}>Close</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

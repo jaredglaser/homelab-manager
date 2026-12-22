@@ -333,7 +333,7 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
             )}
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="ghost" className="text-foreground" onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="neutral" onClick={onClose}>Cancel</Button>
             <Button type="button" variant="outline" disabled={!valid} onClick={() => { void runTest() }}>
               {busy === 'test' && <Spinner className="size-4" />}
               Test connection

@@ -106,7 +106,6 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
   const [pendingConfirmAction, setPendingConfirmAction] = useState<ConfirmableDeployAction | null>(null)
-  const lastConfirmActionRef = useRef<ConfirmableDeployAction>({ action: 'deploy' })
   // Set (with a timestamp) when a pre-update check finds the verdict moved; the
   // confirming click consumes it to dispatch instead of re-running the check.
   // Timestamped so an abandoned confirmation cannot silently dispatch a much
@@ -307,12 +306,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     setPendingConfirmAction(null)
   }
 
-  // Nulling pendingConfirmAction closes the dialog; keep the last action so the
-  // copy doesn't flip to the deploy fallback mid close-animation.
-  useEffect(() => {
-    if (pendingConfirmAction !== null) lastConfirmActionRef.current = pendingConfirmAction
-  }, [pendingConfirmAction])
-  const confirmDialogCopy = getUnsavedChangesConfirmCopy(pendingConfirmAction ?? lastConfirmActionRef.current)
+  const confirmDialogCopy = getUnsavedChangesConfirmCopy(pendingConfirmAction ?? { action: 'deploy' })
 
   const deleteMutation = useMutation({
     mutationFn: (teardown: boolean) =>

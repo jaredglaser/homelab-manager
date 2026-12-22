@@ -280,6 +280,35 @@ describe('ZfsNodesCard', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   })
 
+  it('keeps Back, Close and Connect in the row, disabled, while it connects', async () => {
+    hanging.add('scanZfsNodeHostKey')
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    await user.click(await screen.findByText('I ran it, connect'))
+    await waitFor(() => {
+      for (const name of ['Back', 'Close', 'Connect']) expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+    })
+  })
+
+  it.each([
+    ['Try again', 'scanZfsNodeHostKey'],
+    ['Confirm', 'confirmZfsNodeHostKey'],
+  ])('keeps %s in the row, disabled, while its call runs', async (label, fn) => {
+    if (label === 'Try again') scanResult = { ok: false, failure: 'unreachable' }
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: label })
+    hanging.add(fn)
+    await user.click(button)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: label }).disabled).toBe(true))
+  })
+
   it('shows the command in a connect-step failure as code the user can copy', async () => {
     scanResult = { ok: false, failure: 'no_ed25519_key' }
     await renderCard()

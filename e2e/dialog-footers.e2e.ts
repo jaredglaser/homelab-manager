@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, overrideServerFn } from './fixtures';
-import { openAddDockerHost, openSettingsAsAdmin } from './form-messages';
+import { test, expect, overrideServerFn, stallServerFn } from './fixtures';
+import { openAddDockerHost, openSettingsAsAdmin, openVerifyStep } from './form-messages';
 
 test.use({ viewport: { width: 375, height: 812 } });
 
@@ -81,3 +81,83 @@ test('a confirm breaks a long name and scrolls it, with its buttons in view', as
   const text = dialog.locator('[data-slot="alert-dialog-description"]');
   expect(await text.evaluate((el) => ({ sideways: el.scrollWidth - el.clientWidth, scrolls: el.scrollHeight > el.clientHeight }))).toEqual({ sideways: 0, scrolls: true });
 });
+
+/** At every phone width: the height of the row, and each button's distance from its top. */
+async function rowAtEveryWidth(page: Page): Promise<Record<number, number[]>> {
+  const rows: Record<number, number[]> = {};
+  for (let width = 320; width <= 640; width += 5) {
+    await page.setViewportSize({ width, height: 812 });
+    rows[width] = await page.locator('[data-slot$="dialog-footer"]').evaluate((footer) => {
+      const row = footer.getBoundingClientRect();
+      return [row.height, ...[...footer.querySelectorAll('button')].map((button) => button.getBoundingClientRect().top - row.top)].map(Math.round);
+    });
+  }
+  return rows;
+}
+
+async function openZfsForm(page: Page): Promise<void> {
+  await openFromHosts(page, 'Add ZFS node');
+  await page.getByLabel('Name', { exact: true }).fill('pve1');
+  await page.getByLabel('Address', { exact: true }).fill('192.168.1.40');
+}
+
+async function openZfsConnect(page: Page): Promise<void> {
+  await openZfsForm(page);
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'I ran it, connect' }).click();
+}
+
+const BUSY_ROWS: Record<string, { open: (page: Page) => Promise<unknown>; stalls: string; press: string }> = {
+  'Edit host': { open: DIALOGS['Edit host'], stalls: 'updateHost', press: 'Save' },
+  'Agent keypair': {
+    open: async (page) => {
+      await openFromHosts(page, 'Agent keypair of homeserver');
+      await page.getByRole('button', { name: 'Rotate keypair' }).click();
+    },
+    stalls: 'rotateHostKeypair',
+    press: 'Confirm rotation',
+  },
+  'Remove host': { open: DIALOGS['Remove host'], stalls: 'removeHost', press: 'Remove' },
+  'Verify connection': { open: (page) => openVerifyStep(page), stalls: 'rotateHostTls', press: 'Verify connection' },
+  'Add ZFS node': { open: openZfsForm, stalls: 'createZfsNode', press: 'Next' },
+  'ZFS host key': { open: openZfsConnect, stalls: 'confirmZfsNodeHostKey', press: 'Confirm' },
+  'ZFS connect again': {
+    open: async (page) => {
+      await overrideServerFn(page, 'scanZfsNodeHostKey', { ok: false, failure: 'unreachable' });
+      await openZfsConnect(page);
+    },
+    stalls: 'scanZfsNodeHostKey',
+    press: 'Try again',
+  },
+  'Test Proxmox connection': { open: DIALOGS['Edit Proxmox cluster'], stalls: 'testProxmoxConnection', press: 'Test connection' },
+  'Generate Git Token': {
+    open: async (page) => {
+      await DIALOGS['Generate Git Token'](page);
+      await page.getByLabel('Token label').fill('laptop');
+    },
+    stalls: 'createGitToken',
+    press: 'Generate',
+  },
+  'Stack settings': {
+    open: async (page) => {
+      await page.goto('/stacks/traefik');
+      await page.getByRole('button', { name: 'stack settings' }).click();
+    },
+    stalls: 'updateStackSettings',
+    press: 'Save',
+  },
+  'Save Proxmox cluster': { open: DIALOGS['Edit Proxmox cluster'], stalls: 'saveProxmoxConnection', press: 'Save' },
+};
+
+for (const [name, { open, stalls, press }] of Object.entries(BUSY_ROWS)) {
+  test(`${name}: the row keeps its lines at every phone width while ${press} runs`, async ({ page }) => {
+    await open(page);
+    const button = page.locator('[data-slot$="dialog-footer"]').getByRole('button', { name: press, exact: true });
+    await expect(button).toBeEnabled();
+    const idle = await rowAtEveryWidth(page);
+    await stallServerFn(page, stalls);
+    await button.click();
+    await expect(page.locator('[data-slot$="dialog-content"] [data-slot="spinner"]')).toBeVisible();
+    expect(await rowAtEveryWidth(page)).toEqual(idle);
+  });
+}

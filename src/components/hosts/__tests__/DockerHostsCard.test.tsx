@@ -1599,7 +1599,7 @@ describe('DockerHostsCard add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Verify connection' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Verifying…' })).toBeDefined())
     expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
-    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
     await dialogGone()

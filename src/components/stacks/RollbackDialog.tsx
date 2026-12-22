@@ -30,7 +30,7 @@ export default function RollbackDialog({
           </p>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>
+          <Button variant="neutral" onClick={onClose}>
             Cancel
           </Button>
           <Button variant="destructive" onClick={onConfirm}>

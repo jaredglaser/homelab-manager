@@ -120,7 +120,7 @@ export function EditDialog({ open, host, isUpdating, onConfirm, onClose }: EditD
             </Field>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" className="text-foreground" onClick={onClose}>Cancel</Button>
+            <Button variant="neutral" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!host}>
               {busy && <Spinner className="size-4" />}
               Save

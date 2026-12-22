@@ -279,8 +279,8 @@ export default function ImageUpdateDialog({
           <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1">{footerText}</p>
           <Button
             requires="write"
-            variant="ghost"
-            className="col-start-1 row-start-3 text-foreground sm:col-start-2 sm:row-start-1 sm:row-span-2"
+            variant="neutral"
+            className="col-start-1 row-start-3 sm:col-start-2 sm:row-start-1 sm:row-span-2"
             disabled={recheckMutation.isPending}
             onClick={() => recheckMutation.mutate()}
           >
@@ -290,7 +290,7 @@ export default function ImageUpdateDialog({
           <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
             {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
           </p>
-          <Button variant="ghost" className="col-start-2 row-start-3 text-foreground sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
+          <Button variant="neutral" className="col-start-2 row-start-3 sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
             Close
           </Button>
         </DialogFooter>

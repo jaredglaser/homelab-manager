@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 
 async function expectMessages(page: Page, messages: string[]): Promise<void> {
   for (const message of messages) await expect(page.getByRole('alert').filter({ hasText: message })).toHaveText(message);
@@ -18,6 +19,41 @@ export async function openAddDockerHost(page: Page, { demo = false }: { demo?: b
   await expect(dialog.getByTestId('step-host-name')).toBeVisible();
   // A dialog scales in on open, so nothing in it holds still until that has finished.
   await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+  return dialog;
+}
+
+/** Opens a half-set-up host on Verify connection with its address filled in. `enrollment` is what its row reports. */
+export async function openVerifyStep(page: Page, enrollment: AgentInventoryEntry['enrollment'] = null): Promise<Locator> {
+  const devBox: AgentInventoryEntry = {
+    id: 3,
+    name: 'dev-box',
+    agentUrl: '',
+    capabilities: { docker: true },
+    status: 'unknown',
+    pending: true,
+    version: null,
+    agentImage: null,
+    agentImageTag: null,
+    agentImageDigest: null,
+    agentOutOfDate: false,
+    failure: null,
+    update: null,
+    enrollment,
+    checkedAt: '2026-01-01T00:00:00.000Z',
+  };
+  await overrideServerFn(page, 'listAgentsInventory', [devBox]);
+  await overrideServerFn(page, 'createPendingHost', {
+    host: { id: devBox.id, name: devBox.name, status: 'pending' },
+    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' },
+  });
+  await overrideServerFn(page, 'rotateHostTls', { hostId: devBox.id, at: '2020-01-01T00:00:00.000Z', started: true });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Finish setup of dev-box' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByLabel('Agent host or IP').fill('192.168.1.50');
   return dialog;
 }
 
