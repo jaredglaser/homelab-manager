@@ -61,7 +61,6 @@ function makeDeps(overrides?: Partial<LogoutHandlerDeps>): LogoutHandlerDeps {
       getIdToken: mock(async () => 'id-token-value'),
       revokeSession: mock(async () => {}),
     },
-    postLogoutRedirectUri: 'http://localhost:3000/login',
     isSecure: false,
     ...overrides,
   };
@@ -300,6 +299,7 @@ describe('logoutGetHandler', () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toContain('pocketid.example.com/end-session');
+    expect(mockGetLogoutUrl).toHaveBeenCalledWith('http://localhost:3000/login', 'id-tok');
     expect(mockRevokeSession).toHaveBeenCalledTimes(1);
   });
 
@@ -321,18 +321,20 @@ describe('logoutGetHandler', () => {
     expect(mockRevokeSession).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a redirect URI that is not http or https, with a message that leaves the URI out', async () => {
+  it('still revokes the session when OIDC_REDIRECT_URI is not a URL', async () => {
     mockIsAuthDisabled.mockImplementation(() => false);
     mockLoadAuthConfig.mockImplementation(() => ({
       issuerUrl: 'https://pocketid.example.com',
       clientId: 'homelab-manager',
-      redirectUri: 'data:text/plain,user:secret',
+      redirectUri: 'not a url',
       sessionTtlHours: 8,
       roleMapping: { admin: 'homelab-admins', operator: 'homelab-operators', viewer: 'homelab-viewers' },
     }));
 
-    const error = await logoutWithCookie('').then(() => null, (err: unknown) => err);
-    expect(error).toEqual(new Error('OIDC_REDIRECT_URI is not an http or https URL'));
+    const response = await silenceConsole(() => logoutWithCookie('session=rawtoken789'));
+
+    expect(mockRevokeSession).toHaveBeenCalledTimes(1);
+    expect(response.headers.get('Location')).toBe('/login?prompt=login');
   });
 
   it('redirects to /login?prompt=login when auth is enabled but loadAuthConfig throws', async () => {
