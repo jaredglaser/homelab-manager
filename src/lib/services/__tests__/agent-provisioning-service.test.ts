@@ -637,6 +637,24 @@ describe('provisionHostTls', () => {
     expect(delays).toEqual([2000, 4000]);
   });
 
+  it('gives up on a challenge that never answers after 10 seconds, on every attempt', async () => {
+    const timeout = spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(timeoutError()));
+    try {
+      const { deps, fetchCalls } = makeDeps({ caCertPem: CERT_PEM });
+      const fetchFn = ((url: string, init: RequestInit) => {
+        fetchCalls.push({ url, init });
+        return new Promise((_resolve, reject) => {
+          if (init.signal?.aborted) reject(init.signal.reason as Error);
+        });
+      }) as unknown as typeof fetch;
+      await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', { ...deps, fetchFn }), 'agent_unreachable');
+      expect(fetchCalls.map((c) => c.url)).toEqual([...Array<string>(3).fill('https://myhost.lan:9090/tls/challenge'), PLAIN_CHALLENGE_URL]);
+      expect(timeout.mock.calls).toEqual([[10_000], [10_000], [10_000], [10_000]]);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('retries a connection that a closed port really refused', async () => {
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
     const url = `http://127.0.0.1:${server.port}`;

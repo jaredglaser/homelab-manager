@@ -15,6 +15,9 @@ const IP_LOOKUP_TIMEOUT_MS = 3000;
 /** Enroll involves two openssl invocations on the agent. 30s bounds a hung agent. */
 const ENROLL_TIMEOUT_MS = 30_000;
 
+/** The challenge runs no openssl, so an agent that is up answers it at once. */
+const CHALLENGE_TIMEOUT_MS = 10_000;
+
 /** Docker restart waits out the default 10s stop timeout. 30s leaves slack for the start and the response. */
 const RESTART_TIMEOUT_MS = 30_000;
 
@@ -190,7 +193,7 @@ async function fetchChallenge(
   try {
     response = await agentFetch(
       `${baseUrl}/tls/challenge`,
-      { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS) },
+      { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(CHALLENGE_TIMEOUT_MS) },
       { caCertPem: deps.caCertPem ?? null },
       fetchFn,
     );

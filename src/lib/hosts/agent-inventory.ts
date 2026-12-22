@@ -85,7 +85,7 @@ export type TlsEnrollmentStatus = z.infer<typeof zTlsEnrollmentStatus>;
 
 export type StoredTlsEnrollment = StoredRun<TlsEnrollmentResult>;
 
-/** The longest enrollment is about 10 minutes (two addresses, three attempts of two 30 s calls each, a 30 s restart, then eight polls), so a running row older than this belongs to no live enrollment. */
+/** The longest enrollment is about 6 minutes (two addresses, three attempts of a 10 s and a 30 s call each, a 30 s restart, then eight polls), so a running row older than this belongs to no live enrollment. */
 export const TLS_ENROLLMENT_STALE_AFTER_MS = 15 * 60_000;
 
 /** Names the run that already holds the host. */
