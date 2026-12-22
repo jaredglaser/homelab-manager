@@ -9,17 +9,10 @@ const isRoleMiddleware = (el) =>
 
 const HTTP_METHODS = ['GET', 'POST'];
 
-function namesMethod(createServerFnCall) {
-  const options = createServerFnCall.arguments[0];
-  if (options?.type !== 'ObjectExpression') return false;
-  if (options.properties.some((prop) => prop.type === 'SpreadElement')) return false;
-  return options.properties.some(
-    (prop) =>
-      !prop.computed &&
-      prop.key.name === 'method' &&
-      prop.value.type === 'Literal' &&
-      HTTP_METHODS.includes(prop.value.value),
-  );
+function namesMethod({ arguments: args }) {
+  if (args.length !== 1 || args[0].type !== 'ObjectExpression' || args[0].properties.length !== 1) return false;
+  const [{ computed, key, value }] = args[0].properties;
+  return !computed && key?.name === 'method' && HTTP_METHODS.includes(value.value);
 }
 
 function chainMiddleware(createServerFnCall) {
@@ -51,7 +44,7 @@ export const endpointAuthRule = {
       routeMissingAuth:
         'Route references no auth enforcement call (authenticateWsUpgrade, authenticateRequest, authMiddleware, requireRole as a call callee or argument). resolveUserFromCookie does not qualify because it resolves a user without rejecting. Add auth enforcement or disable this rule at the top of the file with the reason it is unauthenticated by design.',
       fnMissingMethod:
-        "createServerFn names no HTTP method. Pass { method: 'POST' } when the function changes anything (a row, a file, a key, a recorded health check), or { method: 'GET' } for a read. Write it as a plain string, with no spread in the options, because a spread can replace it.",
+        "createServerFn options must be exactly { method: 'POST' } when the function changes anything (a row, a file, a key, a recorded health check), or { method: 'GET' } for a read. Any other form can hide or replace the method that is sent.",
       fnMissingAuth:
         'createServerFn chain attaches no authMiddleware. Add it to .middleware([...]) or disable this rule on this line with the reason the function is unauthenticated by design.',
       fnMissingRole:

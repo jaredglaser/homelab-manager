@@ -222,6 +222,26 @@ ruleTester.run('endpoint-auth', endpointAuthRule, {
       errors: [{ messageId: 'fnMissingMethod' }],
     },
     {
+      name: 'a computed key next to the method',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST', [key]: 'GET' })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
+      name: 'a second options argument, which wins over the first',
+      filename: serverFnFile,
+      code: `
+        export const removeHost = createServerFn({ method: 'POST' }, { method: 'GET' })
+          .middleware([authMiddleware, roleMiddleware('admin')])
+          .handler(async () => remove());
+      `,
+      errors: [{ messageId: 'fnMissingMethod' }],
+    },
+    {
       name: 'a method written as const',
       filename: serverFnFile,
       code: `
