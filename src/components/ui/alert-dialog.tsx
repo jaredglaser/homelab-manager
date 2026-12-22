@@ -10,13 +10,17 @@ import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModa
  * Mirrors dialog.tsx styling.
  */
 
-type AlertDialogProps = ComponentProps<typeof AlertDialogPrimitive.Root> & ModalBusyProps;
+type AlertDialogProps = ComponentProps<typeof AlertDialogPrimitive.Root> &
+  ModalBusyProps & {
+    /** For a dialog the app opens by itself: it stays closed while any other modal on the page is open, and shows once that one closes. */
+    yieldToOtherModals?: boolean;
+  };
 
-function AlertDialog({ busy, onOpenChange, ...props }: Readonly<AlertDialogProps>) {
-  const root = useModalRoot({ kind: 'AlertDialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange });
+function AlertDialog({ busy, yieldToOtherModals = false, onOpenChange, ...props }: Readonly<AlertDialogProps>) {
+  const root = useModalRoot({ kind: 'AlertDialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange, yields: yieldToOtherModals });
   return (
     <ModalRootProvider value={root.value}>
-      <AlertDialogPrimitive.Root data-slot="alert-dialog" onOpenChange={root.onOpenChange} {...props} />
+      <AlertDialogPrimitive.Root data-slot="alert-dialog" onOpenChange={root.onOpenChange} {...props} open={yieldToOtherModals ? root.value.open : props.open} />
     </ModalRootProvider>
   );
 }

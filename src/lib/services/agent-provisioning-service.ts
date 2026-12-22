@@ -15,6 +15,9 @@ const IP_LOOKUP_TIMEOUT_MS = 3000;
 /** Enroll involves two openssl invocations on the agent. 30s bounds a hung agent. */
 const ENROLL_TIMEOUT_MS = 30_000;
 
+/** The challenge runs no openssl, so an agent that is up answers it at once. */
+const CHALLENGE_TIMEOUT_MS = 10_000;
+
 /** Docker restart waits out the default 10s stop timeout. 30s leaves slack for the start and the response. */
 const RESTART_TIMEOUT_MS = 30_000;
 
@@ -108,12 +111,12 @@ async function runProvisionHostTls(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new TlsProvisionFailure('invalid_request', `Agent URL must use http or https, got '${parsed.protocol}'`);
   }
-  const baseUrl = agentUrl.replace(/\/+$/, '');
   const pin = deps.caCertPem ?? null;
-  // The stored URL is tried first, then its plain-HTTP sibling. An agent serving no certificate
-  // listens on that scheme, and a pin the manager no longer holds cannot reach either one, so
-  // whichever answers is the one that enrolls.
-  const enrollmentCandidates = parsed.protocol === 'https:' ? [baseUrl, toPlainHttpUrl(parsed)] : [baseUrl];
+  const httpsUrl = toHttpsAgentUrl(parsed);
+  // HTTPS is tried first, then its plain-HTTP sibling. An agent serving no certificate listens on that
+  // scheme, and a pin the manager no longer holds cannot reach either one, so whichever answers is the
+  // one that enrolls. With no pin held, the HTTPS attempt fails here and sends nothing.
+  const enrollmentCandidates = [httpsUrl, toPlainHttpUrl(parsed)];
   // A URL like http://[::1]:9090 carries brackets in hostname. SANs take the bare literal.
   const hostname = parsed.hostname.replace(/^\[(.+)\]$/, '$1');
   const fetchFn = deps.fetchFn ?? fetch;
@@ -124,6 +127,7 @@ async function runProvisionHostTls(
 
   const enrolled = await enrollAgainstCandidates(
     enrollmentCandidates,
+    isTlsUrl(agentUrl),
     sans,
     hostName,
     deps,
@@ -131,10 +135,10 @@ async function runProvisionHostTls(
     sleepFn,
     pin !== null,
   );
-  const enrolledOverPlainHttp = enrolled.baseUrl !== baseUrl;
+  const enrolledOverPlainHttp = !isTlsUrl(enrolled.baseUrl);
   if (enrolledOverPlainHttp) {
     console.warn(
-      `[hosts] enrolled host '${hostName}' over plain HTTP: the agent served no certificate on ${baseUrl}, so the certificate it returned was accepted on first use.`,
+      `[hosts] enrolled host '${hostName}' over plain HTTP at ${enrolled.baseUrl}, so the certificate it returned was accepted on first use.`,
     );
   }
 
@@ -144,7 +148,6 @@ async function runProvisionHostTls(
     await requestRestart(enrolled.baseUrl, deps, fetchFn);
   }
 
-  const httpsUrl = toHttpsAgentUrl(parsed);
   const certPem = enrolled.certPem;
 
   let lastResult: HealthCheckOutcome = { healthy: false, error: 'Health check not attempted' };
@@ -191,7 +194,7 @@ async function fetchChallenge(
   try {
     response = await agentFetch(
       `${baseUrl}/tls/challenge`,
-      { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(ENROLL_TIMEOUT_MS) },
+      { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(CHALLENGE_TIMEOUT_MS) },
       { caCertPem: deps.caCertPem ?? null },
       fetchFn,
     );
@@ -210,8 +213,10 @@ async function fetchChallenge(
       `TLS enrollment failed: the agent refused the enrollment challenge (${detail.message}).`,
     );
   }
+  const unread = response.clone();
   const body = (await response.json().catch(() => null)) as { nonce?: unknown; tlsConfigured?: unknown } | null;
   if (typeof body?.nonce !== 'string' || body.nonce === '') {
+    await throwIfNotAnswering(unread, baseUrl, 'enrollment challenge');
     throw new TlsProvisionFailure(
       'unexpected_agent_response',
       'TLS enrollment failed: the agent returned no usable enrollment challenge.',
@@ -234,6 +239,14 @@ async function enrollCert(
   fetchFn: typeof fetch,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean }> {
   const nonce = await fetchChallenge(baseUrl, deps, fetchFn);
+  // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
+  // confirmation before anything is signed or changed, whichever address the host is stored with.
+  if (!isTlsUrl(baseUrl) && !deps.allowPlaintextEnrollment) {
+    throw new TlsProvisionFailure(
+      'plaintext_confirmation_required',
+      `Plaintext enrollment confirmation required: host '${hostName}' is serving plain HTTP, so the certificate it presents would be accepted on first use.`,
+    );
+  }
   const signature = await deps.signEnrollmentPayload(enrollmentPayload(nonce, hostName, sans));
   let response: Response;
   try {
@@ -351,7 +364,7 @@ export function isRestartConnectionLoss(err: unknown): boolean {
 
 /** Bun's fetch rejection when nothing is listening on the port yet: a TypeError carrying this code. */
 function isConnectionRefused(err: unknown): boolean {
-  return (err as { code?: unknown } | null)?.code === 'ConnectionRefused';
+  return (err as { code?: unknown } | null)?.code === 'ECONNREFUSED';
 }
 
 /** Transport failures worth another attempt here. A scheme mismatch falls through to the sibling URL instead. */
@@ -420,6 +433,10 @@ async function throwIfNotAnswering(response: Response, baseUrl: string, step: st
   throw new TlsProvisionFailure(failure.code, failure.detail);
 }
 
+function isNotTheAgent(err: unknown): boolean {
+  return err instanceof TlsProvisionFailure && (err.code === 'unexpected_redirect' || err.code === 'agent_not_answering');
+}
+
 interface AgentErrorDetail {
   message: string;
   /** The agent's machine-readable reason. Absent when it sent prose only, or a code this manager does not know. */
@@ -447,6 +464,7 @@ async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
  */
 async function enrollAgainstCandidates(
   candidates: string[],
+  givenHttps: boolean,
   sans: string[],
   hostName: string,
   deps: ProvisionHostTlsDeps,
@@ -455,23 +473,17 @@ async function enrollAgainstCandidates(
   pinHeld: boolean,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean; baseUrl: string }> {
   // A rotation restarts the agent for up to ~10s (docker stop + start), so an immediately following
-  // rotation can land inside that window and see the connection refused.
-  const ENROLL_RETRIES = 2;
+  // rotation can land inside that window and see the connection refused. Tries at 0, 2, 6 and 12s outlast it.
+  const ENROLL_RETRIES = 3;
   let sawUnverifiableCert = false;
-  for (const [index, candidate] of candidates.entries()) {
-    // The plaintext sibling only happens for a host the manager already knows, and it trusts whatever
-    // certificate comes back, so it needs an explicit confirmation before anything is changed.
-    if (index > 0 && !deps.allowPlaintextEnrollment) {
-      throw new TlsProvisionFailure(
-        'plaintext_confirmation_required',
-        `Plaintext enrollment confirmation required: host '${hostName}' is serving plain HTTP, so the certificate it presents would be accepted on first use.`,
-      );
-    }
+  for (const candidate of candidates) {
     for (let attempt = 0; ; attempt++) {
       try {
         const enrolled = await enrollCert(candidate, sans, hostName, deps, fetchFn);
         return { ...enrolled, baseUrl: candidate };
       } catch (err) {
+        // Another service on the plain-HTTP sibling says nothing about the stored https address, so the HTTPS failure stands.
+        if (givenHttps && !isTlsUrl(candidate) && isNotTheAgent(err)) break;
         if (!(err instanceof AgentChannelError)) throw err;
         if (isServedCertUnverifiable(err.cause)) sawUnverifiableCert = true;
         // Retry only a transient transport failure, read from the cause the wrapper would otherwise flatten.

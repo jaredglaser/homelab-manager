@@ -5,7 +5,7 @@ import type {
   RotateHostTlsResult,
   AgentInventoryEntry,
 } from '@/data/hosts/functions';
-import type { AgentUpdateStatus, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory';
+import type { AgentUpdateStatus, HostRunRefusalCode, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory';
 import { agentInventoryUpdates } from '@/lib/mock/live-updates';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -178,6 +178,11 @@ export function resetMockHostState(): void {
   mockCreatedHosts.clear();
 }
 
+function mockRunHolding(hostId: number): HostRunRefusalCode | null {
+  if (mockAgentUpdates.get(hostId)?.state === 'running') return 'update_already_running';
+  return mockTlsEnrollments.get(hostId)?.state === 'running' ? 'enrollment_already_running' : null;
+}
+
 async function publishAgentInventory(): Promise<void> {
   agentInventoryUpdates.emit({ entries: await listAgentsInventory(), sweptAt: new Date().toISOString() });
 }
@@ -186,9 +191,8 @@ export async function updateAgent(data: {
   hostId: number;
 }): Promise<UpdateAgentResult> {
   const at = new Date().toISOString();
-  if (mockAgentUpdates.get(data.hostId)?.state === 'running') {
-    return { hostId: data.hostId, at, healthy: false, code: 'update_already_running', message: '' };
-  }
+  const held = mockRunHolding(data.hostId);
+  if (held) return { hostId: data.hostId, at, healthy: false, code: held };
   mockAgentUpdates.set(data.hostId, { state: 'running', at });
   void publishAgentInventory();
   setTimeout(() => {
@@ -210,9 +214,8 @@ export async function rotateHostTls(data: {
   agentUrl?: string;
 }): Promise<RotateHostTlsResult> {
   const at = new Date().toISOString();
-  if (mockTlsEnrollments.get(data.hostId)?.state === 'running') {
-    return { hostId: data.hostId, at, started: false, code: 'enrollment_already_running' };
-  }
+  const held = mockRunHolding(data.hostId);
+  if (held) return { hostId: data.hostId, at, started: false, code: held };
   const created = mockCreatedHosts.get(data.hostId);
   const host = created ?? mockHosts.find((h) => h.id === data.hostId);
   const agentUrl = (data.agentUrl ?? host?.agentUrl ?? 'https://mock-host:9090').replace(/^http:/, 'https:');

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import {
   AlertDialog,
   AlertDialogContent,
@@ -10,19 +10,31 @@ import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
 interface ConfirmDialogProps {
+  ref?: Ref<HTMLDivElement>;
   open: boolean;
   title: string;
   description: ReactNode;
   confirmLabel: string;
   busy: boolean;
+  yieldToOtherModals?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-function ConfirmDialog({ open, title, description, confirmLabel, busy, onConfirm, onClose }: Readonly<ConfirmDialogProps>) {
+function ConfirmDialog({
+  ref,
+  open,
+  title,
+  description,
+  confirmLabel,
+  busy,
+  yieldToOtherModals,
+  onConfirm,
+  onClose,
+}: Readonly<ConfirmDialogProps>) {
   return (
-    <AlertDialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
-      <AlertDialogContent className="max-w-md">
+    <AlertDialog open={open} busy={busy} yieldToOtherModals={yieldToOtherModals} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
+      <AlertDialogContent ref={ref} className="max-w-md">
         <AlertDialogTitle>{title}</AlertDialogTitle>
         <AlertDialogDescription className="pb-5">{description}</AlertDialogDescription>
         <AlertDialogFooter>

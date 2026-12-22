@@ -2,8 +2,8 @@ import { useCallback, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listAgentsInventory, rotateHostTls, updateAgent } from '@/data/hosts/functions'
 import type { AgentInventoryEntry, RotateHostTlsResult, UpdateAgentResult } from '@/data/hosts/functions'
-import type { AgentRowFeedback, AgentUpdateResult, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
-import { ENROLLMENT_START_FAILED_MESSAGE, enrollmentRowFeedback, type EndedTlsEnrollment } from '@/lib/hosts/enrollment-feedback'
+import type { AgentRowFeedback, AgentUpdateResult, HostRunRefusalCode, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import { ENROLLMENT_START_FAILED_MESSAGE, enrollmentRowFeedback, hostRunRefusalMessage, type EndedTlsEnrollment } from '@/lib/hosts/enrollment-feedback'
 import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
 import { DASHBOARD_UNREACHABLE_MESSAGE, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
@@ -23,11 +23,15 @@ export const AGENT_UPDATE_INTERRUPTED_MESSAGE =
 export const AGENT_UPDATE_ERRORED_MESSAGE =
   "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
 
+function isRunRefusal(value: object): value is { code: HostRunRefusalCode } {
+  return 'code' in value && (value.code === 'update_already_running' || value.code === 'enrollment_already_running')
+}
+
 function isUpdateResult(value: unknown): value is UpdateAgentResult {
   if (typeof value !== 'object' || value === null || !('healthy' in value)) return false
   if (!('at' in value) || typeof value.at !== 'string') return false
   if (value.healthy === true) return 'outcome' in value && value.outcome === 'started'
-  return value.healthy === false && 'code' in value && value.code === 'update_already_running'
+  return value.healthy === false && isRunRefusal(value)
 }
 
 function describeUpdateResult(result: AgentUpdateResult): AgentRowFeedback {
@@ -75,7 +79,7 @@ function isEnrollmentStart(value: unknown): value is RotateHostTlsResult {
   if (typeof value !== 'object' || value === null || !('started' in value)) return false
   if (!('at' in value) || typeof value.at !== 'string') return false
   if (value.started === true) return true
-  return value.started === false && 'code' in value && value.code === 'enrollment_already_running'
+  return value.started === false && isRunRefusal(value)
 }
 
 /** The host cannot work until someone acts on this result: an unverified host whose verification did not succeed, or an agent waiting for the plain HTTP confirmation. */
@@ -100,6 +104,10 @@ function endedEnrollment(entry: AgentInventoryEntry, startedAt: string): EndedTl
   return enrollment
 }
 
+function hasEndedUpdate(entry: AgentInventoryEntry, after: string): boolean {
+  return entry.update !== null && entry.update.state !== 'running' && entry.update.at > after
+}
+
 function newest(...candidates: (TimedFeedback | null | undefined)[]): TimedFeedback | undefined {
   let shown: TimedFeedback | undefined
   for (const candidate of candidates) {
@@ -114,8 +122,10 @@ export interface EnrollmentOptions {
   acceptPlaintextEnrollment?: boolean
 }
 
-/** `ended` settles with the run's end from the live host list. It never settles for a host removed mid-run. */
-export type EnrollmentStart = { started: true; ended: Promise<EndedTlsEnrollment> } | { started: false }
+/** `ended` settles from the live host list with the end of the run that holds the host, null when that is an agent update. It never settles for a host removed mid-run. */
+export type EnrollmentStart =
+  | { started: true; ended: Promise<EndedTlsEnrollment> }
+  | { started: false; refusal: string; ended: Promise<EndedTlsEnrollment | null> }
 
 type RunKey = 'update' | 'enrollment'
 
@@ -173,21 +183,16 @@ export function useAgentInventory(): AgentInventoryState {
   const startedHereRef = useRef<Partial<Record<number, string>>>({})
   const [startingEnrollmentByHost, setStartingEnrollmentByHost] = useState<Partial<Record<number, true>>>({})
   const [enrollmentBaselineByHost, setEnrollmentBaselineByHost] = useState<Partial<Record<number, string | null>>>({})
-  const enrollmentWaitersRef = useRef(new Map<number, { startedAt: string; resolve: (end: EndedTlsEnrollment) => void }>())
+  const runWaitersRef = useRef(new Set<(entries: AgentInventoryEntry[]) => boolean>())
 
   const recordBaseline = useCallback((entries: AgentInventoryEntry[]) => {
     setBaselineByHost((prev) => withUnseenBaselines(prev, entries, 'update'))
     setEnrollmentBaselineByHost((prev) => withUnseenBaselines(prev, entries, 'enrollment'))
   }, [])
 
-  const settleEnrollmentWaiters = useCallback((entries: AgentInventoryEntry[]) => {
-    for (const [hostId, waiter] of enrollmentWaitersRef.current) {
-      // A host missing from one snapshot may only be missing from a stale one, so it never counts as an end.
-      const entry = entries.find((candidate) => candidate.id === hostId)
-      const end = entry && endedEnrollment(entry, waiter.startedAt)
-      if (end === undefined) continue
-      enrollmentWaitersRef.current.delete(hostId)
-      waiter.resolve(end)
+  const settleRunWaiters = useCallback((entries: AgentInventoryEntry[]) => {
+    for (const settle of runWaitersRef.current) {
+      if (settle(entries)) runWaitersRef.current.delete(settle)
     }
   }, [])
 
@@ -197,7 +202,7 @@ export function useAgentInventory(): AgentInventoryState {
     queryFn: async () => {
       const entries = await listAgentsInventory()
       recordBaseline(entries)
-      settleEnrollmentWaiters(entries)
+      settleRunWaiters(entries)
       return entries
     },
   })
@@ -208,7 +213,7 @@ export function useAgentInventory(): AgentInventoryState {
       (snapshot: { entries: AgentInventoryEntry[] }) => {
         recordBaseline(snapshot.entries)
         queryClient.setQueryData(AGENTS_INVENTORY_QUERY_KEY, snapshot.entries)
-        settleEnrollmentWaiters(snapshot.entries)
+        settleRunWaiters(snapshot.entries)
         for (const entry of snapshot.entries) {
           const startedAt = startedHereRef.current[entry.id]
           const toast = startedAt === undefined ? undefined : endedUpdateToast(entry, startedAt)
@@ -217,7 +222,7 @@ export function useAgentInventory(): AgentInventoryState {
           if (toast !== null) showToast(toast, 'error')
         }
       },
-      [queryClient, recordBaseline, settleEnrollmentWaiters, showToast],
+      [queryClient, recordBaseline, settleRunWaiters, showToast],
     ),
     serviceErrorMessage: 'Agent inventory stream unavailable',
   })
@@ -267,7 +272,7 @@ export function useAgentInventory(): AgentInventoryState {
         return
       }
       void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-      const message = updateFailureMessage(result.code, result.message)
+      const message = hostRunRefusalMessage(result.code)
       setLocal(hostId, { severity: 'error', message, at: result.at })
       showToast(message, 'error')
     },
@@ -279,26 +284,44 @@ export function useAgentInventory(): AgentInventoryState {
     },
   })
 
+  function waitForEnd<End>(hostId: number, endOf: (entry: AgentInventoryEntry) => End | undefined): Promise<End> {
+    return new Promise((resolve) => {
+      const settle = (entries: AgentInventoryEntry[]) => {
+        // A host missing from one snapshot may only be missing from a stale one, so it never counts as an end.
+        const entry = entries.find((candidate) => candidate.id === hostId)
+        const end = entry && endOf(entry)
+        if (end === undefined) return false
+        resolve(end)
+        return true
+      }
+      runWaitersRef.current.add(settle)
+    })
+  }
+
   async function enroll(hostId: number, options: EnrollmentOptions = {}): Promise<EnrollmentStart> {
     setStartingEnrollmentByHost((prev) => ({ ...prev, [hostId]: true }))
     setLocalByHost((prev) => without(prev, hostId))
     const shownAt = currentEntry(hostId)?.enrollment?.at ?? null
+    const shownUpdateAt = currentEntry(hostId)?.update?.at ?? ''
     setEnrollmentBaselineByHost((prev) => ({ ...prev, [hostId]: shownAt }))
     try {
       const result = await rotateHostTls({ data: { hostId, ...options } })
       // The fetcher resolves a non-Start response (a proxy or login page) as the result instead of rejecting.
       if (!isEnrollmentStart(result)) throw new Error('The enrollment call answered with something other than a start result', { cause: result })
-      if (!result.started) return { started: false }
-      const ended = new Promise<EndedTlsEnrollment>((resolve) => {
-        enrollmentWaitersRef.current.set(hostId, { startedAt: result.at, resolve })
-      })
-      // The result can reach this tab on the live channel before this answer does.
-      const entries = queryClient.getQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY)
-      const current = entries?.find((entry) => entry.id === hostId)
-      if (current && endedEnrollment(current, result.at) === undefined) {
-        queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
+      if (!result.started) {
+        void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
+        const refusal = hostRunRefusalMessage(result.code)
+        // The refusal carries no start time for the run that holds the host, which ends after whatever this tab showed at the press.
+        if (result.code === 'enrollment_already_running') {
+          return { started: false, refusal, ended: waitForEnd(hostId, (entry) => endedEnrollment(entry, shownAt ?? '')) }
+        }
+        setLocal(hostId, { severity: 'error', message: refusal, at: result.at })
+        return { started: false, refusal, ended: waitForEnd(hostId, (entry) => (hasEndedUpdate(entry, shownUpdateAt) ? null : undefined)) }
       }
-      if (entries) settleEnrollmentWaiters(entries)
+      const ended = waitForEnd(hostId, (entry) => endedEnrollment(entry, result.at))
+      const entries = queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
+      // The result can reach this tab on the live channel before this answer does.
+      if (entries) settleRunWaiters(entries)
       return { started: true, ended }
     } catch (err) {
       // A refused value is shown under its field by the form that sent it.

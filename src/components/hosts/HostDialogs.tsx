@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -41,23 +42,31 @@ export function plaintextEnrollMessage(hostName: string): string {
 }
 
 interface PlaintextEnrollDialogProps {
-  open: boolean
-  hostName: string
-  onConfirm: () => void
-  onClose: () => void
+  /** The host to ask about next, or null when there is nothing to ask. */
+  host: { id: number; name: string } | null
+  onConfirm: (host: { id: number; name: string }) => void
+  onClose: (host: { id: number; name: string }) => void
 }
 
-export function PlaintextEnrollDialog({ open, hostName, onConfirm, onClose }: PlaintextEnrollDialogProps) {
+export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnrollDialogProps) {
+  const [popup, setPopup] = useState<HTMLElement | null>(null)
+  const [asked, setAsked] = useState(host)
+  // The host only changes once the popup is gone, so a click meant for one host never consents for the next.
+  if (popup === null && asked?.id !== host?.id) setAsked(host)
+  const asking = asked?.id === host?.id ? host : null
+
   return (
     <ConfirmDialog
-      open={open}
+      ref={setPopup}
+      open={asking !== null}
+      yieldToOtherModals
       title={PLAINTEXT_ENROLL_TITLE}
-      description={plaintextEnrollMessage(hostName)}
+      description={asked && plaintextEnrollMessage(asked.name)}
       confirmLabel={PLAINTEXT_ENROLL_CONFIRM_LABEL}
       // Confirming closes this and the enrollment runs in the background, so nothing here is ever in flight.
       busy={false}
-      onConfirm={onConfirm}
-      onClose={onClose}
+      onConfirm={() => { if (asking) onConfirm(asking) }}
+      onClose={() => { if (asking) onClose(asking) }}
     />
   )
 }

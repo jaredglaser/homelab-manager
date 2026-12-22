@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useState, type ReactNode, type Ref } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 
 type ModalKind = 'Dialog' | 'AlertDialog' | 'Sheet';
 
@@ -6,6 +6,7 @@ interface ModalEntry {
   kind: ModalKind;
   open: boolean;
   order: number;
+  yields: boolean;
 }
 
 interface ModalRoot {
@@ -18,6 +19,24 @@ const entries = new Map<string, ModalEntry>();
 const popups = new Map<string, HTMLElement>();
 const reported = new Set<string>();
 const sequence = { last: 0 };
+const registryListeners = new Set<() => void>();
+
+function subscribeToRegistry(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => registryListeners.delete(listener);
+}
+
+function notifyRegistry(): void {
+  for (const listener of registryListeners) listener();
+}
+
+/** Two yielding modals ignore each other, or each would close and reopen for the other forever. */
+function anotherModalOpen(id: string): boolean {
+  for (const [otherId, other] of entries) {
+    if (otherId !== id && other.open && !other.yields) return true;
+  }
+  return false;
+}
 
 const ModalRootContext = createContext<ModalRoot | null>(null);
 const ModalBusyContext = createContext(false);
@@ -59,21 +78,25 @@ interface RootOptions<D extends CloseDetails> {
   open: boolean | undefined;
   defaultOpen: boolean | undefined;
   onOpenChange: ((open: boolean, details: D) => void) | undefined;
+  yields?: boolean;
 }
 
-export function useModalRoot<D extends CloseDetails>({ kind, busy, open, defaultOpen, onOpenChange }: RootOptions<D>) {
+export function useModalRoot<D extends CloseDetails>({ kind, busy, open, defaultOpen, onOpenChange, yields = false }: RootOptions<D>) {
   const id = useId();
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
-  const isOpen = open ?? uncontrolledOpen;
+  const blocked = useSyncExternalStore(subscribeToRegistry, () => yields && anotherModalOpen(id), () => false);
+  const isOpen = (open ?? uncontrolledOpen) && !blocked;
 
   useLayoutEffect(() => {
     sequence.last += 1;
-    entries.set(id, { kind, open: isOpen, order: sequence.last });
+    entries.set(id, { kind, open: isOpen, order: sequence.last, yields });
     if (!isOpen) reported.delete(id);
+    notifyRegistry();
     return () => {
       entries.delete(id);
+      notifyRegistry();
     };
-  }, [id, kind, isOpen]);
+  }, [id, kind, isOpen, yields]);
 
   const guarded = guardOpenChange(busy, onOpenChange);
   const handleOpenChange = (next: boolean, details: D) => {

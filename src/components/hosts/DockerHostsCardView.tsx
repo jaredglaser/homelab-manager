@@ -64,7 +64,7 @@ export interface DockerHostsCardViewProps {
   /** The host whose agent answered Rotate TLS over plain HTTP, waiting for the operator's answer. */
   plaintextConfirmHost: { id: number; name: string } | null
   onConfirmPlaintextEnrollment: (host: { id: number; name: string }) => void
-  onCancelPlaintextEnrollment: () => void
+  onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void
 }
 
 export interface AgentChannelBuckets {
@@ -328,11 +328,9 @@ export function DockerHostsCardView({
         onClose={() => setRemoveTarget(null)}
       />
 
-      {/* One modal at a time: the question waits until the dialog the operator opened meanwhile is closed. */}
       <PlaintextEnrollDialog
-        open={plaintextConfirmHost !== null && addDialog === null && editTarget === null && removeTarget === null && keypairTarget === null}
-        hostName={plaintextConfirmHost?.name ?? ''}
-        onConfirm={() => { if (plaintextConfirmHost) onConfirmPlaintextEnrollment(plaintextConfirmHost) }}
+        host={plaintextConfirmHost}
+        onConfirm={onConfirmPlaintextEnrollment}
         onClose={onCancelPlaintextEnrollment}
       />
 

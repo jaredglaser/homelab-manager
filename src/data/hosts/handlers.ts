@@ -1,4 +1,4 @@
-import type { ManagedHost, HostHealthVerdict, HostRepository, SettledAgentUpdate, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
+import type { ManagedHost, HostHealthVerdict, HostRepository, RunsLiveSince, SettledAgentUpdate, SettledRun, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
 import { toHostListItem, getAgentImage } from '@/lib/hosts/host-utils';
 import { MissingAgentKeypairError, missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
@@ -12,7 +12,7 @@ import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine }
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
-import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult, type TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
+import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult, type HostRunRefusalCode, type TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
 import type { JWK } from 'jose';
 
 export type { HostListItem } from '@/lib/hosts/host-utils';
@@ -47,7 +47,7 @@ export type HealthCheckResult = HostOperationResult;
 /** The update itself reports on the host row. `at` orders this answer against the row's own `at`. */
 export type UpdateAgentResult = { hostId: number; at: string } & (
   | { healthy: true; outcome: 'started' }
-  | { healthy: false; code: 'update_already_running'; message: string }
+  | { healthy: false; code: HostRunRefusalCode }
 );
 
 function readUpdateRefusal(response: Response, body: string): { code: UpdateFailureCode; message: string } {
@@ -91,9 +91,9 @@ export interface HostRepo {
   updateLastSweptAt(id: number, at: Date): Promise<void>;
   updateAgentInfo(id: number, fields: { version?: string; image?: string | null; imageTag?: string | null; imageDigest?: string | null; outOfDate?: boolean }): Promise<void>;
   update(id: number, fields: { name?: string; agentUrl?: string; capabilities?: { docker?: boolean; zfs?: boolean } }): Promise<ManagedHost>;
-  claimAgentUpdate(id: number, startedAt: Date, runningBefore: Date): Promise<boolean>;
+  claimAgentUpdate(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean>;
   settleAgentUpdate(id: number, startedAt: Date, settled: SettledAgentUpdate, at: Date): Promise<void>;
-  claimTlsEnrollment(id: number, startedAt: Date, runningBefore: Date): Promise<boolean>;
+  claimTlsEnrollment(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean>;
   settleTlsEnrollment(id: number, startedAt: Date, settled: SettledTlsEnrollment, at: Date): Promise<void>;
 }
 
@@ -297,108 +297,82 @@ export async function handleCreatePendingHost(
   };
 }
 
-/** The enrollment itself reports on the host row. `at` orders this answer against the row's own `at`. */
-export type RotateHostTlsResult = { hostId: number; at: string } & (
-  | { started: true }
-  | { started: false; code: 'enrollment_already_running' }
-);
-
-export type RotateHostTlsDeps = HostHandlerDeps & {
-  checkHealth: CheckHealthDep;
-  provisionTls: (
-    hostName: string,
-    agentUrl: string,
-    options: { allowPlaintextEnrollment: boolean },
-  ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean }>;
+export type HostRunDeps = HostHandlerDeps & {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
-  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear an enrollment this process never ran. */
+  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear a run this process never started. */
   processStartedAt?: Date;
   runDetached?: (task: () => Promise<void>) => void;
 };
 
-/**
- * Starts TLS provisioning for a host and returns: the Add Host wizard's first contact, or a re-run
- * for an enrolled host. The run can take minutes, longer than a reverse proxy holds a silent request
- * open, so its result is recorded on the host row and reaches the page on the inventory channel.
- *
- * An explicit `agentUrl` re-points the host: provisioning runs against it, and only a successful run
- * (which flips the URL to https) is persisted. A failed attempt never writes, so a bad address cannot
- * clobber a working one, and it leaves the host record and its enrolled keypair untouched.
- */
-export async function handleRotateHostTls(
-  deps: RotateHostTlsDeps,
-  data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
-): Promise<RotateHostTlsResult> {
-  const now = deps.now ?? (() => new Date());
-  const host = await deps.repo.findById(data.hostId);
-  if (!host) throw new Error(`Host with id ${data.hostId} not found`);
+const HOST_RUNS = {
+  agentUpdate: { what: 'agent update', staleAfterMs: AGENT_UPDATE_STALE_AFTER_MS, refusal: 'update_already_running' },
+  tlsEnrollment: { what: 'certificate enrollment', staleAfterMs: TLS_ENROLLMENT_STALE_AFTER_MS, refusal: 'enrollment_already_running' },
+} as const satisfies Record<keyof RunsLiveSince, { what: string; staleAfterMs: number; refusal: HostRunRefusalCode }>;
 
-  const startedAt = now();
+type HostRunKind = keyof typeof HOST_RUNS;
+const MAX_CLAIM_ATTEMPTS = 6;
+const HOST_RUN_KINDS = ['agentUpdate', 'tlsEnrollment'] as const satisfies readonly HostRunKind[];
+type HostRunStart = { at: string; started: true } | { at: string; started: false; code: HostRunRefusalCode };
+
+interface HostRun<Result> {
+  kind: HostRunKind;
+  claim: (startedAt: Date, liveSince: RunsLiveSince) => Promise<boolean>;
+  execute: (host: ManagedHost) => Promise<Result>;
+  settle: (startedAt: Date, settled: SettledRun<Result>, at: Date) => Promise<void>;
+}
+
+/** Claims the host for one run, starts it detached and returns. Only one run of either kind holds a host at a time. */
+async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: HostRun<Result>): Promise<HostRunStart> {
+  const { what, staleAfterMs } = HOST_RUNS[run.kind];
+  const now = deps.now ?? (() => new Date());
+  const { name } = await requireHost(deps, hostId);
+
   const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  const runningBefore = new Date(Math.max(startedAt.getTime() - TLS_ENROLLMENT_STALE_AFTER_MS, processStartedAt.getTime()));
-  if (!(await deps.repo.claimTlsEnrollment(host.id, startedAt, runningBefore))) {
-    return { hostId: host.id, at: startedAt.toISOString(), started: false, code: 'enrollment_already_running' };
-  }
+  /** Null when nothing holds the host any more: the run in the way ended before the row was read again. */
+  const tryClaim = async (): Promise<{ startedAt: Date; refusal?: HostRunRefusalCode } | null> => {
+    const startedAt = now();
+    const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
+    const liveSince: RunsLiveSince = { agentUpdate: liveSinceFor('agentUpdate'), tlsEnrollment: liveSinceFor('tlsEnrollment') };
+    if (await run.claim(startedAt, liveSince)) return { startedAt };
+    const held = await requireHost(deps, hostId);
+    const holder = HOST_RUN_KINDS.find((kind) => {
+      const other = held[kind];
+      return other?.state === 'running' && other.at >= liveSince[kind];
+    });
+    return holder ? { startedAt, refusal: HOST_RUNS[holder].refusal } : null;
+  };
+  let attempt: Awaited<ReturnType<typeof tryClaim>> = null;
+  for (let tries = 0; !attempt && tries < MAX_CLAIM_ATTEMPTS; tries++) attempt = await tryClaim();
+  // A refusal here would name a run that never reports an end, and the page would wait for it.
+  if (!attempt) throw new Error(`Could not claim ${name} for the ${what}: other runs kept starting and ending`);
+  const { startedAt, refusal } = attempt;
+  const at = startedAt.toISOString();
+  if (refusal) return { at, started: false, code: refusal };
 
   const runDetached = deps.runDetached ?? ((task) => void task());
   runDetached(async () => {
-    let settled: SettledTlsEnrollment;
+    let settled: SettledRun<Result>;
     try {
-      settled = { state: 'done', result: await runTlsEnrollment(deps, host, data) };
+      // Read again under the claim: a run that ended just before it may have verified the host or moved its address.
+      settled = { state: 'done', result: await run.execute(await requireHost(deps, hostId)) };
     } catch (err) {
-      console.error(`[hosts] The certificate enrollment on ${host.name} crashed:`, err);
+      console.error(`[hosts] The ${what} on ${name} crashed:`, err);
       settled = { state: 'errored' };
     }
-    await settleRun(
-      { sleep: deps.sleep, hostName: host.name, what: 'certificate enrollment', staleAfterMs: TLS_ENROLLMENT_STALE_AFTER_MS },
-      // The page tells this run's end from an earlier result by its time, so a run that fails at once must not end in the millisecond it started.
-      () => deps.repo.settleTlsEnrollment(host.id, startedAt, settled, new Date(Math.max(now().getTime(), startedAt.getTime() + 1))),
+    // The page tells this run's end from an earlier result by its time, so a run that fails at once must not end in the millisecond it started.
+    await settleRun({ sleep: deps.sleep, hostName: name, what, staleAfterMs }, () =>
+      run.settle(startedAt, settled, new Date(Math.max(now().getTime(), startedAt.getTime() + 1))),
     );
   });
-  return { hostId: host.id, at: startedAt.toISOString(), started: true };
+  return { at, started: true };
 }
 
-/** Expected failures are the run's result, so the row maps a code to its fix instead of matching on prose. A bug still throws. */
-async function runTlsEnrollment(
-  deps: RotateHostTlsDeps,
-  host: ManagedHost,
-  data: { agentUrl?: string; acceptPlaintextEnrollment?: boolean },
-): Promise<TlsEnrollmentResult> {
-  // A host the wizard is still enrolling has no established trust to protect, so it confirms by existing.
-  const firstVerification = host.status === 'pending';
-  const allowPlaintextEnrollment = firstVerification || data.acceptPlaintextEnrollment === true;
-  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean };
-  try {
-    provisioned = await deps.provisionTls(host.name, data.agentUrl ?? host.agentUrl, { allowPlaintextEnrollment });
-  } catch (err) {
-    if (err instanceof TlsProvisionFailure) return { ok: false, code: err.code, message: err.message };
-    // The manager has no keypair to sign with, which is the one failure that names a control in the UI.
-    if (err instanceof MissingAgentKeypairError) return { ok: false, code: 'no_keypair', message: err.message };
-    throw err;
-  }
-  await deps.repo.update(host.id, { agentUrl: provisioned.agentUrl });
-  await reprobeAfterRepair(deps, host.id);
-  return {
-    ok: true,
-    agentUrl: provisioned.agentUrl,
-    enrolledOverPlainHttp: provisioned.enrolledOverPlainHttp === true,
-    firstVerification,
-  };
+async function requireHost(deps: HostHandlerDeps, hostId: number): Promise<ManagedHost> {
+  const host = await deps.repo.findById(hostId);
+  if (!host) throw new Error(`Host with id ${hostId} not found`);
+  return host;
 }
-
-export type UpdateAgentDeps = HostHandlerDeps & {
-  getSigner: (hostname: string) => Promise<() => Promise<string>>;
-  checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
-  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
-  /** Pinned TLS certificate lookup. Without it, https agent URLs refuse to connect. */
-  getCaCert?: (hostname: string) => Promise<string | null>;
-  sleep?: (ms: number) => Promise<void>;
-  now?: () => Date;
-  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear an update this process never ran. */
-  processStartedAt?: Date;
-  runDetached?: (task: () => Promise<void>) => void;
-};
 
 const SETTLE_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
@@ -423,34 +397,92 @@ async function settleRun(
   }
 }
 
+/** The enrollment itself reports on the host row. `at` orders this answer against the row's own `at`. */
+export type RotateHostTlsResult = { hostId: number; at: string } & (
+  | { started: true }
+  | { started: false; code: HostRunRefusalCode }
+);
+
+export type RotateHostTlsDeps = HostRunDeps & {
+  checkHealth: CheckHealthDep;
+  provisionTls: (
+    hostName: string,
+    agentUrl: string,
+    options: { allowPlaintextEnrollment: boolean },
+  ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean }>;
+};
+
+/**
+ * Starts TLS provisioning for a host and returns: the Add Host wizard's first contact, or a re-run
+ * for an enrolled host. The run can take minutes, longer than a reverse proxy holds a silent request
+ * open, so its result is recorded on the host row and reaches the page on the inventory channel.
+ *
+ * An explicit `agentUrl` re-points the host: provisioning runs against it, and only a successful run
+ * (which flips the URL to https) is persisted. A failed attempt never writes, so a bad address cannot
+ * clobber a working one, and it leaves the host record and its enrolled keypair untouched.
+ */
+export async function handleRotateHostTls(
+  deps: RotateHostTlsDeps,
+  data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
+): Promise<RotateHostTlsResult> {
+  const start = await startHostRun<TlsEnrollmentResult>(deps, data.hostId, {
+    kind: 'tlsEnrollment',
+    claim: (startedAt, liveSince) => deps.repo.claimTlsEnrollment(data.hostId, startedAt, liveSince),
+    execute: (host) => runTlsEnrollment(deps, host, data),
+    settle: (startedAt, settled, endedAt) => deps.repo.settleTlsEnrollment(data.hostId, startedAt, settled, endedAt),
+  });
+  return { hostId: data.hostId, ...start };
+}
+
+/** Expected failures are the run's result, so the row maps a code to its fix instead of matching on prose. A bug still throws. */
+async function runTlsEnrollment(
+  deps: RotateHostTlsDeps,
+  host: ManagedHost,
+  data: { agentUrl?: string; acceptPlaintextEnrollment?: boolean },
+): Promise<TlsEnrollmentResult> {
+  // A host the wizard is still enrolling has no established trust to protect, so it confirms by existing.
+  const firstVerification = host.status === 'pending';
+  const allowPlaintextEnrollment = firstVerification || data.acceptPlaintextEnrollment === true;
+  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean };
+  try {
+    provisioned = await deps.provisionTls(host.name, data.agentUrl ?? host.agentUrl, { allowPlaintextEnrollment });
+  } catch (err) {
+    // The manager has no keypair to sign with, which is the one failure that names a control in the UI.
+    const code = err instanceof TlsProvisionFailure ? err.code : err instanceof MissingAgentKeypairError ? 'no_keypair' : null;
+    if (code === null || !(err instanceof Error)) throw err;
+    // The row's copy leaves the detail out for most codes, so this line is the only place it shows.
+    console.error(`[hosts] The certificate enrollment on ${host.name} failed, ${code}: ${singleLine(err.message)}`);
+    return { ok: false, code, message: err.message };
+  }
+  await deps.repo.update(host.id, { agentUrl: provisioned.agentUrl });
+  await reprobeAfterRepair(deps, host.id);
+  return {
+    ok: true,
+    agentUrl: provisioned.agentUrl,
+    enrolledOverPlainHttp: provisioned.enrolledOverPlainHttp === true,
+    firstVerification,
+  };
+}
+
+export type UpdateAgentDeps = HostRunDeps & {
+  getSigner: (hostname: string) => Promise<() => Promise<string>>;
+  checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
+  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
+  /** Pinned TLS certificate lookup. Without it, https agent URLs refuse to connect. */
+  getCaCert?: (hostname: string) => Promise<string | null>;
+};
+
 // Scoped to this host's agentUrl. Never touches any other host.
 export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: number }): Promise<UpdateAgentResult> {
-  const now = deps.now ?? (() => new Date());
-  const host = await deps.repo.findById(data.hostId);
-  if (!host) throw new Error(`Host with id ${data.hostId} not found`);
-
-  const startedAt = now();
-  const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  const runningBefore = new Date(Math.max(startedAt.getTime() - AGENT_UPDATE_STALE_AFTER_MS, processStartedAt.getTime()));
-  if (!(await deps.repo.claimAgentUpdate(host.id, startedAt, runningBefore))) {
-    return { hostId: host.id, at: startedAt.toISOString(), healthy: false, code: 'update_already_running', message: '' };
-  }
-
-  const runDetached = deps.runDetached ?? ((task) => void task());
-  runDetached(async () => {
-    let settled: SettledAgentUpdate;
-    try {
-      settled = { state: 'done', result: await runAgentUpdate(deps, host) };
-    } catch (err) {
-      console.error(`[hosts] The agent update on ${host.name} crashed:`, err);
-      settled = { state: 'errored' };
-    }
-    await settleRun(
-      { sleep: deps.sleep, hostName: host.name, what: 'agent update', staleAfterMs: AGENT_UPDATE_STALE_AFTER_MS },
-      () => deps.repo.settleAgentUpdate(host.id, startedAt, settled, now()),
-    );
+  const start = await startHostRun<AgentUpdateResult>(deps, data.hostId, {
+    kind: 'agentUpdate',
+    claim: (startedAt, liveSince) => deps.repo.claimAgentUpdate(data.hostId, startedAt, liveSince),
+    execute: (host) => runAgentUpdate(deps, host),
+    settle: (startedAt, settled, endedAt) => deps.repo.settleAgentUpdate(data.hostId, startedAt, settled, endedAt),
   });
-  return { hostId: host.id, at: startedAt.toISOString(), healthy: true, outcome: 'started' };
+  return start.started
+    ? { hostId: data.hostId, at: start.at, healthy: true, outcome: 'started' }
+    : { hostId: data.hostId, at: start.at, healthy: false, code: start.code };
 }
 
 async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {

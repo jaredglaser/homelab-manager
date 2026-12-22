@@ -54,15 +54,11 @@ async function startHostRunRecovery(): Promise<void> {
   const dbClient = await dbm.getClient(loadDatabaseConfig());
   const repo = new HostRepository(dbClient.getPool());
   const processStartedAt = new Date(performance.timeOrigin);
-  const recoveries = {
-    'Agent update': recoverInterruptedAgentUpdates(repo, processStartedAt),
-    'Certificate enrollment': recoverInterruptedTlsEnrollments(repo, processStartedAt),
-  };
-  const outcomes = await Promise.allSettled(Object.values(recoveries));
-  Object.keys(recoveries).forEach((label, i) => {
-    const outcome = outcomes[i];
-    if (outcome.status === 'rejected') console.error(`[Server] ${label} recovery failed:`, outcome.reason);
-  });
+  const logFailure = (what: string) => (err: unknown) => console.error(`[Server] ${what} recovery failed:`, err);
+  await Promise.all([
+    recoverInterruptedAgentUpdates(repo, processStartedAt).catch(logFailure('Agent update')),
+    recoverInterruptedTlsEnrollments(repo, processStartedAt).catch(logFailure('Certificate enrollment')),
+  ]);
 }
 
 async function startGitTokenHashBackfill(): Promise<void> {

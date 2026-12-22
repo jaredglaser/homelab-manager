@@ -1,5 +1,6 @@
-import { describe, it, expect, mock } from 'bun:test'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
+import { describe, it, expect, mock, spyOn } from 'bun:test'
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import {
@@ -405,7 +406,7 @@ describe('EditDialog', () => {
 
   it('does not render when open is false', () => {
     render(<EditDialog {...defaultProps} open={false} />)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('resets fields when host prop changes', () => {
@@ -420,10 +421,13 @@ describe('EditDialog', () => {
 })
 
 describe('PlaintextEnrollDialog', () => {
-  function renderDialog(overrides?: Partial<Parameters<typeof PlaintextEnrollDialog>[0]>) {
-    const props = { open: true, hostName: 'server1', onConfirm: mock(() => undefined), onClose: mock(() => undefined), ...overrides }
-    render(<PlaintextEnrollDialog {...props} />)
-    return props
+  const server1 = { id: 1, name: 'server1' }
+  const server2 = { id: 2, name: 'server2' }
+
+  function renderDialog(host: typeof server1 | null = server1) {
+    const props = { host, onConfirm: mock(() => undefined), onClose: mock(() => undefined) }
+    const view = render(<PlaintextEnrollDialog {...props} />)
+    return { ...props, ask: (next: typeof server1 | null) => view.rerender(<PlaintextEnrollDialog {...props} host={next} />) }
   }
 
   it('asks the question in words that say what trusting plain HTTP means', () => {
@@ -447,7 +451,48 @@ describe('PlaintextEnrollDialog', () => {
     const props = renderDialog()
     await user.click(screen.getByRole('button', { name: PLAINTEXT_ENROLL_CONFIRM_LABEL }))
     expect(props.onConfirm).toHaveBeenCalledTimes(1)
+    expect(props.onConfirm).toHaveBeenCalledWith(server1)
     expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes on its host before it asks about the next one, and its buttons answer for neither while it fades out', async () => {
+    let fadedOut!: () => void
+    const fade = { finished: new Promise<void>((resolve) => { fadedOut = resolve }), playState: 'running', pending: false, effect: null }
+    const getAnimations = spyOn(Element.prototype, 'getAnimations').mockImplementation(() => [fade as unknown as Animation])
+    globalThis.BASE_UI_ANIMATIONS_DISABLED = false
+    try {
+      const { ask, onConfirm, onClose } = renderDialog()
+      const popup = screen.getByRole('alertdialog')
+      const [cancel, confirm] = screen.getAllByRole('button')
+
+      ask(server2)
+      expect(document.contains(confirm)).toBe(true)
+      expect(popup.textContent).toContain(plaintextEnrollMessage('server1'))
+      fireEvent.click(confirm)
+      fireEvent.click(cancel)
+      expect(onConfirm).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+
+      fadedOut()
+      await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain(plaintextEnrollMessage('server2')))
+      expect(document.contains(popup)).toBe(false)
+    } finally {
+      globalThis.BASE_UI_ANIMATIONS_DISABLED = true
+      getAnimations.mockRestore()
+    }
+  })
+
+  it('does not answer for the next host when Escape lands as the question changes hosts', () => {
+    const onClose = mock(() => undefined)
+    function Page({ host }: Readonly<{ host: typeof server1 }>) {
+      useLayoutEffect(() => {
+        if (host === server2) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      }, [host])
+      return <PlaintextEnrollDialog host={host} onConfirm={() => undefined} onClose={onClose} />
+    }
+    const { rerender } = render(<Page host={server1} />)
+    rerender(<Page host={server2} />)
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('closes without confirming on Cancel and on Escape', async () => {
@@ -461,7 +506,7 @@ describe('PlaintextEnrollDialog', () => {
   })
 
   it('renders nothing while closed', () => {
-    renderDialog({ open: false })
+    renderDialog(null)
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })
