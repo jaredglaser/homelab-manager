@@ -241,7 +241,6 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   return new TextDecoder().decode(bytes);
 }
 
-/** A plain-HTTP /health body carrying a status field identifies the agent, whether it reports healthy or not. */
 async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: typeof fetch): Promise<boolean> {
   let plainHttpUrl: string;
   try {
