@@ -10,11 +10,9 @@ interface Restriction {
 }
 
 const root = join(import.meta.dir, '..', '..');
-const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS, SYNTAX_LISTS } = (await import(
+const { SOURCE_RESTRICTIONS, APP_RESTRICTIONS, TEST_FILE_RESTRICTIONS, E2E_RESTRICTIONS } = (await import(
   join(root, 'eslint.config.mjs')
-)) as unknown as Record<'SOURCE_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS', Restriction[]> & {
-  SYNTAX_LISTS: { applied: Restriction[]; lifted: Restriction[] }[];
-};
+)) as unknown as Record<'SOURCE_RESTRICTIONS' | 'APP_RESTRICTIONS' | 'TEST_FILE_RESTRICTIONS' | 'E2E_RESTRICTIONS', Restriction[]>;
 
 const TRACKED = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts', '*.js', '*.mjs', '*.cjs'], { cwd: root })
   .stdout.toString()
@@ -46,7 +44,16 @@ function fired(selectors: Restriction[], code: string): string[] {
     .map((message) => message.message);
 }
 
-const selectorsOf = (entries: unknown[]) => entries.map((entry) => (entry as Restriction).selector);
+// The files each lifted selector may be missing from, by the start of its message.
+const LIFTED_IN: [message: string, files: RegExp][] = [
+  ['Do not open a raw WebSocket', /^(?:src\/lib\/(?:mux\/mux-connection|clients\/agent-http)\.ts|src\/hooks\/useContainerTerminal\.ts|server\/routes\/api\/docker-exec\/.*)$/],
+  ['Hand-rolled mux frame', /^(?:src\/lib\/(?:mux|mock|test)\/.*|server\/routes\/api\/mux\.ts)$/],
+  ['Mux keepalive and reconnect', /^src\/lib\/(?:mux\/(?!mux-connection\.ts)|mock\/|test\/)/],
+  ['Use the shared queryClient', /^src\/lib\/(?:query-client\.ts$|test\/)/],
+  ['Only src/client.tsx starts the mock layer', /^src\/(?:client\.tsx$|lib\/(?:mock|test)\/)/],
+  ['Use a design token', /^src\/hooks\/useLightPaletteEffect\.ts$/],
+  ['Use the shared DataTable', /^src\/components\/ui\/table\.tsx$/],
+];
 
 const sharedFor = (file: string) => {
   if (file.includes('/__tests__/')) return TEST_FILE_RESTRICTIONS;
@@ -55,16 +62,14 @@ const sharedFor = (file: string) => {
   return /^(?:scripts\/.*|(?:vite|playwright)\.config)\.ts$/.test(file) ? SOURCE_RESTRICTIONS : [];
 };
 
-// A later config block replaces the rule's options for its files, so it can drop a shared selector without restrictSyntax.
-test('every linted file keeps its shared selectors, except those restrictSyntax lifts in the block that applies to it', () => {
+// A later config block replaces the rule's options for its files, so it can drop a shared selector.
+test('every linted file has its shared selectors, except in the files LIFTED_IN names', () => {
   const lost = LINTED.flatMap((file, index) => {
     const [severity, ...options] = (configs[index] as { rules?: Record<string, unknown[]> }).rules?.['no-restricted-syntax'] ?? [0];
-    const applied = severity === 2 ? selectorsOf(options) : [];
-    const lifted = SYNTAX_LISTS.find((list) => Bun.deepEquals(selectorsOf(list.applied), applied))?.lifted ?? [];
-    const kept = [...applied, ...selectorsOf(lifted)];
+    const applied = severity === 2 ? options.map((option) => (option as Restriction).selector) : [];
     return sharedFor(file)
-      .filter((entry) => !kept.includes(entry.selector))
-      .map((entry) => `${file}: ${entry.message.slice(0, 60)}`);
+      .filter(({ selector, message }) => !applied.includes(selector) && !LIFTED_IN.some(([start, files]) => message.startsWith(start) && files.test(file)))
+      .map(({ message }) => `${file}: ${message.slice(0, 60)}`);
   });
   for (const file of ['server/routes/api/mux.ts', 'vite.config.ts', 'agent/src/lib/__tests__/tls-enroll.test.ts']) expect(LINTED).toContain(file);
   expect(lost).toEqual([]);
@@ -224,10 +229,14 @@ describe('app source selectors', () => {
       'let dotClass; dotClass = `p-2 ${extra}`;',
       "function Row({ innerClassName = 'p-2' }) {}",
       "function Row({ className: extra = 'p-2' }) {}",
+      "function f(dotClass = 'p-2') {}",
       "const m = { className: 'p-2' };",
       "const m = { 'rowClassName': () => 'p-2' };",
       "const a = <div {...{ className: 'p-2' }} />;",
       "const a = <Row render={mergeProps({ className: 'p-2' }, props)} />;",
+      "const a = <Row getRowProps={(r) => ({ className: 'p-2' })} />;",
+      "const a = <Row items={xs.map((x) => ({ className: 'p-2' }))} />;",
+      "const label = cn(['p-2', dim].join(' '));",
       "const a = <div className={on ? ['p-2', dim].join(' ') : ''} />;",
       "const a = <div className={() => { return 'p-2'; }} />;",
       "const a = <div className={cn(['p-2', dim].join(' '))} />;",
@@ -282,6 +291,13 @@ describe('app source selectors', () => {
     "const DOT_CLASS = { idle: 'p-2', className: 'p-1' };",
     "const rowClass = (on: boolean) => (on ? 'p-2' : 'p-1');",
     "const a = <Gate wrapper={{ className: 'p-2' }} />;",
+    "const a = <Row options={{ classNames: { row: 'p-2' } }} />;",
+    "const a = <Row render={() => <Gate wrapper={{ className: 'p-2' }} />} />;",
+    "const rowVariants = cva('p-2', { compoundVariants: [{ className: 'p-1' }] });",
+    'function toneClass(k) { const n = xs.filter((i) => { return i === k; }); return cn(n[0]); }',
+    'el.className = TONE[t]!;',
+    "const m = { rowClassName: (r) => cn('p-1') };",
+    "const dotClass = useMemo(() => { return cn('p-1'); }, []);",
     "const dotClass = useMemo(() => cn('p-2', on && 'p-1'), [on]);",
     "function label() { return 'Start'; }",
   ])('stays quiet on %s', (code) => {
@@ -330,6 +346,7 @@ describe('tailwind classes', () => {
     "const a = <Gate wrapper={{ label: 'x', className: 'p-2 bg-green-500' }} />;",
     "const a = <Row innerClassName='p-2 bg-green-500' />;",
     "dot.classList.add('p-2', 'bg-green-500');",
+    "const a = cn('p-2', { ok: 'p-1', bad: 'bg-green-500' }[tone]);",
   ])('reads the class string in %s', (code) => {
     expect(unknownClasses(code)).toEqual(['Unknown class detected: bg-green-500']);
   });

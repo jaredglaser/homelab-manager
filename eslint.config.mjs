@@ -140,8 +140,8 @@ const RAW_TABLE_ELEMENT = {
     'Use the shared DataTable from src/components/ui/datatable, or Table from src/components/ui/table.tsx, instead of a raw table element (AGENTS.md#mux-topics).',
 };
 
-// no-unknown-classes reads only these places, so every class string goes in one: className, cn(), cva(), classList calls,
-// a variable or prop whose name ends in Class, Classes, ClassName or CLASS, or such a key in an object passed as a prop.
+// no-unknown-classes reads a class string in className, cn(), cva(), a classList call, a variable or prop whose name ends in
+// CLASS_KEY, or such a key in an object written in a prop. It skips .join(), other calls and ref.current!.classList.
 const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
 const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
 const CLASS_STRING_SELECTORS = [
@@ -151,25 +151,28 @@ const CLASS_STRING_SELECTORS = [
     match: [...CLASS_VALUES, { type: 'anonymousFunctionReturn', match: CLASS_VALUES }],
   })),
   { kind: 'attribute', name: '^.*$', match: [{ type: 'objectValues', path: `^(?:.*\\.)?\\w*${CLASS_KEY}(?:\\..*)?$` }] },
-  { kind: 'callee', path: '^.*classList\\.(?:add|remove|toggle|replace)$', match: [{ type: 'strings' }] },
+  { kind: 'callee', path: '^(?:cn|.*classList\\.(?:add|remove|toggle|replace))$', match: CLASS_VALUES },
 ];
 
 const held = (type, ...paths) => `${type}:matches(${paths.map((path) => `[${path}=/${CLASS_KEY}$/]`).join(', ')})`;
 const CLASS_ATTRIBUTE = held('JSXAttribute', 'name.name');
 const CLASS_VARIABLE = held('VariableDeclarator', 'id.name');
 const CLASS_PROPERTY = held('Property', 'key.name', 'key.value');
+const INLINE_PROPERTY = 'JSXAttribute > JSXExpressionContainer > ObjectExpression > Property';
+const READ_PROPERTY = `:matches(${INLINE_PROPERTY}, ${INLINE_PROPERTY} > ObjectExpression > Property, ${CLASS_VARIABLE} > :not(CallExpression) Property, CallExpression[callee.name='cva'] Property)`;
+const CLASS_FUNCTION = `:matches(${held('FunctionDeclaration', 'id.name')}, :matches(${CLASS_ATTRIBUTE} > JSXExpressionContainer, ${CLASS_VARIABLE} > CallExpression, ${CLASS_PROPERTY}) > :function)`;
 const UNREAD_CLASS_POSITIONS = [
   `${held('AssignmentExpression', 'left.name', 'left.property.name', 'left.property.value')} > .right`,
   `:matches(${held('AssignmentPattern', 'left.name')}, ${CLASS_PROPERTY} > AssignmentPattern) > .right`,
-  `:matches(${CLASS_PROPERTY}:not(JSXAttribute Property, ${CLASS_VARIABLE} Property), CallExpression > ObjectExpression > ${CLASS_PROPERTY}) > .value:not(AssignmentPattern)`,
+  `${CLASS_PROPERTY}:not(${READ_PROPERTY}) > .value:not(AssignmentPattern, :function)`,
   "CallExpression[callee.property.name='setAttribute'][arguments.0.value='class'] > .arguments:nth-child(2)",
-  `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE} > CallExpression, ${held('FunctionDeclaration', 'id.name')}) ReturnStatement > .argument`,
-  `${CLASS_VARIABLE} > CallExpression > ArrowFunctionExpression > .body:not(BlockStatement)`,
+  `${CLASS_FUNCTION} ReturnStatement:not(${CLASS_FUNCTION} :function ReturnStatement) > .argument`,
+  `:matches(${CLASS_VARIABLE} > CallExpression, ${CLASS_PROPERTY}) > ArrowFunctionExpression > .body:not(BlockStatement)`,
 ];
 const JOIN = "[callee.property.name='join']";
 const UNREAD_CLASS_STRING = {
   selector: [
-    `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, CallExpression:not(${JOIN}))`,
+    `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, TSNonNullExpression, CallExpression:not(${JOIN}))`,
     `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn']) CallExpression${JOIN}`,
   ].join(', '),
   message:
@@ -254,13 +257,10 @@ export const TEST_FILE_RESTRICTIONS = [
 ];
 export const E2E_RESTRICTIONS = [FOCUSED_TEST, SKIPPED_E2E_TEST];
 
-export const SYNTAX_LISTS = [];
 const restrictSyntax = (selectors, ...lifted) => {
   const unknown = lifted.filter((entry) => !selectors.includes(entry));
   if (unknown.length > 0) throw new Error(`restrictSyntax lifts selectors its list does not hold: ${unknown.map((entry) => entry.selector).join(' | ')}`);
-  const applied = selectors.filter((entry) => !lifted.includes(entry));
-  SYNTAX_LISTS.push({ applied, lifted });
-  return ['error', ...applied];
+  return ['error', ...selectors.filter((entry) => !lifted.includes(entry))];
 };
 
 const flattenUnion = (node) =>
