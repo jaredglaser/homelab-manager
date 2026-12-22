@@ -61,15 +61,18 @@ export async function rejectServerFn(
   );
 }
 
-/** Keeps every later call of a server function in flight, for the busy state. Call it after `page.goto`, because a promise cannot be passed into the page. */
-export async function stallServerFn(page: Page, functionName: string): Promise<void> {
+/** Keeps every later call of a server function in flight until the returned function answers it. Call it after `page.goto`, because a promise cannot be passed into the page. */
+export async function stallServerFn(page: Page, functionName: string): Promise<(result: unknown) => Promise<void>> {
   if (!registeredServerFnNames.includes(functionName)) {
     throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);
   }
-  await page.evaluate((name) => {
+  const answer = await page.evaluateHandle((name) => {
     const w = window as typeof window & { __mockServerFnOverrides?: Record<string, unknown> };
-    w.__mockServerFnOverrides = { ...w.__mockServerFnOverrides, [name]: new Promise(() => undefined) };
+    const { promise, resolve } = Promise.withResolvers<unknown>();
+    w.__mockServerFnOverrides = { ...w.__mockServerFnOverrides, [name]: promise };
+    return resolve;
   }, functionName);
+  return (result) => answer.evaluate((resolve, value) => { resolve(value); }, result);
 }
 
 /**

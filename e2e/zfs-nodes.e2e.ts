@@ -1,4 +1,4 @@
-import { test, expect, overrideServerFn } from './fixtures';
+import { test, expect, overrideServerFn, stallServerFn } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { AGENT_ZFS_MOVED_MESSAGE, connectedMessage, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state';
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock';
@@ -362,3 +362,36 @@ test('shows the last sample of a node in error, not the rows without rates it ke
   await expect(pools).toContainText('10ops/s');
   await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(noticeFor({ ...node('error'), lastSuccessAt: stoppedAt }));
 });
+
+const HOST_KEY = { ok: true, fingerprint: MOCK_HOST_KEY_FINGERPRINT, confirmed: false };
+const KEYBOARD_STEPS = [
+  { press: 'Try again', scan: { ok: false, failure: 'unreachable' }, stalls: 'scanZfsNodeHostKey', answer: HOST_KEY, then: 'Confirm' },
+  { press: 'Confirm', scan: HOST_KEY, stalls: 'confirmZfsNodeHostKey', answer: { ok: true, pools: ['tank'] }, then: 'Done' },
+  { press: 'Connect', scan: { ...HOST_KEY, confirmed: true }, stalls: 'confirmZfsNodeHostKey', answer: { ok: false, failure: 'unreachable', fingerprint: null }, then: 'Try again' },
+];
+
+for (const { press, scan, stalls, answer, then } of KEYBOARD_STEPS) {
+  test(`Enter held on ${press} keeps focus in the dialog and does not press ${then}`, async ({ page }) => {
+    await overrideServerFn(page, 'scanZfsNodeHostKey', scan);
+    await openScriptStep(page);
+    await page.getByRole('button', { name: 'I ran it, connect' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add ZFS node' });
+    const button = dialog.getByRole('button', { name: press, exact: true });
+    const focusInDialog = page.locator('[role="dialog"]:focus, [role="dialog"] :focus');
+    await expect(button).toBeEnabled();
+    const finish = await stallServerFn(page, stalls);
+
+    await button.focus();
+    await page.keyboard.down('Enter');
+    await expect(button).toBeDisabled();
+    await page.keyboard.down('Enter');
+    await expect(focusInDialog).toHaveCount(1);
+    await finish(answer);
+    const next = dialog.getByRole('button', { name: then, exact: true });
+    await expect(next).toBeEnabled();
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(next).toBeEnabled();
+    await expect(focusInDialog).toHaveCount(1);
+  });
+}

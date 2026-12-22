@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { useModalBusy } from '@/components/ui/modal-busy'
 import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -265,6 +266,7 @@ interface VerifyStepProps {
 
 function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfirm, onBack, onClose }: VerifyStepProps) {
   let body: React.ReactNode = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Connecting to {node.name}…</div>
+  const busy = useModalBusy()
   const [retried, setRetried] = useState(false)
   const connect = (label: string) => <Button onClick={() => { setRetried(true); onScan() }}>{label}</Button>
   let primary = connect(retried ? 'Try again' : 'Connect')
@@ -304,7 +306,8 @@ function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfi
       <DialogFooter>
         {onBack && !verify?.ok && <Button variant="neutral" className="mr-auto" onClick={onBack}>Back</Button>}
         {!verify?.ok && <Button variant="neutral" onClick={onClose}>Close</Button>}
-        {primary}
+        {/* Disabling the focused button drops focus to the page. Replacing it lets Base UI move focus to the dialog. */}
+        <Fragment key={busy ? 'busy' : 'idle'}>{primary}</Fragment>
       </DialogFooter>
     </>
   )
