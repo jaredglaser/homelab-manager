@@ -141,8 +141,9 @@ const RAW_TABLE_ELEMENT = {
 };
 
 // no-unknown-classes reads a class string in className, cn(), cva(), a classList call, a variable or prop whose name ends in
-// CLASS_KEY, or such a key in an object written in a prop. It skips .join(), the left of || and ??, other calls and
-// ref.current!.classList.
+// CLASS_KEY, or such a key in an object written in a prop. It skips .join(), other calls,
+// ref.current!.classList, and any string with one of these above it, however far up: the left of a logical expression, the
+// test of a ternary, or a binary expression other than +.
 const CLASS_KEY = '(?:[cC]lassNames?|Class(?:es)?|CLASS(?:ES)?)';
 const CLASS_VALUES = [{ type: 'strings' }, { type: 'objectValues' }];
 const CLASS_STRING_SELECTORS = [
@@ -171,15 +172,20 @@ const UNREAD_CLASS_POSITIONS = [
   `:matches(${CLASS_VARIABLE} > CallExpression, ${CLASS_PROPERTY}) > ArrowFunctionExpression > .body:not(BlockStatement)`,
 ];
 const JOIN = "[callee.property.name='join']";
+const STRING = ':matches(Literal[value=type(string)], TemplateLiteral)';
+const CLASS_SITE = `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn'])`;
 const FALLBACK_LEFT =
-  "LogicalExpression[operator!='&&'] > .left:matches(LogicalExpression, ConditionalExpression, MemberExpression):has(:matches(LogicalExpression[operator='&&'], ConditionalExpression) > :matches(Literal[value=type(string)], TemplateLiteral), MemberExpression > :matches(ObjectExpression, ArrayExpression))";
+  `LogicalExpression[operator!='&&'] > .left:matches(LogicalExpression, ConditionalExpression, MemberExpression):has(:matches(LogicalExpression[operator='&&'], ConditionalExpression) > ${STRING}, MemberExpression > :matches(ObjectExpression, ArrayExpression))`;
+// The plugin still reads a plain className="..." there.
+const SKIPPED_SITE = `${CLASS_SITE}:not([name.name='className'][value.type='Literal']):has(${STRING})`;
 const UNREAD_CLASS_STRING = {
   selector: [
     `:matches(${UNREAD_CLASS_POSITIONS.join(', ')}):not(Identifier, MemberExpression, ChainExpression, TSNonNullExpression, CallExpression:not(${JOIN}))`,
-    `:matches(${CLASS_ATTRIBUTE}, ${CLASS_VARIABLE}, ${CLASS_PROPERTY}, CallExpression[callee.name='cn']) :matches(CallExpression${JOIN}, ${FALLBACK_LEFT})`,
+    `${CLASS_SITE} :matches(CallExpression${JOIN}, ${FALLBACK_LEFT})`,
+    `:matches(LogicalExpression > .left, ConditionalExpression > .test, BinaryExpression[operator!='+']):matches(${SKIPPED_SITE}, :has(${SKIPPED_SITE}))`,
   ].join(', '),
   message:
-    'The Tailwind lint cannot read a class string here. Put it in cn() without .join and not on the left of || or ??, or in a constant or arrow function whose name ends in Class, and use that (AGENTS.md#tailwind-only).',
+    'The Tailwind lint cannot read a class string here. Put it in cn(), or in a constant or arrow function whose name ends in Class, with no .join and outside the left of ||, ?? or &&, a ternary test and a comparison (AGENTS.md#tailwind-only).',
 };
 
 export const REPO_RESTRICTIONS = [QUERY_CLIENT_SINGLETON, MOCK_LAYER_IMPORT, COLOR_LITERAL, RAW_TABLE_ELEMENT];
