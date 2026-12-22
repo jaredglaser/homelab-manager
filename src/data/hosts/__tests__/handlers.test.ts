@@ -487,7 +487,6 @@ describe('handleRotateHostTls', () => {
             fetchFn: ((url: string) => {
               const { protocol, pathname } = new URL(url);
               if (protocol !== serves) return Promise.reject(new TypeError('Unable to connect'));
-              if (pathname === '/health') return Promise.resolve(Response.json({ status: 'healthy' }));
               return Promise.resolve(Response.json(pathname === '/tls/challenge' ? { nonce: 'n', tlsConfigured: true } : { certPem: 'BEGIN CERTIFICATE', selfRestartScheduled: true }));
             }) as unknown as typeof fetch,
           }),
@@ -558,7 +557,7 @@ describe('handleRotateHostTls', () => {
 
   it.each([
     ['a running agent update', { agentUpdate: { state: 'running', at: new Date('2026-12-16T09:59:30.000Z') } }, 'update_already_running'],
-    ['an agent update older than its own bound', { agentUpdate: { state: 'running', at: new Date('2026-12-16T09:49:00.000Z') } }, 'enrollment_already_running'],
+    ['its own kind next to an agent update older than that kind\'s bound', { agentUpdate: { state: 'running', at: new Date('2026-12-16T09:49:00.000Z') }, tlsEnrollment: { state: 'running', at: STARTED } }, 'enrollment_already_running'],
   ])('names the run in the way when the row holds %s', async (_name, held, code) => {
     const { deps, tasks } = enrollmentDeps({
       repo: enrollmentRepo(verifiedHost(held), { claimTlsEnrollment: mock(() => Promise.resolve(false)) }),
@@ -567,22 +566,30 @@ describe('handleRotateHostTls', () => {
     expect(tasks).toHaveLength(0);
   });
 
-  it('claims again when the run in the way ended before it could be named, with a start after that end', async () => {
-    const refusedThenFree = [false, true];
+  it('claims again each time the run in the way ended before it could be named, with a start after that end', async () => {
+    const answers = [false, false, true];
     const { deps, tasks } = enrollmentDeps({
       repo: enrollmentRepo(verifiedHost({ agentUpdate: { state: 'errored', at: STARTED } }), {
-        claimTlsEnrollment: mock(() => Promise.resolve(refusedThenFree.shift() ?? false)),
+        claimTlsEnrollment: mock(() => Promise.resolve(answers.shift() ?? false)),
       }),
     });
     expect(await handleRotateHostTls(deps, { hostId: 7 })).toEqual({ hostId: 7, at: ENDED.toISOString(), started: true });
-    expect((deps.repo.claimTlsEnrollment as ReturnType<typeof mock>).mock.calls.map(([, startedAt]) => startedAt as Date)).toEqual([STARTED, ENDED]);
+    expect((deps.repo.claimTlsEnrollment as ReturnType<typeof mock>).mock.calls.map(([, startedAt]) => startedAt as Date)).toEqual([STARTED, ENDED, ENDED]);
     expect(tasks).toHaveLength(1);
+  });
+
+  it('fails the request, and names no run, when nothing holds the host and every claim is still refused', async () => {
+    const { deps, tasks } = enrollmentDeps({ repo: enrollmentRepo(verifiedHost(), { claimTlsEnrollment: mock(() => Promise.resolve(false)) }) });
+    const failure = await handleRotateHostTls(deps, { hostId: 7 }).catch((err: unknown) => err);
+    expect(failure).toHaveProperty('message', expect.stringContaining('Could not claim'));
+    expect(tasks).toHaveLength(0);
   });
 
   it('enrolls once when two requests for the same host arrive together', async () => {
     let held = false;
     const { deps, tasks } = enrollmentDeps({
       repo: enrollmentRepo(verifiedHost(), {
+        findById: mock(() => Promise.resolve(verifiedHost(held ? { tlsEnrollment: { state: 'running', at: STARTED } } : {}))),
         claimTlsEnrollment: mock(() => {
           const free = !held;
           held = true;
@@ -1912,11 +1919,11 @@ describe('handleUpdateAgent in the background', () => {
   });
 
   it.each([
-    ['a running enrollment', { state: 'running', at: new Date('2026-11-27T09:46:00.000Z') }, 'enrollment_already_running'],
-    ['an enrollment older than its own bound', { state: 'running', at: new Date('2026-11-27T09:44:00.000Z') }, 'update_already_running'],
-  ])('names the run in the way when the row holds %s', async (_name, tlsEnrollment, code) => {
+    ['a running enrollment', { tlsEnrollment: { state: 'running', at: new Date('2026-11-27T09:46:00.000Z') } }, 'enrollment_already_running'],
+    ['its own kind next to an enrollment older than that kind\'s bound', { tlsEnrollment: { state: 'running', at: new Date('2026-11-27T09:44:00.000Z') }, agentUpdate: { state: 'running', at: STARTED } }, 'update_already_running'],
+  ])('names the run in the way when the row holds %s', async (_name, held, code) => {
     const { deps, tasks } = backgroundDeps({
-      repo: mockRepo({ findById: mock(() => Promise.resolve(mockRow({ tlsEnrollment }))), claimAgentUpdate: mock(() => Promise.resolve(false)) }),
+      repo: mockRepo({ findById: mock(() => Promise.resolve(mockRow(held))), claimAgentUpdate: mock(() => Promise.resolve(false)) }),
     });
     expect(await handleUpdateAgent(deps, { hostId: 1 })).toMatchObject({ healthy: false, code });
     expect(tasks).toHaveLength(0);
@@ -1927,6 +1934,7 @@ describe('handleUpdateAgent in the background', () => {
     try {
       let held = false;
       const repo = mockRepo({
+        findById: mock(() => Promise.resolve(mockRow(held ? { agentUpdate: { state: 'running', at: STARTED } } : {}))),
         claimAgentUpdate: mock(() => {
           const free = !held;
           held = true;

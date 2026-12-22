@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { describe, it, expect, mock, spyOn } from 'bun:test'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
@@ -476,6 +477,19 @@ describe('PlaintextEnrollDialog', () => {
       globalThis.BASE_UI_ANIMATIONS_DISABLED = true
       getAnimations.mockRestore()
     }
+  })
+
+  it('does not answer for the next host when Escape lands as the question changes hosts', () => {
+    const onClose = mock(() => undefined)
+    function Page({ host }: Readonly<{ host: typeof server1 }>) {
+      useLayoutEffect(() => {
+        if (host === server2) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      }, [host])
+      return <PlaintextEnrollDialog host={host} onConfirm={() => undefined} onClose={onClose} />
+    }
+    const { rerender } = render(<Page host={server1} />)
+    rerender(<Page host={server2} />)
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('closes without confirming on Cancel and on Escape', async () => {

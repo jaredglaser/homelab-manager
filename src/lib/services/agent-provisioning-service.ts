@@ -2,7 +2,6 @@ import { agentFetch, isTlsUrl, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
-import { HEALTH_CHECK_TIMEOUT_MS, probePlainHttpAgent } from '@/lib/services/agent-health-service';
 import { isTlsFailureCode, type TlsFailureCode } from '@homelab-manager/agent/types';
 
 /** The agent image's healthcheck fetches https://localhost with this cert as its CA, so the cert must verify for it. */
@@ -109,13 +108,12 @@ async function runProvisionHostTls(
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new TlsProvisionFailure('invalid_request', `Agent URL must use http or https, got '${parsed.protocol}'`);
   }
-  const baseUrl = agentUrl.replace(/\/+$/, '');
   const pin = deps.caCertPem ?? null;
   const httpsUrl = toHttpsAgentUrl(parsed);
   // HTTPS is tried first, then its plain-HTTP sibling. An agent serving no certificate listens on that
   // scheme, and a pin the manager no longer holds cannot reach either one, so whichever answers is the
-  // one that enrolls. A held pin means the agent may serve HTTPS even when the address given says http.
-  const enrollmentCandidates = isTlsUrl(baseUrl) || pin !== null ? [httpsUrl, toPlainHttpUrl(parsed)] : [baseUrl];
+  // one that enrolls. With no pin held, the HTTPS attempt fails here and sends nothing.
+  const enrollmentCandidates = [httpsUrl, toPlainHttpUrl(parsed)];
   // A URL like http://[::1]:9090 carries brackets in hostname. SANs take the bare literal.
   const hostname = parsed.hostname.replace(/^\[(.+)\]$/, '$1');
   const fetchFn = deps.fetchFn ?? fetch;
@@ -235,6 +233,14 @@ async function enrollCert(
   fetchFn: typeof fetch,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean }> {
   const nonce = await fetchChallenge(baseUrl, deps, fetchFn);
+  // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
+  // confirmation before anything is signed or changed, whichever address the host is stored with.
+  if (!isTlsUrl(baseUrl) && !deps.allowPlaintextEnrollment) {
+    throw new TlsProvisionFailure(
+      'plaintext_confirmation_required',
+      `Plaintext enrollment confirmation required: host '${hostName}' is serving plain HTTP, so the certificate it presents would be accepted on first use.`,
+    );
+  }
   const signature = await deps.signEnrollmentPayload(enrollmentPayload(nonce, hostName, sans));
   let response: Response;
   try {
@@ -352,7 +358,7 @@ export function isRestartConnectionLoss(err: unknown): boolean {
 
 /** Bun's fetch rejection when nothing is listening on the port yet: a TypeError carrying this code. */
 function isConnectionRefused(err: unknown): boolean {
-  return (err as { code?: unknown } | null)?.code === 'ConnectionRefused';
+  return (err as { code?: unknown } | null)?.code === 'ECONNREFUSED';
 }
 
 /** Transport failures worth another attempt here. A scheme mismatch falls through to the sibling URL instead. */
@@ -460,15 +466,6 @@ async function enrollAgainstCandidates(
   const ENROLL_RETRIES = 2;
   let sawUnverifiableCert = false;
   for (const candidate of candidates) {
-    // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
-    // confirmation before anything is changed, whichever address the host is stored with.
-    if (!isTlsUrl(candidate) && !deps.allowPlaintextEnrollment) {
-      if (!(await probePlainHttpAgent(candidate, HEALTH_CHECK_TIMEOUT_MS, fetchFn))) break;
-      throw new TlsProvisionFailure(
-        'plaintext_confirmation_required',
-        `Plaintext enrollment confirmation required: host '${hostName}' is serving plain HTTP, so the certificate it presents would be accepted on first use.`,
-      );
-    }
     for (let attempt = 0; ; attempt++) {
       try {
         const enrolled = await enrollCert(candidate, sans, hostName, deps, fetchFn);

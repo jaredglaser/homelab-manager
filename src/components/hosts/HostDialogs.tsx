@@ -69,7 +69,7 @@ export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnr
   const answerable = host !== null && asked?.id === host.id
 
   return (
-    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && host) onClose(host) }}>
+    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && answerable) onClose(host) }}>
       <DialogContent ref={setPopup} className="max-w-md">
         <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
         <DialogBody>

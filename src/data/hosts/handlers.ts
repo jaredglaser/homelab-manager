@@ -311,6 +311,7 @@ const HOST_RUNS = {
 } as const satisfies Record<keyof RunsLiveSince, { what: string; staleAfterMs: number; refusal: HostRunRefusalCode }>;
 
 type HostRunKind = keyof typeof HOST_RUNS;
+const MAX_CLAIM_RETRIES = 5;
 const HOST_RUN_KINDS = ['agentUpdate', 'tlsEnrollment'] as const satisfies readonly HostRunKind[];
 type HostRunStart = { at: string; started: true } | { at: string; started: false; code: HostRunRefusalCode };
 
@@ -328,24 +329,26 @@ async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: Host
   const { name } = await requireHost(deps, hostId);
 
   const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  const claim = async () => {
+  /** Null when nothing holds the host any more: the run in the way ended before the row was read again. */
+  const tryClaim = async (): Promise<{ startedAt: Date; refusal?: HostRunRefusalCode } | null> => {
     const startedAt = now();
     const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
     const liveSince: RunsLiveSince = { agentUpdate: liveSinceFor('agentUpdate'), tlsEnrollment: liveSinceFor('tlsEnrollment') };
-    if (await run.claim(startedAt, liveSince)) return { startedAt, claimed: true, holder: undefined };
+    if (await run.claim(startedAt, liveSince)) return { startedAt };
     const held = await requireHost(deps, hostId);
     const holder = HOST_RUN_KINDS.find((kind) => {
       const other = held[kind];
       return other?.state === 'running' && other.at >= liveSince[kind];
     });
-    return { startedAt, claimed: false, holder };
+    return holder ? { startedAt, refusal: HOST_RUNS[holder].refusal } : null;
   };
-  let attempt = await claim();
-  // The run in the way ended before the row was read again, so nothing holds the host. A refusal here would name a run that never reports an end.
-  if (!attempt.claimed && !attempt.holder) attempt = await claim();
-  const { startedAt, claimed, holder } = attempt;
+  let attempt = await tryClaim();
+  for (let retries = 0; !attempt && retries < MAX_CLAIM_RETRIES; retries++) attempt = await tryClaim();
+  // A refusal here would name a run that never reports an end, and the page would wait for it.
+  if (!attempt) throw new Error(`Could not claim ${name} for the ${what}: other runs kept starting and ending`);
+  const { startedAt, refusal } = attempt;
   const at = startedAt.toISOString();
-  if (!claimed) return { at, started: false, code: HOST_RUNS[holder ?? run.kind].refusal };
+  if (refusal) return { at, started: false, code: refusal };
 
   const runDetached = deps.runDetached ?? ((task) => void task());
   runDetached(async () => {
