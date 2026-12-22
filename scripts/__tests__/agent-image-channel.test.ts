@@ -209,7 +209,7 @@ function buildProblems(build: ImageBuild): string[] {
 
 const builds: ImageBuild[] = Object.entries(jobs).flatMap(([job, definition]) =>
   (definition?.steps ?? [])
-    .filter((step) => step.uses !== undefined && step.uses.startsWith(BUILD_ACTION))
+    .filter((step) => step.uses?.startsWith(BUILD_ACTION))
     .map((step) => ({ job, kind: classify(contextOf(step)), step })),
 );
 
