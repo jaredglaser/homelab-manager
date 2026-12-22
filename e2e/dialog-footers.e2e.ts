@@ -1,0 +1,83 @@
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, overrideServerFn } from './fixtures';
+import { openAddDockerHost, openSettingsAsAdmin } from './form-messages';
+
+test.use({ viewport: { width: 375, height: 812 } });
+
+/** Each button on one line of the row must end inside it, and the last one must reach from the button before it, or the row's start, to the row's end. */
+async function expectMainButtonFillsItsLine(dialog: Locator): Promise<void> {
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+  const { overflow, mainWidth, freeWidth } = await dialog.evaluate((el) => {
+    const footer = el.querySelector('[data-slot$="dialog-footer"]')!;
+    const style = getComputedStyle(footer);
+    const row = footer.getBoundingClientRect();
+    const [start, end] = [row.left + parseFloat(style.paddingLeft), row.right - parseFloat(style.paddingRight)];
+    const boxes = [...footer.querySelectorAll('button')].map((button) => button.getBoundingClientRect());
+    const main = boxes[boxes.length - 1];
+    const before = boxes.slice(0, -1).filter((box) => Math.abs(box.top - main.top) < 1).pop();
+    return {
+      overflow: [...footer.querySelectorAll('button')].some((button) => {
+        const box = button.getBoundingClientRect();
+        return box.left < start - 1 || box.right > end + 1 || button.scrollWidth > button.clientWidth;
+      }) || row.bottom > window.innerHeight,
+      mainWidth: Math.round(main.width),
+      freeWidth: Math.round(end - (before ? before.right + parseFloat(style.columnGap) : start)),
+    };
+  });
+  expect(overflow).toBe(false);
+  expect(mainWidth).toBe(freeWidth);
+}
+
+async function openFromHosts(page: Page, button: string | RegExp): Promise<void> {
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: button }).first().click();
+}
+
+const DIALOGS: Record<string, (page: Page) => Promise<unknown>> = {
+  'Edit host': (page) => openFromHosts(page, 'Edit homeserver'),
+  'Agent keypair': (page) => openFromHosts(page, 'Agent keypair of homeserver'),
+  'Remove host': (page) => openFromHosts(page, 'Remove homeserver'),
+  'Add ZFS node': (page) => openFromHosts(page, 'Add ZFS node'),
+  'Edit Proxmox cluster': (page) => openFromHosts(page, 'Edit homelab'),
+  'Remove Proxmox cluster': (page) => openFromHosts(page, 'Remove homelab'),
+  'Generate Git Token': async (page) => {
+    await openSettingsAsAdmin(page);
+    await page.getByRole('button', { name: 'Generate Token' }).first().click();
+  },
+  'Create new stack': async (page) => {
+    await page.goto('/stacks');
+    await page.getByRole('button', { name: 'New stack' }).click();
+  },
+};
+
+for (const [name, open] of Object.entries(DIALOGS)) {
+  test(`${name}: the main button fills its line and nothing is cut off`, async ({ page }) => {
+    await open(page);
+    await expectMainButtonFillsItsLine(page.locator('[data-slot$="dialog-content"]'));
+  });
+}
+
+test('Add Docker host: the main button fills its line on every step', async ({ page }) => {
+  const dialog = await openAddDockerHost(page);
+  await dialog.getByLabel('Host name').fill('dev-box');
+  const next = dialog.getByRole('button', { name: 'Next' });
+  for (const shown of ['docker-compose.yml', 'AGENT_TRUSTED_PUBKEY', 'First contact is plain HTTP.']) {
+    await expectMainButtonFillsItsLine(dialog);
+    await next.click();
+    await expect(dialog.getByText(shown).first()).toBeVisible();
+  }
+  await expect(dialog.getByRole('button', { name: 'Verify connection' })).toBeVisible();
+  await expectMainButtonFillsItsLine(dialog);
+});
+
+test('a confirm breaks a long name and scrolls it, with its buttons in view', async ({ page }) => {
+  const name = 'n'.repeat(1500);
+  await overrideServerFn(page, 'listProxmoxConnections', [
+    { id: 1, name, address: 'pve.lan', port: 8006, tokenId: 'root@pam!homelab-manager', allowSelfSignedCerts: true },
+  ]);
+  await openFromHosts(page, `Remove ${name}`);
+  const dialog = page.getByRole('alertdialog');
+  await expectMainButtonFillsItsLine(dialog);
+  const text = dialog.locator('[data-slot="alert-dialog-description"]');
+  expect(await text.evaluate((el) => ({ sideways: el.scrollWidth - el.clientWidth, scrolls: el.scrollHeight > el.clientHeight }))).toEqual({ sideways: 0, scrolls: true });
+});

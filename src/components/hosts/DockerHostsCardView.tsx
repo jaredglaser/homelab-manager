@@ -47,7 +47,8 @@ export interface DockerHostsCardViewProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onRemove: (hostId: number) => void
+  /** Settles once the removal succeeded, or failed and was reported. */
+  onRemove: (hostId: number) => Promise<void>
   removingHostId: number | null
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
@@ -207,11 +208,10 @@ export function DockerHostsCardView({
     channel.unreported.length > 0
   const outOfDateCount = agents.filter((agent) => agent.agentOutOfDate).length
 
-  function handleRemoveConfirm() {
-    if (removeTarget) {
-      onRemove(removeTarget.id)
-      setRemoveTarget(null)
-    }
+  async function handleRemoveConfirm() {
+    if (!removeTarget) return
+    await onRemove(removeTarget.id)
+    setRemoveTarget(null)
   }
 
   async function handleEditConfirm(hostId: number, name: string, agentUrl: string) {
@@ -324,7 +324,7 @@ export function DockerHostsCardView({
         open={removeTarget !== null}
         hostName={removeTarget?.name ?? ''}
         isRemoving={removingHostId !== null}
-        onConfirm={handleRemoveConfirm}
+        onConfirm={() => { void handleRemoveConfirm() }}
         onClose={() => setRemoveTarget(null)}
       />
 

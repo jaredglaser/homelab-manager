@@ -57,10 +57,12 @@ function isFormField(field: string): field is keyof ZfsNodeFormValues {
 const ADD_ZFS_NODE_STEPS = ['Node', 'Setup script', 'Connect'] as const
 const STEP_INDEX = { form: 0, script: 1, verify: 2 } as const satisfies Record<Step['kind'], number>
 
+type ScriptStep = { kind: 'script'; node: ZfsNodeSummary; setupScript: string }
 type Step =
   | { kind: 'form' }
-  | { kind: 'script'; node: ZfsNodeSummary; setupScript: string }
-  | { kind: 'verify'; node: ZfsNodeSummary; setupScript?: string }
+  | ScriptStep
+  /** `script` is the step Back returns to, absent when the dialog opened on a node already added. */
+  | { kind: 'verify'; node: ZfsNodeSummary; script?: ScriptStep }
 
 interface AddZfsNodeDialogProps {
   open: boolean
@@ -168,22 +170,20 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
     await create.mutateAsync(values).catch(() => undefined)
   }
 
-  function goVerify(node: ZfsNodeSummary, setupScript: string) {
-    setStep({ kind: 'verify', node, setupScript })
-    scanKey.mutate(node.id)
+  function goVerify(script: ScriptStep) {
+    setStep({ kind: 'verify', node: script.node, script })
+    scanKey.mutate(script.node.id)
   }
 
-  function backToScript({ node, setupScript }: { node: ZfsNodeSummary; setupScript?: string }) {
-    return setupScript === undefined ? undefined : () => setStep({ kind: 'script', node, setupScript })
-  }
-
-  const title = step.kind === 'verify' && resumeNode ? `Confirm ${resumeNode.name}'s host key` : 'Add ZFS node'
+  const script = step.kind === 'verify' ? step.script : undefined
+  // Read from the step, not resumeNode, which the parent clears while the dialog is still fading out.
+  const confirmingKeyOf = step.kind === 'verify' && !script ? step.node.name : null
 
   return (
     <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent className={step.kind === 'script' ? SETUP_SCRIPT_DIALOG_WIDTH : 'max-w-2xl'}>
-        <DialogTitle>{title}</DialogTitle>
-        {!resumeNode && <Stepper steps={ADD_ZFS_NODE_STEPS} activeStep={STEP_INDEX[step.kind]} className="px-6 pb-4" />}
+        <DialogTitle>{confirmingKeyOf === null ? 'Add ZFS node' : `Confirm ${confirmingKeyOf}'s host key`}</DialogTitle>
+        {confirmingKeyOf === null && <Stepper steps={ADD_ZFS_NODE_STEPS} activeStep={STEP_INDEX[step.kind]} className="px-6 pb-4" />}
         {step.kind === 'form' && (
           <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>
             <DialogBody className="flex flex-col gap-3 pt-1">
@@ -228,7 +228,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
             </DialogBody>
             <DialogFooter>
               <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
-              <Button onClick={() => goVerify(step.node, step.setupScript)}>I ran it, connect</Button>
+              <Button onClick={() => goVerify(step)}>I ran it, connect</Button>
             </DialogFooter>
           </>
         )}
@@ -243,7 +243,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
             confirming={confirmKey.isPending}
             onScan={() => scanKey.mutate(step.node.id)}
             onConfirm={(fingerprint) => confirmKey.mutate({ id: step.node.id, fingerprint })}
-            onBack={backToScript(step)}
+            onBack={script && (() => setStep(script))}
             onClose={onClose}
           />
         )}

@@ -29,7 +29,7 @@ import StackActionBar, { type ActiveDeployInfo } from '@/components/stacks/Stack
 import DeleteStackDialog from '@/components/stacks/DeleteStackDialog'
 import StackSettingsDialog from '@/components/stacks/StackSettingsDialog'
 import StackDriftWarning from '@/components/stacks/StackDriftWarning'
-import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
@@ -526,22 +526,27 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           stackName={stackName}
           isLoading={deleteMutation.isPending}
         />
-        <UnsavedChangesDialog
+        <ConfirmDialog
           open={blocker.status === 'blocked'}
+          title="Unsaved changes"
+          description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
+          confirmLabel="Discard changes"
+          cancelLabel="Keep editing"
+          busy={false}
           onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}
-          onCancel={() => { if (blocker.status === 'blocked') blocker.reset() }}
+          onClose={() => { if (blocker.status === 'blocked') blocker.reset() }}
         />
-        <UnsavedChangesDialog
+        <ConfirmDialog
           open={pendingConfirmAction !== null}
-          onConfirm={confirmPendingAction}
-          onCancel={() => {
-            setPendingConfirmAction(null)
-            skipUpdateCheckRef.current = null
-          }}
           title={confirmDialogCopy.title}
           description={confirmDialogCopy.description}
           confirmLabel={confirmDialogCopy.confirmLabel}
-          cancelLabel="Cancel"
+          busy={false}
+          onConfirm={confirmPendingAction}
+          onClose={() => {
+            setPendingConfirmAction(null)
+            skipUpdateCheckRef.current = null
+          }}
         />
       </div>
     </FormProvider>

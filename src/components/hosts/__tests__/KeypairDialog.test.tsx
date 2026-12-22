@@ -71,6 +71,26 @@ describe('KeypairDialog', () => {
     expect(onRotate).toHaveBeenCalledTimes(1)
   })
 
+  it('goes back to the key from Cancel at the rotation warning, without rotating or closing', () => {
+    const props = makeProps()
+    render(<KeypairDialog {...props} />)
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+    expect(screen.getByText(/Rotating replaces the stored keypair/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByText(/Rotating replaces the stored keypair/)).toBeNull()
+    expect(screen.getByTestId('host-pubkey-display').textContent).toBe(OLD_JWK)
+    expect(screen.getByRole('button', { name: 'Rotate keypair' })).toBeDefined()
+    expect(props.onRotate).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('exits the confirm state and shows a success alert when the rotated key arrives', () => {
     const { rerender } = render(<KeypairDialog {...makeProps()} />)
 

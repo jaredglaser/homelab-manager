@@ -300,7 +300,7 @@ export default function DockerHostsCard() {
       provisionError={provisionError}
       pendingHost={pendingHost}
       onVerify={verify}
-      onRemove={(hostId) => removeMutation.mutate(hostId)}
+      onRemove={(hostId) => removeMutation.mutateAsync(hostId).then(() => undefined, () => undefined)}
       removingHostId={removeMutation.isPending ? removeMutation.variables : null}
       onUpdate={(hostId, name, agentUrl) =>
         updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {

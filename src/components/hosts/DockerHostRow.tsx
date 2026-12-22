@@ -7,6 +7,7 @@ import type { RoleRequirement } from '@/hooks/useAuth'
 import type { AgentInventoryEntry, AgentInventoryStatus, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import { hostFailureDetail, hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
+import { cn } from '@/lib/utils/cn'
 
 export const AGENT_UPDATE_AVAILABLE_MESSAGE =
   'A newer agent image is available for this host. Select Update agent to apply it.'
@@ -153,11 +154,11 @@ export interface DockerHostRowProps {
   onFinishSetup: () => void
 }
 
-function feedbackClass(severity: AgentRowFeedback['severity']): string {
-  if (severity === 'error') return 'text-xs text-destructive mt-1.5'
-  if (severity === 'success') return 'text-xs text-success mt-1.5'
-  if (severity === 'warning') return 'text-xs text-warning mt-1.5'
-  return 'text-xs text-muted-foreground mt-1.5'
+const FEEDBACK_COLOR: Record<AgentRowFeedback['severity'], string> = {
+  error: 'text-destructive',
+  success: 'text-success',
+  warning: 'text-warning',
+  info: 'text-muted-foreground',
 }
 
 export default function DockerHostRow({
@@ -247,7 +248,7 @@ export default function DockerHostRow({
         </div>
       </div>
       {feedback && (
-        <p role="status" aria-live="polite" className={feedbackClass(feedback.severity)}>
+        <p role="status" aria-live="polite" className={cn('mt-1.5 text-xs wrap-anywhere', FEEDBACK_COLOR[feedback.severity])}>
           {feedback.message}
         </p>
       )}

@@ -66,7 +66,7 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     },
     onCreateHost: mock(() => Promise.resolve(null)),
     onVerify: mock(() => Promise.resolve(null)),
-    onRemove: mock(() => undefined),
+    onRemove: mock(() => Promise.resolve()),
     removingHostId: null,
     onUpdate: mock(() => Promise.resolve(null)),
     isUpdating: false,
@@ -312,7 +312,7 @@ describe('DockerHostsCardView', () => {
 
     it('calls onRemove with host id after confirm', async () => {
       const user = setupUser()
-      const onRemove = mock(() => undefined)
+      const onRemove = mock(() => Promise.resolve())
       render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onRemove })} />)
       await user.click(screen.getByLabelText('Remove server1'))
       const removeBtn = screen.getByRole('button', { name: 'Remove' })
@@ -322,7 +322,7 @@ describe('DockerHostsCardView', () => {
 
     it('does not call onRemove when Cancel is clicked', async () => {
       const user = setupUser()
-      const onRemove = mock(() => undefined)
+      const onRemove = mock(() => Promise.resolve())
       render(<DockerHostsCardView {...makeProps({ agents: [makeHost()], onRemove })} />)
       await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByText('Cancel'))
@@ -641,7 +641,7 @@ describe('DockerHostsCardView host actions', () => {
 
     it('confirms removal of the second host by name and removes its id', async () => {
       const user = setupUser()
-      const onRemove = mock(() => undefined)
+      const onRemove = mock(() => Promise.resolve())
       render(<DockerHostsCardView {...makeProps({ agents: hosts, onRemove })} />)
       await user.click(screen.getByLabelText('Remove server2'))
       expect(within(confirmDialog()).getByText('server2')).toBeDefined()
@@ -751,7 +751,7 @@ describe('DockerHostsCardView host actions', () => {
 
     it('does not remove a host after the dialog was cancelled and reopened for another host', async () => {
       const user = setupUser()
-      const onRemove = mock(() => undefined)
+      const onRemove = mock(() => Promise.resolve())
       render(<DockerHostsCardView {...makeProps({ agents: hosts, onRemove })} />)
       await user.click(screen.getByLabelText('Remove server1'))
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -760,6 +760,25 @@ describe('DockerHostsCardView host actions', () => {
       await user.click(screen.getByRole('button', { name: 'Remove' }))
       expect(onRemove).toHaveBeenCalledTimes(1)
       expect(onRemove).toHaveBeenCalledWith(2)
+    })
+
+    it('keeps the remove dialog open until the removal settles', async () => {
+      const user = setupUser()
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const props = makeProps({ agents: [makeHost()], onRemove: () => promise })
+      const view = render(<DockerHostsCardView {...props} />)
+      await user.click(screen.getByLabelText('Remove server1'))
+      await user.click(screen.getByRole('button', { name: 'Remove' }))
+      view.rerender(<DockerHostsCardView {...props} removingHostId={1} />)
+      const confirm = screen.getByRole('button', { name: 'Remove' })
+      expect(confirm.querySelector('[data-slot="spinner"]')).not.toBeNull()
+      expect(confirm.hasAttribute('disabled')).toBe(true)
+      await user.keyboard('{Escape}')
+      expect(confirmDialog()).toBeDefined()
+
+      resolve()
+      view.rerender(<DockerHostsCardView {...props} removingHostId={null} />)
+      await dialogGone()
     })
 
     it('disables the remove dialog buttons while a removal is running', async () => {

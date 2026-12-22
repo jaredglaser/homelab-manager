@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, rejectServerFn } from './fixtures';
+import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { openAddDockerHost, openSettingsAsAdmin, registerFormMessageTests } from './form-messages';
 
 function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> {
@@ -76,8 +77,75 @@ test('a host name the server says is taken returns the wizard to the name, clear
   await expect(name).toHaveValue('dev-box');
 });
 
+async function failVerify(page: Page, code: 'pin_missing' | 'internal_error', message: string): Promise<Locator> {
+  const devBox: AgentInventoryEntry = {
+    id: 3,
+    name: 'dev-box',
+    agentUrl: '',
+    capabilities: { docker: true },
+    status: 'unknown',
+    pending: true,
+    version: null,
+    agentImage: null,
+    agentImageTag: null,
+    agentImageDigest: null,
+    agentOutOfDate: false,
+    failure: null,
+    update: null,
+    enrollment: { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } },
+    checkedAt: '2026-01-01T00:00:00.000Z',
+  };
+  await overrideServerFn(page, 'listAgentsInventory', [devBox]);
+  await overrideServerFn(page, 'createPendingHost', {
+    host: { id: devBox.id, name: devBox.name, status: 'pending' },
+    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-public-key-x' },
+  });
+  await overrideServerFn(page, 'rotateHostTls', { hostId: devBox.id, at: '2020-01-01T00:00:00.000Z', started: true });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Finish setup of dev-box' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByLabel('Agent host or IP').fill('192.168.1.50');
+  await dialog.getByRole('button', { name: 'Verify connection' }).click();
+  await expect(dialog.getByRole('button', { name: 'Re-run provisioning' })).toBeEnabled();
+  return dialog.locator('[data-slot="dialog-body"]');
+}
+
+/** How far the body has scrolled, and how far the failure sticks out of what the body shows. */
+function failurePosition(body: Locator) {
+  return body.evaluate((el) => {
+    const shown = el.getBoundingClientRect();
+    const failure = el.querySelector('[data-slot="alert"]')!.getBoundingClientRect();
+    return {
+      scrolled: el.scrollTop > 0,
+      cutOff: Math.max(0, Math.ceil(shown.top - failure.top - 0.5), Math.ceil(failure.bottom - shown.bottom - 0.5)),
+      sideways: el.scrollWidth - el.clientWidth,
+    };
+  });
+}
+
+test('a Verify failure that already fits does not scroll the dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  expect(await failurePosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: false, cutOff: 0, sideways: 0 });
+});
+
 test.describe('at phone width', () => {
   test.use({ viewport: { width: 375, height: 812 } });
+
+  test('a Verify failure scrolls into view whole', async ({ page }) => {
+    expect(await failurePosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: true, cutOff: 0, sideways: 0 });
+  });
+
+  test('an agent error without spaces wraps inside the dialog and the host row', async ({ page }) => {
+    const body = await failVerify(page, 'internal_error', 'x'.repeat(400));
+    expect((await failurePosition(body)).sideways).toBe(0);
+    await page.keyboard.press('Escape');
+    const row = page.getByTestId('agent-row-dev-box');
+    await expect(row.getByRole('status')).toContainText('x'.repeat(400));
+    expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
 
   async function expectStill(page: Page, button: Locator, press: () => Promise<void>, message: string, within?: string) {
     const top = () => within

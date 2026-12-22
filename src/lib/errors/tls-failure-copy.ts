@@ -13,6 +13,8 @@ export interface TlsFailureCopy {
   includeDetail: boolean;
 }
 
+const TLS_RECOVERY_ANCHOR = 'agent-tls-recovery-the-manager-lost-its-pinned-certificate';
+
 // One copy for the four ways openssl or the filesystem can fail: the operator's next step is the same.
 const CERT_CREATION_FAILED: TlsFailureCopy = {
   headline: 'The agent could not create the certificate.',
@@ -78,21 +80,21 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
     fix: 'If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: true,
     includeDetail: false,
   },
   cert_unverifiable: {
     headline: 'The agent is serving a certificate the manager cannot verify for this host.',
     fix: 'The certificate may have been re-issued since this host was enrolled, or the address stored for it may no longer match. Remove the certificate files on the agent host, restart it, then run Rotate TLS again.',
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: true,
     includeDetail: false,
   },
   agent_unreachable: {
     headline: 'The agent could not be reached.',
     fix: 'Check that its container is running and listening on the URL stored for this host, then retry. An agent that already enrolled and restarted serving HTTPS only looks the same from here.',
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: false,
     includeDetail: false,
   },

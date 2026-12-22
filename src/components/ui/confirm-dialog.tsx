@@ -15,6 +15,7 @@ interface ConfirmDialogProps {
   title: string;
   description: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   busy: boolean;
   yieldToOtherModals?: boolean;
   onConfirm: () => void;
@@ -27,6 +28,7 @@ function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = 'Cancel',
   busy,
   yieldToOtherModals,
   onConfirm,
@@ -34,11 +36,11 @@ function ConfirmDialog({
 }: Readonly<ConfirmDialogProps>) {
   return (
     <AlertDialog open={open} busy={busy} yieldToOtherModals={yieldToOtherModals} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
-      <AlertDialogContent ref={ref} className="max-w-md">
+      <AlertDialogContent ref={ref}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
-        <AlertDialogDescription className="pb-5">{description}</AlertDialogDescription>
+        <AlertDialogDescription>{description}</AlertDialogDescription>
         <AlertDialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" className="text-foreground" onClick={onClose}>{cancelLabel}</Button>
           <Button variant="destructive" onClick={onConfirm}>
             {busy && <Spinner className="size-4" />}
             {confirmLabel}

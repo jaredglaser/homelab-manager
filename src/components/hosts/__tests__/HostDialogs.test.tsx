@@ -1,6 +1,7 @@
 import { useLayoutEffect } from 'react'
-import { describe, it, expect, mock, spyOn } from 'bun:test'
+import { describe, it, expect, mock } from 'bun:test'
 import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
+import { withSlowFade } from '@/lib/test/slow-fade'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import {
@@ -456,11 +457,7 @@ describe('PlaintextEnrollDialog', () => {
   })
 
   it('closes on its host before it asks about the next one, and its buttons answer for neither while it fades out', async () => {
-    let fadedOut!: () => void
-    const fade = { finished: new Promise<void>((resolve) => { fadedOut = resolve }), playState: 'running', pending: false, effect: null }
-    const getAnimations = spyOn(Element.prototype, 'getAnimations').mockImplementation(() => [fade as unknown as Animation])
-    globalThis.BASE_UI_ANIMATIONS_DISABLED = false
-    try {
+    await withSlowFade(async (fadedOut) => {
       const { ask, onConfirm, onClose } = renderDialog()
       const popup = screen.getByRole('alertdialog')
       const [cancel, confirm] = screen.getAllByRole('button')
@@ -476,10 +473,7 @@ describe('PlaintextEnrollDialog', () => {
       fadedOut()
       await waitFor(() => expect(screen.getByRole('alertdialog').textContent).toContain(plaintextEnrollMessage('server2')))
       expect(document.contains(popup)).toBe(false)
-    } finally {
-      globalThis.BASE_UI_ANIMATIONS_DISABLED = true
-      getAnimations.mockRestore()
-    }
+    })
   })
 
   it('does not answer for the next host when Escape lands as the question changes hosts', () => {

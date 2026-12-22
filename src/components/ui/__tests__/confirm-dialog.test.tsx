@@ -27,6 +27,11 @@ describe('ConfirmDialog', () => {
     expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Remove']);
   });
 
+  it('names the dismiss button what the caller asks', () => {
+    renderDialog({ cancelLabel: 'Keep editing' });
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing', 'Remove']);
+  });
+
   it('confirms from the confirm button only', async () => {
     const user = setupUser();
     const props = renderDialog();

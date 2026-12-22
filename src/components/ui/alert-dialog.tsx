@@ -61,7 +61,7 @@ function AlertDialogTitle({ className, ...props }: ComponentProps<typeof AlertDi
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn('px-6 py-4 text-xl font-medium', className)}
+      className={cn('px-6 py-4 text-xl font-medium wrap-anywhere', className)}
       {...props}
     />
   );
@@ -71,7 +71,7 @@ function AlertDialogDescription({ className, ...props }: ComponentProps<typeof A
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn('text-muted-foreground px-6 pb-2 text-sm', className)}
+      className={cn('text-muted-foreground min-h-0 overflow-y-auto px-6 pb-5 text-sm wrap-anywhere', className)}
       {...props}
     />
   );
@@ -81,7 +81,7 @@ function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="alert-dialog-footer"
-      className={cn('flex flex-wrap items-center justify-end gap-2 p-2', className)}
+      className={cn('flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow', className)}
       {...props}
     />
   );

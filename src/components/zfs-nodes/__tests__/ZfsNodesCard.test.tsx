@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
+import { withSlowFade } from '@/lib/test/slow-fade'
 import { setupUser } from '@/lib/test/user-event'
 import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
 import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice } from '@/lib/zfs/node-state'
@@ -313,6 +314,25 @@ describe('ZfsNodesCard', () => {
     expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
     expect(dialogContent().className).toContain('max-w-2xl')
     expect(document.querySelector('[data-slot="stepper"]')).toBeNull()
+  })
+
+  it('keeps its title and shows no stepper while the Confirm key dialog fades out', async () => {
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    await screen.findByTestId('zfs-host-key-confirm')
+    const popup = dialogContent()
+    const title = () => popup.querySelector('[data-slot="dialog-title"]')?.textContent
+    expect(title()).toBe("Confirm pve1's host key")
+    await withSlowFade(async (fadedOut) => {
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(popup.hasAttribute('data-closed')).toBe(true))
+      expect(title()).toBe("Confirm pve1's host key")
+      expect(popup.querySelector('[data-slot="stepper"]')).toBeNull()
+      fadedOut()
+      await waitFor(() => expect(document.contains(popup)).toBe(false))
+    })
   })
 
   it('copies exactly the setup script the box shows', async () => {

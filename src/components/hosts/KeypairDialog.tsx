@@ -133,7 +133,9 @@ export function KeypairDialog({
           )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>Close</Button>
+          <Button variant="ghost" className="text-foreground" onClick={confirmingRotate ? () => setConfirmingRotate(false) : onClose}>
+            {confirmingRotate ? 'Cancel' : 'Close'}
+          </Button>
           {publicJwkJson && !rotated && (
             <Button
               variant={confirmingRotate ? 'destructive' : 'ghost'}

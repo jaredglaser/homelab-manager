@@ -10,7 +10,8 @@ interface StepperProps {
 function Stepper({ steps, activeStep, className }: Readonly<StepperProps>) {
   return (
     <div data-slot="stepper" className={cn('flex w-full flex-col gap-2', className)}>
-      <ol className="flex w-full">
+      {/* Safari drops the list semantics of an unstyled list without the explicit role. */}
+      <ol role="list" className="flex w-full">
         {steps.map((label, index) => {
           const isCompleted = index < activeStep;
           const isActive = index === activeStep;

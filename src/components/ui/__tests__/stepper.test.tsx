@@ -7,6 +7,7 @@ const STEPS = ['Host', 'Compose file', 'Configuration', 'Verify connection'];
 describe('Stepper', () => {
   it('lists every step in order and marks only the active one as the current step', () => {
     render(<Stepper steps={STEPS} activeStep={1} />);
+    expect(screen.getByRole('list').getAttribute('role')).toBe('list');
     const items = within(screen.getByRole('list')).getAllByRole('listitem');
     expect(items.map((item) => item.querySelector('[data-slot="stepper-label"]')?.textContent)).toEqual(STEPS);
     expect(items.map((item) => item.getAttribute('aria-current'))).toEqual([null, 'step', null, null]);

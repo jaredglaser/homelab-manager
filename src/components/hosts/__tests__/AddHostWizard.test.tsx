@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
@@ -495,7 +495,7 @@ describe('AddHostWizard', () => {
             provisionError: {
               message: 'No pinned certificate for this host.',
               retryUseless: true,
-              docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+              docAnchor: 'some-section',
             },
           })}
         />,
@@ -506,7 +506,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('No pinned certificate for this host.')).toBeDefined()
       expect(screen.getByRole('link', { name: 'TLS recovery steps' }).getAttribute('href')).toBe(
-        'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#agent-tls-recovery-the-manager-lost-it',
+        'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#some-section',
       )
     })
 
@@ -955,6 +955,25 @@ describe('AddHostWizard', () => {
         await advanceToVerify(user)
         return view
       }
+
+      it('scrolls the failure into view, and again when the run it waited for ends', async () => {
+        const user = setupUser()
+        // Chrome returns a promise from it, which React would call as the effect's cleanup.
+        const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
+        try {
+          const view = await openFailedVerify(user, mock(() => Promise.resolve(null)))
+          expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]])
+          expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('alert'))
+
+          await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
+          expect(scrollIntoView).toHaveBeenCalledTimes(1)
+          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure, isProvisioning: true })} />)
+          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
+          expect(scrollIntoView).toHaveBeenCalledTimes(3)
+        } finally {
+          scrollIntoView.mockRestore()
+        }
+      })
 
       it('calls onVerify with the composed URL when clicked', async () => {
         const user = setupUser()

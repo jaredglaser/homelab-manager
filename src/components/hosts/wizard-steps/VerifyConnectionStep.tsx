@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useFormContext } from 'react-hook-form'
 import { Field } from '@/components/ui/field'
@@ -15,6 +16,9 @@ interface VerifyConnectionStepProps {
 
 export default function VerifyConnectionStep({ isProvisioning, error }: VerifyConnectionStepProps) {
   const { register, formState: { errors } } = useFormContext<VerifyStepValues>()
+  const errorRef = useRef<HTMLDivElement>(null)
+  // Also when the run ends, because the Back button returning can wrap the footer onto a second line.
+  useLayoutEffect(() => { errorRef.current?.scrollIntoView({ block: 'nearest' }) }, [error, isProvisioning])
 
   return (
     <div className="flex flex-col gap-3" data-testid="step-verify">
@@ -40,7 +44,7 @@ export default function VerifyConnectionStep({ isProvisioning, error }: VerifyCo
       )}
 
       {error && (
-        <Alert variant="error" className="mt-2">
+        <Alert ref={errorRef} variant="error" className="mt-2">
           <AlertDescription className="flex w-full flex-col gap-2">
             <p className="text-sm">{error.message}</p>
             {!error.retryUseless && (

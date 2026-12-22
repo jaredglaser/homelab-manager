@@ -835,7 +835,7 @@ describe('DockerHostsCard admin-only actions', () => {
     expect(createPendingHostCalls).toEqual([])
   })
 
-  it('lets an admin use Edit, Remove, Keypair, Rotate TLS and Add Docker host', async () => {
+  it('lets an admin use Edit, Remove, Keypair and Rotate TLS', async () => {
     const user = setupUser()
     renderCard()
     await screen.findByText('server1')
@@ -860,7 +860,11 @@ describe('DockerHostsCard admin-only actions', () => {
 
     await user.click(screen.getByLabelText('Rotate TLS on server1'))
     await waitFor(() => expect(rotateTlsCalls.map((call) => call.data.hostId)).toEqual([1]))
+  })
 
+  it('lets an admin add a Docker host', async () => {
+    const user = setupUser()
+    renderCard()
     await user.click(screen.getByRole('button', { name: ADD_DOCKER_HOST }))
     await user.type(screen.getByLabelText('Host name'), 'newhost')
     await user.click(screen.getByRole('button', { name: 'Next' }))
@@ -961,6 +965,8 @@ describe('DockerHostsCard row actions', () => {
           expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
         })
         expect(errorSpy).toHaveBeenCalledWith(removeHostError)
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+        expect(screen.getByText('server1')).toBeDefined()
       })
 
       it('reads an untagged error with the not-found text as a failure, since only the code says the host is gone', async () => {
