@@ -1,4 +1,8 @@
-import { zAgentHealthCheckResponse, type AgentInfoResponse } from '@homelab-manager/agent/types';
+import {
+  zAgentHealthCheckResponse,
+  zAgentHealthCheckResponseFromAnyAgent,
+  type AgentInfoResponse,
+} from '@homelab-manager/agent/types';
 import { agentFetch, isCertificateRejectionError, isMissingPinError, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
@@ -152,8 +156,7 @@ export async function checkAgentHealth(
     } catch {
       return { healthy: false, reason: 'unreachable', error: `Agent returned non-JSON response (status ${response.status})` };
     }
-    const health = zAgentHealthCheckResponse.safeParse(body);
-    if (!health.success || health.data.status !== 'healthy') {
+    if (zAgentHealthCheckResponse.safeParse(body).data?.status !== 'healthy') {
       return { healthy: false, reason: 'unreachable', error: 'Agent /health response missing expected status field' };
     }
 
@@ -203,8 +206,7 @@ async function reportsItselfUnhealthy(response: Response): Promise<boolean> {
   const text = await readBoundedText(response, MAX_UNHEALTHY_BODY_BYTES);
   if (text === null) return false;
   try {
-    const parsed = zAgentHealthCheckResponse.safeParse(JSON.parse(text));
-    return parsed.success && parsed.data.status === 'unhealthy';
+    return zAgentHealthCheckResponse.safeParse(JSON.parse(text)).data?.status === 'unhealthy';
   } catch {
     return false;
   }
@@ -254,8 +256,7 @@ async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn:
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const body = (await response.json().catch(() => null)) as { status?: unknown } | null;
-    return typeof body?.status === 'string';
+    return zAgentHealthCheckResponseFromAnyAgent.safeParse(await response.json()).success;
   } catch {
     return false;
   }

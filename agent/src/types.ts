@@ -58,6 +58,11 @@ export const zAgentHealthCheckResponse = z.object({
 });
 export type AgentHealthCheckResponse = z.infer<typeof zAgentHealthCheckResponse>;
 
+/** For telling whether an agent answered at all: any status string counts, including one this manager does not know. */
+export const zAgentHealthCheckResponseFromAnyAgent = zAgentHealthCheckResponse.extend({
+  status: z.string(),
+});
+
 /**
  * Why a TLS enrollment call failed. The agent reports these in its JSON error bodies and the manager
  * raises the rest itself, so the UI maps a failure to its fix instead of matching on prose. Codes stay
