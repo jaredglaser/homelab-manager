@@ -1383,8 +1383,8 @@ describe('DeployPipeline', () => {
       expect(onUpdateSuccess).toHaveBeenCalledWith('plex', 'homeserver', expect.any(Number));
     });
 
-    it('fires onDeploySuccess for deploy and teardown actions but not for updates', async () => {
-      const onDeploySuccess = mock();
+    it('schedules no post-update check after a deploy or a teardown', async () => {
+      const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1393,22 +1393,18 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
       await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
+      await pipeline.execute({ ...testUpdateRequest, action: 'teardown' });
       await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
-      expect(onDeploySuccess).toHaveBeenCalledWith('plex', 'homeserver');
-
-      await pipeline.execute(testUpdateRequest);
-      await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
+      expect(onUpdateSuccess).not.toHaveBeenCalled();
     });
 
-    it('does not fire onDeploySuccess when the deploy fails', async () => {
-      const onDeploySuccess = mock();
-      agentClientFactory = mock().mockReturnValue(createMockAgentClient(false));
+    it('keeps an update succeeded when its post-update check cannot be scheduled', async () => {
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const onUpdateSuccess = mock(() => { throw new Error('no timer'); });
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1417,12 +1413,17 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
-      await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
-      await drainDetached();
-      expect(onDeploySuccess).not.toHaveBeenCalled();
+      try {
+        await pipeline.execute(testUpdateRequest);
+        await drainDetached();
+        expect(onUpdateSuccess).toHaveBeenCalledTimes(1);
+        expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(1, 'succeeded', expect.any(String));
+      } finally {
+        errSpy.mockRestore();
+      }
     });
 
     it('does not schedule a post-update check when the update fails', async () => {

@@ -1,5 +1,5 @@
 import type { ImageUpdateSummary } from '@/types/image-updates';
-import { clearImageUpdateSummaryCache, loadCheckRepository, loadStackContainers } from './image-update-service';
+import { loadCheckRepository, loadStackContainers } from './image-update-service';
 import { groupStackContainersByImage } from './snapshot-groups';
 import { checkAndPersistImage } from './check-run';
 import { imageUpdateBroadcastService, type ImageUpdateChangedEvent } from '@/lib/stacks/image-update-broadcast-service';
@@ -80,7 +80,6 @@ async function performCheck(stack: string, host: string, image?: string): Promis
     target.map((group) => checkAndPersistImage(group, rowsByImage.get(group.image) ?? null, repo, now)),
   );
 
-  clearImageUpdateSummaryCache();
   const changedEvents: ImageUpdateChangedEvent[] = [];
   for (const outcome of outcomes) {
     if (outcome.changed) {

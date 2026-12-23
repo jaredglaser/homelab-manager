@@ -57,7 +57,6 @@ function setup() {
     loadSnapshot: () => Promise.resolve([]),
   });
   const checks: string[] = [];
-  const invalidated: string[] = [];
   const watcher = new PostUpdateWatcher({
     loadSnapshot: () => Promise.resolve([{ at: new Date(NOW) }]),
     runCheck: (stack, host) => {
@@ -65,29 +64,27 @@ function setup() {
       return Promise.resolve();
     },
     subscribe: (callback) => inventory.subscribe(callback),
-    invalidate: (host, stack) => invalidated.push(`${host}/${stack}`),
     now: () => NOW,
   });
-  return { inventory, watcher, connections, checks, invalidated };
+  return { inventory, watcher, connections, checks };
 }
 
 describe('PostUpdateWatcher on the Docker inventory broadcast', () => {
   it('runs the check once a container of the updated stack changes', async () => {
-    const { inventory, watcher, connections, checks, invalidated } = setup();
+    const { inventory, watcher, connections, checks } = setup();
     watcher.arm('media', 'server1', NOW);
     await waitForCondition(() => connections[0]?.listened().length === 1);
 
     connections[0].notify('docker_container_change', upsert('running'));
     await waitForCondition(() => checks.length === 1);
 
-    expect(invalidated).toEqual(['server1/media']);
     expect(checks).toEqual(['server1/media']);
     watcher.stop();
     await inventory.stop();
   });
 
   it('still reacts to container changes after the database connection comes back', async () => {
-    const { inventory, watcher, connections, checks, invalidated } = setup();
+    const { inventory, watcher, connections, checks } = setup();
     watcher.arm('media', 'server1', NOW);
     await waitForCondition(() => connections[0]?.listened().length === 1);
 
@@ -96,7 +93,7 @@ describe('PostUpdateWatcher on the Docker inventory broadcast', () => {
     connections[1].notify('docker_container_change', upsert('running'));
     await waitForCondition(() => checks.length === 1);
 
-    expect(invalidated).toEqual(['server1/media']);
+    expect(checks).toEqual(['server1/media']);
     watcher.stop();
     await inventory.stop();
   });

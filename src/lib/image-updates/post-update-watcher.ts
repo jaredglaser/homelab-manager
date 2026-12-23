@@ -1,6 +1,6 @@
 import type { DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import { dockerInventoryBroadcastService } from '@/lib/docker/docker-inventory-broadcast-service';
-import { invalidateImageUpdateSummaryCache, loadStackContainers } from './image-update-service';
+import { loadStackContainers } from './image-update-service';
 import { bumpCheckGeneration, runManualImageUpdateCheck } from './manual-check';
 
 const FIRST_TEST_MS = 5_000;
@@ -23,7 +23,6 @@ export interface PostUpdateWatcherDeps {
   loadSnapshot: (stack: string, host: string) => Promise<Array<{ at: Date }>>;
   runCheck: (stack: string, host: string) => Promise<unknown>;
   subscribe: (callback: (event: DockerInventoryBroadcastEvent) => void) => () => void;
-  invalidate: (host: string, stack: string) => void;
   now: () => number;
 }
 
@@ -33,10 +32,6 @@ export interface PostUpdateWatcherDeps {
  * a stale verdict with a fresh checked_at and never broadcast the correction,
  * so the convergence test gates the check and a deadline gives up without
  * running it at all.
- *
- * The docker_container_change subscription is permanent once started: besides
- * early convergence tests it invalidates the per-stack summary cache on every
- * upsert, making snapshot changes the invalidation source between ticks.
  */
 export class PostUpdateWatcher {
   private waiters = new Map<string, Waiter>();
@@ -87,7 +82,6 @@ export class PostUpdateWatcher {
   private onEvent(event: DockerInventoryBroadcastEvent): void {
     if (event.type === 'upsert') {
       const { host, composeProject } = event.container;
-      if (composeProject) this.deps.invalidate(host, composeProject);
       const waiter = composeProject ? this.waiters.get(host + '/' + composeProject) : undefined;
       if (waiter && waiter.debounceTimer === null) {
         waiter.debounceTimer = setTimeout(() => {
@@ -163,6 +157,5 @@ export const postUpdateWatcher = new PostUpdateWatcher({
   loadSnapshot: (stack, host) => loadStackContainers(stack, host),
   runCheck: (stack, host) => runManualImageUpdateCheck(stack, host),
   subscribe: (callback) => dockerInventoryBroadcastService.subscribe(callback),
-  invalidate: (host, stack) => invalidateImageUpdateSummaryCache(host, stack),
   now: () => Date.now(),
 });

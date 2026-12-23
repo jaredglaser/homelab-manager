@@ -3,7 +3,6 @@ import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/data
 import { checkAndPersistImage } from './check-run';
 import { groupStackContainersByImage } from './snapshot-groups';
 import { imageUpdateBroadcastService, type ImageUpdateChangedEvent } from '@/lib/stacks/image-update-broadcast-service';
-import { clearImageUpdateSummaryCache } from './image-update-service';
 
 export interface ImageUpdateRefresherDeps {
   repo: ImageUpdateCheckRepository;
@@ -129,7 +128,6 @@ export class ImageUpdateRefresher {
     }
 
     await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
-    clearImageUpdateSummaryCache();
     if (changedEvents.length > 0) {
       await imageUpdateBroadcastService.publish(changedEvents);
     }

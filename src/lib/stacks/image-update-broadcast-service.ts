@@ -49,10 +49,14 @@ export class ImageUpdateBroadcastService {
 
     return () => {
       this.subscribers.delete(callback);
-      if (this.subscribers.size > 0) return;
-      this.listening?.abort();
-      this.listening = null;
+      if (this.subscribers.size === 0) this.stopListening();
     };
+  }
+
+  stop(): Promise<void> {
+    this.stopListening();
+    this.subscribers.clear();
+    return Promise.resolve();
   }
 
   /** The verdicts are saved before this runs, so a failure is logged and does not fail the check. */
@@ -74,6 +78,11 @@ export class ImageUpdateBroadcastService {
       onListening: () => undefined,
       signal: this.listening.signal,
     });
+  }
+
+  private stopListening(): void {
+    this.listening?.abort();
+    this.listening = null;
   }
 
   private deliver(payload: string | undefined): void {

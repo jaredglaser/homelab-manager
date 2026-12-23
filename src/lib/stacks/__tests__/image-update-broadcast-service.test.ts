@@ -75,6 +75,14 @@ describe('ImageUpdateBroadcastService', () => {
     unsubscribeThird();
   });
 
+  it('closes its listener on stop, so the server can close the database', async () => {
+    const service = serviceCopy();
+    service.subscribe(() => {});
+    await waitForCondition(() => connections[0]?.listened().length === 1);
+    await service.stop();
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
+  });
+
   it('skips a malformed payload and a page that throws, and still delivers to the others', async () => {
     const service = serviceCopy();
     const received: ImageUpdateChangedEvent[] = [];
