@@ -1,6 +1,7 @@
 import { describe, it, expect, mock, afterAll } from 'bun:test';
 import { render, screen, waitFor } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
+import type { LogStreamState } from '@/lib/docker/log-stream-registry';
 
 // Track mock terminal instances for lifecycle testing
 const mockTerminalInstances: { dispose: ReturnType<typeof mock>; loadAddon: ReturnType<typeof mock>; open: ReturnType<typeof mock> }[] = [];
@@ -45,7 +46,7 @@ mock.module('@xterm/addon-fit', () => ({
 mock.module('@xterm/xterm/css/xterm.css', () => ({}));
 
 // Mock useContainerLogs
-let mockReturnValue = { isConnected: false, error: null as Error | null };
+let mockReturnValue: LogStreamState = { connected: false, message: null };
 
 mockModule<typeof import('@/hooks/useContainerLogs')>('@/hooks/useContainerLogs', (real) => ({ ...real, 
   useContainerLogs: (opts: { containerId: string; host: string }) => {
@@ -89,7 +90,7 @@ const { default: ContainerLogViewer } = await import('../ContainerLogViewer');
 
 describe('ContainerLogViewer', () => {
   it('shows skeleton loading state when not ready', () => {
-    mockReturnValue = { isConnected: false, error: null };
+    mockReturnValue = { connected: false, message: null };
     const { container } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
     // Skeleton elements should be present
     expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
@@ -99,7 +100,7 @@ describe('ContainerLogViewer', () => {
   });
 
   it('hides skeleton when connected with terminal', async () => {
-    mockReturnValue = { isConnected: true, error: null };
+    mockReturnValue = { connected: true, message: null };
     mockTerminalInstances.length = 0;
     const { container } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
 
@@ -116,17 +117,23 @@ describe('ContainerLogViewer', () => {
     });
   });
 
-  it('shows error message on failure', () => {
-    mockReturnValue = {
-      isConnected: false,
-      error: new Error('Connection refused'),
-    };
+  it('shows the message instead of the skeleton, in a row after the log and not inside it', () => {
+    mockReturnValue = { connected: false, message: 'Connection refused' };
+    const { container } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
+    const strip = screen.getByRole('alert');
+    expect(strip.textContent).toBe('Connection refused');
+    expect(strip.previousElementSibling?.contains(container.querySelector('.xterm-log-viewer'))).toBe(true);
+    expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
+  });
+
+  it('shows no row without a message', () => {
+    mockReturnValue = { connected: true, message: null };
     render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
-    expect(screen.getByText('Connection refused')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('passes correct props to useContainerLogs', () => {
-    mockReturnValue = { isConnected: true, error: null };
+    mockReturnValue = { connected: true, message: null };
     lastCallOpts = null;
     render(<ContainerLogViewer containerId="my-container" host="my-host" wordWrap={false} />);
     expect(lastCallOpts).not.toBeNull();
@@ -135,7 +142,7 @@ describe('ContainerLogViewer', () => {
   });
 
   it('initializes terminal and calls dispose on unmount', async () => {
-    mockReturnValue = { isConnected: true, error: null };
+    mockReturnValue = { connected: true, message: null };
     mockTerminalInstances.length = 0;
 
     const { unmount } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
@@ -154,7 +161,7 @@ describe('ContainerLogViewer', () => {
   });
 
   it('sets up ResizeObserver after terminal init', async () => {
-    mockReturnValue = { isConnected: true, error: null };
+    mockReturnValue = { connected: true, message: null };
     mockTerminalInstances.length = 0;
     mockObserve.mockClear();
     mockFitFn.mockClear();
@@ -180,7 +187,7 @@ describe('ContainerLogViewer', () => {
   });
 
   it('registers with the shared viewer tracker on mount and disposes on unmount', () => {
-    mockReturnValue = { isConnected: true, error: null };
+    mockReturnValue = { connected: true, message: null };
     mockRegisterViewer.mockClear();
     mockDisposeViewer.mockClear();
     const { unmount } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);

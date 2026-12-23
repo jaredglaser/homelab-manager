@@ -1,0 +1,105 @@
+import { test, expect } from './fixtures';
+import type { Page } from '@playwright/test';
+import { DOCKER_ENTITIES } from '@/lib/mock/entities';
+import { logsTopic } from '@/lib/mux/protocol';
+
+const container = DOCKER_ENTITIES.find((entity) => entity.containerName === 'nginx-proxy');
+if (!container) throw new Error('nginx-proxy is not a mock container');
+const TOPIC = logsTopic(container.host, container.containerId);
+
+const MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
+
+type MockWindow = Window & {
+  __mockMuxTopicErrors?: string[];
+  __mockMuxClient: { send(data: string): void; close(): void };
+};
+
+async function openLogs(page: Page) {
+  await page.addInitScript((topic) => {
+    (window as unknown as MockWindow).__mockMuxTopicErrors = [topic];
+  }, TOPIC);
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  await page.getByRole('button', { name: 'Logs', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  return { dialog, rows: dialog.locator('.xterm-rows > div'), strip: dialog.getByRole('alert') };
+}
+
+async function send(page: Page, kind: string, payload: unknown = {}): Promise<void> {
+  await page.evaluate((frame) => {
+    (window as unknown as MockWindow).__mockMuxClient.send(JSON.stringify(frame));
+  }, { type: 'event', topic: TOPIC, kind, payload });
+}
+
+async function sendLines(page: Page, prefix: string, count: number): Promise<void> {
+  await send(page, 'backlog_start');
+  await send(page, 'data', { lines: Array.from({ length: count }, (_, i) => ({ text: `${prefix} ${i}`, stream: 'stdout' })) });
+  await send(page, 'backlog_done');
+}
+
+for (const width of [1280, 375]) {
+  test.describe(`at ${width} px`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test('shows each message in a row below the log and never in it', async ({ page }) => {
+      const { rows, strip } = await openLogs(page);
+      await expect(strip).toHaveText('Mock stream failure');
+
+      await sendLines(page, 'line', 300);
+      await expect(strip).toHaveCount(0);
+      await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
+      const fullHeight = await rows.count();
+
+      await send(page, 'error', { message: MESSAGE, gone: false });
+      await expect(strip).toHaveText(MESSAGE);
+      await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
+      await expect(rows.filter({ hasText: MESSAGE })).toHaveCount(0);
+
+      const lastLine = await rows.filter({ hasText: 'line 299' }).boundingBox();
+      const row = await strip.boundingBox();
+      if (!lastLine || !row) throw new Error('the last line or the message is not on screen');
+      expect(lastLine.y + lastLine.height).toBeLessThanOrEqual(row.y);
+
+      await send(page, 'data', { text: 'line 300', stream: 'stdout' });
+      await expect(strip).toHaveCount(0);
+      await expect.poll(() => rows.count()).toBe(fullHeight);
+      await expect(rows.filter({ hasText: 'line 300' })).toBeVisible();
+    });
+
+    test('keeps the place of a view that is scrolled up when a message comes and goes', async ({ page }) => {
+      const { rows, strip } = await openLogs(page);
+      await sendLines(page, 'line', 300);
+      await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
+      const fullHeight = await rows.count();
+
+      await rows.first().hover();
+      await page.mouse.wheel(0, -1000);
+      await expect(rows.filter({ hasText: 'line 299' })).toHaveCount(0);
+      const top = await rows.first().innerText();
+
+      await send(page, 'error', { message: MESSAGE, gone: false });
+      await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
+      expect(await rows.first().innerText()).toBe(top);
+
+      await send(page, 'data', { text: 'line 300', stream: 'stdout' });
+      await expect(strip).toHaveCount(0);
+      await expect.poll(() => rows.count()).toBe(fullHeight);
+      expect(await rows.first().innerText()).toBe(top);
+    });
+
+    test('shows a lost connection below the lines until the logs are back', async ({ page }) => {
+      const { rows, strip } = await openLogs(page);
+      await sendLines(page, 'before', 5);
+      await page.evaluate(() => (window as unknown as MockWindow).__mockMuxClient.close());
+
+      await expect(strip).toHaveText('Connection lost');
+      await expect(rows.filter({ hasText: 'before 4' })).toBeVisible();
+
+      await expect(strip).toHaveText('Mock stream failure');
+      await sendLines(page, 'after', 5);
+      await expect(strip).toHaveCount(0);
+      await expect(rows.filter({ hasText: 'after 4' })).toBeVisible();
+      await expect(rows.filter({ hasText: 'before' })).toHaveCount(0);
+    });
+  });
+}

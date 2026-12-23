@@ -8,7 +8,7 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
   muxConnection: fakeMux,
 }));
 
-import { CONNECTION_LOST_MESSAGE, subscribeToContainerLogs, _resetLogStreams, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
+import { CONNECTION_LOST_MESSAGE, subscribeToContainerLogs, _resetLogStreams, type LogStreamState } from '@/lib/docker/log-stream-registry';
 
 beforeEach(() => {
   _resetLogStreams();
@@ -17,323 +17,242 @@ beforeEach(() => {
   fakeMux.status = { connected: false, error: null };
 });
 
-function makeSubscriber(): LogStreamSubscriber & {
-  lines: { text: string; stream: string }[];
-  connects: number;
-  disconnects: number;
-  errors: Error[];
-  clears: number;
-} {
-  const lines: { text: string; stream: string }[] = [];
-  let connects = 0;
-  let disconnects = 0;
-  const errors: Error[] = [];
-  let clears = 0;
-  return {
-    lines,
-    get connects() { return connects; },
-    get disconnects() { return disconnects; },
-    errors,
-    get clears() { return clears; },
-    onLine: (line) => { lines.push(line); },
-    onConnect: () => { connects++; },
-    onDisconnect: () => { disconnects++; },
-    onError: (err) => { errors.push(err); },
-    onClear: () => { clears++; },
-  };
+const TOPIC = 'logs:server/abc';
+const UNREADABLE = { message: 'The agent could not read these logs', gone: false };
+const REFUSED = { message: 'Reading the logs is refused', gone: false };
+
+function openViewer(containerId = 'abc') {
+  const viewer = { lines: [] as string[], clears: 0, state: { connected: false, message: null } as LogStreamState, history: [] as LogStreamState[] };
+  const close = subscribeToContainerLogs({
+    host: 'server',
+    containerId,
+    subscriber: {
+      onLine: (line) => { viewer.lines.push(line.text); },
+      onClear: () => { viewer.lines = []; viewer.clears++; },
+      onState: (state) => { viewer.state = state; viewer.history.push(state); },
+    },
+  });
+  return Object.assign(viewer, { close });
+}
+
+const emitLine = (text: string) => fakeMux.emit(TOPIC, 'data', { text, stream: 'stdout' });
+const connect = () => fakeMux.setStatus({ connected: true, error: null });
+const disconnect = () => fakeMux.setStatus({ connected: false, error: null });
+
+function replay(...lines: string[]): void {
+  fakeMux.emit(TOPIC, 'backlog_start');
+  for (const line of lines) emitLine(line);
+  fakeMux.emit(TOPIC, 'backlog_done');
+}
+
+function endWith(payload: { message: string; gone: boolean }): void {
+  fakeMux.emit(TOPIC, 'error', payload);
+  fakeMux.emit(TOPIC, 'stream_end');
 }
 
 describe('log-stream-registry', () => {
-  it('subscribes one mux topic per host/container shared across subscribers', () => {
-    const sub1 = makeSubscriber();
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
+  it('shares one mux topic between the viewers of a container', () => {
+    openViewer();
+    openViewer();
+    openViewer('def');
 
-    expect(fakeMux.subscribedTopics()).toEqual(['logs:server/abc']);
-    expect(fakeMux.subscriptionCount('logs:server/abc')).toBe(1);
+    expect(fakeMux.subscribedTopics().sort()).toEqual([TOPIC, 'logs:server/def']);
+    expect(fakeMux.subscriptionCount(TOPIC)).toBe(1);
   });
 
-  it('subscribes separate topics for different containers', () => {
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: makeSubscriber() });
-    subscribeToContainerLogs({ host: 'server', containerId: 'def', subscriber: makeSubscriber() });
+  it('sends lines to every viewer, one or many to a frame', () => {
+    const viewers = [openViewer(), openViewer()];
+    emitLine('one');
+    fakeMux.emit(TOPIC, 'data', { lines: [{ text: 'two', stream: 'stdout' }, { text: 'three', stream: 'stderr' }] });
 
-    expect(fakeMux.subscribedTopics().sort()).toEqual(['logs:server/abc', 'logs:server/def']);
+    for (const viewer of viewers) expect(viewer.lines).toEqual(['one', 'two', 'three']);
   });
 
-  it('broadcasts new lines to all current subscribers', () => {
-    const sub1 = makeSubscriber();
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
+  it('gives a late viewer the lines, the connection and the message', () => {
+    openViewer();
+    connect();
+    emitLine('one');
+    fakeMux.emit(TOPIC, 'error', UNREADABLE);
 
-    fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'hello', stream: 'stdout' }] });
+    const late = openViewer();
 
-    expect(sub1.lines).toEqual([{ text: 'hello', stream: 'stdout' }]);
-    expect(sub2.lines).toEqual([{ text: 'hello', stream: 'stdout' }]);
+    expect(late.lines).toEqual(['one']);
+    expect(late.state).toEqual({ connected: true, message: UNREADABLE.message });
   });
 
-  it('accepts single-line data payloads', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
+  it('keeps the topic until the last viewer closes, then starts afresh', () => {
+    const first = openViewer();
+    const second = openViewer();
+    first.close();
+    emitLine('late');
 
-    fakeMux.emit('logs:server/abc', 'data', { text: 'solo', stream: 'stderr' });
+    expect(first.lines).toEqual([]);
+    expect(second.lines).toEqual(['late']);
 
-    expect(sub.lines).toEqual([{ text: 'solo', stream: 'stderr' }]);
-  });
-
-  it('replays the buffered backlog to a late-joining subscriber', () => {
-    const sub1 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-
-    fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'one', stream: 'stdout' }, { text: 'two', stream: 'stdout' }] });
-
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
-
-    expect(sub2.lines).toEqual([
-      { text: 'one', stream: 'stdout' },
-      { text: 'two', stream: 'stdout' },
-    ]);
-  });
-
-  it('replays connected state to a late joiner', () => {
-    const sub1 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-    fakeMux.setStatus({ connected: true, error: null });
-
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
-
-    expect(sub2.connects).toBe(1);
-  });
-
-  it('keeps the topic subscribed while at least one subscriber remains and drops it with the last', () => {
-    const unsub1 = subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: makeSubscriber() });
-    const unsub2 = subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: makeSubscriber() });
-
-    unsub1();
-    expect(fakeMux.subscriptionCount('logs:server/abc')).toBe(1);
-
-    unsub2();
+    second.close();
     expect(fakeMux.subscribedTopics()).toEqual([]);
+    expect(openViewer().lines).toEqual([]);
   });
 
-  it('does not deliver lines to a subscriber after it unsubscribes', () => {
-    const sub1 = makeSubscriber();
-    const sub2 = makeSubscriber();
-    const unsub1 = subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
+  it('replaces the lines once the new backlog has something to show, even if that is no line', () => {
+    const viewer = openViewer();
+    replay('old');
+    fakeMux.emit(TOPIC, 'backlog_start');
+    expect(viewer.lines).toEqual(['old']);
 
-    unsub1();
-    fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'late', stream: 'stdout' }] });
+    emitLine('new');
+    expect(viewer.lines).toEqual(['new']);
+    expect(openViewer().lines).toEqual(['new']);
 
-    expect(sub1.lines).toHaveLength(0);
-    expect(sub2.lines).toEqual([{ text: 'late', stream: 'stdout' }]);
+    replay();
+    expect(viewer.lines).toEqual([]);
   });
 
-  it('clears the buffer and notifies subscribers on backlog_start', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
-
-    fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'old-line', stream: 'stdout' }] });
-    fakeMux.emit('logs:server/abc', 'backlog_start', {});
-
-    expect(sub.clears).toBe(1);
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
-    expect(sub2.lines).toHaveLength(0);
-  });
-
-  it('reports a gone error frame as a log line and an onError', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
-
-    fakeMux.emit('logs:server/abc', 'error', {
-      message: 'Log stream disconnected after multiple reconnect attempts.',
-      gone: true,
-    });
-
-    expect(sub.errors.length).toBe(1);
-    expect(sub.errors[0].message).toContain('multiple reconnect attempts');
-    expect(sub.lines.length).toBe(1);
-    expect(sub.lines[0].stream).toBe('stderr');
-  });
-
-  it('reports agent-emitted error frames as a log line without onError', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
-
-    fakeMux.emit('logs:server/abc', 'error', { message: 'Container not found', gone: false });
-
-    expect(sub.lines.length).toBe(1);
-    expect(sub.lines[0].text).toContain('Container not found');
-    expect(sub.lines[0].stream).toBe('stderr');
-    expect(sub.errors.length).toBe(0);
-  });
-
-  it('reports a disconnect on connection loss', () => {
-    const sub = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub });
-    fakeMux.setStatus({ connected: true, error: null });
-    fakeMux.setStatus({ connected: false, error: null });
-
-    expect(sub.disconnects).toBe(1);
-  });
-
-  it('opens a fresh topic after the previous one is fully unsubscribed', () => {
-    const unsub1 = subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: makeSubscriber() });
-    unsub1();
-
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
-    fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'fresh', stream: 'stdout' }] });
-
-    expect(sub2.lines).toEqual([{ text: 'fresh', stream: 'stdout' }]);
-  });
-
-  describe('a stream the server has ended', () => {
-    const TOPIC = 'logs:server/abc';
-    const join = (subscriber: LogStreamSubscriber) => subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber });
-
-    function openViewer() {
-      let shown: string[] = [];
-      let clears = 0;
-      let connects = 0;
-      let error: Error | null = null;
-      const close = join({
-        onLine: (line) => { shown.push(line.text); },
-        onClear: () => { shown = []; clears++; },
-        onConnect: () => { error = null; connects++; },
-        onDisconnect: () => {},
-        onError: (err) => { error = err; },
-      });
-      return { shown: () => shown, clears: () => clears, connects: () => connects, error: () => error, close };
-    }
-
-    function endWith(message: string, gone = false): void {
-      fakeMux.emit(TOPIC, 'error', { message, gone });
-      fakeMux.emit(TOPIC, 'stream_end');
-    }
-
-    const notice = (message: string) => `\x1b[31m[Error] ${message}\x1b[0m`;
-
+  describe('the message', () => {
     beforeEach(() => {
       fakeMux.status = { connected: true, error: null };
     });
 
-    it('starts once for the viewers that open, and the open viewer follows it with its lines kept', () => {
-      const panel = openViewer();
-      fakeMux.emit(TOPIC, 'data', { text: 'old line', stream: 'stdout' });
-      endWith('refused');
-      expect(fakeMux.resubscribed).toEqual([]);
+    it.each([false, true])('comes from an error frame (gone: %p) and never becomes a line', (gone) => {
+      const viewer = openViewer();
+      emitLine('shown');
+      fakeMux.emit(TOPIC, 'error', { ...UNREADABLE, gone });
 
-      const modal = openViewer();
-      const other = openViewer();
-
-      expect(fakeMux.resubscribed).toEqual([TOPIC]);
-      expect(fakeMux.subscriptionCount(TOPIC)).toBe(1);
-      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['old line', notice('refused')]);
-      expect(panel.clears()).toBe(0);
-
-      fakeMux.emit(TOPIC, 'backlog_start');
-      fakeMux.emit(TOPIC, 'data', { text: 'new line', stream: 'stdout' });
-      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['new line']);
+      expect(viewer.state.message).toBe(UNREADABLE.message);
+      expect(viewer.lines).toEqual(['shown']);
     });
 
-    it('shows one refusal, not two, when it is refused again, and asks once per opening', () => {
+    it('is replaced by the next one', () => {
+      const viewer = openViewer();
+      fakeMux.emit(TOPIC, 'error', UNREADABLE);
+      disconnect();
+      expect(viewer.state).toEqual({ connected: false, message: CONNECTION_LOST_MESSAGE });
+
+      connect();
+      fakeMux.emit(TOPIC, 'error', REFUSED);
+      expect(viewer.state.message).toBe(REFUSED.message);
+    });
+
+    it.each([
+      ['a backlog', () => replay('live')],
+      ['an empty backlog', () => replay()],
+      ['a new line', () => emitLine('live')],
+    ])('goes away with %s', (_, goLive) => {
+      const viewer = openViewer();
+      disconnect();
+      connect();
+      expect(viewer.state.message).toBe(CONNECTION_LOST_MESSAGE);
+
+      goLive();
+
+      expect(viewer.state.message).toBeNull();
+    });
+
+    it('does not call a first connection that fails a lost one', () => {
+      fakeMux.status = { connected: false, error: null };
+      const viewer = openViewer();
+      disconnect();
+
+      expect(viewer.state.message).toBeNull();
+    });
+
+    it('reports a rejected subscription, to a late viewer too', () => {
+      const viewer = openViewer();
+      fakeMux.emitSubscribeRejected(TOPIC, { code: 'topic_limit', message: 'Too many live streams' });
+
+      expect(viewer.state.message).toBe('Too many live streams');
+      expect(openViewer().state.message).toBe('Too many live streams');
+    });
+
+    it('does not report each line as a change', () => {
+      const viewer = openViewer();
+      const before = viewer.history.length;
+      emitLine('one');
+      emitLine('two');
+
+      expect(viewer.history).toHaveLength(before);
+    });
+  });
+
+  describe('a stream the server has ended', () => {
+    beforeEach(() => {
+      fakeMux.status = { connected: true, error: null };
+    });
+
+    it('starts once for the viewers that open, and the open viewer follows it', () => {
       const panel = openViewer();
-      endWith('refused');
+      emitLine('old');
+      endWith(REFUSED);
+      expect(fakeMux.resubscribed).toEqual([]);
+
+      const viewers = [panel, openViewer(), openViewer()];
+
+      expect(fakeMux.resubscribed).toEqual([TOPIC]);
+      for (const viewer of viewers) {
+        expect(viewer.lines).toEqual(['old']);
+        expect(viewer.state.message).toBe(REFUSED.message);
+      }
+
+      replay('new');
+      for (const viewer of viewers) {
+        expect(viewer.lines).toEqual(['new']);
+        expect(viewer.state.message).toBeNull();
+      }
+    });
+
+    it('asks again once per opening when it is refused again', () => {
+      openViewer();
+      endWith(REFUSED);
 
       for (const opening of [1, 2]) {
         const modal = openViewer();
-        endWith('refused');
-        for (const viewer of [panel, modal]) expect(viewer.shown()).toEqual([notice('refused')]);
+        endWith(REFUSED);
         modal.close();
         expect(fakeMux.resubscribed).toHaveLength(opening);
       }
     });
 
-    it('takes the error off the open viewers when it starts over', () => {
-      const panel = openViewer();
-      endWith('Unknown host', true);
-      expect(panel.error()).not.toBeNull();
+    it('keeps its message and its lines however often the connection drops', () => {
+      const viewer = openViewer();
+      emitLine('last words');
+      endWith(REFUSED);
+      const before = viewer.history.length;
 
-      const modal = openViewer();
-
-      expect(panel.error()).toBeNull();
-      expect(modal.error()).toBeNull();
-    });
-
-    it('adds a refusal that differs from the last one below it', () => {
-      const panel = openViewer();
-      endWith('refused');
-      openViewer();
-      endWith('removed');
-
-      expect(panel.shown()).toEqual([notice('refused'), notice('removed')]);
-    });
-
-    it('waits for the reconnect when it is opened while the socket is down, and shows no viewer as connected', () => {
-      const panel = openViewer();
-      endWith('refused');
-      fakeMux.setStatus({ connected: false, error: null });
-      const connects = panel.connects();
-
-      openViewer();
-
-      expect(panel.connects()).toBe(connects);
-    });
-
-    it('keeps the lines through a reconnect and does not ask again, since that subscribes every topic', () => {
-      const panel = openViewer();
-      fakeMux.emit(TOPIC, 'data', { text: 'old line', stream: 'stdout' });
-      endWith('refused');
-      fakeMux.setStatus({ connected: false, error: null });
-      fakeMux.setStatus({ connected: false, error: null });
-      fakeMux.setStatus({ connected: true, error: null });
-      const late = openViewer();
-      endWith('refused');
-
-      expect(fakeMux.resubscribed).toEqual([]);
-      expect(panel.clears()).toBe(0);
-      for (const viewer of [panel, late]) {
-        expect(viewer.shown()).toEqual(['old line', notice('refused'), notice(CONNECTION_LOST_MESSAGE), notice('refused')]);
+      for (let drop = 0; drop < 3; drop++) {
+        disconnect();
+        connect();
+        disconnect();
+        connect();
+        endWith(REFUSED);
       }
-    });
 
-    it('is not started over by a viewer that joins while it runs', () => {
-      openViewer();
-      fakeMux.emit(TOPIC, 'stream_end');
-      fakeMux.emit(TOPIC, 'backlog_start');
-      fakeMux.emit(TOPIC, 'error', { message: 'retrying', gone: false });
-      const modal = openViewer();
-
-      expect(modal.shown()).toEqual([notice('retrying')]);
+      expect(new Set(viewer.history.slice(before).map((state) => state.message))).toEqual(new Set([REFUSED.message]));
+      expect(viewer.lines).toEqual(['last words']);
+      expect(viewer.clears).toBe(0);
       expect(fakeMux.resubscribed).toEqual([]);
     });
-  });
 
-  it('reports a subscribe rejection as an onError on every subscriber', () => {
-    const sub1 = makeSubscriber();
-    const sub2 = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub1 });
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: sub2 });
+    it('says that the connection is lost when it ended with no message', () => {
+      const viewer = openViewer();
+      replay('last words');
+      fakeMux.emit(TOPIC, 'stream_end');
+      disconnect();
 
-    fakeMux.emitSubscribeRejected('logs:server/abc', { code: 'topic_limit', message: 'Session topic limit (250) reached. Unsubscribe unused topics.' });
+      expect(viewer.state.message).toBe(CONNECTION_LOST_MESSAGE);
+    });
 
-    expect(sub1.errors.map((e) => e.message)).toEqual(['Session topic limit (250) reached. Unsubscribe unused topics.']);
-    expect(sub2.errors).toHaveLength(1);
-  });
+    it.each([
+      ['a backlog', () => replay('live')],
+      ['an outage', () => fakeMux.emit(TOPIC, 'error', UNREADABLE)],
+    ])('runs again after %s', (_, startAgain) => {
+      const viewer = openViewer();
+      endWith(REFUSED);
+      startAgain();
 
-  it('replays a subscribe rejection to a late-joining subscriber', () => {
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: makeSubscriber() });
-    fakeMux.emitSubscribeRejected('logs:server/abc', { code: 'topic_limit', message: 'Session topic limit (250) reached. Unsubscribe unused topics.' });
-
-    const late = makeSubscriber();
-    subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber: late });
-
-    expect(late.errors).toHaveLength(1);
-    expect(late.errors[0].message).toContain('Session topic limit');
+      openViewer();
+      expect(fakeMux.resubscribed).toEqual([]);
+      disconnect();
+      expect(viewer.state.message).toBe(CONNECTION_LOST_MESSAGE);
+    });
   });
 });

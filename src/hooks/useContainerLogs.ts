@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import type { Terminal } from '@xterm/xterm';
-import { subscribeToContainerLogs, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
+import { subscribeToContainerLogs, type LogStreamState } from '@/lib/docker/log-stream-registry';
 
 const CLEAR_TERMINAL = '\x1b[H\x1b[2J\x1b[3J';
 
@@ -9,11 +9,6 @@ interface UseContainerLogsOptions {
   host: string;
   terminal: Terminal | null;
   enabled?: boolean;
-}
-
-interface UseContainerLogsResult {
-  isConnected: boolean;
-  error: Error | null;
 }
 
 /**
@@ -32,78 +27,53 @@ export function useContainerLogs({
   host,
   terminal,
   enabled = true,
-}: UseContainerLogsOptions): UseContainerLogsResult {
-  const [isConnected, setIsConnected] = useState(false);
-  const [error, setError] = useState<Error | null>(null);
-  const terminalRef = useRef(terminal);
-  terminalRef.current = terminal;
-
-  const writeBufferRef = useRef<string[]>([]);
-  const rafIdRef = useRef(0);
+}: UseContainerLogsOptions): LogStreamState {
+  const [state, setState] = useState<LogStreamState>({ connected: false, message: null });
   const hasOutputRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !terminal) return;
 
-    let mounted = true;
+    let pending: string[] = [];
+    let frame = 0;
     let clearFirst = hasOutputRef.current;
 
     const scheduleFlush = () => {
-      if (rafIdRef.current !== 0) return;
-      rafIdRef.current = requestAnimationFrame(() => {
-        rafIdRef.current = 0;
-        const buf = writeBufferRef.current;
-        if (!terminalRef.current || (buf.length === 0 && !clearFirst)) return;
-        const lines = buf.map((line) => line + '\n').join('');
-        terminalRef.current.write(clearFirst ? CLEAR_TERMINAL + lines : lines);
-        hasOutputRef.current = buf.length > 0;
+      if (frame !== 0) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (pending.length === 0 && !clearFirst) return;
+        const lines = pending.map((line) => line + '\n').join('');
+        terminal.write(clearFirst ? CLEAR_TERMINAL + lines : lines);
+        hasOutputRef.current = true;
         clearFirst = false;
-        buf.length = 0;
+        pending = [];
       });
     };
 
-    const subscriber: LogStreamSubscriber = {
-      onLine: (line) => {
-        if (!mounted) return;
-        writeBufferRef.current.push(line.text);
-        scheduleFlush();
+    const unsubscribe = subscribeToContainerLogs({
+      host,
+      containerId,
+      subscriber: {
+        onLine: (line) => {
+          pending.push(line.text);
+          scheduleFlush();
+        },
+        onClear: () => {
+          pending = [];
+          if (!hasOutputRef.current) return;
+          clearFirst = true;
+          scheduleFlush();
+        },
+        onState: setState,
       },
-      onConnect: () => {
-        if (!mounted) return;
-        setIsConnected(true);
-        setError(null);
-      },
-      onDisconnect: () => {
-        if (!mounted) return;
-        setIsConnected(false);
-      },
-      onError: (err) => {
-        if (!mounted) return;
-        setError(err);
-      },
-      onClear: () => {
-        if (!mounted) return;
-        writeBufferRef.current.length = 0;
-        if (!hasOutputRef.current) return;
-        clearFirst = true;
-        scheduleFlush();
-      },
-    };
-
-    const unsubscribe = subscribeToContainerLogs({ host, containerId, subscriber });
+    });
 
     return () => {
-      mounted = false;
-      setIsConnected(false);
-      setError(null);
-      if (rafIdRef.current !== 0) {
-        cancelAnimationFrame(rafIdRef.current);
-        rafIdRef.current = 0;
-      }
-      writeBufferRef.current.length = 0;
+      cancelAnimationFrame(frame);
       unsubscribe();
     };
   }, [containerId, host, terminal, enabled]);
 
-  return { isConnected, error };
+  return state;
 }

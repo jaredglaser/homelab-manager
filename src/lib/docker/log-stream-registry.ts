@@ -13,10 +13,13 @@ export interface LogLine {
 
 export interface LogStreamSubscriber {
   onLine: (line: LogLine) => void;
-  onConnect: () => void;
-  onDisconnect: () => void;
-  onError: (error: Error) => void;
   onClear: () => void;
+  onState: (state: LogStreamState) => void;
+}
+
+export interface LogStreamState {
+  connected: boolean;
+  message: string | null;
 }
 
 export interface SubscribeOptions {
@@ -30,9 +33,9 @@ type LogPayload = { lines: LogLine[] } | LogLine;
 class LogStream {
   private readonly subscribers = new Set<LogStreamSubscriber>();
   private buffer: LogLine[] = [];
-  private connected = false;
-  private error: Error | null = null;
+  private state: LogStreamState = { connected: false, message: null };
   private ended = false;
+  private replayPending = false;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly topic: string) {
@@ -44,12 +47,14 @@ class LogStream {
   }
 
   subscribe(subscriber: LogStreamSubscriber): () => void {
-    if (this.ended) this.startOver();
+    if (this.ended) {
+      this.ended = false;
+      muxConnection.resubscribe(this.topic);
+    }
     this.subscribers.add(subscriber);
 
     for (const line of this.buffer) subscriber.onLine(line);
-    if (this.connected) subscriber.onConnect();
-    if (this.error) subscriber.onError(this.error);
+    subscriber.onState(this.state);
 
     return () => {
       this.subscribers.delete(subscriber);
@@ -66,64 +71,54 @@ class LogStream {
     this.buffer = [];
   }
 
-  private startOver(): void {
-    this.ended = false;
-    this.error = null;
-    if (this.connected) for (const sub of this.subscribers) sub.onConnect();
-    muxConnection.resubscribe(this.topic);
+  private handleFrame(frame: MuxTopicFrame): void {
+    switch (frame.kind) {
+      case 'backlog_start':
+        this.ended = false;
+        this.replayPending = true;
+        return;
+      case 'stream_end':
+        this.ended = true;
+        return;
+      case 'error':
+        this.ended = false;
+        this.setState({ message: (frame.payload as { message?: string } | null)?.message ?? 'Log stream error' });
+        return;
+      case 'backlog_done':
+        this.showLines([]);
+        return;
+      case 'data': {
+        const data = frame.payload as LogPayload | null;
+        if (data) this.showLines('lines' in data ? data.lines : [data]);
+      }
+    }
   }
 
-  private handleFrame(frame: MuxTopicFrame): void {
-    if (frame.kind === 'backlog_start') {
-      this.ended = false;
+  private showLines(lines: LogLine[]): void {
+    if (this.replayPending) {
+      this.replayPending = false;
       this.buffer = [];
       for (const sub of this.subscribers) sub.onClear();
-      return;
     }
-    if (frame.kind === 'stream_end') {
-      this.ended = true;
-      return;
-    }
-    if (frame.kind === 'error') {
-      const payload = frame.payload as { message?: string; gone?: boolean } | null;
-      const msg = payload?.message ?? 'Log stream error';
-      this.appendNotice(msg);
-      if (payload?.gone) {
-        this.error = new Error(msg);
-        for (const sub of this.subscribers) sub.onError(this.error);
-      }
-      return;
-    }
-    if (frame.kind !== 'data') return;
-    try {
-      const data = frame.payload as LogPayload | null;
-      const lines = data && 'lines' in data ? data.lines : data ? [data as LogLine] : [];
-      for (const line of lines) this.appendLine(line);
-    } catch (err) {
-      console.error('[log-stream-registry] Failed to handle frame:', err instanceof Error ? err.message : String(err));
-    }
+    this.setState({ message: null });
+    for (const line of lines) this.appendLine(line);
   }
 
-  private handleStatus(status: MuxStatus): void {
-    if (this.connected && !status.connected) this.appendNotice(CONNECTION_LOST_MESSAGE);
-    this.connected = status.connected;
-    if (status.connected) {
-      this.ended = false;
-      this.error = null;
-      for (const sub of this.subscribers) sub.onConnect();
-      return;
-    }
-    for (const sub of this.subscribers) sub.onDisconnect();
+  private handleStatus({ connected }: MuxStatus): void {
+    const lost = this.state.connected && !connected;
+    const endedWithMessage = this.ended && this.state.message !== null;
+    this.setState({ connected, ...(lost && !endedWithMessage && { message: CONNECTION_LOST_MESSAGE }) });
   }
 
   private handleSubscribeRejected(error: MuxSubscribeError): void {
-    this.error = new Error(error.message);
-    for (const sub of this.subscribers) sub.onError(this.error);
+    this.setState({ message: error.message });
   }
 
-  private appendNotice(message: string): void {
-    const text = `\x1b[31m[Error] ${message}\x1b[0m`;
-    if (this.buffer.at(-1)?.text !== text) this.appendLine({ text, stream: 'stderr' });
+  private setState(change: Partial<LogStreamState>): void {
+    const next = { ...this.state, ...change };
+    if (next.connected === this.state.connected && next.message === this.state.message) return;
+    this.state = next;
+    for (const sub of this.subscribers) sub.onState(this.state);
   }
 
   private appendLine(line: LogLine): void {

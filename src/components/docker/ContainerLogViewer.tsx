@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import type { Terminal as TerminalType } from '@xterm/xterm';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
 import { useContainerLogs } from '@/hooks/useContainerLogs';
@@ -130,20 +131,19 @@ export default memo(function ContainerLogViewer({
     setWordWrap(wordWrap);
   }, [terminal, wordWrap, setWordWrap]);
 
-  const { isConnected, error: logsError } = useContainerLogs({
+  const { connected, message: logsMessage } = useContainerLogs({
     containerId,
     host,
     terminal,
     enabled: !paused,
   });
 
-  // Surface either failure path: xterm bootstrap (dynamic import) or logs stream.
-  const error = setupError ?? logsError;
+  const message = setupError?.message ?? logsMessage;
 
   // Mark ready once connected so xterm has painted its first content
   useEffect(() => {
-    if (isConnected && terminal) setReady(true);
-  }, [isConnected, terminal]);
+    if (connected && terminal) setReady(true);
+  }, [connected, terminal]);
 
   // Recalculate no-wrap width after the first write batch lands in the buffer.
   // At terminal-ready time the buffer is empty and cols falls back to NO_WRAP_COLS.
@@ -157,7 +157,7 @@ export default memo(function ContainerLogViewer({
     return () => disposable.dispose();
   }, [terminal, wordWrap, setWordWrap]);
 
-  const showSkeleton = !ready && !error;
+  const showSkeleton = !ready && message === null;
 
   return (
     <div className="relative rounded-sm bg-chart-bg! h-full min-h-0 flex flex-col overflow-hidden">
@@ -166,7 +166,7 @@ export default memo(function ContainerLogViewer({
           ref={containerRef}
           className={`xterm-log-viewer absolute inset-0 p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
         />
-        {!showSkeleton && !error && <CustomVerticalScrollbar terminal={terminal} />}
+        {!showSkeleton && <CustomVerticalScrollbar terminal={terminal} />}
       </div>
       {showSkeleton && (
         <div className="absolute inset-0 top-10 px-3 pb-3 flex flex-col gap-1">
@@ -179,10 +179,10 @@ export default memo(function ContainerLogViewer({
           ))}
         </div>
       )}
-      {error && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded-sm">
-          <p className="text-sm text-destructive">{error.message}</p>
-        </div>
+      {message !== null && (
+        <Alert variant="error" className="shrink-0 rounded-none px-3 py-2">
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
       )}
     </div>
   );
