@@ -67,10 +67,10 @@
       "count": 17
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 16
+      "count": 3
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 21
+      "count": 4
     }
   },
   "agent/src/__tests__/logs.test.ts": {
@@ -100,13 +100,13 @@
       "count": 87
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 74
+      "count": 68
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 3
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 124
+      "count": 115
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 1
@@ -114,19 +114,16 @@
   },
   "agent/src/__tests__/stats.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 20
+      "count": 19
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 46
+      "count": 44
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 15
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
+      "count": 3
     }
   },
   "agent/src/index.ts": {

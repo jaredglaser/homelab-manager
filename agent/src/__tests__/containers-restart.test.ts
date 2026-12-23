@@ -1,6 +1,7 @@
 import { describe, test, expect, mock } from 'bun:test';
 import { handleContainerRestart, handleContainerStart, handleContainerStop } from '../routes/containers';
 import { waitForCondition } from '../lib/test/wait-for-condition';
+import { zAgentContainerControlResponse, zAgentContainerRestartResponse } from '../types';
 
 // Restarting the agent's own container kills the agent process, so the restart
 // endpoint must answer before the swap instead of awaiting it.
@@ -19,6 +20,7 @@ describe('handleContainerRestart', () => {
       const docker = { getContainer: mock(() => ({ restart })) };
       const response = await handleContainerRestart(docker as never, 'hlm-agent', {} as Request);
       expect(response.status).toBe(202);
+      expect(zAgentContainerRestartResponse.parse(await response.json())).toEqual({ started: true });
       // The background restart is kicked off before the response resolves, not awaited.
       expect(docker.getContainer).toHaveBeenCalledWith('hlm-agent');
       expect(restart).toHaveBeenCalledTimes(1);
@@ -34,6 +36,7 @@ describe('handleContainerRestart', () => {
       const docker = { getContainer: mock(() => ({ restart })) };
       const response = await handleContainerRestart(docker as never, 'some-other-container', {} as Request);
       expect(response.status).toBe(200);
+      expect(zAgentContainerRestartResponse.parse(await response.json())).toEqual({ status: 'success' });
       expect(restart).toHaveBeenCalledTimes(1);
     } finally {
       cleanup();
@@ -107,7 +110,7 @@ describe('container control error mapping and wrappers', () => {
     const docker = { getContainer: mock(() => ({ start })) };
     const response = await handleContainerStart(docker as never, 'web', {} as Request);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'success' });
+    expect(zAgentContainerControlResponse.parse(await response.json())).toEqual({ status: 'success' });
     expect(docker.getContainer).toHaveBeenCalledWith('web');
   });
 
@@ -116,7 +119,7 @@ describe('container control error mapping and wrappers', () => {
     const docker = { getContainer: mock(() => ({ stop })) };
     const response = await handleContainerStop(docker as never, 'web', {} as Request);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'success' });
+    expect(zAgentContainerControlResponse.parse(await response.json())).toEqual({ status: 'success' });
     expect(docker.getContainer).toHaveBeenCalledWith('web');
   });
 

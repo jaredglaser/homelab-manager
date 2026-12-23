@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import type net from 'node:net';
 import { waitForCondition } from '../lib/test/wait-for-condition';
+import { zAgentExecShellFrame } from '../types/protocol';
 
 /** Readable stream whose data/end/error can be driven from outside. */
 function makeControllableStream() {
@@ -417,7 +418,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock<(frame: string | Buffer) => void>(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -425,7 +426,7 @@ describe('handleExecSocket', () => {
 
     await handleExecSocket(mockDocker as any, 'docker', 2375, 'abc123', mockWs as any, startStream);
 
-    expect(mockWs.send).toHaveBeenCalledWith(JSON.stringify({ type: 'shell', name: 'bash' }));
+    expect(zAgentExecShellFrame.parse(JSON.parse(String(mockWs.send.mock.calls[0][0])))).toEqual({ type: 'shell', name: 'bash' });
   });
 
   test('forwards initialBytes from the upgrade as the first binary frame', async () => {
