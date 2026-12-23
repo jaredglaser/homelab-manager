@@ -37,9 +37,9 @@ type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
 export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean): void {
   const { viewportY, baseY, cursorY } = term.buffer.active;
   const top = viewportY < baseY ? term.registerMarker(viewportY - baseY - cursorY) : undefined;
-  if (wordWrap) {
-    fitAddon.fit();
-  } else {
+  // A full screen program fills every column, so its content width would grow with each resize unless fit() cuts it first.
+  if (wordWrap || term.buffer.active.type === 'alternate') fitAddon.fit();
+  if (!wordWrap) {
     const rows = fitAddon.proposeDimensions()?.rows;
     if (rows) term.resize(getNoWrapCols(term), rows);
   }
@@ -63,6 +63,8 @@ interface UseXtermSetupResult {
    * is ready — applies on the next render once terminal state is available.
    */
   setWordWrap: (enabled: boolean) => void;
+  /** Fits to the container at once. A resize that the caller does not announce is fitted after a delay. */
+  fitNow: () => void;
 }
 
 export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
@@ -208,6 +210,12 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     };
   }, [terminal]);
 
+  const fitNow = useCallback(() => {
+    const term = terminalRef.current;
+    const fitAddon = fitAddonRef.current;
+    if (term && fitAddon) fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
+  }, []);
+
   const setWordWrap = useCallback((enabled: boolean) => {
     wordWrapEnabledRef.current = enabled;
     const term = terminalRef.current;
@@ -244,5 +252,5 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     }
   }, []);
 
-  return { containerRef, terminal, error, setWordWrap };
+  return { containerRef, terminal, error, setWordWrap, fitNow };
 }

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useState } from 'react';
 import type { Terminal as TerminalType } from '@xterm/xterm';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -121,7 +121,7 @@ export default memo(function ContainerLogViewer({
   wordWrap,
   paused = false,
 }: ContainerLogViewerProps) {
-  const { containerRef, terminal, error: setupError, setWordWrap } = useXtermSetup({ disableStdin: true, convertEol: true });
+  const { containerRef, terminal, error: setupError, setWordWrap, fitNow } = useXtermSetup({ disableStdin: true, convertEol: true });
   const [ready, setReady] = useState(false);
 
   useEffect(() => logViewerTracker.register(), []);
@@ -139,6 +139,9 @@ export default memo(function ContainerLogViewer({
   });
 
   const message = setupError?.message ?? logsMessage;
+
+  // Before the paint, so the row never cuts off the last lines.
+  useLayoutEffect(fitNow, [message, fitNow]);
 
   // Mark ready once connected so xterm has painted its first content
   useEffect(() => {
