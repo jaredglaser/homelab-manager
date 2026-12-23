@@ -585,7 +585,6 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
-/** The race covers the waits that take no signal, such as a key lookup in the database. */
 async function getStackInventoryBefore(deadline: AbortSignal, host: string): ReturnType<AgentClient['getStackInventory']> {
   deadline.throwIfAborted();
   const expired = new Promise<never>((_resolve, reject) => {
@@ -627,7 +626,6 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      // The aborted request and the deadline can reject in either order, and the request's error is worded differently.
       const cause: unknown = deadline.aborted ? deadline.reason : err;
       const message = cause instanceof Error ? cause.message : String(cause);
       console.error(`[StackService] drift scan failed for host "${host.name}":`, err);

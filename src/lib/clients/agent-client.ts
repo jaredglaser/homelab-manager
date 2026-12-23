@@ -157,7 +157,6 @@ export class AgentClient {
     await this.postJson<{ status: string }>(`/containers/${containerId}/restart`, {}, this.controlTimeoutMs);
   }
 
-  /** An aborted signal ends the request in flight and the retries after it. */
   async getStackInventory(signal?: AbortSignal): Promise<{ stacks: AgentStackInventoryEntry[]; errors: AgentStackInventoryError[] }> {
     const raw = await this.getJson<AgentStackInventoryResponse>('/stacks/inventory', signal);
     return { stacks: raw.stacks, errors: raw.errors ?? [] };
