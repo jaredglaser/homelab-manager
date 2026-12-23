@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, overrideServerFn, stallServerFn } from './fixtures';
+import { test, expect, overrideServerFn, rejectServerFn, stallServerFn } from './fixtures';
 import { openAddDockerHost, openSettingsAsAdmin, openVerifyStep } from './form-messages';
 
 test.use({ viewport: { width: 375, height: 812 } });
@@ -33,6 +33,13 @@ async function openFromHosts(page: Page, button: string | RegExp): Promise<void>
   await page.getByRole('button', { name: button }).first().click();
 }
 
+async function openDeleteVariable(page: Page, name = 'OLD_TOKEN'): Promise<void> {
+  await overrideServerFn(page, 'getStackVariableValues', { [name]: 'x' });
+  await page.goto('/stacks/plex');
+  await page.getByRole('tab', { name: 'Secrets' }).click();
+  await page.locator('button[aria-label="Delete variable"]:enabled').click();
+}
+
 const DIALOGS: Record<string, (page: Page) => Promise<unknown>> = {
   'Edit host': (page) => openFromHosts(page, 'Edit homeserver'),
   'Agent keypair': (page) => openFromHosts(page, 'Agent keypair of homeserver'),
@@ -48,6 +55,12 @@ const DIALOGS: Record<string, (page: Page) => Promise<unknown>> = {
     await page.goto('/stacks');
     await page.getByRole('button', { name: 'New stack' }).click();
   },
+  Rollback: async (page) => {
+    await page.goto('/stacks/plex');
+    await page.getByRole('tab', { name: 'Deploys' }).click();
+    await page.getByRole('button', { name: 'Rollback', exact: true }).first().click();
+  },
+  'Delete variable': (page) => openDeleteVariable(page),
 };
 
 for (const [name, open] of Object.entries(DIALOGS)) {
@@ -80,6 +93,16 @@ test('a confirm breaks a long name and scrolls it, with its buttons in view', as
   await expectMainButtonFillsItsLine(dialog);
   const text = dialog.locator('[data-slot="alert-dialog-description"]');
   expect(await text.evaluate((el) => ({ sideways: el.scrollWidth - el.clientWidth, scrolls: el.scrollHeight > el.clientHeight }))).toEqual({ sideways: 0, scrolls: true });
+});
+
+test('a confirm shows its error between a long text and its buttons', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await rejectServerFn(page, 'deleteVariable', { code: 'invalid_input', field: null, message: 'refused' });
+  await openDeleteVariable(page, 'N'.repeat(1500));
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expectMainButtonFillsItsLine(dialog);
 });
 
 /** At every phone width: the height of the row, and each button's distance from its top. */
@@ -146,6 +169,7 @@ const BUSY_ROWS: Record<string, { open: (page: Page) => Promise<unknown>; stalls
     stalls: 'updateStackSettings',
     press: 'Save',
   },
+  'Delete variable': { open: DIALOGS['Delete variable'], stalls: 'deleteVariable', press: 'Delete' },
   'Save Proxmox cluster': { open: DIALOGS['Edit Proxmox cluster'], stalls: 'saveProxmoxConnection', press: 'Save' },
 };
 

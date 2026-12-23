@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, rejectServerFn } from './fixtures';
-import { openAddDockerHost, openSettingsAsAdmin, openVerifyStep, registerFormMessageTests } from './form-messages';
+import { alertPosition, openAddDockerHost, openSettingsAsAdmin, openVerifyStep, registerFormMessageTests } from './form-messages';
 
 function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> {
   return button.evaluate(
@@ -83,34 +83,21 @@ async function failVerify(page: Page, code: 'pin_missing' | 'internal_error', me
   return dialog.locator('[data-slot="dialog-body"]');
 }
 
-/** How far the body has scrolled, and how far the failure sticks out of what the body shows. */
-function failurePosition(body: Locator) {
-  return body.evaluate((el) => {
-    const shown = el.getBoundingClientRect();
-    const failure = el.querySelector('[data-slot="alert"]')!.getBoundingClientRect();
-    return {
-      scrolled: el.scrollTop > 0,
-      cutOff: Math.max(0, Math.ceil(shown.top - failure.top - 0.5), Math.ceil(failure.bottom - shown.bottom - 0.5)),
-      sideways: el.scrollWidth - el.clientWidth,
-    };
-  });
-}
-
 test('a Verify failure that already fits does not scroll the dialog', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  expect(await failurePosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: false, cutOff: 0, sideways: 0 });
+  expect(await alertPosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: false, cutOff: 0, sideways: 0 });
 });
 
 test.describe('at phone width', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
   test('a Verify failure scrolls into view whole', async ({ page }) => {
-    expect(await failurePosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: true, cutOff: 0, sideways: 0 });
+    expect(await alertPosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: true, cutOff: 0, sideways: 0 });
   });
 
   test('an agent error without spaces wraps inside the dialog and the host row', async ({ page }) => {
     const body = await failVerify(page, 'internal_error', 'x'.repeat(400));
-    expect((await failurePosition(body)).sideways).toBe(0);
+    expect((await alertPosition(body)).sideways).toBe(0);
     await page.keyboard.press('Escape');
     const row = page.getByTestId('agent-row-dev-box');
     await expect(row.getByRole('status')).toContainText('x'.repeat(400));

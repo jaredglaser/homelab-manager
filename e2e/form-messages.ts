@@ -22,6 +22,19 @@ export async function openAddDockerHost(page: Page, { demo = false }: { demo?: b
   return dialog;
 }
 
+/** How far a dialog body has scrolled, and how far the alert in it sticks out of what the body shows. */
+export function alertPosition(body: Locator) {
+  return body.evaluate((el) => {
+    const shown = el.getBoundingClientRect();
+    const alert = el.querySelector('[data-slot="alert"]')!.getBoundingClientRect();
+    return {
+      scrolled: el.scrollTop > 0,
+      cutOff: Math.max(0, Math.ceil(shown.top - alert.top - 0.5), Math.ceil(alert.bottom - shown.bottom - 0.5)),
+      sideways: el.scrollWidth - el.clientWidth,
+    };
+  });
+}
+
 /** Opens a half-set-up host on Verify connection with its address filled in. `enrollment` is what its row reports. */
 export async function openVerifyStep(page: Page, enrollment: AgentInventoryEntry['enrollment'] = null): Promise<Locator> {
   const devBox: AgentInventoryEntry = {

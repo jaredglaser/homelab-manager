@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormProvider, useForm } from 'react-hook-form';
 import type { StackFormValues } from '@/components/stacks/stack-form';
@@ -257,7 +257,7 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('TEMP_VAR')).toBeDefined());
 
     fireEvent.click(screen.getByLabelText('Delete variable'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeDefined());
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
@@ -274,7 +274,7 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('OLD_VAR')).toBeDefined());
 
     fireEvent.click(screen.getByLabelText('Delete variable'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeDefined());
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(mockDeleteSecret).not.toHaveBeenCalled();
@@ -287,11 +287,12 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('OLD_VAR')).toBeDefined());
 
     fireEvent.click(screen.getByLabelText('Delete variable'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeDefined());
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() => expect(screen.getByText('Failed to delete variable.')).toBeDefined());
-    expect(screen.getByRole('dialog')).toBeDefined();
+    await waitFor(() => expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('Failed to delete variable.'));
+    await setupUser().click(document.querySelector('[data-slot$="dialog-backdrop"]')!);
+    expect(screen.getByRole('alertdialog')).toBeDefined();
   });
 
   it('stays open on Escape while the delete is in flight, then closes once it succeeds', async () => {
@@ -303,20 +304,22 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('OLD_VAR')).toBeDefined());
 
     fireEvent.click(screen.getByLabelText('Delete variable'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeDefined());
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(mockDeleteSecret).toHaveBeenCalledTimes(1));
 
     await user.keyboard('{Escape}');
-    expect(screen.queryAllByRole('dialog')).toHaveLength(1);
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Delete' }).hasAttribute('disabled')).toBe(true);
+    const confirm = screen.getByRole('button', { name: 'Delete' });
+    expect(confirm.hasAttribute('disabled')).toBe(true);
+    expect(confirm.querySelector('[data-slot="spinner"]')).not.toBeNull();
 
     act(() => settle());
-    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
   });
 
-  it('closes on Escape again after a failed delete', async () => {
+  it('closes on Escape again after a failed delete, and opens again without the error', async () => {
     const user = setupUser();
     mockGetValues.mockImplementation(() => Promise.resolve({ OLD_VAR: '' }));
     mockDeleteSecret.mockImplementationOnce(() => Promise.reject(new Error('delete failed')));
@@ -324,13 +327,16 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('OLD_VAR')).toBeDefined());
 
     fireEvent.click(screen.getByLabelText('Delete variable'));
-    await waitFor(() => expect(screen.getByRole('dialog')).toBeDefined());
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeDefined());
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getByText('Failed to delete variable.')).toBeDefined());
 
     await user.keyboard('{Escape}');
 
-    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
+
+    await user.click(screen.getByLabelText('Delete variable'));
+    expect(within(screen.getByRole('alertdialog')).queryByRole('alert')).toBeNull();
   });
 
   it('calls ensureVariablesExist when compose variables are missing from the secrets store', async () => {

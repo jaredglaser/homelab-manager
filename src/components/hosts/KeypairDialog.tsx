@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,6 +39,8 @@ export function KeypairDialog({
 }: KeypairDialogProps) {
   const [confirmingRotate, setConfirmingRotate] = useState(false)
   const [rotated, setRotated] = useState(false)
+  const warningRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { warningRef.current?.scrollIntoView({ block: 'nearest' }) }, [confirmingRotate])
 
   const [prevOpen, setPrevOpen] = useState(open)
   if (open !== prevOpen) {
@@ -109,7 +111,7 @@ export function KeypairDialog({
                 </div>
               )}
               {confirmingRotate && (
-                <Alert variant="error">
+                <Alert ref={warningRef} variant="error">
                   <AlertDescription>
                     Rotating replaces the stored keypair. Until you set the new key as{' '}
                     <code>AGENT_TRUSTED_PUBKEY</code> on the agent and restart it, every authenticated

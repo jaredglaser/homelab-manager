@@ -1,4 +1,4 @@
-import { describe, it, expect, mock } from 'bun:test'
+import { describe, it, expect, mock, spyOn } from 'bun:test'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { setupUser } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
@@ -69,6 +69,24 @@ describe('KeypairDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm rotation' }))
     expect(onRotate).toHaveBeenCalledTimes(1)
+  })
+
+  it('scrolls the rotation warning into view each time it appears', () => {
+    // Chrome returns a promise from it, which React would call as the effect's cleanup.
+    const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
+    try {
+      render(<KeypairDialog {...makeProps()} />)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]])
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('alert'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+      expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    } finally {
+      scrollIntoView.mockRestore()
+    }
   })
 
   it('goes back to the key from Cancel at the rotation warning, without rotating or closing', () => {

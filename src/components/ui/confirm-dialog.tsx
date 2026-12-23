@@ -6,6 +6,7 @@ import {
   AlertDialogFooter,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 
@@ -14,6 +15,7 @@ interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: ReactNode;
+  error?: string | null;
   confirmLabel: string;
   cancelLabel?: string;
   busy: boolean;
@@ -27,6 +29,7 @@ function ConfirmDialog({
   open,
   title,
   description,
+  error,
   confirmLabel,
   cancelLabel = 'Cancel',
   busy,
@@ -45,6 +48,11 @@ function ConfirmDialog({
       <AlertDialogContent ref={ref}>
         <AlertDialogTitle>{shown.title}</AlertDialogTitle>
         <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+        {error && (
+          <Alert variant="error" className="mx-6 mb-5 w-auto shrink-0">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
         <AlertDialogFooter>
           <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
           <Button variant="destructive" onClick={onConfirm}>

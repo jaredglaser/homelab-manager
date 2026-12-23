@@ -96,6 +96,14 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('alertdialog').textContent).toBe(text.replaceAll('server1', 'server2'));
   });
 
+  it('announces an error under its text, and none without one', () => {
+    const props = { open: true, title: 'Delete', description: 'Delete it?', confirmLabel: 'Delete', busy: false, onConfirm: () => undefined, onClose: () => undefined };
+    const view = render(<ConfirmDialog {...props} error="It failed." />);
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert').textContent).toBe('It failed.');
+    view.rerender(<ConfirmDialog {...props} error={null} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('renders nothing while closed', () => {
     renderDialog({ open: false });
     expect(screen.queryByRole('alertdialog')).toBeNull();

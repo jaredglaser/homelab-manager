@@ -3,6 +3,7 @@ import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { ENROLLMENT_RUNNING_MESSAGE, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
+import { alertPosition } from './form-messages';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
 
@@ -172,3 +173,39 @@ for (const hash of ['managed-hosts', 'proxmox']) {
     await expect(page.locator(`#${hash}`)).toHaveCount(0);
   });
 }
+
+/** Opens the rotation warning of a host with a pinned certificate, and returns the dialog's scrolling body. */
+async function openRotationWarning(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await overrideServerFn(page, 'getHostPublicJwk', {
+    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'k'.repeat(43) },
+    fingerprint: Array(32).fill('AB').join(':'),
+  });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Agent keypair of homeserver' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('host-fingerprint-display')).toBeAttached();
+  await dialog.getByRole('button', { name: 'Rotate keypair' }).click();
+  await expect(dialog.getByRole('button', { name: 'Confirm rotation' })).toBeVisible();
+  return dialog.locator('[data-slot="dialog-body"]');
+}
+
+for (const { width, height, scrolled } of [
+  { width: 1280, height: 900, scrolled: false },
+  { width: 667, height: 375, scrolled: true },
+  { width: 320, height: 568, scrolled: true },
+]) {
+  test(`the keypair rotation warning is whole in view at ${width}x${height}`, async ({ page }) => {
+    expect(await alertPosition(await openRotationWarning(page, width, height))).toEqual({ scrolled, cutOff: 0, sideways: 0 });
+  });
+}
+
+test('a keypair rotation warning taller than its space shows its start', async ({ page }) => {
+  const body = await openRotationWarning(page, 320, 360);
+  const { taller, startAt } = await body.evaluate((el) => {
+    const shown = el.getBoundingClientRect();
+    const alert = el.querySelector('[data-slot="alert"]')!.getBoundingClientRect();
+    return { taller: alert.height > shown.height, startAt: Math.round(alert.top - shown.top) };
+  });
+  expect({ taller, startAt }).toEqual({ taller: true, startAt: 0 });
+});
