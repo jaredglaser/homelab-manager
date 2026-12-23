@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import git from 'isomorphic-git';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import git, { Errors } from 'isomorphic-git';
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
   initBareRepo,
   repoExists,
+  FileNotFoundError,
   readFileFromRepo,
   listFilesInRepo,
   commitFiles,
@@ -110,6 +111,29 @@ describe('readFileFromRepo', () => {
   it('should throw for non-existent file', async () => {
     await expect(readFileFromRepo(repoPath, 'nonexistent.txt')).rejects.toThrow();
   });
+
+  it('finds no file in a repo folder that does not exist, and does not create it', async () => {
+    const missingPath = join(testDir, 'missing.git');
+    const thrown: unknown = await readFileFromRepo(missingPath, 'manifest.yaml').catch((err: unknown) => err);
+    expect(thrown).toBeInstanceOf(FileNotFoundError);
+    expect(existsSync(missingPath)).toBe(false);
+  });
+
+  it('finds no file in a repo that has no commits', async () => {
+    const emptyPath = join(testDir, 'empty.git');
+    await initBareRepo(emptyPath);
+    const thrown: unknown = await readFileFromRepo(emptyPath, 'manifest.yaml').catch((err: unknown) => err);
+    expect(thrown).toBeInstanceOf(FileNotFoundError);
+  });
+
+  it.each([['its branch ref', 'refs/heads/main'], ['its HEAD file', 'HEAD']])(
+    'does not take a repo that lost %s for one with no commits',
+    async (_label, lost) => {
+      rmSync(join(repoPath, lost));
+      const thrown: unknown = await readFileFromRepo(repoPath, 'manifest.yaml').catch((err: unknown) => err);
+      expect(thrown).toBeInstanceOf(Errors.NotFoundError);
+    },
+  );
 });
 
 describe('listFilesInRepo', () => {

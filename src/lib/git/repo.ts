@@ -1,7 +1,8 @@
-import git from 'isomorphic-git';
+import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -180,8 +181,20 @@ export async function commitFiles(
   });
 }
 
+/** isomorphic-git reports a lost branch ref just as it reports a repo with no commits. Only the lost one still has objects. */
+async function hasObjects(repoPath: string): Promise<boolean> {
+  try {
+    const entries = await readdir(`${repoPath}/objects`, { recursive: true, withFileTypes: true });
+    return entries.some((entry) => entry.isFile());
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
 /**
- * Read a file's content from the repo at a given ref.
+ * Read a file's content from the repo at a given ref. A repo that does not exist
+ * or has no commits holds no files, so it throws FileNotFoundError.
  * Note: `git.resolveRef` accepts both symbolic refs (e.g., 'HEAD', 'refs/heads/main')
  * and raw commit SHAs, so passing a commit OID directly works.
  */
@@ -190,7 +203,13 @@ export async function readFileFromRepo(
   filePath: string,
   ref: string = 'HEAD',
 ): Promise<string> {
-  const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
+  let commitOid: string;
+  try {
+    commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
+  } catch (err) {
+    if (err instanceof Errors.NotFoundError && !(await hasObjects(repoPath))) throw new FileNotFoundError(filePath);
+    throw err;
+  }
   const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
 
   const parts = filePath.split('/');

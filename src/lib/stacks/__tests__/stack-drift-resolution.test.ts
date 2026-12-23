@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
@@ -166,6 +166,46 @@ describe('resolveStackDriftItem', () => {
   async function recoveryFiles(): Promise<string[]> {
     return (await listFilesInRepo(repoPath)).filter((path) => path.startsWith('.drift-recovery/'));
   }
+
+  describe('before the first commit', () => {
+    beforeEach(async () => {
+      rmSync(repoPath, { recursive: true, force: true });
+      inventory = [{ name: 'plex', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+    });
+
+    test.each<[string, () => Promise<void>]>([
+      ['the repo folder does not exist', () => Promise.resolve()],
+      ['the repo has no commits', () => initBareRepo(repoPath)],
+    ])('lists host stacks as untracked and adopts one when %s', async (_label, setUpRepo) => {
+      await setUpRepo();
+      const existedBefore = existsSync(repoPath);
+      const { scanStackDrift, resolveStackDriftItem, getStackSummaries } = await import('@/lib/stacks/stack-service');
+
+      const before = await scanStackDrift();
+      expect(before.items).toMatchObject([{ kind: 'untracked', host: 'alpha', stack: 'plex' }]);
+      expect(before.items).toHaveLength(1);
+      expect(existsSync(repoPath)).toBe(existedBefore);
+
+      const result = await resolveStackDriftItem({ host: 'alpha', stack: 'plex', kind: 'untracked', resolution: 'trust_agent' });
+      expect(result.commitSha).toBeString();
+      expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe(AGENT_COMPOSE);
+
+      const after = await scanStackDrift();
+      expect(after.items).toEqual([]);
+      expect(await getStackSummaries()).toMatchObject([{ name: 'plex', host: 'alpha' }]);
+    });
+
+    test('archives the host copy as the first commit when the stack is torn down instead', async () => {
+      const { scanStackDrift, resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+
+      await resolveStackDriftItem({ host: 'alpha', stack: 'plex', kind: 'untracked', resolution: 'remove' });
+
+      expect(events).toEqual(['inventory', 'compose', 'teardown']);
+      expect(await recoveryFiles()).toHaveLength(1);
+      inventory = [];
+      expect((await scanStackDrift()).items).toEqual([]);
+    });
+  });
 
   describe('ghost drift', () => {
     beforeEach(() => {
