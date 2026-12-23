@@ -21,6 +21,8 @@ const POLL_TIMEOUT_MS = 5000;
  * behind refuses the manager's token, so this leaves room for a slow write or a clock that drifts while connected.
  */
 const LOOKBACK_MS = 30_000;
+/** A row stored just before the first poll can be too new for the page's preload, so that poll sends it. */
+const PRELOAD_OVERLAP_MS = 200;
 const FAILURE_THRESHOLD = 3;
 // Failures double the effective spacing (2s, 4s, 8s, capped at 10s) until a poll succeeds.
 const MAX_BACKOFF_MS = 10_000;
@@ -101,6 +103,7 @@ export class StatsPollService {
   private startPolling(source: StatsSource): void {
     this.stoppedSources.delete(source);
     const lastRead = new Map<string, number>();
+    const startedAt = Date.now();
     let lastPolledAt: number | null = null;
 
     const poll = async () => {
@@ -142,9 +145,10 @@ export class StatsPollService {
           lastRead.set(entityId, Math.max(time, lastRead.get(entityId) ?? time));
         }
 
-        // What the first poll finds is history, which the page gets from its preload.
-        if (isFirstPoll || rows.length === 0) return;
-        const payload = rows.map(({ row }) => row);
+        // The rest of what the first poll finds is history, which the page gets from its preload.
+        const unsent = isFirstPoll ? rows.filter(({ time }) => time > startedAt - PRELOAD_OVERLAP_MS && time <= Date.now()) : rows;
+        if (unsent.length === 0) return;
+        const payload = unsent.map(({ row }) => row);
         for (const cb of subs) cb(payload);
       } catch (err) {
         console.error(`[StatsPollService] Poll failed for source "${source}":`, err);

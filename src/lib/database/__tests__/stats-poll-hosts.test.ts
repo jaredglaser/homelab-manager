@@ -83,6 +83,37 @@ describe.each(['docker', 'zfs', 'proxmox'] as const)('StatsPollService following
     expect(received).toHaveLength(1);
   });
 
+  it('sends a row that is stored between the preload of the page and the first poll', async () => {
+    const justStored = sample('right', NOW - 50);
+    table = [sample('right', NOW - 1050), justStored];
+    await subscribeAndReadHistory();
+    await pollWith();
+    expect(received).toEqual([[justStored.row]]);
+  });
+
+  it('sends a row that is stored after the first poll began and before its query ran', async () => {
+    const during = sample('right', NOW + 5);
+    loadRows.mockImplementationOnce(() => {
+      now += 20;
+      return Promise.resolve([during]);
+    });
+    await subscribeAndReadHistory();
+    await pollWith();
+    expect(received).toEqual([[during.row]]);
+  });
+
+  it('sends the rows stored while the first poll fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    loadRows.mockImplementationOnce(() => Promise.reject(new Error('db down')));
+    await subscribeAndReadHistory();
+    const during = [sample('right', NOW + 500), sample('right', NOW + 1500)];
+    table.push(...during);
+    now += 2000;
+    await pollOnce();
+    errorSpy.mockRestore();
+    expect(received).toEqual([during.map((r) => r.row)]);
+  });
+
   it('sends a row that is stored after a newer row of another host', async () => {
     await subscribeAndReadHistory();
     await pollWith(sample('quick', NOW + 900));
