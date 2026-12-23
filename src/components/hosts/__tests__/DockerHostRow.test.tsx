@@ -63,6 +63,7 @@ function makeProps(overrides?: Partial<DockerHostRowProps>): DockerHostRowProps 
     isRemoving: false,
     isEnrolling: false,
     feedback: undefined,
+    failuresInDialog: false,
     needsZfsNode: false,
     onUpdate: mock(() => undefined),
     onHealthCheck: mock(() => undefined),

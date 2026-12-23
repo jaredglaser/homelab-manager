@@ -1,4 +1,7 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { provisionHostTls, isRestartConnectionLoss, isServedCertUnverifiable, isTransientEnrollmentFailure, toHttpsAgentUrl, TlsProvisionFailure } from '../agent-provisioning-service';
 import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { agentResponse } from '@/lib/test/agent-response';
@@ -605,13 +608,13 @@ describe('provisionHostTls', () => {
     ['cert_unverifiable', 'the agent serves a certificate that is not the pinned one', CERT_PEM, () => [staleCertError(), resetError()]],
     ['agent_unreachable', 'nothing answers and no pin is held', null, () => [new Error('no route')]],
     ['agent_unreachable', 'the agent never answers and no pin is held', null, () => [timeoutError()]],
-    ['pin_missing', 'the connection closes and no pin is held', null, () => [resetError()]],
   ] as const)('fails with %s instead of asking when %s on plain HTTP', async (code, _name, caCertPem, fetchResponses) => {
     const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const { deps, fetchCalls } = makeDeps({ fetchResponses: fetchResponses(), caCertPem, allowPlaintextEnrollment: false });
       await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), code);
-      expect(fetchCalls.at(-1)?.url).toBe(PLAIN_CHALLENGE_URL);
+      expect(fetchCalls.filter((c) => c.url === PLAIN_CHALLENGE_URL)).toHaveLength(1);
+      expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
     } finally {
       consoleError.mockRestore();
     }
@@ -670,15 +673,43 @@ describe('provisionHostTls', () => {
     expect(delays).toEqual([2000, 4000, 6000]);
   });
 
-  it('keeps the certificate recovery for a listener that really closes a plain HTTP request, as an agent on HTTPS does', async () => {
-    const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: (socket) => { socket.end(); } } });
-    const { deps, delays } = makeDeps({ caCertPem: null });
+  it('says the agent could not be reached for a port that is open but closes every connection, as a container that is still starting does', async () => {
+    const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { open: (socket) => { socket.end(); }, data: () => undefined } });
+    const { deps } = makeDeps({ caCertPem: null });
     const fetchFn = ((input: string) => Bun.fetch(input)) as typeof fetch;
     try {
-      await expectFailure(provisionHostTls('myhost', `http://127.0.0.1:${server.port}`, { ...deps, fetchFn }), 'pin_missing');
-      expect(delays).toEqual([]);
+      await expectFailure(provisionHostTls('myhost', `http://127.0.0.1:${server.port}`, { ...deps, fetchFn }), 'agent_unreachable');
     } finally {
       server.stop(true);
+    }
+  });
+
+  it('says the pin is missing only for something that really serves a certificate the manager cannot verify, and sends it no request', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'provision-tls-'));
+    const requests: string[] = [];
+    try {
+      const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2', '-subj', '/CN=agent', '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')]);
+      expect(made.exitCode).toBe(0);
+      const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        tls: { key: Bun.file(join(dir, 'key.pem')), cert: Bun.file(join(dir, 'cert.pem')) },
+        fetch: (request) => {
+          requests.push(request.url);
+          return new Response();
+        },
+      });
+      const { deps, delays } = makeDeps({ caCertPem: null });
+      const fetchFn = ((input: string) => Bun.fetch(input)) as typeof fetch;
+      try {
+        await expectFailure(provisionHostTls('myhost', `http://127.0.0.1:${server.port}`, { ...deps, fetchFn }), 'pin_missing');
+        expect(delays).toEqual([]);
+        expect(requests).toEqual([]);
+      } finally {
+        await server.stop(true);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
@@ -913,10 +944,10 @@ describe('provisionHostTls enrollment handshake', () => {
 
   it('reports the recovery steps and never enrolls when the challenge connection is closed', async () => {
     const { deps, fetchCalls } = makeDeps({
-      fetchResponses: [resetError()],
+      fetchResponses: [resetError(), staleCertError()],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /no pinned certificate for host 'myhost', and the enrollment could not be completed on http:\/\/myhost\.lan:9090\. What answers there is not an agent on plain HTTP\. If it is the agent, it serves HTTPS with a certificate the manager does not hold: remove its certificate files on the host, restart it, then run Rotate TLS again\. See the agent TLS recovery steps in the self-hosting guide\./,
+      /no pinned certificate for host 'myhost', and https:\/\/myhost\.lan:9090 serves one it cannot verify\. If that is the agent, remove its certificate files on the host, restart it, then run Rotate TLS again\. See the agent TLS recovery steps in the self-hosting guide\./,
     );
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
@@ -957,7 +988,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
   const siblingCases: Array<[string, Array<Response | Error>, () => Response, string | null, TlsFailureCode]> = [
     ['a redirect after a closed HTTPS port', refusals(), redirectPage, CERT_PEM, 'agent_unreachable'],
     ['a redirect after another certificate on HTTPS', [staleCertError()], redirectPage, CERT_PEM, 'cert_unverifiable'],
-    ['a redirect while no certificate is held', [], redirectPage, null, 'pin_missing'],
+    ['a redirect while no certificate is held', [], redirectPage, null, 'agent_unreachable'],
     ['a 502 after a closed HTTPS port', refusals(), () => proxyResponse(), CERT_PEM, 'agent_unreachable'],
     ['a 200 page after a closed HTTPS port', refusals(), () => proxyResponse(200), CERT_PEM, 'agent_unreachable'],
     ['a redirect of the enroll request', [staleCertError(), challengeResponse()], redirectPage, CERT_PEM, 'cert_unverifiable'],

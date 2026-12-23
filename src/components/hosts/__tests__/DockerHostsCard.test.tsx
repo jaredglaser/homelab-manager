@@ -23,6 +23,7 @@ import {
   hostVerifiedMessage,
   tlsRotatedMessage,
 } from '@/lib/hosts/enrollment-feedback'
+import { AGENT_UPDATE_ERRORED_MESSAGE } from '@/hooks/useAgentInventory'
 import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
@@ -897,6 +898,123 @@ describe('DockerHostsCard newest result or health text', () => {
     await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
     await endEnrollment(1, UNREACHABLE)
     await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  const FAILED = (at: number): TlsEnrollmentStatus => ({ state: 'done', at: new Date(Date.UTC(2026, 11, 16, 10, at)).toISOString(), result: UNREACHABLE })
+  const RUNNING = (at: number): TlsEnrollmentStatus => ({ state: 'running', at: new Date(Date.UTC(2026, 11, 16, 10, at)).toISOString() })
+
+  async function pushRun(run: TlsEnrollmentStatus) {
+    enrollments[1] = run
+    await pushHosts()
+  }
+
+  it('shows the failure again after a late snapshot from before the run ended', async () => {
+    renderCard()
+    await screen.findByText('server1')
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+    await pushRun(RUNNING(1))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  it('shows the failure a half-set-up host loaded with again after a late snapshot', async () => {
+    const onRow = tlsFailureMessage('agent_unreachable', 'halfSetUpRow')
+    hostsRows = [makeHost({ status: 'pending' })]
+    enrollments[1] = FAILED(2)
+    renderCard()
+    await screen.findByText('server1')
+    expect(line()).toBe(onRow)
+    await pushRun(RUNNING(1))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(onRow))
+  })
+
+  it('ends on the newer success after a late snapshot with an older failure', async () => {
+    const success: TlsEnrollmentStatus = { state: 'done', at: nextEnrollmentAt().replace('T10', 'T11'), result: { ok: true, agentUrl: 'https://server1:9443', enrolledOverPlainHttp: false, firstVerification: false } }
+    renderCard()
+    await screen.findByText('server1')
+    await pushRun(success)
+    await waitFor(() => expect(line()).toBe(tlsRotatedMessage('https://server1:9443')))
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+    await pushRun(success)
+    await waitFor(() => expect(line()).toBe(tlsRotatedMessage('https://server1:9443')))
+  })
+
+  it('keeps a cleared failure cleared when stale snapshots arrive after the press', async () => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+    await user.click(screen.getByLabelText('Check server1'))
+    await waitFor(() => expect(line()).toBeNull())
+    await pushRun(RUNNING(1))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBeNull())
+  })
+
+  it('keeps the newer health text after a late snapshot', async () => {
+    renderCard()
+    await screen.findByText('server1')
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+    await pushHealth('unhealthy', EXPIRED)
+    await waitFor(() => expect(line()).toBeNull())
+    hostsRows = [makeHost()]
+    await pushRun(RUNNING(1))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    hostsRows = [makeHost({ status: 'unhealthy' })]
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(row().queryAllByText(EXPIRED.message)).toHaveLength(1))
+    expect(line()).toBeNull()
+  })
+
+  it.each([
+    ['certificate run', 1, 2, RED],
+    ['update', 2, 1, AGENT_UPDATE_ERRORED_MESSAGE],
+  ])('shows the %s when one snapshot brings both runs and it is the newer', async (_name, updateAt, enrollmentAt, expected) => {
+    renderCard()
+    await screen.findByText('server1')
+    updates[1] = { state: 'errored', at: FAILED(updateAt).at }
+    await pushRun(FAILED(enrollmentAt))
+    await waitFor(() => expect(line()).toBe(expected))
+  })
+
+  it('shows a new certificate failure over a cleared update failure with a later time, after the clock stepped back', async () => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    updates[1] = { state: 'errored', at: FAILED(50).at }
+    await pushHosts()
+    await waitFor(() => expect(line()).toBe(AGENT_UPDATE_ERRORED_MESSAGE))
+    await user.click(screen.getByLabelText('Check server1'))
+    await waitFor(() => expect(line()).toBeNull())
+    await pushRun(FAILED(2))
+    await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  it('shows a start failure after the health changed under the last red line', async () => {
+    const user = setupUser()
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      renderCard()
+      await screen.findByText('server1')
+      await pushRun(FAILED(2))
+      await waitFor(() => expect(line()).toBe(RED))
+      await pushHealth('unhealthy', EXPIRED)
+      await waitFor(() => expect(line()).toBeNull())
+      rotateTlsStartError = new Error('boom')
+      await user.click(screen.getByLabelText('Rotate TLS on server1'))
+      await waitFor(() => expect(line()).toBe(ENROLLMENT_START_FAILED_MESSAGE))
+      expect(row().queryAllByText(EXPIRED.message)).toHaveLength(0)
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   it('leaves the failed verification of a host that has since been verified off the row after a reload', async () => {
@@ -1840,6 +1958,25 @@ describe('DockerHostsCard add-host flow', () => {
     await endEnrollment(1, { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' })
     await waitFor(() => expect(within(screen.getByRole('dialog')).queryAllByText(tlsFailureGuidance('plaintext_confirmation_required').message)).toHaveLength(1))
     expect(screen.queryByText('Use Re-run provisioning below.')).toBeNull()
+  })
+
+  it('shows no failure text on the row behind the open dialog, stored health failure included', async () => {
+    const user = setupUser()
+    const health = { code: 'offline', message: 'Unable to connect.' } as const
+    hostsRows = [makeHost({ status: 'pending' })]
+    failures[1] = health
+    renderCard()
+    await user.click(await screen.findByRole('button', { name: 'Finish setup of server1' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false))
+    expect(screen.queryAllByText(health.message)).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.type(screen.getByLabelText('Agent host or IP'), '10.1.1.9')
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' })
+    await waitFor(() => expect(screen.queryAllByText(tlsFailureGuidance('agent_unreachable').message)).toHaveLength(1))
+    expect(screen.queryAllByText(health.message)).toHaveLength(0)
+    expect(screen.queryAllByText(hostFailureMessage(health.code))).toHaveLength(0)
   })
 
   it('reports a success that arrives after the dialog was closed on the row only', async () => {

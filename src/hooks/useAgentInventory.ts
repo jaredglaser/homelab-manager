@@ -91,56 +91,60 @@ function awaitsConfirmation({ enrollment }: AgentInventoryEntry): boolean {
   return enrollment?.state === 'done' && !enrollment.result.ok && enrollment.result.code === 'plaintext_confirmation_required'
 }
 
-interface HostRow {
-  /** Compared by identity, never by time: a server clock can step back, and a late snapshot can bring back an older run. */
-  knownRunIds: ReadonlySet<string>
+interface RowResult {
+  line: AgentRowFeedback | null
   health: string
-  result: AgentRowFeedback | null
-  healthChangedSinceResult: boolean
+  healthChanged: boolean
+}
+
+/** One result per set of runs, so a snapshot that arrives late never overwrites the result of the right one. */
+interface HostRow {
+  runs: string
+  results: Record<string, RowResult>
 }
 
 type HostRows = Partial<Record<number, HostRow>>
-
-function firstRow(agent: AgentInventoryEntry): HostRow {
-  const blocked = agent.pending && agent.enrollment ? enrollmentRowFeedback(agent.enrollment, agent) : null
-  return {
-    knownRunIds: new Set(hostRuns(agent).map(({ id }) => id)),
-    health: healthOf(agent),
-    result: blocked?.severity === 'error' ? blocked : null,
-    healthChangedSinceResult: false,
-  }
-}
 
 function healthOf(agent: AgentInventoryEntry): string {
   return `${agent.status} ${agent.failure?.code}`
 }
 
-function nextRow(row: HostRow, agent: AgentInventoryEntry): HostRow {
-  const health = healthOf(agent)
-  const news = hostRuns(agent).filter(({ id }) => !row.knownRunIds.has(id))
-  if (news.length === 0) return { ...row, health, healthChangedSinceResult: row.healthChangedSinceResult || health !== row.health }
+function lineOnLoad(agent: AgentInventoryEntry): AgentRowFeedback | null {
+  const blocked = agent.pending && agent.enrollment ? enrollmentRowFeedback(agent.enrollment, agent) : null
+  return blocked?.severity === 'error' ? blocked : null
+}
+
+/** News is a run this tab has not met, never the latest by time: a server clock can step back. */
+function lineOfNews(row: HostRow, runs: HostRun[]): AgentRowFeedback | null {
+  const met = Object.keys(row.results)
+  const news = runs.filter(({ id }) => !met.some((known) => known.includes(id)))
+  if (news.length === 0) return null
   const newest = news.reduce((a, b) => (b.at >= a.at ? b : a))
-  return {
-    knownRunIds: new Set([...row.knownRunIds, ...news.map(({ id }) => id)]),
-    health,
-    result: newest.running ? null : newest.line,
-    healthChangedSinceResult: false,
-  }
+  return newest.running ? null : newest.line
+}
+
+function nextRow(row: HostRow | undefined, agent: AgentInventoryEntry): HostRow {
+  const health = healthOf(agent)
+  const present = hostRuns(agent)
+  const runs = present.map(({ id }) => id).join(', ')
+  const met = row?.results[runs]
+  const result = met
+    ? { ...met, health, healthChanged: met.healthChanged || met.health !== health }
+    : { line: row ? lineOfNews(row, present) : lineOnLoad(agent), health, healthChanged: false }
+  return { runs, results: { ...row?.results, [runs]: result } }
 }
 
 function nextRows(rows: HostRows, agents: AgentInventoryEntry[]): HostRows {
   const next = { ...rows }
-  for (const agent of agents) {
-    const row = rows[agent.id]
-    next[agent.id] = row ? nextRow(row, agent) : firstRow(agent)
-  }
+  for (const agent of agents) next[agent.id] = nextRow(rows[agent.id], agent)
   return next
 }
 
 /** One text per row: a red result gives way to a health failure that is newer than it. */
 function shownLine(agent: AgentInventoryEntry, row: HostRow | undefined): AgentRowFeedback | undefined {
-  if (row?.result?.severity === 'error' && row.healthChangedSinceResult && shownHealthFailure(agent)) return undefined
-  return row?.result ?? hostRuns(agent).find(({ running }) => running)?.line ?? (awaitsConfirmation(agent) && agent.enrollment ? enrollmentRowFeedback(agent.enrollment, agent) : undefined)
+  const result = row?.results[row.runs]
+  if (result?.line?.severity === 'error' && result.healthChanged && shownHealthFailure(agent)) return undefined
+  return result?.line ?? hostRuns(agent).find(({ running }) => running)?.line ?? (awaitsConfirmation(agent) && agent.enrollment ? enrollmentRowFeedback(agent.enrollment, agent) : undefined)
 }
 
 /** `seenAt` is the run the row showed at the press: with a clock that stepped back it can be later than `startedAt`. */
@@ -257,14 +261,17 @@ export function useAgentInventory(): AgentInventoryState {
     if (!onRow || !onPageRef.current) showToast(message, 'error')
   }
 
-  const setResult = (hostId: number, result: (shown: AgentRowFeedback | null) => AgentRowFeedback | null) =>
+  const setLine = (hostId: number, next: (shown: AgentRowFeedback | null) => AgentRowFeedback | null) =>
     setSeen((prev) => {
       const row = prev.rows[hostId]
-      return row ? { ...prev, rows: { ...prev.rows, [hostId]: { ...row, result: result(row.result), healthChangedSinceResult: false } } } : prev
+      const result = row?.results[row.runs]
+      if (!row || !result) return prev
+      const results = { ...row.results, [row.runs]: { ...result, line: next(result.line), healthChanged: false } }
+      return { ...prev, rows: { ...prev.rows, [hostId]: { ...row, results } } }
     })
 
   const showStartFailure = (hostId: number, message: string) => {
-    setResult(hostId, () => ({ severity: 'error', message }))
+    setLine(hostId, () => ({ severity: 'error', message }))
     toastUnlessOnRow(message, currentEntry(hostId) !== undefined)
   }
 
@@ -277,7 +284,7 @@ export function useAgentInventory(): AgentInventoryState {
     },
     onMutate: (hostId) => {
       setPendingByHost((prev) => ({ ...prev, [hostId]: true }))
-      setResult(hostId, () => null)
+      setLine(hostId, () => null)
       return { seenAt: currentEntry(hostId)?.update?.at ?? null }
     },
     onSuccess: (result, hostId, { seenAt }) => {
@@ -298,7 +305,7 @@ export function useAgentInventory(): AgentInventoryState {
   const checkMutation = useMutation({
     mutationFn: (hostId: number) => checkHostHealth({ data: { hostId } }),
     onMutate: (hostId) => {
-      setResult(hostId, (shown) => (shown?.severity === 'error' ? null : shown))
+      setLine(hostId, (shown) => (shown?.severity === 'error' ? null : shown))
       setCheckingHostIds((prev) => new Set(prev).add(hostId))
     },
     onSettled: (_result, _err, hostId) => {
@@ -339,7 +346,7 @@ export function useAgentInventory(): AgentInventoryState {
 
   async function enroll(hostId: number, options: EnrollmentOptions = {}): Promise<EnrollmentStart> {
     setStartingEnrollmentByHost((prev) => ({ ...prev, [hostId]: true }))
-    setResult(hostId, () => null)
+    setLine(hostId, () => null)
     const seenAt = currentEntry(hostId)?.enrollment?.at ?? null
     const seenUpdateAt = currentEntry(hostId)?.update?.at ?? null
     try {

@@ -144,6 +144,8 @@ export interface DockerHostRowProps {
   isRemoving: boolean
   isEnrolling: boolean
   feedback: AgentRowFeedback | undefined
+  /** The Add Docker host dialog is open for this host and shows its failure. */
+  failuresInDialog: boolean
   needsZfsNode: boolean
   onUpdate: () => void
   onHealthCheck: () => void
@@ -168,7 +170,8 @@ export default function DockerHostRow({
   isChecking,
   isRemoving,
   isEnrolling,
-  feedback,
+  feedback: hostFeedback,
+  failuresInDialog,
   needsZfsNode,
   onUpdate,
   onHealthCheck,
@@ -180,7 +183,9 @@ export default function DockerHostRow({
 }: Readonly<DockerHostRowProps>) {
   const busy = isChecking || isRemoving || isEnrolling
   const cannotEnroll = busy || isUpdating
-  const healthFailure = feedback?.severity === 'error' ? null : shownHealthFailure(agent)
+  const failed = hostFeedback?.severity === 'error'
+  const feedback = failed && failuresInDialog ? undefined : hostFeedback
+  const healthFailure = failed || failuresInDialog ? null : shownHealthFailure(agent)
   return (
     <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>
       <div className="flex flex-wrap items-center gap-3">

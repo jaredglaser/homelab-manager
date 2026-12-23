@@ -277,7 +277,8 @@ export function DockerHostsCardView({
               isChecking={checkingHostIds.has(agent.id)}
               isRemoving={removingHostId === agent.id}
               isEnrolling={enrollingHostIds.has(agent.id)}
-              feedback={pendingHost?.id === agent.id && feedbackByHost[agent.id]?.severity === 'error' ? undefined : feedbackByHost[agent.id]}
+              feedback={feedbackByHost[agent.id]}
+              failuresInDialog={pendingHost?.id === agent.id}
               needsZfsNode={zfsNodes !== null && agentNeedsZfsNode(agent, zfsNodes)}
               onUpdate={() => onUpdateAgent(agent.id)}
               onHealthCheck={() => onHealthCheck(agent.id)}

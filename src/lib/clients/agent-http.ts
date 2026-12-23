@@ -118,6 +118,18 @@ export function isCertificateRejectionError(err: unknown): boolean {
   return typeof code === 'string' && CERTIFICATE_REJECTION_CODES.has(code);
 }
 
+const CERTIFICATE_PROBE_TIMEOUT_MS = 5_000;
+
+/** Without a pin nothing the server says can be trusted, so this reads only how the handshake failed. A refused certificate ends it before the request is sent. */
+export async function servesUnverifiableCert(url: string, fetchImpl: FetchFn = fetch): Promise<boolean> {
+  try {
+    await fetchImpl(url, { redirect: 'manual', signal: AbortSignal.timeout(CERTIFICATE_PROBE_TIMEOUT_MS) });
+    return false;
+  } catch (err) {
+    return isCertificateRejectionError(err);
+  }
+}
+
 /** The plain-HTTP sibling of a TLS agent URL, which is the address an agent without a certificate serves. */
 export function toPlainHttpUrl(parsed: URL): string {
   const http = new URL(parsed.toString());

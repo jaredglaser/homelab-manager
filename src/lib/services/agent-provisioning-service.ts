@@ -1,4 +1,4 @@
-import { agentFetch, isTlsUrl, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
+import { agentFetch, isTlsUrl, servesUnverifiableCert, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
@@ -353,11 +353,6 @@ function isConnectionRefused(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'ECONNREFUSED';
 }
 
-/** Bun reports every connection closed without an answer with this code, whether it ended or was reset. */
-function isConnectionClosed(err: unknown): boolean {
-  return (err as { code?: unknown } | null)?.code === 'ECONNRESET';
-}
-
 /** Transport failures worth another attempt here. A scheme mismatch falls through to the sibling URL instead. */
 export function isTransientEnrollmentFailure(err: unknown): boolean {
   return isConnectionRefused(err) || isRestartConnectionLoss(err);
@@ -482,14 +477,12 @@ async function enrollAgainstCandidates(
     }
   }
   if (!pinHeld) {
-    // An agent that already serves HTTPS closes a plain HTTP request. Any other failure means nothing answered.
-    if (plainHttpFailure && !isConnectionClosed(plainHttpFailure.cause)) {
-      throw new TlsProvisionFailure('agent_unreachable', plainHttpFailure.message);
+    // agentFetch refuses an HTTPS address without a pin, so nothing has connected to it yet.
+    const httpsUrl = candidates.find(isTlsUrl);
+    if (httpsUrl && await servesUnverifiableCert(httpsUrl, fetchFn)) {
+      throw new TlsProvisionFailure('pin_missing', missingPinRecovery(hostName, httpsUrl));
     }
-    throw new TlsProvisionFailure(
-      'pin_missing',
-      missingPinRecovery(hostName, candidates[candidates.length - 1] ?? 'the agent'),
-    );
+    if (plainHttpFailure) throw new TlsProvisionFailure('agent_unreachable', plainHttpFailure.message);
   }
   if (sawUnverifiableCert) {
     throw new TlsProvisionFailure(
@@ -506,10 +499,9 @@ async function enrollAgainstCandidates(
   );
 }
 
-function missingPinRecovery(hostName: string, plainHttpUrl: string): string {
-  return `The manager has no pinned certificate for host '${hostName}', and the enrollment could not be completed on ${plainHttpUrl}. `
-    + 'What answers there is not an agent on plain HTTP. If it is the agent, it serves HTTPS with a certificate the manager does not hold: '
-    + 'remove its certificate files on the host, restart it, then run Rotate TLS again. '
+function missingPinRecovery(hostName: string, httpsUrl: string): string {
+  return `The manager has no pinned certificate for host '${hostName}', and ${httpsUrl} serves one it cannot verify. `
+    + 'If that is the agent, remove its certificate files on the host, restart it, then run Rotate TLS again. '
     + 'See the agent TLS recovery steps in the self-hosting guide.';
 }
 

@@ -190,7 +190,6 @@ export interface TlsFailureGuidance {
   docAnchor?: string;
 }
 
-/** What the Add Docker host dialog shows. */
 export function tlsFailureGuidance(code: TlsFailureCode, detail?: string): TlsFailureGuidance {
   const { docAnchor, retryUseless } = TLS_FAILURE_COPY[code];
   const message = tlsFailureMessage(code, 'dialog', detail);
