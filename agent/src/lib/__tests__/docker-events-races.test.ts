@@ -177,6 +177,20 @@ describe('Docker changes while the agent reads Docker', () => {
     expect(await currentIds()).toEqual(['after', 'kept']);
   });
 
+  test('a failed inspect does not discard the result of the inspect before it', async () => {
+    await subscribeToDocker();
+    const releaseCreate = docker.hold('image of web');
+    docker.emit('create', 'web');
+    await waitForCondition(() => docker.reads.includes('image of web'));
+
+    docker.failNext.set('container web', 1);
+    docker.emit('start', 'web');
+    await waitForCondition(() => docker.failNext.get('container web') === 0);
+    releaseCreate();
+    await waitForCondition(() => received.at(-1)?.op === 'upsert');
+    expect(await currentIds()).toEqual(['web']);
+  });
+
   test('the newest event of a container wins when an older inspect ends last', async () => {
     await subscribeToDocker();
     docker.containerState = 'exited';

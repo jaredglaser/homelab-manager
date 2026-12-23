@@ -240,6 +240,12 @@ interface OpenList {
   changes: Map<string, MinimalContainerInfo | null>;
 }
 
+/** The inspect an event started, numbered like the event. */
+interface OpenInspect {
+  containerId: string;
+  eventAt: number;
+}
+
 interface BroadcasterState {
   /** All containers, keyed by container ID. Populated from listContainers({ all: true }) on first subscribe. */
   containers: Map<string, MinimalContainerInfo>;
@@ -258,8 +264,8 @@ interface BroadcasterState {
   lastListApplied: number;
   starting: Promise<void> | null;
   openLists: Set<OpenList>;
-  /** The newest event of each container whose inspect still runs. An inspect that is no longer listed here is outdated. */
-  inspecting: Map<string, number>;
+  /** A running inspect that is no longer in here is outdated: something newer was applied to its container. */
+  openInspects: Set<OpenInspect>;
 }
 
 const state: BroadcasterState = {
@@ -276,7 +282,7 @@ const state: BroadcasterState = {
   lastListApplied: 0,
   starting: null,
   openLists: new Set(),
-  inspecting: new Map(),
+  openInspects: new Set(),
 };
 
 function broadcastToAll(event: BroadcasterEvent): void {
@@ -301,6 +307,9 @@ function applyChange(eventAt: number, containerId: string, container: MinimalCon
   for (const list of state.openLists) {
     if (eventAt > list.startedAt) list.changes.set(containerId, container);
   }
+  for (const inspect of state.openInspects) {
+    if (inspect.containerId === containerId && inspect.eventAt < eventAt) state.openInspects.delete(inspect);
+  }
   if (container) {
     state.containers.set(containerId, container);
     broadcastToAll({ op: 'upsert', container });
@@ -323,24 +332,23 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
 
   const eventAt = ++state.sequence;
   if (action === 'destroy') {
-    state.inspecting.delete(containerId);
     applyChange(eventAt, containerId, null);
     return;
   }
 
   const docker = state.docker;
   if (!docker) return;
-  state.inspecting.set(containerId, eventAt);
-  const isOutdated = () => state.inspecting.get(containerId) !== eventAt;
+  const inspect: OpenInspect = { containerId, eventAt };
+  state.openInspects.add(inspect);
 
   try {
     const inspectData = await docker.getContainer(containerId).inspect();
     const containerInfo = buildFromInspect(inspectData);
     containerInfo.imageDigest = await resolveImageDigest(docker, inspectData.Image);
-    if (isOutdated()) return;
+    if (!state.openInspects.has(inspect)) return;
     applyChange(eventAt, containerId, containerInfo);
   } catch (err: unknown) {
-    if (isOutdated()) return;
+    if (!state.openInspects.has(inspect)) return;
     if (typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode: number }).statusCode === 404) {
       applyChange(eventAt, containerId, null);
     } else {
@@ -353,7 +361,7 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
       console.error(`[DockerEventsBroadcaster] Transient inspect error after '${action}' for ${containerId}:`, { action, containerId, statusCode, message });
     }
   } finally {
-    if (!isOutdated()) state.inspecting.delete(containerId);
+    state.openInspects.delete(inspect);
   }
 }
 
@@ -490,8 +498,8 @@ async function loadContainers(docker: Dockerode): Promise<boolean> {
       if (container) state.containers.set(id, container);
       else state.containers.delete(id);
     }
-    for (const [id, eventAt] of state.inspecting) {
-      if (eventAt < list.startedAt) state.inspecting.delete(id);
+    for (const inspect of state.openInspects) {
+      if (inspect.eventAt < list.startedAt) state.openInspects.delete(inspect);
     }
     return true;
   } catch (err) {
@@ -566,7 +574,7 @@ export async function subscribe(
       state.docker = null;
       state.generation++;
       state.lastListApplied = 0;
-      state.inspecting.clear();
+      state.openInspects.clear();
       state.containers.clear();
     }
   };
@@ -592,7 +600,7 @@ export function _resetBroadcasterForTesting(): void {
   state.lastListApplied = 0;
   state.starting = null;
   state.openLists.clear();
-  state.inspecting.clear();
+  state.openInspects.clear();
 }
 
 /**
