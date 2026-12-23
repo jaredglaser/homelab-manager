@@ -164,7 +164,7 @@ describe('ContainerTable', () => {
 
   it('renders spinner when not connected and no data', () => {
     renderTable({ isConnected: false, hasData: false });
-    expect(document.querySelector('[role="progressbar"]')).toBeDefined();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 
   it('renders without crashing with empty inventory', () => {
@@ -213,7 +213,7 @@ describe('ContainerTable', () => {
 
   it('shows spinner when stats connected but inventory not yet connected and empty', () => {
     renderTable({ isConnected: true, hasData: true, isInventoryConnected: false, inventory: new Map() });
-    expect(document.querySelector('[role="progressbar"]')).toBeDefined();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 
   it('renders table when stats connected and inventory connected (even if empty)', () => {
