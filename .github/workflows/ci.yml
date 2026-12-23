@@ -47,8 +47,10 @@ jobs:
             dependencies:
               - 'package.json'
               - 'bun.lock'
+              - 'agent/package.json'
+              - 'agent/bun.lock'
+              - 'scripts/check-licenses.ts'
               - '.github/workflows/ci.yml'
-              - 'scripts/check-licenses.sh'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -85,7 +87,7 @@ jobs:
 
       - name: Check licenses
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
-        run: scripts/check-licenses.sh
+        run: bun scripts/check-licenses.ts
 
       - name: Upload license report
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
@@ -236,11 +238,10 @@ jobs:
           retention-days: 3
 
   agent:
-    name: Agent Test & License Check
+    name: Agent Test
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read   # paths-filter calls pulls.listFiles on pull_request events
 
     steps:
       - name: Checkout code
@@ -248,18 +249,6 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-
-      - name: Detect dependency changes
-        if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: changes
-        with:
-          filters: |
-            dependencies:
-              - 'agent/package.json'
-              - 'agent/bun.lock'
-              - '.github/workflows/ci.yml'
-              - 'scripts/check-licenses.sh'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -277,18 +266,6 @@ jobs:
         run: cd agent && bun run test:coverage
         env:
           NODE_ENV: test
-
-      - name: Check licenses
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
-        run: cd agent && ../scripts/check-licenses.sh
-
-      - name: Upload license report
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: agent-license-report
-          path: agent/license-report.json
-          retention-days: 30
 
   lint:
     name: Lint
