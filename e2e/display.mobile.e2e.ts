@@ -56,26 +56,23 @@ test('the live chart times are whole and apart at 375px in the 12 hour setting',
 test('the last table row can be scrolled into view while the browser bar shows', async ({ page }) => {
   await page.goto('/docker');
   await expect(page.getByText('nginx-proxy').first()).toBeVisible();
-  // Headless Chromium has no browser bar, so `vh` is redefined as a phone defines it while the bar shows.
-  await page.evaluate(() => {
-    const redefine = (rules: CSSRuleList) => {
-      for (const rule of rules) {
-        if (rule instanceof CSSStyleRule && rule.style.height === '100vh') rule.style.height = 'calc(100dvh + 80px)';
-        if ('cssRules' in rule) redefine(rule.cssRules as CSSRuleList);
-      }
-    };
-    for (const sheet of document.styleSheets) redefine(sheet.cssRules);
-  });
-  const visible = await page.evaluate(() => window.innerHeight);
-
   const table = page.locator('[class*="page-content"] div.overflow-y-auto').first();
   await expect
     .poll(() =>
+      // Headless Chromium has no browser bar, so `vh` is redefined as a phone defines it while the bar shows.
+      // Redefined in the same task as the measurement, because a stylesheet that loads late brings `100vh` back.
       table.evaluate((el) => {
+        const redefine = (rules: CSSRuleList) => {
+          for (const rule of rules) {
+            if (rule instanceof CSSStyleRule && rule.style.height === '100vh') rule.style.height = 'calc(100dvh + 80px)';
+            if ('cssRules' in rule) redefine(rule.cssRules as CSSRuleList);
+          }
+        };
+        for (const sheet of document.styleSheets) redefine(sheet.cssRules);
         el.scrollTop = el.scrollHeight;
         const lastRow = el.lastElementChild!.lastElementChild!;
-        return el.scrollHeight > el.clientHeight ? lastRow.getBoundingClientRect().bottom : Infinity;
+        return el.scrollHeight > el.clientHeight ? lastRow.getBoundingClientRect().bottom - window.innerHeight : Infinity;
       }),
     )
-    .toBeLessThanOrEqual(visible);
+    .toBeLessThanOrEqual(0);
 });
