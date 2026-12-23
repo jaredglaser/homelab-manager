@@ -2472,10 +2472,7 @@
   },
   "src/lib/services/agent-health-service.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    },
-    "local/no-agent-body-cast": {
-      "count": 1
+      "count": 2
     }
   },
   "src/lib/services/agent-provisioning-service.ts": {
