@@ -125,6 +125,20 @@ export function isTlsHandshakeError(err: unknown): boolean {
   return err instanceof Error && 'code' in err && err.code === 'EPROTO';
 }
 
+const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EAFNOSUPPORT',
+]);
+
+/** True only when nothing can have arrived. ETIMEDOUT is left out, because an open connection can end with it too. */
+export function isNoConnectionError(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && NO_CONNECTION_CODES.has(err.code);
+}
+
 /** The plain-HTTP sibling of a TLS agent URL, which is the address an agent without a certificate serves. */
 export function toPlainHttpUrl(parsed: URL): string {
   const http = new URL(parsed.toString());

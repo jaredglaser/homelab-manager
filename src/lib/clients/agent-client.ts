@@ -20,6 +20,7 @@ import {
   checkAgentBody,
   isCertificateRejectionError,
   isMissingPinError,
+  isNoConnectionError,
   isTimeoutError,
   isTlsHandshakeError,
   MAX_AGENT_FAILURE_BODY_BYTES,
@@ -30,7 +31,7 @@ import {
   type AgentReply,
 } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
-import { UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
+import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
 /** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
@@ -48,12 +49,10 @@ export class AgentClientError extends Error {
     message: string,
     public readonly statusCode?: number,
     public readonly agentUrl?: string,
-    /** True when the per-attempt timeout fired. Retry classifier uses this to avoid
-     *  re-running a long-running operation (e.g. `docker compose up`) that may still
-     *  be in flight on the agent. */
+    /** True when the per-attempt timeout fired, so the operation may still be running on the agent. */
     public readonly wasTimeout: boolean = false,
     public readonly code?: AgentClientFailureCode,
-    /** True when no reply came for a reason other than the timeout, a TLS failure or a missing pin. */
+    /** True when no reply came for a reason other than the timeout, a TLS failure or a missing pin. On an action it also means that nothing was sent. */
     public readonly wasUnreachable: boolean = false,
   ) {
     super(message);
@@ -97,11 +96,9 @@ export type StackControlRequest =
  * https agent URLs are fetched through the agent-http wrapper with the host's
  * pinned certificate as trust anchor (self-signed per-host certs).
  *
- * Transient failures (network errors, 502/503/504) are retried up to 3 total
- * attempts with exponential backoff (1s, 2s) via the shared `retry()` helper.
- * 4xx responses, other 5xx responses, per-attempt timeouts, and replies that
- * are off their contract fail immediately. A compose route's failed run (HTTP 500 with an
- * AgentStackResponse body) returns as a result and is never retried.
+ * A read is retried up to 3 total attempts with exponential backoff (1s, 2s) after a network error
+ * or a 502, 503 or 504. An action is retried only when no connection was made, because it may have
+ * run in every other case. Nothing is retried after a timeout or a reply that is off its contract.
  */
 export class AgentClient {
   private readonly agentUrl: string;
@@ -218,17 +215,11 @@ export class AgentClient {
     });
   }
 
-  /** Classifier used by the retry wrapper. Exposed as a static so the retry
-   *  helper can call it without binding `this`. */
-  private static isRetryable(err: unknown): boolean {
-    if (!(err instanceof AgentClientError)) return false;
-    // Never retry our own per-attempt timeout: the in-flight operation (e.g.
-    // `docker compose up`) may still be running on the agent.
-    if (err.wasTimeout) return false;
-    // Network-layer failures (fetch threw) have no statusCode, retry.
-    if (err.statusCode === undefined) return true;
-    // Transient gateway errors are retryable; everything else is not.
-    return err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
+  /** An action is sent again only when it cannot have arrived. A read is sent again after any passing failure. */
+  private static isRetryable(err: unknown, method: string | undefined): boolean {
+    if (!(err instanceof AgentClientError) || err.wasTimeout) return false;
+    if (method !== 'GET') return err.wasUnreachable;
+    return err.statusCode === undefined || err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
   }
 
   private async request<T>(path: string, contract: z.ZodType<T>, init: RequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
@@ -238,7 +229,7 @@ export class AgentClient {
       maxAttempts: MAX_RETRIES + 1,
       baseMs: 1000,
       maxExponent: 2,
-      isRetryable: AgentClient.isRetryable,
+      isRetryable: (err) => AgentClient.isRetryable(err, init.method),
       signal: init.signal ?? undefined,
       onRetry: (err, attempt, delayMs) => {
         if (init.signal?.aborted) return;
@@ -262,14 +253,14 @@ export class AgentClient {
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
     } catch (err) {
-      throw new AgentClientError(
-        `Agent request failed: ${err instanceof Error ? err.message : String(err)}`,
-        undefined,
-        url,
-        isTimeoutError(err),
-        undefined,
-        !isTimeoutError(err) && !isMissingPinError(err) && !isCertificateRejectionError(err) && !isTlsHandshakeError(err),
-      );
+      const cause = err instanceof Error ? err.message : String(err);
+      const wasTimeout = isTimeoutError(err);
+      const lostConnection = !wasTimeout && !isMissingPinError(err) && !isCertificateRejectionError(err) && !isTlsHandshakeError(err);
+      if (lostConnection && init.method !== 'GET' && !isNoConnectionError(err)) {
+        console.error(`[AgentClient] The connection broke before the reply to ${init.method} ${url}: ${cause}`);
+        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url);
+      }
+      throw new AgentClientError(`Agent request failed: ${cause}`, undefined, url, wasTimeout, undefined, lostConnection);
     }
 
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
@@ -287,10 +278,7 @@ export class AgentClient {
       const failure = readAgentFailure(raw);
       if (failedRun && !failure.onContract) {
         const run = checkAgentBody(raw, failedRun);
-        // A 502, 503 or 504 is sent again, so it must not be reported as an action that may have run.
-        if (run.ok || response.status === 500) {
-          return acceptReply(readFailure && !run.ok ? { ...run, problem: 'the body did not arrive whole' } : run, response, init, url);
-        }
+        return acceptReply(readFailure && !run.ok ? { ...run, problem: 'the body did not arrive whole' } : run, response, init, url);
       }
       throw new AgentClientError(
         `Agent returned ${response.status}: ${failure.message}`,
