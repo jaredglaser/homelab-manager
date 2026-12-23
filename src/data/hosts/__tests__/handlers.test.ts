@@ -1297,10 +1297,11 @@ describe('handleUpdateAgent', () => {
       expect(deps.repo.updateHealth).not.toHaveBeenCalled();
     });
 
-    it('does not take a failed pin read for the restart of an agent without /info', async () => {
-      const { result } = await updateWithLastCheck({ healthy: true, infoSupported: false }, (poll) =>
-        poll === 1 ? Promise.reject(new AgentCertificateUnreadError(new Error('connection terminated'))) : Promise.resolve(up),
-      );
+    it.each<[string, () => Promise<HealthCheckOutcome>]>([
+      ['failed pin read', () => Promise.reject(new AgentCertificateUnreadError(new Error('connection terminated')))],
+      ['missing pin', () => Promise.resolve({ healthy: false, reason: 'offline', pinMissing: true, error: 'no pin' })],
+    ])('does not take a %s for the restart of an agent without /info', async (_label, withoutPin) => {
+      const { result } = await updateWithLastCheck({ healthy: true, infoSupported: false }, (poll) => (poll === 1 ? withoutPin() : Promise.resolve(up)));
       expect(result).toMatchObject({ code: 'restart_unconfirmed' });
     });
   });
