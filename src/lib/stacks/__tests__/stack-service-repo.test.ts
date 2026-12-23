@@ -609,7 +609,8 @@ describe('stack-service repo-backed operations', () => {
       try {
         const { scanStackDrift } = await import('@/lib/stacks/stack-service');
         const { scanErrors } = await scanStackDrift();
-        expect(errorSpy).toHaveBeenCalledWith('[StackService] drift scan failed for host "alpha":', expect.objectContaining({ message: loggedMessage }));
+        const logged = errorSpy.mock.calls.map(([line, cause]: unknown[]) => [line, cause instanceof Error ? cause.message : cause]);
+        expect(logged).toContainEqual(['[StackService] drift scan failed for host "alpha":', loggedMessage]);
         return scanErrors;
       } finally {
         timers.restore();
@@ -746,9 +747,9 @@ describe('stack-service repo-backed operations', () => {
         expect(report.scanErrors).toEqual([{ host: 'beta', message: DRIFT_SCAN_NO_ANSWER_MESSAGE }]);
         expect(report.items).toHaveLength(1);
         expect(report.items[0]).toMatchObject({ kind: 'untracked', host: 'alpha', stack: 'plex' });
-        const logged = errorSpy.mock.calls.filter(([line]) => String(line).includes('drift scan failed'));
-        expect(logged.map(([line]) => String(line))).toEqual(['[StackService] drift scan failed for host "beta":']);
-        expect(String(logged[0][1])).toMatch(/no answer within 8 seconds|The operation timed out/);
+        expect(errorSpy.mock.calls.filter(([line]) => String(line).includes('drift scan failed'))).toEqual([
+          ['[StackService] drift scan failed for host "beta":', 'no answer within 8 seconds'],
+        ]);
       });
 
       test('counts the load before the hosts against the 8 seconds, and calls no agent once they are over', async () => {

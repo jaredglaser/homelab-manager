@@ -241,6 +241,7 @@ export class AgentClient {
       isRetryable: AgentClient.isRetryable,
       signal: init.signal ?? undefined,
       onRetry: (err, attempt, delayMs) => {
+        if (init.signal?.aborted) return;
         const cause = err instanceof AgentClientError
           ? [err.statusCode ?? 'network error', err.code].filter((part) => part !== undefined).join(' ')
           : 'unknown';

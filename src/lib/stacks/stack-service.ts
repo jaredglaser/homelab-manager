@@ -585,7 +585,7 @@ function driftScanFailureMessage(err: unknown): string {
 async function getStackInventoryBefore(deadline: AbortSignal, host: string): ReturnType<AgentClient['getStackInventory']> {
   deadline.throwIfAborted();
   const expired = new Promise<never>((_resolve, reject) => {
-    deadline.addEventListener('abort', () => reject(new Error(`no answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds`)), { once: true });
+    deadline.addEventListener('abort', () => reject(new Error('drift scan deadline passed')), { once: true });
   });
   const inventory = getAgentClientForHost(host).then((agent) => agent.getStackInventory(deadline));
   return await Promise.race([inventory, expired]);
@@ -627,7 +627,10 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
+      console.error(
+        `[StackService] drift scan failed for host "${host.name}":`,
+        deadline.aborted ? `no answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds` : err,
+      );
       scanErrors.push({ host: host.name, message: deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : driftScanFailureMessage(err) });
     }
   }));

@@ -48,6 +48,7 @@ async function isOwnContainer(docker: Dockerode, containerId: string): Promise<b
   try {
     return (await inspectWithTimeout(docker, ownName)).Id === containerId;
   } catch (err) {
+    if (err instanceof Error && 'statusCode' in err && err.statusCode === 404) return false;
     console.error(`[containers] Could not look up the agent's own container '${ownName}':`, err instanceof Error ? err.message : err);
     return false;
   }
