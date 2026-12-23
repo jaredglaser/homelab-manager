@@ -94,4 +94,4 @@ AI tools are used during development, particularly in early-stage prototyping an
 
 This project is licensed under the [Apache License 2.0](LICENSE).
 
-All dependencies use permissive licenses compatible with Apache 2.0. CI checks the license of every installed package against the allow list in [scripts/check-licenses.ts](scripts/check-licenses.ts).
+All dependencies use permissive licenses compatible with Apache 2.0. CI checks the license of each installed package named in the lockfiles against the allow list in [scripts/check-licenses.ts](scripts/check-licenses.ts).

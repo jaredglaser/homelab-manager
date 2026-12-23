@@ -1,10 +1,9 @@
 #!/usr/bin/env bun
-// Usage: bun scripts/check-licenses.ts   (needs the app's and the agent's packages installed, writes license-report.json)
 
 import path from 'node:path';
 import { z } from 'zod';
 
-const ALLOWED: ReadonlySet<string | undefined> = new Set([
+const ALLOWED: ReadonlySet<string> = new Set([
   'MIT', 'ISC', 'BSD-3-Clause', 'BSD-2-Clause', 'Apache-2.0', 'MIT-0', 'Unlicense', 'MPL-2.0', 'OFL-1.1',
   'Python-2.0', 'PSF-2.0', 'CC-BY-4.0', 'BlueOak-1.0.0', 'CC0-1.0', '0BSD', 'Zlib',
 ]);
@@ -12,15 +11,28 @@ const ALLOWED: ReadonlySet<string | undefined> = new Set([
 const zLicenseList = z.record(z.string(), z.array(z.looseObject({ name: z.string(), versions: z.array(z.string()) })));
 type LicenseList = z.infer<typeof zLicenseList>;
 
-/** Reads AND, OR and parentheses, and refuses any other text. spdx-satisfies does the same, but installs two CC-BY-3.0 packages. */
+const LICENSE_NAME = /^(?!(?:AND|OR|WITH)$)[A-Za-z0-9.:+-]+$/;
+
 export function isAllowed(license: string): boolean {
   const tokens = license.match(/[()]|[^\s()]+/g) ?? [];
   let next = 0;
+  let wellFormed = true as boolean;
+  const name = (): string => {
+    const token = tokens[next++] ?? '';
+    if (!LICENSE_NAME.test(token)) wellFormed = false;
+    return token;
+  };
   const term = (): boolean => {
-    if (tokens[next] !== '(') return ALLOWED.has(tokens[next++]);
+    if (tokens[next] === '(') {
+      next++;
+      const inside = either();
+      if (tokens[next++] !== ')') wellFormed = false;
+      return inside;
+    }
+    const id = name();
+    if (tokens[next] !== 'WITH') return ALLOWED.has(id);
     next++;
-    const inside = either();
-    return tokens[next++] === ')' && inside;
+    return ALLOWED.has(`${id} WITH ${name()}`);
   };
   const both = (): boolean => {
     let ok = term();
@@ -38,7 +50,8 @@ export function isAllowed(license: string): boolean {
     }
     return ok;
   };
-  return either() && next === tokens.length;
+  const allowed = either();
+  return allowed && wellFormed && next === tokens.length;
 }
 
 export function parseLicenseList(json: string): LicenseList {

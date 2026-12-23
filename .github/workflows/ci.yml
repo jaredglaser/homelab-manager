@@ -86,11 +86,11 @@ jobs:
           NODE_ENV: test
 
       - name: Check licenses
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
+        if: github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true'
         run: bun scripts/check-licenses.ts
 
       - name: Upload license report
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.changes.outputs.dependencies == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: license-report
