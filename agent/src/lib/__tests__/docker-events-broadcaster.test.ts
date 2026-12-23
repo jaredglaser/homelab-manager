@@ -849,8 +849,7 @@ describe('subscribe: error handling', () => {
     unsub();
 
     expect(console.error).toHaveBeenCalled();
-    // Still sends init (empty) since the subscribe continues after the error
-    expect(received[0].op).toBe('init');
+    expect(received).toEqual([]);
   });
 
   test('ignores irrelevant docker event actions', async () => {

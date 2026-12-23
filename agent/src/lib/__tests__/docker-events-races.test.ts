@@ -10,6 +10,7 @@ class FakeDocker {
   readonly streams: EventEmitter[] = [];
   readonly reads: string[] = [];
   readonly failNext = new Map<string, number>();
+  containerState = 'running';
   private readonly held = new Map<string, Promise<unknown>>();
 
   hold(read: string): () => void {
@@ -41,7 +42,7 @@ class FakeDocker {
     },
     listContainers: () => this.read('list', () => [...this.containers].map((Id) => ({ Id, Names: [`/${Id}`], State: 'running', Labels: {} }))),
     getContainer: (id: string) => ({
-      inspect: () => this.read(`container ${id}`, () => ({ Id: id, Name: `/${id}`, Image: `image of ${id}`, State: { Status: 'running' } })),
+      inspect: () => this.read(`container ${id}`, () => ({ Id: id, Name: `/${id}`, Image: `image of ${id}`, State: { Status: this.containerState } })),
     }),
     getImage: (ref: string) => ({ inspect: () => this.read(ref, () => ({ RepoDigests: [] })) }),
   } as unknown as Dockerode;
@@ -135,14 +136,63 @@ describe('Docker changes while the agent reads Docker', () => {
     expect(received.map(idsOf)).toEqual([['kept'], ['kept', 'started']]);
   });
 
-  test('a first list that fails is read again', async () => {
+  test('nothing is sent until a first list that fails has been read', async () => {
     docker.containers.add('kept');
-    docker.failNext.set('list', 1);
+    docker.failNext.set('list', 2);
     const { timers, restore } = loseStream();
     await subscribeToDocker();
-    await timers[0].fire();
-    restore();
+    await subscribeToDocker();
+    expect(received).toEqual([]);
 
-    expect(received.map(idsOf)).toEqual([[], ['kept']]);
+    await timers[0].fire();
+    expect(received).toEqual([]);
+    await timers[1].fire();
+    restore();
+    expect(received.map(idsOf)).toEqual([['kept'], ['kept']]);
+  });
+
+  test.each(['before', 'after'])('an inspect that began before a lost stream and ends %s the new list ends does not bring its container back', async (when) => {
+    docker.containers.add('kept');
+    await subscribeToDocker();
+    const releaseInspect = docker.hold('container slow');
+    docker.emit('start', 'slow');
+    await waitForCondition(() => docker.reads.includes('container slow'));
+
+    const { timers, restore } = loseStream();
+    restore();
+    const releaseList = docker.hold('list');
+    const reconnected = timers[0].fire();
+    await waitForCondition(() => docker.reads.filter((r) => r === 'list').length === 2);
+    if (when === 'before') {
+      releaseInspect();
+      await waitForCondition(() => received.at(-1)?.op === 'upsert');
+    }
+    releaseList();
+    await reconnected;
+    expect(idsOf(received.at(-1))).toEqual(['kept']);
+
+    releaseInspect();
+    docker.emit('start', 'after');
+    await waitForCondition(() => received.at(-1)?.op === 'upsert');
+    expect(await currentIds()).toEqual(['after', 'kept']);
+  });
+
+  test('the newest event of a container wins when an older inspect ends last', async () => {
+    await subscribeToDocker();
+    docker.containerState = 'exited';
+    const releaseDie = docker.hold('container web');
+    docker.emit('die', 'web');
+    await waitForCondition(() => docker.reads.includes('container web'));
+
+    docker.containerState = 'running';
+    docker.hold('container web')();
+    docker.emit('start', 'web');
+    await waitForCondition(() => received.at(-1)?.op === 'upsert');
+    releaseDie();
+    docker.emit('start', 'after');
+    await waitForCondition(() => received.some((e) => e.op === 'upsert' && e.container.Id === 'after'));
+
+    const states = received.flatMap((e) => (e.op === 'upsert' && e.container.Id === 'web' ? [e.container.State] : []));
+    expect(states).toEqual(['running']);
   });
 });

@@ -234,8 +234,11 @@ export interface DockerEventMessage {
   status?: string;
 }
 
-/** What events changed while a read of Docker was running, by container ID. Null means destroyed. */
-type ChangesDuringRead = Map<string, MinimalContainerInfo | null>;
+/** A container list being read, with what later events changed meanwhile. Null means destroyed. */
+interface OpenList {
+  startedAt: number;
+  changes: Map<string, MinimalContainerInfo | null>;
+}
 
 interface BroadcasterState {
   /** All containers, keyed by container ID. Populated from listContainers({ all: true }) on first subscribe. */
@@ -248,11 +251,15 @@ interface BroadcasterState {
   reconnectFailures: number;
   /** Bumped when the last subscriber leaves, so work started for an earlier subscription cannot write into this one's state. */
   generation: number;
+  /** Numbers events and lists in the order they began, because reads of Docker can end in another order. */
+  sequence: number;
   lastListStarted: number;
-  /** The newest list written to `containers`, so one that started earlier and ends later does not bring older entries back. */
+  /** The newest list written to `containers`. Zero until the first one is. */
   lastListApplied: number;
   starting: Promise<void> | null;
-  openReads: Set<ChangesDuringRead>;
+  openLists: Set<OpenList>;
+  /** The newest event of each container whose inspect still runs. An inspect that is no longer listed here is outdated. */
+  inspecting: Map<string, number>;
 }
 
 const state: BroadcasterState = {
@@ -264,10 +271,12 @@ const state: BroadcasterState = {
   docker: null,
   reconnectFailures: 0,
   generation: 0,
+  sequence: 0,
   lastListStarted: 0,
   lastListApplied: 0,
   starting: null,
-  openReads: new Set(),
+  openLists: new Set(),
+  inspecting: new Map(),
 };
 
 function broadcastToAll(event: BroadcasterEvent): void {
@@ -288,8 +297,10 @@ function backoffDelay(failures: number): number {
   return Math.min(BACKOFF_BASE_MS * 2 ** failures, BACKOFF_CAP_MS);
 }
 
-function applyChange(containerId: string, container: MinimalContainerInfo | null): void {
-  for (const changes of state.openReads) changes.set(containerId, container);
+function applyChange(eventAt: number, containerId: string, container: MinimalContainerInfo | null): void {
+  for (const list of state.openLists) {
+    if (eventAt > list.startedAt) list.changes.set(containerId, container);
+  }
   if (container) {
     state.containers.set(containerId, container);
     broadcastToAll({ op: 'upsert', container });
@@ -310,27 +321,28 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   // Docker puts the container's labels in the event attributes.
   if (isHiddenContainer(event.Actor?.Attributes)) return;
 
+  const eventAt = ++state.sequence;
   if (action === 'destroy') {
-    applyChange(containerId, null);
+    state.inspecting.delete(containerId);
+    applyChange(eventAt, containerId, null);
     return;
   }
 
   const docker = state.docker;
   if (!docker) return;
-  const generation = state.generation;
-  const changes: ChangesDuringRead = new Map();
-  state.openReads.add(changes);
+  state.inspecting.set(containerId, eventAt);
+  const isOutdated = () => state.inspecting.get(containerId) !== eventAt;
 
   try {
     const inspectData = await docker.getContainer(containerId).inspect();
     const containerInfo = buildFromInspect(inspectData);
     containerInfo.imageDigest = await resolveImageDigest(docker, inspectData.Image);
-    if (generation !== state.generation || changes.get(containerId) === null) return;
-    applyChange(containerId, containerInfo);
+    if (isOutdated()) return;
+    applyChange(eventAt, containerId, containerInfo);
   } catch (err: unknown) {
-    if (generation !== state.generation) return;
+    if (isOutdated()) return;
     if (typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode: number }).statusCode === 404) {
-      applyChange(containerId, null);
+      applyChange(eventAt, containerId, null);
     } else {
       // Treat non-404 errors as transient: do not update state or broadcast.
       // The next event for this container will retry naturally.
@@ -341,7 +353,7 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
       console.error(`[DockerEventsBroadcaster] Transient inspect error after '${action}' for ${containerId}:`, { action, containerId, statusCode, message });
     }
   } finally {
-    state.openReads.delete(changes);
+    if (!isOutdated()) state.inspecting.delete(containerId);
   }
 }
 
@@ -460,26 +472,30 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
 
 /**
  * Replaces `containers` with a fresh list and resolves to whether it did. An event that arrives meanwhile wins over
- * the older list entry. A failed list closes the stream, so the reconnect that follows lists again.
+ * the list, and the list wins over an inspect that began before it. A failed list closes the stream, so the reconnect
+ * that follows lists again.
  */
 async function loadContainers(docker: Dockerode): Promise<boolean> {
   const generation = state.generation;
-  const list = ++state.lastListStarted;
-  const changes: ChangesDuringRead = new Map();
-  state.openReads.add(changes);
+  const list: OpenList = { startedAt: ++state.sequence, changes: new Map() };
+  state.lastListStarted = list.startedAt;
+  state.openLists.add(list);
   try {
     const listed = await listAndEnrichContainers(docker);
-    if (generation !== state.generation || list < state.lastListApplied) return false;
-    state.lastListApplied = list;
+    if (generation !== state.generation || list.startedAt < state.lastListApplied) return false;
+    state.lastListApplied = list.startedAt;
     state.reconnectFailures = 0;
     state.containers = new Map(listed.map((c) => [c.Id, c]));
-    for (const [id, container] of changes) {
+    for (const [id, container] of list.changes) {
       if (container) state.containers.set(id, container);
       else state.containers.delete(id);
     }
+    for (const [id, eventAt] of state.inspecting) {
+      if (eventAt < list.startedAt) state.inspecting.delete(id);
+    }
     return true;
   } catch (err) {
-    if (generation !== state.generation || list !== state.lastListStarted) return false;
+    if (generation !== state.generation || list.startedAt !== state.lastListStarted) return false;
     console.error('[DockerEventsBroadcaster] Failed to list containers:', err);
     const stream = state.eventsStream;
     if (stream) {
@@ -489,7 +505,7 @@ async function loadContainers(docker: Dockerode): Promise<boolean> {
     }
     return false;
   } finally {
-    state.openReads.delete(changes);
+    state.openLists.delete(list);
   }
 }
 
@@ -507,6 +523,8 @@ async function startFirstSubscription(docker: Dockerode): Promise<void> {
  * then `upsert` and `destroy` events as containers change. A subscriber that
  * arrives while the first one's snapshot is listed waits for that snapshot, and
  * can get an `upsert` or `destroy` before its `init` for a change made meanwhile.
+ * When the first list fails, the `init` comes with the first list that succeeds,
+ * since an empty one would read as every container being gone.
  *
  * Returns an unsubscribe function. When all subscribers unsubscribe, the shared
  * Docker events stream is torn down automatically.
@@ -530,7 +548,7 @@ export async function subscribe(
     await state.starting;
   }
 
-  callback({ op: 'init', containers: [...state.containers.values()] });
+  if (state.lastListApplied > 0) callback({ op: 'init', containers: [...state.containers.values()] });
 
   return function unsubscribe(): void {
     state.subscribers.delete(callback);
@@ -547,6 +565,8 @@ export async function subscribe(
       state.reconnectFailures = 0;
       state.docker = null;
       state.generation++;
+      state.lastListApplied = 0;
+      state.inspecting.clear();
       state.containers.clear();
     }
   };
@@ -571,7 +591,8 @@ export function _resetBroadcasterForTesting(): void {
   state.lastListStarted = 0;
   state.lastListApplied = 0;
   state.starting = null;
-  state.openReads.clear();
+  state.openLists.clear();
+  state.inspecting.clear();
 }
 
 /**
