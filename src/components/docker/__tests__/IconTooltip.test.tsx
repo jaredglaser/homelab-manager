@@ -20,7 +20,7 @@ function renderTooltip() {
 }
 
 describe('IconTooltip', () => {
-  it('shows the label on one line, centered above the trigger, on hover and hides it on leave', async () => {
+  it('shows the label on one line at the top center of the trigger on hover and hides it on leave', async () => {
     const user = setupUser();
     const trigger = renderTooltip();
     expect(screen.queryByRole('tooltip')).toBeNull();

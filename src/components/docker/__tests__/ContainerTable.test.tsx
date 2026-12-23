@@ -219,6 +219,7 @@ describe('ContainerTable', () => {
   it('renders table when stats connected and inventory connected (even if empty)', () => {
     renderTable({ isConnected: true, hasData: true, isInventoryConnected: true, inventory: new Map() });
     expect(document.querySelector('[role="progressbar"]')).toBeNull();
+    expect(screen.getByText('No data')).toBeDefined();
   });
 
   it('renders restarting container with state chip', () => {

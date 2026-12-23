@@ -8,7 +8,7 @@ function git(...args: string[]): string {
   const { status, stdout, stderr } = spawnSync('git', args, { encoding: 'utf-8' });
   if (status !== 0) {
     console.error(
-      `Cannot compare the migrations with main: ${stderr.trim() || 'main and this branch share no commit here'}. ` +
+      `Cannot compare the migrations with main: ${stderr.trim()}. ` +
         'Run "git fetch origin main" with the full history, then run this check again.',
     );
     process.exit(1);
@@ -21,8 +21,7 @@ const acknowledged = /ACKNOWLEDGED_REMOVALS = \[([^\]]*)\]/.exec(readFileSync(jo
 if (!acknowledged) throw new Error('ACKNOWLEDGED_REMOVALS was not found in scripts/migration-verify/run.ts');
 
 const root = git('rev-parse', '--show-toplevel');
-const base = git('merge-base', 'origin/main', 'HEAD');
-const changed = git('diff', '--name-only', '--no-renames', '--diff-filter=a', base, '--', ':/migrations/*.sql')
+const changed = git('diff', '--name-only', '--no-renames', '--diff-filter=a', '--merge-base', 'origin/main', '--', ':/migrations/*.sql')
   .split('\n')
   .filter((file) => file !== '' && (existsSync(join(root, file)) || !acknowledged[1].includes(`'${basename(file)}'`)));
 
@@ -32,4 +31,4 @@ for (const file of changed) {
   );
 }
 if (changed.length > 0) process.exit(1);
-console.info(`Every migration on main is unchanged (compared with ${base}).`);
+console.info('Every migration on main is unchanged.');

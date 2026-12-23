@@ -37,7 +37,7 @@ function envReads(path: string, text: string): EnvRead[] {
   };
   const visit = (node: ts.Node) => {
     if (ts.isPropertyAccessExpression(node) && isEnv(node.expression)) add(node.name);
-    if (ts.isElementAccessExpression(node) && isEnv(node.expression)) add(node.argumentExpression);
+    if (ts.isElementAccessExpression(node) && isEnv(node.expression) && ts.isStringLiteralLike(node.argumentExpression)) add(node.argumentExpression);
     if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && isEnv(node.initializer)) {
       for (const element of node.name.elements) add(element.propertyName ?? element.name);
     }
@@ -75,6 +75,10 @@ describe('.env.example', () => {
     'const { SOME_NAME: value } = process.env;',
   ])('the scan finds the name in %s', (code) => {
     expect(envReads('a.ts', code)).toEqual([{ name: 'SOME_NAME', path: 'a.ts' }]);
+  });
+
+  test('a constant in brackets is not taken for the name of a variable', () => {
+    expect(envReads('a.ts', "const KEY = 'SOME_NAME'; process.env[KEY];")).toEqual([]);
   });
 
   test('a name with no line is reported with the file that reads it', () => {

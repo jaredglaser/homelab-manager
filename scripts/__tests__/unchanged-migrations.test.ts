@@ -77,10 +77,10 @@ describe('migrations on main stay as they are', () => {
     commit();
     const unrelated = check();
     expect(unrelated.status).toBe(1);
-    expect(unrelated.stderr).toContain('main and this branch share no commit');
+    expect(unrelated.stderr).toContain('Cannot compare the migrations with main: fatal: no merge base found');
     run('git', 'update-ref', '-d', 'refs/remotes/origin/main');
     const missing = check();
     expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain('Not a valid object name origin/main');
+    expect(missing.stderr).toContain("Cannot compare the migrations with main: fatal: bad revision 'origin/main'");
   });
 });
