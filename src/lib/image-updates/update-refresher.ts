@@ -131,7 +131,7 @@ export class ImageUpdateRefresher {
     await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
     clearImageUpdateSummaryCache();
     if (changedEvents.length > 0) {
-      imageUpdateBroadcastService.publish(changedEvents);
+      await imageUpdateBroadcastService.publish(changedEvents);
     }
     return { checked, changed, failed };
   }

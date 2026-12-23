@@ -94,7 +94,7 @@ async function performCheck(stack: string, host: string, image?: string): Promis
     }
   }
   if (changedEvents.length > 0) {
-    imageUpdateBroadcastService.publish(changedEvents);
+    await imageUpdateBroadcastService.publish(changedEvents);
   }
 
   const summaries = outcomes.map((outcome) => ({ ...outcome.summary, checkedAt: now.toISOString() }));
