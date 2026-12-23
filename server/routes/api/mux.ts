@@ -18,7 +18,7 @@ const AGENT_INVENTORY_TOPIC = 'agent-inventory';
 const IMAGE_UPDATES_TOPIC = 'image-updates';
 const PROXMOX_STATE_TOPIC = 'proxmox-state';
 export const MAX_PENDING_FRAMES = 64;
-const LOGS_DEGRADED_MESSAGE = 'Agent unreachable, retrying in the background';
+export const LOGS_DEGRADED_MESSAGE = 'Agent unreachable, retrying in the background';
 export const LOGS_UNREADABLE_MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
 
 type EmitFrame = (frame: MuxFrameBody) => void;
@@ -265,22 +265,18 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
   const agentUrl = `${managedHost.agentUrl}/logs/${encodeURIComponent(containerId)}`;
 
   let attempt = 0;
-  const reported = new Set<string>();
-  /** A failure that repeats on every reconnect must not fill the view or the server log. */
-  const isFirstReport = (text: string): boolean => {
-    if (reported.has(text)) return false;
-    reported.add(text);
-    return true;
-  };
-  const showError = (message: string): void => {
-    // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
-    if (isFirstReport(message)) emit({ topic, kind: 'error', payload: { message, gone: false } });
-  };
-  /** The viewer reads `message`, and the server log gets the cause. */
-  const reportOutage = (message: string, cause: string): void => {
-    showError(message);
-    const logLine = `[mux-ws] log upstream degraded: ${cause}`;
-    if (isFirstReport(logLine)) console.error(logLine, { host, containerId });
+  let lastOutage: string | null = null;
+  const loggedCauses = new Set<string>();
+  // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
+  const showError = (message: string): void => emit({ topic, kind: 'error', payload: { message, gone: false } });
+  /** Runs on every failed reconnect. The view ends with the outage that is true now, and the server log names each cause once. */
+  const reportOutage = (message: string, rawCause: string): void => {
+    if (message !== lastOutage) showError(message);
+    lastOutage = message;
+    const cause = singleLine(rawCause);
+    if (loggedCauses.has(cause)) return;
+    loggedCauses.add(cause);
+    console.error(`[mux-ws] log upstream degraded: ${cause}`, { host, containerId });
   };
 
   while (!isAborted(signal)) {
@@ -290,7 +286,8 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
     const show = (frame: MuxFrameBody): void => {
       if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
       replayStarted = true;
-      reported.clear();
+      lastOutage = null;
+      loggedCauses.clear();
       emit(frame);
     };
     try {
@@ -316,7 +313,7 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
             showError(frame.data.error);
             return;
           }
-          reportOutage(LOGS_UNREADABLE_MESSAGE, `the agent answered: ${singleLine(frame.data?.error ?? data)}`);
+          reportOutage(LOGS_UNREADABLE_MESSAGE, `the agent answered: ${frame.data?.error ?? data}`);
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
         } else if (event === 'message') {

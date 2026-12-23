@@ -1,9 +1,14 @@
-import { afterEach, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type Dockerode from 'dockerode';
 import { _resetBroadcasterForTesting, subscribe } from '../lib/docker-events-broadcaster';
 import { waitForCondition } from '../lib/test/wait-for-condition';
-import { CONTAINER_REMOVED_MESSAGE, handleLogStream } from '../routes/logs';
+import {
+  CONTAINER_REMOVED_MESSAGE,
+  DRIVER_KEEPS_NO_LOGS_MESSAGE,
+  PROXY_BLOCKS_LOGS_MESSAGE,
+  handleLogStream,
+} from '../routes/logs';
 
 const CONTAINER_ID = 'abc123';
 
@@ -307,6 +312,29 @@ describe('handleLogStream', () => {
       await logs.abort();
     });
 
+    test('follows a run that started while the Docker events feed was down', async () => {
+      const realSetTimeout = globalThis.setTimeout;
+      const logs = openLogs();
+      (await logs.following(1)).emit('end');
+      await logs.waitingForNextRun();
+      await waitForCondition(() => logs.container.inspect.mock.calls.length === 2);
+      const reconnectNow = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => realSetTimeout(fn, 0)) as typeof setTimeout);
+
+      try {
+        logs.docker.getEvents.mockImplementationOnce(() => Promise.reject(new Error('connect ECONNREFUSED')));
+        logs.events.emit('error', new Error('aborted'));
+        await waitForCondition(() => logs.docker.getEvents.mock.calls.length === 2);
+        logs.setState({ StartedAt: 'run-2' });
+
+        await logs.following(2);
+        expect(logs.docker.getEvents).toHaveBeenCalledTimes(3);
+        expect(logs.body()).not.toContain('event: error');
+      } finally {
+        reconnectNow.mockRestore();
+      }
+      await logs.abort();
+    });
+
     test('follows every run of a container that keeps restarting', async () => {
       const logs = openLogs();
       for (let run = 1; run <= 3; run++) {
@@ -380,12 +408,49 @@ describe('handleLogStream', () => {
       expect(logs.body()).toContain(sseError({ error: 'Container not found', gone: true }));
     });
 
-    test('logs that Docker cannot read are reported as an error no reconnect can fix', async () => {
-      const message = '(HTTP code 501) unexpected - configured logging driver does not support reading';
-      const logs = openLogs({ backlog: Object.assign(new Error(message), { statusCode: 501 }) });
+    test('pins the lines a viewer sees when reading the logs is refused', () => {
+      expect(PROXY_BLOCKS_LOGS_MESSAGE).toBe(
+        'The Docker socket proxy on this host does not allow reading logs. Set ALLOW_LOGS=1 on the proxy, then open the logs again.',
+      );
+      expect(DRIVER_KEEPS_NO_LOGS_MESSAGE).toBe(
+        'This container uses a logging driver that keeps no logs Docker can read. Change its logging driver to see logs here.',
+      );
+    });
+
+    describe.each([
+      [403, PROXY_BLOCKS_LOGS_MESSAGE],
+      [501, DRIVER_KEEPS_NO_LOGS_MESSAGE],
+    ])('Docker answers %i', (statusCode, message) => {
+      const refusal = Object.assign(new Error(`(HTTP code ${statusCode}) raw answer`), { statusCode });
+
+      test('to the backlog request: explained as an error no reconnect can fix, with the raw answer in the log', async () => {
+        const logged = spyOn(console, 'error');
+        logged.mockClear();
+        const logs = openLogs({ backlog: refusal });
+
+        await logs.closed();
+        expect(logs.body()).toContain(sseError({ error: message, gone: true }));
+        expect(logged.mock.calls.map(([, error]) => (error as Error).cause)).toEqual([refusal]);
+      });
+
+      test('to the follow request: explained the same way, after the lines already sent', async () => {
+        const logs = openLogs();
+        logs.container.logs.mockImplementation((opts: { follow: boolean }) =>
+          opts.follow ? Promise.reject<FollowStream>(refusal) : Promise.resolve(Buffer.from('last words\n')),
+        );
+
+        await logs.closed();
+        expect(logs.body()).toContain(sseData('last words'));
+        expect(logs.body()).toContain(sseError({ error: message, gone: true }));
+      });
+    });
+
+    test('a 403 on the inspect is not blamed on ALLOW_LOGS and stays an error worth a retry', async () => {
+      const refusal = Object.assign(new Error('(HTTP code 403) raw answer'), { statusCode: 403 });
+      const logs = openLogs({ inspectFailure: refusal });
 
       await logs.closed();
-      expect(logs.body()).toContain(sseError({ error: message, gone: true }));
+      expect(logs.body()).toContain(sseError({ error: '(HTTP code 403) raw answer' }));
     });
   });
 

@@ -6,6 +6,10 @@ import type { LogErrorFrame } from '../types/protocol';
 import { isContainerGone } from './stats';
 
 export const CONTAINER_REMOVED_MESSAGE = 'This container was removed, so its logs have ended.';
+export const PROXY_BLOCKS_LOGS_MESSAGE =
+  'The Docker socket proxy on this host does not allow reading logs. Set ALLOW_LOGS=1 on the proxy, then open the logs again.';
+export const DRIVER_KEEPS_NO_LOGS_MESSAGE =
+  'This container uses a logging driver that keeps no logs Docker can read. Change its logging driver to see logs here.';
 
 /**
  * Stream a Docker container's logs to the client over a Server-Sent Events (SSE) connection.
@@ -82,7 +86,7 @@ async function streamLogs(
       stderr: true,
       tail: 200,
       timestamps: true,
-    });
+    }).catch(throwLogsFailure);
     // Dockerode returns a Buffer (not a stream) when follow is false
     emitLines(Buffer.isBuffer(backlog) ? backlog : Buffer.from(String(backlog)));
 
@@ -107,16 +111,22 @@ async function streamLogs(
       console.error(`Log stream failed for container ${containerId}:`, error);
       emit.event('error', {
         error: error instanceof Error ? error.message : String(error),
-        gone: isUnreadable(error) || undefined,
+        gone: error instanceof LogsRefusedError || undefined,
       } satisfies LogErrorFrame);
     }
     emit.close();
   }
 }
 
-/** Docker answers 501 for a logging driver that keeps nothing to read, and would answer it again on every attempt. */
-function isUnreadable(error: unknown): boolean {
-  return error instanceof Error && 'statusCode' in error && error.statusCode === 501;
+/** Reading the logs was refused, and would be refused again on every attempt. `message` is for the viewer, `cause` is what Docker or its proxy answered. */
+class LogsRefusedError extends Error {}
+
+/** For the logs calls only: a 403 on any other call does not mean that ALLOW_LOGS=1 would fix it. */
+function throwLogsFailure(error: unknown): never {
+  const statusCode = error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
+  if (statusCode === 403) throw new LogsRefusedError(PROXY_BLOCKS_LOGS_MESSAGE, { cause: error });
+  if (statusCode === 501) throw new LogsRefusedError(DRIVER_KEEPS_NO_LOGS_MESSAGE, { cause: error });
+  throw error;
 }
 
 async function followUntilEnd(
@@ -132,7 +142,7 @@ async function followUntilEnd(
     stderr: true,
     since: sinceSeconds,
     timestamps: true,
-  })) as unknown as Readable;
+  }).catch(throwLogsFailure)) as unknown as Readable;
 
   const destroy = () => {
     stream.destroy();

@@ -156,6 +156,7 @@ mockModule<typeof import('@/lib/database/subscription-service')>('@/lib/database
 }));
 
 import {
+  LOGS_DEGRADED_MESSAGE,
   LOGS_UNREADABLE_MESSAGE,
   MAX_PENDING_FRAMES,
   PREFIX_TOPIC_ADAPTERS,
@@ -830,6 +831,33 @@ describe('logs adapter pipe', () => {
         ['[mux-ws] log upstream degraded: the agent answered: refused', container],
       ]);
       expect(logs.events().map((e) => e.payload)).toEqual([{ message: LOGS_UNREADABLE_MESSAGE, gone: false }]);
+      logs.close();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('ends the view with the outage that is true now when the two kinds follow each other', async () => {
+    const timers = captureTimers();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const refused = () => Promise.reject(new Error('refused\nforged log line'));
+      const dockerDown = () => Promise.resolve(new Response(sseBody(unreadable('aborted\\nforged log line'))));
+      const answers = [refused, refused, dockerDown, dockerDown, refused];
+      (globalThis as unknown as Record<string, unknown>).fetch = mock(() => answers.shift()?.());
+
+      const logs = await subscribeToLogs('pipe-peer-mixed-outages');
+      for (let i = 0; i < 4; i++) await timers.fire();
+
+      expect(logs.events().map((e) => (e.payload as { message: string }).message)).toEqual([
+        LOGS_DEGRADED_MESSAGE,
+        LOGS_UNREADABLE_MESSAGE,
+        LOGS_DEGRADED_MESSAGE,
+      ]);
+      expect(logged.mock.calls.map(([line]) => String(line))).toEqual([
+        '[mux-ws] log upstream degraded: refused forged log line',
+        '[mux-ws] log upstream degraded: the agent answered: aborted forged log line',
+      ]);
       logs.close();
     } finally {
       logged.mockRestore();
