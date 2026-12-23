@@ -171,10 +171,8 @@ function buildOption(
         show: true,
         color: chrome.textMuted,
         fontSize: 11,
-        formatter: (value: number) => {
-          const d = new Date(value);
-          return `${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
-        },
+        hideOverlap: true,
+        formatter: (value: number) => new Date(value).toLocaleTimeString([], timeFormatOpts),
       },
       splitLine: { show: false },
     },

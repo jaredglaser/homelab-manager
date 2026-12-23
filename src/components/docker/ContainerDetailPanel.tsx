@@ -110,7 +110,7 @@ function StatusStrip({
 }) {
   const isRunning = inventory.state === 'running';
   const isExited = inventory.state === 'exited';
-  const shortId = inventory.containerId.slice(-12);
+  const shortId = inventory.containerId.slice(0, 12);
 
   return (
     <div className="flex items-start lg:items-center gap-3 px-3 py-2 flex-wrap border-b border-border min-h-[40px]">
