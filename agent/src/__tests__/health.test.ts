@@ -1,6 +1,7 @@
 import { describe, expect, test, mock, beforeAll } from 'bun:test';
 import { handleHealth, handleInfo } from '../routes/health';
 import { zAgentHealthCheckResponse, zAgentInfoResponse } from '../types';
+import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
   console.error = mock(() => {});
@@ -20,10 +21,9 @@ function mockDockerClient() {
 describe('handleHealth', () => {
   test('returns healthy status when Docker is available', async () => {
     const response = await handleHealth(mockDockerClient() as any);
-    const body: unknown = await response.json();
 
     expect(response.status).toBe(200);
-    expect(zAgentHealthCheckResponse.parse(body)).toEqual({ status: 'healthy' });
+    expect(await readContractBody(response, zAgentHealthCheckResponse)).toEqual({ status: 'healthy' });
   });
 
   test('does not expose version or capability detail (endpoint is unauthenticated)', async () => {
@@ -35,10 +35,9 @@ describe('handleHealth', () => {
 
   test('returns unhealthy when Docker is not configured', async () => {
     const response = await handleHealth(null);
-    const body: unknown = await response.json();
 
     expect(response.status).toBe(503);
-    expect(zAgentHealthCheckResponse.parse(body)).toEqual({ status: 'unhealthy' });
+    expect(await readContractBody(response, zAgentHealthCheckResponse)).toEqual({ status: 'unhealthy' });
   });
 
   test('returns unhealthy when Docker is unreachable', async () => {
@@ -47,10 +46,9 @@ describe('handleHealth', () => {
     };
 
     const response = await handleHealth(mockDocker as any);
-    const body: unknown = await response.json();
 
     expect(response.status).toBe(503);
-    expect(zAgentHealthCheckResponse.parse(body)).toEqual({ status: 'unhealthy' });
+    expect(await readContractBody(response, zAgentHealthCheckResponse)).toEqual({ status: 'unhealthy' });
   });
 });
 
@@ -60,7 +58,7 @@ describe('handleInfo', () => {
       image: 'ghcr.io/jaredglaser/homelab-manager-agent:dev',
       tag: 'dev',
     }));
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(body.agentImage).toBe('ghcr.io/jaredglaser/homelab-manager-agent:dev');
     expect(body.agentImageTag).toBe('dev');
@@ -68,7 +66,7 @@ describe('handleInfo', () => {
 
   test('reports null image fields when the agent could not determine its image', async () => {
     const response = await handleInfo(mockDockerClient() as any, async () => ({ image: null, tag: null }));
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(body.agentImage).toBeNull();
     expect(body.agentImageTag).toBeNull();
@@ -76,7 +74,7 @@ describe('handleInfo', () => {
 
   test('reports null image fields when no image was resolved at all', async () => {
     const response = await handleInfo(mockDockerClient() as any);
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(body.agentImage).toBeNull();
     expect(body.agentImageTag).toBeNull();
@@ -84,14 +82,14 @@ describe('handleInfo', () => {
 
   test('reports the running agent image digest', async () => {
     const response = await handleInfo(mockDockerClient() as any, undefined, async () => 'sha256:' + 'c'.repeat(64));
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(body.agentImageDigest).toBe('sha256:' + 'c'.repeat(64));
   });
 
   test('reports a null agent image digest when the agent cannot inspect itself', async () => {
     const response = await handleInfo(mockDockerClient() as any, undefined);
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(body.agentImageDigest).toBeNull();
   });
@@ -128,7 +126,7 @@ describe('handleInfo', () => {
     process.env.AGENT_VERSION = '1.2.3';
     try {
       const response = await handleInfo(mockDockerClient() as any);
-      const body = zAgentInfoResponse.parse(await response.json());
+      const body = await readContractBody(response, zAgentInfoResponse);
 
       expect(body.agentVersion).toBe('1.2.3');
     } finally {
@@ -142,7 +140,7 @@ describe('handleInfo', () => {
     delete process.env.AGENT_VERSION;
     try {
       const response = await handleInfo(mockDockerClient() as any);
-      const body = zAgentInfoResponse.parse(await response.json());
+      const body = await readContractBody(response, zAgentInfoResponse);
       const expected = Bun.spawnSync(['git', 'rev-parse', '--short', 'HEAD']).stdout.toString().trim();
 
       expect(body.agentVersion).toBe(expected);
@@ -180,7 +178,7 @@ describe('handleInfo', () => {
 
   test('reports the Docker capability and no ZFS capability', async () => {
     const response = await handleInfo(mockDockerClient() as any);
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(response.status).toBe(200);
     expect(body.status).toBe('healthy');
@@ -193,7 +191,7 @@ describe('handleInfo', () => {
 
   test('returns unhealthy when Docker is not configured', async () => {
     const response = await handleInfo(null);
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(response.status).toBe(503);
     expect(body.status).toBe('unhealthy');
@@ -206,7 +204,7 @@ describe('handleInfo', () => {
     };
 
     const response = await handleInfo(mockDocker as any);
-    const body = zAgentInfoResponse.parse(await response.json());
+    const body = await readContractBody(response, zAgentInfoResponse);
 
     expect(response.status).toBe(503);
     expect(body.status).toBe('unhealthy');

@@ -15,6 +15,7 @@ import { KILL_GRACE_MS } from '../lib/compose-run';
 import { zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
 import { mkdirSync, rmSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
   console.error = mock(() => {});
@@ -92,7 +93,7 @@ describe('handleStackDeploy', () => {
     });
 
     const response = await handleStackDeploy(request, TEST_STACKS_DIR, mockSpawn as any);
-    const result = zAgentStackResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackResponse);
 
     expect(response.status).toBe(200);
     expect(result.status).toBe('success');
@@ -180,7 +181,7 @@ describe('handleStackDeploy', () => {
 
     const response = await handleStackDeploy(request, TEST_STACKS_DIR, mockSpawn as any);
     expect(response.status).toBe(500);
-    expect(zAgentStackResponse.parse(await response.json()).status).toBe('failed');
+    expect((await readContractBody(response, zAgentStackResponse)).status).toBe('failed');
   });
 });
 
@@ -1412,7 +1413,7 @@ describe('handleStackInventory', () => {
     await Bun.write(join(TEST_STACKS_DIR, 'grafana', 'docker-compose.yml'), GRAFANA_COMPOSE);
 
     const response = await handleStackInventory(TEST_STACKS_DIR);
-    const result = zAgentStackInventoryResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackInventoryResponse);
 
     expect(response.status).toBe(200);
     expect(result.stacks).toEqual([
@@ -1428,7 +1429,7 @@ describe('handleStackInventory', () => {
     await Bun.write(join(TEST_STACKS_DIR, 'valid-stack', 'docker-compose.yml'), 'services: {}');
 
     const response = await handleStackInventory(TEST_STACKS_DIR);
-    const result = zAgentStackInventoryResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackInventoryResponse);
 
     expect(response.status).toBe(200);
     expect(result.stacks.map((stack) => stack.name)).toEqual(['valid-stack']);
@@ -1436,7 +1437,7 @@ describe('handleStackInventory', () => {
 
   test('returns an empty list when the stacks directory is empty', async () => {
     const response = await handleStackInventory(TEST_STACKS_DIR);
-    const result = zAgentStackInventoryResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackInventoryResponse);
 
     expect(response.status).toBe(200);
     expect(result.stacks).toEqual([]);
@@ -1448,7 +1449,7 @@ describe('handleStackInventory', () => {
     mkdirSync(join(TEST_STACKS_DIR, 'bad', 'docker-compose.yml'), { recursive: true });
 
     const response = await handleStackInventory(TEST_STACKS_DIR);
-    const result = zAgentStackInventoryResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackInventoryResponse);
 
     expect(response.status).toBe(200);
     expect(result.stacks).toHaveLength(1);
@@ -1546,7 +1547,7 @@ describe('handleGetStackCompose', () => {
 
     const request = new Request('http://localhost/stacks/compose?stack=plex');
     const response = await handleGetStackCompose(request, TEST_STACKS_DIR);
-    const result = zAgentStackComposeResponse.parse(await response.json());
+    const result = await readContractBody(response, zAgentStackComposeResponse);
 
     expect(response.status).toBe(200);
     expect(result).toEqual({
