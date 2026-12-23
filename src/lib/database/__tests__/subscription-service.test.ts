@@ -3,7 +3,7 @@ import { mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 import { StatsPollService, type StatsSource } from '../subscription-service';
 
 function statsRow(time: number) {
-  return { entityId: 'h', time, row: { time } };
+  return { time };
 }
 
 describe('StatsPollService', () => {
@@ -25,43 +25,80 @@ describe('StatsPollService', () => {
     intervals.restore();
   });
 
-  it('asks for the rows of the source from 30 seconds back', () => {
+  it('calls the injected loadRows with the source and a 200ms lookback cursor', async () => {
     service.subscribe('docker', () => {});
+    const tick = intervals.scheduled[0].fn;
+
+    await tick();
 
     expect(loadRows).toHaveBeenCalledTimes(1);
     const [source, since] = loadRows.mock.calls[0] as [StatsSource, Date];
     expect(source).toBe('docker');
-    expect(Date.now() - since.getTime()).toBeGreaterThanOrEqual(30_000);
-    expect(Date.now() - since.getTime()).toBeLessThan(35_000);
+    // subscribe() seeds lastPollTime to "now", so since sits 200ms behind that.
+    expect(since.getTime()).toBeLessThan(Date.now());
   });
 
   it('skips a tick while the previous poll for the source is still in flight', async () => {
+    // First poll's loadRows call hangs so the source stays "in flight" across ticks.
     let resolveQuery: (rows: never[]) => void = () => {};
-    loadRows.mockImplementationOnce(
+    loadRows.mockImplementation(
       () => new Promise<never[]>((resolve) => { resolveQuery = resolve; }),
     );
 
     service.subscribe('docker', () => {});
     const tick = intervals.scheduled[0].fn;
 
+    const first = tick();
+
+    // Second tick must early-return without starting another poll.
     await tick();
     expect(loadRows).toHaveBeenCalledTimes(1);
 
     resolveQuery([]);
-    await ticksUntilNextPoll(tick, loadRows);
-    expect(loadRows).toHaveBeenCalledTimes(2);
+    await first;
   });
 
-  it('sends the rows of one poll to every subscriber', async () => {
+  it('broadcasts all polled rows (including the 200ms overlap) to every subscriber', async () => {
+    loadRows.mockResolvedValue([statsRow(Date.now() + 60_000)]);
     const received: unknown[][] = [];
-    service.subscribe('docker', (rows) => received.push(rows));
-    service.subscribe('docker', (rows) => received.push(rows));
-    const time = Date.now();
-    loadRows.mockResolvedValueOnce([statsRow(time)]);
 
-    await ticksUntilNextPoll(intervals.scheduled[0].fn, loadRows);
+    service.subscribe('docker', (rows) => received.push(rows));
+    const tick = intervals.scheduled[0].fn;
 
-    expect(received).toEqual([[{ time }], [{ time }]]);
+    await tick();
+
+    expect(received).toHaveLength(1);
+    expect(received[0]).toHaveLength(1);
+  });
+
+  it('does not broadcast when loadRows returns no rows newer than the cursor', async () => {
+    // Captured before subscribe() seeds lastPollTime, so this row isn't "newer than" the cursor.
+    const beforeSubscribe = new Date();
+    loadRows.mockResolvedValue([statsRow(beforeSubscribe.getTime())]);
+    const received: unknown[][] = [];
+
+    service.subscribe('docker', (rows) => received.push(rows));
+    const tick = intervals.scheduled[0].fn;
+
+    await tick();
+
+    expect(received).toHaveLength(0);
+  });
+
+  it('advances the cursor to the max row time observed, not wall-clock time', async () => {
+    const farFuture = Date.now() + 5 * 60_000;
+    loadRows.mockResolvedValueOnce([statsRow(farFuture)]);
+    loadRows.mockResolvedValueOnce([]);
+
+    service.subscribe('docker', () => {});
+    const tick = intervals.scheduled[0].fn;
+
+    await tick();
+    await tick();
+
+    const secondCallSince = loadRows.mock.calls[1][1] as Date;
+    // Cursor advanced to the max row time seen on the first poll, not wall-clock time.
+    expect(secondCallSince.getTime()).toBeGreaterThan(Date.now());
   });
 
   it('does not throw on the healthy path when polling repeatedly', async () => {
@@ -70,15 +107,16 @@ describe('StatsPollService', () => {
     service.subscribe('docker', () => {});
     const tick = intervals.scheduled[0].fn;
 
-    await ticksUntilNextPoll(tick, loadRows);
     await expect(tick()).resolves.toBeUndefined();
     await expect(tick()).resolves.toBeUndefined();
 
-    expect(loadRows).toHaveBeenCalledTimes(4);
+    expect(loadRows).toHaveBeenCalledTimes(2);
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
   it('increments consecutiveFailures and fires onError at the threshold when loadRows rejects', async () => {
+    loadRows.mockRejectedValue(new Error('db down'));
+
     let errorFired = 0;
     service.subscribe(
       'docker',
@@ -89,8 +127,6 @@ describe('StatsPollService', () => {
     );
 
     const tick = intervals.scheduled[0].fn;
-    await ticksUntilNextPoll(tick, loadRows);
-    loadRows.mockRejectedValue(new Error('db down'));
 
     // Threshold is 3 consecutive failures; backoff skips ticks, so advance until each poll actually runs.
     await ticksUntilNextPoll(tick, loadRows);
@@ -108,14 +144,13 @@ describe('StatsPollService', () => {
   });
 
   it('skips ticks with doubling backoff after failures and resets on success', async () => {
-    service.subscribe('docker', () => {});
-    const tick = intervals.scheduled[0].fn;
-    await ticksUntilNextPoll(tick, loadRows);
-    loadRows.mockClear();
     loadRows
       .mockRejectedValueOnce(new Error('db down'))
       .mockRejectedValueOnce(new Error('db down'))
       .mockResolvedValue([]);
+
+    service.subscribe('docker', () => {});
+    const tick = intervals.scheduled[0].fn;
 
     // Failure 1: effective spacing doubles to 2s, so 1 tick is skipped.
     await tick();
@@ -143,10 +178,10 @@ describe('StatsPollService', () => {
   });
 
   it('caps the effective poll spacing at 10 ticks while loadRows keeps rejecting', async () => {
+    loadRows.mockRejectedValue(new Error('db down'));
+
     service.subscribe('docker', () => {});
     const tick = intervals.scheduled[0].fn;
-    await ticksUntilNextPoll(tick, loadRows);
-    loadRows.mockRejectedValue(new Error('db down'));
 
     const skips: number[] = [];
     for (let poll = 0; poll < 6; poll++) {

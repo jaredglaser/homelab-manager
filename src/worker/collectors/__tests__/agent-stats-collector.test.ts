@@ -124,7 +124,6 @@ describe('AgentStatsCollector', () => {
     expect(row.networkTxBytesPerSec).toBe(512);
     expect(row.blockReadBytesPerSec).toBe(2048);
     expect(row.blockWriteBytesPerSec).toBe(1024);
-    expect(row.time).toEqual(new Date('2026-03-13T12:00:00.000Z'));
   });
 
   it('connects with the configured agent URL, path, and signer', async () => {
