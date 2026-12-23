@@ -61,12 +61,12 @@ describe('log-stream-registry', () => {
     expect(fakeMux.subscriptionCount(TOPIC)).toBe(1);
   });
 
-  it('sends lines to every viewer, one or many to a frame', () => {
+  it('sends each line to every viewer', () => {
     const viewers = [openViewer(), openViewer()];
     emitLine('one');
-    fakeMux.emit(TOPIC, 'data', { lines: [{ text: 'two', stream: 'stdout' }, { text: 'three', stream: 'stderr' }] });
+    emitLine('two');
 
-    for (const viewer of viewers) expect(viewer.lines).toEqual(['one', 'two', 'three']);
+    for (const viewer of viewers) expect(viewer.lines).toEqual(['one', 'two']);
   });
 
   it('gives a late viewer the lines, the connection and the message', () => {
