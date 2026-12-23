@@ -107,7 +107,7 @@ function NodeRow({
         </div>
       </div>
       {notice && <p className="text-xs text-muted-foreground mt-1.5 break-words" data-testid={`zfs-node-notice-${node.name}`}><CommandText text={notice} /></p>}
-      {feedback && <p role="status" aria-live="polite" className="text-xs text-muted-foreground mt-1.5"><CommandText text={feedback} /></p>}
+      {feedback && <p role="status" aria-live="polite" className="text-xs text-muted-foreground mt-1.5 wrap-anywhere"><CommandText text={feedback} /></p>}
     </div>
   )
 }

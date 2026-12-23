@@ -282,6 +282,34 @@ test('reports a node with no pools on the verify step', async ({ page }) => {
   await expect(page.getByTestId('zfs-node-connected')).toHaveText(connectedMessage('pve1', []));
 });
 
+test('on a phone, wraps a long node name and pool name in the connect dialog', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const name = 'n'.repeat(100);
+  const pools = ['p'.repeat(200)];
+  await overrideServerFn(page, 'confirmZfsNodeHostKey', { ok: true, pools });
+  await openScriptStep(page, name);
+  await page.getByRole('button', { name: 'I ran it, connect' }).click();
+  await expectHostKeyLayout(page, name);
+  expect(await scrollsSideways(page.getByTestId('zfs-host-key-confirm'))).toEqual([]);
+
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  const connected = page.getByTestId('zfs-node-connected');
+  await expect(connected).toHaveText(connectedMessage(name, pools));
+  expect(await scrollsSideways(connected)).toEqual([]);
+});
+
+test('on a phone, wraps a long pool name in the result of a check in the node row', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const pools = ['p'.repeat(200)];
+  await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
+  await overrideServerFn(page, 'verifyZfsNode', { ok: true, pools });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Check pve1 again' }).click();
+  const result = page.getByTestId('zfs-node-row-pve1').getByRole('status');
+  await expect(result).toHaveText(connectedMessage('pve1', pools));
+  expect(await scrollsSideways(result)).toEqual([]);
+});
+
 test('says what removing a node does before it removes it', async ({ page }) => {
   await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
   await page.goto('/hosts');

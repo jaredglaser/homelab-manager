@@ -300,7 +300,7 @@ function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfi
 
   return (
     <>
-      <DialogBody className="pt-1 flex flex-col gap-3">{body}</DialogBody>
+      <DialogBody className="pt-1 flex flex-col gap-3 wrap-anywhere">{body}</DialogBody>
       <DialogFooter>
         {onBack && !verify?.ok && <Button variant="neutral" className="mr-auto" onClick={onBack}>Back</Button>}
         {!verify?.ok && <Button variant="neutral" onClick={onClose}>Close</Button>}
