@@ -1,7 +1,7 @@
 import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
 import { zLogErrorFrame } from '../../../agent/src/types/protocol';
-import { agentFetch, isTlsUrl, missingPinMessage, parseJson } from '../../../src/lib/clients/agent-http';
+import { agentFetch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
 import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import type { AuthUser } from '../../../src/lib/auth/types';
@@ -19,6 +19,7 @@ const IMAGE_UPDATES_TOPIC = 'image-updates';
 const PROXMOX_STATE_TOPIC = 'proxmox-state';
 export const MAX_PENDING_FRAMES = 64;
 const LOGS_DEGRADED_MESSAGE = 'Agent unreachable, retrying in the background';
+export const LOGS_UNREADABLE_MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
 
 type EmitFrame = (frame: MuxFrameBody) => void;
 /** `user` is the session's authenticated user, never a value the client sent. */
@@ -275,6 +276,12 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
     // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
     if (isFirstReport(message)) emit({ topic, kind: 'error', payload: { message, gone: false } });
   };
+  /** The viewer reads `message`, and the server log gets the cause. */
+  const reportOutage = (message: string, cause: string): void => {
+    showError(message);
+    const logLine = `[mux-ws] log upstream degraded: ${cause}`;
+    if (isFirstReport(logLine)) console.error(logLine, { host, containerId });
+  };
 
   while (!isAborted(signal)) {
     const startedAt = Date.now();
@@ -305,8 +312,11 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
         if (event === 'stream_end') return;
         if (event === 'error') {
           const frame = zLogErrorFrame.safeParse(parseJson(data));
-          showError(frame.data?.error ?? 'Log stream error');
-          if (frame.data?.gone) return;
+          if (frame.data?.gone) {
+            showError(frame.data.error);
+            return;
+          }
+          reportOutage(LOGS_UNREADABLE_MESSAGE, `the agent answered: ${singleLine(frame.data?.error ?? data)}`);
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
         } else if (event === 'message') {
@@ -317,9 +327,7 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
       }
     } catch (err) {
       if (isAborted(signal)) return;
-      showError(LOGS_DEGRADED_MESSAGE);
-      const logLine = `[mux-ws] log upstream degraded: ${err instanceof Error ? err.message : String(err)}`;
-      if (isFirstReport(logLine)) console.error(logLine, { host, containerId });
+      reportOutage(LOGS_DEGRADED_MESSAGE, err instanceof Error ? err.message : String(err));
     }
     // A stream that fails soon after its backlog replays that backlog on every reconnect, so only an attempt that lasted starts the backoff over.
     attempt = Date.now() - startedAt > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;

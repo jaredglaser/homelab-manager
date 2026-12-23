@@ -156,6 +156,7 @@ mockModule<typeof import('@/lib/database/subscription-service')>('@/lib/database
 }));
 
 import {
+  LOGS_UNREADABLE_MESSAGE,
   MAX_PENDING_FRAMES,
   PREFIX_TOPIC_ADAPTERS,
   STATIC_TOPIC_ADAPTERS,
@@ -726,14 +727,25 @@ describe('logs adapter pipe', () => {
     logs.close();
   });
 
-  it('reports an error frame off the contract with the default message and keeps the stream', async () => {
-    captureTimers();
-    fetchBodies('event: error\ndata: {"message":"not the contract"}\n\n');
+  it('pins the line a viewer sees while the agent cannot read the logs from Docker', () => {
+    expect(LOGS_UNREADABLE_MESSAGE).toBe('The agent could not read these logs from Docker, retrying in the background');
+  });
 
-    const logs = await subscribeToLogs('pipe-peer-off-contract');
+  it('treats an error frame off the contract as logs the agent could not read, and logs the frame', async () => {
+    const timers = captureTimers();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fetchBodies('event: error\ndata: {"message":"not the contract"}\n\n');
 
-    expect(logs.events().at(-1)?.payload).toEqual({ message: 'Log stream error', gone: false });
-    logs.close();
+      const logs = await subscribeToLogs('pipe-peer-off-contract');
+
+      expect(logs.events().at(-1)?.payload).toEqual({ message: LOGS_UNREADABLE_MESSAGE, gone: false });
+      expect(String(logged.mock.calls[0][0])).toContain('{"message":"not the contract"}');
+      expect(timers.delays).toEqual([1000]);
+      logs.close();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('does not reconnect to an older agent that ends its stream when the container stops', async () => {
@@ -756,7 +768,7 @@ describe('logs adapter pipe', () => {
   const unreadable = (error: string) => `: ok\n\nevent: error\ndata: {"error":"${error}"}\n\n`;
   const backlogOf = (text: string) => `: ok\n\ndata: {"text":"${text}","stream":"stdout"}\n\nevent: backlog_done\ndata: {}\n\n`;
 
-  it('keeps the shown lines and reports a repeated failure once until the logs can be read again', async () => {
+  it('keeps the shown lines and shows one line for an outage until the logs can be read again', async () => {
     const timers = captureTimers();
     fetchBodies(
       backlogOf('before'),
@@ -773,8 +785,7 @@ describe('logs adapter pipe', () => {
       { kind: 'backlog_start', payload: {} },
       { kind: 'data', payload: { text: 'before', stream: 'stdout' } },
       { kind: 'backlog_done', payload: {} },
-      { kind: 'error', payload: { message: 'docker down', gone: false } },
-      { kind: 'error', payload: { message: 'still starting', gone: false } },
+      { kind: 'error', payload: { message: LOGS_UNREADABLE_MESSAGE, gone: false } },
       { kind: 'backlog_start', payload: {} },
       { kind: 'data', payload: { text: 'after', stream: 'stdout' } },
       { kind: 'backlog_done', payload: {} },
@@ -795,24 +806,34 @@ describe('logs adapter pipe', () => {
 
   it('reports the same failure again once lines were shown in between', async () => {
     const timers = captureTimers();
-    fetchBodies(unreadable('docker down'), backlogOf('back'), unreadable('docker down'));
+    fetchBodies(unreadable('aborted'), backlogOf('back'), unreadable('refused'), unreadable('aborted'));
 
     const logs = await subscribeToLogs('pipe-peer-second-outage');
-    for (let i = 0; i < 2; i++) await timers.fire();
+    for (let i = 0; i < 3; i++) await timers.fire();
 
     expect(logs.events().map((e) => e.kind)).toEqual(['error', 'backlog_start', 'data', 'backlog_done', 'error']);
     logs.close();
   });
 
-  it('reports failures that alternate once each', async () => {
+  it('logs each error the agent sends once with its container, and never sends it to the viewer', async () => {
     const timers = captureTimers();
-    fetchBodies(unreadable('aborted'), unreadable('refused'), unreadable('aborted'), unreadable('refused'));
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      fetchBodies(unreadable('aborted'), unreadable('refused'), unreadable('aborted'), unreadable('refused'));
 
-    const logs = await subscribeToLogs('pipe-peer-alternating');
-    for (let i = 0; i < 3; i++) await timers.fire();
+      const logs = await subscribeToLogs('pipe-peer-alternating');
+      for (let i = 0; i < 3; i++) await timers.fire();
 
-    expect(logs.events().map((e) => (e.payload as { message: string }).message)).toEqual(['aborted', 'refused']);
-    logs.close();
+      const container = { host: 'server1', containerId: 'abc' };
+      expect(logged.mock.calls).toEqual([
+        ['[mux-ws] log upstream degraded: the agent answered: aborted', container],
+        ['[mux-ws] log upstream degraded: the agent answered: refused', container],
+      ]);
+      expect(logs.events().map((e) => e.payload)).toEqual([{ message: LOGS_UNREADABLE_MESSAGE, gone: false }]);
+      logs.close();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('signs a new token for every connection, since one expires while a view stays open', async () => {
