@@ -349,13 +349,13 @@ The master key is not stored in the database. A database backup without the key 
 
 Restore `.env` first (the stack cannot start without it). Then stop `worker` and `web` - everything from here on runs with them down - restore the `git-repos` volume, then the database. `postgres` stays up throughout: `pg_restore` runs inside it.
 
-The database and the stacks folder (`git-repos`) belong together, so restore both. If you only have the folder, restore it and open Stacks. If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit is kept. Hosts and git tokens are in the database, so they are lost with it.
+The database and the stacks folder (`git-repos`) belong together, so restore both. If you only have the folder, restore it and open Stacks. If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit is kept. Hosts and git tokens are lost with the database.
 
-**git-repos volume**:
+**git-repos volume**: this replaces everything in it with the backup.
 
 ```bash
 docker compose stop worker web
-docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar xzf /backup/git-repos.tgz -C /data'
+docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
 ```
 
 **Database** - preconditions: `postgres` is running and `homelab.dump` is in the current directory. `--clean` drops everything currently in the database and replaces it with the dump's contents (`--if-exists` makes the DROPs tolerate absent objects), and TimescaleDB hypertables require its pre/post restore wrappers:
