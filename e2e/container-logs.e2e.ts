@@ -39,7 +39,7 @@ async function sendLines(page: Page, prefix: string, count: number): Promise<voi
 
 /** Reads the first frame that has the message, because the later fit of a resize would hide a missing one. */
 async function rowBehindFirstFrame(page: Page, error: { message: string; gone: boolean }): Promise<boolean> {
-  return page.evaluate(([topic, payload]) => new Promise<boolean>((resolve) => {
+  return await page.evaluate(([topic, payload]) => new Promise<boolean>((resolve) => {
     const check = () => {
       const dialog = document.querySelector('[role=dialog]');
       const strip = dialog?.querySelector('[role=alert]');
