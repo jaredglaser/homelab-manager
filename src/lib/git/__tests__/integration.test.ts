@@ -2,11 +2,14 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { initBareRepo, commitFiles, readFileFromRepo, listFilesInRepo, getLog, diffCommits } from '@/lib/git/repo';
 import { parseManifest } from '@/lib/git/manifest';
 import { identifyChangedStacks, buildDeployRequests } from '@/lib/git/post-receive';
 import { saveAndCommitFile, updateManifest } from '@/lib/git/editor-operations';
 import { buildFileTree } from '@/lib/git/git-server-functions';
+
+mockStacksRepositoryRecord();
 
 describe('Git management integration', () => {
   let testDir: string;
@@ -15,11 +18,14 @@ describe('Git management integration', () => {
   beforeEach(async () => {
     testDir = mkdtempSync(join(getTestTmpDir(), 'git-integration-'));
     repoPath = join(testDir, 'stacks.git');
+    process.env.GIT_REPOS_DIR = testDir;
+    resetRecordedRepository();
     await initBareRepo(repoPath);
   });
 
   afterEach(() => {
     rmSync(testDir, { recursive: true, force: true });
+    delete process.env.GIT_REPOS_DIR;
   });
 
   it('should support full workflow: init -> add stack -> edit -> detect changes -> deploy request', async () => {
@@ -52,7 +58,7 @@ describe('Git management integration', () => {
     expect(tree[1].type).toBe('file'); // manifest.yaml
 
     // 4. Edit compose file via UI
-    const editResult = await saveAndCommitFile(repoPath, {
+    const editResult = await saveAndCommitFile({
       filePath: 'plex/docker-compose.yml',
       content: 'services:\n  plex:\n    image: plexinc/pms-docker:1.40.0\n',
       author: { name: 'jared', email: 'jared@example.com' },
@@ -80,7 +86,7 @@ describe('Git management integration', () => {
     expect(requests[0].action).toBe('deploy');
 
     // 8. Add a new stack via manifest update
-    await updateManifest(repoPath, {
+    await updateManifest({
       stackName: 'traefik',
       host: 'homeserver',
       autoDeploy: false,

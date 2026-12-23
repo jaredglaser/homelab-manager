@@ -4,8 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { listStacks, listManagedHostNames } from '@/data/stacks/functions'
 import { useStackStatus } from '@/hooks/useStackStatus'
 import { useImageUpdateAlerts } from '@/hooks/useImageUpdateAlerts'
+import StacksRepositoryMissing from '@/components/stacks/StacksRepositoryMissing'
 import { StackListContext, StackStatusContext } from '@/components/stacks/stacks-context'
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
+import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 
 export const Route = createFileRoute('/stacks')({
@@ -18,7 +20,7 @@ const HOST_NAMES_QUERY_KEY = ['managed-host-names']
 function StacksLayout() {
   const queryClient = useQueryClient()
 
-  const { data: stacks, isLoading: stacksLoading, error: stacksError } = useQuery({
+  const { data: stacks, isLoading: stacksLoading, isFetching: stacksFetching, error: stacksError, refetch: refetchStacks } = useQuery({
     queryKey: STACKS_QUERY_KEY,
     queryFn: () => listStacks(),
   })
@@ -39,6 +41,14 @@ function StacksLayout() {
     if (deployVersion === 0) return;
     queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
   }, [deployVersion, queryClient]);
+
+  if (isStacksRepositoryMissing(stacksError)) {
+    return (
+      <div className="p-6">
+        <StacksRepositoryMissing isChecking={stacksFetching} onCheckAgain={() => { void refetchStacks() }} />
+      </div>
+    )
+  }
 
   if (error) {
     return (

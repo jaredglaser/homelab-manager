@@ -1,7 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import StackEditorForm from '@/components/stacks/StackEditorForm'
+import StacksRepositoryMissing from '@/components/stacks/StacksRepositoryMissing'
 import { getStackDetail } from '@/data/stacks/functions'
+import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 
 export const Route = createFileRoute('/stacks/$stackName')({
@@ -12,7 +14,7 @@ export const Route = createFileRoute('/stacks/$stackName')({
 function StackEditorView() {
   const { stackName } = Route.useParams()
 
-  const { data: detail, isLoading, error } = useQuery({
+  const { data: detail, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['stack-detail', stackName],
     queryFn: () => getStackDetail({ data: { stackName } }),
   })
@@ -24,6 +26,10 @@ function StackEditorView() {
         <span>Loading {stackName}...</span>
       </div>
     )
+  }
+
+  if (isStacksRepositoryMissing(error)) {
+    return <StacksRepositoryMissing isChecking={isFetching} onCheckAgain={() => { void refetch() }} />
   }
 
   if (error || !detail) {

@@ -1,0 +1,234 @@
+import { describe, it, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Glob } from 'bun';
+import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
+import { commitFiles, getLog, initBareRepo, readFileFromRepo } from '@/lib/git/repo';
+import { changeStacksRepository, commitToStacksRepository, openStacksRepository } from '../stacks-repository';
+
+mockStacksRepositoryRecord();
+
+const author = { name: 'test', email: 'test@test.com' };
+const PLEX_MANIFEST = 'stacks:\n  plex:\n    host: alpha\n    autoDeploy: false\n';
+const failureOf = (work: Promise<unknown>): Promise<unknown> => work.then(() => 'no failure', (err: unknown) => err);
+const REFUSED = { code: 'stacks_repository_missing' };
+
+describe('stacks repository', () => {
+  let reposDir: string;
+  let repoPath: string;
+  let idFile: string;
+  let errorSpy: Mock<typeof console.error>;
+
+  /** A repository as a version without the ID file left it. */
+  async function seedOldRepository(path = repoPath): Promise<string> {
+    await initBareRepo(path);
+    return await commitFiles(path, () => ({ files: [{ path: 'manifest.yaml', content: PLEX_MANIFEST }], message: 'seed', author }));
+  }
+
+  const readId = (path = repoPath) => readFileSync(join(path, 'homelab-manager-id'), 'utf8').trim();
+  const manifest = () => readFileFromRepo(repoPath, 'manifest.yaml');
+
+  beforeEach(() => {
+    reposDir = mkdtempSync(join(getTestTmpDir(), 'stacks-repository-'));
+    process.env.GIT_REPOS_DIR = reposDir;
+    repoPath = join(reposDir, 'stacks.git');
+    idFile = join(repoPath, 'homelab-manager-id');
+    resetRecordedRepository();
+    errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    errorSpy.mockRestore();
+    rmSync(reposDir, { recursive: true, force: true });
+    delete process.env.GIT_REPOS_DIR;
+  });
+
+  describe('with nothing recorded', () => {
+    it('creates an empty repository, and leaves it alone on the next visit', async () => {
+      expect(await openStacksRepository()).toBe(repoPath);
+      expect(await manifest()).toBe('stacks: {}\n');
+      expect(readId()).toBe(String(recordedRepository.id));
+
+      await openStacksRepository();
+      expect(await getLog(repoPath)).toHaveLength(1);
+      expect(readId()).toBe(String(recordedRepository.id));
+    });
+
+    it('takes the repository it finds, history included', async () => {
+      const head = await seedOldRepository();
+      await openStacksRepository();
+
+      expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([head]);
+      expect(await manifest()).toBe(PLEX_MANIFEST);
+      expect(readId()).toBe(String(recordedRepository.id));
+    });
+
+    it('creates one repository and one record for two first visits at the same moment', async () => {
+      const claims: string[] = [];
+      const { claim } = recordedRepository;
+      recordedRepository.claim = async (id) => { claims.push(id); await claim(id); };
+
+      await Promise.all([openStacksRepository(), openStacksRepository(), commitToStacksRepository(() => ({ files: [], message: 'x', author }))]);
+
+      expect(claims).toEqual([readId()]);
+      expect((await getLog(repoPath)).map((entry) => entry.message)).toEqual(['x', 'Initialize stacks repository']);
+    });
+
+    it('records the ID already in the file after a crash before the row was written', async () => {
+      recordedRepository.claim = () => Promise.reject(new Error('connection lost'));
+      expect(String(await failureOf(openStacksRepository()))).toContain('connection lost');
+      const id = readId();
+
+      recordedRepository.claim = (value) => { recordedRepository.id = value; return Promise.resolve(); };
+      await openStacksRepository();
+
+      expect(String(recordedRepository.id)).toBe(String(id));
+      expect(readId()).toBe(id);
+      expect(await getLog(repoPath)).toHaveLength(1);
+    });
+
+    it('writes a new ID over a file that a crash left empty', async () => {
+      await seedOldRepository();
+      writeFileSync(idFile, '');
+      await openStacksRepository();
+
+      expect(readId()).not.toBe('');
+      expect(readId()).toBe(String(recordedRepository.id));
+    });
+
+    test.each<[string, () => Promise<void>]>([
+      ['the folder', async () => symlinkSync(repoPath, repoPath)],
+      ['its config', async () => { await seedOldRepository(); rmSync(join(repoPath, 'config')); symlinkSync('config', join(repoPath, 'config')); }],
+      ['its HEAD', async () => { await seedOldRepository(); rmSync(join(repoPath, 'HEAD')); symlinkSync('HEAD', join(repoPath, 'HEAD')); }],
+      ['its branch', async () => {
+        await seedOldRepository();
+        const branch = join(repoPath, 'refs/heads/main');
+        rmSync(branch);
+        symlinkSync('main', branch);
+      }],
+      ['its ID file', async () => { await seedOldRepository(); symlinkSync('homelab-manager-id', idFile); }],
+    ])('creates and records nothing when %s cannot be read, and logs why', async (_label, breakRepository) => {
+      await breakRepository();
+      expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
+
+      expect(recordedRepository.id).toBeNull();
+      expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/is not usable: .*(ELOOP|EEXIST)/);
+    });
+  });
+
+  describe('with a repository recorded', () => {
+    let away: string;
+
+    beforeEach(async () => {
+      await seedOldRepository();
+      await openStacksRepository();
+      away = join(reposDir, 'away.git');
+    });
+
+    async function expectRefused(): Promise<void> {
+      expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
+      const change = () => Promise.reject(new Error('the change ran'));
+      expect(await failureOf(changeStacksRepository(change))).toMatchObject(REFUSED);
+    }
+
+    it('refuses a missing folder without creating it, and opens the repository once it is back', async () => {
+      const head = await getLog(repoPath);
+      renameSync(repoPath, away);
+      await expectRefused();
+      expect(readdirSync(reposDir)).toEqual(['away.git']);
+
+      renameSync(away, repoPath);
+      expect(await openStacksRepository()).toBe(repoPath);
+      expect(await getLog(repoPath)).toEqual(head);
+    });
+
+    it('refuses an empty folder and writes nothing to it', async () => {
+      renameSync(repoPath, away);
+      mkdirSync(repoPath);
+      await expectRefused();
+      expect(readdirSync(repoPath)).toEqual([]);
+    });
+
+    it('refuses the recorded repository when only its ID file is gone, and does not write a new one', async () => {
+      rmSync(idFile);
+      await expectRefused();
+      expect(existsSync(idFile)).toBe(false);
+    });
+
+    it('refuses another repository, with or without an ID', async () => {
+      renameSync(repoPath, away);
+      await seedOldRepository();
+      await expectRefused();
+      writeFileSync(idFile, 'another-id\n');
+      await expectRefused();
+      expect(await getLog(repoPath)).toHaveLength(1);
+    });
+
+    it('refuses a repository whose objects cannot be read, and logs why', async () => {
+      rmSync(join(repoPath, 'objects'), { recursive: true });
+      await expectRefused();
+      expect(errorSpy).toHaveBeenCalled();
+    });
+
+    it('checks again inside the lock, right before a commit', async () => {
+      await openStacksRepository();
+      renameSync(repoPath, away);
+      const callback = () => ({ files: [{ path: 'a', content: 'a' }], message: 'late', author });
+      expect(await failureOf(commitToStacksRepository(callback))).toMatchObject(REFUSED);
+
+      expect(existsSync(repoPath)).toBe(false);
+      expect(await getLog(away)).toHaveLength(1);
+    });
+
+    it('stays the same repository when its history is replaced', async () => {
+      const id = recordedRepository.id;
+      rmSync(join(repoPath, 'refs/heads/main'));
+      await commitFiles(repoPath, () => ({ files: [{ path: 'manifest.yaml', content: 'stacks: {}\n' }], message: 'new root', author }));
+
+      expect(await openStacksRepository()).toBe(repoPath);
+      expect(String(recordedRepository.id)).toBe(String(id));
+    });
+
+    it('starts over with an empty repository when the row and the folder are both gone', async () => {
+      rmSync(repoPath, { recursive: true });
+      recordedRepository.id = null;
+      await openStacksRepository();
+      expect(await manifest()).toBe('stacks: {}\n');
+    });
+
+    it('takes the ID of a restored folder when the database came back without a row', async () => {
+      const id = readId();
+      recordedRepository.id = null;
+      await openStacksRepository();
+      expect(String(recordedRepository.id)).toBe(String(id));
+    });
+
+    it('refuses the real storage after a first start without it, until starting over takes it', async () => {
+      cpSync(repoPath, away, { recursive: true });
+      rmSync(join(away, 'homelab-manager-id'));
+      rmSync(repoPath, { recursive: true });
+      resetRecordedRepository();
+      await openStacksRepository();
+      expect(await manifest()).toBe('stacks: {}\n');
+
+      rmSync(repoPath, { recursive: true });
+      renameSync(away, repoPath);
+      await expectRefused();
+
+      recordedRepository.id = null;
+      await openStacksRepository();
+      expect(await manifest()).toBe(PLEX_MANIFEST);
+    });
+  });
+});
+
+test('only the stacks repository module finds the folder, creates it or commits to it', async () => {
+  const seam = /\b(?:loadGitConfig|GIT_REPOS_DIR|initBareRepo|commitFiles|withRepoLock)\b|stacks\.git\b/;
+  const users: string[] = [];
+  for await (const file of new Glob('{src,server,scripts}/**/*.{ts,tsx}').scan('.')) {
+    if (/__tests__|src\/lib\/test\//.test(file)) continue;
+    if (seam.test(await Bun.file(file).text())) users.push(file);
+  }
+  expect(users.sort()).toEqual(['src/lib/config/git-config.ts', 'src/lib/git/repo.ts', 'src/lib/git/stacks-repository.ts']);
+});

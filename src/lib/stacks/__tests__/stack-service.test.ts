@@ -15,9 +15,12 @@ import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import { initBareRepo, commitFiles } from '@/lib/git/repo';
 import { composePath } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mkdtempSync, rmSync } from 'fs';
 import { join } from 'path';
 import { mockModule } from '@/lib/test/mock-module';
+
+mockStacksRepositoryRecord();
 
 describe('extractVariableNames', () => {
   test('extracts simple variable references', () => {
@@ -221,6 +224,7 @@ describe('triggerStackDeploy', () => {
   let headSha: string;
 
   beforeEach(async () => {
+    resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'trigger-deploy-'));
     repoPath = join(testDir, 'test.git');
     await initBareRepo(repoPath);
@@ -640,6 +644,7 @@ describe('resumePendingDeploy / rejectPendingDeploy', () => {
       },
     }));
 
+    resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'resume-reject-deploy-'));
     repoPath = join(testDir, 'test.git');
     await initBareRepo(repoPath);

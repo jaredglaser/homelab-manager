@@ -10,6 +10,7 @@ import {
   readFileFromRepo,
   listFilesInRepo,
   commitFiles,
+  withRepoLock,
   getLog,
 } from '../repo';
 
@@ -214,7 +215,7 @@ describe('commitFiles with filesToDelete', () => {
   });
 });
 
-describe('commitFiles mutex', () => {
+describe('withRepoLock around commitFiles', () => {
   let testDir: string;
   let repoPath: string;
 
@@ -232,16 +233,16 @@ describe('commitFiles mutex', () => {
     const author = { name: 'test', email: 'test@test.com' };
 
     const [oid1, oid2] = await Promise.all([
-      commitFiles(repoPath, () => ({
+      withRepoLock(repoPath, () => commitFiles(repoPath, () => ({
         files: [{ path: 'a.txt', content: 'file-a' }],
         message: 'add a',
         author,
-      })),
-      commitFiles(repoPath, () => ({
+      }))),
+      withRepoLock(repoPath, () => commitFiles(repoPath, () => ({
         files: [{ path: 'b.txt', content: 'file-b' }],
         message: 'add b',
         author,
-      })),
+      }))),
     ]);
 
     expect(oid1).not.toBe(oid2);
@@ -259,7 +260,7 @@ describe('commitFiles mutex', () => {
   });
 });
 
-describe('commitFiles callback runs inside lock (issue #98)', () => {
+describe('commitFiles callback', () => {
   let testDir: string;
   let repoPath: string;
 
@@ -302,8 +303,8 @@ describe('commitFiles callback runs inside lock (issue #98)', () => {
     }
 
     await Promise.all([
-      commitFiles(repoPath, addStackCallback('alpha', 'host-a')),
-      commitFiles(repoPath, addStackCallback('beta', 'host-b')),
+      withRepoLock(repoPath, () => commitFiles(repoPath, addStackCallback('alpha', 'host-a'))),
+      withRepoLock(repoPath, () => commitFiles(repoPath, addStackCallback('beta', 'host-b'))),
     ]);
 
     const manifest = await readFileFromRepo(repoPath, 'manifest.yaml');
