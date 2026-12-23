@@ -35,19 +35,24 @@ function getNoWrapCols(term: TerminalType): number {
 type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
 
 export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean): void {
-  const { viewportY, baseY, cursorY } = term.buffer.active;
-  const top = viewportY < baseY ? term.registerMarker(viewportY - baseY - cursorY) : undefined;
+  const buffer = term.buffer.active;
+  const { viewportY, baseY, cursorY } = buffer;
+  const { cols } = term;
+  // A wider terminal joins wrapped rows and drops the marker of every joined one, so the marker is on the first.
+  let lineStart = viewportY;
+  while (lineStart > 0 && buffer.getLine(lineStart)?.isWrapped) lineStart--;
+  const marker = viewportY < baseY ? term.registerMarker(lineStart - baseY - cursorY) : undefined;
   if (wordWrap) {
     fitAddon.fit();
   } else {
     const rows = fitAddon.proposeDimensions()?.rows;
     if (rows) term.resize(getNoWrapCols(term), rows);
   }
-  if (top) {
+  if (marker && !marker.isDisposed) {
     // scrollToLine() moves from where the viewport was before the resize, so it misses unless a scroll syncs it first.
     term.scrollToBottom();
-    term.scrollToLine(top.line);
-    top.dispose();
+    term.scrollToLine(marker.line + Math.floor(((viewportY - lineStart) * cols) / term.cols));
+    marker.dispose();
   }
 }
 
@@ -65,7 +70,7 @@ interface UseXtermSetupResult {
    * is ready — applies on the next render once terminal state is available.
    */
   setWordWrap: (enabled: boolean) => void;
-  /** Fits to the container at once. A resize that the caller does not announce is fitted after a delay. */
+  /** Fits to the container at once and never throws. A resize that the caller does not announce is fitted after a delay. */
   fitNow: () => void;
 }
 
@@ -76,8 +81,21 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
   const terminalRef = useRef<TerminalType | null>(null);
   const fitAddonRef = useRef<Fitter | null>(null);
   const wordWrapEnabledRef = useRef(true);
+  const fitErrorLoggedRef = useRef(false);
   // Disposable for the onLineFeed listener used to expand cols in no-wrap mode.
   const lineFeedDisposableRef = useRef<{ dispose(): void } | null>(null);
+
+  const fitNow = useCallback(() => {
+    const term = terminalRef.current;
+    const fitAddon = fitAddonRef.current;
+    if (!term || !fitAddon) return;
+    try {
+      fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
+    } catch (err) {
+      if (!fitErrorLoggedRef.current) console.error('[useXtermSetup] fit() failed:', err);
+      fitErrorLoggedRef.current = true;
+    }
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -120,11 +138,7 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
         if (containerRef.current) term.open(containerRef.current);
 
         if (containerRef.current) {
-          requestAnimationFrame(() => {
-            try {
-              fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
-            } catch { /* not visible yet */ }
-          });
+          requestAnimationFrame(fitNow);
         }
 
         terminalRef.current = term;
@@ -174,49 +188,16 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     if (!fitAddonRef.current) return;
     if (!containerRef.current) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Log the first fit() failure once instead of silently swallowing every tick
-    // forever. A persistently throwing fit() (renderer disposed, canvas detached)
-    // would otherwise drop ResizeObserver fires into a black hole. After 3
-    // consecutive failures we disconnect the observer: the terminal is in a
-    // permanently broken state and continuing to call fit() can't recover it.
-    let loggedFitError = false;
-    let consecutiveFitErrors = 0;
     const observer = new ResizeObserver(() => {
       if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(() => {
-        const fitAddon = fitAddonRef.current;
-        const term = terminalRef.current;
-        if (!fitAddon || !term) return;
-        try {
-          // Always fit to update row count when the container height changes.
-          // FitAddon is a no-op when the container is display:none, so this is
-          // safe to call regardless of tab visibility.
-          fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
-          consecutiveFitErrors = 0;
-        } catch (err) {
-          consecutiveFitErrors += 1;
-          if (!loggedFitError) {
-            loggedFitError = true;
-            console.error('[useXtermSetup] fit() failed:', err);
-          }
-          if (consecutiveFitErrors >= 3) {
-            observer.disconnect();
-          }
-        }
-      }, RESIZE_DEBOUNCE_MS);
+      timer = setTimeout(fitNow, RESIZE_DEBOUNCE_MS);
     });
     observer.observe(containerRef.current);
     return () => {
       if (timer !== undefined) clearTimeout(timer);
       observer.disconnect();
     };
-  }, [terminal]);
-
-  const fitNow = useCallback(() => {
-    const term = terminalRef.current;
-    const fitAddon = fitAddonRef.current;
-    if (term && fitAddon) fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
-  }, []);
+  }, [terminal, fitNow]);
 
   const setWordWrap = useCallback((enabled: boolean) => {
     wordWrapEnabledRef.current = enabled;

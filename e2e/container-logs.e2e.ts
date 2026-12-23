@@ -37,6 +37,21 @@ async function sendLines(page: Page, prefix: string, count: number): Promise<voi
   await send(page, 'backlog_done');
 }
 
+/** Reads the first frame that has the message, because the later fit of a resize would hide a missing one. */
+async function rowBehindFirstFrame(page: Page, error: { message: string; gone: boolean }): Promise<boolean> {
+  return page.evaluate(([topic, payload]) => new Promise<boolean>((resolve) => {
+    const check = () => {
+      const dialog = document.querySelector('[role=dialog]');
+      const strip = dialog?.querySelector('[role=alert]');
+      const lastRow = dialog?.querySelector('.xterm-rows > div:last-child');
+      if (strip && lastRow) resolve(lastRow.getBoundingClientRect().bottom > strip.getBoundingClientRect().top);
+      else requestAnimationFrame(check);
+    };
+    (window as unknown as MockWindow).__mockMux.emit(topic, 'error', payload);
+    requestAnimationFrame(check);
+  }), [TOPIC, error] as const);
+}
+
 async function expectNoRowBehind(rows: Locator, strip: Locator): Promise<void> {
   const last = await rows.last().boundingBox();
   const message = await strip.boundingBox();
@@ -57,9 +72,9 @@ for (const width of [1280, 375]) {
       await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
       const fullHeight = await rows.count();
 
-      await send(page, 'error', { message: MESSAGE, gone: false });
+      expect(await rowBehindFirstFrame(page, { message: MESSAGE, gone: false })).toBe(false);
       await expect(strip).toHaveText(MESSAGE);
-      await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
+      expect(await rows.count()).toBeLessThan(fullHeight);
       await expect(rows.filter({ hasText: MESSAGE })).toHaveCount(0);
 
       await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();

@@ -28,13 +28,16 @@ export interface SubscribeOptions {
   subscriber: LogStreamSubscriber;
 }
 
+/** A `final` end left a message that stays until the logs are shown or opened again. */
+type StreamEnd = 'none' | 'silent' | 'final';
+
 type LogPayload = { lines: LogLine[] } | LogLine;
 
 class LogStream {
   private readonly subscribers = new Set<LogStreamSubscriber>();
   private buffer: LogLine[] = [];
   private state: LogStreamState = { connected: false, message: null };
-  private ended = false;
+  private end: StreamEnd = 'none';
   private replayPending = false;
   private readonly unsubscribe: () => void;
 
@@ -47,8 +50,8 @@ class LogStream {
   }
 
   subscribe(subscriber: LogStreamSubscriber): () => void {
-    if (this.ended) {
-      this.ended = false;
+    if (this.end !== 'none') {
+      this.end = 'none';
       muxConnection.resubscribe(this.topic);
     }
     this.subscribers.add(subscriber);
@@ -74,14 +77,12 @@ class LogStream {
   private handleFrame(frame: MuxTopicFrame): void {
     switch (frame.kind) {
       case 'backlog_start':
-        this.ended = false;
         this.replayPending = true;
         return;
       case 'stream_end':
-        this.ended = true;
+        this.end = this.state.message === null ? 'silent' : 'final';
         return;
       case 'error':
-        if (this.hasFinalMessage()) return;
         this.setState({ message: (frame.payload as { message?: string } | null)?.message ?? 'Log stream error' });
         return;
       case 'backlog_done':
@@ -94,24 +95,20 @@ class LogStream {
     }
   }
 
-  /** Every reconnect asks for the logs again, and a removed container then answers with a vaguer message. */
-  private hasFinalMessage(): boolean {
-    return this.ended && this.state.message !== null;
-  }
-
   private showLines(lines: LogLine[]): void {
     if (this.replayPending) {
       this.replayPending = false;
       this.buffer = [];
       for (const sub of this.subscribers) sub.onClear();
     }
+    this.end = 'none';
     this.setState({ message: null });
     for (const line of lines) this.appendLine(line);
   }
 
   private handleStatus({ connected }: MuxStatus): void {
     const lost = this.state.connected && !connected;
-    this.setState({ connected, ...(lost && !this.hasFinalMessage() && { message: CONNECTION_LOST_MESSAGE }) });
+    this.setState({ connected, ...(lost && { message: CONNECTION_LOST_MESSAGE }) });
   }
 
   private handleSubscribeRejected(error: MuxSubscribeError): void {
@@ -120,6 +117,8 @@ class LogStream {
 
   private setState(change: Partial<LogStreamState>): void {
     const next = { ...this.state, ...change };
+    // Every reconnect asks for the logs again, and a removed container then answers with a vaguer message.
+    if (this.end === 'final') next.message = this.state.message;
     if (next.connected === this.state.connected && next.message === this.state.message) return;
     this.state = next;
     for (const sub of this.subscribers) sub.onState(this.state);

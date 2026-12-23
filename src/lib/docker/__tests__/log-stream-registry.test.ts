@@ -19,6 +19,7 @@ beforeEach(() => {
 
 const TOPIC = 'logs:server/abc';
 const UNREADABLE = { message: 'The agent could not read these logs', gone: false };
+const REMOVED = { message: 'Container not found', gone: true };
 const REFUSED = { message: 'Reading the logs is refused', gone: false };
 
 function openViewer(containerId = 'abc') {
@@ -223,8 +224,10 @@ describe('log-stream-registry', () => {
         connect();
         disconnect();
         connect();
+        fakeMux.emitSubscribeRejected(TOPIC, { code: 'topic_limit', message: 'Too many live streams' });
+        fakeMux.emit(TOPIC, 'backlog_start');
         fakeMux.emit(TOPIC, 'error', UNREADABLE);
-        endWith({ message: 'Container not found', gone: true });
+        endWith(REMOVED);
       }
 
       expect(new Set(viewer.history.slice(before).map((state) => state.message))).toEqual(new Set([REFUSED.message]));
@@ -233,22 +236,52 @@ describe('log-stream-registry', () => {
       expect(fakeMux.resubscribed).toEqual([]);
     });
 
-    it('says that the connection is lost when it ended with no message', () => {
+    it.each([
+      ['an outage', () => fakeMux.emit(TOPIC, 'error', UNREADABLE), UNREADABLE.message],
+      ['a removed container', () => endWith(REMOVED), REMOVED.message],
+    ])('replaces "Connection lost" with %s when it ended with no message', (_, answer, message) => {
       const viewer = openViewer();
       replay('last words');
       fakeMux.emit(TOPIC, 'stream_end');
       disconnect();
-
       expect(viewer.state.message).toBe(CONNECTION_LOST_MESSAGE);
+
+      connect();
+      answer();
+
+      expect(viewer.state).toEqual({ connected: true, message });
+    });
+
+    it('starts again for a viewer that opens after it ended with no message, also when the status repeats', () => {
+      openViewer();
+      replay('last words');
+      fakeMux.emit(TOPIC, 'stream_end');
+      connect();
+      openViewer();
+
+      expect(fakeMux.resubscribed).toEqual([TOPIC]);
+    });
+
+    it('shows the new answer to a viewer that opened it while the connection was down', () => {
+      const panel = openViewer();
+      endWith(REFUSED);
+      disconnect();
+      openViewer();
+      expect(panel.state).toEqual({ connected: false, message: REFUSED.message });
+
+      connect();
+      endWith(REMOVED);
+
+      expect(panel.state.message).toBe(REMOVED.message);
     });
 
     it('shows the new answer when a viewer opens it again', () => {
       const panel = openViewer();
       endWith(REFUSED);
       openViewer();
-      endWith({ message: 'Container not found', gone: true });
+      endWith(REMOVED);
 
-      expect(panel.state.message).toBe('Container not found');
+      expect(panel.state.message).toBe(REMOVED.message);
     });
 
     it('runs again after a backlog', () => {

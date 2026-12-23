@@ -11,17 +11,7 @@ interface UseContainerLogsOptions {
   enabled?: boolean;
 }
 
-/**
- * Subscribe to a container's log stream and write its lines into an xterm.js Terminal.
- *
- * Backs onto a shared registry so multiple consumers (e.g. the row's recent-logs
- * panel and the modal viewing the same container) share one EventSource and one
- * backlog buffer. Late joiners get the buffer replayed into their own terminal.
- *
- * Per-terminal write batching: log lines accumulate in a ref-held buffer and
- * flush in a single `terminal.write()` per animation frame to avoid forcing a
- * paint for every incoming line.
- */
+/** Writes at most once per animation frame, so a burst of lines does not force a paint for each. */
 export function useContainerLogs({
   containerId,
   host,

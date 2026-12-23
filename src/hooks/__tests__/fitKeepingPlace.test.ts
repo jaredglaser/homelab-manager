@@ -11,8 +11,8 @@ beforeEach(() => {
 
 afterEach(() => terminal.dispose());
 
-function resizeTo(rows: number, wordWrap = false): void {
-  const dimensions = { cols: 30, rows };
+function resizeTo(rows: number, wordWrap = false, cols = 30): void {
+  const dimensions = { cols, rows };
   fitKeepingPlace(terminal, { proposeDimensions: () => dimensions, fit: () => terminal.resize(dimensions.cols, dimensions.rows) }, wordWrap);
 }
 
@@ -63,5 +63,37 @@ describe('fitKeepingPlace', () => {
     resizeTo(17, true);
 
     expect(topRow()).toBe(top);
+  });
+
+  describe('with a view that starts inside a wrapped line', () => {
+    const TOP = 13;
+    const logicalLine = () => {
+      let row = terminal.buffer.active.viewportY;
+      while (terminal.buffer.active.getLine(row)?.isWrapped) row--;
+      return rowText(row);
+    };
+
+    beforeEach(async () => {
+      terminal.resize(30, 20);
+      await write(30);
+      terminal.scrollToLine(TOP);
+      expect(terminal.buffer.active.getLine(TOP)?.isWrapped).toBe(true);
+    });
+
+    it('keeps the row when only the height changes', () => {
+      resizeTo(17, true);
+      expect(terminal.buffer.active.viewportY).toBe(TOP);
+    });
+
+    it.each([[45], [60], [100]])('keeps the line when the width becomes %i', (cols) => {
+      const line = logicalLine();
+      resizeTo(20, true, cols);
+      expect(logicalLine()).toBe(line);
+    });
+
+    it('stays where the resize left it when that line no longer fits in the scrollback', () => {
+      resizeTo(20, true, 20);
+      expect(terminal.buffer.active.viewportY).toBe(TOP);
+    });
   });
 });
