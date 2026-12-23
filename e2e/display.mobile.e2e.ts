@@ -76,3 +76,15 @@ test('the last table row can be scrolled into view while the browser bar shows',
     )
     .toBeLessThanOrEqual(0);
 });
+
+test('the ZFS pools show on a phone, and the page scrolls on to the last chart', async ({ page }) => {
+  await page.goto('/zfs');
+  await expect(page.getByText('Pool I/O Speed')).toBeVisible();
+
+  const pool = page.locator('[role="button"]').filter({ hasText: /^application/ }).first();
+  await expect(pool).toBeInViewport({ ratio: 1 });
+
+  const lastChart = page.locator('canvas').last();
+  await lastChart.scrollIntoViewIfNeeded();
+  await expect(lastChart).toBeInViewport({ ratio: 1 });
+});
