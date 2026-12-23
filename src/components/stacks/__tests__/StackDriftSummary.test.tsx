@@ -114,6 +114,13 @@ describe('StackDriftSummary', () => {
     expect(screen.getByText('beta')).toBeDefined();
   });
 
+  it('shows a repository error in place of the counts, with only Refresh to press', () => {
+    renderSummary({ report: { ...emptyReport, repositoryError: 'the repository is empty' } });
+    expect(screen.getByText('the repository is empty')).toBeDefined();
+    expect(screen.queryByText(/0 ghost/)).toBeNull();
+    expect(screen.getAllByRole('button').map((btn) => btn.textContent)).toEqual(['Refresh']);
+  });
+
   it('renders the loading alert when the first scan is in flight', () => {
     renderSummary({ report: null, isLoading: true });
     expect(screen.getByText(/Checking agent stack state/i)).toBeDefined();

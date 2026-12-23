@@ -20,9 +20,9 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
-import type { RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
+import { LOST_REPOSITORY_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { loadGitConfig } from '@/lib/config/git-config';
-import { readFileFromRepo, commitFiles, FileNotFoundError } from '@/lib/git/repo';
+import { readFileFromRepo, commitFiles, FileNotFoundError, type CommitCallback } from '@/lib/git/repo';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -562,6 +562,7 @@ interface DriftScanInputs {
   hosts: ManagedHost[];
   latestDeploys: DeployRecord[];
   currentHeadSha: string | null;
+  repositoryLost: boolean;
 }
 
 async function loadDriftScanInputs(): Promise<DriftScanInputs> {
@@ -582,7 +583,10 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
     git.resolveRef({ fs, gitdir: getRepoPath(), ref: 'HEAD' }).catch(() => null),
   ]);
 
-  return { repoStacks, hosts, latestDeploys, currentHeadSha };
+  // Every deploy needs a commit, so one on record means this repository had history. A new install has none.
+  const repositoryLost = currentHeadSha === null && latestDeploys.length > 0;
+
+  return { repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost };
 }
 
 /** The race covers the waits that take no signal, such as a key lookup in the database. */
@@ -602,7 +606,16 @@ async function getStackInventoryBefore(deadline: AbortSignal, host: string): Ret
 export async function scanStackDrift(): Promise<StackDriftReport> {
   const deadline = AbortSignal.timeout(DRIFT_SCAN_TIMEOUT_MS);
   const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
-  const { repoStacks, hosts, latestDeploys, currentHeadSha } = await loadDriftScanInputs();
+  const { repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost } = await loadDriftScanInputs();
+  if (repositoryLost) {
+    return {
+      items: [],
+      summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
+      scanErrors: [],
+      hostAnomalies: [],
+      repositoryError: LOST_REPOSITORY_MESSAGE,
+    };
+  }
 
   const dockerHosts = hosts
     .filter((host) => host.capabilities.docker === true)
@@ -663,10 +676,11 @@ async function rescanDriftItem(
   stack: string,
 ): Promise<StackDriftItem | null> {
   const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
-  const [{ repoStacks, hosts, latestDeploys, currentHeadSha }, inventory] = await Promise.all([
+  const [{ repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost }, inventory] = await Promise.all([
     loadDriftScanInputs(),
     agent.getStackInventory(),
   ]);
+  if (repositoryLost) throw new Error(LOST_REPOSITORY_MESSAGE);
 
   const managedHost = hosts.find((entry) => entry.name === host);
   if (!managedHost || managedHost.capabilities.docker !== true) {
@@ -693,6 +707,20 @@ async function rescanDriftItem(
   return report.items.find((item) => item.stack === stack) ?? null;
 }
 
+/** The storage can vanish after the rescan, and a commit would then start an empty repository in its place. */
+async function commitDriftFiles(plan: CommitCallback): Promise<string> {
+  const { databaseConnectionManager } = await import('@/lib/clients/database-client');
+  const { loadDatabaseConfig } = await import('@/lib/config/database-config');
+  const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
+
+  const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
+  const latestDeploys = await new DeployRepository(dbClient.getPool()).getLatestDeployPerStack();
+  return await commitFiles(getRepoPath(), (existingFiles) => {
+    if (existingFiles.size === 0 && latestDeploys.length > 0) throw new Error(LOST_REPOSITORY_MESSAGE);
+    return plan(existingFiles);
+  });
+}
+
 /**
  * Commit the host's copy of a compose file into the repo before a resolution
  * destroys it. Every failure here throws, and every caller awaits it before the
@@ -712,7 +740,7 @@ async function captureAgentCompose(
     if (!composeContent.trim()) {
       throw new Error('The agent returned an empty compose file, so there is nothing to recover from.');
     }
-    return await commitFiles(getRepoPath(), () => ({
+    return await commitDriftFiles(() => ({
       files: [{ path: driftRecoveryPath(host, stack, capturedAt), content: composeContent }],
       message: `Archive ${host}/${stack} compose before ${resolution} of ${kind} drift (${capturedAt})`,
       author: SYSTEM_AUTHOR,
@@ -735,7 +763,7 @@ async function adoptAgentCompose(
 ): Promise<string> {
   const { composeContent } = await agent.getStackCompose(stack);
 
-  return commitFiles(getRepoPath(), (existingFiles) => {
+  return await commitDriftFiles((existingFiles) => {
     const manifestContent = existingFiles.get(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
     manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };

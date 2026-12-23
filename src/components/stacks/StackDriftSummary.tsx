@@ -15,13 +15,13 @@ interface StackDriftSummaryProps {
 export default function StackDriftSummary({ report, isLoading, onRefresh }: StackDriftSummaryProps) {
   if (
     !isLoading &&
-    (!report || (report.summary.total === 0 && report.scanErrors.length === 0 && report.hostAnomalies.length === 0))
+    (!report || (report.summary.total === 0 && report.scanErrors.length === 0 && report.hostAnomalies.length === 0 && !report.repositoryError))
   ) {
     return null;
   }
 
   return (
-    <Alert variant={report?.summary.total ? 'warning' : 'info'} className="mb-4 block">
+    <Alert variant={report?.summary.total || report?.repositoryError ? 'warning' : 'info'} className="mb-4 block">
       <div className="flex flex-col gap-3">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -29,7 +29,8 @@ export default function StackDriftSummary({ report, isLoading, onRefresh }: Stac
             <AlertDescription>
               {report ? (
                 <span>
-                  {report.summary.ghost} ghost, {report.summary.untracked} untracked, {report.summary.content} content
+                  {report.repositoryError ??
+                    `${report.summary.ghost} ghost, ${report.summary.untracked} untracked, ${report.summary.content} content`}
                 </span>
               ) : (
                 <span>Checking agent stack state...</span>

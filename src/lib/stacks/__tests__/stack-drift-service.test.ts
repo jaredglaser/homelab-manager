@@ -6,10 +6,19 @@ import {
   getStackDriftKindLabel,
   getStackDriftResolutionLabel,
   isDestructiveStackDriftResolution,
+  LOST_REPOSITORY_MESSAGE,
   MISSING_REPO_COMPOSE_MESSAGE,
 } from '@/lib/stacks/stack-drift-service';
 
 const HEAD_SHA = 'sha-head';
+
+describe('LOST_REPOSITORY_MESSAGE', () => {
+  it('pins the sentence the operator reads', () => {
+    expect(LOST_REPOSITORY_MESSAGE).toBe(
+      'The stacks repository is empty, but stacks were deployed from it before. Check that its storage is mounted, then press Refresh.',
+    );
+  });
+});
 
 const deploy = (overrides?: Partial<DeployRecord>): DeployRecord => ({
   id: 1,

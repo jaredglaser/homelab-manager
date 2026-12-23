@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
@@ -8,6 +8,7 @@ import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
+import { LOST_REPOSITORY_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockModule } from '@/lib/test/mock-module';
@@ -204,6 +205,70 @@ describe('resolveStackDriftItem', () => {
       expect(await recoveryFiles()).toHaveLength(1);
       inventory = [];
       expect((await scanStackDrift()).items).toEqual([]);
+    });
+  });
+
+  describe('when the repo is empty but deploys from it are on record', () => {
+    beforeEach(async () => {
+      latestDeploys = [deployRecord(headSha, { status: 'failed' })];
+      inventory = [{ name: 'plex', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+    });
+
+    function unmount(): void {
+      renameSync(repoPath, `${repoPath}.away`);
+    }
+
+    test.each<[string, () => Promise<void>]>([
+      ['the repo folder is gone', () => Promise.resolve()],
+      ['an empty repo is in its place', () => initBareRepo(repoPath)],
+    ])('reports only that, asks no agent, and reports as before once the repo is back, when %s', async (_label, replace) => {
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      unmount();
+      await replace();
+
+      expect(await scanStackDrift()).toEqual({
+        items: [],
+        summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
+        scanErrors: [],
+        hostAnomalies: [],
+        repositoryError: LOST_REPOSITORY_MESSAGE,
+      });
+      expect(events).toEqual([]);
+
+      rmSync(repoPath, { recursive: true, force: true });
+      renameSync(`${repoPath}.away`, repoPath);
+      latestDeploys = [deployRecord(headSha)];
+      const report = await scanStackDrift();
+      expect(report.repositoryError).toBeUndefined();
+      expect(report.items).toMatchObject([{ kind: 'content', host: 'alpha', stack: 'plex' }]);
+    });
+
+    test.each(['remove', 'trust_agent'] as const)('refuses %s and changes nothing', async (resolution) => {
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+      unmount();
+
+      const refusal: unknown = await resolveStackDriftItem({
+        host: 'alpha', stack: 'plex', kind: 'untracked', resolution,
+      }).catch((err: unknown) => err);
+      expect(String(refusal)).toContain(LOST_REPOSITORY_MESSAGE);
+      expect(events).toEqual(['inventory']);
+      expect(existsSync(repoPath)).toBe(false);
+    });
+
+    test.each(['remove', 'trust_agent'] as const)('refuses %s when the repo goes away after the rescan', async (resolution) => {
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+      inventory = [{ name: 'grafana', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+      composeResponse = () => {
+        unmount();
+        return Promise.resolve({ stack: 'grafana', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' });
+      };
+
+      const refusal: unknown = await resolveStackDriftItem({
+        host: 'alpha', stack: 'grafana', kind: 'untracked', resolution,
+      }).catch((err: unknown) => err);
+      expect(String(refusal)).toContain(LOST_REPOSITORY_MESSAGE);
+      expect(events).toEqual(['inventory', 'compose']);
+      expect(existsSync(repoPath)).toBe(false);
     });
   });
 

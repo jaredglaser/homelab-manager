@@ -2659,7 +2659,7 @@
       "count": 1
     },
     "@typescript-eslint/return-await": {
-      "count": 9
+      "count": 8
     }
   },
   "src/lib/stream-utils.ts": {
