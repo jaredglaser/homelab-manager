@@ -136,6 +136,9 @@
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "no-useless-assignment": {
       "count": 1
     }
@@ -193,6 +196,9 @@
   "agent/src/lib/compose-run.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "agent/src/lib/docker-events-broadcaster.ts": {
@@ -205,6 +211,9 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     },
@@ -213,7 +222,15 @@
     }
   },
   "agent/src/lib/jwt-auth.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    },
     "@typescript-eslint/return-await": {
+      "count": 1
+    }
+  },
+  "agent/src/lib/request-handler.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -258,6 +275,11 @@
       "count": 1
     }
   },
+  "agent/src/lib/tls-enroll.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 4
+    }
+  },
   "agent/src/middleware.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -266,17 +288,26 @@
   "agent/src/routes/agent-update.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "agent/src/routes/containers-events.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
   },
   "agent/src/routes/containers.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
     }
@@ -288,7 +319,15 @@
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 5
+    },
     "@typescript-eslint/return-await": {
+      "count": 1
+    }
+  },
+  "agent/src/routes/logs.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -304,6 +343,9 @@
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     },
     "@typescript-eslint/require-await": {
       "count": 2
@@ -327,6 +369,9 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 8
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "e2e/fixtures.ts": {
@@ -463,6 +508,9 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    },
     "@typescript-eslint/only-throw-error": {
       "count": 3
     }
@@ -486,6 +534,9 @@
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -565,6 +616,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/components/docker/ContainerLogViewer.tsx": {
@@ -575,6 +629,9 @@
   "src/components/docker/ContainerMetricsChart.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     }
   },
   "src/components/docker/ContainerModal.tsx": {
@@ -587,17 +644,33 @@
       "count": 1
     }
   },
+  "src/components/docker/ContainerSubTable.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/docker/ContainerTable.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     },
     "react-hooks/refs": {
       "count": 8
     }
   },
+  "src/components/docker/HistoricalMetricChart.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/docker/HistoricalTimeline.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/components/docker/IconGrid.tsx": {
@@ -747,11 +820,19 @@
     "@typescript-eslint/no-import-type-side-effects": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "react-hooks/purity": {
       "count": 2
     },
     "react-hooks/refs": {
       "count": 8
+    }
+  },
+  "src/components/header/Header.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/components/header/MobileNav.tsx": {
@@ -824,6 +905,9 @@
   "src/components/proxmox/ProxmoxIntervalToggle.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/components/proxmox/__tests__/ProxmoxConnectionsCard.test.tsx": {
@@ -860,6 +944,11 @@
       "count": 2
     }
   },
+  "src/components/shared/Markdown.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/shared/__tests__/ErrorBoundary.test.tsx": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 4
@@ -877,7 +966,15 @@
     }
   },
   "src/components/stacks/DeleteStackDialog.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/components/stacks/DeployHistoryList.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -889,6 +986,9 @@
   "src/components/stacks/StackEditorForm.tsx": {
     "@typescript-eslint/no-floating-promises": {
       "count": 15
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     },
     "react-hooks/refs": {
       "count": 1
@@ -1014,6 +1114,11 @@
       "count": 1
     }
   },
+  "src/components/ui/button.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/ui/datatable/DataTable.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -1083,6 +1188,11 @@
       "count": 1
     }
   },
+  "src/components/ui/role-gate.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/zfs-nodes/AddZfsNodeDialog.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -1101,8 +1211,28 @@
       "count": 4
     }
   },
+  "src/components/zfs/ZFSPoolSpeedChart.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/components/zfs/ZFSPoolsTable.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/components/zfs/__tests__/ZFSPoolSpeedCharts.test.tsx": {
     "@typescript-eslint/no-floating-promises": {
+      "count": 1
+    }
+  },
+  "src/components/zfs/subtables/PoolSubTable.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/components/zfs/subtables/VdevDiskSubTable.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -1217,6 +1347,16 @@
   "src/data/proxmox/__tests__/connection-functions.test.ts": {
     "@typescript-eslint/await-thenable": {
       "count": 4
+    }
+  },
+  "src/data/proxmox/connection-handlers.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
+    }
+  },
+  "src/data/settings/schemas.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     }
   },
   "src/data/stacks/__tests__/functions.test.ts": {
@@ -1383,6 +1523,9 @@
   "src/hooks/settingsAtom.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/hooks/timeSeriesStream/useLatestByEntity.ts": {
@@ -1418,6 +1561,11 @@
       "count": 1
     }
   },
+  "src/hooks/useLightPaletteEffect.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/hooks/useMediaQuery.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
@@ -1431,6 +1579,9 @@
   "src/hooks/useTimeSeriesStream.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 6
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     },
     "no-console": {
       "count": 3
@@ -1450,6 +1601,9 @@
   "src/hooks/useXtermSetup.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 4
     }
   },
   "src/lib/__tests__/stream-utils.test.ts": {
@@ -1544,6 +1698,9 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
@@ -1563,6 +1720,11 @@
       "count": 1
     },
     "@typescript-eslint/return-await": {
+      "count": 1
+    }
+  },
+  "src/lib/auth/session-manager.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -1594,7 +1756,7 @@
   },
   "src/lib/clients/__tests__/agent-client.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 7
+      "count": 6
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -1657,14 +1819,14 @@
     },
     "@typescript-eslint/unbound-method": {
       "count": 1
-    },
-    "local/no-agent-body-cast": {
-      "count": 1
     }
   },
   "src/lib/clients/agent-http.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     },
     "@typescript-eslint/return-await": {
       "count": 2
@@ -1687,6 +1849,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     },
     "@typescript-eslint/return-await": {
       "count": 2
@@ -1822,7 +1987,7 @@
       "count": 9
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 7
+      "count": 6
     }
   },
   "src/lib/database/repositories/__tests__/docker-container-event-repository.test.ts": {
@@ -1960,9 +2125,32 @@
       "count": 13
     }
   },
+  "src/lib/database/repositories/agent-keypairs-repository.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    }
+  },
+  "src/lib/database/repositories/deploy-repository.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/lib/database/repositories/proxmox-connection-repository.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/lib/database/repositories/row-enum.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
+    }
+  },
   "src/lib/database/repositories/zfs-node-repository.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 1
@@ -2079,8 +2267,16 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 16
+    },
     "no-console": {
       "count": 1
+    }
+  },
+  "src/lib/docker/log-stream-registry.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/lib/errors/__tests__/server-fn-error-copy.test.ts": {
@@ -2088,6 +2284,11 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-argument": {
+      "count": 1
+    }
+  },
+  "src/lib/errors/invalid-input-copy.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
@@ -2151,6 +2352,9 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/return-await": {
       "count": 2
     }
@@ -2166,6 +2370,9 @@
     }
   },
   "src/lib/git/repo.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
@@ -2190,6 +2397,9 @@
     }
   },
   "src/lib/hosts/agent-image-digest.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 6
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
@@ -2252,6 +2462,11 @@
       "count": 2
     }
   },
+  "src/lib/image-updates/github-releases.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    }
+  },
   "src/lib/image-updates/image-update-service.ts": {
     "no-useless-assignment": {
       "count": 1
@@ -2268,6 +2483,9 @@
     }
   },
   "src/lib/image-updates/registry-client.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 4
+    },
     "@typescript-eslint/return-await": {
       "count": 4
     }
@@ -2323,6 +2541,9 @@
     }
   },
   "src/lib/mock/functions/stacks.functions.tsx": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "@typescript-eslint/no-unused-vars": {
       "count": 7
     },
@@ -2370,6 +2591,9 @@
   "src/lib/mock/handlers/function-id.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/lib/mock/handlers/server-functions.ts": {
@@ -2385,11 +2609,19 @@
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 4
+    },
     "@typescript-eslint/return-await": {
       "count": 4
     },
     "no-useless-assignment": {
       "count": 1
+    }
+  },
+  "src/lib/mock/handlers/ws.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 4
     }
   },
   "src/lib/mock/start.ts": {
@@ -2433,12 +2665,23 @@
       "count": 1
     }
   },
-  "src/lib/mux/protocol.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
+  "src/lib/mux/mux-connection.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },
+  "src/lib/mux/protocol.ts": {
+    "@typescript-eslint/no-unnecessary-type-assertion": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    }
+  },
   "src/lib/mux/use-mux-channel.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "react-hooks/refs": {
       "count": 10
     }
@@ -2453,7 +2696,7 @@
   },
   "src/lib/services/__tests__/agent-health-service.test.ts": {
     "@typescript-eslint/no-base-to-string": {
-      "count": 12
+      "count": 9
     }
   },
   "src/lib/services/__tests__/agent-provisioning-service.test.ts": {
@@ -2470,25 +2713,17 @@
       "count": 1
     }
   },
-  "src/lib/services/agent-health-service.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/lib/services/agent-provisioning-service.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 1
     },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 3
     },
     "@typescript-eslint/restrict-template-expressions": {
       "count": 4
     },
     "@typescript-eslint/return-await": {
-      "count": 1
-    },
-    "local/no-agent-body-cast": {
       "count": 1
     }
   },
@@ -2512,6 +2747,9 @@
     }
   },
   "src/lib/settings/settings-broadcast-service.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    },
     "no-console": {
       "count": 1
     }
@@ -2605,6 +2843,11 @@
       "count": 9
     }
   },
+  "src/lib/stacks/stack-status-broadcast-service.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 9
+    }
+  },
   "src/lib/stream-utils.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 5
@@ -2620,6 +2863,9 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 3
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 6
     }
   },
   "src/lib/templates/__tests__/agent-stack-compose.test.ts": {
@@ -2770,6 +3016,16 @@
       "count": 2
     }
   },
+  "src/lib/utils/proxmox-overview-builder.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "src/lib/utils/zfs-hierarchy-builder.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "src/lib/zfs/__tests__/zfs-sample.test.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -2784,6 +3040,9 @@
     "@typescript-eslint/no-empty-function": {
       "count": 2
     },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
+    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
@@ -2791,6 +3050,9 @@
   "src/lib/zfs/zpool-influxdb.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/middleware/__tests__/auth-middleware.test.ts": {
@@ -2949,6 +3211,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 2
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/routes/stacks.tsx": {
@@ -3196,6 +3461,9 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
     }
   },
   "src/worker/collectors/base-collector.ts": {
@@ -3209,6 +3477,9 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-member-access": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
@@ -3250,6 +3521,11 @@
       "count": 2
     },
     "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "src/worker/hosts-listener.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },

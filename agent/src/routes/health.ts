@@ -1,6 +1,6 @@
 import type Dockerode from 'dockerode';
 import type { AgentImageInfo } from '../lib/agent-image';
-import type { AgentHealthCheckResponse } from '../types';
+import type { AgentDockerCapability, AgentHealthCheckResponse, AgentInfoResponse } from '../types';
 // CI stamps AGENT_VERSION from the release tag at image build time. Local dev
 // falls back to the short commit hash, matching what non-tag CI images report.
 let gitRevision: string | undefined;
@@ -22,18 +22,12 @@ const resolveAgentVersion = (): string => {
   return gitRevision ?? 'dev';
 };
 
-interface DockerCapability {
-  available: boolean;
-  version?: string;
-  apiVersion?: string;
-}
-
 /**
  * Query the Docker daemon for its version info and return a capability object.
  */
 async function getDockerCapability(
   docker: Dockerode
-): Promise<DockerCapability> {
+): Promise<AgentDockerCapability> {
   try {
     const dockerVersion = await docker.version();
     return {
@@ -48,7 +42,7 @@ async function getDockerCapability(
 
 async function checkHealthy(
   docker: Dockerode | null,
-): Promise<{ dockerCapability: DockerCapability; isHealthy: boolean }> {
+): Promise<{ dockerCapability: AgentDockerCapability; isHealthy: boolean }> {
   const dockerCapability = docker
     ? await getDockerCapability(docker)
     : { available: false };
@@ -102,7 +96,7 @@ export async function handleInfo(
       capabilities: {
         docker: dockerCapability,
       },
-    },
+    } satisfies AgentInfoResponse,
     { status: isHealthy ? 200 : 503 }
   );
 }

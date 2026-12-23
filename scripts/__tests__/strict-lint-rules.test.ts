@@ -89,6 +89,13 @@ describe('strict typescript-eslint rules', () => {
     expect(notErrors).toEqual([]);
   });
 
+  test('an unchecked cast is an error in the production code of the app and the agent', async () => {
+    const production = TYPESCRIPT_FILES.filter((file) => /^(src|server|agent\/src)\//.test(file) && !/\/__tests__\/|^(src|agent\/src)\/lib\/test\/|^src\/routeTree/.test(file));
+    const configs = await Promise.all(production.map((file) => eslint.calculateConfigForFile(join(root, file))));
+    expect(production).toContain('src/lib/clients/agent-client.ts');
+    expect(production.filter((_, index) => configs[index]?.rules?.['@typescript-eslint/no-unsafe-type-assertion']?.[0] !== 2)).toEqual([]);
+  });
+
   test('each rule reports its own sample', () => {
     const missed = [...SAMPLE_LINES].filter(
       ([rule, { start, end }]) =>

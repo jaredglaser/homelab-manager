@@ -91,7 +91,10 @@ class LogStream {
       case 'data': {
         const data = frame.payload as LogPayload | null;
         if (data) this.showLines('lines' in data ? data.lines : [data]);
+        return;
       }
+      case 'dropped':
+        return;
     }
   }
 

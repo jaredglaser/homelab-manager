@@ -421,72 +421,64 @@ describe('agent-health-service', () => {
       }
     });
 
+    async function readInfo(body: unknown) {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const fetchFn = mock(async (url: string) =>
+        new Response(url.endsWith('/health') ? healthBody : JSON.stringify(body)),
+      ) as unknown as typeof fetch;
+      const result = await checkAgentHealth('http://agent:9090', undefined, fetchFn, async () => 'jwt-123');
+      const logged = errorSpy.mock.calls.map(([line]) => String(line));
+      errorSpy.mockRestore();
+      return { result, logged };
+    }
+
+    // As the agent source at tag v0.3.0 builds it.
+    const V030_INFO = {
+      status: 'healthy',
+      agentVersion: '0.3.0',
+      agentImage: 'ghcr.io/x/agent:0.3',
+      agentImageTag: '0.3',
+      agentImageDigest: null,
+      capabilities: { docker: { available: true, version: '27.1.1', apiVersion: '1.46' }, zfs: { available: false } },
+    };
+
+    it('reads the reply of an agent on v0.3.0', async () => {
+      expect(await readInfo(V030_INFO)).toEqual({
+        result: {
+          healthy: true,
+          version: '0.3.0',
+          dockerVersion: '27.1.1',
+          agentImage: 'ghcr.io/x/agent:0.3',
+          agentImageTag: '0.3',
+          agentImageDigest: null,
+          agentSourceHash: null,
+          infoSupported: true,
+        },
+        logged: [],
+      });
+    });
+
     it.each([
-      ['a 300-character image reference', 'x'.repeat(300), null],
-      ['an empty string', '', null],
-      ['a non-string', 42, null],
-      ['a padded reference', '  ghcr.io/x/agent:dev  ', 'ghcr.io/x/agent:dev'],
-    ])('bounds %s reported by the agent', async (_label, reported, expected) => {
-      const body = JSON.stringify({
-        status: 'healthy',
-        agentVersion: '0.1.0',
-        agentImage: reported,
-        agentImageTag: reported,
-        capabilities: { docker: { available: true }, zfs: { available: false } },
-      });
-      const fetchFn = mock(async (input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith('/health')) return new Response(healthBody, { status: 200 });
-        return new Response(body, { status: 200 });
-      }) as unknown as typeof fetch;
+      ['a version with a NUL', { agentVersion: '0.3\0.0' }, 'agentVersion: Contains a NUL character'],
+      ['an image with a NUL', { agentImage: 'agent\0' }, 'agentImage: Contains a NUL character'],
+      ['a tag that is not text', { agentImageTag: 42 }, 'agentImageTag: '],
+      ['an empty version', { agentVersion: ' ' }, 'agentVersion: '],
+      ['an image over 512 characters', { agentImage: 'x'.repeat(513) }, 'agentImage: '],
+      ['a Docker version over 512 characters', { capabilities: { docker: { available: true, version: 'y'.repeat(513) } } }, 'capabilities.docker.version: '],
+      ['no capabilities', { capabilities: undefined }, 'capabilities: '],
+    ])('stays healthy, keeps nothing of a reply with %s, and logs the field', async (_label, changed, field) => {
+      const { result, logged } = await readInfo({ ...V030_INFO, ...changed });
 
-      const result = await checkAgentHealth('http://agent:9090', undefined, fetchFn, async () => 'jwt-123');
-
-      expect(result.healthy).toBe(true);
-      if (result.healthy) {
-        expect(result.agentImage).toBe(expected);
-        expect(result.agentImageTag).toBe(expected);
-      }
+      expect(result).toEqual({ healthy: true });
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toStartWith(`[agent-health] Could not read the /info reply from http://agent:9090: ${field}`);
     });
 
-    it('bounds the version fields the agent reports, not just the image ones', async () => {
-      const body = JSON.stringify({
-        status: 'healthy',
-        agentVersion: 'x'.repeat(300),
-        capabilities: { docker: { available: true, version: 'y'.repeat(300) }, zfs: { available: false } },
-      });
-      const fetchFn = mock(async (input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith('/health')) return new Response(healthBody, { status: 200 });
-        return new Response(body, { status: 200 });
-      }) as unknown as typeof fetch;
+    it('trims a padded image and keeps the longest valid reference', async () => {
+      const longest = `${'r'.repeat(255)}:${'t'.repeat(128)}@sha256:${'0'.repeat(64)}`;
 
-      const result = await checkAgentHealth('http://agent:9090', undefined, fetchFn, async () => 'jwt-123');
-
-      expect(result.healthy).toBe(true);
-      if (result.healthy) {
-        expect(result.version).toBeUndefined();
-        expect(result.dockerVersion).toBeUndefined();
-      }
-    });
-
-    it('keeps a reference exactly at the 256-character bound', async () => {
-      const reference = 'x'.repeat(256);
-      const body = JSON.stringify({
-        status: 'healthy',
-        agentVersion: '0.1.0',
-        agentImage: reference,
-        agentImageTag: 'dev',
-        capabilities: { docker: { available: true }, zfs: { available: false } },
-      });
-      const fetchFn = mock(async (input: string | URL | Request) => {
-        const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith('/health')) return new Response(healthBody, { status: 200 });
-        return new Response(body, { status: 200 });
-      }) as unknown as typeof fetch;
-
-      const result = await checkAgentHealth('http://agent:9090', undefined, fetchFn, async () => 'jwt-123');
-      if (result.healthy) expect(result.agentImage).toBe(reference);
+      expect((await readInfo({ ...V030_INFO, agentImage: '  ghcr.io/x/agent:dev  ' })).result).toMatchObject({ agentImage: 'ghcr.io/x/agent:dev' });
+      expect((await readInfo({ ...V030_INFO, agentImage: longest })).result).toMatchObject({ agentImage: longest });
     });
 
     it('leaves infoSupported undefined when getToken throws', async () => {

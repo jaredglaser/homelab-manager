@@ -1,6 +1,7 @@
 import { describe, expect, test, mock, beforeAll } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { handleStatsStream, computeMetrics, type StatsStreamOptions, type ComputedStats } from '../routes/stats';
+import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
+import type { AgentStatsEvent } from '../types/protocol';
 import { readUntil } from '../lib/test/sse-test-utils';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 
@@ -64,8 +65,8 @@ function makeStatsJson(overrides?: {
   return JSON.stringify(base);
 }
 
-/** Parse a flat ComputedStats from SSE text. */
-function parseStatsEvent(text: string): ComputedStats {
+/** Parse a flat AgentStatsEvent from SSE text. */
+function parseStatsEvent(text: string): AgentStatsEvent {
   const dataEvent = text.split('\n\n').filter(Boolean).find(e => e.includes('"containerId"'));
   if (!dataEvent) throw new Error('No containerId event found in SSE text');
   return JSON.parse(dataEvent.replace(/^data:\s*/, ''));

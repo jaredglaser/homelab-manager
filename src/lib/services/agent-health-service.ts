@@ -1,9 +1,9 @@
 import {
   zAgentHealthCheckResponse,
   zAgentHealthCheckResponseFromAnyAgent,
-  type AgentInfoResponse,
+  zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, toPlainHttpUrl } from '@/lib/clients/agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
   version?: string;
@@ -35,18 +35,7 @@ export type AgentHealthResult =
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
-// The agent-side parsers are not a control here: a hostile agent puts what it likes in
-// the JSON body, and these land in unbounded TEXT columns every user then loads.
-const MAX_REPORTED_FIELD_LENGTH = 256;
-
 const MAX_UNHEALTHY_BODY_BYTES = 4096;
-
-function boundedAgentField(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (trimmed === '' || trimmed.length > MAX_REPORTED_FIELD_LENGTH) return null;
-  return trimmed;
-}
 
 /**
  * Fetch version and capability detail from the agent's authenticated /info
@@ -90,14 +79,19 @@ async function fetchAgentInfo(
       console.error(`[agent-health] /info returned ${response.status} for ${agentUrl}`);
       return {};
     }
-    const data = (await response.json()) as AgentInfoResponse;
+    const reply = await readAgentReply(response, zAgentInfoResponse);
+    if (!reply.ok) {
+      console.error(`[agent-health] Could not read the /info reply from ${agentUrl}: ${reply.problem}`);
+      return {};
+    }
+    const { agentVersion, capabilities, agentImage = null, agentImageTag = null, agentImageDigest = null, agentSourceHash = null } = reply.data;
     return {
-      version: boundedAgentField(data.agentVersion) ?? undefined,
-      dockerVersion: boundedAgentField(data.capabilities?.docker?.version) ?? undefined,
-      agentImage: boundedAgentField(data.agentImage),
-      agentImageTag: boundedAgentField(data.agentImageTag),
-      agentImageDigest: boundedAgentField(data.agentImageDigest),
-      agentSourceHash: boundedAgentField(data.agentSourceHash),
+      version: agentVersion,
+      dockerVersion: capabilities.docker.version,
+      agentImage,
+      agentImageTag,
+      agentImageDigest,
+      agentSourceHash,
       infoSupported: true,
     };
   } catch (err) {

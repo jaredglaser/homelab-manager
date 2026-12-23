@@ -15,6 +15,7 @@ import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockModule } from '@/lib/test/mock-module';
+import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 const PLEX_COMPOSE = 'services:\n  plex:\n    image: plex:repo\n';
@@ -27,6 +28,7 @@ let managedHosts: ManagedHost[] = [];
 let inventoryByHost = new Map<string, AgentStackInventoryEntry[]>();
 let inventoryErrorsByHost = new Map<string, AgentStackInventoryError[]>();
 let unreachableHosts = new Set<string>();
+const fetchFailures = new Map<string, Error>();
 
 mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({ ...real, 
   databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => ({}) }) },
@@ -53,15 +55,24 @@ mockModule<typeof import('@/lib/database/repositories/host-repository')>('@/lib/
   },
 }));
 
-mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => ({ ...real, 
+mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => {
+  // `real` is live-bound, so once the mock is installed it names the mock.
+  const RealAgentClient = real.AgentClient;
+  return { ...real,
   AgentClient: class {
     getStackInventory: () => Promise<{
       stacks: AgentStackInventoryEntry[];
       errors: AgentStackInventoryError[];
     }>;
 
-    constructor(opts: { agentUrl: string }) {
+    constructor(opts: ConstructorParameters<typeof RealAgentClient>[0]) {
       const host = managedHosts.find((h) => h.agentUrl === opts.agentUrl)?.name ?? '';
+      const fetchFailure = fetchFailures.get(host);
+      if (fetchFailure) {
+        const client = new RealAgentClient({ ...opts, fetchFn: mock(() => Promise.reject(fetchFailure)) as unknown as typeof fetch });
+        this.getStackInventory = () => client.getStackInventory();
+        return;
+      }
       this.getStackInventory = () =>
         unreachableHosts.has(host)
           ? Promise.reject(new Error(`agent ${host} unreachable`))
@@ -71,7 +82,8 @@ mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-cli
             });
     }
   },
-}));
+};
+});
 
 mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository')>('@/lib/database/repositories/agent-keypairs-repository', (real) => ({ ...real, 
   AgentKeypairsRepository: class {
@@ -153,6 +165,7 @@ describe('stack-service repo-backed operations', () => {
     inventoryByHost = new Map();
     inventoryErrorsByHost = new Map();
     unreachableHosts = new Set();
+    fetchFailures.clear();
 
     testDir = mkdtempSync(join(getTestTmpDir(), 'stack-service-repo-'));
     repoPath = join(testDir, 'test.git');
@@ -507,6 +520,65 @@ describe('stack-service repo-backed operations', () => {
       expect(report.scanErrors).toEqual([{ host: 'beta', message: 'agent beta unreachable' }]);
       expect(report.items).toHaveLength(1);
       errorSpy.mockRestore();
+    });
+
+    async function scanWithFetchFailing(cause: Error) {
+      managedHosts = [host('alpha', true)];
+      await seed({});
+      fetchFailures.set('alpha', cause);
+      using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const timers = mockSetTimeout({ fireImmediately: true });
+
+      try {
+        const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+        const { scanErrors } = await scanStackDrift();
+        expect(errorSpy).toHaveBeenCalledWith('[StackService] drift scan failed for host "alpha":', expect.objectContaining({ message: `Agent request failed: ${cause.message}` }));
+        return scanErrors;
+      } finally {
+        timers.restore();
+      }
+    }
+
+    test('says what to check when a host does not answer in time, and logs the raw error', async () => {
+      expect(await scanWithFetchFailing(new DOMException('The operation timed out.', 'TimeoutError'))).toEqual([{
+        host: 'alpha',
+        message: 'The agent did not answer in time. Check that its container is running on the host, then press Refresh.',
+      }]);
+    });
+
+    test('says what to check when a host refuses the connection, and logs the raw error', async () => {
+      expect(await scanWithFetchFailing(Object.assign(new TypeError('Unable to connect'), { code: 'ConnectionRefused' }))).toEqual([{
+        host: 'alpha',
+        message: 'The agent could not be reached. Check that its container is running and that its address on the Hosts page is right, then press Refresh.',
+      }]);
+    });
+
+    test('does not call a host unreachable when its certificate was rejected', async () => {
+      expect(await scanWithFetchFailing(Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }))).toEqual([
+        { host: 'alpha', message: 'Agent request failed: certificate has expired' },
+      ]);
+    });
+
+    test('does not ask a host whose setup is not finished, and reports none of its stacks as drift', async () => {
+      managedHosts = [{ ...host('alpha', true), status: 'pending' }];
+      await seed({ plex: { host: 'alpha', autoDeploy: false } }, [{ path: composePath('plex'), content: PLEX_COMPOSE }]);
+      unreachableHosts.add('alpha');
+      using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      const pending = await scanStackDrift();
+
+      expect(pending).toMatchObject({
+        items: [],
+        hostAnomalies: [],
+        scanErrors: [{ host: 'alpha', message: 'Setup of this host is not finished. Choose Finish setup on the Hosts page, then press Refresh.' }],
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      unreachableHosts.clear();
+      managedHosts = [host('alpha', true)];
+      inventoryByHost.set('alpha', [{ name: 'sonarr', hasComposeFile: true, composeHash: 'h' }]);
+      expect(await scanStackDrift()).toMatchObject({ items: [{ kind: 'untracked', stack: 'sonarr' }], scanErrors: [] });
     });
 
     test('surfaces per-stack agent inventory errors', async () => {

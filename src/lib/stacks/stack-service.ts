@@ -17,10 +17,15 @@ import type {
 import type { DeployAction, DeployRecord, DeployRequest, DeployStatus } from '@/lib/deploy/types';
 import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-client';
+import { AgentClientError, type AgentClient, type StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
-import type { RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
+import {
+  DRIFT_HOST_SETUP_UNFINISHED_MESSAGE,
+  DRIFT_HOST_TIMED_OUT_MESSAGE,
+  DRIFT_HOST_UNREACHABLE_MESSAGE,
+  type RepoStackSnapshot,
+} from '@/lib/stacks/stack-drift-service';
 import { loadGitConfig } from '@/lib/config/git-config';
 import { readFileFromRepo, commitFiles, FileNotFoundError } from '@/lib/git/repo';
 import { parseManifest } from '@/lib/git/manifest';
@@ -582,6 +587,14 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
+function driftScanFailureMessage(err: unknown): string {
+  if (err instanceof AgentClientError) {
+    if (err.wasTimeout) return DRIFT_HOST_TIMED_OUT_MESSAGE;
+    if (err.wasUnreachable) return DRIFT_HOST_UNREACHABLE_MESSAGE;
+  }
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * Compare the repo manifest against each Docker host's on-disk stack inventory.
  * Read-only: one agent inventory call per host, no writes anywhere.
@@ -592,7 +605,7 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
 
   const dockerHosts = hosts
     .filter((host) => host.capabilities.docker === true)
-    .map((host) => ({ name: host.name, dockerEnabled: true }));
+    .map((host) => ({ name: host.name, status: host.status, dockerEnabled: true }));
 
   const agentStacksByHost = new Map<string, AgentStackInventoryEntry[]>();
   const agentStackErrorsByHost = new Map<string, AgentStackInventoryError[]>();
@@ -608,15 +621,18 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
   // Every path inside must report through scanErrors: an uncaught throw would
   // abort the other host scans and lose visibility on hosts that are reachable.
   await Promise.all(dockerHosts.map(async (host) => {
+    if (host.status === 'pending') {
+      scanErrors.push({ host: host.name, message: DRIFT_HOST_SETUP_UNFINISHED_MESSAGE });
+      return;
+    }
     try {
       const agent = await getAgentClientForHost(host.name);
       const inventory = await agent.getStackInventory();
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
       console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
-      scanErrors.push({ host: host.name, message });
+      scanErrors.push({ host: host.name, message: driftScanFailureMessage(err) });
     }
   }));
 

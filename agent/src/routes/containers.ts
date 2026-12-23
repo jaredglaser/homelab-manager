@@ -1,5 +1,6 @@
 import type Dockerode from 'dockerode';
 import { routeErrorBody } from '../lib/error-body';
+import type { AgentContainerControlResponse, AgentSelfRestartResponse } from '../types';
 
 type DockerodeError = { statusCode?: number; message?: string };
 
@@ -18,7 +19,7 @@ async function controlContainer(
     if (action === 'start') await container.start();
     else if (action === 'stop') await container.stop();
     else await container.restart();
-    return Response.json({ status: 'success' });
+    return Response.json({ status: 'success' } satisfies AgentContainerControlResponse);
   } catch (err) {
     const e = err as DockerodeError;
     if (e.statusCode === 404) {
@@ -46,7 +47,7 @@ export function handleContainerRestart(docker: Dockerode, containerId: string, _
     void controlContainer(docker, containerId, 'restart').catch((err) => {
       console.error(`Self-restart of container '${containerId}' failed:`, err);
     });
-    return Promise.resolve(Response.json({ started: true }, { status: 202 }));
+    return Promise.resolve(Response.json({ started: true } satisfies AgentSelfRestartResponse, { status: 202 }));
   }
   return controlContainer(docker, containerId, 'restart');
 }

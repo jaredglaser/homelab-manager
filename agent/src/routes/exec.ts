@@ -1,6 +1,7 @@
 import type Dockerode from 'dockerode';
 import type { Duplex } from 'node:stream';
 import net from 'node:net';
+import type { AgentExecShellFrame } from '../types/protocol';
 
 /**
  * Candidate shells probed in order when preferred is 'auto'.
@@ -362,7 +363,7 @@ export async function handleExecSocket(
     // WS is already dead, so tear down the Docker socket and bail rather than
     // attaching listeners and starting the async iterator on an orphan exec.
     try {
-      ws.send(JSON.stringify({ type: 'shell', name: shell }));
+      ws.send(JSON.stringify({ type: 'shell', name: shell } satisfies AgentExecShellFrame));
     } catch (err) {
       console.error(`Failed to announce shell for container ${containerId}:`, err instanceof Error ? err.message : String(err));
       socket.destroy();

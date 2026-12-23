@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { AgentStatsCollector } from '../agent-stats-collector';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
@@ -180,24 +180,51 @@ describe('AgentStatsCollector', () => {
     await expect((collector as any).collect()).rejects.toThrow('Agent returned 401');
   });
 
-  it('skips non-object frames and agent error-only events', async () => {
-    const streamConnector = fixedStream([
-      null,
-      42,
-      { error: 'connection lost' },
-      sampleAgentEvent,
-    ]);
-
+  async function rowsCollectedFrom(frames: unknown[]): Promise<NewDockerStat[]> {
     const collector = new AgentStatsCollector(
-      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, streamConnector,
+      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, fixedStream(frames),
     );
     mockDb.patchRepository(collector);
-
     await (collector as any).collect();
+    return mockDb.insertedRows.flat();
+  }
 
-    expect(mockDb.insertedRows).toHaveLength(1);
-    expect(mockDb.insertedRows[0]).toHaveLength(1);
-    expect(mockDb.insertedRows[0][0].containerName).toBe('plex');
+  it.each([
+    ['null', null, 'the whole body: '],
+    ['a number', 42, 'the whole body: '],
+    ['an error with no container', { error: 'connection lost' }, 'containerId: '],
+    ['a missing name', { ...sampleAgentEvent, containerName: undefined }, 'containerName: '],
+    ['a NUL in the image', { ...sampleAgentEvent, image: 'plex\0' }, 'image: '],
+    ['a time that is not one', { ...sampleAgentEvent, timestamp: 'soon' }, 'timestamp: '],
+    ['a number sent as text', { ...sampleAgentEvent, cpuPercent: '12' }, 'cpuPercent: '],
+    ['a byte count with a fraction', { ...sampleAgentEvent, memoryUsage: 1.5 }, 'memoryUsage: '],
+    ['a byte count past 2^63', { ...sampleAgentEvent, memoryLimit: 1e19 }, 'memoryLimit: '],
+  ])('skips and logs an entry that is %s, and goes on with the stream', async (_label, entry, field) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+    const rows = await rowsCollectedFrom([entry, sampleAgentEvent]);
+
+    expect(rows.map((row) => row.containerName)).toEqual(['plex']);
+    const logged = errorSpy.mock.calls.map(([line]) => String(line));
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toStartWith(`[AgentStatsCollector[homeserver]] Skipped a stats entry the agent sent in the wrong shape: ${field}`);
+  });
+
+  it('logs a wrong shape that keeps coming once, and another one beside it', async () => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+    await rowsCollectedFrom([{ error: 'a' }, { error: 'b' }, { ...sampleAgentEvent, image: 7 }, { error: 'c' }]);
+
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts what an agent on v0.3.0 sends: nanoseconds, the cgroup v1 "no limit" and fields added later', async () => {
+    const rows = await rowsCollectedFrom([
+      { ...sampleAgentEvent, timestamp: '2026-03-13T12:00:00.123456789Z', memoryLimit: Number('9223372036854771712'), added: true },
+      { ...sampleAgentEvent, timestamp: '2026-03-13T13:00:00.5+01:00' },
+    ]);
+
+    expect(rows.map((row) => row.time.toISOString())).toEqual(['2026-03-13T12:00:00.123Z', '2026-03-13T12:00:00.500Z']);
   });
 
   it('survives a failed batch insert without throwing', async () => {
