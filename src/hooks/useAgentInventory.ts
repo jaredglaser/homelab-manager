@@ -6,7 +6,7 @@ import { shownHealthFailure } from '@/lib/hosts/agent-inventory'
 import type { AgentRowFeedback, AgentUpdateResult, AgentUpdateStatus, HostRunRefusalCode } from '@/lib/hosts/agent-inventory'
 import { ENROLLMENT_START_FAILED_MESSAGE, enrollmentRowFeedback, hostRunRefusalMessage, type EndedTlsEnrollment } from '@/lib/hosts/enrollment-feedback'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
-import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
+import { AGENT_UPDATE_ERRORED_MESSAGE, updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
 import { DASHBOARD_UNREACHABLE_MESSAGE, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { useMuxChannel } from '@/lib/mux/use-mux-channel'
@@ -21,9 +21,6 @@ export const AGENT_UPDATE_RUNNING_MESSAGE = 'Updating the agent. This takes up t
 
 export const AGENT_UPDATE_INTERRUPTED_MESSAGE =
   "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, then use Update agent again if it did not change."
-
-export const AGENT_UPDATE_ERRORED_MESSAGE =
-  "The update stopped with an error before its result was known. Check the agent's version here, then use Update agent again if it did not change."
 
 function isRunRefusal(value: object): value is { code: HostRunRefusalCode } {
   return 'code' in value && (value.code === 'update_already_running' || value.code === 'enrollment_already_running')

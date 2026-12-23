@@ -30,7 +30,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
 }
 
 describe('agent inventory wire schema', () => {
-  it('carries a running, finished and interrupted update, and rejects one this build cannot show', () => {
+  it('carries a running, finished and interrupted update, keeps the snapshot when a newer server names an unknown failure, and rejects an unknown state', () => {
     const at = '2026-11-27T10:00:00.000Z';
     const accepted = [
       { state: 'running', at },
@@ -39,6 +39,7 @@ describe('agent inventory wire schema', () => {
       { state: 'done', at, result: { healthy: true, outcome: 'already_current' } },
       { state: 'done', at, result: { healthy: false, code: 'update_in_progress', message: '' } },
       { state: 'done', at, result: { healthy: false, code: 'agent_did_not_restart', message: 'detail' } },
+      { state: 'done', at, result: { healthy: false, code: 'from_a_newer_build', message: '' } },
     ];
     for (const update of accepted) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ update })).success, JSON.stringify(update)).toBe(true);
@@ -46,7 +47,7 @@ describe('agent inventory wire schema', () => {
     const rejected = [
       { state: 'paused', at },
       { state: 'done', at },
-      { state: 'done', at, result: { healthy: false, code: 'from_a_newer_build', message: '' } },
+      { state: 'done', at, result: { healthy: false, message: '' } },
     ];
     for (const update of rejected) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ update })).success, JSON.stringify(update)).toBe(false);

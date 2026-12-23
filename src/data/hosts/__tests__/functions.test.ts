@@ -38,7 +38,8 @@ mockModule<typeof AuthMiddleware>('@/middleware/auth-middleware', (real) => ({ .
   },
 }));
 
-const mockGetClient = mock(() => Promise.resolve({ getPool: () => ({}) }));
+const PIN = 'stored certificate';
+const mockGetClient = mock(() => Promise.resolve({ getPool: () => ({ query: () => Promise.resolve({ rows: [{ cert_pem: PIN }] }) }) }));
 
 mockModule<typeof DatabaseClient>('@/lib/clients/database-client', (real) => ({ ...real,
   databaseConnectionManager: { getClient: mockGetClient },
@@ -111,7 +112,7 @@ describe('checkHostHealth', () => {
     const { checkHostHealth } = await import('../functions');
     await withRole(role, () => withStartContext(() => checkHostHealth({ data: { hostId: 7 } })));
     expect(mockFindById).toHaveBeenCalledWith(7);
-    expect(mockCheckAgentHealth).toHaveBeenCalledWith('https://server1:9443');
+    expect(mockCheckAgentHealth).toHaveBeenCalledWith('https://server1:9443', undefined, fetch, undefined, PIN);
     expect(mockUpdateHealth).toHaveBeenCalledWith(7, { status: 'healthy', failure: null }, 'https://server1:9443');
     expect(mockUpdateAgentInfo).toHaveBeenCalledWith(7, { version: '1.2.3' });
   });

@@ -6,7 +6,7 @@ import {
   isAgentUpdateFailureCode,
   type AgentRouteFailureCode,
 } from '@homelab-manager/agent/types';
-import { agentRouteFailureCopy, agentRouteOperatorMessage, shownUpdateDetail, updateFailureMessage } from '../agent-route-failure-copy';
+import { AGENT_UPDATE_ERRORED_MESSAGE, agentRouteFailureCopy, agentRouteOperatorMessage, shownUpdateDetail, updateFailureMessage } from '../agent-route-failure-copy';
 import type { HostFailureCode } from '@/lib/errors/host-failure-copy';
 
 describe('agentRouteFailureCopy', () => {
@@ -138,6 +138,8 @@ describe('agentRouteFailureCopy', () => {
       keypair_unavailable:
         "The manager has no keypair for this host, so it cannot sign the update request. Rotate this host's keypair, or remove and re-add the host.",
       token_signing_failed: 'The manager could not sign the update request. Check the manager logs, then use Update agent again.',
+      keypair_unread: "The manager could not read this host's keypair from its database. Check the manager logs, then use Update agent again.",
+      certificate_unread: "The manager could not read this host's certificate from its database. Check the manager logs, then use Update agent again.",
       agent_unreachable: 'The agent answered the health check but not the update request. Check the agent logs, then use Update agent again.',
       unexpected_redirect:
         'The agent URL returned an unexpected redirect. Point this host at the agent directly, with no proxy or redirect in front of it, then use Update agent again.',
@@ -162,6 +164,10 @@ describe('agentRouteFailureCopy', () => {
       expect(updateFailureMessage(code, 'raw detail', 'halfSetUpRow')).toBe(halfSetUp);
       expect(shownUpdateDetail(code, 'raw detail')).toBe(verified.includes('raw detail') ? 'raw detail' : '');
     }
+  });
+
+  it('gives a code from a newer server the general text', () => {
+    expect(updateFailureMessage('from_a_newer_build' as HostFailureCode, 'raw detail')).toBe(AGENT_UPDATE_ERRORED_MESSAGE);
   });
 
   it('stores the detail of an agent refusal only when its text shows it', () => {

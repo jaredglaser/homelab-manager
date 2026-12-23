@@ -84,7 +84,7 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
 }
 
 const DIALOG_FOOTER_CLASS =
-  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow max-sm:[&>:has([data-slot=spinner])]:px-1';
+  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow';
 
 function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (

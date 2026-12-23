@@ -496,7 +496,7 @@ describe('HostRepository', () => {
       try {
         mock.pushResult([
           { ...sampleRow, id: 1, agent_update_state: 'paused', agent_update_at: STARTED },
-          { ...sampleRow, id: 2, agent_update_state: 'done', agent_update_at: ENDED, agent_update_result: { healthy: false, code: 'from_a_newer_build', message: '' } },
+          { ...sampleRow, id: 2, agent_update_state: 'done', agent_update_at: ENDED, agent_update_result: { healthy: false, message: '' } },
         ]);
         const hosts = await repo.findAll();
         expect(hosts.map((h) => [h.name, h.agentUpdate])).toEqual([['homeserver', null], ['homeserver', null]]);

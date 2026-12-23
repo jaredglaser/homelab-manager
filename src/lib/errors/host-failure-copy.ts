@@ -11,9 +11,11 @@ export type HostFailureCode =
   | 'health_check_failed'
   | 'image_digest_unresolved'
   | 'keypair_unavailable'
+  | 'keypair_unread'
   | 'token_signing_failed'
   | 'agent_unreachable'
   | 'pin_missing'
+  | 'certificate_unread'
   | 'unexpected_redirect'
   | 'agent_reported_error'
   | AgentNotAnsweringCode
@@ -122,6 +124,11 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
     fix: "Rotate this host's keypair, or remove and re-add the host.",
     includeDetail: false,
   },
+  keypair_unread: {
+    headline: "The manager could not read this host's keypair from its database.",
+    fix: thenRetry('Check the manager logs'),
+    includeDetail: false,
+  },
   token_signing_failed: {
     headline: 'The manager could not sign the update request.',
     fix: 'Check the manager logs, then use Update agent again.',
@@ -136,6 +143,11 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
     headline: 'The manager has no pinned certificate for this host, so it cannot verify the agent.',
     fix: ({ enrollButton }) =>
       `${REMOVE_CERTIFICATE_STEPS}, then ${enrollButton ? `use ${enrollButton}` : 'enroll a certificate for this host'}.`,
+    includeDetail: false,
+  },
+  certificate_unread: {
+    headline: "The manager could not read this host's certificate from its database.",
+    fix: thenRetry('Check the manager logs'),
     includeDetail: false,
   },
   unexpected_redirect: {

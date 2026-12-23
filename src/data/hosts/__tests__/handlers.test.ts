@@ -3,11 +3,13 @@ import { agentResponse } from '@/lib/test/agent-response';
 import { routeErrorBody } from '@homelab-manager/agent/lib/error-body';
 import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
-import { getAgentImage } from '@/lib/hosts/host-utils';
+import { getAgentImage, type HealthCheckOutcome } from '@/lib/hosts/host-utils';
+import type { HostFailureCode } from '@/lib/errors/host-failure-copy';
 import type { JWK } from 'jose';
 import type { HostHandlerDeps, HostRepo, KeypairsDep, RotateHostTlsDeps, UpdateAgentDeps } from '../handlers';
 import type { SettledAgentUpdate, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
 import {
+  createCheckHealth,
   handleCheckHostHealth,
   handleRemoveHost,
   handleCreatePendingHost,
@@ -19,7 +21,7 @@ import {
   recoverInterruptedAgentUpdates,
   recoverInterruptedTlsEnrollments,
 } from '../handlers';
-import { AgentTlsPinMissingError } from '@/lib/clients/agent-http';
+import { AgentCertificateUnreadError, AgentTlsPinMissingError } from '@/lib/clients/agent-http';
 import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure, provisionHostTls } from '@/lib/services/agent-provisioning-service';
 import { enrolledOverPlainHttpMessage, enrollmentRowFeedback, hostVerifiedMessage, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
@@ -194,6 +196,31 @@ describe('handleCheckHostHealth', () => {
   it('throws when host not found', async () => {
     const deps = { ...baseDeps({ findById: mock(() => Promise.resolve(null)) }), checkHealth: mock() };
     await expect(handleCheckHostHealth(deps, { hostId: 999 })).rejects.toThrow('Host with id 999 not found');
+  });
+});
+
+describe('createCheckHealth', () => {
+  it('reads no certificate for a plain HTTP address, and answers without version detail when the keypair cannot be read', async () => {
+    const readCert = mock(() => Promise.reject(new Error('connection terminated')));
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ status: 'healthy' }));
+    const check = createCheckHealth(readCert, () => Promise.reject(new Error('Agent keypair decryption failed')));
+    try {
+      expect(await check('http://192.168.1.10:9090', 'test-host')).toEqual({ healthy: true });
+      expect(readCert).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('makes Check name the failed read of a certificate and store no status', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const deps = { ...baseDeps({ findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) }), checkHealth: createCheckHealth(() => Promise.reject(new Error('connection terminated'))) };
+      expect(await handleCheckHostHealth(deps, { hostId: 1 })).toMatchObject({ healthy: false, code: 'certificate_unread' });
+      expect(deps.repo.updateHealth).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
 
@@ -1135,6 +1162,8 @@ describe('handleUpdateAgent', () => {
     const down = { healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' };
     const accepted = () => Promise.resolve(new Response('{}', { status: 202 }));
     const refused = (status: number, body: object) => () => Promise.resolve(agentResponse(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+    const onHttps = { findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) };
+    const failedRead = () => Promise.reject(new Error('connection terminated'));
     const refuseToConnect = (() => Promise.reject(new Error('refused'))) as unknown as typeof fetch;
 
     it.each<[string, () => UpdateAgentDeps, () => Promise<Response>, string]>([
@@ -1144,7 +1173,9 @@ describe('handleUpdateAgent', () => {
         return updateDeps(undefined, mock(() => Promise.resolve(++calls === 1 ? { healthy: true as const, version: '1.0.0' } : down)));
       }, accepted, 'agent_did_not_restart: ECONNREFUSED 10.0.0.5'],
       ['a request that could not be signed', () => ({ ...updateDeps(), getSigner: () => Promise.resolve(() => Promise.reject(new Error('key encoding failed'))) }), accepted, 'token_signing_failed: Error: key encoding failed'],
-      ['a keypair that could not be read', () => ({ ...updateDeps(), getSigner: () => Promise.reject(new Error('keyring locked')) }), accepted, 'keypair_unavailable: Error: keyring locked'],
+      ['a keypair that could not be read', () => ({ ...updateDeps(), getSigner: () => Promise.reject(new Error('keyring locked')) }), accepted, 'keypair_unread: Error: keyring locked'],
+      ['a health check whose pin could not be read', () => updateDeps(onHttps, createCheckHealth(failedRead)), accepted, 'certificate_unread: Reading the pinned certificate failed: connection terminated'],
+      ['an update request whose pin could not be read', () => ({ ...updateDeps(onHttps), getCaCert: failedRead }), accepted, 'certificate_unread: Reading the pinned certificate failed: connection terminated'],
       ['a registry that did not name the image', () => updateDeps(undefined, undefined, () => Promise.reject(new Error('ghcr.io answered HTTP 404'))), accepted, 'image_digest_unresolved: Error: ghcr.io answered HTTP 404'],
       ['a health check without a pinned certificate', () => updateDeps({ findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) }, (url) => checkAgentHealth(url, 1000, refuseToConnect)), accepted, `pin_missing: ${new AgentTlsPinMissingError().message}`],
       ['an update request without a pinned certificate', () => updateDeps({ findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) }), accepted, `pin_missing: ${new AgentTlsPinMissingError().message}`],
@@ -1216,18 +1247,62 @@ describe('handleUpdateAgent', () => {
     }
   });
 
-  it('reports a keypair failure when the signer throws', async () => {
-    const deps = {
-      ...updateDeps(),
-      getSigner: mock(async () => {
-        throw new Error('keyring locked');
-      }),
-    };
-    const result = await updateAndConfirm(deps, { hostId: 1 });
-    expect(result.healthy).toBe(false);
-    if (!result.healthy) {
-      expect(result.code).toBe('keypair_unavailable');
+  it.each<[string, Error, HostFailureCode]>([
+    ['is missing', missingAgentKeypairError('test-host'), 'keypair_unavailable'],
+    ['cannot be read', new Error('Agent keypair decryption failed'), 'keypair_unread'],
+  ])('names a keypair that %s', async (_label, error, code) => {
+    const result = await updateAndConfirm({ ...updateDeps(), getSigner: () => Promise.reject(error) }, { hostId: 1 });
+    expect(result).toEqual({ hostId: 1, healthy: false, code, message: '' });
+  });
+
+  it('stores the status a failed check before the update found', async () => {
+    const down = { healthy: false as const, reason: 'awaiting-enrollment' as const, error: 'plain HTTP' };
+    const deps = updateDeps({ findById: () => Promise.resolve(mockRow({ status: 'healthy' })) }, () => Promise.resolve(down));
+    expect(await updateAndConfirm(deps, { hostId: 1 })).toMatchObject({ code: 'awaiting-enrollment' });
+    expect(deps.repo.updateHealth).toHaveBeenCalledWith(1, { status: 'unhealthy', failure: { code: 'awaiting-enrollment', detail: 'plain HTTP' } }, 'http://192.168.1.10:9090');
+  });
+
+  describe('when the last check after the trigger fails', () => {
+    const up: HealthCheckOutcome = { healthy: true, version: '1.0.0' };
+
+    async function updateWithLastCheck(first: HealthCheckOutcome, later: (poll: number) => Promise<HealthCheckOutcome>) {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      const { restore } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
+      try {
+        let checks = 0;
+        const deps = updateDeps(undefined, () => (checks++ === 0 ? Promise.resolve(first) : later(checks - 1)));
+        return { deps, result: await updateAndConfirm(deps, { hostId: 1 }) };
+      } finally {
+        restore();
+        timers.restore();
+      }
     }
+
+    it.each<[HostFailureCode, HealthCheckOutcome]>([
+      ['agent_did_not_restart', { healthy: false, reason: 'offline', error: 'ECONNREFUSED' }],
+      ['pin_missing', { healthy: false, reason: 'offline', pinMissing: true, error: 'no pin' }],
+      ['certificate-rejected', { healthy: false, reason: 'certificate-rejected', error: 'self signed certificate' }],
+      ['agent-unhealthy', { healthy: false, reason: 'agent-unhealthy', error: 'no Docker' }],
+      ['awaiting-enrollment', { healthy: false, reason: 'awaiting-enrollment', error: 'plain HTTP' }],
+      ['unreachable', { healthy: false, reason: 'unreachable', error: 'HTTP 502' }],
+    ])('ends in %s, with the status that check found', async (code, outcome) => {
+      const { deps, result } = await updateWithLastCheck(up, () => Promise.resolve(outcome));
+      expect(result).toEqual({ hostId: 1, healthy: false, code, message: '' });
+      expect(deps.repo.updateHealth).toHaveBeenCalledTimes(1);
+    });
+
+    it('ends in certificate_unread and leaves the stored status alone when the pin could not be read', async () => {
+      const { deps, result } = await updateWithLastCheck(up, () => Promise.reject(new AgentCertificateUnreadError(new Error('connection terminated'))));
+      expect(result).toMatchObject({ code: 'certificate_unread' });
+      expect(deps.repo.updateHealth).not.toHaveBeenCalled();
+    });
+
+    it('does not take a failed pin read for the restart of an agent without /info', async () => {
+      const { result } = await updateWithLastCheck({ healthy: true, infoSupported: false }, (poll) =>
+        poll === 1 ? Promise.reject(new AgentCertificateUnreadError(new Error('connection terminated'))) : Promise.resolve(up),
+      );
+      expect(result).toMatchObject({ code: 'restart_unconfirmed' });
+    });
   });
 
   it('reports a signing failure when the signer call throws', async () => {

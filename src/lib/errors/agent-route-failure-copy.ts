@@ -7,6 +7,7 @@ import {
   composeFailureMessage,
   hostUpdateFailureMessage,
   hostUpdateShowsDetail,
+  isHostFailureCode,
   showsDetail,
   type HostFailureCode,
   type HostFailureCopy,
@@ -172,8 +173,13 @@ type AssertDisjoint<T extends never> = T;
 // Fails to compile when a host failure code is named like an agent update code, which would send it to the wrong copy.
 export type HostAndUpdateCodesAreDisjoint = AssertDisjoint<Extract<HostFailureCode, AgentUpdateFailureCode>>;
 
+export const AGENT_UPDATE_ERRORED_MESSAGE =
+  "The update stopped with an error before its result was known. Check the agent's version here, then use Update agent again if it did not change.";
+
+/** A newer server can send a code this build does not know, so an unknown one gets the general text. */
 export function updateFailureMessage(code: UpdateFailureCode, detail?: string, place: UpdatePlace = 'updatedRow'): string {
-  return isAgentUpdateFailureCode(code) ? agentRouteOperatorMessage(code, detail) : hostUpdateFailureMessage(code, place, detail);
+  if (isAgentUpdateFailureCode(code)) return agentRouteOperatorMessage(code, detail);
+  return isHostFailureCode(code) ? hostUpdateFailureMessage(code, place, detail) : AGENT_UPDATE_ERRORED_MESSAGE;
 }
 
 /** What the host row may store and send to browsers: the detail, only for a code whose text shows it. */

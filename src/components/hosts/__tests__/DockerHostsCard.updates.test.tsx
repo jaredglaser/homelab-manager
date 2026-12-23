@@ -542,7 +542,7 @@ describe('DockerHostsCard agent updates', () => {
     })
 
     it('shows the stopped-with-an-error copy, not the restart copy, for an update that errored', async () => {
-      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/hooks/useAgentInventory')
+      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/lib/errors/agent-route-failure-copy')
       expect(AGENT_UPDATE_ERRORED_MESSAGE).toBe(W5)
       inventoryResponse = [makeAgent({ update: running }), media]
       await renderConnected()
