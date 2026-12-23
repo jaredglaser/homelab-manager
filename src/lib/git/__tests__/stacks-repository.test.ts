@@ -108,19 +108,20 @@ describe('stacks repository', () => {
     });
 
     const branchFile = (name: string) => join(repoPath, 'refs/heads', name);
-    test.each<[string, () => void]>([
-      ['before HEAD', () => { rmSync(join(repoPath, 'HEAD')); rmSync(branchFile('main')); rmSync(join(repoPath, 'objects'), { recursive: true }); }],
-      ['before the branch', () => { rmSync(branchFile('main')); }],
-      ['while the branch was written', () => { writeFileSync(branchFile('main'), ''); }],
-    ])('creates the repository again when an earlier version stopped %s', async (_label, stop) => {
+    it('refuses a folder that holds files but no main branch, touches nothing, and logs what to do', async () => {
       await initBareRepo(repoPath);
-      await commitFiles(repoPath, () => ({ files: [{ path: 'manifest.yaml', content: 'stacks: {}\n' }], message: 'Initialize', author }));
-      stop();
-      await openStacksRepository();
+      const before = readdirSync(repoPath, { recursive: true }).sort();
+      expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
 
+      expect(readdirSync(repoPath, { recursive: true }).sort()).toEqual(before);
+      expect(readdirSync(reposDir)).toEqual(['stacks.git']);
+      expect(errorSpy.mock.calls.flat().join(' ')).toContain('delete the folder and open Stacks again');
+    });
+
+    it('creates the repository in an empty folder', async () => {
+      mkdirSync(repoPath);
+      await openStacksRepository();
       expect(await manifest()).toBe('stacks: {}\n');
-      expect(await getLog(repoPath)).toHaveLength(1);
-      expect(readId()).toBe(String(recordedRepository.id));
     });
 
     it('leaves nothing in the folder when a creation stops halfway, and starts again on the next visit', async () => {

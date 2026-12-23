@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import type { StacksRepositoryRecord } from '@/lib/database/repositories/stacks-repository-record';
 import { loadGitConfig } from '@/lib/config/git-config';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -11,15 +11,6 @@ import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 
 const ID_FILE = 'homelab-manager-id';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-// Earlier versions created the repository in place, so a crash could leave these and the first commit, whose ID varies.
-// The objects are the empty manifest and its tree. Any repository with a stack in its history has at least two others.
-const FIRST_COMMIT_FILES = [
-  'config',
-  'HEAD',
-  'refs/heads/main',
-  'objects/6a/ad9edae00f8fdda681bf581c4198669396b2a6',
-  'objects/b1/bb0fabc1d50d85175fdec6f27564a7e3c1179c',
-];
 
 /** Returns the folder of the stacks repository, or throws when it does not hold the one the database records. */
 export async function openStacksRepository(): Promise<string> {
@@ -85,11 +76,8 @@ async function hasMainBranch(repoPath: string): Promise<boolean> {
 
 /** Built beside the folder and renamed, so a creation that stops halfway never looks like a repository. */
 async function createRepository(repoPath: string): Promise<void> {
-  const present = existsSync(repoPath) ? await readdir(repoPath, { recursive: true, withFileTypes: true }) : [];
-  const files = present.filter((entry) => !entry.isDirectory()).map((entry) => relative(repoPath, join(entry.parentPath, entry.name)));
-  const others = files.filter((file) => !FIRST_COMMIT_FILES.includes(file));
-  if (others.length > 1 || others.some((file) => !/^objects\/[0-9a-f]{2}\/[0-9a-f]{38}$/.test(file))) {
-    throw new Error('it holds files, but no main branch');
+  if (existsSync(repoPath) && (await readdir(repoPath)).length > 0) {
+    throw new Error('it holds files, but no main branch. If nothing was ever stored in it, delete the folder and open Stacks again.');
   }
   const building = `${repoPath}.new`;
   await rm(building, { recursive: true, force: true });
@@ -100,7 +88,6 @@ async function createRepository(repoPath: string): Promise<void> {
     author: { name: 'homelab-manager', email: 'homelab-manager@localhost' },
   }));
   await writeId(building);
-  if (present.length > 0) for (const name of await readdir(repoPath)) await rm(join(repoPath, name), { recursive: true });
   await rename(building, repoPath);
 }
 
