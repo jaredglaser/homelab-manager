@@ -4,6 +4,7 @@ import {
   DASHBOARD_UNREACHABLE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
   HOST_REMOVE_FAILED_MESSAGE,
+  STACK_DELETE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
   STACKS_ACTION_REFUSED_MESSAGE,
   STACKS_REPOSITORY_MISSING_MESSAGE,
@@ -29,6 +30,10 @@ describe('serverFnErrorMessage', () => {
 
   afterEach(() => {
     errorSpy.mockRestore();
+  });
+
+  it('pins the copy for a delete that did not start', () => {
+    expect(STACK_DELETE_FAILED_MESSAGE).toBe('The stack could not be deleted. Try again.');
   });
 
   it('pins the unreachable copy', () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
@@ -6,7 +6,7 @@ import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
-import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
@@ -90,8 +90,8 @@ mock.module('@/components/stacks/StackSettingsDialog', () => ({
     open ? <button onClick={() => onSave('host2', true)}>settings-save</button> : null,
 }));
 mock.module('@/components/stacks/DeleteStackDialog', () => ({
-  default: ({ open, onConfirm }: { open: boolean; onConfirm: (teardown: boolean) => void }) =>
-    open ? <button onClick={() => onConfirm(false)}>confirm-delete</button> : null,
+  default: ({ open, isLoading, onConfirm }: { open: boolean; isLoading: boolean; onConfirm: (teardown: boolean) => void }) =>
+    open ? <button disabled={isLoading} onClick={() => onConfirm(false)}>confirm-delete</button> : null,
 }));
 
 const mockShowToast = mock((_message: string, _severity: string) => {});
@@ -780,6 +780,44 @@ describe('StackEditorForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'confirm-delete' })); });
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('delete failed', 'error'));
+  });
+
+  it.each([
+    ['the repository is missing', new TaggedServerError('stacks_repository_missing', 'refused'), STACKS_ACTION_REFUSED_MESSAGE],
+    ['the dashboard does not answer', new TypeError('Failed to fetch'), DASHBOARD_UNREACHABLE_MESSAGE],
+    ['the read fails on the server', new Error('database is down'), STACK_DELETE_FAILED_MESSAGE],
+  ])('starts no delete and keeps the page and its edits when %s', async (_label, failure, message) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    mockGetStackDetail.mockImplementationOnce(() => Promise.reject(failure));
+    await renderForm();
+    fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'edited' } });
+    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'confirm-delete' })); });
+
+    await waitFor(() => { expect(mockShowToast.mock.calls).toEqual([[message, 'error']]); });
+    errorSpy.mockRestore();
+    expect(mockDeleteStack).not.toHaveBeenCalled();
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'confirm-delete' })).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('edited');
+    expect(capturedBlockerOpts?.shouldBlockFn()).toBe(true);
+  });
+
+  it('keeps the dialog busy during the read, then leaves without waiting for the delete', async () => {
+    let finishRead = () => {};
+    mockGetStackDetail.mockImplementationOnce(() => new Promise((resolve) => { finishRead = () => { resolve(null); }; }));
+    mockDeleteStack.mockImplementation(() => new Promise(() => {}));
+    await renderForm();
+    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'confirm-delete' }));
+
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'confirm-delete' }).hasAttribute('disabled')).toBe(true); });
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(mockDeleteStack).not.toHaveBeenCalled();
+
+    await act(async () => { finishRead(); });
+    await waitFor(() => { expect(navigateSpy.mock.calls).toEqual([[{ to: '/stacks' }]]); });
+    expect(mockDeleteStack).toHaveBeenCalledTimes(1);
   });
 
   it('fires no optimistic toast for a teardown-pending delete: the stream outcome owns it', async () => {

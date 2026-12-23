@@ -32,7 +32,7 @@ import StackSettingsDialog from '@/components/stacks/StackSettingsDialog'
 import StackDriftWarning from '@/components/stacks/StackDriftWarning'
 import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { isStacksRepositoryMissing, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { isStacksRepositoryMissing, serverFnErrorMessage, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
 import type { StackFormValues } from '@/components/stacks/stack-form'
@@ -191,6 +191,11 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
   }
 
+  /** Reads the stack for its refusal alone: the server throws when the repository is missing. */
+  async function requireRepository(): Promise<void> {
+    await getStackDetail({ data: { stackName } })
+  }
+
   const deployMutation = useMutation({
     mutationFn: ({ action, forceRecreate }: DeployMutationParams) =>
       triggerDeploy({ data: { stack: stackName, host: detail.host, action, forceRecreate: action === 'deploy' ? (forceRecreate ?? false) : undefined } }),
@@ -226,8 +231,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   // showed; the ref routes that confirming click straight to dispatch.
   const updateCheckMutation = useMutation({
     mutationFn: async () => {
-      // Refuses when the repository is missing, which must come before what the registry says.
-      await getStackDetail({ data: { stackName } })
+      await requireRepository()
       return await checkImageUpdates({ data: { stack: stackName, host: detail.host } })
     },
     onSuccess: (result) => {
@@ -335,7 +339,20 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     },
   })
 
-  function handleDeleteConfirm(teardown: boolean) {
+  // The delete itself is not awaited, so a refusal has to come before the page and its unsaved text are gone.
+  const deleteCheckMutation = useMutation<void, Error, boolean>({
+    mutationFn: requireRepository,
+    onSuccess: (_result, teardown) => { startDelete(teardown) },
+    onError: (err) => {
+      setDeleteDialogOpen(false)
+      showToast(
+        isStacksRepositoryMissing(err) ? STACKS_ACTION_REFUSED_MESSAGE : serverFnErrorMessage(err, STACK_DELETE_FAILED_MESSAGE),
+        'error',
+      )
+    },
+  })
+
+  function startDelete(teardown: boolean) {
     // Navigate away without awaiting the mutation, and bypass the unsaved-changes
     // guard: deleting the stack intentionally discards in-progress edits.
     bypassRef.current = true
@@ -529,9 +546,9 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         <DeleteStackDialog
           open={deleteDialogOpen}
           onClose={() => setDeleteDialogOpen(false)}
-          onConfirm={handleDeleteConfirm}
+          onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
           stackName={stackName}
-          isLoading={deleteMutation.isPending}
+          isLoading={deleteCheckMutation.isPending || deleteMutation.isPending}
         />
         <UnsavedChangesDialog
           open={blocker.status === 'blocked'}

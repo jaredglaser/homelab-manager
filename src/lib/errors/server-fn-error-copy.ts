@@ -14,6 +14,8 @@ export const HOST_VERIFY_FAILED_MESSAGE = 'The connection to the agent could not
 
 export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try again.';
 
+export const STACK_DELETE_FAILED_MESSAGE = 'The stack could not be deleted. Try again.';
+
 export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved. Try again.';
 
 export const STACKS_ACTION_REFUSED_MESSAGE =
