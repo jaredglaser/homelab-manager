@@ -44,6 +44,8 @@ export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: 
     if (rows) term.resize(getNoWrapCols(term), rows);
   }
   if (top) {
+    // scrollToLine() moves from where the viewport was before the resize, so it misses unless a scroll syncs it first.
+    term.scrollToBottom();
     term.scrollToLine(top.line);
     top.dispose();
   }

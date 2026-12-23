@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { DOCKER_ENTITIES } from '@/lib/mock/entities';
 import { logsTopic } from '@/lib/mux/protocol';
 
@@ -37,6 +37,13 @@ async function sendLines(page: Page, prefix: string, count: number): Promise<voi
   await send(page, 'backlog_done');
 }
 
+async function expectNoRowBehind(rows: Locator, strip: Locator): Promise<void> {
+  const last = await rows.last().boundingBox();
+  const message = await strip.boundingBox();
+  if (!last || !message) throw new Error('the log or the message is not on screen');
+  expect(last.y + last.height).toBeLessThanOrEqual(message.y);
+}
+
 for (const width of [1280, 375]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 800 } });
@@ -55,10 +62,8 @@ for (const width of [1280, 375]) {
       await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
       await expect(rows.filter({ hasText: MESSAGE })).toHaveCount(0);
 
-      const lastLine = await rows.filter({ hasText: 'line 299' }).boundingBox();
-      const row = await strip.boundingBox();
-      if (!lastLine || !row) throw new Error('the last line or the message is not on screen');
-      expect(lastLine.y + lastLine.height).toBeLessThanOrEqual(row.y);
+      await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
+      await expectNoRowBehind(rows, strip);
 
       await send(page, 'data', { text: 'line 300', stream: 'stdout' });
       await expect(strip).toHaveCount(0);
@@ -67,12 +72,12 @@ for (const width of [1280, 375]) {
     });
 
     test('keeps the place of a view that is scrolled up when a message comes and goes', async ({ page }) => {
-      const { rows, strip } = await openLogs(page);
+      const { dialog, rows, strip } = await openLogs(page);
       await sendLines(page, 'line', 300);
       await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
       const fullHeight = await rows.count();
 
-      await rows.first().hover();
+      await dialog.locator('.xterm-screen').hover();
       await page.mouse.wheel(0, -1000);
       await expect(rows.filter({ hasText: 'line 299' })).toHaveCount(0);
       const top = await rows.first().innerText();
@@ -80,6 +85,7 @@ for (const width of [1280, 375]) {
       await send(page, 'error', { message: MESSAGE, gone: false });
       await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
       expect(await rows.first().innerText()).toBe(top);
+      await expectNoRowBehind(rows, strip);
 
       await send(page, 'data', { text: 'line 300', stream: 'stdout' });
       await expect(strip).toHaveCount(0);

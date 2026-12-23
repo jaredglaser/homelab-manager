@@ -167,7 +167,7 @@ export default memo(function ContainerLogViewer({
       <div className="relative flex-1 min-h-0">
         <div
           ref={containerRef}
-          className={`xterm-log-viewer absolute inset-0 p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+          className={`xterm-log-viewer absolute inset-0 [&>.xterm]:p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
         />
         {!showSkeleton && <CustomVerticalScrollbar terminal={terminal} />}
       </div>
