@@ -18,7 +18,7 @@ async function startDeployRecovery(): Promise<void> {
   const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
   const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
   const { createStackRepoWriter } = await import('@/lib/deploy/stack-repo-writer');
-  const { readFileFromRepo } = await import('@/lib/git/repo');
+  const { FileNotFoundError, readFileFromRepo } = await import('@/lib/git/repo');
   const { openStacksRepository } = await import('@/lib/git/stacks-repository');
   const { parseManifest } = await import('@/lib/git/manifest');
   const { MANIFEST } = await import('@/lib/stacks/stack-repo-layout');
@@ -31,8 +31,9 @@ async function startDeployRecovery(): Promise<void> {
       try {
         const content = await readFileFromRepo(await openStacksRepository(), MANIFEST);
         return new Set(Object.keys(parseManifest(content).stacks));
-      } catch {
-        // No repo, no manifest, nothing to orphan-sweep against.
+      } catch (err) {
+        // Any other failure must stop the sweep: an empty answer marks interrupted removals as done.
+        if (!(err instanceof FileNotFoundError)) throw err;
         return new Set();
       }
     },

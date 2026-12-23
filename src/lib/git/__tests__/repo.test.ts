@@ -1,12 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import git from 'isomorphic-git';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
   initBareRepo,
-  repoExists,
+  isNewRepo,
   readFileFromRepo,
   listFilesInRepo,
   commitFiles,
@@ -25,52 +24,14 @@ describe('repo initialization', () => {
     rmSync(testDir, { recursive: true, force: true });
   });
 
-  it('should initialize a bare git repo', async () => {
-    const repoPath = join(testDir, 'test.git');
-    await initBareRepo(repoPath);
-    expect(await repoExists(repoPath)).toBe(true);
-  });
-
-  it('should be idempotent - calling init twice does not throw', async () => {
+  it('should initialize a bare git repo, also a second time and after a crash left out HEAD', async () => {
     const repoPath = join(testDir, 'test.git');
     await initBareRepo(repoPath);
     await initBareRepo(repoPath);
-    expect(await repoExists(repoPath)).toBe(true);
-  });
-
-  it('should return false for non-existent repo', async () => {
-    const repoPath = join(testDir, 'nonexistent.git');
-    expect(await repoExists(repoPath)).toBe(false);
-  });
-
-  it('should return false for directory with only HEAD file (missing objects/refs)', async () => {
-    const fakePath = join(testDir, 'fake.git');
-    mkdirSync(fakePath, { recursive: true });
-    writeFileSync(join(fakePath, 'HEAD'), 'ref: refs/heads/main\n');
-    expect(await repoExists(fakePath)).toBe(false);
-  });
-
-  it('should return false and log error for unexpected git errors', async () => {
-    const repoPath = join(testDir, 'unexpected.git');
-    mkdirSync(repoPath, { recursive: true });
-    writeFileSync(join(repoPath, 'HEAD'), 'ref: refs/heads/main\n');
-    mkdirSync(join(repoPath, 'objects'), { recursive: true });
-    mkdirSync(join(repoPath, 'refs'), { recursive: true });
-
-    const resolveRefSpy = spyOn(git, 'resolveRef').mockRejectedValueOnce(
-      new Error('Disk I/O failure'),
-    );
-    const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
-
-    const result = await repoExists(repoPath);
-    expect(result).toBe(false);
-    expect(consoleSpy).toHaveBeenCalledWith(
-      '[Git] Unexpected error checking repo:',
-      'Disk I/O failure',
-    );
-
-    resolveRefSpy.mockRestore();
-    consoleSpy.mockRestore();
+    rmSync(join(repoPath, 'HEAD'));
+    await initBareRepo(repoPath);
+    expect(readFileSync(join(repoPath, 'HEAD'), 'utf8')).toBe('ref: refs/heads/main\n');
+    expect(await isNewRepo(repoPath)).toBe(true);
   });
 });
 

@@ -88,12 +88,62 @@ describe('stacks repository', () => {
       expect(await getLog(repoPath)).toHaveLength(1);
     });
 
-    it('writes a new ID over a file that a crash left empty', async () => {
-      await seedOldRepository();
-      writeFileSync(idFile, '');
+    it('keeps the history on main when HEAD names a branch that is not there', async () => {
+      const head = await seedOldRepository();
+      writeFileSync(join(repoPath, 'HEAD'), 'ref: refs/heads/master\n');
       await openStacksRepository();
 
-      expect(readId()).not.toBe('');
+      expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([head]);
+      expect(await manifest()).toBe(PLEX_MANIFEST);
+    });
+
+    it('keeps a main branch that git packed', async () => {
+      const head = await seedOldRepository();
+      rmSync(join(repoPath, 'refs/heads/main'));
+      writeFileSync(join(repoPath, 'packed-refs'), `# pack-refs with: peeled fully-peeled sorted \n${head} refs/heads/main\n`);
+      await openStacksRepository();
+      expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([head]);
+    });
+
+    it('finishes a creation that a crash stopped before HEAD was written', async () => {
+      await initBareRepo(repoPath);
+      rmSync(join(repoPath, 'HEAD'));
+      await openStacksRepository();
+      expect(await manifest()).toBe('stacks: {}\n');
+    });
+
+    const branchFile = (name: string) => join(repoPath, 'refs/heads', name);
+    test.each<[string, (head: string) => void]>([
+      ['an empty main', () => { writeFileSync(branchFile('main'), ''); }],
+      ['an empty main beside an older packed one', (head) => {
+        writeFileSync(branchFile('main'), '');
+        writeFileSync(join(repoPath, 'packed-refs'), `${head} refs/heads/main\n`);
+      }],
+      ['no refs folder', () => { rmSync(join(repoPath, 'refs'), { recursive: true }); }],
+      ['only a master branch', () => { renameSync(branchFile('main'), branchFile('master')); }],
+      ['only a packed master branch and no objects', (head) => {
+        rmSync(branchFile('main'));
+        rmSync(join(repoPath, 'objects'), { recursive: true });
+        writeFileSync(join(repoPath, 'packed-refs'), `${head} refs/heads/master\n`);
+      }],
+      ['a main whose commit is gone', () => { rmSync(join(repoPath, 'objects'), { recursive: true }); }],
+    ])('refuses history with %s, and changes and records nothing', async (_label, damage) => {
+      damage(await seedOldRepository());
+      const files = () => readdirSync(repoPath, { recursive: true }).sort();
+      const before = files();
+      expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
+
+      expect(files()).toEqual(before);
+      expect(recordedRepository.id).toBeNull();
+      expect(errorSpy.mock.calls.flat().join(' ')).toContain('is not usable: ');
+    });
+
+    it.each(['', '\0\0', 'x'.repeat(5000)])('writes a new ID over a file that holds no ID (case %#)', async (content) => {
+      await seedOldRepository();
+      writeFileSync(idFile, content);
+      await openStacksRepository();
+
+      expect(readId()).toMatch(/^[0-9a-f-]{36}$/);
       expect(readId()).toBe(String(recordedRepository.id));
     });
 
@@ -188,6 +238,15 @@ describe('stacks repository', () => {
       expect(await getLog(away)).toHaveLength(1);
     });
 
+    it('refuses a commit whose storage went away while it was written', async () => {
+      const callback = () => {
+        renameSync(repoPath, away);
+        return { files: [{ path: 'a', content: 'a' }], message: 'lost', author };
+      };
+      expect(await failureOf(commitToStacksRepository(callback))).toMatchObject(REFUSED);
+      expect(await getLog(away)).toHaveLength(1);
+    });
+
     it('stays the same repository when its history is replaced', async () => {
       const id = recordedRepository.id;
       rmSync(join(repoPath, 'refs/heads/main'));
@@ -231,9 +290,9 @@ describe('stacks repository', () => {
 });
 
 test('only the stacks repository module finds the folder, creates it or commits to it', async () => {
-  const seam = /\b(?:loadGitConfig|GIT_REPOS_DIR|initBareRepo|commitFiles|withRepoLock)\b|stacks\.git\b/;
+  const seam = /\b(?:loadGitConfig|GIT_REPOS_DIR|initBareRepo|commitFiles|withRepoLock|writeRef)\b|stacks\.git\b|STACKS_REPO_NAME\}/;
   const users: string[] = [];
-  for await (const file of new Glob('{src,server,scripts}/**/*.{ts,tsx}').scan('.')) {
+  for await (const file of new Glob('{src,server,scripts}/**/*.{ts,tsx,js,mjs}').scan('.')) {
     if (/__tests__|src\/lib\/test\//.test(file)) continue;
     if (seam.test(await Bun.file(file).text())) users.push(file);
   }

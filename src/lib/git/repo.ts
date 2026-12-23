@@ -2,7 +2,7 @@ import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -34,43 +34,53 @@ export async function withRepoLock<T>(repoPath: string, fn: () => Promise<T>): P
   }
 }
 
-/**
- * Initialize a bare git repository at the given path.
- * Creates the directory if it does not exist.
- * Idempotent -- safe to call on an already-initialized repo.
- */
+/** Safe to run again on a repository that is already there. */
 export async function initBareRepo(repoPath: string): Promise<void> {
   if (!existsSync(repoPath)) {
     mkdirSync(repoPath, { recursive: true });
   }
 
   await git.init({ fs, dir: repoPath, bare: true, defaultBranch: 'main' });
+  // git.init does nothing when a config is there, so a HEAD that a crash left out would stay missing.
+  writeFileSync(`${repoPath}/HEAD`, 'ref: refs/heads/main\n');
 }
 
-/**
- * Check whether a directory is a valid bare git repository.
- */
-export async function repoExists(repoPath: string): Promise<boolean> {
-  if (!existsSync(repoPath)) {
+/** False when there is a main branch to keep, true when nothing was ever stored. Throws for history that main does not reach. */
+export async function isNewRepo(repoPath: string): Promise<boolean> {
+  const packedRefs = await readIfPresent(`${repoPath}/packed-refs`);
+  const main = await readIfPresent(`${repoPath}/refs/heads/main`)
+    ?? packedRefs?.match(/^([0-9a-f]{40}) refs\/heads\/main$/m)?.[1];
+  if (main !== undefined) {
+    if (main.trim() === '') throw new Error('refs/heads/main is empty');
+    await git.readCommit({ fs, gitdir: repoPath, oid: main.trim() });
     return false;
   }
+  if (packedRefs?.includes(' refs/') || await holdsFiles(`${repoPath}/refs`) || await holdsFiles(`${repoPath}/objects`)) {
+    throw new Error('it holds branches or objects, but no main branch');
+  }
+  return true;
+}
 
+async function holdsFiles(directory: string): Promise<boolean> {
   try {
-    await git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' });
-    return true;
+    return (await readdir(directory, { recursive: true, withFileTypes: true })).some((entry) => !entry.isDirectory());
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes('Could not resolve') || message.includes('resolve ref') || message.includes('Could not find')) {
-      // HEAD doesn't resolve to a commit yet (empty repo): check for HEAD file
-      return existsSync(`${repoPath}/HEAD`) && existsSync(`${repoPath}/objects`) && existsSync(`${repoPath}/refs`);
-    }
-    console.error('[Git] Unexpected error checking repo:', message);
-    return false;
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+}
+
+export async function readIfPresent(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
   }
 }
 
 /** The commit HEAD points to, or null in a repository without commits. Throws when HEAD itself is missing or unreadable. */
-export async function resolveHead(repoPath: string): Promise<string | null> {
+async function resolveHead(repoPath: string): Promise<string | null> {
   await readFile(`${repoPath}/HEAD`);
   try {
     return await git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' });

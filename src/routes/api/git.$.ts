@@ -210,7 +210,6 @@ export const Route = createFileRoute('/api/git/$')({
             // handleReceivePack so a concurrent push can't skew the diff range.
             const { response, oldHead, newHead } = await handleReceivePack(request.body);
 
-            // Post-receive: diff and trigger deploys (non-blocking)
             if (oldHead && newHead && oldHead !== newHead) {
               processPostReceive(repoPath, oldHead, newHead, { deployRepo }).catch((err) => {
                 console.error(

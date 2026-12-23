@@ -5,3 +5,6 @@ CREATE TABLE IF NOT EXISTS stacks_repository (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS stacks_repository_single_key ON stacks_repository ((true));
+
+-- Finished removals were never marked as done, so each start removed a stack that was created again under the same name.
+UPDATE deploy_history SET post_success = NULL WHERE post_success IS NOT NULL AND status IN ('succeeded', 'no_change');

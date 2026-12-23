@@ -648,6 +648,13 @@ describe('DeployRepository', () => {
     });
   });
 
+  it('clearPostSuccess clears the flag of one row', async () => {
+    mock.pushResult([]);
+    await repo.clearPostSuccess(7);
+    expect(mock.queries[0].sql).toContain('SET post_success = NULL WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([7]);
+  });
+
   describe('timeoutStuckDeploys', () => {
     it('returns an empty array when no deploys are overdue', async () => {
       mock.pushResult([]);

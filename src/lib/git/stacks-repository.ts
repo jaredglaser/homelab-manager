@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StacksRepositoryRecord } from '@/lib/database/repositories/stacks-repository-record';
 import { loadGitConfig } from '@/lib/config/git-config';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, resolveHead, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { commitFiles, FileNotFoundError, initBareRepo, isNewRepo, readFileFromRepo, readIfPresent, withRepoLock, type CommitCallback } from '@/lib/git/repo';
 import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 
 const ID_FILE = 'homelab-manager-id';
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /** Returns the folder of the stacks repository, or throws when it does not hold the one the database records. */
 export async function openStacksRepository(): Promise<string> {
@@ -19,7 +20,7 @@ export async function openStacksRepository(): Promise<string> {
   return repoPath;
 }
 
-/** Runs a write under the repository lock, right after checking the repository again. */
+/** Runs a write under the repository lock, and checks the repository right before and right after it. */
 export async function changeStacksRepository<T>(change: (repoPath: string) => Promise<T>): Promise<T> {
   const { repoPath } = loadGitConfig();
   const record = await connectRecord();
@@ -30,7 +31,10 @@ export async function changeStacksRepository<T>(change: (repoPath: string) => Pr
       recordedId = await record.getId();
     }
     await requireRepository(repoPath, recordedId);
-    return await change(repoPath);
+    const result = await change(repoPath);
+    // isomorphic-git creates missing folders, so a commit into an empty mount point reports success.
+    await requireRepository(repoPath, recordedId);
+    return result;
   });
 }
 
@@ -49,8 +53,9 @@ async function connectRecord(): Promise<StacksRepositoryRecord> {
 /** Takes the repository in the folder, or creates an empty one, and returns its ID. */
 async function adoptRepository(repoPath: string): Promise<string> {
   try {
+    const isNew = await isNewRepo(repoPath);
     await initBareRepo(repoPath);
-    if ((await resolveHead(repoPath)) === null) {
+    if (isNew) {
       await commitFiles(repoPath, () => ({
         files: [{ path: MANIFEST, content: serializeManifest({ stacks: {} }) }],
         message: 'Initialize stacks repository',
@@ -74,12 +79,8 @@ async function requireRepository(repoPath: string, recordedId: string | null): P
 }
 
 async function readId(repoPath: string): Promise<string | null> {
-  try {
-    return (await readFile(join(repoPath, ID_FILE), 'utf8')).trim() || null;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw err;
-  }
+  const id = (await readIfPresent(join(repoPath, ID_FILE)))?.trim();
+  return id !== undefined && UUID.test(id) ? id : null;
 }
 
 async function writeId(repoPath: string): Promise<string> {

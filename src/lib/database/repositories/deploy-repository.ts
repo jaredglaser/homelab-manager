@@ -347,6 +347,11 @@ export class DeployRepository {
     }));
   }
 
+  /** Without this, the next start would remove a stack that was created again under the same name. */
+  async clearPostSuccess(id: number): Promise<void> {
+    await this.pool.query('UPDATE deploy_history SET post_success = NULL WHERE id = $1', [id]);
+  }
+
   async notifyStackChange(stack: string, host: string, outcome?: DeployChangeOutcome): Promise<void> {
     const payload = JSON.stringify({
       type: 'deploy_changed',

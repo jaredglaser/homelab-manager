@@ -35,6 +35,7 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     insertDeploy: mock().mockResolvedValue(1),
     insertDeployIfNoActive: mock().mockResolvedValue(1),
     updateStatus: mock().mockResolvedValue(undefined),
+    clearPostSuccess: mock().mockResolvedValue(undefined),
     claimPending: mock().mockResolvedValue(true),
     getById: mock().mockResolvedValue(defaultPendingRecord),
     getLatestSuccessful: mock().mockResolvedValue(null),
@@ -1500,6 +1501,26 @@ describe('DeployPipeline', () => {
       expect(result.status).toBe('succeeded');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
       expect(writer.removeStackFromManifest).toHaveBeenCalledWith('plex');
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
+    });
+
+    it('still reports success when the finished removal cannot be marked as done', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      deployRepo = createMockDeployRepo({ clearPostSuccess: () => Promise.reject(new Error('connection lost')) });
+      pipeline = new DeployPipeline({
+        deployRepo,
+        hostsRepo,
+        agentClientFactory,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: createMockStackRepoWriter(),
+      });
+      const result = await pipeline.execute({
+        stack: 'plex', host: 'homeserver', commitSha: 'abc123', action: 'teardown', trigger: 'ui', autoApproved: true, postSuccess: 'removeFromManifest',
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+      expect(result.status).toBe('succeeded');
     });
 
     it('invokes removeStackFromManifest on the no_change path', async () => {
@@ -1549,6 +1570,7 @@ describe('DeployPipeline', () => {
       const result = await pipeline.execute(req);
       expect(result.status).toBe('no_change');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
     });
 
     it('does not claim that nothing changed when the repository goes missing after the teardown', async () => {
