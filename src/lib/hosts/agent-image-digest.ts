@@ -1,6 +1,5 @@
 import { AGENT_SOURCE_HASH_LABEL } from '@homelab-manager/agent/types';
 
-// Any failure resolves to null so the caller fails the update instead of degrading to the floating tag.
 const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.oci.image.manifest.v1+json',
@@ -87,21 +86,24 @@ async function registryGet(session: RegistrySession, path: string, accept: strin
   return request();
 }
 
-async function readIndex(session: RegistrySession): Promise<{ digest: string; body: unknown } | null> {
+/** Throws with the reason, so the caller fails the update instead of degrading to the floating tag. */
+async function readIndex(session: RegistrySession): Promise<{ digest: string; body: unknown }> {
   const response = await registryGet(session, `manifests/${session.parts.tag}`, MANIFEST_ACCEPT);
-  if (!response || !response.ok) return null;
+  if (!response) throw new Error(`${session.parts.registry} refused an anonymous read of ${session.parts.repository}`);
+  if (!response.ok) throw new Error(`${session.parts.registry} answered HTTP ${response.status} for ${session.parts.repository}:${session.parts.tag}`);
   const body: unknown = await response.json().catch(() => null);
-  const headerDigest = response.headers.get('docker-content-digest');
-  if (headerDigest) return SHA256_DIGEST_PATTERN.test(headerDigest) ? { digest: headerDigest, body } : null;
-  const bodyDigest = (body as { digest?: unknown } | null)?.digest;
-  return typeof bodyDigest === 'string' && SHA256_DIGEST_PATTERN.test(bodyDigest) ? { digest: bodyDigest, body } : null;
+  const digest = response.headers.get('docker-content-digest') || (body as { digest?: unknown } | null)?.digest;
+  if (typeof digest !== 'string' || !SHA256_DIGEST_PATTERN.test(digest)) {
+    throw new Error(`${session.parts.registry} named no valid digest for ${session.parts.repository}:${session.parts.tag}`);
+  }
+  return { digest, body };
 }
 
 export async function resolveAgentImageDigest(imageRef: string): Promise<string | null> {
   const parts = splitImageRef(imageRef);
   if (!parts) return null;
   try {
-    return (await readIndex({ parts }))?.digest ?? null;
+    return (await readIndex({ parts })).digest;
   } catch {
     return null;
   }
@@ -200,22 +202,16 @@ async function readSourceHash(session: RegistrySession, index: unknown, indexDig
 
 const MAX_CACHED_DIGESTS = 32;
 
-/** Resolves the image's digest and, best-effort, its source hash label. Null only when the digest itself is unresolvable. */
-export function createAgentImageReleaseResolver(): (imageRef: string) => Promise<AgentImageRelease | null> {
+/** Resolves the image's digest and, best-effort, its source hash label. Throws only when the digest itself is unresolvable. */
+export function createAgentImageReleaseResolver(): (imageRef: string) => Promise<AgentImageRelease> {
   // An index digest names immutable content, so its label never changes. Bounded because `main` moves on every merge.
   const sourceHashByDigest = new Map<string, string | null>();
 
   return async (imageRef) => {
     const parts = splitImageRef(imageRef);
-    if (!parts) return null;
+    if (!parts) throw new Error(`${imageRef} is not a tagged image reference`);
     const session: RegistrySession = { parts };
-    let index: { digest: string; body: unknown } | null;
-    try {
-      index = await readIndex(session);
-    } catch {
-      return null;
-    }
-    if (!index) return null;
+    const index = await readIndex(session);
     const cached = sourceHashByDigest.get(index.digest);
     if (cached !== undefined) return { digest: index.digest, sourceHash: cached };
     let sourceHash: string | null | undefined;

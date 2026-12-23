@@ -176,7 +176,7 @@ describe('DockerHostsCard agent updates', () => {
 
   describe('when the update call fails', () => {
     const NETWORK_COPY = "Couldn't reach the dashboard. Check your connection and try again."
-    const FALLBACK_COPY = "Couldn't start the update. Reload the page and try again."
+    const FALLBACK_COPY = "Couldn't start the update. Reload the page, then use Update agent again."
     let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>
 
     beforeEach(() => {
@@ -349,7 +349,7 @@ describe('DockerHostsCard agent updates', () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          'The agent refused the update. Correct the cause on the agent host, then retry the update. a refusal from an older agent',
+          updateFailureMessage('agent_reported_error', 'a refusal from an older agent'),
         ),
       ).toBeDefined(),
     )
@@ -406,7 +406,7 @@ describe('DockerHostsCard agent updates', () => {
     renderConnected()
     await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
     fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
-    await screen.findByText("Couldn't start the update. Reload the page and try again.")
+    await screen.findByText("Couldn't start the update. Reload the page, then use Update agent again.")
     expect(screen.queryByText(/Update (succeeded|confirmed)/)).toBeNull()
   })
 
@@ -425,9 +425,9 @@ describe('DockerHostsCard agent updates', () => {
     const W1 = 'Updating the agent. This takes up to a minute.'
     const W3 = 'An update is already running for this host. Wait for it to finish.'
     const W4 =
-      "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, and update again if it did not change."
+      "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, then use Update agent again if it did not change."
     const W5 =
-      "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
+      "The update stopped with an error before its result was known. Check the agent's version here, then use Update agent again if it did not change."
     const STARTED_AT = '2026-11-27T10:00:00.000Z'
     const ENDED_AT = '2026-11-27T10:00:40.000Z'
     const running = { state: 'running' as const, at: STARTED_AT }
@@ -485,7 +485,7 @@ describe('DockerHostsCard agent updates', () => {
         media,
       )
       await waitFor(() =>
-        expect(within(row()).getByText('The agent is still running its previous image, so the update did not complete. Retry the update, and restart the agent container on the host if it repeats.')).toBeDefined(),
+        expect(within(row()).getByText(updateFailureMessage('update_interrupted'))).toBeDefined(),
       )
       expect(mockShowToast).not.toHaveBeenCalled()
     })

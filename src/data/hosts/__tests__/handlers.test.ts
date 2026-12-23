@@ -19,13 +19,13 @@ import {
   recoverInterruptedAgentUpdates,
   recoverInterruptedTlsEnrollments,
 } from '../handlers';
+import { AgentTlsPinMissingError } from '@/lib/clients/agent-http';
+import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure, provisionHostTls } from '@/lib/services/agent-provisioning-service';
 import { enrolledOverPlainHttpMessage, enrollmentRowFeedback, hostVerifiedMessage, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy';
-import { hostFailureMessage, type HostFailureCode } from '@/lib/errors/host-failure-copy';
 
 const MOCK_JWK: JWK = { kty: 'OKP', crv: 'Ed25519', x: 'mock-x' };
 
@@ -985,7 +985,7 @@ describe('handleUpdateAgent', () => {
   function updateDeps(
     repo?: Partial<HostRepo>,
     checkHealth?: (url: string, hostName: string) => Promise<import('@/lib/hosts/host-utils').HealthCheckOutcome>,
-    resolveAgentImageDigest?: (imageRef: string) => Promise<string | null>,
+    resolveAgentImageDigest?: (imageRef: string) => Promise<string>,
   ) {
     return {
       ...baseDeps(repo),
@@ -993,7 +993,7 @@ describe('handleUpdateAgent', () => {
       checkHealth: checkHealth ?? mock(() => Promise.resolve({ healthy: true as const, version: '1.0.0' })),
       resolveAgentImageRelease: async (imageRef: string) => {
         const digest = await (resolveAgentImageDigest ?? (() => Promise.resolve(TEST_DIGEST)))(imageRef);
-        return digest ? { digest, sourceHash: null } : null;
+        return { digest, sourceHash: null };
       },
     };
   }
@@ -1092,7 +1092,7 @@ describe('handleUpdateAgent', () => {
   it('fails without triggering when the registry cannot resolve the digest', async () => {
     const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
     try {
-      const deps = updateDeps(undefined, undefined, mock(async (_imageRef: string) => null));
+      const deps = updateDeps(undefined, undefined, mock(() => Promise.reject(new Error('ghcr.io answered HTTP 404'))));
       const result = await updateAndConfirm(deps, { hostId: 1 });
       expect(result.healthy).toBe(false);
       if (!result.healthy) {
@@ -1134,7 +1134,8 @@ describe('handleUpdateAgent', () => {
 
     const down = { healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' };
     const accepted = () => Promise.resolve(new Response('{}', { status: 202 }));
-    const refused = (status: number, body: object) => () => Promise.resolve(agentResponse(JSON.stringify(body), { status }));
+    const refused = (status: number, body: object) => () => Promise.resolve(agentResponse(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
+    const refuseToConnect = (() => Promise.reject(new Error('refused'))) as unknown as typeof fetch;
 
     it.each<[string, () => UpdateAgentDeps, () => Promise<Response>, string]>([
       ['a health check that failed before it', () => updateDeps(undefined, mock(() => Promise.resolve(down))), accepted, 'offline: ECONNREFUSED 10.0.0.5'],
@@ -1144,13 +1145,19 @@ describe('handleUpdateAgent', () => {
       }, accepted, 'agent_did_not_restart: ECONNREFUSED 10.0.0.5'],
       ['a request that could not be signed', () => ({ ...updateDeps(), getSigner: () => Promise.resolve(() => Promise.reject(new Error('key encoding failed'))) }), accepted, 'token_signing_failed: Error: key encoding failed'],
       ['a keypair that could not be read', () => ({ ...updateDeps(), getSigner: () => Promise.reject(new Error('keyring locked')) }), accepted, 'keypair_unavailable: Error: keyring locked'],
+      ['a registry that did not name the image', () => updateDeps(undefined, undefined, () => Promise.reject(new Error('ghcr.io answered HTTP 404'))), accepted, 'image_digest_unresolved: Error: ghcr.io answered HTTP 404'],
+      ['a health check without a pinned certificate', () => updateDeps({ findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) }, (url) => checkAgentHealth(url, 1000, refuseToConnect)), accepted, `pin_missing: ${new AgentTlsPinMissingError().message}`],
+      ['an update request without a pinned certificate', () => updateDeps({ findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) }), accepted, `pin_missing: ${new AgentTlsPinMissingError().message}`],
       ['a request that reached nothing', () => updateDeps(), () => Promise.reject(new Error('no route')), 'agent_unreachable: no route'],
       ['a refusal', () => updateDeps(), refused(400, { error: 'agent sentence', code: 'update_target_not_pinned' }), 'update_target_not_pinned: HTTP 400: agent sentence'],
+      ['a refusal of unknown shape', () => updateDeps(), refused(500, { message: 'disk full' }), 'agent_reported_error: HTTP 500: {"message":"disk full"}'],
+      ['a refusal with no body', () => updateDeps(), () => Promise.resolve(agentResponse('', { status: 500 })), 'agent_reported_error: HTTP 500: empty body'],
       ['a proxy that answered', () => updateDeps(), () => Promise.resolve(new Response('Bad Gateway', { status: 502 })), 'agent_not_answering: Something other than the agent answered the update request: HTTP 502: Bad Gateway'],
-    ])('names the host and the cause in one line after %s, and keeps the cause off the row', async (_label, deps, answer, line) => {
+    ])('names the host and the cause in one line after %s, and stores none of it that the row does not show', async (_label, deps, answer, line) => {
       const { result, lines } = await logOf(deps(), answer);
       expect(lines).toEqual([[`[hosts] The agent update on test-host failed, ${line}`]]);
-      expect(Object.keys(result).sort()).toEqual(['code', 'healthy', 'hostId', 'message']);
+      if (result.healthy) throw new Error('the update did not fail');
+      expect(result.message).toBe(result.code === 'agent_not_answering' ? 'HTTP 502' : '');
     });
   });
 
@@ -1161,6 +1168,18 @@ describe('handleUpdateAgent', () => {
       expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_start_failed', message: 'no space left on device' });
     } finally {
       restore();
+    }
+  });
+
+  it('keeps those words anywhere else in an agent message, and in any other refusal', async () => {
+    const words = 'Could not start the agent update: ';
+    for (const [code, error] of [['update_start_failed', `disk full. ${words}x`], ['agent_reported_error', `${words}x`]]) {
+      const { restore } = withFetch(() => Promise.resolve(agentResponse(JSON.stringify({ code, error }), { status: 500 })));
+      try {
+        expect(await updateAndConfirm(updateDeps(), { hostId: 1 })).toMatchObject({ code, message: error });
+      } finally {
+        restore();
+      }
     }
   });
 
@@ -1239,7 +1258,6 @@ describe('handleUpdateAgent', () => {
       const result = await updateAndConfirm(deps, { hostId: 1 });
       expect(result.healthy).toBe(false);
       if (!result.healthy) expect(result.code).toBe('agent_unreachable');
-      if (!result.healthy) expect(result.message).toBe('ECONNREFUSED');
     } finally {
       restore();
     }
@@ -1482,11 +1500,11 @@ describe('handleUpdateAgent', () => {
     }
   });
 
-  it('promotes the code of a coded refusal and keeps the agent message beside it', async () => {
+  it('promotes the code of a coded refusal, and stores no agent message for a code whose text shows none', async () => {
     const { restore } = withFetch(() => Promise.resolve(agentResponse(JSON.stringify({ error: 'An update is already in progress', code: 'update_in_progress' }), { status: 409 })));
     try {
       const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
-      expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_in_progress', message: 'An update is already in progress' });
+      expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_in_progress', message: '' });
     } finally {
       restore();
     }
@@ -1610,13 +1628,13 @@ describe('handleUpdateAgent', () => {
   });
 
   it('keeps the code of a refusal just under the read bound, delivered in small chunks', async () => {
-    const encoded = new TextEncoder().encode(JSON.stringify({ error: 'e'.repeat(7500), code: 'update_in_progress' }));
+    const encoded = new TextEncoder().encode(JSON.stringify({ error: 'e'.repeat(7500), code: 'update_start_failed' }));
     const pieces: Uint8Array[] = [];
     for (let at = 0; at < encoded.byteLength; at += 1024) pieces.push(encoded.slice(at, at + 1024));
     const { restore } = withFetch(() => Promise.resolve(agentResponse(chunkedStream(pieces), { status: 409 })));
     try {
       const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
-      expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_in_progress', message: `${'e'.repeat(300)}...` });
+      expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_start_failed', message: `${'e'.repeat(300)}...` });
     } finally {
       restore();
     }
@@ -1696,23 +1714,18 @@ describe('handleUpdateAgent', () => {
       expect(result.healthy).toBe(false);
       if (!result.healthy) expect(result.code).toBe('agent_reported_error');
       if (!result.healthy) expect(result.message).toBe('It said: Update check failed. Verify the agent host can reach the image registry, then retry the update.');
-      if (!result.healthy) expect(hostFailureMessage(result.code as HostFailureCode, result.message)).toBe('The agent refused the update. Correct the cause on the agent host, then retry the update. It said: Update check failed. Verify the agent host can reach the image registry, then retry the update.');
     } finally {
       restore();
     }
   });
 
   describe('an answer that does not carry the agent identity header', () => {
-    const NOT_ANSWERING_MESSAGE = (status: number) =>
-      `Something other than the agent answered (HTTP ${status}). Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.`;
-
-    it('reports a proxy 502 page as something other than the agent, with the status and the pinned copy', async () => {
+    it('reports a proxy 502 page as something other than the agent, with the status', async () => {
       const page = '<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>';
       const { restore } = withFetch(() => Promise.resolve(new Response(page, { status: 502, headers: { 'content-type': 'text/html' } })));
       try {
         const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
         expect(result).toEqual({ hostId: 1, healthy: false, code: 'agent_not_answering', message: 'HTTP 502' });
-        if (!result.healthy) expect(updateFailureMessage(result.code, result.message)).toBe(NOT_ANSWERING_MESSAGE(502));
       } finally {
         restore();
       }
@@ -1806,7 +1819,7 @@ describe('handleUpdateAgent', () => {
         const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
 
         expect(deadlines).toEqual([30_000]);
-        expect(result).toEqual({ hostId: 1, healthy: false, code: 'agent_unreachable', message: 'The operation timed out.' });
+        expect(result).toEqual({ hostId: 1, healthy: false, code: 'agent_unreachable', message: '' });
       } finally {
         globalThis.fetch = original;
         timeoutSpy.mockRestore();
@@ -1861,7 +1874,7 @@ describe('handleUpdateAgent', () => {
       const { restore } = withFetch(() => Promise.reject(new TypeError('connect ECONNREFUSED')));
       try {
         const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
-        expect(result).toMatchObject({ healthy: false, code: 'agent_unreachable', message: 'connect ECONNREFUSED' });
+        expect(result).toMatchObject({ healthy: false, code: 'agent_unreachable', message: '' });
       } finally {
         restore();
       }
@@ -2017,7 +2030,7 @@ describe('handleUpdateAgent in the background', () => {
       expect(deps.repo.settleAgentUpdate).toHaveBeenCalledWith(
         1,
         STARTED,
-        { state: 'done', result: { healthy: false, code: 'offline', message: 'connection refused' } },
+        { state: 'done', result: { healthy: false, code: 'offline', message: '' } },
         ENDED,
       );
     } finally {
@@ -2040,7 +2053,7 @@ describe('handleUpdateAgent in the background', () => {
       await handleUpdateAgent(deps, { hostId: 1 });
       await tasks[0]();
       const settled = (deps.repo.settleAgentUpdate as ReturnType<typeof mock>).mock.calls[0]?.[2] as SettledAgentUpdate;
-      expect(settled).toEqual({ state: 'done', result: { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' } });
+      expect(settled).toEqual({ state: 'done', result: { healthy: false, code: 'agent_did_not_restart', message: '' } });
     } finally {
       restore();
     }

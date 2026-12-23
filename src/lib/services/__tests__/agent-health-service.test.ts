@@ -51,6 +51,7 @@ describe('agent-health-service', () => {
       if (!result.healthy) {
         expect(result.reason).toBe('offline');
         expect(result.error).toContain('No pinned TLS certificate');
+        expect(result.pinMissing).toBe(true);
       }
     });
 

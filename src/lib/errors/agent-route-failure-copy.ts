@@ -5,9 +5,9 @@ import {
 } from '@homelab-manager/agent/types';
 import {
   composeFailureMessage,
-  hostFailureMessage,
-  isHostProbeFailureCode,
-  probeFailureBeforeUpdateMessage,
+  hostUpdateFailureMessage,
+  hostUpdateShowsDetail,
+  showsDetail,
   type HostFailureCode,
   type HostFailureCopy,
   type UpdatePlace,
@@ -118,7 +118,7 @@ const AGENT_ROUTE_FAILURE_COPY: Record<AgentRouteFailureCode, HostFailureCopy> =
   },
   update_request_invalid: {
     headline: 'The agent could not read what the manager sent for this update.',
-    fix: 'Run the update again. If it repeats, check for a proxy between the manager and the agent that changes what is sent, then report it as a manager bug.',
+    fix: 'Use Update agent again. If it repeats, check for a proxy between the manager and the agent that changes what is sent, then report it as a manager bug.',
     includeDetail: false,
   },
   update_target_not_pinned: {
@@ -133,12 +133,12 @@ const AGENT_ROUTE_FAILURE_COPY: Record<AgentRouteFailureCode, HostFailureCopy> =
   },
   update_in_progress: {
     headline: 'The agent started an update recently and is not accepting another yet.',
-    fix: 'That update may have failed. Wait a few minutes, or restart the agent container on its host, then run the update again.',
+    fix: 'That update may have failed. Wait a few minutes, or restart the agent container on its host, then use Update agent again.',
     includeDetail: false,
   },
   update_start_failed: {
     headline: 'The agent was unable to begin updating itself.',
-    fix: 'Check that the agent is configured with the name of its own container and that its Docker connection allows it to inspect, create and start containers, then run the update again.',
+    fix: 'Check that the agent is configured with the name of its own container and that its Docker connection allows it to inspect, create and start containers, then use Update agent again.',
     includeDetail: true,
   },
   container_not_found: {
@@ -173,6 +173,11 @@ type AssertDisjoint<T extends never> = T;
 export type HostAndUpdateCodesAreDisjoint = AssertDisjoint<Extract<HostFailureCode, AgentUpdateFailureCode>>;
 
 export function updateFailureMessage(code: UpdateFailureCode, detail?: string, place: UpdatePlace = 'updatedRow'): string {
-  if (isAgentUpdateFailureCode(code)) return agentRouteOperatorMessage(code, detail);
-  return isHostProbeFailureCode(code) ? probeFailureBeforeUpdateMessage(code, place) : hostFailureMessage(code, detail);
+  return isAgentUpdateFailureCode(code) ? agentRouteOperatorMessage(code, detail) : hostUpdateFailureMessage(code, place, detail);
+}
+
+/** What the host row may store and send to browsers: the detail, only for a code whose text shows it. */
+export function shownUpdateDetail(code: UpdateFailureCode, detail: string): string {
+  const shown = isAgentUpdateFailureCode(code) ? showsDetail(AGENT_ROUTE_FAILURE_COPY[code]) : hostUpdateShowsDetail(code);
+  return shown ? detail : '';
 }

@@ -20,10 +20,10 @@ export const AGENTS_INVENTORY_QUERY_KEY = ['agents-inventory'] as const
 export const AGENT_UPDATE_RUNNING_MESSAGE = 'Updating the agent. This takes up to a minute.'
 
 export const AGENT_UPDATE_INTERRUPTED_MESSAGE =
-  "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, and update again if it did not change."
+  "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, then use Update agent again if it did not change."
 
 export const AGENT_UPDATE_ERRORED_MESSAGE =
-  "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
+  "The update stopped with an error before its result was known. Check the agent's version here, then use Update agent again if it did not change."
 
 function isRunRefusal(value: object): value is { code: HostRunRefusalCode } {
   return 'code' in value && (value.code === 'update_already_running' || value.code === 'enrollment_already_running')
@@ -52,7 +52,7 @@ function describeUpdateResult(result: AgentUpdateResult, host: Pick<AgentInvento
   }
 }
 
-const UPDATE_CALL_FAILED_MESSAGE = "Couldn't start the update. Reload the page and try again."
+const UPDATE_CALL_FAILED_MESSAGE = "Couldn't start the update. Reload the page, then use Update agent again."
 
 function describeEndedUpdate(update: Exclude<AgentUpdateStatus, { state: 'running' }>, host: Pick<AgentInventoryEntry, 'pending'>): AgentRowFeedback {
   if (update.state === 'interrupted') return { severity: 'error', message: AGENT_UPDATE_INTERRUPTED_MESSAGE }

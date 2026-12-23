@@ -1,6 +1,6 @@
 import type { AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import type { AgentHealthFailureReason } from '@/lib/services/agent-health-service';
-import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
+import { REMOVE_CERTIFICATE_STEPS, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 
 /**
  * Why a host health check or agent update failed. The probe's own reasons are promoted as-is so its
@@ -13,6 +13,7 @@ export type HostFailureCode =
   | 'keypair_unavailable'
   | 'token_signing_failed'
   | 'agent_unreachable'
+  | 'pin_missing'
   | 'unexpected_redirect'
   | 'agent_reported_error'
   | AgentNotAnsweringCode
@@ -46,17 +47,32 @@ export function probeFailureCode(outcome: { reason?: HostProbeFailureCode }): Ho
   return outcome.reason ?? 'health_check_failed';
 }
 
+export interface FailureActions {
+  retry: string;
+  /** The button on this row that enrolls a certificate, when the surface has one to name. */
+  enrollButton: 'Rotate TLS' | 'Finish setup' | null;
+}
+
 export interface HostFailureCopy {
   /** What went wrong, in the operator's terms. A function takes the raw detail, for copy that names it in the headline. */
   headline: string | ((detail?: string) => string);
-  /** The next action, named concretely. A function takes the words for trying again, for a code that more than one button can end in. */
-  fix: string | ((retry: string) => string);
+  /** The next action, named concretely. A function takes the actions, for a code that more than one button or row can show. */
+  fix: string | ((actions: FailureActions) => string);
   /** True when the underlying detail carries the diagnosis, so it is worth showing. */
   includeDetail: boolean;
 }
 
-function thenRetry(steps: string): (retry: string) => string {
-  return (retry) => `${steps}, then ${retry}.`;
+const CHECK_ACTIONS: FailureActions = { retry: 'check again', enrollButton: null };
+
+export type UpdatePlace = 'updatedRow' | 'halfSetUpRow';
+
+const UPDATE_ACTIONS: Record<UpdatePlace, FailureActions> = {
+  updatedRow: { retry: 'use Update agent again', enrollButton: 'Rotate TLS' },
+  halfSetUpRow: { retry: 'use Update agent again', enrollButton: 'Finish setup' },
+};
+
+function thenRetry(steps: string): (actions: FailureActions) => string {
+  return ({ retry }) => `${steps}, then ${retry}.`;
 }
 
 /**
@@ -76,7 +92,8 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   'awaiting-enrollment': {
     headline: 'The agent is serving plain HTTP because it holds no certificate yet.',
-    fix: thenRetry('Enroll a certificate for this host'),
+    fix: ({ retry, enrollButton }) =>
+      `${enrollButton ? `Use ${enrollButton} to enroll a certificate` : 'Enroll a certificate for this host'}, then ${retry}.`,
     includeDetail: false,
   },
   'agent-unhealthy': {
@@ -86,7 +103,8 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   'certificate-rejected': {
     headline: "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL.",
-    fix: thenRetry('If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate'),
+    fix: ({ retry, enrollButton }) =>
+      `If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate${enrollButton ? ` with ${enrollButton}` : ''}, then ${retry}.`,
     includeDetail: true,
   },
   health_check_failed: {
@@ -96,7 +114,7 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   image_digest_unresolved: {
     headline: 'The manager could not resolve the agent image digest from the registry.',
-    fix: 'Check that the manager can reach the image registry, then retry the update.',
+    fix: 'Check that the manager can reach the image registry, then use Update agent again.',
     includeDetail: false,
   },
   keypair_unavailable: {
@@ -106,32 +124,38 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   token_signing_failed: {
     headline: 'The manager could not sign the update request.',
-    fix: 'Check the manager logs, then retry the update.',
+    fix: 'Check the manager logs, then use Update agent again.',
     includeDetail: false,
   },
   agent_unreachable: {
-    headline: 'The manager could not reach the agent to start the update.',
-    fix: 'Check that the agent container is running and listening on the URL stored for this host, then retry.',
+    headline: 'The agent answered the health check but not the update request.',
+    fix: 'Check the agent logs, then use Update agent again.',
+    includeDetail: false,
+  },
+  pin_missing: {
+    headline: 'The manager has no pinned certificate for this host, so it cannot verify the agent.',
+    fix: ({ enrollButton }) =>
+      `${REMOVE_CERTIFICATE_STEPS}, then ${enrollButton ? `use ${enrollButton}` : 'enroll a certificate for this host'}.`,
     includeDetail: false,
   },
   unexpected_redirect: {
     headline: 'The agent URL returned an unexpected redirect.',
-    fix: 'Point this host at the agent directly, with no proxy or redirect in front of it, then retry.',
+    fix: 'Point this host at the agent directly, with no proxy or redirect in front of it, then use Update agent again.',
     includeDetail: false,
   },
   agent_reported_error: {
     headline: 'The agent refused the update.',
-    fix: 'Correct the cause on the agent host, then retry the update.',
+    fix: 'Correct the cause on the agent host, then use Update agent again.',
     includeDetail: true,
   },
   agent_not_answering: {
     headline: (detail) => (detail ? `Something other than the agent answered (${detail}).` : 'Something other than the agent answered.'),
-    fix: 'Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.',
+    fix: thenRetry('Check that the agent URL points at the agent and that any proxy in front of it is running'),
     includeDetail: false,
   },
   update_interrupted: {
     headline: 'The agent is still running its previous image, so the update did not complete.',
-    fix: 'Retry the update, and restart the agent container on the host if it repeats.',
+    fix: 'Restart the agent container on the host, then use Update agent again.',
     includeDetail: false,
   },
   restart_unconfirmed: {
@@ -141,7 +165,7 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   version_unconfirmed: {
     headline: 'The agent is reachable but reported no version, so the update could not be confirmed.',
-    fix: 'Check the agent version on the host, then retry the update if it did not change.',
+    fix: 'Check the agent version on the host, then use Update agent again if it did not change.',
     includeDetail: false,
   },
   image_unconfirmed: {
@@ -151,7 +175,7 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   },
   agent_did_not_restart: {
     headline: 'The agent did not come back after the update.',
-    fix: 'Check that the agent container is running on the host, then retry the update.',
+    fix: 'Check that the agent container is running on the host, then use Update agent again.',
     includeDetail: false,
   },
   update_already_running: {
@@ -160,6 +184,10 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
     includeDetail: false,
   },
 };
+
+export function showsDetail(copy: HostFailureCopy): boolean {
+  return copy.includeDetail || typeof copy.headline === 'function';
+}
 
 function shownDetail(copy: HostFailureCopy, detail?: string): string | null {
   return copy.includeDetail && detail ? detail : null;
@@ -173,24 +201,26 @@ export function hostFailureDetail(code: HostFailureCode, detail?: string): strin
   return shownDetail(HOST_FAILURE_COPY[code], detail);
 }
 
-/** The sentence the operator reads. The copy names no control: the caller passes the retry its button offers. */
-export function composeFailureMessage(copy: HostFailureCopy, detail?: string, retry = 'check again'): string {
+/** The sentence the operator reads. The caller passes the actions its surface offers. */
+export function composeFailureMessage(copy: HostFailureCopy, detail?: string, actions: FailureActions = CHECK_ACTIONS): string {
   const headline = typeof copy.headline === 'function' ? copy.headline(detail) : copy.headline;
-  const parts = [headline, typeof copy.fix === 'function' ? copy.fix(retry) : copy.fix];
+  const parts = [headline, typeof copy.fix === 'function' ? copy.fix(actions) : copy.fix];
   const shown = shownDetail(copy, detail);
   if (shown) parts.push(shown);
   return parts.join(' ');
 }
 
 export function hostFailureMessage(code: HostFailureCode, detail?: string): string {
-  return composeFailureMessage(HOST_FAILURE_COPY[code], detail);
+  const actions = isHostProbeFailureCode(code) ? CHECK_ACTIONS : { ...CHECK_ACTIONS, retry: 'try again' };
+  return composeFailureMessage(HOST_FAILURE_COPY[code], detail, actions);
 }
 
-export type UpdatePlace = 'updatedRow' | 'halfSetUpRow';
+export function hostUpdateFailureMessage(code: HostFailureCode, place: UpdatePlace, detail?: string): string {
+  if (code === 'offline') return tlsFailureMessage('agent_unreachable', place);
+  return composeFailureMessage(HOST_FAILURE_COPY[code], hostUpdateShowsDetail(code) ? detail : undefined, UPDATE_ACTIONS[place]);
+}
 
-/** For a failed health check before an update. The raw detail goes to the server log, not the row. */
-export function probeFailureBeforeUpdateMessage(code: HostProbeFailureCode, place: UpdatePlace): string {
-  return code === 'offline'
-    ? tlsFailureMessage('agent_unreachable', place)
-    : composeFailureMessage(HOST_FAILURE_COPY[code], undefined, 'use Update agent again');
+/** A failed health check hides its detail after an update, because the row already says what to do about it. */
+export function hostUpdateShowsDetail(code: HostFailureCode): boolean {
+  return !isHostProbeFailureCode(code) && showsDetail(HOST_FAILURE_COPY[code]);
 }

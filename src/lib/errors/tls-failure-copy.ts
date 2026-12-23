@@ -43,6 +43,8 @@ interface TlsFailureCopy {
   includeDetail: boolean;
 }
 
+export const REMOVE_CERTIFICATE_STEPS = 'If the agent is running, remove its certificate files on the agent host, restart it';
+
 // One copy for the four ways openssl or the filesystem can fail: the operator's next step is the same.
 const CERT_CREATION_FAILED: TlsFailureCopy = {
   headline: 'The agent could not create the certificate.',
@@ -108,7 +110,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
-    fix: thenRetry('If the agent is running, remove its certificate files on the agent host, restart it'),
+    fix: thenRetry(REMOVE_CERTIFICATE_STEPS),
     docAnchor: 'agent-tls-recovery-the-manager-lost-it',
     retryUseless: true,
     includeDetail: false,

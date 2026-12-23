@@ -27,7 +27,13 @@ export type AgentHealthFailureReason =
 
 export type AgentHealthResult =
   | ({ healthy: true } & AgentInfoDetail)
-  | { healthy: false; reason?: AgentHealthFailureReason; error: string };
+  | {
+      healthy: false;
+      reason?: AgentHealthFailureReason;
+      /** The manager holds no pinned certificate for the https URL, so nothing was sent to it. */
+      pinMissing?: true;
+      error: string;
+    };
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
@@ -193,6 +199,7 @@ export async function checkAgentHealth(
     return {
       healthy: false,
       reason: 'offline',
+      ...(isMissingPinError(err) ? { pinMissing: true as const } : {}),
       error: err instanceof Error ? err.message : String(err),
     };
   }

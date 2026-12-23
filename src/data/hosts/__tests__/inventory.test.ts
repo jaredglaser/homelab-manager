@@ -70,7 +70,8 @@ function deps(
       ? {
           resolveAgentImageRelease: async (imageRef: string) => {
             const digest = await resolveAgentImageDigest(imageRef);
-            return digest ? { digest, sourceHash: expectedSourceHash } : null;
+            if (!digest) throw new Error('the registry named no digest');
+            return { digest, sourceHash: expectedSourceHash };
           },
         }
       : {}),

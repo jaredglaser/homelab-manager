@@ -6,9 +6,8 @@ import {
   isAgentUpdateFailureCode,
   type AgentRouteFailureCode,
 } from '@homelab-manager/agent/types';
-import { agentRouteFailureCopy, agentRouteOperatorMessage, updateFailureMessage } from '../agent-route-failure-copy';
-import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
-import { HOST_PROBE_FAILURE_CODES, hostFailureMessage, type HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
+import { agentRouteFailureCopy, agentRouteOperatorMessage, shownUpdateDetail, updateFailureMessage } from '../agent-route-failure-copy';
+import type { HostFailureCode } from '@/lib/errors/host-failure-copy';
 
 describe('agentRouteFailureCopy', () => {
   it('has copy for every code, so a new code cannot ship without a sentence', () => {
@@ -86,14 +85,14 @@ describe('agentRouteFailureCopy', () => {
       update_docker_unavailable:
         'This agent cannot update itself because it has no Docker access. Update it by hand on the agent host. Run docker compose pull and docker compose up -d in the agent stack directory.',
       update_request_invalid:
-        'The agent could not read what the manager sent for this update. Run the update again. If it repeats, check for a proxy between the manager and the agent that changes what is sent, then report it as a manager bug.',
+        'The agent could not read what the manager sent for this update. Use Update agent again. If it repeats, check for a proxy between the manager and the agent that changes what is sent, then report it as a manager bug.',
       update_target_not_pinned:
         'The agent rejected the image the manager asked it to update to. The manager chooses that image itself, so the manager and this agent disagree, or something between them changed what was sent. Check for a proxy between them, report this as a manager bug, and update the agent by hand on its host in the meantime.',
       update_target_repo_mismatch:
         'This agent runs from a different image repository than the one the manager updates agents from. Update this agent by hand on its host from the image it runs from, or redeploy it from the image repository the manager uses.',
       update_in_progress:
-        'The agent started an update recently and is not accepting another yet. That update may have failed. Wait a few minutes, or restart the agent container on its host, then run the update again.',
-      update_start_failed: `The agent was unable to begin updating itself. Check that the agent is configured with the name of its own container and that its Docker connection allows it to inspect, create and start containers, then run the update again. ${detail}`,
+        'The agent started an update recently and is not accepting another yet. That update may have failed. Wait a few minutes, or restart the agent container on its host, then use Update agent again.',
+      update_start_failed: `The agent was unable to begin updating itself. Check that the agent is configured with the name of its own container and that its Docker connection allows it to inspect, create and start containers, then use Update agent again. ${detail}`,
       container_not_found:
         'The container no longer exists on this host. Refresh the container list, then run the operation on a container that still exists.',
       container_state_unchanged: `Docker refused the action, possibly because the container was already in the state the operation asked for. Refresh the container list to see its current state, and act on it again only if it still differs. ${detail}`,
@@ -110,40 +109,65 @@ describe('agentRouteFailureCopy', () => {
     }
   });
 
-  it('sends a host failure code to the host copy', () => {
-    expect(updateFailureMessage('agent_reported_error', 'x')).toBe(hostFailureMessage('agent_reported_error', 'x'));
-    expect(updateFailureMessage('agent_reported_error', 'x')).toContain('The agent refused the update.');
-  });
-
-  it('sends the not-the-agent code to the host copy with the status the update path carries', () => {
-    expect(updateFailureMessage('agent_not_answering', 'HTTP 502')).toBe(hostFailureMessage('agent_not_answering', 'HTTP 502'));
-    expect(updateFailureMessage('agent_not_answering', 'HTTP 502')).toBe(
-      'Something other than the agent answered (HTTP 502). Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.',
-    );
-  });
-
-  it('ends every failed health check before an update in Update agent, without the raw detail', () => {
-    const texts: Record<HostProbeFailureCode, string> = {
-      offline:
-        'The agent could not be reached. Check that its container is running and that the URL stored for this host is right, then use Update agent again.',
+  it('pins what the row reads for every host code, on a verified and on a half-set-up host', () => {
+    const REMOVE = 'The manager has no pinned certificate for this host, so it cannot verify the agent. If the agent is running, remove its certificate files on the agent host, restart it, then';
+    const REJECTED =
+      "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL. If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate";
+    const PLAIN_HTTP = 'The agent is serving plain HTTP because it holds no certificate yet.';
+    const texts: Record<HostFailureCode, string | { verified: string; halfSetUp: string }> = {
+      offline: {
+        verified: 'The agent could not be reached. Check that its container is running and that the URL stored for this host is right, then use Update agent again.',
+        halfSetUp: 'The agent could not be reached. Check that its container is running, then open Finish setup again and check the address.',
+      },
       unreachable:
         'Something answered at the host URL, but it is not a healthy agent. Check that the URL stored for this host points at the agent, then use Update agent again.',
-      'awaiting-enrollment':
-        'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then use Update agent again.',
+      'awaiting-enrollment': {
+        verified: `${PLAIN_HTTP} Use Rotate TLS to enroll a certificate, then use Update agent again.`,
+        halfSetUp: `${PLAIN_HTTP} Use Finish setup to enroll a certificate, then use Update agent again.`,
+      },
       'agent-unhealthy':
         'The agent answered but reports that it is unhealthy, because it cannot reach Docker. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then use Update agent again.',
-      'certificate-rejected':
-        "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL. If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate, then use Update agent again.",
+      'certificate-rejected': {
+        verified: `${REJECTED} with Rotate TLS, then use Update agent again.`,
+        halfSetUp: `${REJECTED} with Finish setup, then use Update agent again.`,
+      },
       health_check_failed: 'The host health check did not pass. Check the agent logs, then use Update agent again.',
+      pin_missing: { verified: `${REMOVE} use Rotate TLS.`, halfSetUp: `${REMOVE} use Finish setup.` },
+      image_digest_unresolved:
+        'The manager could not resolve the agent image digest from the registry. Check that the manager can reach the image registry, then use Update agent again.',
+      keypair_unavailable:
+        "The manager has no keypair for this host, so it cannot sign the update request. Rotate this host's keypair, or remove and re-add the host.",
+      token_signing_failed: 'The manager could not sign the update request. Check the manager logs, then use Update agent again.',
+      agent_unreachable: 'The agent answered the health check but not the update request. Check the agent logs, then use Update agent again.',
+      unexpected_redirect:
+        'The agent URL returned an unexpected redirect. Point this host at the agent directly, with no proxy or redirect in front of it, then use Update agent again.',
+      agent_reported_error: 'The agent refused the update. Correct the cause on the agent host, then use Update agent again. raw detail',
+      agent_not_answering:
+        'Something other than the agent answered (raw detail). Check that the agent URL points at the agent and that any proxy in front of it is running, then use Update agent again.',
+      update_interrupted:
+        'The agent is still running its previous image, so the update did not complete. Restart the agent container on the host, then use Update agent again.',
+      restart_unconfirmed:
+        'The agent stayed reachable throughout the update window, so its restart could not be confirmed. Restart the agent container on the host, then check the agent version.',
+      version_unconfirmed:
+        'The agent is reachable but reported no version, so the update could not be confirmed. Check the agent version on the host, then use Update agent again if it did not change.',
+      image_unconfirmed:
+        'The agent reports the same version as before and does not report which image it runs, so the update could not be confirmed. Check which image the agent container runs on the host, and update it by hand there if it is still the old one.',
+      agent_did_not_restart:
+        'The agent did not come back after the update. Check that the agent container is running on the host, then use Update agent again.',
+      update_already_running: 'An update is already running for this host. Wait for it to finish.',
     };
-    for (const code of HOST_PROBE_FAILURE_CODES) {
-      expect(isAgentRouteFailureCode(code)).toBe(false);
-      expect(updateFailureMessage(code, 'probe detail')).toBe(texts[code]);
+    for (const [code, text] of Object.entries(texts) as [HostFailureCode, (typeof texts)[HostFailureCode]][]) {
+      const { verified, halfSetUp } = typeof text === 'string' ? { verified: text, halfSetUp: text } : text;
+      expect(updateFailureMessage(code, 'raw detail')).toBe(verified);
+      expect(updateFailureMessage(code, 'raw detail', 'halfSetUpRow')).toBe(halfSetUp);
+      expect(shownUpdateDetail(code, 'raw detail')).toBe(verified.includes('raw detail') ? 'raw detail' : '');
     }
   });
 
-  it('sends a half-set-up host whose agent does not answer to Finish setup, where its address is entered', () => {
-    expect(updateFailureMessage('offline', 'probe detail', 'halfSetUpRow')).toBe(tlsFailureMessage('agent_unreachable', 'halfSetUpRow'));
+  it('stores the detail of an agent refusal only when its text shows it', () => {
+    for (const code of AGENT_UPDATE_FAILURE_CODES) {
+      expect(shownUpdateDetail(code, 'raw detail')).toBe(updateFailureMessage(code, 'raw detail').includes('raw detail') ? 'raw detail' : '');
+    }
   });
 
   it('never tells the operator to read something below, since the detail is appended inline', () => {

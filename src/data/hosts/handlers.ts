@@ -5,10 +5,10 @@ import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
 import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
+import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
-import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
+import { agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
@@ -51,7 +51,7 @@ export type UpdateAgentResult = { hostId: number; at: string } & (
 );
 
 // The agent puts these words before the Docker error, and the row's own sentence already says them.
-const AGENT_UPDATE_START_FAILED_PREFIX = 'Could not start the agent update: ';
+const UPDATE_START_FAILED_PREFIX = /^Could not start the agent update: /;
 
 function readUpdateRefusal(response: Response, body: string): { code: UpdateFailureCode; message: string } {
   let parsed: unknown;
@@ -63,7 +63,7 @@ function readUpdateRefusal(response: Response, body: string): { code: UpdateFail
   const refusal = zAgentRouteErrorBodyFromAnyAgent.safeParse(parsed);
   if (refusal.success) {
     const { code, error } = refusal.data;
-    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(error.replace(AGENT_UPDATE_START_FAILED_PREFIX, '')) };
+    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(code === 'update_start_failed' ? error.replace(UPDATE_START_FAILED_PREFIX, '') : error) };
   }
   const isText = response.headers.get('content-type')?.toLowerCase().startsWith('text/plain') ?? false;
   const text = isText ? singleLine(body) : '';
@@ -454,7 +454,7 @@ async function runTlsEnrollment(
 export type UpdateAgentDeps = HostRunDeps & {
   getSigner: (hostname: string) => Promise<() => Promise<string>>;
   checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
-  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
+  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease>;
   /** Pinned TLS certificate lookup. Without it, https agent URLs refuse to connect. */
   getCaCert?: (hostname: string) => Promise<string | null>;
 };
@@ -472,34 +472,32 @@ export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: n
     : { hostId: data.hostId, at: start.at, healthy: false, code: start.code };
 }
 
-/** `cause` goes to the server log only. `message` is stored and sent to every browser. */
+/** `answer` is an HTTP reply as the log needs it, with the status or an excerpt that `message` leaves out. */
 type AgentUpdateOutcome =
   | Extract<AgentUpdateResult, { healthy: true }>
-  | (Extract<AgentUpdateResult, { healthy: false }> & { cause?: string });
+  | (Extract<AgentUpdateResult, { healthy: false }> & { answer?: string });
 
 async function runLoggedAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
   const outcome = await runAgentUpdate(deps, host);
   if (outcome.healthy) return outcome;
-  const { cause = outcome.message, ...result } = outcome;
-  console.error(`[hosts] The agent update on ${host.name} failed, ${result.code}: ${singleLine(cause)}`);
-  return result;
+  const { code, message, answer = message } = outcome;
+  console.error(`[hosts] The agent update on ${host.name} failed, ${code}: ${singleLine(answer)}`);
+  return { healthy: false, code, message: shownUpdateDetail(code, message) };
 }
 
 async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateOutcome> {
   const preCheck = await deps.checkHealth(host.agentUrl, host.name);
   if (!preCheck.healthy) {
-    return { healthy: false, code: probeFailureCode(preCheck), message: preCheck.error };
+    return { healthy: false, code: preCheck.pinMissing ? 'pin_missing' : probeFailureCode(preCheck), message: preCheck.error };
   }
 
   const resolveRelease = deps.resolveAgentImageRelease ?? resolveAgentImageRelease;
   const imageRef = getAgentImage();
-  const release = await resolveRelease(imageRef);
-  if (!release) {
-    return {
-      healthy: false,
-      code: 'image_digest_unresolved',
-      message: 'Could not resolve the agent image digest from the registry',
-    };
+  let release: AgentImageRelease;
+  try {
+    release = await resolveRelease(imageRef);
+  } catch (err) {
+    return { healthy: false, code: 'image_digest_unresolved', message: String(err) };
   }
   // The agent decides by digest alone, so without this a rebuild of unchanged source swaps the container for nothing.
   if (release.sourceHash && preCheck.agentSourceHash === release.sourceHash) {
@@ -513,14 +511,14 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   try {
     signer = await deps.getSigner(host.name);
   } catch (err) {
-    return { healthy: false, code: 'keypair_unavailable', message: 'Could not retrieve agent keypair', cause: String(err) };
+    return { healthy: false, code: 'keypair_unavailable', message: String(err) };
   }
 
   let jwt: string;
   try {
     jwt = await signer();
   } catch (err) {
-    return { healthy: false, code: 'token_signing_failed', message: 'Could not sign the agent request token', cause: String(err) };
+    return { healthy: false, code: 'token_signing_failed', message: String(err) };
   }
 
   let triggerResponse: Response;
@@ -534,7 +532,7 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
       signal: AbortSignal.timeout(UPDATE_TRIGGER_TIMEOUT_MS),
     }, { caCertPem: deps.getCaCert ? await deps.getCaCert(host.name) : null });
   } catch (err) {
-    return { healthy: false, code: 'agent_unreachable', message: err instanceof Error ? err.message : String(err) };
+    return { healthy: false, code: isMissingPinError(err) ? 'pin_missing' : 'agent_unreachable', message: err instanceof Error ? err.message : String(err) };
   }
 
   if (triggerResponse.type === 'opaqueredirect' || (triggerResponse.status >= 300 && triggerResponse.status < 400)) {
@@ -549,11 +547,11 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   if (triggerResponse.status !== 202) {
     const notAnswering = await readNotAnsweringFailure(triggerResponse);
     if (notAnswering) {
-      return { healthy: false, code: notAnswering.code, message: notAnswering.detail, cause: notAnsweringLogLine(notAnswering, 'the update request') };
+      return { healthy: false, code: notAnswering.code, message: notAnswering.detail, answer: notAnsweringLogLine(notAnswering, 'the update request') };
     }
     const body = await readBoundedBody(triggerResponse, MAX_AGENT_FAILURE_BODY_BYTES);
     const { code, message } = readUpdateRefusal(triggerResponse, body);
-    return { healthy: false, code, message, cause: `HTTP ${triggerResponse.status}: ${message}` };
+    return { healthy: false, code, message, answer: `HTTP ${triggerResponse.status}: ${message || singleLine(body) || 'empty body'}` };
   }
 
   return confirmAgentUpdate(deps, host, {
@@ -641,7 +639,7 @@ async function confirmAgentUpdate(
         message: 'Agent is reachable but its version could not be read, so the update could not be confirmed',
       };
     }
-    return { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update', cause: lastResult.error };
+    return { healthy: false, code: 'agent_did_not_restart', message: lastResult.error };
   }
 
   await deps.repo.updateHealth(host.id, { status: 'healthy', failure: null }, host.agentUrl);
@@ -670,7 +668,7 @@ export async function recoverInterruptedTlsEnrollments(
 
 export interface AgentsInventoryDeps extends HostHandlerDeps {
   checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
-  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
+  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease>;
 }
 
 // CI republishes the agent on every merge, so a digest alone flags rebuilds of unchanged source. The digest is the fallback for unstamped images.
