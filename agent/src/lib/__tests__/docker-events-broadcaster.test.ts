@@ -468,7 +468,7 @@ describe('subscribe: stream reconnect', () => {
       eventsEmitter.emit('error', new Error('disconnect'));
       await waitForCondition(() => (console.error as ReturnType<typeof mock>).mock.calls.length > 0);
 
-      for (const cb of timerCallbacks) {
+      for (const cb of [...timerCallbacks]) {
         await (cb as () => Promise<void> | void)();
       }
 
