@@ -474,8 +474,8 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
     const reply = await readAgentReply(triggerResponse, zAgentUpdateResponse);
     if (!reply.ok) {
       console.error(`[hosts] Could not read the reply to the update request for ${host.name} (HTTP ${triggerResponse.status}): ${reply.problem}`);
-      // After a 202 the restarting agent can cut its own reply, and the checks below find out which image it runs.
-      if (triggerResponse.status === 200 && !carriesAgentIdentity(triggerResponse)) {
+      // A restarting agent can cut its own reply, and the checks below find out which image it runs.
+      if (!reply.cut && !carriesAgentIdentity(triggerResponse)) {
         return { healthy: false, code: 'agent_not_answering', message: `HTTP ${triggerResponse.status}` };
       }
     } else if ('updateAvailable' in reply.data) {

@@ -25,7 +25,7 @@ import {
   MAX_AGENT_FAILURE_BODY_BYTES,
   parseJson,
   readAgentReply,
-  readBoundedBody,
+  readBoundedBodyResult,
   singleLine,
   type AgentReply,
 } from '@/lib/clients/agent-http';
@@ -279,12 +279,14 @@ export class AgentClient {
         throw new AgentClientError(notAnswering.message, response.status, url, notAnswering.bodyReadFailure === 'timeout', notAnswering.code);
       }
       const failedRun = response.status >= 500 ? failedRunContract : undefined;
-      const raw = await readBoundedBody(response, failedRun ? WHOLE_BODY : MAX_AGENT_FAILURE_BODY_BYTES);
+      const { text: raw, failure: readFailure } = await readBoundedBodyResult(response, failedRun ? WHOLE_BODY : MAX_AGENT_FAILURE_BODY_BYTES);
       const failure = readAgentFailure(raw);
       if (failedRun && !failure.onContract) {
         const run = checkAgentBody(raw, failedRun);
         // A 502, 503 or 504 is sent again, so it must not be reported as an action that may have run.
-        if (run.ok || response.status === 500) return acceptReply(run, response, init, url);
+        if (run.ok || response.status === 500) {
+          return acceptReply(readFailure && !run.ok ? { ...run, problem: 'the body did not arrive whole' } : run, response, init, url);
+        }
       }
       throw new AgentClientError(
         `Agent returned ${response.status}: ${failure.message}`,

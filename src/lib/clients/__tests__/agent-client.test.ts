@@ -482,7 +482,7 @@ describe('AgentClient', () => {
         ['a numeric stderr and no stdout', { status: 'failed', exitCode: 1, stderr: 5 }, 'stdout'],
         ['no output fields', { status: 'failed', exitCode: 1 }, 'stdout'],
         ['a success status', { status: 'success', stdout: '', stderr: '' }, 'status'],
-                ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }, 'exitCode'],
+        ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }, 'exitCode'],
         ['a missing stdout', { status: 'failed', exitCode: 2, stderr: 'boom' }, 'stdout'],
         ['a missing stderr', { status: 'failed', exitCode: 2, stdout: 'out' }, 'stderr'],
         ['a numeric stdout beside a string stderr', { status: 'failed', exitCode: 2, stdout: 9, stderr: 'boom' }, 'stdout'],
@@ -561,6 +561,7 @@ describe('AgentClient', () => {
 
         expect(thrown.statusCode).toBe(500);
         expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(String(errorSpy.mock.calls.at(-1)?.[0])).toEndWith('/stacks/deploy (HTTP 500): the body did not arrive whole');
       });
 
       it('throws an AgentClientError when the body stream errors before any text', async () => {

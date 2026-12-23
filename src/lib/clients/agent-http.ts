@@ -207,7 +207,7 @@ export function describeMismatch(error: z.ZodError): string {
 }
 
 /** `problem` is for the server log only: it can hold the start of what arrived. */
-export type AgentReply<T> = { ok: true; data: T } | { ok: false; problem: string; timedOut: boolean };
+export type AgentReply<T> = { ok: true; data: T } | { ok: false; problem: string; timedOut: boolean; cut?: true };
 
 /** The way to read a success body an agent sent: nothing leaves here that was not checked against `contract`. */
 export async function readAgentReply<T>(response: Response, contract: z.ZodType<T>): Promise<AgentReply<T>> {
@@ -215,7 +215,7 @@ export async function readAgentReply<T>(response: Response, contract: z.ZodType<
   try {
     text = await response.text();
   } catch (err) {
-    return { ok: false, problem: `the body did not arrive whole: ${err instanceof Error ? err.message : String(err)}`, timedOut: isTimeoutError(err) };
+    return { ok: false, problem: `the body did not arrive whole: ${err instanceof Error ? err.message : String(err)}`, timedOut: isTimeoutError(err), cut: true };
   }
   return checkAgentBody(text, contract);
 }

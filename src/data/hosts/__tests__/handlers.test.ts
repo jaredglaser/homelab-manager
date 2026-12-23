@@ -844,15 +844,16 @@ describe('handleUpdateAgent', () => {
   });
 
   it.each([
-    ['a login page', () => new Response('<html>Sign in</html>', { status: 200 })],
-    ['another service', () => new Response(JSON.stringify({ ok: true }), { status: 200 })],
-  ])('does not mark the host up to date when %s answers the update with HTTP 200', async (_name, answer) => {
+    ['a login page', 200, '<html>Sign in</html>'],
+    ['another service', 200, '{"ok":true}'],
+    ['a login page', 202, '<html>Sign in</html>'],
+  ])('does not mark the host up to date when %s answers the update with HTTP %i', async (_name, status, body) => {
     using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    const { restore } = withFetch(() => Promise.resolve(answer()));
+    const { restore } = withFetch(() => Promise.resolve(new Response(body, { status })));
     try {
       const repo = mockRepo();
       const result = await updateAndConfirm(updateDeps(repo), { hostId: 1 });
-      expect(result).toMatchObject({ healthy: false, code: 'agent_not_answering', message: 'HTTP 200' });
+      expect(result).toMatchObject({ healthy: false, code: 'agent_not_answering', message: `HTTP ${status}` });
       expect(repo.updateAgentInfo).not.toHaveBeenCalled();
       expect(String(errorSpy.mock.calls[0]?.[0])).toContain('Could not read the reply to the update request');
     } finally {
@@ -862,7 +863,7 @@ describe('handleUpdateAgent', () => {
 
   it.each([
     ['an HTTP 200 the agent sent in another shape', () => agentResponse('{}', { status: 200 })],
-    ['an HTTP 202 cut off by the restart', () => new Response('{"star', { status: 202 })],
+    ['an HTTP 202 cut off by the restart', () => new Response(new ReadableStream({ pull: (stream) => stream.error(new Error('connection reset')) }), { status: 202 })],
   ])('checks which image runs after %s', async (_name, answer) => {
     using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const timers = mockSetTimeout({ fireImmediately: true });
