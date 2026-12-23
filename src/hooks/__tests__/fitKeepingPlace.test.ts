@@ -54,16 +54,6 @@ describe('fitKeepingPlace', () => {
     expect(kept()).toEqual(before.slice(-(SCROLLBACK + 17)));
   });
 
-  it('does not widen a full screen program at each resize', async () => {
-    await new Promise<void>((resolve) => terminal.write(`\x1b[?1049h${'x'.repeat(100)}`, resolve));
-
-    resizeTo(17);
-    const { cols } = terminal;
-    resizeTo(20);
-
-    expect(terminal.cols).toBe(cols);
-  });
-
   it('keeps the top line with word wrap on', async () => {
     terminal.resize(30, 20);
     await write(20);

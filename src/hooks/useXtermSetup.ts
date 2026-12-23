@@ -37,9 +37,9 @@ type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
 export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean): void {
   const { viewportY, baseY, cursorY } = term.buffer.active;
   const top = viewportY < baseY ? term.registerMarker(viewportY - baseY - cursorY) : undefined;
-  // A full screen program fills every column, so its content width would grow with each resize unless fit() cuts it first.
-  if (wordWrap || term.buffer.active.type === 'alternate') fitAddon.fit();
-  if (!wordWrap) {
+  if (wordWrap) {
+    fitAddon.fit();
+  } else {
     const rows = fitAddon.proposeDimensions()?.rows;
     if (rows) term.resize(getNoWrapCols(term), rows);
   }
