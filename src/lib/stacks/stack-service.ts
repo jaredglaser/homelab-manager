@@ -46,6 +46,8 @@ export type { DeleteStackDeps, DeleteStackResult } from '@/lib/stacks/delete-sta
 
 /** The scan is a GET, and the production server drops one after 10 to 12 seconds, taking every host's results with it. */
 const DRIFT_SCAN_TIMEOUT_MS = 8000;
+export const DRIFT_SCAN_NO_ANSWER_MESSAGE =
+  `No answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds. Check that the agent on this host is running, then press Refresh.`;
 
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 
@@ -626,8 +628,8 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      const cause: unknown = deadline.aborted ? deadline.reason : err;
-      const message = cause instanceof Error ? cause.message : String(cause);
+      const reason = err instanceof Error ? err.message : String(err);
+      const message = deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : reason;
       console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
       scanErrors.push({ host: host.name, message });
     }

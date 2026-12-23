@@ -27,7 +27,7 @@ let managedHosts: ManagedHost[] = [];
 let inventoryByHost = new Map<string, AgentStackInventoryEntry[]>();
 let inventoryErrorsByHost = new Map<string, AgentStackInventoryError[]>();
 let unreachableHosts = new Set<string>();
-let silentHosts = new Map<string, (signal?: AbortSignal) => Promise<never>>();
+let silentHosts = new Map<string, () => Promise<never>>();
 let silentKeyLookups = new Set<string>();
 let hostList: () => Promise<ManagedHost[]> = () => Promise.resolve(managedHosts);
 let onWait: (host: string) => void = () => {};
@@ -75,7 +75,7 @@ mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-cli
         const silent = silentHosts.get(host);
         if (silent) {
           onWait(host);
-          return silent(signal);
+          return silent();
         }
         if (unreachableHosts.has(host)) return Promise.reject(new Error(`agent ${host} unreachable`));
         return Promise.resolve({
@@ -558,6 +558,13 @@ describe('stack-service repo-backed operations', () => {
         errorSpy.mockRestore();
       });
 
+      test('pins the sentence for a host that did not answer', async () => {
+        const { DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
+        expect(DRIFT_SCAN_NO_ANSWER_MESSAGE).toBe(
+          'No answer within 8 seconds. Check that the agent on this host is running, then press Refresh.',
+        );
+      });
+
       let failRequest: () => void;
 
       test.each<[string, () => void]>([
@@ -572,7 +579,7 @@ describe('stack-service repo-backed operations', () => {
       ])('lists a host as timed out and still reports the others when %s', async (_label, silenceBeta) => {
         failRequest = () => {};
         silenceBeta();
-        const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+        const { scanStackDrift, DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
         const betaWaits = new Promise<string>((resolve) => { onWait = resolve; });
         const alphaRecorded = new Promise<string>((resolve) => { onInventoryRead = resolve; });
         const scan = scanStackDrift();
@@ -581,13 +588,13 @@ describe('stack-service repo-backed operations', () => {
         deadline.abort(TIMED_OUT);
         const report = await scan;
 
-        expect(report.scanErrors).toEqual([{ host: 'beta', message: 'The operation timed out.' }]);
+        expect(report.scanErrors).toEqual([{ host: 'beta', message: DRIFT_SCAN_NO_ANSWER_MESSAGE }]);
         expect(report.items).toHaveLength(1);
         expect(report.items[0]).toMatchObject({ kind: 'untracked', host: 'alpha', stack: 'plex' });
       });
 
       test('counts the load before the hosts against the 8 seconds, and calls no agent once they are over', async () => {
-        const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+        const { scanStackDrift, DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
         let finishLoad: () => void = () => {};
         const loading = new Promise<void>((resolve) => {
           hostList = () => {
@@ -605,8 +612,8 @@ describe('stack-service repo-backed operations', () => {
         expect(timeoutSpy).toHaveBeenCalledTimes(1);
         expect(inventoryCalls).toEqual([]);
         expect(report.scanErrors).toEqual([
-          { host: 'alpha', message: 'The operation timed out.' },
-          { host: 'beta', message: 'The operation timed out.' },
+          { host: 'alpha', message: DRIFT_SCAN_NO_ANSWER_MESSAGE },
+          { host: 'beta', message: DRIFT_SCAN_NO_ANSWER_MESSAGE },
         ]);
       });
 
