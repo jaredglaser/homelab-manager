@@ -1502,7 +1502,7 @@ describe('AgentClient', () => {
       const callsOf = (reads: boolean) => Object.entries(CALLS).filter(([name]) => READS.includes(name) === reads);
       const BROKEN: Array<[string, () => Promise<Response>]> = [
         ['the connection is reset', failing('ECONNRESET', 'The socket connection was closed unexpectedly')],
-        ['an open connection times out', failing('ETIMEDOUT', 'read ETIMEDOUT')],
+        ['an open connection dies under Node', () => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'read' }) }))],
         ['an unknown error comes', failing(undefined, 'something new')],
       ];
       const GATEWAY: Array<[string, () => Promise<Response>]> = [502, 503, 504].flatMap((status) => [
@@ -1510,7 +1510,7 @@ describe('AgentClient', () => {
         [`the agent answers ${status} off its contract`, async () => agentResponse('down', { status })],
       ] satisfies Array<[string, () => Promise<Response>]>);
       const NOT_SENT: Array<[string, () => Promise<Response>]> = ['CERT_HAS_EXPIRED', 'EPROTO'].map((code) => [code, failing(code, 'TLS failed')]);
-      const NO_CONNECTION = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'EAFNOSUPPORT'];
+      const NO_CONNECTION = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'EAFNOSUPPORT', 'ETIMEDOUT'];
       let timers: TimerMock;
 
       beforeEach(() => {

@@ -54,9 +54,8 @@ function isWholeClusterEntry(raw: unknown): boolean {
 
 function classifyFetchFailure(path: string, err: unknown, redact: (text: string) => string): ProxmoxRequestError {
   if (err instanceof ProxmoxRequestError) return err;
-  const cause = (err as { cause?: unknown } | null)?.cause;
   const detail = redact(err instanceof Error ? err.message : String(err));
-  if (isCertificateRejectionError(err) || isCertificateRejectionError(cause)) {
+  if (isCertificateRejectionError(err)) {
     return new ProxmoxRequestError('certificate_refused', path, detail);
   }
   return new ProxmoxRequestError('unreachable', path, detail);

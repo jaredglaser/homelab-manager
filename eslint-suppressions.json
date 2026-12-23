@@ -1820,7 +1820,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/return-await": {
       "count": 2
@@ -1845,7 +1845,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/return-await": {
       "count": 2

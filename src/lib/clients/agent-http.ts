@@ -101,7 +101,13 @@ export function isMissingPinError(err: unknown): boolean {
   return err instanceof AgentTlsPinMissingError;
 }
 
-const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
+/** Bun puts the code on the error that fetch throws, Node (`bun dev`) on its cause. */
+function fetchErrorCode(err: unknown): { code?: unknown; syscall?: unknown } {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return [err, cause].find((e) => e instanceof Error && 'code' in e) ?? {};
+}
+
+const CERTIFICATE_REJECTION_CODES: ReadonlySet<unknown> = new Set([
   'DEPTH_ZERO_SELF_SIGNED_CERT',
   'SELF_SIGNED_CERT_IN_CHAIN',
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
@@ -116,13 +122,13 @@ const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
 
 /** True when TLS verification refused the certificate the agent presented, read off the error's code and never its message. */
 export function isCertificateRejectionError(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && CERTIFICATE_REJECTION_CODES.has(code);
+  return CERTIFICATE_REJECTION_CODES.has(fetchErrorCode(err).code);
 }
 
 /** True when the peer answered the connection but not with TLS, such as an agent that serves plain HTTP on that port. */
 export function isTlsHandshakeError(err: unknown): boolean {
-  return err instanceof Error && 'code' in err && err.code === 'EPROTO';
+  const { code } = fetchErrorCode(err);
+  return code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER';
 }
 
 const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
@@ -132,11 +138,14 @@ const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
   'ENETUNREACH',
   'EHOSTUNREACH',
   'EAFNOSUPPORT',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
-/** True only when nothing can have arrived. ETIMEDOUT is left out, because an open connection can end with it too. */
+/** True only when nothing can have arrived. Node also gives ETIMEDOUT for an open connection that died, with a read or write as its syscall. */
 export function isNoConnectionError(err: unknown): boolean {
-  return err instanceof Error && 'code' in err && NO_CONNECTION_CODES.has(err.code);
+  const { code, syscall } = fetchErrorCode(err);
+  return NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
 }
 
 /** The plain-HTTP sibling of a TLS agent URL, which is the address an agent without a certificate serves. */
