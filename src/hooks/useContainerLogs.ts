@@ -2,6 +2,9 @@ import { useEffect, useState, useRef } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { subscribeToContainerLogs, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
 
+// Written with the lines that follow, because terminal.clear() acts before the writes that are still queued.
+const CLEAR_TERMINAL = '\x1b[H\x1b[2J\x1b[3J';
+
 interface UseContainerLogsOptions {
   containerId: string;
   host: string;
@@ -38,19 +41,25 @@ export function useContainerLogs({
 
   const writeBufferRef = useRef<string[]>([]);
   const rafIdRef = useRef(0);
+  const hasOutputRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !terminal) return;
 
     let mounted = true;
+    // The same terminal still holds the lines from before a pause, and the registry replays them.
+    let clearFirst = hasOutputRef.current;
 
     const scheduleFlush = () => {
       if (rafIdRef.current !== 0) return;
       rafIdRef.current = requestAnimationFrame(() => {
         rafIdRef.current = 0;
         const buf = writeBufferRef.current;
-        if (buf.length === 0 || !terminalRef.current) return;
-        terminalRef.current.write(buf.join('\n') + '\n');
+        if (!terminalRef.current || (buf.length === 0 && !clearFirst)) return;
+        const lines = buf.map((line) => line + '\n').join('');
+        terminalRef.current.write(clearFirst ? CLEAR_TERMINAL + lines : lines);
+        hasOutputRef.current = buf.length > 0;
+        clearFirst = false;
         buf.length = 0;
       });
     };
@@ -69,16 +78,6 @@ export function useContainerLogs({
       onDisconnect: () => {
         if (!mounted) return;
         setIsConnected(false);
-        if (rafIdRef.current !== 0) {
-          cancelAnimationFrame(rafIdRef.current);
-          rafIdRef.current = 0;
-        }
-        const pending = writeBufferRef.current;
-        if (pending.length > 0 && terminalRef.current) {
-          terminalRef.current.write(pending.join('\n') + '\n');
-          pending.length = 0;
-        }
-        terminalRef.current?.writeln('\x1b[31m[Error] Connection lost\x1b[0m');
       },
       onError: (err) => {
         if (!mounted) return;
@@ -87,11 +86,9 @@ export function useContainerLogs({
       onClear: () => {
         if (!mounted) return;
         writeBufferRef.current.length = 0;
-        if (rafIdRef.current !== 0) {
-          cancelAnimationFrame(rafIdRef.current);
-          rafIdRef.current = 0;
-        }
-        terminalRef.current?.clear();
+        if (!hasOutputRef.current) return;
+        clearFirst = true;
+        scheduleFlush();
       },
     };
 

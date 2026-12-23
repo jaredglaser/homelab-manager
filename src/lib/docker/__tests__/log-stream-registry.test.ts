@@ -8,7 +8,7 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
   muxConnection: fakeMux,
 }));
 
-import { subscribeToContainerLogs, _resetLogStreams, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
+import { CONNECTION_LOST_MESSAGE, subscribeToContainerLogs, _resetLogStreams, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
 
 beforeEach(() => {
   _resetLogStreams();
@@ -199,15 +199,17 @@ describe('log-stream-registry', () => {
     /** What a terminal shows: it starts empty after every clear. */
     function openViewer() {
       let shown: string[] = [];
+      let clears = 0;
+      let connects = 0;
       let error: Error | null = null;
       const close = join({
         onLine: (line) => { shown.push(line.text); },
-        onClear: () => { shown = []; },
-        onConnect: () => { error = null; },
+        onClear: () => { shown = []; clears++; },
+        onConnect: () => { error = null; connects++; },
         onDisconnect: () => {},
         onError: (err) => { error = err; },
       });
-      return { shown: () => shown, error: () => error, close };
+      return { shown: () => shown, clears: () => clears, connects: () => connects, error: () => error, close };
     }
 
     function endWith(message: string, gone = false): void {
@@ -215,10 +217,7 @@ describe('log-stream-registry', () => {
       fakeMux.emit(TOPIC, 'stream_end');
     }
 
-    function expectOnly(viewer: ReturnType<typeof openViewer>, message: string): void {
-      expect(viewer.shown()).toHaveLength(1);
-      expect(viewer.shown()[0]).toContain(message);
-    }
+    const notice = (message: string) => `\x1b[31m[Error] ${message}\x1b[0m`;
 
     beforeEach(() => {
       fakeMux.status = { connected: true, error: null };
@@ -235,7 +234,8 @@ describe('log-stream-registry', () => {
 
       expect(fakeMux.resubscribed).toEqual([TOPIC]);
       expect(fakeMux.subscriptionCount(TOPIC)).toBe(1);
-      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['old line']);
+      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['old line', notice('refused')]);
+      expect(panel.clears()).toBe(0);
 
       fakeMux.emit(TOPIC, 'backlog_start');
       fakeMux.emit(TOPIC, 'data', { text: 'new line', stream: 'stdout' });
@@ -249,8 +249,7 @@ describe('log-stream-registry', () => {
       for (const opening of [1, 2]) {
         const modal = openViewer();
         endWith('refused');
-        expectOnly(modal, 'refused');
-        expectOnly(panel, 'refused');
+        for (const viewer of [panel, modal]) expect(viewer.shown()).toEqual([notice('refused')]);
         modal.close();
         expect(fakeMux.resubscribed).toHaveLength(opening);
       }
@@ -267,26 +266,52 @@ describe('log-stream-registry', () => {
       expect(modal.error()).toBeNull();
     });
 
-    it('does not ask again after a reconnect, which subscribes every topic by itself', () => {
+    it('adds a refusal that differs from the last one below it', () => {
+      const panel = openViewer();
+      endWith('refused');
+      openViewer();
+      endWith('removed');
+
+      expect(panel.shown()).toEqual([notice('refused'), notice('removed')]);
+    });
+
+    it('waits for the reconnect when it is opened while the socket is down, and shows no viewer as connected', () => {
       const panel = openViewer();
       endWith('refused');
       fakeMux.setStatus({ connected: false, error: null });
-      fakeMux.setStatus({ connected: true, error: null });
-      endWith('refused');
+      const connects = panel.connects();
 
-      expectOnly(panel, 'refused');
+      openViewer();
+
+      expect(panel.connects()).toBe(connects);
+    });
+
+    it('keeps the lines through a reconnect and does not ask again, since that subscribes every topic', () => {
+      const panel = openViewer();
+      fakeMux.emit(TOPIC, 'data', { text: 'old line', stream: 'stdout' });
+      endWith('refused');
+      fakeMux.setStatus({ connected: false, error: null });
       fakeMux.setStatus({ connected: false, error: null });
       fakeMux.setStatus({ connected: true, error: null });
-      openViewer();
+      const late = openViewer();
+      endWith('refused');
+
       expect(fakeMux.resubscribed).toEqual([]);
+      expect(panel.clears()).toBe(0);
+      for (const viewer of [panel, late]) {
+        expect(viewer.shown()).toEqual(['old line', notice('refused'), notice(CONNECTION_LOST_MESSAGE), notice('refused')]);
+      }
     });
 
     it('is not started over by a viewer that joins while it runs', () => {
       openViewer();
+      // The end of the subscription before this one, still on its way when this one was made.
+      fakeMux.emit(TOPIC, 'stream_end');
+      fakeMux.emit(TOPIC, 'backlog_start');
       fakeMux.emit(TOPIC, 'error', { message: 'retrying', gone: false });
       const modal = openViewer();
 
-      expectOnly(modal, 'retrying');
+      expect(modal.shown()).toEqual([notice('retrying')]);
       expect(fakeMux.resubscribed).toEqual([]);
     });
   });

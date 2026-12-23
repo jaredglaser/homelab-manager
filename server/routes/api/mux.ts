@@ -76,6 +76,7 @@ function startTopic(session: MuxSession, topic: string, adapter: TopicAdapter): 
       console.error('[mux-ws] topic adapter failed:', err instanceof Error ? err.message : String(err), { topic });
       if (session.topics.get(topic)?.controller === controller) {
         emit({ topic, kind: 'error', payload: { message: 'Stream failed to start', gone: true } });
+        emit({ topic, kind: 'stream_end', payload: {} });
         stopTopic(session, topic);
       }
     });
@@ -207,11 +208,8 @@ function isAborted(signal: AbortSignal): boolean {
 }
 
 async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
-  try {
-    await streamLogs(topic, emit, signal);
-  } finally {
-    if (!isAborted(signal)) emit({ topic, kind: 'stream_end', payload: {} });
-  }
+  await streamLogs(topic, emit, signal);
+  if (!isAborted(signal)) emit({ topic, kind: 'stream_end', payload: {} });
 }
 
 async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {

@@ -448,9 +448,9 @@ describe('mux ws route', () => {
     const { peer, h } = await openWith({ adapter: () => Promise.reject(new Error('adapter boom')) });
     await h.message(peer as unknown as Peer, command('sub', ['inventory'], 1));
 
-    const errorFrame = peer.sent.find((f) => f.type === 'event' && f.kind === 'error');
-    expect(errorFrame).toBeDefined();
-    expect((errorFrame?.payload as { message?: string }).message).toBe('Stream failed to start');
+    const events = peer.sent.filter((f) => f.type === 'event');
+    expect(events.map((f) => f.kind)).toEqual(['error', 'stream_end']);
+    expect((events[0].payload as { message?: string }).message).toBe('Stream failed to start');
   });
 
   it('aborts the topic when the peer send fails mid-stream', async () => {

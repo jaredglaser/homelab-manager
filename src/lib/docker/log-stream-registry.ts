@@ -4,11 +4,11 @@ import { logsTopic, type MuxTopicFrame } from '@/lib/mux/protocol';
 // Matches xterm scrollback: a late-joining subscriber sees what the terminal can display.
 const BUFFER_MAX_LINES = 2_000;
 
+export const CONNECTION_LOST_MESSAGE = 'Connection lost';
+
 export interface LogLine {
   text: string;
   stream: string;
-  /** Written by this app about the stream, not logged by the container. */
-  notice?: true;
 }
 
 export interface LogStreamSubscriber {
@@ -69,23 +69,14 @@ class LogStream {
   private startOver(): void {
     this.ended = false;
     this.error = null;
-    this.dropNotices();
     if (this.connected) for (const sub of this.subscribers) sub.onConnect();
     muxConnection.resubscribe(this.topic);
   }
 
-  /** The stream that starts now reports its own failure, so one from the last stream would stand next to it. */
-  private dropNotices(): void {
-    if (!this.buffer.some((line) => line.notice)) return;
-    this.buffer = this.buffer.filter((line) => !line.notice);
-    for (const sub of this.subscribers) {
-      sub.onClear();
-      for (const line of this.buffer) sub.onLine(line);
-    }
-  }
-
   private handleFrame(frame: MuxTopicFrame): void {
     if (frame.kind === 'backlog_start') {
+      // A `stream_end` sent before the last subscribe can still arrive after it.
+      this.ended = false;
       this.buffer = [];
       for (const sub of this.subscribers) sub.onClear();
       return;
@@ -97,7 +88,7 @@ class LogStream {
     if (frame.kind === 'error') {
       const payload = frame.payload as { message?: string; gone?: boolean } | null;
       const msg = payload?.message ?? 'Log stream error';
-      this.appendLine({ text: `\x1b[31m[Error] ${msg}\x1b[0m`, stream: 'stderr', notice: true });
+      this.appendNotice(msg);
       if (payload?.gone) {
         this.error = new Error(msg);
         for (const sub of this.subscribers) sub.onError(this.error);
@@ -115,12 +106,12 @@ class LogStream {
   }
 
   private handleStatus(status: MuxStatus): void {
+    if (this.connected && !status.connected) this.appendNotice(CONNECTION_LOST_MESSAGE);
     this.connected = status.connected;
     if (status.connected) {
       // The connection subscribes every topic again when it opens, so the server starts this stream over by itself.
       this.ended = false;
       this.error = null;
-      this.dropNotices();
       for (const sub of this.subscribers) sub.onConnect();
       return;
     }
@@ -130,6 +121,12 @@ class LogStream {
   private handleSubscribeRejected(error: MuxSubscribeError): void {
     this.error = new Error(error.message);
     for (const sub of this.subscribers) sub.onError(this.error);
+  }
+
+  /** A stream that is started over can fail the same way again, and the view then keeps one line for it. */
+  private appendNotice(message: string): void {
+    const text = `\x1b[31m[Error] ${message}\x1b[0m`;
+    if (this.buffer.at(-1)?.text !== text) this.appendLine({ text, stream: 'stderr' });
   }
 
   private appendLine(line: LogLine): void {

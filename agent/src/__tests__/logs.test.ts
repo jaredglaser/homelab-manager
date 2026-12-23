@@ -456,6 +456,14 @@ describe('handleLogStream', () => {
       expect(logs.body()).toContain(sseError({ error: refusal.message }));
     });
 
+    test('an HTML page with another status is not blamed on ALLOW_LOGS', async () => {
+      const failure = Object.assign(new Error('(HTTP code 503) server error - <html></html>'), { statusCode: 503 });
+      const logs = openLogs({ backlog: failure });
+
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: failure.message }));
+    });
+
     test('a 403 on the inspect is not blamed on ALLOW_LOGS and stays an error worth a retry', async () => {
       const refusal = Object.assign(new Error('(HTTP code 403) unexpected - <html></html>'), { statusCode: 403 });
       const logs = openLogs({ inspectFailure: refusal });

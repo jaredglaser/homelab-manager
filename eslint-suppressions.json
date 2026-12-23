@@ -1262,13 +1262,10 @@
   },
   "src/hooks/__tests__/useContainerLogs.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/hooks/__tests__/useContainerTerminal.test.ts": {

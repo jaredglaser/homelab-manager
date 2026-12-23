@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import { Terminal } from '@xterm/xterm';
 import { renderHook, act } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
@@ -10,7 +11,7 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
 }));
 
 import { useContainerLogs } from '../useContainerLogs';
-import { _resetLogStreams } from '@/lib/docker/log-stream-registry';
+import { _resetLogStreams, subscribeToContainerLogs } from '@/lib/docker/log-stream-registry';
 
 beforeEach(() => {
   _resetLogStreams();
@@ -23,16 +24,12 @@ afterEach(() => {
 });
 
 const mockTerminal = {
-  writeln: mock(() => {}),
   write: mock(() => {}),
-  clear: mock(() => {}),
   dispose: mock(() => {}),
 };
 
 beforeEach(() => {
-  mockTerminal.writeln.mockReset();
   mockTerminal.write.mockReset();
-  mockTerminal.clear.mockReset();
 });
 
 function mountLogs(overrides: Record<string, unknown> = {}) {
@@ -40,7 +37,7 @@ function mountLogs(overrides: Record<string, unknown> = {}) {
     useContainerLogs({
       containerId: 'abc123',
       host: 'server',
-      terminal: mockTerminal as unknown as import('@xterm/xterm').Terminal,
+      terminal: mockTerminal as unknown as Terminal,
       ...overrides,
     }),
   );
@@ -116,22 +113,6 @@ describe('useContainerLogs', () => {
     expect(fakeMux.subscriptionCount('logs:server/abc123')).toBe(0);
   });
 
-  it('writes a Connection lost line on connection loss', () => {
-    const origSetTimeout = globalThis.setTimeout;
-    (globalThis as unknown as Record<string, unknown>).setTimeout = ((_fn: () => void) => 0) as unknown as typeof setTimeout;
-    try {
-      mountLogs();
-      act(() => {
-        fakeMux.setStatus({ connected: true, error: null });
-        fakeMux.setStatus({ connected: false, error: null });
-      });
-
-      expect(mockTerminal.writeln).toHaveBeenCalledWith('\x1b[31m[Error] Connection lost\x1b[0m');
-    } finally {
-      (globalThis as unknown as Record<string, unknown>).setTimeout = origSetTimeout;
-    }
-  });
-
   describe('error frames with immediate RAF', () => {
     const origRAF = globalThis.requestAnimationFrame;
     beforeEach(() => {
@@ -155,6 +136,17 @@ describe('useContainerLogs', () => {
       );
     });
 
+    it('shows a lost connection in the terminal and reports it', () => {
+      const { result } = mountLogs();
+      act(() => {
+        fakeMux.setStatus({ connected: true, error: null });
+        fakeMux.setStatus({ connected: false, error: null });
+      });
+
+      expect(mockTerminal.write).toHaveBeenCalledWith('\x1b[31m[Error] Connection lost\x1b[0m\n');
+      expect(result.current.isConnected).toBe(false);
+    });
+
     it('surfaces gone error frames as hook errors', () => {
       const { result } = mountLogs();
 
@@ -167,6 +159,73 @@ describe('useContainerLogs', () => {
       });
 
       expect(result.current.error?.message).toContain('multiple reconnect attempts');
+    });
+  });
+
+  describe('in a real terminal', () => {
+    const origRAF = globalThis.requestAnimationFrame;
+    let terminal: Terminal;
+    beforeEach(() => {
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => { cb(0); return 0; }) as typeof requestAnimationFrame;
+      terminal = new Terminal({ convertEol: true, scrollback: 2000, rows: 5 });
+    });
+    afterEach(() => {
+      globalThis.requestAnimationFrame = origRAF;
+      terminal.dispose();
+    });
+
+    const TOPIC = 'logs:server/abc123';
+    const emitLines = (prefix: string, count: number) =>
+      act(() => { fakeMux.emit(TOPIC, 'data', { lines: Array.from({ length: count }, (_, i) => ({ text: `${prefix} ${i}`, stream: 'stdout' })) }); });
+
+    async function shown(): Promise<string[]> {
+      await new Promise<void>((resolve) => terminal.write('', resolve));
+      const { active } = terminal.buffer;
+      return Array.from({ length: active.length }, (_, i) => active.getLine(i)?.translateToString(true) ?? '').filter(Boolean);
+    }
+
+    it('clears the lines still queued for the terminal, and none that come after the clear', async () => {
+      mountLogs({ terminal });
+      emitLines('old', 20);
+      act(() => { fakeMux.emit(TOPIC, 'backlog_start'); });
+      emitLines('new', 3);
+
+      expect(await shown()).toEqual(['new 0', 'new 1', 'new 2']);
+    });
+
+    it('clears the terminal for a backlog with no lines', async () => {
+      mountLogs({ terminal });
+      emitLines('old', 20);
+      act(() => { fakeMux.emit(TOPIC, 'backlog_start'); });
+
+      expect(await shown()).toEqual([]);
+    });
+
+    it('shows the lines once after a pause', async () => {
+      const keepsStreamOpen = subscribeToContainerLogs({
+        host: 'server',
+        containerId: 'abc123',
+        subscriber: { onLine: () => {}, onConnect: () => {}, onDisconnect: () => {}, onError: () => {}, onClear: () => {} },
+      });
+      const { rerender } = renderHook(
+        ({ enabled }) => useContainerLogs({ containerId: 'abc123', host: 'server', terminal, enabled }),
+        { initialProps: { enabled: true } },
+      );
+      emitLines('line', 2);
+      rerender({ enabled: false });
+      rerender({ enabled: true });
+
+      expect(await shown()).toEqual(['line 0', 'line 1']);
+      keepsStreamOpen();
+    });
+
+    // ContainerLogViewer sizes its columns on the first parsed write, which has to hold a line.
+    it('writes nothing for the first backlog_start', () => {
+      const write = spyOn(terminal, 'write');
+      mountLogs({ terminal });
+      act(() => { fakeMux.emit(TOPIC, 'backlog_start'); });
+
+      expect(write).not.toHaveBeenCalled();
     });
   });
 
