@@ -112,10 +112,17 @@ interface ProxmoxStatsQueryRow {
 }
 
 // eslint-disable-next-line local/no-overwide-union -- pg accepts text, a Date, a number and an array as bound parameters
-type PgParam = string | Date | number | string[];
+type PgParam = string | Date | number | string[] | Date[];
 
 interface ActualSpanRow {
   actual_span_secs: number | null;
+}
+
+/** Newest row time already read, in epoch ms, by entity ID. */
+export type LastReadTimes = ReadonlyMap<string, number>;
+
+function unreadParams(since: Date, lastRead: LastReadTimes): PgParam[] {
+  return [since, [...lastRead.keys()], [...lastRead.values()].map((time) => new Date(time))];
 }
 
 export interface StatsTier {
@@ -318,7 +325,11 @@ export class StatsRepository {
     }
   }
 
-  async getDockerStatsSince(since: Date): Promise<DockerStatsRow[]> {
+  /**
+   * This read and its two siblings return the rows after `since` that are newer than the last one read of the same
+   * entity, so hosts whose clocks differ do not hide each other. `since` alone keeps the scan on the time index.
+   */
+  async getDockerStatsSince(since: Date, lastRead: LastReadTimes): Promise<DockerStatsRow[]> {
     const result = await this.pool.query<DockerStatsQueryRow>(
       `SELECT
          time, host, container_id, container_name, image,
@@ -327,13 +338,18 @@ export class StatsRepository {
          memory_limit::float8 AS memory_limit,
          network_rx_bytes_per_sec, network_tx_bytes_per_sec,
          block_io_read_bytes_per_sec, block_io_write_bytes_per_sec
-       FROM docker_stats WHERE time > $1 ORDER BY time ASC`,
-      [since]
+       FROM docker_stats
+       WHERE time > $1 AND NOT EXISTS (
+         SELECT 1 FROM unnest($2::text[], $3::timestamptz[]) AS last_read(id, read_time)
+         WHERE last_read.id = host || '/' || container_id AND last_read.read_time >= time
+       )
+       ORDER BY time ASC`,
+      unreadParams(since, lastRead)
     );
     return result.rows.map(toDockerStatsRow);
   }
 
-  async getZFSStatsSince(since: Date): Promise<ZFSStatsRow[]> {
+  async getZFSStatsSince(since: Date, lastRead: LastReadTimes): Promise<ZFSStatsRow[]> {
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
          time, host, pool, entity, entity_type, indent,
@@ -341,8 +357,13 @@ export class StatsRepository {
          capacity_free::float8  AS capacity_free,
          read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
          utilization_percent
-       FROM zfs_stats WHERE time > $1 ORDER BY time ASC`,
-      [since]
+       FROM zfs_stats
+       WHERE time > $1 AND NOT EXISTS (
+         SELECT 1 FROM unnest($2::text[], $3::timestamptz[]) AS last_read(id, read_time)
+         WHERE last_read.id = host || '/' || entity AND last_read.read_time >= time
+       )
+       ORDER BY time ASC`,
+      unreadParams(since, lastRead)
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
@@ -578,7 +599,7 @@ export class StatsRepository {
     }
   }
 
-  async getProxmoxStatsSince(since: Date): Promise<ProxmoxStatsRow[]> {
+  async getProxmoxStatsSince(since: Date, lastRead: LastReadTimes): Promise<ProxmoxStatsRow[]> {
     const result = await this.pool.query<ProxmoxStatsQueryRow>(
       `SELECT
          time, host, entity_type, node, entity_id, entity_name, status,
@@ -590,8 +611,13 @@ export class StatsRepository {
          net_in_bytes_per_sec, net_out_bytes_per_sec, disk_read_bytes_per_sec, disk_write_bytes_per_sec,
          storage_type, storage_content, storage_avail::float8 AS storage_avail,
          storage_shared, cluster_version
-       FROM proxmox_stats WHERE time > $1 ORDER BY time ASC`,
-      [since]
+       FROM proxmox_stats
+       WHERE time > $1 AND NOT EXISTS (
+         SELECT 1 FROM unnest($2::text[], $3::timestamptz[]) AS last_read(id, read_time)
+         WHERE last_read.id = host || '/' || entity_type || '/' || entity_id AND last_read.read_time >= time
+       )
+       ORDER BY time ASC`,
+      unreadParams(since, lastRead)
     );
     return result.rows.flatMap((row) => toProxmoxStatsRow(row) ?? []);
   }

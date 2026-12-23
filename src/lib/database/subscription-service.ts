@@ -1,34 +1,45 @@
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { loadDatabaseConfig } from '@/lib/config/database-config';
-import { StatsRepository } from '@/lib/database/repositories/stats-repository';
+import { StatsRepository, type LastReadTimes } from '@/lib/database/repositories/stats-repository';
 import { backoffDelayMs } from '@/lib/utils/backoff';
+import { proxmoxEntityKey } from '@/lib/utils/proxmox-overview-builder';
 
 export type StatsSource = 'docker' | 'zfs' | 'proxmox';
-/** Minimal shape the poll loop needs; docker/zfs/proxmox rows all satisfy this. */
-interface StatsRow {
+interface PolledRow {
+  entityId: string;
   time: number;
+  row: unknown;
 }
 type StatsCallback = (rows: unknown[]) => void;
 type StatsErrorCallback = () => void;
-type LoadRowsFn = (source: StatsSource, since: Date) => Promise<StatsRow[]>;
+type LoadRowsFn = (source: StatsSource, since: Date, lastRead: LastReadTimes) => Promise<PolledRow[]>;
 
 const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 5000;
+/**
+ * How far behind the server's clock a row may be and still be sent. A Docker agent whose clock is more than 5s
+ * behind refuses the manager's token, so this leaves room for a slow write or a clock that drifts while connected.
+ */
+const LOOKBACK_MS = 30_000;
 const FAILURE_THRESHOLD = 3;
 // Failures double the effective spacing (2s, 4s, 8s, capped at 10s) until a poll succeeds.
 const MAX_BACKOFF_MS = 10_000;
 
+async function withEntityIds<T extends { time: number }>(rows: Promise<T[]>, entityIdOf: (row: T) => string): Promise<PolledRow[]> {
+  return (await rows).map((row) => ({ entityId: entityIdOf(row), time: row.time, row }));
+}
+
 /** Rebuilds the repo per call (not cached) so a DatabaseConnectionManager reconnect is picked up next tick. */
-async function defaultLoadRows(source: StatsSource, since: Date): Promise<StatsRow[]> {
+async function defaultLoadRows(source: StatsSource, since: Date, lastRead: LastReadTimes): Promise<PolledRow[]> {
   const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
   const repo = new StatsRepository(dbClient.getPool());
   switch (source) {
     case 'docker':
-      return repo.getDockerStatsSince(since);
+      return withEntityIds(repo.getDockerStatsSince(since, lastRead), (row) => `${row.host}/${row.container_id}`);
     case 'zfs':
-      return repo.getZFSStatsSince(since);
+      return withEntityIds(repo.getZFSStatsSince(since, lastRead), (row) => `${row.host}/${row.entity}`);
     case 'proxmox':
-      return repo.getProxmoxStatsSince(since);
+      return withEntityIds(repo.getProxmoxStatsSince(since, lastRead), proxmoxEntityKey);
   }
 }
 
@@ -44,7 +55,6 @@ export class StatsPollService {
   private subscribers = new Map<StatsSource, Set<StatsCallback>>();
   private errorCallbacks = new Map<StatsSource, Set<StatsErrorCallback>>();
   private intervals = new Map<StatsSource, ReturnType<typeof setInterval>>();
-  private lastPollTime = new Map<StatsSource, Date>();
   private consecutiveFailures = new Map<StatsSource, number>();
   private skipTicks = new Map<StatsSource, number>();
   private errorSignalled = new Set<StatsSource>();
@@ -90,9 +100,10 @@ export class StatsPollService {
 
   private startPolling(source: StatsSource): void {
     this.stoppedSources.delete(source);
-    this.lastPollTime.set(source, new Date());
+    const lastRead = new Map<string, number>();
+    let lastPolledAt: number | null = null;
 
-    const intervalId = setInterval(async () => {
+    const poll = async () => {
       const subs = this.subscribers.get(source);
       if (!subs || subs.size === 0) return;
 
@@ -107,10 +118,11 @@ export class StatsPollService {
 
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
-        const last = this.lastPollTime.get(source) ?? new Date();
-        const since = new Date(last.getTime() - 200); // 200ms lookback for late-committing rows
+        const polledAt = Date.now();
+        const isFirstPoll = lastPolledAt === null;
+        const since = (lastPolledAt ?? polledAt) - LOOKBACK_MS;
 
-        const rowsPromise = this.loadRows(source, since);
+        const rowsPromise = this.loadRows(source, new Date(since), lastRead);
 
         const timeoutPromise = new Promise<never>((_, reject) => {
           timeoutId = setTimeout(() => reject(new Error('Poll timeout')), POLL_TIMEOUT_MS);
@@ -122,20 +134,18 @@ export class StatsPollService {
         this.skipTicks.delete(source);
         this.errorSignalled.delete(source);
 
-        // Only rows newer than the last poll: avoids rebroadcasting stale data (breaks the frontend's 30s stale detection).
-        const newRows = rows.filter(r => r.time > last.getTime());
-
-        if (newRows.length > 0) {
-          // Cursor advances to the max row time seen, not wall-clock, so late-committing rows aren't skipped.
-          const maxSeenTime = rows.reduce(
-            (max, r) => Math.max(max, r.time),
-            last.getTime()
-          );
-          this.lastPollTime.set(source, new Date(maxSeenTime));
-          for (const cb of subs) {
-            cb(rows); // includes the 200ms overlap; frontend Map deduplicates
-          }
+        lastPolledAt = polledAt;
+        for (const [entityId, time] of lastRead) {
+          if (time <= since) lastRead.delete(entityId);
         }
+        for (const { entityId, time } of rows) {
+          lastRead.set(entityId, Math.max(time, lastRead.get(entityId) ?? time));
+        }
+
+        // What the first poll finds is history, which the page gets from its preload.
+        if (isFirstPoll || rows.length === 0) return;
+        const payload = rows.map(({ row }) => row);
+        for (const cb of subs) cb(payload);
       } catch (err) {
         console.error(`[StatsPollService] Poll failed for source "${source}":`, err);
         const failures = (this.consecutiveFailures.get(source) ?? 0) + 1;
@@ -157,9 +167,10 @@ export class StatsPollService {
         clearTimeout(timeoutId);
         this.inFlight.delete(source);
       }
-    }, POLL_INTERVAL_MS);
+    };
 
-    this.intervals.set(source, intervalId);
+    void poll();
+    this.intervals.set(source, setInterval(poll, POLL_INTERVAL_MS));
   }
 
   private stopPolling(source: StatsSource): void {
@@ -169,7 +180,6 @@ export class StatsPollService {
       clearInterval(intervalId);
       this.intervals.delete(source);
     }
-    this.lastPollTime.delete(source);
     this.consecutiveFailures.delete(source);
     this.skipTicks.delete(source);
     this.errorSignalled.delete(source);

@@ -255,14 +255,15 @@ describe('StatsRepository', () => {
   });
 
   describe('getDockerStatsSince', () => {
-    it('should query with Date parameter', async () => {
+    it('reads the rows after the bound that are newer than the last one read of their entity', async () => {
       const since = new Date('2024-01-01T00:00:00Z');
-      await repo.getDockerStatsSince(since);
+      await repo.getDockerStatsSince(since, new Map([['h1/a', 1000], ['h2/b', 2000]]));
 
       expect(mockPool.queries).toHaveLength(1);
-      expect(mockPool.queries[0].sql).toContain('docker_stats');
+      expect(mockPool.queries[0].sql).toContain('FROM docker_stats');
       expect(mockPool.queries[0].sql).toContain('time > $1');
-      expect(mockPool.queries[0].params).toEqual([since]);
+      expect(mockPool.queries[0].sql).toContain("last_read.id = host || '/' || container_id");
+      expect(mockPool.queries[0].params).toEqual([since, ['h1/a', 'h2/b'], [new Date(1000), new Date(2000)]]);
     });
 
     it('should return rows from query result, converting time to epoch ms', async () => {
@@ -277,20 +278,21 @@ describe('StatsRepository', () => {
       }];
       mockPool.pushResult(mockRows);
 
-      const result = await repo.getDockerStatsSince(new Date());
+      const result = await repo.getDockerStatsSince(new Date(), new Map());
       expect(result).toEqual([{ ...mockRows[0], time: rowTime.getTime() }]);
     });
   });
 
   describe('getZFSStatsSince', () => {
-    it('should query with Date parameter', async () => {
+    it('reads the rows after the bound that are newer than the last one read of their entity', async () => {
       const since = new Date('2024-01-01T00:00:00Z');
-      await repo.getZFSStatsSince(since);
+      await repo.getZFSStatsSince(since, new Map([['h1/a', 1000], ['h2/b', 2000]]));
 
       expect(mockPool.queries).toHaveLength(1);
-      expect(mockPool.queries[0].sql).toContain('zfs_stats');
+      expect(mockPool.queries[0].sql).toContain('FROM zfs_stats');
       expect(mockPool.queries[0].sql).toContain('time > $1');
-      expect(mockPool.queries[0].params).toEqual([since]);
+      expect(mockPool.queries[0].sql).toContain("last_read.id = host || '/' || entity");
+      expect(mockPool.queries[0].params).toEqual([since, ['h1/a', 'h2/b'], [new Date(1000), new Date(2000)]]);
     });
   });
 
@@ -393,7 +395,7 @@ describe('StatsRepository', () => {
       mockPool.pushResult([row('pool'), row('future_type'), row('group')]);
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      const result = await repo.getZFSStatsSince(new Date('2024-01-01T00:00:00Z'));
+      const result = await repo.getZFSStatsSince(new Date('2024-01-01T00:00:00Z'), new Map());
 
       expect(result.map((r) => r.entity_type)).toEqual(['pool', 'group']);
       errorSpy.mockRestore();
@@ -758,14 +760,15 @@ describe('StatsRepository', () => {
   });
 
   describe('getProxmoxStatsSince', () => {
-    it('should query with Date parameter', async () => {
+    it('reads the rows after the bound that are newer than the last one read of their entity', async () => {
       const since = new Date('2024-01-01T00:00:00Z');
-      await repo.getProxmoxStatsSince(since);
+      await repo.getProxmoxStatsSince(since, new Map([['h1/a', 1000], ['h2/b', 2000]]));
 
       expect(mockPool.queries).toHaveLength(1);
-      expect(mockPool.queries[0].sql).toContain('proxmox_stats');
+      expect(mockPool.queries[0].sql).toContain('FROM proxmox_stats');
       expect(mockPool.queries[0].sql).toContain('time > $1');
-      expect(mockPool.queries[0].params).toEqual([since]);
+      expect(mockPool.queries[0].sql).toContain("last_read.id = host || '/' || entity_type || '/' || entity_id");
+      expect(mockPool.queries[0].params).toEqual([since, ['h1/a', 'h2/b'], [new Date(1000), new Date(2000)]]);
     });
 
     it('should return rows from query result, converting time to epoch ms', async () => {
@@ -782,7 +785,7 @@ describe('StatsRepository', () => {
       }];
       mockPool.pushResult(mockRows);
 
-      const result = await repo.getProxmoxStatsSince(new Date());
+      const result = await repo.getProxmoxStatsSince(new Date(), new Map());
       expect(result).toEqual([{ ...mockRows[0], time: rowTime.getTime() }]);
     });
 
@@ -801,7 +804,7 @@ describe('StatsRepository', () => {
       };
       mockPool.pushResult([{ ...valid, entity_type: 'vm' }, valid]);
 
-      const result = await repo.getProxmoxStatsSince(new Date());
+      const result = await repo.getProxmoxStatsSince(new Date(), new Map());
 
       expect(result).toEqual([{ ...valid, time: rowTime.getTime() }]);
       expect(String(errorSpy.mock.calls[0][0])).toContain('proxmox_stats.entity_type');
@@ -821,7 +824,7 @@ describe('StatsRepository', () => {
       };
       for (let poll = 0; poll < 5; poll += 1) {
         mockPool.pushResult([bad, bad]);
-        expect(await repo.getProxmoxStatsSince(new Date())).toEqual([]);
+        expect(await repo.getProxmoxStatsSince(new Date(), new Map())).toEqual([]);
       }
       expect(errorSpy).toHaveBeenCalledTimes(1);
       errorSpy.mockRestore();
@@ -1076,7 +1079,7 @@ describe('StatsRepository', () => {
 
   describe('numeric columns reach the wire as float8', () => {
     it('casts the BIGINT and numeric docker columns on the raw read and both history shapes', async () => {
-      await repo.getDockerStatsSince(new Date('2024-01-01T00:00:00Z'));
+      await repo.getDockerStatsSince(new Date('2024-01-01T00:00:00Z'), new Map());
       await repo.getDockerStatsHistory(172801);
       await repo.getDockerStatsForContainer(['abc123'], undefined, new Date('2024-01-01T00:00:00Z'), new Date('2024-01-02T00:00:00Z'));
 
@@ -1090,7 +1093,7 @@ describe('StatsRepository', () => {
     });
 
     it('casts the BIGINT and numeric zfs columns on the raw read and the history read', async () => {
-      await repo.getZFSStatsSince(new Date('2024-01-01T00:00:00Z'));
+      await repo.getZFSStatsSince(new Date('2024-01-01T00:00:00Z'), new Map());
       await repo.getZFSStatsHistory(172801);
 
       const [rawSql, historySql] = mockPool.queries.map((query) => query.sql);
@@ -1101,7 +1104,7 @@ describe('StatsRepository', () => {
     });
 
     it('selects an explicit float8-cast projection on the raw and rollup proxmox queries', async () => {
-      await repo.getProxmoxStatsSince(new Date('2024-01-01T00:00:00Z'));
+      await repo.getProxmoxStatsSince(new Date('2024-01-01T00:00:00Z'), new Map());
       await repo.getProxmoxStatsHistory(172801);
 
       const rawSql = mockPool.queries[0].sql;
@@ -1116,7 +1119,7 @@ describe('StatsRepository', () => {
         expect(sql).not.toContain('netin');
         expect(sql).toContain('storage_avail::float8 AS storage_avail');
       }
-      expect(rawSql).toContain('FROM proxmox_stats WHERE');
+      expect(rawSql).toContain('FROM proxmox_stats\n');
       expect(rollupSql).toContain('FROM proxmox_stats_1h_avg');
     });
   });
