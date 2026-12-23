@@ -45,7 +45,7 @@ test.describe('while the stacks repository is not in its folder', () => {
 
       const message = page.getByRole('alert').filter({ hasText: 'stacks repository' });
       await expect(message).toHaveText(
-        'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed or replaced the repository on purpose, follow "Start over" in the guide.',
+        'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed, replaced or restored the repository, follow "Start over" in the guide.',
       );
       await expect(message.getByRole('link', { name: 'Start over' })).toHaveAttribute('href', /self-hosting\/README\.md#start-over$/);
       await expect(page.getByRole('button', { name: /New Stack|Adopt|Teardown/i })).toHaveCount(0);

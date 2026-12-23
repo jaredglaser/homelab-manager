@@ -349,6 +349,8 @@ The master key is not stored in the database. A database backup without the key 
 
 Restore `.env` first (the stack cannot start without it). Then stop `worker` and `web` - everything from here on runs with them down - restore the `git-repos` volume, then the database. `postgres` stays up throughout: `pg_restore` runs inside it.
 
+The database and the stacks folder (`git-repos`) belong together, so restore both. If you only have the folder, restore it and open Stacks. If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit is kept. Hosts and git tokens are in the database, so they are lost with it.
+
 **git-repos volume**:
 
 ```bash
@@ -376,6 +378,8 @@ docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB
 ```
 
 A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume. Mount the folder above `stacks.git`, never `stacks.git` itself.
+
+If you have a backup of the folder, restore it before you start over, because an empty folder gives you an empty repository.
 
 ## Health Monitoring
 
