@@ -34,26 +34,37 @@ function getNoWrapCols(term: TerminalType): number {
 
 type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
 
+function getLineStart({ buffer }: TerminalType, row: number): number {
+  let start = row;
+  while (start > 0 && buffer.active.getLine(start)?.isWrapped) start--;
+  return start;
+}
+
 export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean): void {
-  const buffer = term.buffer.active;
-  const { viewportY, baseY, cursorY } = buffer;
+  const { viewportY, baseY, cursorY } = term.buffer.active;
   const { cols } = term;
-  // A wider terminal joins wrapped rows and drops the marker of every joined one, so the marker is on the first.
-  let lineStart = viewportY;
-  while (lineStart > 0 && buffer.getLine(lineStart)?.isWrapped) lineStart--;
-  const marker = viewportY < baseY ? term.registerMarker(lineStart - baseY - cursorY) : undefined;
+  const cursorRow = baseY + cursorY;
+  const lineStart = getLineStart(term, viewportY);
+  const holdsCursor = lineStart === getLineStart(term, cursorRow);
+  const mark = (row: number) => (viewportY < baseY ? term.registerMarker(row - cursorRow) : undefined);
+  const rowMarker = mark(viewportY);
+  const lineMarker = mark(lineStart);
   if (wordWrap) {
     fitAddon.fit();
   } else {
     const rows = fitAddon.proposeDimensions()?.rows;
     if (rows) term.resize(getNoWrapCols(term), rows);
   }
+  // xterm rewraps a line when the width changes, except the one with the cursor, and only its first row keeps its text.
+  const rewrapped = term.cols !== cols && !holdsCursor;
+  const marker = rewrapped ? lineMarker : rowMarker;
   if (marker && !marker.isDisposed) {
     // scrollToLine() moves from where the viewport was before the resize, so it misses unless a scroll syncs it first.
     term.scrollToBottom();
-    term.scrollToLine(marker.line + Math.floor(((viewportY - lineStart) * cols) / term.cols));
-    marker.dispose();
+    term.scrollToLine(marker.line + (rewrapped ? Math.floor(((viewportY - lineStart) * cols) / term.cols) : 0));
   }
+  rowMarker?.dispose();
+  lineMarker?.dispose();
 }
 
 interface UseXtermSetupResult {

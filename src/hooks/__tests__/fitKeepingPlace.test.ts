@@ -91,6 +91,27 @@ describe('fitKeepingPlace', () => {
       expect(logicalLine()).toBe(line);
     });
 
+    it('keeps the row when a lower height drops the start of the line from a full scrollback', async () => {
+      await new Promise<void>((resolve) => terminal.write(Array.from({ length: 200 }, (_, i) => `${String(i).padStart(29, '.')} `).join('') + '\n', resolve));
+      terminal.scrollToLine(TOP);
+      const row = topRow();
+
+      for (const rows of [17, 20, 17]) {
+        resizeTo(rows, true);
+        expect(topRow()).toBe(row);
+      }
+    });
+
+    it('keeps the row of a line that is still being written, which a wider terminal does not rewrap', async () => {
+      await new Promise<void>((resolve) => terminal.write(Array.from({ length: 60 }, (_, i) => `${String(i).padStart(29, '.')} `).join(''), resolve));
+      terminal.scrollToLine(TOP + 10);
+      const row = topRow();
+
+      resizeTo(20, true, 60);
+
+      expect(topRow()).toBe(row);
+    });
+
     it('stays where the resize left it when that line no longer fits in the scrollback', () => {
       resizeTo(20, true, 20);
       expect(terminal.buffer.active.viewportY).toBe(TOP);
