@@ -48,7 +48,7 @@ export type { DeleteStackDeps, DeleteStackResult } from '@/lib/stacks/delete-sta
 /** The scan is a GET, and the production server drops one after 10 to 12 seconds, taking every host's results with it. */
 const DRIFT_SCAN_TIMEOUT_MS = 8000;
 export const DRIFT_SCAN_NO_ANSWER_MESSAGE =
-  `No answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds. Check that the agent on this host is running, then press Refresh.`;
+  'The agent did not answer in time. Check that its container is running on the host, then press Refresh.';
 
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 

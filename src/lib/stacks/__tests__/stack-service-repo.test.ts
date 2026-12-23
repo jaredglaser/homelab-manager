@@ -717,7 +717,7 @@ describe('stack-service repo-backed operations', () => {
       test('pins the sentence for a host that did not answer', async () => {
         const { DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
         expect(DRIFT_SCAN_NO_ANSWER_MESSAGE).toBe(
-          'No answer within 8 seconds. Check that the agent on this host is running, then press Refresh.',
+          'The agent did not answer in time. Check that its container is running on the host, then press Refresh.',
         );
       });
 
