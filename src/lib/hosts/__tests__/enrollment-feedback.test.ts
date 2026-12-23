@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types'
 import type { TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
-import { tlsFailureCopy, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
+import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 import {
   ENROLLMENT_ALREADY_RUNNING_MESSAGE,
   ENROLLMENT_ERRORED_MESSAGE,
@@ -40,8 +40,8 @@ describe('enrollment copy', () => {
     expect(enrolledOverPlainHttpMessage('https://10.0.0.5:9090')).toBe(
       "Certificate enrolled over plain HTTP and accepted on first use. The agent is now served over https://10.0.0.5:9090. Compare the fingerprint in this host's keypair dialog with the one the agent prints at startup (docker logs hlm-agent).",
     )
-    expect(RETRY_WITH_FINISH_SETUP).toBe('Open Finish setup to try again.')
-    expect(RETRY_WITH_ROTATE_TLS).toBe("Use Rotate TLS on this host's row to try again.")
+    expect(RETRY_WITH_FINISH_SETUP).toBe('open Finish setup again')
+    expect(RETRY_WITH_ROTATE_TLS).toBe('use Rotate TLS again')
     expect(ENROLLMENT_INTERRUPTED_MESSAGE).toBe(
       'The dashboard restarted while this certificate was being enrolled, so the result was not recorded. Run Rotate TLS again.',
     )
@@ -91,27 +91,25 @@ describe('enrollmentRowFeedback', () => {
     })
   })
 
-  it('warns, without a second retry hint, when the agent answered over plain HTTP and nobody confirmed', () => {
+  it('warns when the agent answered over plain HTTP and nobody confirmed', () => {
     const status = done({ ok: false, code: 'plaintext_confirmation_required', message: 'raw detail' })
     expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({
       severity: 'warning',
-      message: tlsFailureMessage('plaintext_confirmation_required', 'raw detail'),
+      message: tlsFailureMessage('plaintext_confirmation_required', 'raw detail', null),
     })
   })
 
   it.each(TLS_FAILURE_CODES.filter((code) => code !== 'plaintext_confirmation_required'))(
-    'names the control that retries a %s failure, and names none when a retry cannot help',
+    'words a %s failure with the control that kind of host has',
     (code) => {
       const status = done({ ok: false, code, message: 'raw detail' })
-      const message = tlsFailureMessage(code, 'raw detail')
-      const retryable = !tlsFailureCopy(code).retryUseless
       expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({
         severity: 'error',
-        message: retryable ? `${message} ${RETRY_WITH_ROTATE_TLS}` : message,
+        message: tlsFailureMessage(code, 'raw detail', RETRY_WITH_ROTATE_TLS),
       })
       expect(enrollmentRowFeedback(status, HALF_SET_UP)).toEqual({
         severity: 'error',
-        message: retryable ? `${message} ${RETRY_WITH_FINISH_SETUP}` : message,
+        message: tlsFailureMessage(code, 'raw detail', RETRY_WITH_FINISH_SETUP),
       })
     },
   )

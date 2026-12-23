@@ -5,7 +5,7 @@ import { OPERATOR_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
-import { ENROLLMENT_ALREADY_RUNNING_MESSAGE, ENROLLMENT_ERRORED_MESSAGE, ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
+import { ENROLLMENT_ALREADY_RUNNING_MESSAGE, ENROLLMENT_ERRORED_MESSAGE, ENROLLMENT_RUNNING_MESSAGE, ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -195,10 +195,9 @@ describe('DockerHostsCard agent updates', () => {
       fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
     }
 
-    function expectCopyOnRowAndToast(copy: string, rawText: string) {
+    function expectCopyOnRowOnly(copy: string, rawText: string) {
       expect(within(screen.getByTestId('agent-row-homeserver')).getByText(copy)).toBeDefined()
-      expect(mockShowToast).toHaveBeenCalledTimes(1)
-      expect(mockShowToast).toHaveBeenCalledWith(copy, 'error')
+      expect(mockShowToast).not.toHaveBeenCalled()
       expect(document.body.textContent).not.toContain(rawText)
       expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain(copy)
     }
@@ -210,8 +209,8 @@ describe('DockerHostsCard agent updates', () => {
     it('shows the unreachable copy for a network failure and logs the error once', async () => {
       const err = new TypeError('Failed to fetch')
       await rejectUpdateWith(err)
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
-      expectCopyOnRowAndToast(NETWORK_COPY, 'Failed to fetch')
+      await screen.findByRole('status')
+      expectCopyOnRowOnly(NETWORK_COPY, 'Failed to fetch')
       expectLoggedOnce(err)
     })
 
@@ -223,8 +222,8 @@ describe('DockerHostsCard agent updates', () => {
     ])('shows the fallback copy for %s, never its raw text, and logs the error once', async (_label, text) => {
       const err = new Error(text)
       await rejectUpdateWith(err)
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
-      expectCopyOnRowAndToast(FALLBACK_COPY, text)
+      await screen.findByRole('status')
+      expectCopyOnRowOnly(FALLBACK_COPY, text)
       expectLoggedOnce(err)
     })
 
@@ -238,13 +237,25 @@ describe('DockerHostsCard agent updates', () => {
       await renderConnected()
       await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
       fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
-      expectCopyOnRowAndToast(FALLBACK_COPY, 'Sign in to continue')
+      await screen.findByRole('status')
+      expectCopyOnRowOnly(FALLBACK_COPY, 'Sign in to continue')
       expect(document.body.textContent).not.toContain(NETWORK_COPY)
       const logged = errorSpy.mock.calls.filter(
         ([first]) => first instanceof Error && 'cause' in first && first.cause === value,
       )
       expect(logged).toHaveLength(1)
+    })
+
+    it('toasts the failure when the user left the page before the answer', async () => {
+      let fail: (reason: Error) => void = () => {}
+      updateResult = new Promise<OpResult>((_resolve, reject) => { fail = reject })
+      const view = await renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
+      await waitFor(() => expect(updateCalls).toHaveLength(1))
+      view.unmount()
+      fail(new Error('Session expired'))
+      await waitFor(() => expect(mockShowToast.mock.calls).toEqual([[FALLBACK_COPY, 'error']]))
     })
 
     it('shows the failure over a certificate question the row still carries', async () => {
@@ -253,15 +264,15 @@ describe('DockerHostsCard agent updates', () => {
         makeAgent({ id: 2, name: 'media-server' }),
       ]
       await rejectUpdateWith(new TypeError('Failed to fetch'))
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
-      expectCopyOnRowAndToast(NETWORK_COPY, 'Failed to fetch')
+      await screen.findByText(NETWORK_COPY)
+      expectCopyOnRowOnly(NETWORK_COPY, 'Failed to fetch')
     })
 
     it('shows the fallback copy for a non-Error rejection and logs it once', async () => {
       const err = 'agent unreachable as raw string'
       await rejectUpdateWith(err)
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
-      expectCopyOnRowAndToast(FALLBACK_COPY, err)
+      await screen.findByRole('status')
+      expectCopyOnRowOnly(FALLBACK_COPY, err)
       expectLoggedOnce(err)
     })
   })
@@ -280,9 +291,7 @@ describe('DockerHostsCard agent updates', () => {
       expect(screen.getByText(/The host did not answer the health check\./)).toBeDefined(),
     )
     expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain('The host did not answer')
-    expect(mockShowToast).toHaveBeenCalledTimes(1)
-    expect(mockShowToast.mock.calls[0]?.[0]).toMatch(/^The host did not answer the health check\./)
-    expect(mockShowToast.mock.calls[0]?.[1]).toBe('error')
+    expect(mockShowToast).not.toHaveBeenCalled()
   })
 
   it('renders an agent route refusal by its own code where the generic sentence used to stand', async () => {
@@ -322,7 +331,7 @@ describe('DockerHostsCard agent updates', () => {
     )
   })
 
-  it('shows the stored cause of a pending host and an update refusal together on its row', async () => {
+  it('shows an update refusal in place of the stored cause of an unreachable host', async () => {
     inventoryResponse = [
       makeAgent({
         status: 'unreachable',
@@ -342,12 +351,8 @@ describe('DockerHostsCard agent updates', () => {
     await waitFor(() =>
       expect(screen.getAllByText(/The agent started an update recently and is not accepting another yet\./)).toHaveLength(1),
     )
-    expect(
-      screen.getAllByText(
-        'Something answered at the host URL, but it is not a healthy agent. Check that the URL stored for this host points at the agent, then check again.',
-      ),
-    ).toHaveLength(1)
-    expect(screen.getAllByText('stored cause 6120')).toHaveLength(1)
+    expect(screen.queryAllByText(/^Something answered at the host URL/)).toHaveLength(0)
+    expect(screen.queryAllByText('stored cause 6120')).toHaveLength(0)
     expect(screen.queryAllByText(/the guard rejected a second update/)).toHaveLength(0)
   })
 
@@ -377,7 +382,7 @@ describe('DockerHostsCard agent updates', () => {
     renderConnected()
     await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
     fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
-    await waitFor(() => expect(mockShowToast).toHaveBeenCalled())
+    await screen.findByText("Couldn't start the update. Reload the page and try again.")
     expect(screen.queryByText(/Update (succeeded|confirmed)/)).toBeNull()
   })
 
@@ -482,32 +487,28 @@ describe('DockerHostsCard agent updates', () => {
       expect(button().hasAttribute('disabled')).toBe(false)
     })
 
-    it('shows the already-running refusal on the row and in a toast, until the running update ends', async () => {
+    it('toasts the already-running refusal and shows the running update on the row, until it ends', async () => {
       updateResult = Promise.resolve({ hostId: 1, at: '2026-11-27T10:00:05.000Z', healthy: false, code: 'update_already_running' })
       await renderConnected()
       await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
       inventoryResponse = [makeAgent({ update: running }), media]
       fireEvent.click(button())
-      await waitFor(() => expect(within(row()).getByText(W3)).toBeDefined())
-      expect(mockShowToast).toHaveBeenCalledTimes(1)
-      expect(mockShowToast).toHaveBeenCalledWith(W3, 'error')
-
-      pushSnapshot(makeAgent({ update: running }), media)
-      await waitFor(() => expect(button().hasAttribute('disabled')).toBe(true))
-      expect(within(row()).getByText(W3)).toBeDefined()
+      await waitFor(() => expect(within(row()).getByText(W1)).toBeDefined())
+      expect(mockShowToast.mock.calls).toEqual([[W3, 'error']])
+      expect(button().hasAttribute('disabled')).toBe(true)
 
       pushSnapshot(makeAgent({ update: { state: 'done', at: ENDED_AT, result: { healthy: true, outcome: 'updated' } } }), media)
       await waitFor(() => expect(within(row()).getByText('Update confirmed, agent restarted on the new image')).toBeDefined())
     })
 
-    it('names the enrollment on the row and in a toast when that is what holds the host, until it ends', async () => {
+    it('names the enrollment in a toast when that is what holds the host, and shows it on the row until it ends', async () => {
       updateResult = Promise.resolve({ hostId: 1, at: '2026-11-27T10:00:05.000Z', healthy: false, code: 'enrollment_already_running' })
       void renderConnected()
       await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
       const enrolling = makeAgent({ enrollment: { state: 'running', at: ANSWERED_AT } })
       inventoryResponse = [enrolling, media]
       fireEvent.click(button())
-      await waitFor(() => expect(within(row()).getByText(ENROLLMENT_ALREADY_RUNNING_MESSAGE)).toBeDefined())
+      await waitFor(() => expect(within(row()).getByText(ENROLLMENT_RUNNING_MESSAGE)).toBeDefined())
       expect(mockShowToast.mock.calls).toEqual([[ENROLLMENT_ALREADY_RUNNING_MESSAGE, 'error']])
       await waitFor(() => expect(button().hasAttribute('disabled')).toBe(true))
 
@@ -528,7 +529,7 @@ describe('DockerHostsCard agent updates', () => {
       expect(button().hasAttribute('disabled')).toBe(false)
     })
 
-    it('toasts a failed update once when its result arrives before the answer to the click', async () => {
+    it('shows a failed update on the row when its result arrives before the answer to the click', async () => {
       let answer: (value: OpResult) => void = () => {}
       updateResult = new Promise<OpResult>((resolve) => { answer = resolve })
       await renderConnected()
@@ -537,13 +538,19 @@ describe('DockerHostsCard agent updates', () => {
       const failed = makeAgent({ update: { state: 'errored', at: ENDED_AT } })
       pushSnapshot(failed, media)
       await act(async () => answer({ hostId: 1, at: STARTED_AT, healthy: true, outcome: 'started' }))
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1))
-      expect(mockShowToast).toHaveBeenCalledWith(W5, 'error')
+      await waitFor(() => expect(button().hasAttribute('disabled')).toBe(false))
       expect(within(row()).getByText(W5)).toBeDefined()
-      pushSnapshot(failed, media)
-      pushSnapshot(makeAgent({ version: '9.9.9', update: { state: 'errored', at: ENDED_AT } }), media)
-      await waitFor(() => expect(screen.getByText('Agent v9.9.9')).toBeDefined())
-      expect(mockShowToast).toHaveBeenCalledTimes(1)
+      expect(mockShowToast).not.toHaveBeenCalled()
+    })
+
+    it('clears the last red certificate result as soon as Update is clicked', async () => {
+      updateResult = new Promise<OpResult>(() => {})
+      await renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      pushSnapshot(makeAgent({ enrollment: { state: 'errored', at: ENDED_AT } }), media)
+      await waitFor(() => expect(within(row()).getByText(ENROLLMENT_ERRORED_MESSAGE)).toBeDefined())
+      fireEvent.click(button())
+      await waitFor(() => expect(within(row()).queryAllByRole('status')).toHaveLength(0))
     })
 
     it('clears the previous result from the row as soon as Update is clicked', async () => {
@@ -562,7 +569,7 @@ describe('DockerHostsCard agent updates', () => {
       await waitFor(() => expect(within(row()).getByText(W1)).toBeDefined())
     })
 
-    it('toasts a failed update once, in the tab that started it', async () => {
+    it('shows a failed update on the row, without a toast, in the tab that started it', async () => {
       updateResult = Promise.resolve({ hostId: 1, at: STARTED_AT, healthy: true, outcome: 'started' })
       await renderConnected()
       await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
@@ -575,9 +582,7 @@ describe('DockerHostsCard agent updates', () => {
         'The agent did not come back after the update. Check that the agent container is running on the host, then retry the update. Agent did not restart after update'
       pushSnapshot(failed, media)
       await waitFor(() => expect(within(row()).getByText(copy)).toBeDefined())
-      pushSnapshot(failed, media)
-      await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1))
-      expect(mockShowToast).toHaveBeenCalledWith(copy, 'error')
+      expect(mockShowToast).not.toHaveBeenCalled()
     })
   })
 })

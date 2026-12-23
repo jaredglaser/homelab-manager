@@ -160,12 +160,7 @@ async function runProvisionHostTls(
     }
   }
 
-  throw new TlsProvisionFailure(
-    'poll_timeout',
-    `TLS provisioning failed: the agent did not serve the new certificate over HTTPS within the retry window (${lastResult.error}). `
-      + 'If the agent could not restart itself (no Docker capability, or an agent version too old to self-restart), '
-      + 'restart it manually (docker restart hlm-agent on the agent host) and retry provisioning.',
-  );
+  throw new TlsProvisionFailure('poll_timeout', `Last health check: ${lastResult.error}.`);
 }
 
 function buildSans(hostname: string, ip: string | null): string[] {

@@ -33,7 +33,7 @@ export interface DockerHostsCardViewProps {
   onRetry: () => void
   updatingHostIds: ReadonlySet<number>
   enrollingHostIds: ReadonlySet<number>
-  feedbackByHost: Record<number, AgentRowFeedback>
+  feedbackByHost: Partial<Record<number, AgentRowFeedback>>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
   onUpdateAgent: (hostId: number) => void
@@ -52,7 +52,7 @@ export interface DockerHostsCardViewProps {
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
   onHealthCheck: (hostId: number) => void
-  checkingHostIds: Set<number>
+  checkingHostIds: ReadonlySet<number>
   onViewKeypair: (hostId: number) => void
   keypairLoading: boolean
   onRotateKeypair: (hostId: number) => void

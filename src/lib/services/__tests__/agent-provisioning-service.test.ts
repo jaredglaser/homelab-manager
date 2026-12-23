@@ -274,24 +274,13 @@ describe('provisionHostTls', () => {
     expect(healthCalls).toHaveLength(1);
   });
 
-  it('names the manual restart step in the poll-timeout error', async () => {
+  it('fails with the last health check error when the agent never becomes healthy over https', async () => {
     const { deps, stored } = makeDeps({
       fetchResponses: [challengeResponse(), enrollResponse()],
       healthResults: [false, false, false, false, false, false, false, false],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /did not serve the new certificate over HTTPS within the retry window \(unreachable\)\. If the agent could not restart itself.*docker restart hlm-agent/,
-    );
-    expect(stored).toEqual([]);
-  });
-
-  it('fails with the actionable copy when the agent never becomes healthy over https', async () => {
-    const { deps, stored } = makeDeps({
-      fetchResponses: [challengeResponse(), enrollResponse()],
-      healthResults: [false, false, false, false, false, false, false, false],
-    });
-    await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS provisioning failed: the agent did not serve the new certificate over HTTPS within the retry window \(unreachable\)\. If the agent could not restart itself/,
+      'Last health check: unreachable.',
     );
     expect(stored).toEqual([]);
   });
@@ -948,7 +937,7 @@ function proxyResponse(status = 502): Response {
 }
 
 const NOT_ANSWERING_MESSAGE =
-  'Something other than the agent answered (HTTP 502). Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.';
+  'Something other than the agent answered (HTTP 502). Check that the agent URL points at the agent and that any proxy in front of it is running, then retry.';
 
 describe('provisionHostTls when something other than the agent answers', () => {
   const redirectPage = () => new Response(null, { status: 301, headers: { Location: 'https://proxy.lan/' } });
@@ -989,7 +978,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
       const { deps, fetchCalls } = makeDeps({ fetchResponses: [proxyResponse()] });
       const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_not_answering');
       expect(err.message).toBe('HTTP 502');
-      expect(tlsFailureMessage(err.code, err.message)).toBe(NOT_ANSWERING_MESSAGE);
+      expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(NOT_ANSWERING_MESSAGE);
       expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
       expect(consoleError).toHaveBeenCalledWith(expect.stringContaining(`HTTP 502: ${PROXY_502_PAGE}`));
       expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('http://myhost.lan:9090'));
@@ -1003,7 +992,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
     try {
       const { deps, storeCert } = makeDeps({ fetchResponses: [challengeResponse(), proxyResponse()] });
       const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_not_answering');
-      expect(tlsFailureMessage(err.code, err.message)).toBe(NOT_ANSWERING_MESSAGE);
+      expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(NOT_ANSWERING_MESSAGE);
       expect(storeCert).not.toHaveBeenCalled();
     } finally {
       consoleError.mockRestore();
@@ -1037,7 +1026,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
         healthResults: [false, false, false, false, false, false, false, false],
       });
       const err = await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'poll_timeout');
-      expect(err.message).toContain('within the retry window (unreachable)');
+      expect(err.message).toBe('Last health check: unreachable.');
       expect(stored).toEqual([]);
     } finally {
       consoleError.mockRestore();
@@ -1097,7 +1086,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
       try {
         const { deps, checkHealth, stored } = makeDeps({ fetchResponses, caCertPem: agentUrl.startsWith('https') ? OLD_CERT_PEM : null });
         const err = await expectFailure(provisionHostTls('myhost', agentUrl, deps), 'unexpected_redirect');
-        expect(tlsFailureMessage(err.code, err.message)).toBe(REDIRECT_MESSAGE);
+        expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(REDIRECT_MESSAGE);
         expect(err.message).toBe(`TLS ${step} failed: the agent URL redirected the request (HTTP 301).`);
         expect(consoleError).toHaveBeenCalledWith(`[hosts] The TLS ${step} request at ${agentUrl} was redirected: HTTP 301 to https://proxy.lan/agent`);
         expect(checkHealth).not.toHaveBeenCalled();

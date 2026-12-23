@@ -507,7 +507,7 @@ describe('handleRotateHostTls', () => {
     it.each(['http://box:9090', 'https://box:9090'])('asks before it enrolls a verified host stored as %s whose agent serves plain HTTP, and pins nothing', async (agentUrl) => {
       const { storeCert, row } = await enroll({ agentUrl, status: 'unhealthy' }, 'http:');
       expect(storeCert).not.toHaveBeenCalled();
-      expect(row).toEqual({ severity: 'warning', message: tlsFailureMessage('plaintext_confirmation_required') });
+      expect(row).toEqual({ severity: 'warning', message: tlsFailureMessage('plaintext_confirmation_required', undefined, null) });
     });
 
     it('enrolls that host once confirmed, and tells the user to compare the fingerprint', async () => {
@@ -518,7 +518,7 @@ describe('handleRotateHostTls', () => {
 
     it('says an agent that is down could not be reached, instead of claiming that it serves plain HTTP', async () => {
       const { row } = await enroll({ agentUrl: 'https://box:9090', status: 'unhealthy' }, null);
-      expect(row).toEqual({ severity: 'error', message: `${tlsFailureMessage('agent_unreachable')} ${RETRY_WITH_ROTATE_TLS}` });
+      expect(row).toEqual({ severity: 'error', message: tlsFailureMessage('agent_unreachable', undefined, RETRY_WITH_ROTATE_TLS) });
     });
 
     it('enrolls over HTTPS when a wizard left open verifies a host that was verified in another tab', async () => {

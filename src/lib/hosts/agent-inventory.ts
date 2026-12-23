@@ -117,6 +117,10 @@ export interface AgentInventoryEntry {
   checkedAt: string;
 }
 
+export function shownHealthFailure(agent: Pick<AgentInventoryEntry, 'status' | 'failure'>): AgentInventoryFailure | null {
+  return agent.status === 'online' ? null : agent.failure;
+}
+
 /** pg NOTIFY channel the worker fires after each inventory sweep; the server's broadcast service LISTENs on it. */
 export const AGENT_INVENTORY_NOTIFY_CHANNEL = 'agent_inventory_change';
 

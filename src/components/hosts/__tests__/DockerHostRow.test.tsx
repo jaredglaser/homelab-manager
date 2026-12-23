@@ -285,6 +285,21 @@ describe('DockerHostRow', () => {
     expect(screen.getByRole('status').className.split(' ')).toContain(colour)
   })
 
+  it.each([
+    ['info', true],
+    ['success', true],
+    ['warning', true],
+    ['error', false],
+  ] as const)('with a line of severity %s, shows the health text: %p', (severity, shown) => {
+    render(<DockerHostRow {...makeProps({
+      agent: makeAgent({ status: 'offline', failure: { code: 'offline', message: 'probe detail 4711' } }),
+      feedback: { severity, message: 'the line' },
+    })} />)
+    expect(screen.queryAllByText(/^The host did not answer the health check\./)).toHaveLength(shown ? 1 : 0)
+    expect(screen.queryAllByText('probe detail 4711')).toHaveLength(shown ? 1 : 0)
+    expect(screen.getByRole('status').textContent).toBe('the line')
+  })
+
   it('shows the update feedback under the row', () => {
     render(<DockerHostRow {...makeProps({ feedback: { severity: 'success', message: 'Update confirmed, agent now on v0.3.0' } })} />)
     expect(screen.getByRole('status').textContent).toBe('Update confirmed, agent now on v0.3.0')

@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_CREATE_FAILED_MESSAGE, HOST_REMOVE_FAILED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 import {
   ENROLLMENT_ALREADY_RUNNING_MESSAGE,
@@ -71,6 +72,7 @@ type EnrollmentEnd =
 let rotateTlsCalls: Array<{ data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean } }> = []
 let rotateTlsStartError: unknown = null
 let rotateTlsRefusal: HostRunRefusalCode | null = null
+let failures: Partial<Record<number, AgentInventoryEntry['failure']>> = {}
 let updates: Partial<Record<number, AgentUpdateStatus>> = {}
 let rotateTlsStartGate: Promise<void> | null = null
 let beforeStartAnswer: (() => void) | null = null
@@ -126,7 +128,7 @@ function toInventoryEntry(host: HostListItem): AgentInventoryEntry {
     agentImageTag: host.agentImageTag,
     agentImageDigest: null,
     agentOutOfDate: false,
-    failure: null,
+    failure: failures[host.id] ?? null,
     update: updates[host.id] ?? null,
     enrollment: enrollments[host.id] ?? null,
     checkedAt: host.updatedAt,
@@ -279,6 +281,7 @@ beforeEach(() => {
   rotateTlsCalls.length = 0
   rotateTlsStartError = null
   rotateTlsRefusal = null
+  failures = {}
   updates = {}
   rotateTlsStartGate = null
   beforeStartAnswer = null
@@ -315,6 +318,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
   const updateButton = () => screen.getByLabelText<HTMLButtonElement>('Update agent on server1')
   const rowLine = () => within(screen.getByTestId('agent-row-server1')).queryByRole('status')?.textContent ?? null
   const UNREACHABLE = { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } as const
+  const UNREACHABLE_LINE = tlsFailureMessage('agent_unreachable', 'ECONNREFUSED', RETRY_WITH_ROTATE_TLS)
   const PLAIN_HTTP = { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' } as const
 
   async function pressRotate(user: TestUser) {
@@ -322,6 +326,23 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
     await screen.findByText('server1')
     await user.click(rotateButton())
   }
+
+  it('clears the last red update result as soon as Rotate TLS is pressed', async () => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    updates[1] = { state: 'errored', at: nextEnrollmentAt() }
+    await pushHosts()
+    await waitFor(() => expect(rowLine()).not.toBeNull())
+    let answer!: () => void
+    rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+    await user.click(rotateButton())
+    await waitFor(() => expect(rowLine()).toBeNull())
+    await act(async () => {
+      answer()
+      await rotateTlsStartGate
+    })
+  })
 
   it('starts a run and returns, shows the row as enrolling, then reports the rotation on the row without a toast', async () => {
     const user = setupUser()
@@ -360,9 +381,8 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       pushInventory?.({ entries: hostsRows.map(toInventoryEntry) })
     }
     await pressRotate(user)
-    const message = `${tlsFailureMessage('agent_unreachable', 'ECONNREFUSED')} ${RETRY_WITH_ROTATE_TLS}`
-    await waitFor(() => expect(toasts).toEqual([{ message, severity: 'error' }]))
-    expect(rowLine()).toBe(message)
+    await waitFor(() => expect(rowLine()).toBe(UNREACHABLE_LINE))
+    expect(toasts).toEqual([])
   })
 
   it('reads the list again after a refusal, so the run in the way shows without a live update', async () => {
@@ -375,21 +395,13 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
     await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_RUNNING_MESSAGE))
   })
 
-  it('toasts a failure and names Rotate TLS as the retry, on the row and in the toast alike', async () => {
+  it('shows a failure on the row, with Rotate TLS as the retry, and toasts nothing', async () => {
     const user = setupUser()
     await pressRotate(user)
     await endEnrollment(1, UNREACHABLE)
-    const message = `${tlsFailureMessage('agent_unreachable', 'ECONNREFUSED')} ${RETRY_WITH_ROTATE_TLS}`
-    await waitFor(() => expect(toasts).toEqual([{ message, severity: 'error' }]))
-    expect(rowLine()).toBe(message)
+    await waitFor(() => expect(rowLine()).toBe(UNREACHABLE_LINE))
+    expect(toasts).toEqual([])
     expect(rotateButton().disabled).toBe(false)
-  })
-
-  it('does not offer a retry when running the rotation again cannot help', async () => {
-    const user = setupUser()
-    await pressRotate(user)
-    await endEnrollment(1, { ok: false, code: 'pin_missing', message: 'no pin' })
-    await waitFor(() => expect(toasts).toEqual([{ message: tlsFailureGuidance('pin_missing', 'no pin').message, severity: 'error' }]))
   })
 
   it('refuses a second run with the already-running toast and changes nothing', async () => {
@@ -401,13 +413,13 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
     expect(enrollments).toEqual({})
   })
 
-  it('names the agent update on the row and in a toast when that is what holds the host', async () => {
+  it('names the agent update in a toast when that is what holds the host', async () => {
     const user = setupUser()
     rotateTlsRefusal = 'update_already_running'
     await pressRotate(user)
     const refusal = hostRunRefusalMessage('update_already_running')
     await waitFor(() => expect(toasts).toEqual([{ message: refusal, severity: 'error' }]))
-    expect(rowLine()).toBe(refusal)
+    expect(rowLine()).toBeNull()
     expect(enrollments).toEqual({})
   })
 
@@ -424,12 +436,12 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       ['with an error', new Error('Session expired'), ENROLLMENT_START_FAILED_MESSAGE],
       ['without an Error', 'boom', ENROLLMENT_START_FAILED_MESSAGE],
       ['in the browser', new TypeError('Failed to fetch'), DASHBOARD_UNREACHABLE_MESSAGE],
-    ])('%s, says so in a toast and on the row, without the server text, and frees the row', async (_label, reason, message) => {
+    ])('%s, says so on the row, without a toast or the server text, and frees the row', async (_label, reason, message) => {
       const user = setupUser()
       rotateTlsStartError = reason
       await pressRotate(user)
-      await waitFor(() => expect(toasts).toEqual([{ message, severity: 'error' }]))
-      expect(rowLine()).toBe(message)
+      await waitFor(() => expect(rowLine()).toBe(message))
+      expect(toasts).toEqual([])
       expect(rotateButton().disabled).toBe(false)
       expect(screen.queryByText('Session expired')).toBeNull()
     })
@@ -458,7 +470,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(rotateTlsCalls).toHaveLength(1)
-      expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required'))
+      expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null))
       expect(rotateButton().disabled).toBe(false)
       expect(toasts).toEqual([])
     })
@@ -575,7 +587,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       await startEnrollmentElsewhere(1)
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       await endEnrollment(1, PLAIN_HTTP)
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required')))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
       expect(screen.queryAllByRole('dialog')).toHaveLength(0)
     })
   })
@@ -659,12 +671,12 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       expect(toasts).toEqual([])
     })
 
-    it('says the run stopped with an error, in a toast too, and frees the row', async () => {
+    it('says the run stopped with an error, without a toast, and frees the row', async () => {
       const user = setupUser()
       await pressRotate(user)
       await endEnrollment(1, 'errored')
-      await waitFor(() => expect(toasts).toEqual([{ message: ENROLLMENT_ERRORED_MESSAGE, severity: 'error' }]))
-      expect(rowLine()).toBe(ENROLLMENT_ERRORED_MESSAGE)
+      await waitFor(() => expect(rowLine()).toBe(ENROLLMENT_ERRORED_MESSAGE))
+      expect(toasts).toEqual([])
       expect(rotateButton().disabled).toBe(false)
     })
   })
@@ -682,7 +694,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       expect(rotateButton().disabled).toBe(true)
       expect(updateButton().disabled).toBe(true)
       await endEnrollment(1, UNREACHABLE)
-      await waitFor(() => expect(rowLine()).toBe(`${tlsFailureMessage('agent_unreachable', 'ECONNREFUSED')} ${RETRY_WITH_ROTATE_TLS}`))
+      await waitFor(() => expect(rowLine()).toBe(UNREACHABLE_LINE))
       expect(rotateButton().disabled).toBe(false)
       expect(toasts).toEqual([])
     })
@@ -690,7 +702,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
     it('does not open the plain HTTP question, and the row says where the confirmation is asked', async () => {
       await watchFromAnotherTab()
       await endEnrollment(1, PLAIN_HTTP)
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required')))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(toasts).toEqual([])
     })
@@ -719,7 +731,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       enrollments[1] = { state: 'done', at: nextEnrollmentAt(), result: PLAIN_HTTP }
       renderCard()
       await screen.findByText('server1')
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required')))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
       expect(screen.queryByText(PLAINTEXT_ENROLL_TITLE)).toBeNull()
       await user.click(rotateButton())
       await endEnrollment(1, PLAIN_HTTP)
@@ -752,28 +764,71 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
   })
 })
 
-describe('DockerHostsCard health check toasts', () => {
-  it('maps an unhealthy result to its code copy', async () => {
+describe('DockerHostsCard check result', () => {
+  const row = () => within(screen.getByTestId('agent-row-server1'))
+  const OFFLINE = { code: 'offline', message: 'connect ECONNREFUSED 10.0.0.5:9090' } as const
+  const HEALTH_TEXT = /^The host did not answer the health check\./
+
+  async function pressCheck(user: TestUser) {
+    await user.click(await screen.findByLabelText('Check server1'))
+    await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>('Check server1').disabled).toBe(false))
+  }
+
+  it('shows an unhealthy result on the row, without a toast', async () => {
     const user = setupUser()
-    healthCheckResult = Promise.resolve({
-      hostId: 1,
-      healthy: false,
-      code: 'awaiting-enrollment',
-      message: 'The agent is serving plain HTTP awaiting TLS enrollment, so the manager cannot verify it over https.',
-    })
     renderCard()
     await screen.findByText('server1')
+    hostsRows = [makeHost({ status: 'unhealthy' })]
+    failures[1] = OFFLINE
+    healthCheckResult = Promise.resolve({ hostId: 1, healthy: false, ...OFFLINE })
+    await pressCheck(user)
+    expect(row().getByText(HEALTH_TEXT)).toBeDefined()
+    expect(row().getByText(OFFLINE.message)).toBeDefined()
+    expect(toasts).toEqual([])
+  })
 
-    await user.click(screen.getByLabelText('Check server1'))
+  it('toasts an unhealthy result the row does not carry', async () => {
+    const user = setupUser()
+    healthCheckResult = Promise.resolve({ hostId: 1, healthy: false, ...OFFLINE })
+    renderCard()
+    await pressCheck(user)
+    expect(toasts).toEqual([{ message: hostFailureMessage(OFFLINE.code, OFFLINE.message), severity: 'error' }])
+  })
 
-    await waitFor(() => {
-      expect(toasts).toEqual([
-        {
-          message: 'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then check again.',
-          severity: 'error',
-        },
-      ])
-    })
+  it.each(['pending', 'unhealthy'] as const)('replaces the last red result of the %s host with the health text', async (status) => {
+    const user = setupUser()
+    hostsRows = [makeHost({ status })]
+    failures[1] = OFFLINE
+    healthCheckResult = Promise.resolve({ hostId: 1, healthy: false, ...OFFLINE })
+    renderCard()
+    await screen.findByText('server1')
+    await startEnrollmentElsewhere(1)
+    await endEnrollment(1, 'errored')
+    await waitFor(() => expect(row().getByRole('status')).toBeDefined())
+    expect(row().queryAllByText(HEALTH_TEXT)).toHaveLength(0)
+    expect(row().queryAllByText(OFFLINE.message)).toHaveLength(0)
+
+    await pressCheck(user)
+    expect(row().queryAllByRole('status')).toHaveLength(0)
+    expect(row().getByText(HEALTH_TEXT)).toBeDefined()
+    expect(row().getByText(OFFLINE.message)).toBeDefined()
+    expect(toasts).toEqual([])
+  })
+
+  it.each<[string, EnrollmentEnd]>([
+    ['a success line', { ok: true, agentUrl: 'https://server1:9443' }],
+    ['the plain HTTP question', { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' }],
+  ])('keeps %s', async (_name, end) => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    await startEnrollmentElsewhere(1)
+    await endEnrollment(1, end)
+    const line = () => row().getByRole('status').textContent
+    await waitFor(() => expect(line()).not.toBe(ENROLLMENT_RUNNING_MESSAGE))
+    const before = line()
+    await pressCheck(user)
+    expect(line()).toBe(before)
   })
 })
 
@@ -1582,7 +1637,7 @@ describe('DockerHostsCard add-host flow', () => {
     expect(updateHostCalls).toEqual([])
   })
 
-  it('closes on Close while a verification runs, keeps the host, and a failure that arrives later shows on the row and in a toast, with Finish setup to retry', async () => {
+  it('closes on Close while a verification runs, keeps the host, and a failure that arrives later shows on the row only, with Finish setup to retry', async () => {
     const user = setupUser()
     await startVerify(user)
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
@@ -1598,9 +1653,9 @@ describe('DockerHostsCard add-host flow', () => {
     expect(finishSetup().disabled).toBe(true)
 
     await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'late failure after close' })
-    const message = `${tlsFailureMessage('agent_unreachable', 'late failure after close')} ${RETRY_WITH_FINISH_SETUP}`
+    const message = tlsFailureMessage('agent_unreachable', 'late failure after close', RETRY_WITH_FINISH_SETUP)
     await waitFor(() => expect(hostRowLine()).toBe(message))
-    expect(toasts).toEqual([{ message, severity: 'error' }])
+    expect(toasts).toEqual([])
     expect(screen.queryByRole('dialog')).toBeNull()
 
     expect(finishSetup().disabled).toBe(false)
@@ -1722,7 +1777,7 @@ describe('DockerHostsCard add-host flow', () => {
       const user = setupUser()
       await startRefused(user)
       await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' })
-      await screen.findByText(tlsFailureMessage('agent_unreachable', 'ECONNREFUSED'))
+      await screen.findByText(tlsFailureGuidance('agent_unreachable', 'ECONNREFUSED').message)
       expect(screen.queryByText(ENROLLMENT_ALREADY_RUNNING_MESSAGE)).toBeNull()
       expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
@@ -2012,6 +2067,7 @@ describe('DockerHostsCard add-host flow', () => {
       expect(message.closest('[data-slot="field"]')).not.toBeNull()
       expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
       expect(screen.queryByText(/"agentUrl"/)).toBeNull()
+      expect(screen.queryAllByText(ENROLLMENT_START_FAILED_MESSAGE)).toHaveLength(0)
     } finally {
       errorSpy.mockRestore()
     }
@@ -2113,7 +2169,7 @@ describe('DockerHostsCard add-host flow', () => {
         await rotateTlsStartGate
       })
       await waitFor(() => expect(hostRowLine()).toBe(ENROLLMENT_START_FAILED_MESSAGE))
-      expect(toasts).toEqual([{ message: ENROLLMENT_START_FAILED_MESSAGE, severity: 'error' }])
+      expect(toasts).toEqual([])
       expect(errorSpy).toHaveBeenCalledTimes(1)
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(screen.queryAllByText('late throw after close').length).toBe(0)

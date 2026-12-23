@@ -1,6 +1,6 @@
 import type { AgentInventoryEntry, AgentRowFeedback, HostRunRefusalCode, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
-import { tlsFailureCopy, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
+import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 
 export const ENROLLMENT_RUNNING_MESSAGE = 'Enrolling a certificate. This usually takes under a minute.'
 export const ENROLLMENT_ALREADY_RUNNING_MESSAGE = 'A certificate is already being enrolled for this host. Wait for it to finish.'
@@ -13,8 +13,8 @@ export const VERIFY_ERRORED_MESSAGE = 'The verification stopped with an error be
 export const PENDING_HOST_INTERRUPTED_MESSAGE =
   'The dashboard restarted while this host was being verified, so the result was not recorded. Open Finish setup and verify again.'
 export const PENDING_HOST_ERRORED_MESSAGE = `${VERIFY_ERRORED_MESSAGE} Open Finish setup and verify again.`
-export const RETRY_WITH_ROTATE_TLS = "Use Rotate TLS on this host's row to try again."
-export const RETRY_WITH_FINISH_SETUP = 'Open Finish setup to try again.'
+export const RETRY_WITH_ROTATE_TLS = 'use Rotate TLS again'
+export const RETRY_WITH_FINISH_SETUP = 'open Finish setup again'
 
 export function tlsRotatedMessage(agentUrl: string): string {
   return `TLS certificate rotated for ${agentUrl}. The agent is now serving the new certificate.`
@@ -48,8 +48,8 @@ export function enrollmentRowFeedback(status: TlsEnrollmentStatus, host: Pick<Ag
     if (result.enrolledOverPlainHttp) return { severity: 'warning', message: enrolledOverPlainHttpMessage(result.agentUrl) }
     return { severity: 'success', message: tlsRotatedMessage(result.agentUrl) }
   }
-  const message = tlsFailureMessage(result.code, result.message)
-  if (result.code === 'plaintext_confirmation_required') return { severity: 'warning', message }
-  if (tlsFailureCopy(result.code).retryUseless) return { severity: 'error', message }
-  return { severity: 'error', message: `${message} ${host.pending ? RETRY_WITH_FINISH_SETUP : RETRY_WITH_ROTATE_TLS}` }
+  return {
+    severity: result.code === 'plaintext_confirmation_required' ? 'warning' : 'error',
+    message: tlsFailureMessage(result.code, result.message, host.pending ? RETRY_WITH_FINISH_SETUP : RETRY_WITH_ROTATE_TLS),
+  }
 }
