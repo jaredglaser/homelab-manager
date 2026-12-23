@@ -19,7 +19,7 @@ import {
   recoverInterruptedTlsEnrollments,
 } from '../handlers';
 import { TlsProvisionFailure, provisionHostTls } from '@/lib/services/agent-provisioning-service';
-import { enrolledOverPlainHttpMessage, enrollmentRowFeedback, hostVerifiedMessage, RETRY_WITH_ROTATE_TLS, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
+import { enrolledOverPlainHttpMessage, enrollmentRowFeedback, hostVerifiedMessage, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
@@ -463,7 +463,6 @@ describe('handleRotateHostTls', () => {
   });
 
   describe('against the real provisioning service', () => {
-    /** The scheme the agent serves. The other one gets no answer, and neither does an agent that is down. */
     type Serves = 'http:' | 'https:' | null;
 
     async function enroll(
@@ -508,7 +507,7 @@ describe('handleRotateHostTls', () => {
     it.each(['http://box:9090', 'https://box:9090'])('asks before it enrolls a verified host stored as %s whose agent serves plain HTTP, and pins nothing', async (agentUrl) => {
       const { storeCert, row } = await enroll({ agentUrl, status: 'unhealthy' }, 'http:');
       expect(storeCert).not.toHaveBeenCalled();
-      expect(row).toEqual({ severity: 'warning', message: tlsFailureMessage('plaintext_confirmation_required') });
+      expect(row).toEqual({ severity: 'warning', message: tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow') });
     });
 
     it('enrolls that host once confirmed, and tells the user to compare the fingerprint', async () => {
@@ -519,7 +518,7 @@ describe('handleRotateHostTls', () => {
 
     it('says an agent that is down could not be reached, instead of claiming that it serves plain HTTP', async () => {
       const { row } = await enroll({ agentUrl: 'https://box:9090', status: 'unhealthy' }, null);
-      expect(row).toEqual({ severity: 'error', message: `${tlsFailureMessage('agent_unreachable')} ${RETRY_WITH_ROTATE_TLS}` });
+      expect(row).toEqual({ severity: 'error', message: tlsFailureMessage('agent_unreachable', 'verifiedRow') });
     });
 
     it('enrolls over HTTPS when a wizard left open verifies a host that was verified in another tab', async () => {

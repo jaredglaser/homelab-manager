@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { RoleRequirement } from '@/hooks/useAuth'
+import { shownHealthFailure } from '@/lib/hosts/agent-inventory'
 import type { AgentInventoryEntry, AgentInventoryStatus, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import { hostFailureDetail, hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
@@ -144,6 +145,7 @@ export interface DockerHostRowProps {
   isRemoving: boolean
   isEnrolling: boolean
   feedback: AgentRowFeedback | undefined
+  failuresInDialog: boolean
   needsZfsNode: boolean
   onUpdate: () => void
   onHealthCheck: () => void
@@ -168,7 +170,8 @@ export default function DockerHostRow({
   isChecking,
   isRemoving,
   isEnrolling,
-  feedback,
+  feedback: hostFeedback,
+  failuresInDialog,
   needsZfsNode,
   onUpdate,
   onHealthCheck,
@@ -179,8 +182,10 @@ export default function DockerHostRow({
   onFinishSetup,
 }: Readonly<DockerHostRowProps>) {
   const busy = isChecking || isRemoving || isEnrolling
-  // An update and an enrollment both restart the agent, so one running would fail the other.
   const cannotEnroll = busy || isUpdating
+  const failed = hostFeedback?.severity === 'error'
+  const feedback = failed && failuresInDialog ? undefined : hostFeedback
+  const healthFailure = failed || failuresInDialog ? null : shownHealthFailure(agent)
   return (
     <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>
       <div className="flex flex-wrap items-center gap-3">
@@ -194,7 +199,7 @@ export default function DockerHostRow({
             {agent.agentOutOfDate && <UpdateAvailableBadge />}
           </div>
           <span className="text-xs font-mono text-muted-foreground block truncate">{agent.agentUrl}</span>
-          {agent.status !== 'online' && agent.failure && <AgentFailure failure={agent.failure} />}
+          {healthFailure && <AgentFailure failure={healthFailure} />}
           {needsZfsNode && (
             <p className="text-xs text-muted-foreground break-words" data-testid={`agent-zfs-moved-${agent.name}`}>{AGENT_ZFS_MOVED_MESSAGE}</p>
           )}

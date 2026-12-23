@@ -322,14 +322,12 @@ interface HostRun<Result> {
   settle: (startedAt: Date, settled: SettledRun<Result>, at: Date) => Promise<void>;
 }
 
-/** Claims the host for one run, starts it detached and returns. Only one run of either kind holds a host at a time. */
 async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: HostRun<Result>): Promise<HostRunStart> {
   const { what, staleAfterMs } = HOST_RUNS[run.kind];
   const now = deps.now ?? (() => new Date());
   const { name } = await requireHost(deps, hostId);
 
   const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  /** Null when nothing holds the host any more: the run in the way ended before the row was read again. */
   const tryClaim = async (): Promise<{ startedAt: Date; refusal?: HostRunRefusalCode } | null> => {
     const startedAt = now();
     const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
@@ -344,7 +342,6 @@ async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: Host
   };
   let attempt: Awaited<ReturnType<typeof tryClaim>> = null;
   for (let tries = 0; !attempt && tries < MAX_CLAIM_ATTEMPTS; tries++) attempt = await tryClaim();
-  // A refusal here would name a run that never reports an end, and the page would wait for it.
   if (!attempt) throw new Error(`Could not claim ${name} for the ${what}: other runs kept starting and ending`);
   const { startedAt, refusal } = attempt;
   const at = startedAt.toISOString();
@@ -354,13 +351,11 @@ async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: Host
   runDetached(async () => {
     let settled: SettledRun<Result>;
     try {
-      // Read again under the claim: a run that ended just before it may have verified the host or moved its address.
       settled = { state: 'done', result: await run.execute(await requireHost(deps, hostId)) };
     } catch (err) {
       console.error(`[hosts] The ${what} on ${name} crashed:`, err);
       settled = { state: 'errored' };
     }
-    // The page tells this run's end from an earlier result by its time, so a run that fails at once must not end in the millisecond it started.
     await settleRun({ sleep: deps.sleep, hostName: name, what, staleAfterMs }, () =>
       run.settle(startedAt, settled, new Date(Math.max(now().getTime(), startedAt.getTime() + 1))),
     );
@@ -397,7 +392,6 @@ async function settleRun(
   }
 }
 
-/** The enrollment itself reports on the host row. `at` orders this answer against the row's own `at`. */
 export type RotateHostTlsResult = { hostId: number; at: string } & (
   | { started: true }
   | { started: false; code: HostRunRefusalCode }
@@ -412,15 +406,7 @@ export type RotateHostTlsDeps = HostRunDeps & {
   ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean }>;
 };
 
-/**
- * Starts TLS provisioning for a host and returns: the Add Host wizard's first contact, or a re-run
- * for an enrolled host. The run can take minutes, longer than a reverse proxy holds a silent request
- * open, so its result is recorded on the host row and reaches the page on the inventory channel.
- *
- * An explicit `agentUrl` re-points the host: provisioning runs against it, and only a successful run
- * (which flips the URL to https) is persisted. A failed attempt never writes, so a bad address cannot
- * clobber a working one, and it leaves the host record and its enrolled keypair untouched.
- */
+/** An explicit `agentUrl` re-points the host and is stored only after a successful run, so a bad address cannot clobber a working one. */
 export async function handleRotateHostTls(
   deps: RotateHostTlsDeps,
   data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
@@ -434,7 +420,6 @@ export async function handleRotateHostTls(
   return { hostId: data.hostId, ...start };
 }
 
-/** Expected failures are the run's result, so the row maps a code to its fix instead of matching on prose. A bug still throws. */
 async function runTlsEnrollment(
   deps: RotateHostTlsDeps,
   host: ManagedHost,
@@ -450,7 +435,6 @@ async function runTlsEnrollment(
     // The manager has no keypair to sign with, which is the one failure that names a control in the UI.
     const code = err instanceof TlsProvisionFailure ? err.code : err instanceof MissingAgentKeypairError ? 'no_keypair' : null;
     if (code === null || !(err instanceof Error)) throw err;
-    // The row's copy leaves the detail out for most codes, so this line is the only place it shows.
     console.error(`[hosts] The certificate enrollment on ${host.name} failed, ${code}: ${singleLine(err.message)}`);
     return { ok: false, code, message: err.message };
   }
@@ -661,7 +645,6 @@ export async function recoverInterruptedAgentUpdates(
   if (ids.length > 0) console.info(`[Server] Marked ${ids.length} agent update(s) interrupted by the restart`);
 }
 
-/** Startup step, for the same reason as agent updates. An interrupted enrollment may have left the agent on a certificate the manager never stored. */
 export async function recoverInterruptedTlsEnrollments(
   repo: Pick<HostRepository, 'interruptTlsEnrollments'>,
   processStartedAt: Date,

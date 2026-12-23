@@ -1,6 +1,6 @@
 import { describe, it, expect, spyOn } from 'bun:test';
 import { join } from 'node:path';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, openAgentWebSocket, readBoundedBodyResult, toPlainHttpUrl, type AgentTlsContext, AgentTlsPinMissingError } from '../agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, openAgentWebSocket, readBoundedBodyResult, servesUnverifiableCert, toPlainHttpUrl, type AgentTlsContext, AgentTlsPinMissingError } from '../agent-http';
 
 const PROBE_PATH = join(import.meta.dir, '../../test/agent-http-loopback-probe.ts');
 
@@ -123,6 +123,25 @@ describe('isMissingPinError', () => {
     expect(isMissingPinError(new Error('No pinned TLS certificate for this HTTPS agent URL'))).toBe(false);
     expect(isMissingPinError(new Error('ECONNREFUSED'))).toBe(false);
     expect(isMissingPinError('No pinned TLS certificate')).toBe(false);
+  });
+});
+
+describe('servesUnverifiableCert', () => {
+  it('asks once with certificate checks on, without the credentials in the URL', async () => {
+    const calls: Array<{ url: string; init: unknown }> = [];
+    const refuses = (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return Promise.reject(Object.assign(new TypeError('x'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }));
+    };
+    expect(await servesUnverifiableCert('https://user:secret@agent.lan:9090', refuses)).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('https://agent.lan:9090/');
+    expect(calls[0].init).toMatchObject({ redirect: 'manual', tls: { rejectUnauthorized: true } });
+  });
+
+  it('says no for an answer over a certificate that verifies, and for a failure that is not about a certificate', async () => {
+    expect(await servesUnverifiableCert('https://agent.lan:9090', () => Promise.resolve(new Response()))).toBe(false);
+    expect(await servesUnverifiableCert('https://agent.lan:9090', () => Promise.reject(Object.assign(new TypeError('x'), { code: 'ECONNRESET' })))).toBe(false);
   });
 });
 

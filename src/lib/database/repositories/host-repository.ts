@@ -57,7 +57,6 @@ export type SettledRun<Result> = { state: 'done'; result: Result } | { state: 'e
 export type SettledAgentUpdate = SettledRun<AgentUpdateResult>;
 export type SettledTlsEnrollment = SettledRun<TlsEnrollmentResult>;
 
-/** Per kind of run, the time a running row must have started at or after to have a live run behind it. */
 export interface RunsLiveSince {
   agentUpdate: Date;
   tlsEnrollment: Date;
@@ -215,10 +214,7 @@ export class HostRepository {
     }
   }
 
-  /**
-   * False when an update or an enrollment is already running on the host. Both restart the agent, and the claim is what keeps a
-   * second request from reaching it. A running row older than `liveSince` has no live run behind it and holds nothing.
-   */
+  /** False when an update or an enrollment is already running on the host. A running row older than `liveSince` has no live run behind it and is taken over. */
   async claimAgentUpdate(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean> {
     const result = await this.pool.query<HostIdRow>(
       `UPDATE managed_hosts SET agent_update_state = 'running', agent_update_result = NULL, agent_update_at = $2
@@ -255,7 +251,6 @@ export class HostRepository {
     return ids;
   }
 
-  /** Refused and taken over on the same terms as claimAgentUpdate. */
   async claimTlsEnrollment(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean> {
     const result = await this.pool.query<HostIdRow>(
       `UPDATE managed_hosts SET tls_enrollment_state = 'running', tls_enrollment_result = NULL, tls_enrollment_at = $2
@@ -269,7 +264,6 @@ export class HostRepository {
     return true;
   }
 
-  /** Ends only the enrollment that started at `startedAt`, so a late write never ends a newer one. */
   async settleTlsEnrollment(id: number, startedAt: Date, settled: SettledTlsEnrollment, at: Date): Promise<void> {
     const result = await this.pool.query<HostIdRow>(
       `UPDATE managed_hosts SET tls_enrollment_state = $3, tls_enrollment_result = $4::jsonb, tls_enrollment_at = $5

@@ -1,4 +1,4 @@
-import { agentFetch, isTlsUrl, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
+import { agentFetch, isTlsUrl, servesUnverifiableCert, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
@@ -15,7 +15,6 @@ const IP_LOOKUP_TIMEOUT_MS = 3000;
 /** Enroll involves two openssl invocations on the agent. 30s bounds a hung agent. */
 const ENROLL_TIMEOUT_MS = 30_000;
 
-/** The challenge runs no openssl, so an agent that is up answers it at once. */
 const CHALLENGE_TIMEOUT_MS = 10_000;
 
 /** Docker restart waits out the default 10s stop timeout. 30s leaves slack for the start and the response. */
@@ -113,10 +112,8 @@ async function runProvisionHostTls(
   }
   const pin = deps.caCertPem ?? null;
   const httpsUrl = toHttpsAgentUrl(parsed);
-  // HTTPS is tried first, then its plain-HTTP sibling. An agent serving no certificate listens on that
-  // scheme, and a pin the manager no longer holds cannot reach either one, so whichever answers is the
-  // one that enrolls. With no pin held, the HTTPS attempt fails here and sends nothing.
-  const enrollmentCandidates = [httpsUrl, toPlainHttpUrl(parsed)];
+  // An agent serving no certificate listens on plain HTTP. With no pin held, the HTTPS attempt fails in the manager and sends nothing.
+  const enrollmentCandidates: [string, string] = [httpsUrl, toPlainHttpUrl(parsed)];
   // A URL like http://[::1]:9090 carries brackets in hostname. SANs take the bare literal.
   const hostname = parsed.hostname.replace(/^\[(.+)\]$/, '$1');
   const fetchFn = deps.fetchFn ?? fetch;
@@ -158,17 +155,16 @@ async function runProvisionHostTls(
       // Store the pin only after the https probe proves the agent serves the
       // new certificate, so a failed rotation never leaves the DB pin pointing
       // at a certificate the agent is not serving.
-      await wrapFailure('store_failed', 'the certificate could not be stored', () => deps.storeCert(hostName, certPem));
+      try {
+        await deps.storeCert(hostName, certPem);
+      } catch (err) {
+        throw new TlsProvisionFailure('store_failed', `Reason: ${err instanceof Error ? err.message : String(err)}`);
+      }
       return { agentUrl: httpsUrl, certPem, enrolledOverPlainHttp };
     }
   }
 
-  throw new TlsProvisionFailure(
-    'poll_timeout',
-    `TLS provisioning failed: the agent did not serve the new certificate over HTTPS within the retry window (${lastResult.error}). `
-      + 'If the agent could not restart itself (no Docker capability, or an agent version too old to self-restart), '
-      + 'restart it manually (docker restart hlm-agent on the agent host) and retry provisioning.',
-  );
+  throw new TlsProvisionFailure('poll_timeout', `Last health check: ${lastResult.error}`);
 }
 
 function buildSans(hostname: string, ip: string | null): string[] {
@@ -208,10 +204,7 @@ async function fetchChallenge(
     throwIfRedirected(response, baseUrl, 'enrollment challenge');
     await throwIfNotAnswering(response, baseUrl, 'enrollment challenge');
     const detail = await readErrorDetail(response);
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS enrollment failed: the agent refused the enrollment challenge (${detail.message}).`,
-    );
+    throw refusedStep('Enrollment challenge', detail);
   }
   const unread = response.clone();
   const body = (await response.json().catch(() => null)) as { nonce?: unknown; tlsConfigured?: unknown } | null;
@@ -219,7 +212,7 @@ async function fetchChallenge(
     await throwIfNotAnswering(unread, baseUrl, 'enrollment challenge');
     throw new TlsProvisionFailure(
       'unexpected_agent_response',
-      'TLS enrollment failed: the agent returned no usable enrollment challenge.',
+      'Enrollment challenge: no usable challenge came back.',
     );
   }
   if (body.tlsConfigured === false) {
@@ -239,8 +232,7 @@ async function enrollCert(
   fetchFn: typeof fetch,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean }> {
   const nonce = await fetchChallenge(baseUrl, deps, fetchFn);
-  // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
-  // confirmation before anything is signed or changed, whichever address the host is stored with.
+  // A plaintext enrollment trusts whatever certificate comes back, so it is confirmed before anything is signed or changed.
   if (!isTlsUrl(baseUrl) && !deps.allowPlaintextEnrollment) {
     throw new TlsProvisionFailure(
       'plaintext_confirmation_required',
@@ -274,10 +266,7 @@ async function enrollCert(
     const detail = await readErrorDetail(response);
     // The agent names the failure now, so the manager no longer guesses from the status code: a 500
     // used to read as a rejected request, and a 4xx as a refusal, whatever had actually gone wrong.
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS enrollment failed: ${detail.message}`,
-    );
+    throw refusedStep('Enrollment request', detail);
   }
   const body = (await response.json().catch(() => null)) as
     | { certPem?: unknown; selfRestartScheduled?: unknown }
@@ -340,10 +329,7 @@ async function requestRestart(
           + '(docker restart hlm-agent on the agent host) and retry provisioning.',
       );
     }
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS restart failed: the agent rejected the restart request (${detail.message}).`,
-    );
+    throw refusedStep('Restart request', detail);
   }
 }
 
@@ -405,17 +391,6 @@ function isWorthRetrying(candidate: string, cause: unknown): boolean {
   return isTlsUrl(candidate) ? isTransientEnrollmentFailure(cause) : isConnectionRefused(cause);
 }
 
-async function wrapFailure(code: TlsFailureCode, reason: string, fn: () => Promise<void>): Promise<void> {
-  try {
-    await fn();
-  } catch (err) {
-    throw new TlsProvisionFailure(
-      code,
-      `TLS provisioning failed: ${reason} (${err instanceof Error ? err.message : err}).`,
-    );
-  }
-}
-
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 function throwIfRedirected(response: Response, baseUrl: string, step: string): void {
@@ -443,6 +418,11 @@ interface AgentErrorDetail {
   code?: TlsFailureCode;
 }
 
+/** The step is named only for an error without a known code: a known code has its own words for it. */
+function refusedStep(step: string, { code, message }: AgentErrorDetail): TlsProvisionFailure {
+  return code ? new TlsProvisionFailure(code, message) : new TlsProvisionFailure('unexpected_agent_response', `${step}: ${message}`);
+}
+
 async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
   const raw = await response.text().catch(() => '');
   try {
@@ -463,7 +443,7 @@ async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
  * so a connection-shaped failure on one candidate means the other scheme is worth trying.
  */
 async function enrollAgainstCandidates(
-  candidates: string[],
+  candidates: [httpsUrl: string, plainHttpUrl: string],
   givenHttps: boolean,
   sans: string[],
   hostName: string,
@@ -473,16 +453,16 @@ async function enrollAgainstCandidates(
   pinHeld: boolean,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean; baseUrl: string }> {
   // A rotation restarts the agent for up to ~10s (docker stop + start), so an immediately following
-  // rotation can land inside that window and see the connection refused. Tries at 0, 2, 6 and 12s outlast it.
+  // rotation can land inside that window and see the connection refused.
   const ENROLL_RETRIES = 3;
   let sawUnverifiableCert = false;
+  let plainHttpFailure: AgentChannelError | null = null;
   for (const candidate of candidates) {
     for (let attempt = 0; ; attempt++) {
       try {
         const enrolled = await enrollCert(candidate, sans, hostName, deps, fetchFn);
         return { ...enrolled, baseUrl: candidate };
       } catch (err) {
-        // Another service on the plain-HTTP sibling says nothing about the stored https address, so the HTTPS failure stands.
         if (givenHttps && !isTlsUrl(candidate) && isNotTheAgent(err)) break;
         if (!(err instanceof AgentChannelError)) throw err;
         if (isServedCertUnverifiable(err.cause)) sawUnverifiableCert = true;
@@ -491,15 +471,18 @@ async function enrollAgainstCandidates(
           await sleepFn(2000 + attempt * 2000);
           continue;
         }
+        if (!isTlsUrl(candidate)) plainHttpFailure = err;
         break;
       }
     }
   }
   if (!pinHeld) {
-    throw new TlsProvisionFailure(
-      'pin_missing',
-      missingPinRecovery(hostName, candidates[candidates.length - 1] ?? 'the agent'),
-    );
+    // agentFetch refuses an HTTPS address without a pin, so nothing has connected to it yet.
+    const [httpsUrl] = candidates;
+    if (await servesUnverifiableCert(httpsUrl, fetchFn)) {
+      throw new TlsProvisionFailure('pin_missing', missingPinRecovery(hostName, httpsUrl));
+    }
+    if (plainHttpFailure) throw new TlsProvisionFailure('agent_unreachable', plainHttpFailure.message);
   }
   if (sawUnverifiableCert) {
     throw new TlsProvisionFailure(
@@ -516,11 +499,9 @@ async function enrollAgainstCandidates(
   );
 }
 
-/** A missing pin is the one failure retrying cannot fix: the agent is either down or serving a certificate the manager no longer holds. */
-function missingPinRecovery(hostName: string, plainHttpUrl: string): string {
-  return `The manager has no pinned certificate for host '${hostName}', and the enrollment could not be completed on ${plainHttpUrl}. `
-    + 'The agent is either not running, or serving HTTPS with a certificate the manager no longer holds. '
-    + 'If it is running, remove its certificate files on the host, restart it, then run Rotate TLS again. '
+function missingPinRecovery(hostName: string, httpsUrl: string): string {
+  return `The manager has no pinned certificate for host '${hostName}', and ${httpsUrl} serves one it cannot verify. `
+    + 'If that is the agent, remove its certificate files on the host, restart it, then run Rotate TLS again. '
     + 'See the agent TLS recovery steps in the self-hosting guide.';
 }
 

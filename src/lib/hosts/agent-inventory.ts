@@ -54,7 +54,6 @@ export const zAgentUpdateStatus = zRunStatus(zAgentUpdateResult);
 /** `at` is an ISO timestamp: when a running update started, or when it ended. */
 export type AgentUpdateStatus = z.infer<typeof zAgentUpdateStatus>;
 
-/** A run the dashboard started on a host and left in the background, as the host row stores it. */
 export type StoredRun<Result> =
   | { state: 'running'; at: Date }
   | { state: 'done'; at: Date; result: Result }
@@ -72,7 +71,6 @@ export const zTlsEnrollmentResult = z.union([
     ok: z.literal(true),
     agentUrl: z.string(),
     enrolledOverPlainHttp: z.boolean(),
-    /** True when the run verified a host that had never been verified, which the row words differently from a rotation. */
     firstVerification: z.boolean(),
   }),
   z.object({ ok: z.literal(false), code: z.enum(TLS_FAILURE_CODES), message: z.string() }),
@@ -80,7 +78,6 @@ export const zTlsEnrollmentResult = z.union([
 export type TlsEnrollmentResult = z.infer<typeof zTlsEnrollmentResult>;
 
 export const zTlsEnrollmentStatus = zRunStatus(zTlsEnrollmentResult);
-/** `at` is an ISO timestamp: when a running enrollment started, or when it ended. */
 export type TlsEnrollmentStatus = z.infer<typeof zTlsEnrollmentStatus>;
 
 export type StoredTlsEnrollment = StoredRun<TlsEnrollmentResult>;
@@ -88,7 +85,6 @@ export type StoredTlsEnrollment = StoredRun<TlsEnrollmentResult>;
 /** The longest enrollment is about 7 minutes (two addresses, four attempts of a 10 s and a 30 s call each, a 30 s restart, then eight polls), so a running row older than this belongs to no live enrollment. */
 export const TLS_ENROLLMENT_STALE_AFTER_MS = 15 * 60_000;
 
-/** Names the run that already holds the host. */
 export type HostRunRefusalCode = 'update_already_running' | 'enrollment_already_running';
 
 function wireRun<Result>(run: StoredRun<Result> | null, staleAfterMs: number, now: Date) {
@@ -119,6 +115,10 @@ export interface AgentInventoryEntry {
   enrollment: TlsEnrollmentStatus | null;
   /** ISO timestamp of the inventory pass that produced this entry. */
   checkedAt: string;
+}
+
+export function shownHealthFailure(agent: Pick<AgentInventoryEntry, 'status' | 'failure'>): AgentInventoryFailure | null {
+  return agent.status === 'online' ? null : agent.failure;
 }
 
 /** pg NOTIFY channel the worker fires after each inventory sweep; the server's broadcast service LISTENs on it. */

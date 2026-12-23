@@ -1,20 +1,13 @@
-import { useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createPendingHost, removeHost, checkHostHealth, updateHost, getHostPublicJwk, rotateHostKeypair } from '@/data/hosts/functions'
+import { createPendingHost, removeHost, updateHost, getHostPublicJwk, rotateHostKeypair } from '@/data/hosts/functions'
 import { DockerHostsCardView, type AddHostDialogState } from '@/components/hosts/DockerHostsCardView'
 import type { PendingHostState } from '@/components/hosts/AddHostWizard'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import { AGENTS_INVENTORY_QUERY_KEY, useAgentInventory } from '@/hooks/useAgentInventory'
-import {
-  ENROLLMENT_START_FAILED_MESSAGE,
-  VERIFY_ERRORED_MESSAGE,
-  VERIFY_INTERRUPTED_MESSAGE,
-  enrollmentRowFeedback,
-  type EndedTlsEnrollment,
-} from '@/lib/hosts/enrollment-feedback'
+import { ENROLLMENT_START_FAILED_MESSAGE, VERIFY_ERRORED_MESSAGE, VERIFY_INTERRUPTED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
 import { useToast } from '@/hooks/toastAtom'
 import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import {
   HOST_CREATE_FAILED_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
@@ -34,7 +27,6 @@ export default function DockerHostsCard() {
   const hosts = inventory.agents
   const [addDialog, setAddDialog] = useState<AddHostDialogState | null>(null)
   const addDialogOpensRef = useRef(0)
-  const [checkingHostIds, setCheckingHostIds] = useState<Set<number>>(new Set())
   const { showToast } = useToast()
   const [pendingHost, setPendingHost] = useState<PendingHostState | null>(null)
   const [provisionError, setProvisionError] = useState<TlsFailureGuidance | null>(null)
@@ -91,20 +83,10 @@ export default function DockerHostsCard() {
     },
   })
 
-  const isHostPending = (hostId: number) => hosts.find((host) => host.id === hostId)?.pending ?? false
-
-  // A run on a host that was removed never reports an end. A list that has not loaded says nothing about its hosts.
   const isHostRemoved = (hostId: number) => !inventory.isLoading && !inventory.isError && !hosts.some((host) => host.id === hostId)
 
-  /** The toast a failed run owes the tab that started it. The row's line says the same in every tab. */
-  const toastFailedEnrollment = (hostId: number, end: EndedTlsEnrollment) => {
-    if (end.state === 'interrupted') return
-    const feedback = enrollmentRowFeedback(end, { pending: isHostPending(hostId) })
-    if (feedback.severity === 'error') showToast(feedback.message, 'error')
-  }
-
-  // Each Verify gets a generation, so a run the dialog no longer shows (closed, or run again) cannot act on it.
   const provisionGenerationRef = useRef(0)
+  useEffect(() => () => { provisionGenerationRef.current += 1 }, [])
 
   async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
     const generation = ++provisionGenerationRef.current
@@ -118,12 +100,13 @@ export default function DockerHostsCard() {
     } catch (err) {
       settle()
       const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: ENROLLMENT_START_FAILED_MESSAGE })
-      if (refusal.field !== null) return refusal
+      if (refusal.field !== null) {
+        if (!shown()) showToast(refusal.message, 'error')
+        return refusal
+      }
       if (shown()) setProvisionError({ message: refusal.message, retryUseless: true })
-      else showToast(refusal.message, 'error')
       return null
     }
-    // An enrollment that already holds the host verifies the same host, so its end is what this dialog waits for too.
     if (!start.started) {
       settle()
       if (shown()) setProvisionError({ message: start.refusal, retryUseless: true })
@@ -131,15 +114,9 @@ export default function DockerHostsCard() {
     }
     void start.ended.then((end) => {
       settle()
-      if (end === null) {
-        if (shown()) setProvisionError(null)
-        return
-      }
-      if (!shown()) {
-        if (start.started) toastFailedEnrollment(hostId, end)
-        return
-      }
-      if (end.state === 'interrupted') setProvisionError({ message: VERIFY_INTERRUPTED_MESSAGE, retryUseless: false })
+      if (!shown()) return
+      if (end === null) setProvisionError(null)
+      else if (end.state === 'interrupted') setProvisionError({ message: VERIFY_INTERRUPTED_MESSAGE, retryUseless: false })
       else if (end.state === 'errored') setProvisionError({ message: VERIFY_ERRORED_MESSAGE, retryUseless: false })
       else if (!end.result.ok) setProvisionError(tlsFailureGuidance(end.result.code, end.result.message))
       else closeAddDialog()
@@ -152,7 +129,7 @@ export default function DockerHostsCard() {
     try {
       start = await inventory.onEnroll(host.id, { acceptPlaintextEnrollment })
     } catch (err) {
-      showToast(serverFnErrorMessage(err, ENROLLMENT_START_FAILED_MESSAGE), 'error')
+      console.error(err)
       return
     }
     if (!start.started) {
@@ -160,13 +137,11 @@ export default function DockerHostsCard() {
       return
     }
     const end = await start.ended
-    // A plaintext enrollment trusts whatever certificate comes back, so the operator is asked before anything changes.
     if (end.state === 'done' && !end.result.ok && end.result.code === 'plaintext_confirmation_required') {
       setPlaintextQuestions((prev) => [...prev, { id: host.id, name: host.name, askedAt: end.at }])
-    } else toastFailedEnrollment(host.id, end)
+    }
   }
 
-  // A question stands only while its host's row still shows the result that raised it: another tab may have answered it, or removed the host.
   const plaintextConfirmHost = plaintextQuestions.find(({ id, askedAt }) => hosts.find((host) => host.id === id)?.enrollment?.at === askedAt) ?? null
   const dropPlaintextQuestion = (hostId: number) => setPlaintextQuestions((prev) => prev.filter(({ id }) => id !== hostId))
 
@@ -225,27 +200,6 @@ export default function DockerHostsCard() {
     },
   })
 
-  const healthMutation = useMutation({
-    mutationFn: (hostId: number) => {
-      setCheckingHostIds(prev => new Set(prev).add(hostId))
-      return checkHostHealth({ data: { hostId } })
-    },
-    onSuccess: (result, hostId) => {
-      setCheckingHostIds(prev => { const next = new Set(prev); next.delete(hostId); return next })
-      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-      if (result.healthy) {
-        showToast(`Host is healthy${result.version ? ` (v${result.version})` : ''}`, 'success')
-      } else {
-        showToast(hostFailureMessage(result.code, result.message), 'error')
-      }
-    },
-    onError: (err: unknown, hostId: number) => {
-      setCheckingHostIds(prev => { const next = new Set(prev); next.delete(hostId); return next })
-      const message = err instanceof Error ? err.message : 'Health check failed'
-      showToast(message, 'error')
-    },
-  })
-
   const createHost = (name: string, capabilities: { docker: boolean }, resumeHostId?: number) => {
     const stale = pendingHost && isStillPending(pendingHost) && pendingHost.name !== name ? pendingHost : null
     return createHostMutation.mutateAsync({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId }).then(
@@ -263,7 +217,7 @@ export default function DockerHostsCard() {
     setAddDialog({ key: addDialogOpensRef.current, resume })
   }
 
-  // Closing keeps a half-set-up host, which its row can finish or remove. Forgetting it here stops the next host added from replacing it as a rename.
+  // Forgetting the host here stops the next host added from replacing it as a rename.
   const closeAddDialog = () => {
     provisionGenerationRef.current += 1
     setVerifyingHostId(null)
@@ -313,8 +267,8 @@ export default function DockerHostsCard() {
         })
       }
       isUpdating={updateMutation.isPending}
-      onHealthCheck={(hostId) => healthMutation.mutate(hostId)}
-      checkingHostIds={checkingHostIds}
+      onHealthCheck={(hostId) => inventory.onCheck(hostId)}
+      checkingHostIds={inventory.checkingHostIds}
       onViewKeypair={(hostId) => {
         setKeypairJwkJson(null)
         viewKeypairMutation.mutate(hostId)

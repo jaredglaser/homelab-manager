@@ -148,7 +148,6 @@ export default function AddHostWizard({
     if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
-  // The dialog is busy while the host is created, which disables every button here, so none checks isCreating itself.
   function layout(body: ReactNode, primary: ReactNode) {
     return (
       <>

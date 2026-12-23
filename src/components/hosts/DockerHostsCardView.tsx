@@ -33,7 +33,7 @@ export interface DockerHostsCardViewProps {
   onRetry: () => void
   updatingHostIds: ReadonlySet<number>
   enrollingHostIds: ReadonlySet<number>
-  feedbackByHost: Record<number, AgentRowFeedback>
+  feedbackByHost: Partial<Record<number, AgentRowFeedback>>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
   onUpdateAgent: (hostId: number) => void
@@ -53,7 +53,7 @@ export interface DockerHostsCardViewProps {
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
   onHealthCheck: (hostId: number) => void
-  checkingHostIds: Set<number>
+  checkingHostIds: ReadonlySet<number>
   onViewKeypair: (hostId: number) => void
   keypairLoading: boolean
   onRotateKeypair: (hostId: number) => void
@@ -62,7 +62,6 @@ export interface DockerHostsCardViewProps {
   /** Absent when the host has no pinned certificate to fingerprint. */
   keypairFingerprint?: string | null
   onRotateTls: (host: AgentInventoryEntry) => void
-  /** The host whose agent answered Rotate TLS over plain HTTP, waiting for the operator's answer. */
   plaintextConfirmHost: { id: number; name: string } | null
   onConfirmPlaintextEnrollment: (host: { id: number; name: string }) => void
   onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void
@@ -279,6 +278,7 @@ export function DockerHostsCardView({
               isRemoving={removingHostId === agent.id}
               isEnrolling={enrollingHostIds.has(agent.id)}
               feedback={feedbackByHost[agent.id]}
+              failuresInDialog={pendingHost?.id === agent.id}
               needsZfsNode={zfsNodes !== null && agentNeedsZfsNode(agent, zfsNodes)}
               onUpdate={() => onUpdateAgent(agent.id)}
               onHealthCheck={() => onHealthCheck(agent.id)}

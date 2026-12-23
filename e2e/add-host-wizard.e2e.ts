@@ -76,7 +76,7 @@ test('a host name the server says is taken returns the wizard to the name, clear
   await expect(name).toHaveValue('dev-box');
 });
 
-async function failVerify(page: Page, code: 'pin_missing' | 'internal_error', message: string): Promise<Locator> {
+async function failVerify(page: Page, code: 'pin_missing' | 'poll_timeout', message: string): Promise<Locator> {
   const dialog = await openVerifyStep(page, { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } });
   await dialog.getByRole('button', { name: 'Verify connection' }).click();
   await expect(dialog.getByRole('button', { name: 'Re-run provisioning' })).toBeEnabled();
@@ -92,11 +92,11 @@ test.describe('at phone width', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
   test('a Verify failure scrolls into view whole', async ({ page }) => {
-    expect(await alertPosition(await failVerify(page, 'pin_missing', 'no pin'))).toEqual({ scrolled: true, cutOff: 0, sideways: 0 });
+    expect(await alertPosition(await failVerify(page, 'poll_timeout', 'no answer on port 9090, '.repeat(8)))).toEqual({ scrolled: true, cutOff: 0, sideways: 0 });
   });
 
   test('an agent error without spaces wraps inside the dialog and the host row', async ({ page }) => {
-    const body = await failVerify(page, 'internal_error', 'x'.repeat(400));
+    const body = await failVerify(page, 'poll_timeout', 'x'.repeat(400));
     expect((await alertPosition(body)).sideways).toBe(0);
     await page.keyboard.press('Escape');
     const row = page.getByTestId('agent-row-dev-box');

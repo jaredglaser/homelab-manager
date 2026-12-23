@@ -63,6 +63,7 @@ function makeProps(overrides?: Partial<DockerHostRowProps>): DockerHostRowProps 
     isRemoving: false,
     isEnrolling: false,
     feedback: undefined,
+    failuresInDialog: false,
     needsZfsNode: false,
     onUpdate: mock(() => undefined),
     onHealthCheck: mock(() => undefined),
@@ -283,6 +284,21 @@ describe('DockerHostRow', () => {
   ] as const)('colours a %s line under the row with %s', (severity, colour) => {
     render(<DockerHostRow {...makeProps({ feedback: { severity, message: 'A line about this host.' } })} />)
     expect(screen.getByRole('status').className.split(' ')).toContain(colour)
+  })
+
+  it.each([
+    ['info', true],
+    ['success', true],
+    ['warning', true],
+    ['error', false],
+  ] as const)('with a line of severity %s, shows the health text: %p', (severity, shown) => {
+    render(<DockerHostRow {...makeProps({
+      agent: makeAgent({ status: 'offline', failure: { code: 'offline', message: 'probe detail 4711' } }),
+      feedback: { severity, message: 'the line' },
+    })} />)
+    expect(screen.queryAllByText(/^The host did not answer the health check\./)).toHaveLength(shown ? 1 : 0)
+    expect(screen.queryAllByText('probe detail 4711')).toHaveLength(shown ? 1 : 0)
+    expect(screen.getByRole('status').textContent).toBe('the line')
   })
 
   it('shows the update feedback under the row', () => {

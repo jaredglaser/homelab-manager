@@ -1695,9 +1695,6 @@
     }
   },
   "src/lib/clients/agent-http.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/return-await": {
       "count": 2
     }
@@ -2498,7 +2495,7 @@
   },
   "src/lib/services/__tests__/agent-provisioning-service.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 16
+      "count": 13
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
@@ -2526,7 +2523,7 @@
       "count": 1
     },
     "@typescript-eslint/restrict-template-expressions": {
-      "count": 4
+      "count": 3
     },
     "@typescript-eslint/return-await": {
       "count": 1

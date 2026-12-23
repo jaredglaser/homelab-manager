@@ -65,7 +65,6 @@ const mockHosts: readonly HostListItem[] = [
 
 let nextMockId = mockHosts.length + 1;
 
-/** Hosts added in this session. One joins the demo inventory once its verification has started, so the wizard has a row to follow. */
 const mockCreatedHosts = new Map<number, HostListItem>();
 
 export async function createPendingHost(data: {
@@ -208,7 +207,6 @@ export async function updateAgent(data: {
 
 export const MOCK_TLS_ENROLLMENT_MS = 1500;
 
-/** Mirrors handleRotateHostTls: the answer only says the run started, and its end arrives on the inventory topic. */
 export async function rotateHostTls(data: {
   hostId: number;
   agentUrl?: string;

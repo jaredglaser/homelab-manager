@@ -18,7 +18,8 @@ RUN --mount=type=cache,target=/root/.bun/install/cache,id=bun-${BUN_VERSION} \
 # Published images are copies: MIT/BSD/ISC require their copyright and license
 # notices to survive into the distribution, so generate them from the same
 # node_modules that ships (bunx pinned for a stable layer cache).
-RUN bunx license-checker-rseidelsohn@5.0.1 --plainVertical --out THIRD-PARTY-NOTICES.txt
+RUN bunx license-checker-rseidelsohn@5.0.1 --plainVertical --out THIRD-PARTY-NOTICES.txt && \
+    test -s THIRD-PARTY-NOTICES.txt
 EXPOSE 3000
 
 # Source stage - includes source code (worker/cleanup in production)
