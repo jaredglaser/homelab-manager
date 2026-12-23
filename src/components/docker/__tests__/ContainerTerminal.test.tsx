@@ -14,7 +14,7 @@ interface MockTerminalShape {
   resize: ReturnType<typeof mock>;
   cols: number;
   rows: number;
-  buffer: { active: { length: number; getLine: () => null; viewportY: number; cursorY: number } };
+  buffer: { active: { length: number; getLine: () => null; viewportY: number; baseY: number; cursorY: number } };
 }
 const mockTerminalInstances: MockTerminalShape[] = [];
 
@@ -32,7 +32,7 @@ mock.module('@xterm/xterm', () => ({
       resize = mock(() => {});
       cols = 80;
       rows = 24;
-      buffer = { active: { length: 0, getLine: () => null, viewportY: 0, cursorY: 0 } };
+      buffer = { active: { length: 0, getLine: () => null, viewportY: 0, baseY: 0, cursorY: 0 } };
       constructor(opts: Record<string, unknown>) {
         this.options = { ...opts };
         mockTerminalInstances.push(this);
@@ -42,7 +42,7 @@ mock.module('@xterm/xterm', () => ({
 }));
 
 mock.module('@xterm/addon-fit', () => ({
-  default: { FitAddon: class { fit = mock(() => {}); activate = mock(() => {}); } },
+  default: { FitAddon: class { fit = mock(() => {}); proposeDimensions = mock(() => ({ cols: 80, rows: 24 })); activate = mock(() => {}); } },
 }));
 
 mock.module('@xterm/xterm/css/xterm.css', () => ({}));

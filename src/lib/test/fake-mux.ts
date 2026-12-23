@@ -3,6 +3,7 @@ import type { MuxEventFrame, MuxDroppedFrame, MuxEventKind } from '@/lib/mux/pro
 
 export class FakeMuxConnection {
   readonly subscriptions = new Map<string, Set<MuxTopicHandlers>>();
+  readonly resubscribed: string[] = [];
   status: MuxStatus = { connected: false, error: null };
 
   subscribe(topic: string, handlers: MuxTopicHandlers): () => void {
@@ -17,6 +18,10 @@ export class FakeMuxConnection {
       set.delete(handlers);
       if (set.size === 0) this.subscriptions.delete(topic);
     };
+  }
+
+  resubscribe(topic: string): void {
+    if (this.subscriptions.has(topic)) this.resubscribed.push(topic);
   }
 
   subscribedTopics(): string[] {
