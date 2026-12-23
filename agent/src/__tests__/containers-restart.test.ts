@@ -1,4 +1,4 @@
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { handleContainerRestart, handleContainerStart, handleContainerStop } from '../routes/containers';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 import { zAgentContainerControlResponse, zAgentContainerRestartResponse } from '../types';
@@ -25,6 +25,26 @@ describe('handleContainerRestart', () => {
       // The background restart is kicked off before the response resolves, not awaited.
       expect(docker.getContainer).toHaveBeenCalledWith('hlm-agent');
       expect(restart).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test.each([
+    ['answers first when the agent is named by its ID', () => Promise.resolve({ Id: 'a'.repeat(64) }), 202],
+    ['awaits the restart of another container', () => Promise.resolve({ Id: 'b'.repeat(64) }), 200],
+    ['awaits the restart when its own container cannot be looked up', () => Promise.reject(new Error('docker busy')), 200],
+  ])('%s', async (name, inspect, status) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const restart = mock(() => Promise.resolve());
+    const docker = { getContainer: mock((id: string) => (id === 'hlm-agent' ? { inspect } : { restart })) };
+    process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
+    try {
+      const response = await handleContainerRestart(docker as never, 'a'.repeat(64), {} as Request);
+      expect(response.status).toBe(status);
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(docker.getContainer).toHaveBeenLastCalledWith('a'.repeat(64));
+      expect(errorSpy.mock.calls.join()).toBe(name.includes('looked up') ? "[containers] Could not look up the agent's own container 'hlm-agent':,docker busy" : '');
     } finally {
       cleanup();
     }

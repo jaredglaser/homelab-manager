@@ -1,4 +1,5 @@
 import type Dockerode from 'dockerode';
+import { inspectWithTimeout } from '../lib/agent-image';
 import { routeErrorBody } from '../lib/error-body';
 import type { AgentContainerControlResponse, AgentSelfRestartResponse } from '../types';
 
@@ -41,13 +42,24 @@ export function handleContainerStop(docker: Dockerode, containerId: string, _req
   return controlContainer(docker, containerId, 'stop');
 }
 
-export function handleContainerRestart(docker: Dockerode, containerId: string, _request: Request): Promise<Response> {
+async function isOwnContainer(docker: Dockerode, containerId: string): Promise<boolean> {
+  const ownName = process.env.AGENT_CONTAINER_NAME ?? 'hlm-agent';
+  if (containerId === ownName) return true;
+  try {
+    return (await inspectWithTimeout(docker, ownName)).Id === containerId;
+  } catch (err) {
+    console.error(`[containers] Could not look up the agent's own container '${ownName}':`, err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+export async function handleContainerRestart(docker: Dockerode, containerId: string, _request: Request): Promise<Response> {
   // Restarting our own container kills this process mid-response, so answer before the swap.
-  if (containerId === (process.env.AGENT_CONTAINER_NAME ?? 'hlm-agent')) {
+  if (await isOwnContainer(docker, containerId)) {
     void controlContainer(docker, containerId, 'restart').catch((err) => {
       console.error(`Self-restart of container '${containerId}' failed:`, err);
     });
-    return Promise.resolve(Response.json({ started: true } satisfies AgentSelfRestartResponse, { status: 202 }));
+    return Response.json({ started: true } satisfies AgentSelfRestartResponse, { status: 202 });
   }
-  return controlContainer(docker, containerId, 'restart');
+  return await controlContainer(docker, containerId, 'restart');
 }
