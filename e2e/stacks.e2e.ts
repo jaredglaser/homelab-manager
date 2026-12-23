@@ -59,6 +59,21 @@ test.describe('while the stacks repository is not in its folder', () => {
     });
   }
 
+  test('an open stack page stays, with the message once above it', async ({ page }) => {
+    await page.goto('/stacks/traefik');
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
+
+    await page.evaluate((rejection) => {
+      (window as typeof window & { __mockServerFnRejections?: unknown }).__mockServerFnRejections = {
+        listStacks: rejection,
+        getStackDetail: rejection,
+      };
+      window.dispatchEvent(new Event('visibilitychange'));
+    }, refusal);
+    await expect(page.getByRole('alert').filter({ hasText: 'stacks repository' })).toHaveCount(1);
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
+  });
+
   test('an action on an open page says that nothing was changed', async ({ page }) => {
     await rejectServerFn(page, 'triggerDeploy', refusal);
     await page.goto('/stacks/traefik');

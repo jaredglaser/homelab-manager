@@ -28,12 +28,12 @@ function StackEditorView() {
     )
   }
 
-  if (isStacksRepositoryMissing(error)) {
-    return <StacksRepositoryMissing isChecking={isFetching} onCheckAgain={() => { void refetch() }} />
-  }
+  const repositoryMissing = isStacksRepositoryMissing(error) && (
+    <StacksRepositoryMissing isChecking={isFetching} onCheckAgain={() => { void refetch() }} />
+  )
 
-  if (error || !detail) {
-    return (
+  if (!detail) {
+    return repositoryMissing || (
       <p className="text-sm opacity-70 py-8">
         {error ? `Failed to load: ${error.message}` : 'Stack not found in repository.'}
       </p>
@@ -42,5 +42,12 @@ function StackEditorView() {
 
   // Keyed by stackName so switching stacks mounts a fresh form (clean draft +
   // dirty baselines) instead of carrying the previous stack's edits over.
-  return <StackEditorForm key={stackName} stackName={stackName} detail={detail} />
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      {repositoryMissing}
+      <div className="min-h-0 flex-1">
+        <StackEditorForm key={stackName} stackName={stackName} detail={detail} />
+      </div>
+    </div>
+  )
 }

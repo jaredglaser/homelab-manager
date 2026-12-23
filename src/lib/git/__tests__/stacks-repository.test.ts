@@ -107,12 +107,19 @@ describe('stacks repository', () => {
         rmSync(branch);
         symlinkSync('main', branch);
       }],
+      ['its packed branches', async () => {
+        await seedOldRepository();
+        rmSync(join(repoPath, 'refs/heads/main'));
+        symlinkSync('packed-refs', join(repoPath, 'packed-refs'));
+      }],
       ['its ID file', async () => { await seedOldRepository(); symlinkSync('homelab-manager-id', idFile); }],
     ])('creates and records nothing when %s cannot be read, and logs why', async (_label, breakRepository) => {
       await breakRepository();
+      const hadBranch = existsSync(join(repoPath, 'refs/heads/main'));
       expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
 
       expect(recordedRepository.id).toBeNull();
+      expect(existsSync(join(repoPath, 'refs/heads/main'))).toBe(hadBranch);
       expect(errorSpy.mock.calls.flat().join(' ')).toMatch(/is not usable: .*(ELOOP|EEXIST)/);
     });
   });
