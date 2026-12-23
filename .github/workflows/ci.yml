@@ -47,6 +47,7 @@ jobs:
             dependencies:
               - 'package.json'
               - 'bun.lock'
+              - '.github/workflows/ci.yml'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -81,18 +82,15 @@ jobs:
         env:
           NODE_ENV: test
 
+      # The checker exits 0 when it stops before reading any package. Only the missing report shows it.
       - name: Check licenses
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
         run: |
-          bunx license-checker-rseidelsohn \
+          rm -f license-report.json
+          bunx license-checker-rseidelsohn@5.0.1 \
             --onlyAllow "MIT;ISC;BSD-3-Clause;BSD-2-Clause;Apache-2.0;MIT-0;Unlicense;MPL-2.0;OFL-1.1;Python-2.0;PSF-2.0;CC-BY-4.0;BlueOak-1.0.0;CC0-1.0;0BSD" \
-            --summary
-
-      - name: Generate license report
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
-        run: |
-          bunx license-checker-rseidelsohn --json > license-report.json
-          bunx license-checker-rseidelsohn --summary
+            --json --out license-report.json
+          test -s license-report.json
 
       - name: Upload license report
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
@@ -264,7 +262,8 @@ jobs:
           filters: |
             dependencies:
               - 'agent/package.json'
-              - 'bun.lock'
+              - 'agent/bun.lock'
+              - '.github/workflows/ci.yml'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -286,17 +285,12 @@ jobs:
       - name: Check licenses
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
         run: |
-          cd agent && bunx license-checker-rseidelsohn \
-            --excludePrivatePackages \
-            --onlyAllow "MIT;ISC;BSD-3-Clause;BSD-2-Clause;Apache-2.0;MIT-0;Unlicense;MPL-2.0;OFL-1.1;Python-2.0;PSF-2.0;CC-BY-4.0;BlueOak-1.0.0;CC0-1.0;0BSD" \
-            --summary
-
-      - name: Generate license report
-        if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
-        run: |
           cd agent
-          bunx license-checker-rseidelsohn --json > license-report.json
-          bunx license-checker-rseidelsohn --summary
+          rm -f license-report.json
+          bunx license-checker-rseidelsohn@5.0.1 \
+            --onlyAllow "MIT;ISC;BSD-3-Clause;BSD-2-Clause;Apache-2.0;MIT-0;Unlicense;MPL-2.0;OFL-1.1;Python-2.0;PSF-2.0;CC-BY-4.0;BlueOak-1.0.0;CC0-1.0;0BSD" \
+            --json --out license-report.json
+          test -s license-report.json
 
       - name: Upload license report
         if: github.event_name == 'push' || steps.changes.outputs.dependencies == 'true'
