@@ -21,6 +21,7 @@ export interface PostSuccessDeployRow {
   id: number;
   stack: string;
   host: string;
+  deployedSince: boolean;
 }
 
 export interface InsertDeployParams {
@@ -83,6 +84,7 @@ interface PostSuccessDeployQueryRow {
   id: number;
   stack: string;
   host: string;
+  deployed_since: boolean;
 }
 
 export class DeployRepository {
@@ -333,8 +335,12 @@ export class DeployRepository {
     kind: DeployPostSuccess,
   ): Promise<PostSuccessDeployRow[]> {
     const result = await this.pool.query<PostSuccessDeployQueryRow>(
-      `SELECT id, stack, host
-       FROM deploy_history
+      `SELECT id, stack, host, EXISTS (
+         SELECT 1 FROM deploy_history later
+         WHERE later.stack = removal.stack AND later.id > removal.id
+           AND later.status = 'succeeded' AND later.action <> 'teardown'
+       ) AS deployed_since
+       FROM deploy_history removal
        WHERE status IN ('succeeded', 'no_change')
          AND post_success = $1
        ORDER BY created_at DESC`,
@@ -344,6 +350,7 @@ export class DeployRepository {
       id: row.id,
       stack: row.stack,
       host: row.host,
+      deployedSince: row.deployed_since,
     }));
   }
 

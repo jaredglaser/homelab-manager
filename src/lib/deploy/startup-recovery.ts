@@ -100,8 +100,8 @@ export async function performStartupRecovery(
  * Finds rows where teardown succeeded with postSuccess='removeFromManifest'
  * but the stack is still in the manifest (process crashed between the
  * agent ACK and the manifest delete). Runs the manifest delete for each.
- * A finished row is cleared, also when its stack is already gone, so a later stack
- * with the same name is not removed.
+ * A finished row is cleared, also when its stack is already gone or was deployed again
+ * since, so a later stack with the same name is not removed.
  */
 async function sweepOrphanedManifestDeletes(
   repo: StartupRecoveryRepo,
@@ -122,7 +122,7 @@ async function sweepOrphanedManifestDeletes(
   let removed = 0;
   for (const row of orphaned) {
     try {
-      if (manifestStacks.has(row.stack)) {
+      if (manifestStacks.has(row.stack) && !row.deployedSince) {
         await stackRepoWriter.removeStackFromManifest(row.stack);
         manifestStacks.delete(row.stack);
         removed += 1;

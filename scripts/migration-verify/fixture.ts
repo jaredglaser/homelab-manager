@@ -353,6 +353,12 @@ export const NULL_INVARIANT_ROWS = {
   countLabel: 'managed_hosts/null-status',
 };
 
+export const FINISHED_REMOVAL = {
+  stack: 'ci-finished-removal',
+  openStack: 'ci-open-removal',
+  countLabel: 'deploy_history/finished-removal',
+};
+
 export const LEGACY_RESTART_DEPLOY = {
   stack: 'ci-legacy-restart',
   commitSha: 'a'.repeat(40),

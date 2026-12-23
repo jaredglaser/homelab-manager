@@ -192,6 +192,20 @@ describe('performStartupRecovery', () => {
       expect(repo.clearPostSuccess).toHaveBeenCalledWith(10);
     });
 
+    it('keeps a stack that was deployed again after the removal, and marks the removal as done', async () => {
+      const removal = { id: 10, stack: 'plex', host: 'home', deployedSince: true };
+      const repo = createRepo({ findSucceededPostSuccessDeploys: () => Promise.resolve([removal]) });
+      const removeStackFromManifest = mock(() => Promise.resolve({ commitSha: 'x' }));
+
+      await performStartupRecovery(repo, createWatchdog(), {
+        manifestReader: { listStackNames: () => Promise.resolve(new Set(['plex'])) },
+        stackRepoWriter: { removeStackFromManifest },
+      });
+
+      expect(removeStackFromManifest).not.toHaveBeenCalled();
+      expect(repo.clearPostSuccess).toHaveBeenCalledWith(10);
+    });
+
     it('continues after a per-stack failure, and leaves the failed one for the next start', async () => {
       const repo = createRepo({
         findSucceededPostSuccessDeploys: mock().mockResolvedValue([

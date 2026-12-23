@@ -38,6 +38,7 @@ const detail: StackDetail = {
   variableNames: [],
 };
 
+const listManagedHostNames = mock((): Promise<string[]> => Promise.resolve(['alpha']));
 const listStacks = mock((): Promise<StackSummary[]> => Promise.resolve([summary]));
 const untracked: StackDriftReport = {
   items: [{ kind: 'untracked', host: 'alpha', stack: 'grafana', agentComposeHash: 'hash' }],
@@ -57,7 +58,7 @@ mockModule<typeof StackFunctions>('@/data/stacks/functions', (real) => ({
   ...real,
   listStacks,
   getStackDetail,
-  listManagedHostNames: () => Promise.resolve(['alpha']),
+  listManagedHostNames,
   getDeployHistory: () => Promise.resolve([]),
   scanDrift,
 }));
@@ -101,6 +102,7 @@ function open(path: string) {
 async function refetchAll() {
   await act(async () => {
     await queryClient.refetchQueries({ queryKey: STACKS_QUERY_KEY });
+    await queryClient.refetchQueries({ queryKey: ['managed-host-names'] });
     await queryClient.refetchQueries({ queryKey: ['stack-detail'] });
   });
 }
@@ -111,6 +113,7 @@ function failBoth(failure: Error) {
 }
 
 function succeedBoth() {
+  listManagedHostNames.mockImplementation(() => Promise.resolve(['alpha']));
   listStacks.mockImplementation(() => Promise.resolve([summary]));
   getStackDetail.mockImplementation(() => Promise.resolve(detail));
   scanDrift.mockImplementation(() => Promise.resolve(noDrift));
@@ -179,10 +182,7 @@ describe('stack pages when a load fails', () => {
     expect(checkAgain()).toHaveLength(0);
   });
 
-  test.each([
-    ['/stacks', false],
-    ['/stacks/plex', true],
-  ])('%s stays on the failure when Check again meets a web container that is still starting', async (path, keepsForm) => {
+  test.each(['/stacks', '/stacks/plex'])('%s keeps a message and Check again when the web container is still starting', async (path) => {
     const user = setupUser();
     open(path);
     await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
@@ -195,8 +195,6 @@ describe('stack pages when a load fails', () => {
     await screen.findByText('Failed to load stacks: still starting');
 
     expect(checkAgain()).toHaveLength(1);
-    expect(screen.queryByText('Stacks Overview')).toBeNull();
-    expect(screen.queryByLabelText('compose') !== null).toBe(keepsForm);
   });
 
   test.each(['/stacks', '/stacks/plex'])('%s offers Check again when the first load fails', async (path) => {
@@ -209,6 +207,23 @@ describe('stack pages when a load fails', () => {
     await user.click(checkAgain()[0]);
     await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
     expect(checkAgain()).toHaveLength(0);
+  });
+
+  test.each<[string, (failure: Error) => void]>([
+    ['stack list', (failure) => { listStacks.mockImplementation(() => Promise.reject(failure)); }],
+    ['host names', (failure) => { listManagedHostNames.mockImplementation(() => Promise.reject(failure)); }],
+  ])('a loaded list and a typed stack name stay when loading the %s again fails', async (_label, failLoad) => {
+    const user = setupUser();
+    open('/stacks');
+    await user.click(await screen.findByRole('button', { name: 'New stack' }));
+    await user.type(await screen.findByLabelText('Stack Name'), 'grafana');
+
+    queryClient.setQueryDefaults(['managed-host-names'], { retry: false });
+    failLoad(new TaggedServerError('invalid_input', 'timeout'));
+    await refetchAll();
+    await screen.findByText('Failed to load stacks: timeout');
+    expect(screen.getByText('Stacks Overview')).toBeDefined();
+    expect(screen.getByLabelText<HTMLInputElement>('Stack Name').value).toBe('grafana');
   });
 
   test('Refresh in Stack Drift during an outage brings the list page to the message', async () => {

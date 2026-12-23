@@ -4,9 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { LogOut, Server, CircleUser } from 'lucide-react'
 import { Popover } from '@base-ui/react/popover'
 import { Button } from '@/components/ui/button'
-import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { listManagedHostNames, listStacks } from '@/data/stacks/functions'
-import { retryUnlessRefused } from '@/lib/errors/tagged-server-error'
+import { stacksQuery } from '@/components/stacks/stacks-query'
+import { listManagedHostNames } from '@/data/stacks/functions'
 import { getIconUrl } from '@/lib/utils/icon-resolver'
 import { SETTINGS_SECTIONS } from '@/components/header/nav-config'
 import type { MenuRouteKey } from '@/components/header/nav-config'
@@ -44,9 +43,7 @@ export function SettingsMenuContent() {
 export function StacksMenuContent() {
   const close = useContext(NavMenuCloseContext)
   const { data: stacks, isLoading, isError } = useQuery({
-    queryKey: STACKS_QUERY_KEY,
-    queryFn: () => listStacks(),
-    retry: retryUnlessRefused,
+    ...stacksQuery,
     staleTime: 30_000,
   })
 

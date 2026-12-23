@@ -30,7 +30,7 @@ export async function handleInfoRefs(
     return new Response('Invalid service', { status: 400 });
   }
 
-  const { stdout, stderr, exitCode } = await spawnGit([service, '--stateless-rpc', '--advertise-refs'], repoPath);
+  const { stdout, stderr, exitCode } = await spawnGit([service.replace('git-', ''), '--stateless-rpc', '--advertise-refs'], repoPath);
 
   if (exitCode !== 0) {
     console.error(`[GitServer] ${service} --advertise-refs failed:`, stderr);
@@ -130,7 +130,7 @@ async function runGitService(
   repoPath: string,
   input: Buffer,
 ): Promise<Response> {
-  const { stdout, stderr, exitCode } = await spawnGit([service, '--stateless-rpc'], repoPath, input);
+  const { stdout, stderr, exitCode } = await spawnGit([service.replace('git-', ''), '--stateless-rpc'], repoPath, input);
 
   if (exitCode !== 0) {
     console.error(`[GitServer] ${service} failed (exit ${exitCode}):`, stderr);
@@ -154,8 +154,7 @@ function spawnGit(
 ): Promise<{ stdout: ArrayBuffer; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
     // git refuses a repository owned by another user, which a restored clone or backup often is.
-    const trustOwner = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: repoPath };
-    const proc = spawn(args[0], [...args.slice(1), repoPath], { env: { ...process.env, ...trustOwner } });
+    const proc = spawn('git', ['-c', `safe.directory=${repoPath}`, ...args, repoPath]);
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];

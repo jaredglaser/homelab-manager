@@ -62,6 +62,7 @@ import {
   assertSchema,
   assertServiceKeyBackfill,
   assertAgentTlsCertificates,
+  assertFinishedRemovalCleared,
   assertNullInvariantRepair,
   assertReadInvariantConstraints,
   assertImageUpdateCheckExpansion,
@@ -82,7 +83,7 @@ import {
 import { Checks } from './checks';
 import { describeRestoreMode, droppedViews, migrationNumber, restoreModeRefusal, restoreModeResetCommand, restoreModeTurnedOn, ROLLUP_RULE_STARTS_AT, rollupProblems } from './rollup-ban';
 import type { DatabaseSetting, GovernedRollup, RestoreModeSetting, RollupSnapshot, RollupState } from './rollup-ban';
-import { LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY, ZFS_LEGACY } from './fixture';
+import { FINISHED_REMOVAL, LEGACY_RESTART_DEPLOY, NULL_INVARIANT_ROWS, ROLLUP_HISTORY, ZFS_LEGACY } from './fixture';
 import { createPool, poolConfig, recreateDatabase, waitForDatabase } from './db';
 import { seed, seedProxmoxRates } from './seed';
 
@@ -226,6 +227,9 @@ async function runUpgrade(): Promise<void> {
     await assertReadInvariantConstraints(pool, checks);
     if (before[LEGACY_RESTART_DEPLOY.countLabel] !== undefined) {
       await assertLegacyRestartDeploy(pool, checks);
+    }
+    if (FINISHED_REMOVAL.countLabel in before) {
+      await assertFinishedRemovalCleared(pool, checks);
     }
     if (before[NULL_INVARIANT_ROWS.countLabel] !== undefined) {
       await assertNullInvariantRepair(pool, checks);

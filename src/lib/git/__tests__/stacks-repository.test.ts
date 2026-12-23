@@ -1,7 +1,9 @@
 import { describe, it, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
+import git from 'isomorphic-git';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { commitFiles, getLog, initBareRepo, readFileFromRepo } from '@/lib/git/repo';
@@ -105,14 +107,37 @@ describe('stacks repository', () => {
       expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([head]);
     });
 
-    it('finishes a creation that a crash stopped before HEAD was written', async () => {
+    const branchFile = (name: string) => join(repoPath, 'refs/heads', name);
+    test.each<[string, () => void]>([
+      ['before HEAD', () => { rmSync(join(repoPath, 'HEAD')); rmSync(branchFile('main')); rmSync(join(repoPath, 'objects'), { recursive: true }); }],
+      ['before the branch', () => { rmSync(branchFile('main')); }],
+      ['while the branch was written', () => { writeFileSync(branchFile('main'), ''); }],
+    ])('creates the repository again when an earlier version stopped %s', async (_label, stop) => {
       await initBareRepo(repoPath);
-      rmSync(join(repoPath, 'HEAD'));
+      await commitFiles(repoPath, () => ({ files: [{ path: 'manifest.yaml', content: 'stacks: {}\n' }], message: 'Initialize', author }));
+      stop();
       await openStacksRepository();
+
       expect(await manifest()).toBe('stacks: {}\n');
+      expect(await getLog(repoPath)).toHaveLength(1);
+      expect(readId()).toBe(String(recordedRepository.id));
     });
 
-    const branchFile = (name: string) => join(repoPath, 'refs/heads', name);
+    it('leaves nothing in the folder when a creation stops halfway, and starts again on the next visit', async () => {
+      const building = `${repoPath}.new`;
+      await initBareRepo(building);
+      writeFileSync(join(building, 'left-by-a-crash'), '');
+      const writeCommit = spyOn(git, 'writeCommit').mockRejectedValueOnce(new Error('ENOSPC'));
+      expect(await failureOf(openStacksRepository())).toMatchObject(REFUSED);
+      writeCommit.mockRestore();
+      expect(existsSync(repoPath)).toBe(false);
+
+      await openStacksRepository();
+      expect(readdirSync(reposDir)).toEqual(['stacks.git']);
+      expect(existsSync(join(repoPath, 'left-by-a-crash'))).toBe(false);
+      expect(await getLog(repoPath)).toHaveLength(1);
+    });
+
     test.each<[string, (head: string) => void]>([
       ['an empty main', () => { writeFileSync(branchFile('main'), ''); }],
       ['an empty main beside an older packed one', (head) => {
@@ -126,6 +151,12 @@ describe('stacks repository', () => {
         rmSync(join(repoPath, 'objects'), { recursive: true });
         writeFileSync(join(repoPath, 'packed-refs'), `${head} refs/heads/master\n`);
       }],
+      ['a manifest that a partial clone left out', () => {
+        const oid = createHash('sha1').update(`blob ${PLEX_MANIFEST.length}\0${PLEX_MANIFEST}`).digest('hex');
+        rmSync(join(repoPath, 'objects', oid.slice(0, 2), oid.slice(2)));
+      }],
+      ['a repository in a subfolder', () => { renameSync(repoPath, `${repoPath}.tmp`); mkdirSync(repoPath); renameSync(`${repoPath}.tmp`, join(repoPath, 'stacks.git')); }],
+      ['a working clone', () => { renameSync(repoPath, `${repoPath}.tmp`); mkdirSync(repoPath); renameSync(`${repoPath}.tmp`, join(repoPath, '.git')); }],
       ['a main whose commit is gone', () => { rmSync(join(repoPath, 'objects'), { recursive: true }); }],
     ])('refuses history with %s, and changes and records nothing', async (_label, damage) => {
       damage(await seedOldRepository());
@@ -247,6 +278,11 @@ describe('stacks repository', () => {
       expect(await getLog(away)).toHaveLength(1);
     });
 
+    it('returns the result of a push that landed, also when the storage goes away right after it', async () => {
+      const landed = await changeStacksRepository(() => { renameSync(repoPath, away); return Promise.resolve('landed'); });
+      expect(landed).toBe('landed');
+    });
+
     it('stays the same repository when its history is replaced', async () => {
       const id = recordedRepository.id;
       rmSync(join(repoPath, 'refs/heads/main'));
@@ -290,7 +326,7 @@ describe('stacks repository', () => {
 });
 
 test('only the stacks repository module finds the folder, creates it or commits to it', async () => {
-  const seam = /\b(?:loadGitConfig|GIT_REPOS_DIR|initBareRepo|commitFiles|withRepoLock|writeRef)\b|stacks\.git\b|STACKS_REPO_NAME\}/;
+  const seam = /\b(?:loadGitConfig|GIT_REPOS_DIR|initBareRepo|commitFiles|withRepoLock|writeRef)\b|stacks\.git\b|STACKS_REPO_NAME(?:\}|\s*\+)/;
   const users: string[] = [];
   for await (const file of new Glob('{src,server,scripts}/**/*.{ts,tsx,js,mjs}').scan('.')) {
     if (/__tests__|src\/lib\/test\//.test(file)) continue;

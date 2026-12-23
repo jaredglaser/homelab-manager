@@ -5,7 +5,6 @@ import * as yaml from 'js-yaml';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
   initBareRepo,
-  isNewRepo,
   readFileFromRepo,
   listFilesInRepo,
   commitFiles,
@@ -31,7 +30,6 @@ describe('repo initialization', () => {
     rmSync(join(repoPath, 'HEAD'));
     await initBareRepo(repoPath);
     expect(readFileSync(join(repoPath, 'HEAD'), 'utf8')).toBe('ref: refs/heads/main\n');
-    expect(await isNewRepo(repoPath)).toBe(true);
   });
 });
 

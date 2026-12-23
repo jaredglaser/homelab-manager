@@ -44,6 +44,7 @@ import {
   sparseHourNaiveAverage,
   sparseHourRawAverage,
   BACKFILL_SENTINEL,
+  FINISHED_REMOVAL,
   LEGACY_RESTART_DEPLOY,
   NULL_INVARIANT_ROWS,
   UNIFY_COMPOSE,
@@ -768,6 +769,8 @@ export async function captureRowCounts(pool: Pool): Promise<RowCountSnapshot> {
     LEGACY_RESTART_DEPLOY.stack,
   ]);
   if (legacyRestarts > 0) snapshot[LEGACY_RESTART_DEPLOY.countLabel] = legacyRestarts;
+  const removals = await count(pool, 'SELECT count(*) FROM deploy_history WHERE stack = $1', [FINISHED_REMOVAL.stack]);
+  if (removals > 0) snapshot[FINISHED_REMOVAL.countLabel] = removals;
   return snapshot;
 }
 
@@ -1831,6 +1834,11 @@ export async function assertLegacyRestartDeploy(pool: Pool, checks: Checks): Pro
     typeof history === 'string' ? history : history.map(r => r.action).join(','),
     'deploy'
   );
+}
+
+export async function assertFinishedRemovalCleared(pool: Pool, checks: Checks): Promise<void> {
+  const open = await pool.query<{ stack: string }>('SELECT stack FROM deploy_history WHERE post_success IS NOT NULL');
+  checks.equal('only the unfinished removal stays marked', open.rows.map(r => r.stack).join(','), FINISHED_REMOVAL.openStack);
 }
 
 export async function assertNullInvariantRepair(pool: Pool, checks: Checks): Promise<void> {
