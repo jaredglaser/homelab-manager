@@ -11,7 +11,7 @@ const MESSAGE = 'The agent could not read these logs from Docker, retrying in th
 
 type MockWindow = Window & {
   __mockMuxTopicErrors?: string[];
-  __mockMuxClient: { send(data: string): void; close(): void };
+  __mockMux: { emit(topic: string, kind: string, payload: unknown): void; close(): void };
 };
 
 async function openLogs(page: Page) {
@@ -26,9 +26,9 @@ async function openLogs(page: Page) {
 }
 
 async function send(page: Page, kind: string, payload: unknown = {}): Promise<void> {
-  await page.evaluate((frame) => {
-    (window as unknown as MockWindow).__mockMuxClient.send(JSON.stringify(frame));
-  }, { type: 'event', topic: TOPIC, kind, payload });
+  await page.evaluate(([topic, name, body]) => {
+    (window as unknown as MockWindow).__mockMux.emit(topic, name, body);
+  }, [TOPIC, kind, payload] as const);
 }
 
 async function sendLines(page: Page, prefix: string, count: number): Promise<void> {
@@ -90,7 +90,7 @@ for (const width of [1280, 375]) {
     test('shows a lost connection below the lines until the logs are back', async ({ page }) => {
       const { rows, strip } = await openLogs(page);
       await sendLines(page, 'before', 5);
-      await page.evaluate(() => (window as unknown as MockWindow).__mockMuxClient.close());
+      await page.evaluate(() => (window as unknown as MockWindow).__mockMux.close());
 
       await expect(strip).toHaveText('Connection lost');
       await expect(rows.filter({ hasText: 'before 4' })).toBeVisible();
