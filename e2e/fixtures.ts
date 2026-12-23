@@ -61,17 +61,17 @@ export async function rejectServerFn(
   );
 }
 
-/** Keeps every later call of a server function in flight until the returned function answers it. Call it after `page.goto`, because a promise cannot be passed into the page. */
-export async function stallServerFn(page: Page, functionName: string): Promise<(result: unknown) => Promise<void>> {
+/** Keeps every later call of a server function in flight until the returned function answers it, or fails it with that message under `reject`. Call it after `page.goto`, because a promise cannot be passed into the page. */
+export async function stallServerFn(page: Page, functionName: string, { reject: fails = false } = {}): Promise<(result: unknown) => Promise<void>> {
   if (!registeredServerFnNames.includes(functionName)) {
     throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);
   }
-  const answer = await page.evaluateHandle((name) => {
+  const answer = await page.evaluateHandle(([name, rejects]) => {
     const w = window as typeof window & { __mockServerFnOverrides?: Record<string, unknown> };
-    const { promise, resolve } = Promise.withResolvers<unknown>();
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
     w.__mockServerFnOverrides = { ...w.__mockServerFnOverrides, [name]: promise };
-    return resolve;
-  }, functionName);
+    return rejects ? (message: unknown) => reject(new Error(String(message))) : resolve;
+  }, [functionName, fails] as const);
   return (result) => answer.evaluate((resolve, value) => { resolve(value); }, result);
 }
 

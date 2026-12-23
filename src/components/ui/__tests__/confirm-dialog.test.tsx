@@ -1,4 +1,5 @@
 import { describe, it, expect, mock } from 'bun:test';
+import { useState } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { withSlowFade } from '@/lib/test/slow-fade';
 import { setupUser } from '@/lib/test/user-event';
@@ -63,7 +64,7 @@ describe('ConfirmDialog', () => {
     const user = setupUser();
     const props = renderDialog({ busy: true });
     const confirm = screen.getByRole('button', { name: 'Remove' });
-    expect(confirm.hasAttribute('disabled')).toBe(true);
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
     expect(confirm.querySelector('[data-slot="spinner"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
     await user.keyboard('{Escape}');
@@ -94,6 +95,24 @@ describe('ConfirmDialog', () => {
     });
     view.rerender(<ConfirmDialog {...forHost('server2')} />);
     expect(screen.getByRole('alertdialog').textContent).toBe(text.replaceAll('server1', 'server2'));
+  });
+
+  it('confirms once when a second click comes while it fades out', async () => {
+    const user = setupUser();
+    const onConfirm = mock(() => undefined);
+    function Caller() {
+      const [open, setOpen] = useState(true);
+      return <ConfirmDialog open={open} title="Rollback?" description="Redeploy it?" confirmLabel="Confirm" busy={false} onConfirm={() => { setOpen(false); onConfirm(); }} onClose={() => setOpen(false)} />;
+    }
+    render(<Caller />);
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    await withSlowFade(async (fadedOut) => {
+      await user.dblClick(confirm);
+      expect(document.contains(confirm)).toBe(true);
+      fadedOut();
+      await waitFor(() => expect(document.contains(confirm)).toBe(false));
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('announces an error under its text, and none without one', () => {

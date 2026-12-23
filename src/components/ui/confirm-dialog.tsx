@@ -49,13 +49,14 @@ function ConfirmDialog({
         <AlertDialogTitle>{shown.title}</AlertDialogTitle>
         <AlertDialogDescription>{shown.description}</AlertDialogDescription>
         {error && (
-          <Alert variant="error" className="mx-6 mb-5 w-auto shrink-0">
+          <Alert variant="error" className="mx-6 mb-5 w-auto">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
         <AlertDialogFooter>
           <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
-          <Button variant="destructive" onClick={onConfirm}>
+          {/* Pressing it makes the dialog busy. A natively disabled button would drop focus to the page behind. */}
+          <Button variant="destructive" focusableWhenDisabled onClick={() => { if (open) onConfirm(); }}>
             {busy && <Spinner className="size-4" />}
             {shown.confirmLabel}
           </Button>

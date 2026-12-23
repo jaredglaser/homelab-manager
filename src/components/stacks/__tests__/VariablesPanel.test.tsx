@@ -312,7 +312,7 @@ describe('VariablesPanel', () => {
     expect(screen.queryAllByRole('alertdialog')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
     const confirm = screen.getByRole('button', { name: 'Delete' });
-    expect(confirm.hasAttribute('disabled')).toBe(true);
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
     expect(confirm.querySelector('[data-slot="spinner"]')).not.toBeNull();
 
     act(() => settle());

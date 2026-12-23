@@ -105,6 +105,55 @@ test('a confirm shows its error between a long text and its buttons', async ({ p
   await expectMainButtonFillsItsLine(dialog);
 });
 
+const BUSY_CONFIRMS = {
+  'Remove host': { path: '/hosts', trigger: 'Remove homeserver', stalls: 'removeHost', press: 'Remove', staysOpen: false },
+  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', staysOpen: false },
+  'Remove Proxmox cluster': { path: '/hosts', trigger: 'Remove homelab', stalls: 'removeProxmoxConnection', press: 'Remove', staysOpen: false },
+  'Delete variable': { path: '/stacks/plex', trigger: 'Delete variable', stalls: 'deleteVariable', press: 'Delete', staysOpen: true },
+};
+
+for (const [name, { path, trigger, stalls, press, staysOpen }] of Object.entries(BUSY_CONFIRMS)) {
+  test(`${name}: the keyboard stays in the dialog while it is busy, and works again after a failure`, async ({ page }) => {
+    await overrideServerFn(page, 'getStackVariableValues', { OLD_TOKEN: 'x' });
+    await page.goto(path);
+    if (path !== '/hosts') await page.getByRole('tab', { name: 'Secrets' }).click();
+    const opener = page.locator(`button[aria-label="${trigger}"]`);
+    const dialog = page.getByRole('alertdialog');
+    const confirm = dialog.getByRole('button', { name: press, exact: true });
+    const tabToConfirm = async () => {
+      await expect(page.locator('[role="alertdialog"] :focus')).toHaveCount(1);
+      for (let i = 0; i < 3 && !(await confirm.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press('Tab');
+      await expect(confirm).toBeFocused();
+    };
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await tabToConfirm();
+
+    const fail = await stallServerFn(page, stalls, { reject: true });
+    await page.keyboard.press('Enter');
+    await expect(confirm).toBeDisabled();
+    for (const key of ['Tab', 'Shift+Tab', 'Escape', 'Enter']) {
+      await page.keyboard.press(key);
+      await expect(confirm).toBeFocused();
+    }
+
+    await fail('refused');
+    if (staysOpen) {
+      await expect(dialog.getByRole('alert')).toBeVisible();
+      await expect(confirm).toBeFocused();
+    } else {
+      await expect(dialog).toBeHidden();
+      await expect(opener).toBeFocused();
+      await page.keyboard.press('Enter');
+      await tabToConfirm();
+    }
+    await stallServerFn(page, stalls);
+    await page.keyboard.press('Enter');
+    await expect(confirm).toBeDisabled();
+    await expect(confirm).toBeFocused();
+  });
+}
+
 /** At every phone width: the height of the row, and each button's distance from its top. */
 async function rowAtEveryWidth(page: Page): Promise<Record<number, number[]>> {
   const rows: Record<number, number[]> = {};

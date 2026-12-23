@@ -85,7 +85,7 @@ describe('RemoveDialog', () => {
   it('disables Remove and Cancel buttons while isRemoving', () => {
     render(<RemoveDialog {...defaultProps} isRemoving={true} />)
     expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Remove' }).getAttribute('aria-disabled')).toBe('true')
   })
 
   it('calls onClose when Escape is pressed', async () => {

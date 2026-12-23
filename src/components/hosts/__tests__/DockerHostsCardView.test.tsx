@@ -772,7 +772,7 @@ describe('DockerHostsCardView host actions', () => {
       view.rerender(<DockerHostsCardView {...props} removingHostId={1} />)
       const confirm = screen.getByRole('button', { name: 'Remove' })
       expect(confirm.querySelector('[data-slot="spinner"]')).not.toBeNull()
-      expect(confirm.hasAttribute('disabled')).toBe(true)
+      expect(confirm.getAttribute('aria-disabled')).toBe('true')
       await user.keyboard('{Escape}')
       expect(confirmDialog()).toBeDefined()
 
@@ -786,10 +786,10 @@ describe('DockerHostsCardView host actions', () => {
       const view = render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
       await user.click(screen.getByLabelText('Remove server1'))
       expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false)
-      expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(false)
+      expect(screen.getByRole('button', { name: 'Remove' }).getAttribute('aria-disabled')).not.toBe('true')
       view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost()], removingHostId: 1 })} />)
       expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true)
-      expect(screen.getByRole('button', { name: 'Remove' }).hasAttribute('disabled')).toBe(true)
+      expect(screen.getByRole('button', { name: 'Remove' }).getAttribute('aria-disabled')).toBe('true')
     })
 
     it('closes the edit dialog with Cancel and with Escape', async () => {
