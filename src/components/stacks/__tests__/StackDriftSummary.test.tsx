@@ -118,6 +118,7 @@ describe('StackDriftSummary', () => {
     renderSummary({ report: { ...emptyReport, repositoryError: 'the repository is empty' } });
     expect(screen.getByText('the repository is empty')).toBeDefined();
     expect(screen.queryByText(/0 ghost/)).toBeNull();
+    expect(screen.getByRole('alert').className).toContain('text-warning');
     expect(screen.getAllByRole('button').map((btn) => btn.textContent)).toEqual(['Refresh']);
   });
 

@@ -8,6 +8,8 @@ import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
+import { getHeadOid } from '@/lib/git/git-server';
+import { ensureRepoInitialized } from '@/lib/git/init-repo';
 import { LOST_REPOSITORY_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
@@ -255,12 +257,25 @@ describe('resolveStackDriftItem', () => {
       expect(existsSync(repoPath)).toBe(false);
     });
 
-    test.each(['remove', 'trust_agent'] as const)('refuses %s when the repo goes away after the rescan', async (resolution) => {
+  });
+
+  describe('when the repo goes away after the rescan', () => {
+    const replacements: [string, () => Promise<unknown>][] = [
+      ['nothing', () => Promise.resolve()],
+      ['a new repo with a first commit', () => ensureRepoInitialized()],
+    ];
+
+    test.each(replacements.flatMap(([label, replace]) => (['remove', 'trust_agent'] as const).map(
+      (resolution) => [resolution, label, replace] as const,
+    )))('refuses %s with %s in its place, also with no deploys on record', async (resolution, _label, replace) => {
       const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
       inventory = [{ name: 'grafana', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
-      composeResponse = () => {
-        unmount();
-        return Promise.resolve({ stack: 'grafana', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' });
+      let headBefore: string | null = null;
+      composeResponse = async () => {
+        renameSync(repoPath, `${repoPath}.away`);
+        await replace();
+        headBefore = await getHeadOid(repoPath);
+        return { stack: 'grafana', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' };
       };
 
       const refusal: unknown = await resolveStackDriftItem({
@@ -268,8 +283,21 @@ describe('resolveStackDriftItem', () => {
       }).catch((err: unknown) => err);
       expect(String(refusal)).toContain(LOST_REPOSITORY_MESSAGE);
       expect(events).toEqual(['inventory', 'compose']);
-      expect(existsSync(repoPath)).toBe(false);
+      expect(await getHeadOid(repoPath)).toBe(headBefore);
     });
+  });
+
+  test('adopts into a repo whose last commit removed every file', async () => {
+    const { scanStackDrift, resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+    await commitFiles(repoPath, () => ({
+      files: [], filesToDelete: [MANIFEST, 'plex'], message: 'clear', author: { name: 'test', email: 'test@test.com' },
+    }));
+    latestDeploys = [deployRecord(headSha)];
+    inventory = [{ name: 'plex', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+
+    expect((await scanStackDrift()).items).toMatchObject([{ kind: 'untracked', host: 'alpha', stack: 'plex' }]);
+    await resolveStackDriftItem({ host: 'alpha', stack: 'plex', kind: 'untracked', resolution: 'trust_agent' });
+    expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe(AGENT_COMPOSE);
   });
 
   describe('ghost drift', () => {

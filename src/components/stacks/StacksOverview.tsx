@@ -83,7 +83,10 @@ export default function StacksOverview() {
     <StackDriftSummary
       report={driftReport}
       isLoading={driftLoading}
-      onRefresh={() => { void refetchDrift() }}
+      onRefresh={() => {
+        void refetchDrift()
+        void queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
+      }}
     />
   ) : null
 
