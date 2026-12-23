@@ -79,7 +79,12 @@ describe('PostUpdateWatcher on the Docker inventory broadcast', () => {
     await waitForCondition(() => checks.length === 1);
 
     expect(checks).toEqual(['server1/media']);
+    expect(connections[0].close).toHaveBeenCalledTimes(1);
+
+    watcher.arm('media', 'server1', NOW);
+    await waitForCondition(() => connections[1]?.listened().length === 1);
     watcher.stop();
+    expect(connections[1].close).toHaveBeenCalledTimes(1);
     await inventory.stop();
   });
 

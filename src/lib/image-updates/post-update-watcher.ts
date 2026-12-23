@@ -67,10 +67,7 @@ export class PostUpdateWatcher {
       if (waiter.debounceTimer) clearTimeout(waiter.debounceTimer);
     }
     this.waiters.clear();
-    if (this.pollTimer !== null) {
-      clearTimeout(this.pollTimer);
-      this.pollTimer = null;
-    }
+    this.schedulePoll();
   }
 
   private ensureSubscription(): void {
@@ -94,6 +91,8 @@ export class PostUpdateWatcher {
 
   private schedulePoll(): void {
     if (this.waiters.size === 0) {
+      this.unsubscribe?.();
+      this.unsubscribe = null;
       if (this.pollTimer !== null) {
         clearTimeout(this.pollTimer);
         this.pollTimer = null;
