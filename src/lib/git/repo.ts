@@ -194,6 +194,18 @@ async function hasObjects(repoPath: string): Promise<boolean> {
   }
 }
 
+export async function hasAnyCommit(repoPath: string, oids: readonly string[]): Promise<boolean> {
+  for (const oid of oids) {
+    try {
+      await git.readCommit({ fs, gitdir: repoPath, oid });
+      return true;
+    } catch (err) {
+      if (!(err instanceof Errors.NotFoundError)) throw err;
+    }
+  }
+  return false;
+}
+
 /**
  * Read a file's content from the repo at a given ref. A repo that does not exist
  * or has no commits holds no files, so it throws FileNotFoundError.

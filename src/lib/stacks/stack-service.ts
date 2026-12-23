@@ -20,9 +20,14 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
-import { buildStackDriftReport, LOST_REPOSITORY_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
+import {
+  buildStackDriftReport,
+  CHANGED_REPOSITORY_MESSAGE,
+  LOST_REPOSITORY_MESSAGE,
+  type RepoStackSnapshot,
+} from '@/lib/stacks/stack-drift-service';
 import { loadGitConfig } from '@/lib/config/git-config';
-import { readFileFromRepo, commitFiles, FileNotFoundError, type CommitCallback } from '@/lib/git/repo';
+import { readFileFromRepo, commitFiles, hasAnyCommit, FileNotFoundError, type CommitCallback } from '@/lib/git/repo';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -576,15 +581,16 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
   const pool = dbClient.getPool();
 
-  const [repoStacks, hosts, latestDeploys, currentHeadSha] = await Promise.all([
+  const [repoStacks, hosts, latestDeploys, deployedCommits, currentHeadSha] = await Promise.all([
     loadRepoStacks(),
     new HostRepository(pool).findAll(),
     new DeployRepository(pool).getLatestDeployPerStack(),
+    new DeployRepository(pool).getDeployedCommits(),
     git.resolveRef({ fs, gitdir: getRepoPath(), ref: 'HEAD' }).catch(() => null),
   ]);
 
-  // Every deploy needs a commit, so one on record means this repository had history. A new install has none.
-  const repositoryLost = currentHeadSha === null && latestDeploys.length > 0;
+  // Git access and New Stack start a new repository where the storage is not mounted, so having commits proves nothing.
+  const repositoryLost = deployedCommits.length > 0 && !(await hasAnyCommit(getRepoPath(), deployedCommits));
 
   return { repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost };
 }
@@ -705,18 +711,14 @@ async function rescanDriftItem(
   return { item: report.items.find((item) => item.stack === stack) ?? null, headSha: currentHeadSha };
 }
 
-/** The storage can vanish after the rescan, and a commit would then start a new repository in its place. */
+/** The storage can come or go after the rescan, and a commit would then land in a repository the rescan never read. */
 async function commitDriftFiles(rescannedHeadSha: string | null, plan: CommitCallback): Promise<string> {
-  const { default: git, Errors } = await import('isomorphic-git');
-  const fs = await import('node:fs');
   const repoPath = getRepoPath();
-
   return await commitFiles(repoPath, async (existingFiles) => {
-    if (rescannedHeadSha !== null) {
-      await git.readCommit({ fs, gitdir: repoPath, oid: rescannedHeadSha }).catch((err: unknown) => {
-        throw err instanceof Errors.NotFoundError ? new Error(LOST_REPOSITORY_MESSAGE) : err;
-      });
-    }
+    const unchanged = rescannedHeadSha === null
+      ? existingFiles.size === 0
+      : await hasAnyCommit(repoPath, [rescannedHeadSha]);
+    if (!unchanged) throw new Error(CHANGED_REPOSITORY_MESSAGE);
     return await plan(existingFiles);
   });
 }

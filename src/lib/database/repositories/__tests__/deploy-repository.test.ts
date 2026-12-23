@@ -484,6 +484,14 @@ describe('DeployRepository', () => {
     });
   });
 
+  describe('getDeployedCommits', () => {
+    it('returns each commit once, newest deploy first', async () => {
+      mock.pushResult([{ commit_sha: 'sha2' }, { commit_sha: 'sha1' }]);
+      expect(await repo.getDeployedCommits()).toEqual(['sha2', 'sha1']);
+      expect(mock.queries[0].sql).toContain('GROUP BY commit_sha ORDER BY max(created_at) DESC');
+    });
+  });
+
   describe('notifyStackChange', () => {
     it('sends JSON NOTIFY with type discriminator', async () => {
       await repo.notifyStackChange('plex', 'homeserver');

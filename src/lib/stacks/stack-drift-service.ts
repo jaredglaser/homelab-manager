@@ -28,8 +28,11 @@ export const MISSING_REPO_COMPOSE_MESSAGE =
   'the drift resolutions are unavailable until the repo copy exists.';
 
 export const LOST_REPOSITORY_MESSAGE =
-  'The stacks repository is empty, but stacks were deployed from it before. ' +
+  'The stacks repository does not have the commits your stacks were deployed from. ' +
   'Check that its storage is mounted, then press Refresh.';
+
+export const CHANGED_REPOSITORY_MESSAGE =
+  'The stacks repository changed since the scan. Check that its storage is mounted, then press Refresh.';
 
 interface ScanHost {
   name: string;

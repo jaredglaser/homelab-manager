@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
@@ -10,7 +10,7 @@ import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
 import { getHeadOid } from '@/lib/git/git-server';
 import { ensureRepoInitialized } from '@/lib/git/init-repo';
-import { LOST_REPOSITORY_MESSAGE } from '@/lib/stacks/stack-drift-service';
+import { CHANGED_REPOSITORY_MESSAGE, LOST_REPOSITORY_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockModule } from '@/lib/test/mock-module';
@@ -25,6 +25,7 @@ let inventoryErrors: AgentStackInventoryError[] = [];
 let composeResponse: () => Promise<{ stack: string; composeContent: string; composeHash: string }>;
 let teardownResponse: () => Promise<{ success: boolean; logs: string }>;
 let latestDeploys: DeployRecord[] = [];
+let supersededCommits: string[] = [];
 let agentConstructions = 0;
 let privateKeyDecrypts = 0;
 
@@ -39,6 +40,7 @@ mockModule<typeof import('@/lib/config/database-config')>('@/lib/config/database
 mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/lib/database/repositories/deploy-repository', (real) => ({ ...real, 
   DeployRepository: class {
     getLatestDeployPerStack = () => Promise.resolve(latestDeploys);
+    getDeployedCommits = () => Promise.resolve([...latestDeploys.map((deploy) => deploy.commitSha), ...supersededCommits]);
   },
 }));
 
@@ -125,6 +127,7 @@ describe('resolveStackDriftItem', () => {
     inventory = [];
     inventoryErrors = [];
     latestDeploys = [];
+    supersededCommits = [];
     agentConstructions = 0;
     privateKeyDecrypts = 0;
     composeResponse = () =>
@@ -210,7 +213,9 @@ describe('resolveStackDriftItem', () => {
     });
   });
 
-  describe('when the repo is empty but deploys from it are on record', () => {
+  describe('when deploys are on record', () => {
+    const MISSING_SHA = 'a'.repeat(40);
+
     beforeEach(async () => {
       latestDeploys = [deployRecord(headSha, { status: 'failed' })];
       inventory = [{ name: 'plex', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
@@ -220,10 +225,24 @@ describe('resolveStackDriftItem', () => {
       renameSync(repoPath, `${repoPath}.away`);
     }
 
-    test.each<[string, () => Promise<void>]>([
+    function remount(): void {
+      rmSync(repoPath, { recursive: true, force: true });
+      renameSync(`${repoPath}.away`, repoPath);
+    }
+
+    async function createStackHere(): Promise<string> {
+      const { createStackInRepo } = await import('@/lib/stacks/stack-service');
+      return (await createStackInRepo('grafana', 'alpha', false)).commitSha;
+    }
+
+    const replacements: [string, () => Promise<unknown>][] = [
       ['the repo folder is gone', () => Promise.resolve()],
       ['an empty repo is in its place', () => initBareRepo(repoPath)],
-    ])('reports only that, asks no agent, and reports as before once the repo is back, when %s', async (_label, replace) => {
+      ['git access started a new repo', () => ensureRepoInitialized()],
+      ['New Stack started a new repo', () => createStackHere()],
+    ];
+
+    test.each(replacements)('reports only the lost repo, asks no agent, and reports as before once it is back, when %s', async (_label, replace) => {
       const { scanStackDrift } = await import('@/lib/stacks/stack-service');
       unmount();
       await replace();
@@ -237,26 +256,78 @@ describe('resolveStackDriftItem', () => {
       });
       expect(events).toEqual([]);
 
-      rmSync(repoPath, { recursive: true, force: true });
-      renameSync(`${repoPath}.away`, repoPath);
+      remount();
       latestDeploys = [deployRecord(headSha)];
       const report = await scanStackDrift();
       expect(report.repositoryError).toBeUndefined();
       expect(report.items).toMatchObject([{ kind: 'content', host: 'alpha', stack: 'plex' }]);
     });
 
-    test.each(['remove', 'trust_agent'] as const)('refuses %s and changes nothing', async (resolution) => {
+    test.each(replacements.flatMap(([label, replace]) => (['remove', 'trust_agent'] as const).map(
+      (resolution) => [resolution, label, replace] as const,
+    )))('refuses %s and changes nothing when %s', async (resolution, _label, replace) => {
       const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
       unmount();
+      await replace();
+      const existedBefore = existsSync(repoPath);
+      const headBefore = await getHeadOid(repoPath);
 
       const refusal: unknown = await resolveStackDriftItem({
         host: 'alpha', stack: 'plex', kind: 'untracked', resolution,
       }).catch((err: unknown) => err);
       expect(String(refusal)).toContain(LOST_REPOSITORY_MESSAGE);
       expect(events).toEqual(['inventory']);
-      expect(existsSync(repoPath)).toBe(false);
+      expect(existsSync(repoPath)).toBe(existedBefore);
+      expect(await getHeadOid(repoPath)).toBe(headBefore);
     });
 
+    test('reports as before when one recorded commit is present among several missing', async () => {
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      latestDeploys = [
+        deployRecord(MISSING_SHA, { stack: 'removed-long-ago' }),
+        deployRecord(headSha),
+        deployRecord('b'.repeat(40), { stack: 'also-removed' }),
+      ];
+
+      const report = await scanStackDrift();
+      expect(report.repositoryError).toBeUndefined();
+      expect(report.items).toMatchObject([{ kind: 'content', host: 'alpha', stack: 'plex' }]);
+    });
+
+    test('reports as before once a deploy from the new repo is on record', async () => {
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      unmount();
+      latestDeploys.push(deployRecord(await createStackHere(), { stack: 'grafana' }));
+
+      const report = await scanStackDrift();
+      expect(report.repositoryError).toBeUndefined();
+      expect(report.items).toMatchObject([
+        { kind: 'ghost', host: 'alpha', stack: 'grafana' },
+        { kind: 'untracked', host: 'alpha', stack: 'plex' },
+      ]);
+    });
+
+    test('recognises the old repo when every stack was last deployed from its replacement', async () => {
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      latestDeploys = [deployRecord(MISSING_SHA)];
+      supersededCommits = [headSha];
+
+      expect((await scanStackDrift()).repositoryError).toBeUndefined();
+    });
+
+    test('fails the scan when a recorded commit is there but cannot be read', async () => {
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      await commitFiles(repoPath, () => ({
+        files: [{ path: 'notes.txt', content: 'x' }], message: 'next', author: { name: 'test', email: 'test@test.com' },
+      }));
+      const objectFile = join(repoPath, 'objects', headSha.slice(0, 2), headSha.slice(2));
+      chmodSync(objectFile, 0o644);
+      writeFileSync(objectFile, 'damaged');
+
+      const outcome: unknown = await scanStackDrift().catch((err: unknown) => err);
+      expect(outcome).toBeInstanceOf(Error);
+      expect(String(outcome)).not.toContain(LOST_REPOSITORY_MESSAGE);
+    });
   });
 
   describe('when the repo goes away after the rescan', () => {
@@ -281,9 +352,26 @@ describe('resolveStackDriftItem', () => {
       const refusal: unknown = await resolveStackDriftItem({
         host: 'alpha', stack: 'grafana', kind: 'untracked', resolution,
       }).catch((err: unknown) => err);
-      expect(String(refusal)).toContain(LOST_REPOSITORY_MESSAGE);
+      expect(String(refusal)).toContain(CHANGED_REPOSITORY_MESSAGE);
       expect(events).toEqual(['inventory', 'compose']);
       expect(await getHeadOid(repoPath)).toBe(headBefore);
+    });
+
+    test.each(['remove', 'trust_agent'] as const)('refuses %s when the storage comes back after a rescan that found no repo', async (resolution) => {
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+      renameSync(repoPath, `${repoPath}.away`);
+      inventory = [{ name: 'grafana', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+      composeResponse = () => {
+        renameSync(`${repoPath}.away`, repoPath);
+        return Promise.resolve({ stack: 'grafana', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' });
+      };
+
+      const refusal: unknown = await resolveStackDriftItem({
+        host: 'alpha', stack: 'grafana', kind: 'untracked', resolution,
+      }).catch((err: unknown) => err);
+      expect(String(refusal)).toContain(CHANGED_REPOSITORY_MESSAGE);
+      expect(events).toEqual(['inventory', 'compose']);
+      expect(await getHeadOid(repoPath)).toBe(headSha);
     });
   });
 
