@@ -62,7 +62,6 @@ type ScriptStep = { kind: 'script'; node: ZfsNodeSummary; setupScript: string }
 type Step =
   | { kind: 'form' }
   | ScriptStep
-  /** `script` is the step Back returns to, absent when the dialog opened on a node already added. */
   | { kind: 'verify'; node: ZfsNodeSummary; script?: ScriptStep }
 
 interface AddZfsNodeDialogProps {
@@ -177,7 +176,6 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
   }
 
   const script = step.kind === 'verify' ? step.script : undefined
-  // Read from the step, not resumeNode, which the parent clears while the dialog is still fading out.
   const confirmingKeyOf = step.kind === 'verify' && !script ? step.node.name : null
 
   return (
@@ -306,7 +304,6 @@ function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfi
       <DialogFooter>
         {onBack && !verify?.ok && <Button variant="neutral" className="mr-auto" onClick={onBack}>Back</Button>}
         {!verify?.ok && <Button variant="neutral" onClick={onClose}>Close</Button>}
-        {/* Disabling the focused button drops focus to the page. Replacing it lets Base UI move focus to the dialog. */}
         <Fragment key={busy ? 'busy' : 'idle'}>{primary}</Fragment>
       </DialogFooter>
     </>

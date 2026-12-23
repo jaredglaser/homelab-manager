@@ -226,7 +226,6 @@ for (const hash of ['managed-hosts', 'proxmox']) {
   });
 }
 
-/** Opens the rotation warning of a host with a pinned certificate, and returns the dialog's scrolling body. */
 async function openRotationWarning(page: Page, width: number, height: number) {
   await page.setViewportSize({ width, height });
   await overrideServerFn(page, 'getHostPublicJwk', {

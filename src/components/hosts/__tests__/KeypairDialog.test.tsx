@@ -72,7 +72,6 @@ describe('KeypairDialog', () => {
   })
 
   it('scrolls the rotation warning into view each time it appears', () => {
-    // Chrome returns a promise from it, which React would call as the effect's cleanup.
     const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
     try {
       render(<KeypairDialog {...makeProps()} />)

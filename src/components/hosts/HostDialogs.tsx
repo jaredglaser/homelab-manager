@@ -61,7 +61,6 @@ export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnr
       title={PLAINTEXT_ENROLL_TITLE}
       description={asked && plaintextEnrollMessage(asked.name)}
       confirmLabel={PLAINTEXT_ENROLL_CONFIRM_LABEL}
-      // Confirming closes this and the enrollment runs in the background, so nothing here is ever in flight.
       busy={false}
       onConfirm={() => { if (asking) onConfirm(asking) }}
       onClose={() => { if (asking) onClose(asking) }}

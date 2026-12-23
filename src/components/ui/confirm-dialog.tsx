@@ -37,7 +37,6 @@ function ConfirmDialog({
   onConfirm,
   onClose,
 }: Readonly<ConfirmDialogProps>) {
-  // Kept from the last open render, because callers clear what the text is about while the dialog is still fading out.
   const [shown, setShown] = useState({ title, description, confirmLabel });
   if (open && (shown.title !== title || shown.description !== description || shown.confirmLabel !== confirmLabel)) {
     setShown({ title, description, confirmLabel });
@@ -55,12 +54,10 @@ function ConfirmDialog({
         )}
         <AlertDialogFooter>
           <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
-          {/* Pressing it makes the dialog busy. A natively disabled button would drop focus to the page behind. */}
           <Button
             variant="destructive"
             focusableWhenDisabled
             onClick={() => { if (open) onConfirm(); }}
-            // Focus stays here through a failure, so an Enter still held down would run the action again.
             onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
           >
             {busy && <Spinner className="size-4" />}

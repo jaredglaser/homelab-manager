@@ -47,7 +47,6 @@ export interface DockerHostsCardViewProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  /** Settles once the removal succeeded, or failed and was reported. */
   onRemove: (hostId: number) => Promise<void>
   removingHostId: number | null
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>

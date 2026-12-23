@@ -4,7 +4,6 @@ import { openAddDockerHost, openSettingsAsAdmin, openVerifyStep } from './form-m
 
 test.use({ viewport: { width: 375, height: 812 } });
 
-/** Each button on one line of the row must end inside it, and the last one must reach from the button before it, or the row's start, to the row's end. */
 async function expectMainButtonFillsItsLine(dialog: Locator): Promise<void> {
   await dialog.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
   const { overflow, mainWidth, freeWidth } = await dialog.evaluate((el) => {
@@ -164,7 +163,6 @@ for (const [name, { path, trigger, stalls, press, staysOpen }] of Object.entries
   });
 }
 
-/** At every phone width: the height of the row, and each button's distance from its top. */
 async function rowAtEveryWidth(page: Page): Promise<Record<number, number[]>> {
   const rows: Record<number, number[]> = {};
   for (let width = 320; width <= 640; width += 5) {

@@ -80,7 +80,6 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
-/* On phones a 16px spinner and its 8px gap come out of the button's own padding, so a row never re-wraps when a button turns busy. */
 const DIALOG_FOOTER_CLASS =
   'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow max-sm:[&>:has([data-slot=spinner])]:px-1';
 

@@ -61,7 +61,6 @@ export async function rejectServerFn(
   );
 }
 
-/** Keeps every later call of a server function in flight until the returned function answers it, or fails it with that message under `reject`. Call it after `page.goto`, because a promise cannot be passed into the page. */
 export async function stallServerFn(page: Page, functionName: string, { reject: fails = false } = {}): Promise<(result: unknown) => Promise<void>> {
   if (!registeredServerFnNames.includes(functionName)) {
     throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);

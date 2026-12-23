@@ -139,7 +139,6 @@ describe('tlsFailureMessage', () => {
   });
 
   it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
-    // agent_unreachable is one of them because the agent may have enrolled already and serve HTTPS only.
     expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docAnchor)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
   });
 

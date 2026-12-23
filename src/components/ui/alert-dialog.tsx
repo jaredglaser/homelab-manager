@@ -13,7 +13,6 @@ import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModa
 
 type AlertDialogProps = ComponentProps<typeof AlertDialogPrimitive.Root> &
   ModalBusyProps & {
-    /** For a dialog the app opens by itself: it stays closed while any other modal on the page is open, and shows once that one closes. */
     yieldToOtherModals?: boolean;
   };
 

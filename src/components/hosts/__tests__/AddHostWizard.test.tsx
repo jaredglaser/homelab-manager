@@ -958,7 +958,6 @@ describe('AddHostWizard', () => {
 
       it('scrolls each new failure into view, and not one already shown when a run ends', async () => {
         const user = setupUser()
-        // Chrome returns a promise from it, which React would call as the effect's cleanup.
         const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
         try {
           const view = await openFailedVerify(user, mock(() => Promise.resolve(null)))
@@ -971,7 +970,6 @@ describe('AddHostWizard', () => {
           view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
           expect(scrollIntoView).toHaveBeenCalledTimes(2)
 
-          // Another tab's run on this host starts and ends while the failure stays.
           view.rerender(<AddHostWizard {...makeProps({ provisionError: failure, isProvisioning: true })} />)
           view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
           expect(scrollIntoView).toHaveBeenCalledTimes(2)
