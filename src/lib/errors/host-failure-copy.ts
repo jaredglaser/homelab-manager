@@ -107,12 +107,12 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   token_signing_failed: {
     headline: 'The manager could not sign the update request.',
     fix: 'Check the manager logs, then retry the update.',
-    includeDetail: true,
+    includeDetail: false,
   },
   agent_unreachable: {
     headline: 'The manager could not reach the agent to start the update.',
     fix: 'Check that the agent container is running and listening on the URL stored for this host, then retry.',
-    includeDetail: true,
+    includeDetail: false,
   },
   unexpected_redirect: {
     headline: 'The agent URL returned an unexpected redirect.',
@@ -152,7 +152,7 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
   agent_did_not_restart: {
     headline: 'The agent did not come back after the update.',
     fix: 'Check that the agent container is running on the host, then retry the update.',
-    includeDetail: true,
+    includeDetail: false,
   },
   update_already_running: {
     headline: 'An update is already running for this host.',
@@ -186,9 +186,11 @@ export function hostFailureMessage(code: HostFailureCode, detail?: string): stri
   return composeFailureMessage(HOST_FAILURE_COPY[code], detail);
 }
 
+export type UpdatePlace = 'updatedRow' | 'halfSetUpRow';
+
 /** For a failed health check before an update. The raw detail goes to the server log, not the row. */
-export function probeFailureBeforeUpdateMessage(code: HostProbeFailureCode): string {
+export function probeFailureBeforeUpdateMessage(code: HostProbeFailureCode, place: UpdatePlace): string {
   return code === 'offline'
-    ? tlsFailureMessage('agent_unreachable', 'updatedRow')
+    ? tlsFailureMessage('agent_unreachable', place)
     : composeFailureMessage(HOST_FAILURE_COPY[code], undefined, 'use Update agent again');
 }

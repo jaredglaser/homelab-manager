@@ -7,6 +7,7 @@ import {
   type AgentRouteFailureCode,
 } from '@homelab-manager/agent/types';
 import { agentRouteFailureCopy, agentRouteOperatorMessage, updateFailureMessage } from '../agent-route-failure-copy';
+import { tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { HOST_PROBE_FAILURE_CODES, hostFailureMessage, type HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
 
 describe('agentRouteFailureCopy', () => {
@@ -139,6 +140,10 @@ describe('agentRouteFailureCopy', () => {
       expect(isAgentRouteFailureCode(code)).toBe(false);
       expect(updateFailureMessage(code, 'probe detail')).toBe(texts[code]);
     }
+  });
+
+  it('sends a half-set-up host whose agent does not answer to Finish setup, where its address is entered', () => {
+    expect(updateFailureMessage('offline', 'probe detail', 'halfSetUpRow')).toBe(tlsFailureMessage('agent_unreachable', 'halfSetUpRow'));
   });
 
   it('never tells the operator to read something below, since the detail is appended inline', () => {

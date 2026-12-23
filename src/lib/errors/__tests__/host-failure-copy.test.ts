@@ -48,6 +48,16 @@ describe('hostFailureMessage', () => {
   });
 });
 
+describe('an update that failed after its health check', () => {
+  it.each([
+    ['token_signing_failed', 'The manager could not sign the update request. Check the manager logs, then retry the update.'],
+    ['agent_unreachable', 'The manager could not reach the agent to start the update. Check that the agent container is running and listening on the URL stored for this host, then retry.'],
+    ['agent_did_not_restart', 'The agent did not come back after the update. Check that the agent container is running on the host, then retry the update.'],
+  ] as const)('pins the sentence for %s, with no raw error after it', (code, text) => {
+    expect(hostFailureMessage(code, 'raw error')).toBe(text);
+  });
+});
+
 describe('image_unconfirmed', () => {
   it('pins the sentence the operator reads', () => {
     expect(hostFailureMessage('image_unconfirmed')).toBe(

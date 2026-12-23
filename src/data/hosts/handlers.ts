@@ -50,6 +50,9 @@ export type UpdateAgentResult = { hostId: number; at: string } & (
   | { healthy: false; code: HostRunRefusalCode }
 );
 
+// The agent puts these words before the Docker error, and the row's own sentence already says them.
+const AGENT_UPDATE_START_FAILED_PREFIX = 'Could not start the agent update: ';
+
 function readUpdateRefusal(response: Response, body: string): { code: UpdateFailureCode; message: string } {
   let parsed: unknown;
   try {
@@ -60,7 +63,7 @@ function readUpdateRefusal(response: Response, body: string): { code: UpdateFail
   const refusal = zAgentRouteErrorBodyFromAnyAgent.safeParse(parsed);
   if (refusal.success) {
     const { code, error } = refusal.data;
-    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(error) };
+    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(error.replace(AGENT_UPDATE_START_FAILED_PREFIX, '')) };
   }
   const isText = response.headers.get('content-type')?.toLowerCase().startsWith('text/plain') ?? false;
   const text = isText ? singleLine(body) : '';
@@ -461,7 +464,7 @@ export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: n
   const start = await startHostRun<AgentUpdateResult>(deps, data.hostId, {
     kind: 'agentUpdate',
     claim: (startedAt, liveSince) => deps.repo.claimAgentUpdate(data.hostId, startedAt, liveSince),
-    execute: (host) => runAgentUpdate(deps, host),
+    execute: (host) => runLoggedAgentUpdate(deps, host),
     settle: (startedAt, settled, endedAt) => deps.repo.settleAgentUpdate(data.hostId, startedAt, settled, endedAt),
   });
   return start.started
@@ -469,12 +472,23 @@ export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: n
     : { hostId: data.hostId, at: start.at, healthy: false, code: start.code };
 }
 
-async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
+/** `cause` goes to the server log only. `message` is stored and sent to every browser. */
+type AgentUpdateOutcome =
+  | Extract<AgentUpdateResult, { healthy: true }>
+  | (Extract<AgentUpdateResult, { healthy: false }> & { cause?: string });
+
+async function runLoggedAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
+  const outcome = await runAgentUpdate(deps, host);
+  if (outcome.healthy) return outcome;
+  const { cause = outcome.message, ...result } = outcome;
+  console.error(`[hosts] The agent update on ${host.name} failed, ${result.code}: ${singleLine(cause)}`);
+  return result;
+}
+
+async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateOutcome> {
   const preCheck = await deps.checkHealth(host.agentUrl, host.name);
   if (!preCheck.healthy) {
-    const code = probeFailureCode(preCheck);
-    console.error(`[hosts] The health check before the update on ${host.name} failed, ${code}: ${singleLine(preCheck.error)}`);
-    return { healthy: false, code, message: preCheck.error };
+    return { healthy: false, code: probeFailureCode(preCheck), message: preCheck.error };
   }
 
   const resolveRelease = deps.resolveAgentImageRelease ?? resolveAgentImageRelease;
@@ -498,15 +512,15 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   let signer: () => Promise<string>;
   try {
     signer = await deps.getSigner(host.name);
-  } catch {
-    return { healthy: false, code: 'keypair_unavailable', message: 'Could not retrieve agent keypair' };
+  } catch (err) {
+    return { healthy: false, code: 'keypair_unavailable', message: 'Could not retrieve agent keypair', cause: String(err) };
   }
 
   let jwt: string;
   try {
     jwt = await signer();
-  } catch {
-    return { healthy: false, code: 'token_signing_failed', message: 'Could not sign the agent request token' };
+  } catch (err) {
+    return { healthy: false, code: 'token_signing_failed', message: 'Could not sign the agent request token', cause: String(err) };
   }
 
   let triggerResponse: Response;
@@ -535,13 +549,11 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   if (triggerResponse.status !== 202) {
     const notAnswering = await readNotAnsweringFailure(triggerResponse);
     if (notAnswering) {
-      console.error(`[hosts] ${notAnsweringLogLine(notAnswering, `the update request for ${host.name}`)}`);
-      return { healthy: false, code: notAnswering.code, message: notAnswering.detail };
+      return { healthy: false, code: notAnswering.code, message: notAnswering.detail, cause: notAnsweringLogLine(notAnswering, 'the update request') };
     }
     const body = await readBoundedBody(triggerResponse, MAX_AGENT_FAILURE_BODY_BYTES);
     const { code, message } = readUpdateRefusal(triggerResponse, body);
-    console.error(`[hosts] Agent update refused for ${host.name}: HTTP ${triggerResponse.status} ${code}: ${message}`);
-    return { healthy: false, code, message };
+    return { healthy: false, code, message, cause: `HTTP ${triggerResponse.status}: ${message}` };
   }
 
   return confirmAgentUpdate(deps, host, {
@@ -557,7 +569,7 @@ async function confirmAgentUpdate(
   deps: UpdateAgentDeps,
   host: ManagedHost,
   before: { currentVersion: string | undefined; preInfoUnsupported: boolean; digest: string },
-): Promise<AgentUpdateResult> {
+): Promise<AgentUpdateOutcome> {
   const sleep = deps.sleep ?? sleepMs;
   const { currentVersion, preInfoUnsupported, digest } = before;
   let lastResult: HealthCheckOutcome = { healthy: false, error: 'Health check not attempted' };
@@ -629,7 +641,7 @@ async function confirmAgentUpdate(
         message: 'Agent is reachable but its version could not be read, so the update could not be confirmed',
       };
     }
-    return { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' };
+    return { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update', cause: lastResult.error };
   }
 
   await deps.repo.updateHealth(host.id, { status: 'healthy', failure: null }, host.agentUrl);

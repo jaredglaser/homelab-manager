@@ -36,7 +36,7 @@ function isUpdateResult(value: unknown): value is UpdateAgentResult {
   return value.healthy === false && isRunRefusal(value)
 }
 
-function describeUpdateResult(result: AgentUpdateResult): AgentRowFeedback {
+function describeUpdateResult(result: AgentUpdateResult, host: Pick<AgentInventoryEntry, 'pending'>): AgentRowFeedback {
   if (result.healthy && result.outcome === 'already_current') {
     return { severity: 'info', message: 'Already up to date. The agent runs the latest image, so nothing was changed.' }
   }
@@ -48,16 +48,16 @@ function describeUpdateResult(result: AgentUpdateResult): AgentRowFeedback {
   }
   return {
     severity: 'error',
-    message: updateFailureMessage(result.code, result.message),
+    message: updateFailureMessage(result.code, result.message, host.pending ? 'halfSetUpRow' : 'updatedRow'),
   }
 }
 
 const UPDATE_CALL_FAILED_MESSAGE = "Couldn't start the update. Reload the page and try again."
 
-function describeEndedUpdate(update: Exclude<AgentUpdateStatus, { state: 'running' }>): AgentRowFeedback {
+function describeEndedUpdate(update: Exclude<AgentUpdateStatus, { state: 'running' }>, host: Pick<AgentInventoryEntry, 'pending'>): AgentRowFeedback {
   if (update.state === 'interrupted') return { severity: 'error', message: AGENT_UPDATE_INTERRUPTED_MESSAGE }
   if (update.state === 'errored') return { severity: 'error', message: AGENT_UPDATE_ERRORED_MESSAGE }
-  return describeUpdateResult(update.result)
+  return describeUpdateResult(update.result, host)
 }
 
 function isEnrollmentStart(value: unknown): value is RotateHostTlsResult {
@@ -79,7 +79,7 @@ function hostRuns(agent: AgentInventoryEntry): HostRun[] {
   const runs: HostRun[] = []
   if (update) {
     const running = update.state === 'running'
-    runs.push({ id: `update ${update.state} ${update.at}`, at: update.at, running, line: running ? { severity: 'info', message: AGENT_UPDATE_RUNNING_MESSAGE } : describeEndedUpdate(update) })
+    runs.push({ id: `update ${update.state} ${update.at}`, at: update.at, running, line: running ? { severity: 'info', message: AGENT_UPDATE_RUNNING_MESSAGE } : describeEndedUpdate(update, agent) })
   }
   if (enrollment) {
     runs.push({ id: `enrollment ${enrollment.state} ${enrollment.at}`, at: enrollment.at, running: enrollment.state === 'running', line: enrollmentRowFeedback(enrollment, agent) })

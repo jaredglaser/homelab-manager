@@ -308,6 +308,16 @@ describe('DockerHostsCard agent updates', () => {
     expect(mockShowToast).not.toHaveBeenCalled()
   })
 
+  it('sends a half-set-up host that is offline to Finish setup', async () => {
+    inventoryResponse = [makeAgent({ pending: true, agentUrl: '', status: 'unknown' })]
+    rowResult = { healthy: false, code: 'offline', message: 'Invalid URL' }
+    await renderConnected()
+    await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+    fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
+    await finishUpdate()
+    await screen.findByText(updateFailureMessage('offline', undefined, 'halfSetUpRow'), { exact: true })
+  })
+
   it('renders an agent route refusal by its own code where the generic sentence used to stand', async () => {
     rowResult = {
       healthy: false,
@@ -592,8 +602,7 @@ describe('DockerHostsCard agent updates', () => {
       const failed = makeAgent({
         update: { state: 'done', at: ENDED_AT, result: { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' } },
       })
-      const copy =
-        'The agent did not come back after the update. Check that the agent container is running on the host, then retry the update. Agent did not restart after update'
+      const copy = updateFailureMessage('agent_did_not_restart')
       pushSnapshot(failed, media)
       await waitFor(() => expect(within(row()).getByText(copy)).toBeDefined())
       expect(mockShowToast).not.toHaveBeenCalled()

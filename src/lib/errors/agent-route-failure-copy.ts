@@ -10,6 +10,7 @@ import {
   probeFailureBeforeUpdateMessage,
   type HostFailureCode,
   type HostFailureCopy,
+  type UpdatePlace,
 } from '@/lib/errors/host-failure-copy';
 
 const AGENT_ROUTE_FAILURE_COPY: Record<AgentRouteFailureCode, HostFailureCopy> = {
@@ -171,7 +172,7 @@ type AssertDisjoint<T extends never> = T;
 // Fails to compile when a host failure code is named like an agent update code, which would send it to the wrong copy.
 export type HostAndUpdateCodesAreDisjoint = AssertDisjoint<Extract<HostFailureCode, AgentUpdateFailureCode>>;
 
-export function updateFailureMessage(code: UpdateFailureCode, detail?: string): string {
+export function updateFailureMessage(code: UpdateFailureCode, detail?: string, place: UpdatePlace = 'updatedRow'): string {
   if (isAgentUpdateFailureCode(code)) return agentRouteOperatorMessage(code, detail);
-  return isHostProbeFailureCode(code) ? probeFailureBeforeUpdateMessage(code) : hostFailureMessage(code, detail);
+  return isHostProbeFailureCode(code) ? probeFailureBeforeUpdateMessage(code, place) : hostFailureMessage(code, detail);
 }

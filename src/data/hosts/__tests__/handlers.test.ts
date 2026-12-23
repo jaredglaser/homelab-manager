@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
 import { agentResponse } from '@/lib/test/agent-response';
+import { routeErrorBody } from '@homelab-manager/agent/lib/error-body';
 import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
 import { getAgentImage } from '@/lib/hosts/host-utils';
@@ -1116,15 +1117,50 @@ describe('handleUpdateAgent', () => {
     }
   });
 
-  it('logs the raw error of the failed health check, which the row leaves out', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+  describe('the server log of a failed update', () => {
+    async function logOf(deps: UpdateAgentDeps, answer: () => Promise<Response>) {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      const { restore } = withFetch(answer);
+      try {
+        const result = await updateAndConfirm(deps, { hostId: 1 });
+        return { result, lines: errorSpy.mock.calls };
+      } finally {
+        restore();
+        errorSpy.mockRestore();
+        timers.restore();
+      }
+    }
+
+    const down = { healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' };
+    const accepted = () => Promise.resolve(new Response('{}', { status: 202 }));
+    const refused = (status: number, body: object) => () => Promise.resolve(agentResponse(JSON.stringify(body), { status }));
+
+    it.each<[string, () => UpdateAgentDeps, () => Promise<Response>, string]>([
+      ['a health check that failed before it', () => updateDeps(undefined, mock(() => Promise.resolve(down))), accepted, 'offline: ECONNREFUSED 10.0.0.5'],
+      ['an agent that did not come back', () => {
+        let calls = 0;
+        return updateDeps(undefined, mock(() => Promise.resolve(++calls === 1 ? { healthy: true as const, version: '1.0.0' } : down)));
+      }, accepted, 'agent_did_not_restart: ECONNREFUSED 10.0.0.5'],
+      ['a request that could not be signed', () => ({ ...updateDeps(), getSigner: () => Promise.resolve(() => Promise.reject(new Error('key encoding failed'))) }), accepted, 'token_signing_failed: Error: key encoding failed'],
+      ['a keypair that could not be read', () => ({ ...updateDeps(), getSigner: () => Promise.reject(new Error('keyring locked')) }), accepted, 'keypair_unavailable: Error: keyring locked'],
+      ['a request that reached nothing', () => updateDeps(), () => Promise.reject(new Error('no route')), 'agent_unreachable: no route'],
+      ['a refusal', () => updateDeps(), refused(400, { error: 'agent sentence', code: 'update_target_not_pinned' }), 'update_target_not_pinned: HTTP 400: agent sentence'],
+      ['a proxy that answered', () => updateDeps(), () => Promise.resolve(new Response('Bad Gateway', { status: 502 })), 'agent_not_answering: Something other than the agent answered the update request: HTTP 502: Bad Gateway'],
+    ])('names the host and the cause in one line after %s, and keeps the cause off the row', async (_label, deps, answer, line) => {
+      const { result, lines } = await logOf(deps(), answer);
+      expect(lines).toEqual([[`[hosts] The agent update on test-host failed, ${line}`]]);
+      expect(Object.keys(result).sort()).toEqual(['code', 'healthy', 'hostId', 'message']);
+    });
+  });
+
+  it("drops the agent's opening words from a failed start, since the row says them", async () => {
+    const { restore } = withFetch(() => Promise.resolve(agentResponse(JSON.stringify(routeErrorBody('update_start_failed', { detail: 'no space left on device' })), { status: 500 })));
     try {
-      const repo = { findById: mock(() => Promise.resolve(mockRow({ name: 'offline-host' }))) };
-      const deps = updateDeps(repo, mock(() => Promise.resolve({ healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' })));
-      await updateAndConfirm(deps, { hostId: 1 });
-      expect(errorSpy.mock.calls).toEqual([['[hosts] The health check before the update on offline-host failed, offline: ECONNREFUSED 10.0.0.5']]);
+      const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
+      expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_start_failed', message: 'no space left on device' });
     } finally {
-      errorSpy.mockRestore();
+      restore();
     }
   });
 
@@ -1452,18 +1488,6 @@ describe('handleUpdateAgent', () => {
       const result = await updateAndConfirm(updateDeps(), { hostId: 1 });
       expect(result).toEqual({ hostId: 1, healthy: false, code: 'update_in_progress', message: 'An update is already in progress' });
     } finally {
-      restore();
-    }
-  });
-
-  it('logs the code and the agent message of a refusal, which the copy may hide', async () => {
-    const { restore } = withFetch(() => Promise.resolve(agentResponse(JSON.stringify({ error: 'agent sentence', code: 'update_target_not_pinned' }), { status: 400 })));
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      await updateAndConfirm(updateDeps(), { hostId: 1 });
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('update_target_not_pinned: agent sentence'));
-    } finally {
-      errorSpy.mockRestore();
       restore();
     }
   });
@@ -2001,7 +2025,7 @@ describe('handleUpdateAgent in the background', () => {
     }
   });
 
-  it('records a failed confirmation on the row with the message the page showed before', async () => {
+  it('records a failed confirmation on the row', async () => {
     const { restore } = withAgent(202);
     try {
       let polls = 0;
@@ -2017,11 +2041,6 @@ describe('handleUpdateAgent in the background', () => {
       await tasks[0]();
       const settled = (deps.repo.settleAgentUpdate as ReturnType<typeof mock>).mock.calls[0]?.[2] as SettledAgentUpdate;
       expect(settled).toEqual({ state: 'done', result: { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' } });
-      if (settled.state === 'done' && !settled.result.healthy) {
-        expect(updateFailureMessage(settled.result.code, settled.result.message)).toBe(
-          'The agent did not come back after the update. Check that the agent container is running on the host, then retry the update. Agent did not restart after update',
-        );
-      }
     } finally {
       restore();
     }
