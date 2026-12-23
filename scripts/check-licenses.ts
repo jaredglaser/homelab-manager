@@ -16,17 +16,17 @@ const LICENSE_NAME = /^(?!(?:AND|OR|WITH)$)[A-Za-z0-9.:+-]+$/;
 export function isAllowed(license: string): boolean {
   const tokens = license.match(/[()]|[^\s()]+/g) ?? [];
   let next = 0;
-  let wellFormed = true as boolean;
+  const refuse = (): void => { next = Infinity; };
   const name = (): string => {
     const token = tokens[next++] ?? '';
-    if (!LICENSE_NAME.test(token)) wellFormed = false;
+    if (!LICENSE_NAME.test(token)) refuse();
     return token;
   };
   const term = (): boolean => {
     if (tokens[next] === '(') {
       next++;
       const inside = either();
-      if (tokens[next++] !== ')') wellFormed = false;
+      if (tokens[next++] !== ')') refuse();
       return inside;
     }
     const id = name();
@@ -50,8 +50,7 @@ export function isAllowed(license: string): boolean {
     }
     return ok;
   };
-  const allowed = either();
-  return allowed && wellFormed && next === tokens.length;
+  return either() && next === tokens.length;
 }
 
 export function parseLicenseList(json: string): LicenseList {
