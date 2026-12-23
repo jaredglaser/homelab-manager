@@ -9,6 +9,7 @@ dist
 .react-router
 .tanstack
 e2e-build
+THIRD-PARTY-NOTICES.txt
 
 # Development files
 .git
