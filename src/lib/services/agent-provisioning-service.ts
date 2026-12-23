@@ -155,12 +155,16 @@ async function runProvisionHostTls(
       // Store the pin only after the https probe proves the agent serves the
       // new certificate, so a failed rotation never leaves the DB pin pointing
       // at a certificate the agent is not serving.
-      await wrapFailure('store_failed', 'the certificate could not be stored', () => deps.storeCert(hostName, certPem));
+      try {
+        await deps.storeCert(hostName, certPem);
+      } catch (err) {
+        throw new TlsProvisionFailure('store_failed', `Reason: ${err instanceof Error ? err.message : String(err)}`);
+      }
       return { agentUrl: httpsUrl, certPem, enrolledOverPlainHttp };
     }
   }
 
-  throw new TlsProvisionFailure('poll_timeout', `Last health check: ${lastResult.error}.`);
+  throw new TlsProvisionFailure('poll_timeout', `Last health check: ${lastResult.error}`);
 }
 
 function buildSans(hostname: string, ip: string | null): string[] {
@@ -200,10 +204,7 @@ async function fetchChallenge(
     throwIfRedirected(response, baseUrl, 'enrollment challenge');
     await throwIfNotAnswering(response, baseUrl, 'enrollment challenge');
     const detail = await readErrorDetail(response);
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS enrollment failed: the agent refused the enrollment challenge (${detail.message}).`,
-    );
+    throw refusedStep('Enrollment challenge', detail);
   }
   const unread = response.clone();
   const body = (await response.json().catch(() => null)) as { nonce?: unknown; tlsConfigured?: unknown } | null;
@@ -211,7 +212,7 @@ async function fetchChallenge(
     await throwIfNotAnswering(unread, baseUrl, 'enrollment challenge');
     throw new TlsProvisionFailure(
       'unexpected_agent_response',
-      'TLS enrollment failed: the agent returned no usable enrollment challenge.',
+      'Enrollment challenge: no usable challenge came back.',
     );
   }
   if (body.tlsConfigured === false) {
@@ -265,10 +266,7 @@ async function enrollCert(
     const detail = await readErrorDetail(response);
     // The agent names the failure now, so the manager no longer guesses from the status code: a 500
     // used to read as a rejected request, and a 4xx as a refusal, whatever had actually gone wrong.
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS enrollment failed: ${detail.message}`,
-    );
+    throw refusedStep('Enrollment request', detail);
   }
   const body = (await response.json().catch(() => null)) as
     | { certPem?: unknown; selfRestartScheduled?: unknown }
@@ -331,10 +329,7 @@ async function requestRestart(
           + '(docker restart hlm-agent on the agent host) and retry provisioning.',
       );
     }
-    throw new TlsProvisionFailure(
-      detail.code ?? 'unexpected_agent_response',
-      `TLS restart failed: the agent rejected the restart request (${detail.message}).`,
-    );
+    throw refusedStep('Restart request', detail);
   }
 }
 
@@ -401,17 +396,6 @@ function isWorthRetrying(candidate: string, cause: unknown): boolean {
   return isTlsUrl(candidate) ? isTransientEnrollmentFailure(cause) : isConnectionRefused(cause);
 }
 
-async function wrapFailure(code: TlsFailureCode, reason: string, fn: () => Promise<void>): Promise<void> {
-  try {
-    await fn();
-  } catch (err) {
-    throw new TlsProvisionFailure(
-      code,
-      `TLS provisioning failed: ${reason} (${err instanceof Error ? err.message : err}).`,
-    );
-  }
-}
-
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
 function throwIfRedirected(response: Response, baseUrl: string, step: string): void {
@@ -437,6 +421,11 @@ interface AgentErrorDetail {
   message: string;
   /** The agent's machine-readable reason. Absent when it sent prose only, or a code this manager does not know. */
   code?: TlsFailureCode;
+}
+
+/** The step is named only for an error without a known code: a known code has its own words for it. */
+function refusedStep(step: string, { code, message }: AgentErrorDetail): TlsProvisionFailure {
+  return code ? new TlsProvisionFailure(code, message) : new TlsProvisionFailure('unexpected_agent_response', `${step}: ${message}`);
 }
 
 async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {

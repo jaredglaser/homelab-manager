@@ -258,6 +258,19 @@ describe('DockerHostsCard agent updates', () => {
       await waitFor(() => expect(mockShowToast.mock.calls).toEqual([[FALLBACK_COPY, 'error']]))
     })
 
+    it('toasts the failure when the host left the list before the answer', async () => {
+      let fail: (reason: Error) => void = () => {}
+      updateResult = new Promise<OpResult>((_resolve, reject) => { fail = reject })
+      await renderConnected()
+      await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+      fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
+      await waitFor(() => expect(updateCalls).toHaveLength(1))
+      act(() => sseHandler!({ entries: inventoryResponse.slice(1) }))
+      await waitFor(() => expect(screen.queryAllByText('homeserver')).toHaveLength(0))
+      fail(new Error('Host with id 1 not found'))
+      await waitFor(() => expect(mockShowToast.mock.calls).toEqual([[FALLBACK_COPY, 'error']]))
+    })
+
     it('shows the failure over a certificate question the row still carries', async () => {
       inventoryResponse = [
         makeAgent({ enrollment: { state: 'done', at: '2026-11-27T09:00:00.000Z', result: { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' } } }),

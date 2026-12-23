@@ -3,7 +3,7 @@ import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
 import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
-import { ENROLLMENT_RUNNING_MESSAGE, RETRY_WITH_FINISH_SETUP, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
+import { ENROLLMENT_RUNNING_MESSAGE, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
@@ -176,7 +176,7 @@ test('the Add Docker host dialog shows a failed verification with one way to ret
   await expect(line).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(line).toHaveText(tlsFailureMessage('agent_unreachable', undefined, RETRY_WITH_FINISH_SETUP));
+  await expect(line).toHaveText(tlsFailureMessage('agent_unreachable', 'halfSetUpRow'));
 });
 
 test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {

@@ -11,8 +11,6 @@ import {
   ENROLLMENT_START_FAILED_MESSAGE,
   PENDING_HOST_ERRORED_MESSAGE,
   PENDING_HOST_INTERRUPTED_MESSAGE,
-  RETRY_WITH_FINISH_SETUP,
-  RETRY_WITH_ROTATE_TLS,
   VERIFY_ERRORED_MESSAGE,
   VERIFY_INTERRUPTED_MESSAGE,
   enrolledOverPlainHttpMessage,
@@ -40,8 +38,6 @@ describe('enrollment copy', () => {
     expect(enrolledOverPlainHttpMessage('https://10.0.0.5:9090')).toBe(
       "Certificate enrolled over plain HTTP and accepted on first use. The agent is now served over https://10.0.0.5:9090. Compare the fingerprint in this host's keypair dialog with the one the agent prints at startup (docker logs hlm-agent).",
     )
-    expect(RETRY_WITH_FINISH_SETUP).toBe('open Finish setup again')
-    expect(RETRY_WITH_ROTATE_TLS).toBe('use Rotate TLS again')
     expect(ENROLLMENT_INTERRUPTED_MESSAGE).toBe(
       'The dashboard restarted while this certificate was being enrolled, so the result was not recorded. Run Rotate TLS again.',
     )
@@ -95,7 +91,7 @@ describe('enrollmentRowFeedback', () => {
     const status = done({ ok: false, code: 'plaintext_confirmation_required', message: 'raw detail' })
     expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({
       severity: 'warning',
-      message: tlsFailureMessage('plaintext_confirmation_required', 'raw detail', null),
+      message: tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow', 'raw detail'),
     })
   })
 
@@ -105,11 +101,11 @@ describe('enrollmentRowFeedback', () => {
       const status = done({ ok: false, code, message: 'raw detail' })
       expect(enrollmentRowFeedback(status, VERIFIED)).toEqual({
         severity: 'error',
-        message: tlsFailureMessage(code, 'raw detail', RETRY_WITH_ROTATE_TLS),
+        message: tlsFailureMessage(code, 'verifiedRow', 'raw detail'),
       })
       expect(enrollmentRowFeedback(status, HALF_SET_UP)).toEqual({
         severity: 'error',
-        message: tlsFailureMessage(code, 'raw detail', RETRY_WITH_FINISH_SETUP),
+        message: tlsFailureMessage(code, 'halfSetUpRow', 'raw detail'),
       })
     },
   )

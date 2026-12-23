@@ -13,8 +13,6 @@ export const VERIFY_ERRORED_MESSAGE = 'The verification stopped with an error be
 export const PENDING_HOST_INTERRUPTED_MESSAGE =
   'The dashboard restarted while this host was being verified, so the result was not recorded. Open Finish setup and verify again.'
 export const PENDING_HOST_ERRORED_MESSAGE = `${VERIFY_ERRORED_MESSAGE} Open Finish setup and verify again.`
-export const RETRY_WITH_ROTATE_TLS = 'use Rotate TLS again'
-export const RETRY_WITH_FINISH_SETUP = 'open Finish setup again'
 
 export function tlsRotatedMessage(agentUrl: string): string {
   return `TLS certificate rotated for ${agentUrl}. The agent is now serving the new certificate.`
@@ -50,6 +48,6 @@ export function enrollmentRowFeedback(status: TlsEnrollmentStatus, host: Pick<Ag
   }
   return {
     severity: result.code === 'plaintext_confirmation_required' ? 'warning' : 'error',
-    message: tlsFailureMessage(result.code, result.message, host.pending ? RETRY_WITH_FINISH_SETUP : RETRY_WITH_ROTATE_TLS),
+    message: tlsFailureMessage(result.code, host.pending ? 'halfSetUpRow' : 'verifiedRow', result.message),
   }
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test'
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session'
 import { OPERATOR_DENIED_COPY, VIEWER_DENIED_COPY } from '@/hooks/useAuth'
-import { render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, act, fireEvent, within } from '@testing-library/react'
 import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
@@ -15,8 +15,6 @@ import {
   ENROLLMENT_INTERRUPTED_MESSAGE,
   ENROLLMENT_RUNNING_MESSAGE,
   ENROLLMENT_START_FAILED_MESSAGE,
-  RETRY_WITH_FINISH_SETUP,
-  RETRY_WITH_ROTATE_TLS,
   VERIFY_ERRORED_MESSAGE,
   VERIFY_INTERRUPTED_MESSAGE,
   enrolledOverPlainHttpMessage,
@@ -318,7 +316,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
   const updateButton = () => screen.getByLabelText<HTMLButtonElement>('Update agent on server1')
   const rowLine = () => within(screen.getByTestId('agent-row-server1')).queryByRole('status')?.textContent ?? null
   const UNREACHABLE = { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } as const
-  const UNREACHABLE_LINE = tlsFailureMessage('agent_unreachable', 'ECONNREFUSED', RETRY_WITH_ROTATE_TLS)
+  const UNREACHABLE_LINE = tlsFailureMessage('agent_unreachable', 'verifiedRow', 'ECONNREFUSED')
   const PLAIN_HTTP = { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' } as const
 
   async function pressRotate(user: TestUser) {
@@ -470,7 +468,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
       expect(rotateTlsCalls).toHaveLength(1)
-      expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null))
+      expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow'))
       expect(rotateButton().disabled).toBe(false)
       expect(toasts).toEqual([])
     })
@@ -587,7 +585,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       await startEnrollmentElsewhere(1)
       await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0))
       await endEnrollment(1, PLAIN_HTTP)
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow')))
       expect(screen.queryAllByRole('dialog')).toHaveLength(0)
     })
   })
@@ -702,7 +700,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
     it('does not open the plain HTTP question, and the row says where the confirmation is asked', async () => {
       await watchFromAnotherTab()
       await endEnrollment(1, PLAIN_HTTP)
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow')))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(toasts).toEqual([])
     })
@@ -731,7 +729,7 @@ describe('DockerHostsCard certificate enrollment from a host row', () => {
       enrollments[1] = { state: 'done', at: nextEnrollmentAt(), result: PLAIN_HTTP }
       renderCard()
       await screen.findByText('server1')
-      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', undefined, null)))
+      await waitFor(() => expect(rowLine()).toBe(tlsFailureMessage('plaintext_confirmation_required', 'verifiedRow')))
       expect(screen.queryByText(PLAINTEXT_ENROLL_TITLE)).toBeNull()
       await user.click(rotateButton())
       await endEnrollment(1, PLAIN_HTTP)
@@ -829,6 +827,133 @@ describe('DockerHostsCard check result', () => {
     const before = line()
     await pressCheck(user)
     expect(line()).toBe(before)
+  })
+})
+
+describe('DockerHostsCard newest result or health text', () => {
+  const UNREACHABLE = { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } as const
+  const RED = tlsFailureMessage('agent_unreachable', 'verifiedRow')
+  const EXPIRED = { code: 'certificate-rejected', message: 'CERT_HAS_EXPIRED' } as const
+  const row = () => within(screen.getByTestId('agent-row-server1'))
+  const line = () => row().queryByRole('status')?.textContent ?? null
+
+  async function pushHealth(status: HostListItem['status'], failure: AgentInventoryEntry['failure'] = null) {
+    hostsRows = [makeHost({ status })]
+    failures[1] = failure
+    await pushHosts()
+  }
+
+  it('gives way to a health failure that came after the run, and shows again while the host is online', async () => {
+    renderCard()
+    await screen.findByText('server1')
+    await startEnrollmentElsewhere(1)
+    await endEnrollment(1, UNREACHABLE)
+    await waitFor(() => expect(line()).toBe(RED))
+
+    await pushHealth('unhealthy', EXPIRED)
+    await waitFor(() => expect(row().queryAllByText(EXPIRED.message)).toHaveLength(1))
+    expect(line()).toBeNull()
+
+    await pushHealth('healthy')
+    await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  it('stays when one snapshot brings the end of the run and a new health state', async () => {
+    renderCard()
+    await screen.findByText('server1')
+    await startEnrollmentElsewhere(1)
+    hostsRows = [makeHost({ status: 'unhealthy' })]
+    failures[1] = EXPIRED
+    await endEnrollment(1, UNREACHABLE)
+    await waitFor(() => expect(line()).toBe(RED))
+    expect(row().queryAllByText(EXPIRED.message)).toHaveLength(0)
+
+    await pushHosts()
+    expect(line()).toBe(RED)
+  })
+
+  it('shows a run that failed while the user was on another page', async () => {
+    const queryClient = newQueryClient()
+    const view = mountCard(queryClient)
+    await screen.findByText('server1')
+    await startEnrollmentElsewhere(1)
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    view.unmount()
+    enrollments[1] = { state: 'done', at: nextEnrollmentAt(), result: UNREACHABLE }
+    mountCard(queryClient)
+    await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  it('shows a new failure stamped before the cleared one, after the server clock stepped back', async () => {
+    const user = setupUser()
+    renderCard()
+    await screen.findByText('server1')
+    enrollmentTick = 50
+    await startEnrollmentElsewhere(1)
+    await endEnrollment(1, UNREACHABLE)
+    await waitFor(() => expect(line()).toBe(RED))
+    enrollmentTick = 10
+    await user.click(screen.getByLabelText('Rotate TLS on server1'))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+    await endEnrollment(1, UNREACHABLE)
+    await waitFor(() => expect(line()).toBe(RED))
+  })
+
+  it('leaves the failed verification of a host that has since been verified off the row after a reload', async () => {
+    hostsRows = [makeHost({ status: 'pending' })]
+    enrollments[1] = { state: 'done', at: nextEnrollmentAt(), result: UNREACHABLE }
+    renderCard()
+    await screen.findByText('server1')
+    expect(line()).toBe(tlsFailureMessage('agent_unreachable', 'halfSetUpRow'))
+    cleanup()
+    hostsRows = [makeHost()]
+    renderCard()
+    await screen.findByText('server1')
+    expect(line()).toBeNull()
+  })
+
+  it.each([
+    ['Check', 'Check server1'],
+    ['Rotate TLS', 'Rotate TLS on server1'],
+  ])('clears a start failure as soon as %s is pressed', async (_name, label) => {
+    const user = setupUser()
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      rotateTlsStartError = new Error('boom')
+      renderCard()
+      await user.click(await screen.findByLabelText('Rotate TLS on server1'))
+      await waitFor(() => expect(line()).toBe(ENROLLMENT_START_FAILED_MESSAGE))
+      rotateTlsStartError = null
+      let answer!: () => void
+      rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+      await user.click(screen.getByLabelText(label))
+      await waitFor(() => expect(line()).toBeNull())
+      await act(async () => {
+        answer()
+        await rotateTlsStartGate
+      })
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('toasts a start failure for a host that left the list before the answer', async () => {
+    const user = setupUser()
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      let answer!: () => void
+      rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+      rotateTlsStartError = new Error('Host with id 1 not found')
+      renderCard()
+      await user.click(await screen.findByLabelText('Rotate TLS on server1'))
+      hostsRows = []
+      await pushHosts()
+      await waitFor(() => expect(screen.queryAllByTestId('agent-row-server1')).toHaveLength(0))
+      answer()
+      await waitFor(() => expect(toasts).toEqual([{ message: ENROLLMENT_START_FAILED_MESSAGE, severity: 'error' }]))
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 
@@ -1653,7 +1778,7 @@ describe('DockerHostsCard add-host flow', () => {
     expect(finishSetup().disabled).toBe(true)
 
     await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'late failure after close' })
-    const message = tlsFailureMessage('agent_unreachable', 'late failure after close', RETRY_WITH_FINISH_SETUP)
+    const message = tlsFailureMessage('agent_unreachable', 'halfSetUpRow', 'late failure after close')
     await waitFor(() => expect(hostRowLine()).toBe(message))
     expect(toasts).toEqual([])
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -1673,13 +1798,48 @@ describe('DockerHostsCard add-host flow', () => {
     await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
     await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' })
     const inDialog = tlsFailureGuidance('agent_unreachable').message
-    const onRow = tlsFailureMessage('agent_unreachable', undefined, RETRY_WITH_FINISH_SETUP)
+    const onRow = tlsFailureMessage('agent_unreachable', 'halfSetUpRow')
     await waitFor(() => expect(within(screen.getByRole('dialog')).getByText(inDialog)).toBeDefined())
     expect(screen.queryAllByText(onRow)).toHaveLength(0)
 
     await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
     await dialogGone()
     expect(hostRowLine()).toBe(onRow)
+  })
+
+  it('toasts a refused verification when the user left the page before the answer', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    let answer!: () => void
+    rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+    rotateTlsRefusal = 'enrollment_already_running'
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(rotateTlsCalls).toHaveLength(1))
+    cleanup()
+    answer()
+    await waitFor(() => expect(toasts).toEqual([{ message: ENROLLMENT_ALREADY_RUNNING_MESSAGE, severity: 'error' }]))
+  })
+
+  it('toasts a refused agent address when the user left the page before the answer', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    let answer!: () => void
+    rotateTlsStartGate = new Promise<void>((resolve) => { answer = resolve })
+    rotateTlsStartError = new TaggedServerError('invalid_input', 'The value for "agentUrl" was not accepted. Check it and try again.', 'agentUrl')
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await waitFor(() => expect(rotateTlsCalls).toHaveLength(1))
+    cleanup()
+    answer()
+    await waitFor(() => expect(toasts).toEqual([{ message: 'The value for "Agent host or IP" was not accepted. Check it and try again.', severity: 'error' }]))
+  })
+
+  it('gives one instruction when the host was verified elsewhere and answers over plain HTTP', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await endEnrollment(1, { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' })
+    await waitFor(() => expect(within(screen.getByRole('dialog')).queryAllByText(tlsFailureGuidance('plaintext_confirmation_required').message)).toHaveLength(1))
+    expect(screen.queryByText('Use Re-run provisioning below.')).toBeNull()
   })
 
   it('reports a success that arrives after the dialog was closed on the row only', async () => {
@@ -2082,7 +2242,9 @@ describe('DockerHostsCard add-host flow', () => {
       expect(message.closest('[data-slot="field"]')).not.toBeNull()
       expect(screen.getByLabelText('Agent host or IP').getAttribute('aria-invalid')).toBe('true')
       expect(screen.queryByText(/"agentUrl"/)).toBeNull()
-      expect(screen.queryAllByText(ENROLLMENT_START_FAILED_MESSAGE)).toHaveLength(0)
+      await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+      await dialogGone()
+      expect(hostRowLine()).toBeNull()
     } finally {
       errorSpy.mockRestore()
     }

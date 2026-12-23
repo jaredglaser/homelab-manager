@@ -280,7 +280,7 @@ describe('provisionHostTls', () => {
       healthResults: [false, false, false, false, false, false, false, false],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      'Last health check: unreachable.',
+      'Last health check: unreachable',
     );
     expect(stored).toEqual([]);
   });
@@ -532,7 +532,7 @@ describe('provisionHostTls', () => {
       caCertPem: OLD_CERT_PEM,
     });
     await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS restart failed: the agent rejected the restart request \(docker daemon down\)/,
+      'Restart request: docker daemon down',
     );
   });
 
@@ -542,7 +542,7 @@ describe('provisionHostTls', () => {
       storeCertError: new Error('db down'),
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS provisioning failed: the certificate could not be stored \(db down\)/,
+      'Reason: db down',
     );
   });
 
@@ -568,7 +568,7 @@ describe('provisionHostTls', () => {
       caCertPem: OLD_CERT_PEM,
     });
     await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS restart failed: the agent rejected the restart request \(Container not found: hlm-agent\)/,
+      'Restart request: Container not found: hlm-agent',
     );
     expect(checkHealth).not.toHaveBeenCalled();
   });
@@ -926,7 +926,7 @@ describe('provisionHostTls enrollment handshake', () => {
       fetchResponses: [jsonResponse({ error: 'nope' }, 503)],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS enrollment failed: the agent refused the enrollment challenge \(nope\)/,
+      'Enrollment challenge: nope',
     );
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
@@ -936,7 +936,7 @@ describe('provisionHostTls enrollment handshake', () => {
       fetchResponses: [jsonResponse({ expiresAt: Date.now() + 1000 })],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /TLS enrollment failed: the agent returned no usable enrollment challenge/,
+      'Enrollment challenge: no usable challenge came back.',
     );
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
@@ -949,7 +949,7 @@ function proxyResponse(status = 502): Response {
 }
 
 const NOT_ANSWERING_MESSAGE =
-  'Something other than the agent answered (HTTP 502). Check that the agent URL points at the agent and that any proxy in front of it is running, then retry.';
+  'Something other than the agent answered (HTTP 502). Check that the URL stored for this host points at the agent and that any proxy in front of it is running, then use Rotate TLS again.';
 
 describe('provisionHostTls when something other than the agent answers', () => {
   const redirectPage = () => new Response(null, { status: 301, headers: { Location: 'https://proxy.lan/' } });
@@ -990,7 +990,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
       const { deps, fetchCalls } = makeDeps({ fetchResponses: [proxyResponse()] });
       const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_not_answering');
       expect(err.message).toBe('HTTP 502');
-      expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(NOT_ANSWERING_MESSAGE);
+      expect(tlsFailureMessage(err.code, 'verifiedRow', err.message)).toBe(NOT_ANSWERING_MESSAGE);
       expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
       expect(consoleError).toHaveBeenCalledWith(expect.stringContaining(`HTTP 502: ${PROXY_502_PAGE}`));
       expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('http://myhost.lan:9090'));
@@ -1004,7 +1004,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
     try {
       const { deps, storeCert } = makeDeps({ fetchResponses: [challengeResponse(), proxyResponse()] });
       const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_not_answering');
-      expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(NOT_ANSWERING_MESSAGE);
+      expect(tlsFailureMessage(err.code, 'verifiedRow', err.message)).toBe(NOT_ANSWERING_MESSAGE);
       expect(storeCert).not.toHaveBeenCalled();
     } finally {
       consoleError.mockRestore();
@@ -1038,7 +1038,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
         healthResults: [false, false, false, false, false, false, false, false],
       });
       const err = await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'poll_timeout');
-      expect(err.message).toBe('Last health check: unreachable.');
+      expect(err.message).toBe('Last health check: unreachable');
       expect(stored).toEqual([]);
     } finally {
       consoleError.mockRestore();
@@ -1085,7 +1085,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
 
   describe('a redirect', () => {
     const REDIRECT_MESSAGE =
-      'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the right scheme (http or https) and the agent port, and that no proxy redirects it, then retry.';
+      'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the agent port and that no proxy redirects it, then use Rotate TLS again.';
     const redirect = (status = 301, headers: Record<string, string> = { Location: 'https://proxy.lan/agent' }) => new Response(null, { status, headers });
     const cases: Array<[string, Array<Response | Error>, string]> = [
       ['enrollment challenge', [redirect()], 'http://myhost.lan:9090'],
@@ -1098,7 +1098,7 @@ describe('provisionHostTls when something other than the agent answers', () => {
       try {
         const { deps, checkHealth, stored } = makeDeps({ fetchResponses, caCertPem: agentUrl.startsWith('https') ? OLD_CERT_PEM : null });
         const err = await expectFailure(provisionHostTls('myhost', agentUrl, deps), 'unexpected_redirect');
-        expect(tlsFailureMessage(err.code, err.message, 'retry')).toBe(REDIRECT_MESSAGE);
+        expect(tlsFailureMessage(err.code, 'verifiedRow', err.message)).toBe(REDIRECT_MESSAGE);
         expect(err.message).toBe(`TLS ${step} failed: the agent URL redirected the request (HTTP 301).`);
         expect(consoleError).toHaveBeenCalledWith(`[hosts] The TLS ${step} request at ${agentUrl} was redirected: HTTP 301 to https://proxy.lan/agent`);
         expect(checkHealth).not.toHaveBeenCalled();

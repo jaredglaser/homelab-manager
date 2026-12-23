@@ -8,16 +8,16 @@ const TEXTS: Record<(typeof TLS_FAILURE_CODES)[number], [row: string, dialog: st
     'This agent is not configured for TLS, so it cannot serve HTTPS. Set TLS_CERT_PATH and TLS_KEY_PATH on the agent service, restart it, then retry.',
   ],
   invalid_request: [
-    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail below.',
-    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail below.',
+    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail in this message.',
+    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail in this message.',
   ],
   challenge_expired: [
     'The enrollment challenge expired before the agent could verify it. Use Rotate TLS again. A loaded manager can let the 60 second window lapse.',
     'The enrollment challenge expired before the agent could verify it. A loaded manager can let the 60 second window lapse.',
   ],
   signature_invalid: [
-    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose and .env from this wizard session together, or copy the current key from this row's keypair dialog into the .env and restart the agent, then use Rotate TLS again.",
-    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose and .env from this wizard session together, or copy the current key from this row's keypair dialog into the .env and restart the agent, then retry.",
+    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose file and .env generated for this host together, or copy the current key from this host's keypair dialog into the .env and restart the agent, then use Rotate TLS again.",
+    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose file and .env generated for this host together, or copy the current key from this host's keypair dialog into the .env and restart the agent, then retry.",
   ],
   challenge_reused: [
     'The agent has already accepted this enrollment request. Use Rotate TLS again so a fresh challenge is issued.',
@@ -52,12 +52,12 @@ const TEXTS: Record<(typeof TLS_FAILURE_CODES)[number], [row: string, dialog: st
     'The manager has no pinned certificate for this host, and the enrollment could not be completed. If the agent is running, remove its certificate files on the agent host, restart it, then retry.',
   ],
   cert_unverifiable: [
-    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or the address stored for it may no longer match. Remove the certificate files on the agent host, restart it, then use Rotate TLS again.',
-    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or the address stored for it may no longer match. Remove the certificate files on the agent host, restart it, then retry.',
+    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it, then use Rotate TLS again.',
+    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it, then retry.',
   ],
   agent_unreachable: [
     'The agent could not be reached. Check that its container is running and that the URL stored for this host is right, then use Rotate TLS again.',
-    'The agent could not be reached. Check that its container is running and that the URL stored for this host is right.',
+    'The agent could not be reached. Check that its container is running and that the address above is right.',
   ],
   plaintext_confirmation_required: [
     'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use. Run Rotate TLS on this host and confirm when asked.',
@@ -88,23 +88,36 @@ const TEXTS: Record<(typeof TLS_FAILURE_CODES)[number], [row: string, dialog: st
     'The agent answered with an error this manager does not recognise. Check the agent logs and its version.',
   ],
   agent_not_answering: [
-    'Something other than the agent answered. Check that the agent URL points at the agent and that any proxy in front of it is running, then use Rotate TLS again.',
-    'Something other than the agent answered. Check that the agent URL points at the agent and that any proxy in front of it is running.',
+    'Something other than the agent answered. Check that the URL stored for this host points at the agent and that any proxy in front of it is running, then use Rotate TLS again.',
+    'Something other than the agent answered. Check that the address above points at the agent and that any proxy in front of it is running.',
   ],
   unexpected_redirect: [
-    'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the right scheme (http or https) and the agent port, and that no proxy redirects it, then use Rotate TLS again.',
-    'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the right scheme (http or https) and the agent port, and that no proxy redirects it, then retry.',
+    'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the agent port and that no proxy redirects it, then use Rotate TLS again.',
+    'The agent URL redirected the request instead of answering it. Check that the address above uses the agent port and that no proxy redirects it, then retry.',
   ],
 };
 
 describe('tlsFailureMessage', () => {
-  const ROW = 'use Rotate TLS again';
-
   it('says how to retry once: in the row by its control, and in the dialog only where its Re-run provisioning line does not show', () => {
     const texts = Object.fromEntries(
-      TLS_FAILURE_CODES.map((code) => [code, [tlsFailureMessage(code, undefined, ROW), tlsFailureGuidance(code).message]]),
+      TLS_FAILURE_CODES.map((code) => [code, [tlsFailureMessage(code, 'verifiedRow'), tlsFailureGuidance(code).message]]),
     );
     expect(texts).toEqual(TEXTS);
+  });
+
+  it('asks a half-set-up host to check the address in Finish setup, where it is entered', () => {
+    const texts = {
+      agent_unreachable:
+        'The agent could not be reached. Check that its container is running, then open Finish setup again and check the address.',
+      unexpected_redirect:
+        'The agent URL redirected the request instead of answering it. Check that no proxy redirects the request, then open Finish setup again and check the address.',
+      agent_not_answering:
+        'Something other than the agent answered. Check that any proxy in front of the agent is running, then open Finish setup again and check the address.',
+    } as const;
+    for (const code of TLS_FAILURE_CODES) {
+      const message = tlsFailureMessage(code, 'halfSetUpRow');
+      expect(message).toBe(code in texts ? texts[code as keyof typeof texts] : TEXTS[code][0].replace(/use Rotate TLS again/i, (words) => `${words[0] === 'U' ? 'O' : 'o'}pen Finish setup again`));
+    }
   });
 
   it('flags which failures retrying cannot fix, for the surface to act on', () => {
@@ -116,6 +129,7 @@ describe('tlsFailureMessage', () => {
       'no_keypair',
       'restart_unavailable',
       'invalid_request',
+      'plaintext_confirmation_required',
     ] as const;
     for (const code of retryUseless) {
       expect(tlsFailureGuidance(code).retryUseless).toBe(true);
@@ -132,11 +146,11 @@ describe('tlsFailureMessage', () => {
   });
 
   it('appends the detail only where it carries the diagnosis', () => {
-    expect(tlsFailureMessage('unexpected_agent_response', 'the agent said no', ROW)).toContain('the agent said no');
-    expect(tlsFailureMessage('no_keypair', 'internal detail', ROW)).not.toContain('internal detail');
+    expect(tlsFailureMessage('unexpected_agent_response', 'verifiedRow', 'the agent said no')).toContain('the agent said no');
+    expect(tlsFailureMessage('no_keypair', 'verifiedRow', 'internal detail')).not.toContain('internal detail');
   });
 
   it('names the status of an answer that did not come from the agent', () => {
-    expect(tlsFailureMessage('agent_not_answering', 'HTTP 502', null)).toStartWith('Something other than the agent answered (HTTP 502). ');
+    expect(tlsFailureMessage('agent_not_answering', 'dialog', 'HTTP 502')).toStartWith('Something other than the agent answered (HTTP 502). ');
   });
 });

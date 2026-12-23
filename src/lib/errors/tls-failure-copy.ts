@@ -1,10 +1,28 @@
 import type { TlsFailureCode } from '@homelab-manager/agent/types';
 
-/** Lowercase, such as "use Rotate TLS again". Null when the place that shows the message says it separately. */
-type RetryWords = string | null;
+interface FailurePlace {
+  /** What the reader can check right there. Null where no address shows, so the retry asks for it instead. */
+  address: string | null;
+  /** Null where the place names its own button next to the message. */
+  retry: string | null;
+}
 
-function thenRetry(steps: string): (retry: RetryWords) => string {
-  return (retry) => (retry ? `${steps}, then ${retry}.` : `${steps}.`);
+const PLACES = {
+  verifiedRow: { address: 'the URL stored for this host', retry: 'use Rotate TLS again' },
+  halfSetUpRow: { address: null, retry: 'open Finish setup again' },
+  dialog: { address: 'the address above', retry: null },
+} as const satisfies Record<string, FailurePlace>;
+
+type Fix = (place: FailurePlace) => string;
+
+function thenRetry(steps: string): Fix {
+  return ({ retry }) => (retry ? `${steps}, then ${retry}.` : `${steps}.`);
+}
+
+function checkAddress(withAddress: (address: string) => string, withoutAddress: string): Fix {
+  return (place) => place.address === null
+    ? `${withoutAddress}, then ${place.retry} and check the address.`
+    : thenRetry(withAddress(place.address))(place);
 }
 
 function startOfSentence(words: string): string {
@@ -15,7 +33,7 @@ interface TlsFailureCopy {
   /** What went wrong, in the operator's terms. A function takes the raw detail, for copy that names it in the headline. */
   headline: string | ((detail?: string) => string);
   /** The next action, named concretely. */
-  fix: string | ((retry: RetryWords) => string);
+  fix: string | Fix;
   /** Runbook anchor, when the fix needs more than one line of explanation. */
   docAnchor?: string;
   /** True when running the same operation again cannot change the outcome. */
@@ -46,13 +64,13 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   invalid_request: {
     headline: 'The agent rejected the enrollment request as malformed.',
-    fix: 'This is a manager-side problem rather than anything to fix on the host. Report it with the detail below.',
+    fix: 'This is a manager-side problem rather than anything to fix on the host. Report it with the detail in this message.',
     retryUseless: true,
     includeDetail: true,
   },
   challenge_expired: {
     headline: 'The enrollment challenge expired before the agent could verify it.',
-    fix: (retry) => `${retry ? `${startOfSentence(retry)}. ` : ''}A loaded manager can let the 60 second window lapse.`,
+    fix: ({ retry }) => `${retry ? `${startOfSentence(retry)}. ` : ''}A loaded manager can let the 60 second window lapse.`,
     retryUseless: false,
     includeDetail: false,
   },
@@ -60,14 +78,14 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
     headline:
       "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified.",
     fix: thenRetry(
-      "Deploy the compose and .env from this wizard session together, or copy the current key from this row's keypair dialog into the .env and restart the agent",
+      "Deploy the compose file and .env generated for this host together, or copy the current key from this host's keypair dialog into the .env and restart the agent",
     ),
     retryUseless: true,
     includeDetail: false,
   },
   challenge_reused: {
     headline: 'The agent has already accepted this enrollment request.',
-    fix: (retry) => (retry ? `${startOfSentence(retry)} so a fresh challenge is issued.` : ''),
+    fix: ({ retry }) => (retry ? `${startOfSentence(retry)} so a fresh challenge is issued.` : ''),
     retryUseless: false,
     includeDetail: false,
   },
@@ -77,7 +95,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   cert_write_failed: CERT_CREATION_FAILED,
   restricted_plain_http: {
     headline: 'The agent is serving plain HTTP with its API restricted until a certificate is enrolled.',
-    fix: (retry) => (retry ? `${startOfSentence(retry)}.` : ''),
+    fix: ({ retry }) => (retry ? `${startOfSentence(retry)}.` : ''),
     retryUseless: false,
     includeDetail: false,
   },
@@ -85,7 +103,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
     headline: 'The agent hit an internal error.',
     fix: thenRetry('Check the agent logs'),
     retryUseless: false,
-    includeDetail: true,
+    includeDetail: false,
   },
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
@@ -96,14 +114,14 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   cert_unverifiable: {
     headline: 'The agent is serving a certificate the manager cannot verify for this host.',
-    fix: thenRetry('The certificate may have been re-issued since this host was enrolled, or the address stored for it may no longer match. Remove the certificate files on the agent host, restart it'),
+    fix: thenRetry('The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it'),
     docAnchor: 'agent-tls-recovery-the-manager-lost-it',
     retryUseless: true,
     includeDetail: false,
   },
   agent_unreachable: {
     headline: 'The agent could not be reached.',
-    fix: thenRetry('Check that its container is running and that the URL stored for this host is right'),
+    fix: checkAddress((address) => `Check that its container is running and that ${address} is right`, 'Check that its container is running'),
     docAnchor: 'agent-tls-recovery-the-manager-lost-it',
     retryUseless: false,
     includeDetail: false,
@@ -111,18 +129,18 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   plaintext_confirmation_required: {
     headline: 'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use.',
     fix: 'Run Rotate TLS on this host and confirm when asked.',
-    retryUseless: false,
+    retryUseless: true,
     includeDetail: false,
   },
   unexpected_redirect: {
     headline: 'The agent URL redirected the request instead of answering it.',
-    fix: thenRetry('Check that the URL stored for this host uses the right scheme (http or https) and the agent port, and that no proxy redirects it'),
+    fix: checkAddress((address) => `Check that ${address} uses the agent port and that no proxy redirects it`, 'Check that no proxy redirects the request'),
     retryUseless: true,
     includeDetail: false,
   },
   no_cert_returned: {
     headline: 'The agent reported success but returned no certificate.',
-    fix: (retry) => (retry ? `${startOfSentence(retry)}, and check the agent logs if it repeats.` : 'Check the agent logs if it repeats.'),
+    fix: ({ retry }) => (retry ? `${startOfSentence(retry)}, and check the agent logs if it repeats.` : 'Check the agent logs if it repeats.'),
     retryUseless: false,
     includeDetail: false,
   },
@@ -158,7 +176,7 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   },
   agent_not_answering: {
     headline: (detail) => (detail ? `Something other than the agent answered (${detail}).` : 'Something other than the agent answered.'),
-    fix: thenRetry('Check that the agent URL points at the agent and that any proxy in front of it is running'),
+    fix: checkAddress((address) => `Check that ${address} points at the agent and that any proxy in front of it is running`, 'Check that any proxy in front of the agent is running'),
     retryUseless: false,
     includeDetail: false,
   },
@@ -172,17 +190,18 @@ export interface TlsFailureGuidance {
   docAnchor?: string;
 }
 
-/** What the Add Docker host dialog shows. It names its own button below a message that a retry can fix. */
+/** What the Add Docker host dialog shows. */
 export function tlsFailureGuidance(code: TlsFailureCode, detail?: string): TlsFailureGuidance {
   const { docAnchor, retryUseless } = TLS_FAILURE_COPY[code];
-  const message = tlsFailureMessage(code, detail, retryUseless ? 'retry' : null);
+  const message = tlsFailureMessage(code, 'dialog', detail);
   return docAnchor ? { message, retryUseless, docAnchor } : { message, retryUseless };
 }
 
-/** The sentence the operator reads. Never names a control: the surface owns which button it offers. */
-export function tlsFailureMessage(code: TlsFailureCode, detail: string | undefined, retry: RetryWords): string {
+export function tlsFailureMessage(code: TlsFailureCode, place: keyof typeof PLACES, detail?: string): string {
   const copy = TLS_FAILURE_COPY[code];
   const headline = typeof copy.headline === 'function' ? copy.headline(detail) : copy.headline;
-  const fix = typeof copy.fix === 'function' ? copy.fix(retry) : copy.fix;
+  // The dialog names its button only below a failure that a retry can fix.
+  const where = place === 'dialog' && copy.retryUseless ? { ...PLACES.dialog, retry: 'retry' } : PLACES[place];
+  const fix = typeof copy.fix === 'function' ? copy.fix(where) : copy.fix;
   return [headline, fix, copy.includeDetail ? detail : undefined].filter(Boolean).join(' ');
 }

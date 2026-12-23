@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createPendingHost, removeHost, updateHost, getHostPublicJwk, rotateHostKeypair } from '@/data/hosts/functions'
 import { DockerHostsCardView, type AddHostDialogState } from '@/components/hosts/DockerHostsCardView'
@@ -86,6 +86,7 @@ export default function DockerHostsCard() {
   const isHostRemoved = (hostId: number) => !inventory.isLoading && !inventory.isError && !hosts.some((host) => host.id === hostId)
 
   const provisionGenerationRef = useRef(0)
+  useEffect(() => () => { provisionGenerationRef.current += 1 }, [])
 
   async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
     const generation = ++provisionGenerationRef.current
@@ -99,7 +100,10 @@ export default function DockerHostsCard() {
     } catch (err) {
       settle()
       const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: ENROLLMENT_START_FAILED_MESSAGE })
-      if (refusal.field !== null) return refusal
+      if (refusal.field !== null) {
+        if (!shown()) showToast(refusal.message, 'error')
+        return refusal
+      }
       if (shown()) setProvisionError({ message: refusal.message, retryUseless: true })
       return null
     }
