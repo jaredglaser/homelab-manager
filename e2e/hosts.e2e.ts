@@ -154,13 +154,7 @@ test('an offline host shows its health text and raw error, next to the plain HTT
 
 test('the Add Docker host dialog shows a failed verification with one way to retry, and the row shows it once the dialog is closed', async ({ page }) => {
   await overrideServerFn(page, 'rotateHostTls', { hostId: 3, at: '2026-12-16T10:00:00.000Z', started: true });
-  await overrideServerFn(page, 'listAgentsInventory', [
-    host(),
-    {
-      ...halfSetUp,
-      enrollment: { state: 'done', at: '2026-12-16T10:00:20.000Z', result: { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } },
-    },
-  ]);
+  await overrideServerFn(page, 'listAgentsInventory', [host(), halfSetUp]);
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Finish setup of dev-box' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
@@ -168,6 +162,13 @@ test('the Add Docker host dialog shows a failed verification with one way to ret
   await dialog.getByRole('button', { name: 'Next' }).click();
   await dialog.getByLabel('Agent host or IP').fill('192.168.1.12');
   await dialog.getByRole('button', { name: 'Verify Connection' }).click();
+  await expect(dialog.getByRole('button', { name: 'Verifying…' })).toBeVisible();
+  const failed = { state: 'done', at: '2026-12-16T10:00:20.000Z', result: { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } } as const;
+  await page.evaluate((entries) => {
+    (window as unknown as { __mockServerFnOverrides: Record<string, unknown> }).__mockServerFnOverrides.listAgentsInventory = entries;
+    // The list is read again when the tab regains focus.
+    window.dispatchEvent(new Event('visibilitychange'));
+  }, [host(), { ...halfSetUp, enrollment: failed }]);
   await expect(dialog.getByText(tlsFailureGuidance('agent_unreachable').message, { exact: true })).toBeVisible();
   await expect(dialog.getByText('Use Re-run provisioning below.')).toHaveCount(1);
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
