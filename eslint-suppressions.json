@@ -1698,9 +1698,6 @@
     }
   },
   "src/lib/clients/agent-http.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/return-await": {
       "count": 2
     }

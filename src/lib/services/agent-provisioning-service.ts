@@ -113,7 +113,7 @@ async function runProvisionHostTls(
   const pin = deps.caCertPem ?? null;
   const httpsUrl = toHttpsAgentUrl(parsed);
   // An agent serving no certificate listens on plain HTTP. With no pin held, the HTTPS attempt fails in the manager and sends nothing.
-  const enrollmentCandidates = [httpsUrl, toPlainHttpUrl(parsed)];
+  const enrollmentCandidates: [string, string] = [httpsUrl, toPlainHttpUrl(parsed)];
   // A URL like http://[::1]:9090 carries brackets in hostname. SANs take the bare literal.
   const hostname = parsed.hostname.replace(/^\[(.+)\]$/, '$1');
   const fetchFn = deps.fetchFn ?? fetch;
@@ -443,7 +443,7 @@ async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
  * so a connection-shaped failure on one candidate means the other scheme is worth trying.
  */
 async function enrollAgainstCandidates(
-  candidates: string[],
+  candidates: [httpsUrl: string, plainHttpUrl: string],
   givenHttps: boolean,
   sans: string[],
   hostName: string,
@@ -478,8 +478,8 @@ async function enrollAgainstCandidates(
   }
   if (!pinHeld) {
     // agentFetch refuses an HTTPS address without a pin, so nothing has connected to it yet.
-    const httpsUrl = candidates.find(isTlsUrl);
-    if (httpsUrl && await servesUnverifiableCert(httpsUrl, fetchFn)) {
+    const [httpsUrl] = candidates;
+    if (await servesUnverifiableCert(httpsUrl, fetchFn)) {
       throw new TlsProvisionFailure('pin_missing', missingPinRecovery(hostName, httpsUrl));
     }
     if (plainHttpFailure) throw new TlsProvisionFailure('agent_unreachable', plainHttpFailure.message);

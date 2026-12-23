@@ -700,7 +700,7 @@ describe('provisionHostTls', () => {
         },
       });
       const { deps, delays } = makeDeps({ caCertPem: null });
-      const fetchFn = ((input: string) => Bun.fetch(input)) as typeof fetch;
+      const fetchFn = ((input: string, init?: RequestInit) => Bun.fetch(input, { ...init, signal: undefined })) as typeof fetch;
       try {
         await expectFailure(provisionHostTls('myhost', `http://127.0.0.1:${server.port}`, { ...deps, fetchFn }), 'pin_missing');
         expect(delays).toEqual([]);

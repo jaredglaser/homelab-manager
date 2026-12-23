@@ -119,8 +119,7 @@ function lineOfNews(row: HostRow, runs: HostRun[]): AgentRowFeedback | null {
   const met = Object.keys(row.results)
   const news = runs.filter(({ id }) => !met.some((known) => known.includes(id)))
   if (news.length === 0) return null
-  const newest = news.reduce((a, b) => (b.at >= a.at ? b : a))
-  return newest.running ? null : newest.line
+  return news.reduce((a, b) => (b.at >= a.at ? b : a)).line
 }
 
 function nextRow(row: HostRow | undefined, agent: AgentInventoryEntry): HostRow {
@@ -130,7 +129,7 @@ function nextRow(row: HostRow | undefined, agent: AgentInventoryEntry): HostRow 
   const met = row?.results[runs]
   const result = met
     ? { ...met, health, healthChanged: met.healthChanged || met.health !== health }
-    : { line: row ? lineOfNews(row, present) : lineOnLoad(agent), health, healthChanged: false }
+    : { line: present.some(({ running }) => running) ? null : row ? lineOfNews(row, present) : lineOnLoad(agent), health, healthChanged: false }
   return { runs, results: { ...row?.results, [runs]: result } }
 }
 

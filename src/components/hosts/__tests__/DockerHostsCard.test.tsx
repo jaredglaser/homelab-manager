@@ -998,6 +998,14 @@ describe('DockerHostsCard newest result or health text', () => {
     await waitFor(() => expect(line()).toBe(RED))
   })
 
+  it('shows the running line, not the older ended run that arrives with it', async () => {
+    renderCard()
+    await screen.findByText('server1')
+    updates[1] = { state: 'errored', at: FAILED(50).at }
+    await pushRun(RUNNING(2))
+    await waitFor(() => expect(line()).toBe(ENROLLMENT_RUNNING_MESSAGE))
+  })
+
   it('shows a start failure after the health changed under the last red line', async () => {
     const user = setupUser()
     const logged = spyOn(console, 'error').mockImplementation(() => undefined)

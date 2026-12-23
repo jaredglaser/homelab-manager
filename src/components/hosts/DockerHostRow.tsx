@@ -144,7 +144,6 @@ export interface DockerHostRowProps {
   isRemoving: boolean
   isEnrolling: boolean
   feedback: AgentRowFeedback | undefined
-  /** The Add Docker host dialog is open for this host and shows its failure. */
   failuresInDialog: boolean
   needsZfsNode: boolean
   onUpdate: () => void
