@@ -589,7 +589,8 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
 
 function driftScanFailureMessage(err: unknown): string {
   if (err instanceof AgentClientError) {
-    if (err.wasTimeout) return DRIFT_HOST_TIMED_OUT_MESSAGE;
+    // Something else that answered and then held its body open also sets wasTimeout, and its own message is the true one.
+    if (err.wasTimeout && err.code !== 'agent_not_answering') return DRIFT_HOST_TIMED_OUT_MESSAGE;
     if (err.wasUnreachable) return DRIFT_HOST_UNREACHABLE_MESSAGE;
   }
   return err instanceof Error ? err.message : String(err);

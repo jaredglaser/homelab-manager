@@ -120,6 +120,11 @@ export function isCertificateRejectionError(err: unknown): boolean {
   return typeof code === 'string' && CERTIFICATE_REJECTION_CODES.has(code);
 }
 
+/** True when the peer answered the connection but not with TLS, such as an agent that serves plain HTTP on that port. */
+export function isTlsHandshakeError(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && err.code === 'EPROTO';
+}
+
 /** The plain-HTTP sibling of a TLS agent URL, which is the address an agent without a certificate serves. */
 export function toPlainHttpUrl(parsed: URL): string {
   const http = new URL(parsed.toString());
@@ -198,7 +203,7 @@ export function isTimeoutError(err: unknown): boolean {
 export function describeMismatch(error: z.ZodError): string {
   const [first] = error.issues;
   const issue = first.code === 'invalid_union' ? first.errors[0]?.[0] ?? first : first;
-  return singleLine(`${issue.path.join('.') || 'the whole body'}: ${issue.message}`);
+  return `${issue.path.join('.') || 'the whole body'}: ${issue.message}`;
 }
 
 /** `problem` is for the server log only: it can hold the start of what arrived. */
@@ -212,6 +217,10 @@ export async function readAgentReply<T>(response: Response, contract: z.ZodType<
   } catch (err) {
     return { ok: false, problem: `the body did not arrive whole: ${err instanceof Error ? err.message : String(err)}`, timedOut: isTimeoutError(err) };
   }
+  return checkAgentBody(text, contract);
+}
+
+export function checkAgentBody<T>(text: string, contract: z.ZodType<T>): AgentReply<T> {
   const body = parseJson(text);
   if (body === undefined) return { ok: false, problem: `not JSON: ${singleLine(text) || 'empty body'}`, timedOut: false };
   const parsed = contract.safeParse(body);

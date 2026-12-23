@@ -471,27 +471,27 @@ describe('AgentClient', () => {
         expect(thrown.code).toBe('stack_not_found');
       });
 
-      it('still throws a flattened and cut message for an HTML 500 page', async () => {
+      it('says the action may have run for an HTML 500 page, and logs what arrived', async () => {
         const thrown = await failureOf(agentResponse(`<html>\n<body>${'p'.repeat(500)}</body>\n</html>`, { status: 500 }));
 
-        expect(thrown.message).toBe(`Agent returned 500: <html> <body>${'p'.repeat(300 - '<html> <body>'.length)}...`);
-        expect(thrown.code).toBeUndefined();
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(errorSpy.mock.calls.join()).toContain('/stacks/deploy (HTTP 500): not JSON: ');
       });
 
       it.each([
-        ['a numeric stderr and no stdout', { status: 'failed', exitCode: 1, stderr: 5 }],
-        ['no output fields', { status: 'failed', exitCode: 1 }],
-        ['a success status', { status: 'success', stdout: '', stderr: '' }],
-        ['an error message beside the output', { status: 'failed', error: 'Stack is busy', code: 'stack_not_found', stdout: '', stderr: 'boom' }],
-        ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }],
-        ['a missing stdout', { status: 'failed', exitCode: 2, stderr: 'boom' }],
-        ['a missing stderr', { status: 'failed', exitCode: 2, stdout: 'out' }],
-        ['a numeric stdout beside a string stderr', { status: 'failed', exitCode: 2, stdout: 9, stderr: 'boom' }],
-      ])('throws through the error path for a body with %s', async (_name, body) => {
+        ['a numeric stderr and no stdout', { status: 'failed', exitCode: 1, stderr: 5 }, 'stdout'],
+        ['no output fields', { status: 'failed', exitCode: 1 }, 'stdout'],
+        ['a success status', { status: 'success', stdout: '', stderr: '' }, 'status'],
+                ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }, 'exitCode'],
+        ['a missing stdout', { status: 'failed', exitCode: 2, stderr: 'boom' }, 'stdout'],
+        ['a missing stderr', { status: 'failed', exitCode: 2, stdout: 'out' }, 'stderr'],
+        ['a numeric stdout beside a string stderr', { status: 'failed', exitCode: 2, stdout: 9, stderr: 'boom' }, 'stdout'],
+      ])('says the action may have run for a body with %s, and logs the field', async (_name, body, field) => {
         const thrown = await failureOf(agentResponse(JSON.stringify(body), { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toStartWith('Agent returned 500: ');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(errorSpy.mock.calls.join()).toMatch(new RegExp(`reply to POST http\\S+/stacks/deploy \\(HTTP 500\\): ${field}: `));
       });
 
       it('lets the error envelope win over a failed result that carries the same fields', async () => {
@@ -554,13 +554,13 @@ describe('AgentClient', () => {
         expect(cancelled()).toBe(true);
       });
 
-      it('throws an AgentClientError with the text that arrived and the status when the body stream errors', async () => {
+      it('says the action may have run when the body stream errors', async () => {
         const { body } = chunkedBody([new TextEncoder().encode('{"status":"failed","stderr":"pull'), new Error('connection reset')]);
 
         const thrown = await failureOf(agentResponse(body, { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toBe('Agent returned 500: {"status":"failed","stderr":"pull');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
       });
 
       it('throws an AgentClientError when the body stream errors before any text', async () => {
@@ -569,7 +569,7 @@ describe('AgentClient', () => {
         const thrown = await failureOf(agentResponse(body, { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toBe('Agent returned 500: ');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
       });
     });
 

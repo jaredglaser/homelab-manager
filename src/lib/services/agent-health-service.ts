@@ -3,7 +3,7 @@ import {
   zAgentHealthCheckResponseFromAnyAgent,
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
   version?: string;
@@ -160,7 +160,7 @@ export async function checkAgentHealth(
 
     return { healthy: true, ...info };
   } catch (err: unknown) {
-    if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
+    if (isTimeoutError(err)) {
       return {
         healthy: false,
         reason: 'offline',

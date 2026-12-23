@@ -5,7 +5,7 @@
  * (the production runtime environment the wrapper actually serves).
  */
 import { join } from 'node:path';
-import { agentFetch, isMissingPinError, openAgentWebSocket } from '../clients/agent-http';
+import { agentFetch, isMissingPinError, isTlsHandshakeError, openAgentWebSocket } from '../clients/agent-http';
 
 const fixtureDir = join(import.meta.dir, '../clients/__tests__/fixtures');
 const fixtureCert = await Bun.file(join(fixtureDir, 'agent-tls-fixture-cert.pem')).text();
@@ -86,6 +86,9 @@ try {
 
   const plain = await agentFetch(`http://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert });
   if (plain.status !== 200) throw new Error(`http pass-through returned ${plain.status}`);
+
+  const plainOnTlsUrl = await agentFetch(`https://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert }).catch((err: unknown) => err);
+  if (!isTlsHandshakeError(plainOnTlsUrl)) throw new Error(`plain HTTP behind an https URL gave ${String(plainOnTlsUrl)}`);
 
   // wss: the client WebSocket must honor tls.ca the same way fetch does.
   await expectWebSocketHello(`wss://localhost:${tlsServer.port}/ws`, { caCertPem: fixtureCert });
