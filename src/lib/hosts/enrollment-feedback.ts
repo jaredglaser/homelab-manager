@@ -34,7 +34,6 @@ export function hostRunRefusalMessage(code: HostRunRefusalCode): string {
 
 export type EndedTlsEnrollment = Exclude<TlsEnrollmentStatus, { state: 'running' }>
 
-/** What the host's row says about its last enrollment. A half-set-up host has no Rotate TLS, so its retry goes through Finish setup. */
 export function enrollmentRowFeedback(status: TlsEnrollmentStatus, host: Pick<AgentInventoryEntry, 'pending'>): AgentRowFeedback {
   if (status.state === 'running') return { severity: 'info', message: ENROLLMENT_RUNNING_MESSAGE }
   if (status.state === 'interrupted') {

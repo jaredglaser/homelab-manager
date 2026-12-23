@@ -93,17 +93,14 @@ export default function DockerHostsCard() {
 
   const isHostPending = (hostId: number) => hosts.find((host) => host.id === hostId)?.pending ?? false
 
-  // A run on a host that was removed never reports an end. A list that has not loaded says nothing about its hosts.
   const isHostRemoved = (hostId: number) => !inventory.isLoading && !inventory.isError && !hosts.some((host) => host.id === hostId)
 
-  /** The toast a failed run owes the tab that started it. The row's line says the same in every tab. */
   const toastFailedEnrollment = (hostId: number, end: EndedTlsEnrollment) => {
     if (end.state === 'interrupted') return
     const feedback = enrollmentRowFeedback(end, { pending: isHostPending(hostId) })
     if (feedback.severity === 'error') showToast(feedback.message, 'error')
   }
 
-  // Each Verify gets a generation, so a run the dialog no longer shows (closed, or run again) cannot act on it.
   const provisionGenerationRef = useRef(0)
 
   async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
@@ -123,7 +120,6 @@ export default function DockerHostsCard() {
       else showToast(refusal.message, 'error')
       return null
     }
-    // An enrollment that already holds the host verifies the same host, so its end is what this dialog waits for too.
     if (!start.started) {
       settle()
       if (shown()) setProvisionError({ message: start.refusal, retryUseless: true })
@@ -160,13 +156,11 @@ export default function DockerHostsCard() {
       return
     }
     const end = await start.ended
-    // A plaintext enrollment trusts whatever certificate comes back, so the operator is asked before anything changes.
     if (end.state === 'done' && !end.result.ok && end.result.code === 'plaintext_confirmation_required') {
       setPlaintextQuestions((prev) => [...prev, { id: host.id, name: host.name, askedAt: end.at }])
     } else toastFailedEnrollment(host.id, end)
   }
 
-  // A question stands only while its host's row still shows the result that raised it: another tab may have answered it, or removed the host.
   const plaintextConfirmHost = plaintextQuestions.find(({ id, askedAt }) => hosts.find((host) => host.id === id)?.enrollment?.at === askedAt) ?? null
   const dropPlaintextQuestion = (hostId: number) => setPlaintextQuestions((prev) => prev.filter(({ id }) => id !== hostId))
 
@@ -263,7 +257,7 @@ export default function DockerHostsCard() {
     setAddDialog({ key: addDialogOpensRef.current, resume })
   }
 
-  // Closing keeps a half-set-up host, which its row can finish or remove. Forgetting it here stops the next host added from replacing it as a rename.
+  // Forgetting the host here stops the next host added from replacing it as a rename.
   const closeAddDialog = () => {
     provisionGenerationRef.current += 1
     setVerifyingHostId(null)

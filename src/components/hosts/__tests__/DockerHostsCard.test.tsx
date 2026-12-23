@@ -63,7 +63,6 @@ const makeHost = (overrides?: Partial<HostListItem>): HostListItem => ({
   ...overrides,
 })
 
-/** How a run ends on the host's row. The two words are a run whose result was never recorded. */
 type EnrollmentEnd =
   | { ok: true; agentUrl: string; enrolledOverPlainHttp?: boolean }
   | { ok: false; code: TlsFailureCode; message: string }
@@ -74,7 +73,6 @@ let rotateTlsStartError: unknown = null
 let rotateTlsRefusal: HostRunRefusalCode | null = null
 let updates: Partial<Record<number, AgentUpdateStatus>> = {}
 let rotateTlsStartGate: Promise<void> | null = null
-/** Runs after the server started the run and before its answer reaches the tab. */
 let beforeStartAnswer: (() => void) | null = null
 let enrollments: Partial<Record<number, TlsEnrollmentStatus>> = {}
 let enrollmentTick = 0
@@ -195,13 +193,11 @@ let pushInventory: ((snapshot: { entries: AgentInventoryEntry[] }) => void) | nu
 // Async act: the card acts on the end of a run in a promise continuation, one step after the snapshot lands.
 const pushHosts = () => act(() => Promise.resolve(pushInventory?.({ entries: hostsRows.map(toInventoryEntry) })))
 
-/** A run this tab did not start: the server holds the host and every tab hears of it on the live list. */
 async function startEnrollmentElsewhere(hostId: number): Promise<void> {
   enrollments[hostId] = { state: 'running', at: nextEnrollmentAt() }
   await pushHosts()
 }
 
-/** The run ends on the server: the row records the end, a success also moves the host to its HTTPS address, and the live list says so. */
 async function endEnrollment(hostId: number, end: EnrollmentEnd): Promise<void> {
   await waitFor(() => expect(enrollments[hostId]?.state).toBe('running'))
   const at = nextEnrollmentAt()
@@ -1664,7 +1660,6 @@ describe('DockerHostsCard add-host flow', () => {
     await startVerify(user)
     listHostsGate = list()
     listHostsGate.catch(() => undefined)
-    // waitForPendingHost needs a list that answers, so the list goes back to never loaded afterwards.
     await act(() => {
       void lastQueryClient!.resetQueries({ queryKey: inventoryKey() })
       return Promise.resolve()

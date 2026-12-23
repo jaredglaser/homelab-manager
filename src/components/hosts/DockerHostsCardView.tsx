@@ -61,7 +61,6 @@ export interface DockerHostsCardViewProps {
   /** Absent when the host has no pinned certificate to fingerprint. */
   keypairFingerprint?: string | null
   onRotateTls: (host: AgentInventoryEntry) => void
-  /** The host whose agent answered Rotate TLS over plain HTTP, waiting for the operator's answer. */
   plaintextConfirmHost: { id: number; name: string } | null
   onConfirmPlaintextEnrollment: (host: { id: number; name: string }) => void
   onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void

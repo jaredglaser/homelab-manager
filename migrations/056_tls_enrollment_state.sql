@@ -1,5 +1,3 @@
--- migrations/056_tls_enrollment_state.sql
--- The last certificate enrollment the dashboard ran on this host. All three NULL means none has run since this migration.
 -- tls_enrollment_at is when a running enrollment started, or when a finished or interrupted one ended.
 
 ALTER TABLE managed_hosts ADD COLUMN IF NOT EXISTS tls_enrollment_state TEXT;

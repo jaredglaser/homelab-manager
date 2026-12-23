@@ -55,7 +55,6 @@ export function plaintextEnrollMessage(hostName: string): string {
 }
 
 interface PlaintextEnrollDialogProps {
-  /** The host to ask about next, or null when there is nothing to ask. */
   host: { id: number; name: string } | null
   onConfirm: (host: { id: number; name: string }) => void
   onClose: (host: { id: number; name: string }) => void
@@ -64,7 +63,6 @@ interface PlaintextEnrollDialogProps {
 export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnrollDialogProps) {
   const [popup, setPopup] = useState<HTMLElement | null>(null)
   const [asked, setAsked] = useState(host)
-  // The host only changes once the popup is gone, so a click meant for one host never consents for the next.
   if (popup === null && asked?.id !== host?.id) setAsked(host)
   const answerable = host !== null && asked?.id === host.id
 

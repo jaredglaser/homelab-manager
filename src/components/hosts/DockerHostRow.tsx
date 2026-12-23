@@ -178,7 +178,6 @@ export default function DockerHostRow({
   onFinishSetup,
 }: Readonly<DockerHostRowProps>) {
   const busy = isChecking || isRemoving || isEnrolling
-  // An update and an enrollment both restart the agent, so one running would fail the other.
   const cannotEnroll = busy || isUpdating
   return (
     <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>

@@ -15,7 +15,6 @@ const IP_LOOKUP_TIMEOUT_MS = 3000;
 /** Enroll involves two openssl invocations on the agent. 30s bounds a hung agent. */
 const ENROLL_TIMEOUT_MS = 30_000;
 
-/** The challenge runs no openssl, so an agent that is up answers it at once. */
 const CHALLENGE_TIMEOUT_MS = 10_000;
 
 /** Docker restart waits out the default 10s stop timeout. 30s leaves slack for the start and the response. */
@@ -113,9 +112,7 @@ async function runProvisionHostTls(
   }
   const pin = deps.caCertPem ?? null;
   const httpsUrl = toHttpsAgentUrl(parsed);
-  // HTTPS is tried first, then its plain-HTTP sibling. An agent serving no certificate listens on that
-  // scheme, and a pin the manager no longer holds cannot reach either one, so whichever answers is the
-  // one that enrolls. With no pin held, the HTTPS attempt fails here and sends nothing.
+  // An agent serving no certificate listens on plain HTTP. With no pin held, the HTTPS attempt fails in the manager and sends nothing.
   const enrollmentCandidates = [httpsUrl, toPlainHttpUrl(parsed)];
   // A URL like http://[::1]:9090 carries brackets in hostname. SANs take the bare literal.
   const hostname = parsed.hostname.replace(/^\[(.+)\]$/, '$1');
@@ -239,8 +236,7 @@ async function enrollCert(
   fetchFn: typeof fetch,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean }> {
   const nonce = await fetchChallenge(baseUrl, deps, fetchFn);
-  // A plaintext enrollment trusts whatever certificate comes back, so it needs an explicit
-  // confirmation before anything is signed or changed, whichever address the host is stored with.
+  // A plaintext enrollment trusts whatever certificate comes back, so it is confirmed before anything is signed or changed.
   if (!isTlsUrl(baseUrl) && !deps.allowPlaintextEnrollment) {
     throw new TlsProvisionFailure(
       'plaintext_confirmation_required',
@@ -473,7 +469,7 @@ async function enrollAgainstCandidates(
   pinHeld: boolean,
 ): Promise<{ certPem: string; selfRestartScheduled: boolean; baseUrl: string }> {
   // A rotation restarts the agent for up to ~10s (docker stop + start), so an immediately following
-  // rotation can land inside that window and see the connection refused. Tries at 0, 2, 6 and 12s outlast it.
+  // rotation can land inside that window and see the connection refused.
   const ENROLL_RETRIES = 3;
   let sawUnverifiableCert = false;
   for (const candidate of candidates) {
@@ -482,7 +478,6 @@ async function enrollAgainstCandidates(
         const enrolled = await enrollCert(candidate, sans, hostName, deps, fetchFn);
         return { ...enrolled, baseUrl: candidate };
       } catch (err) {
-        // Another service on the plain-HTTP sibling says nothing about the stored https address, so the HTTPS failure stands.
         if (givenHttps && !isTlsUrl(candidate) && isNotTheAgent(err)) break;
         if (!(err instanceof AgentChannelError)) throw err;
         if (isServedCertUnverifiable(err.cause)) sawUnverifiableCert = true;

@@ -30,7 +30,6 @@ function notifyRegistry(): void {
   for (const listener of registryListeners) listener();
 }
 
-/** Two yielding modals ignore each other, or each would close and reopen for the other forever. */
 function anotherModalOpen(id: string): boolean {
   for (const [otherId, other] of entries) {
     if (otherId !== id && other.open && !other.yields) return true;

@@ -463,7 +463,6 @@ describe('handleRotateHostTls', () => {
   });
 
   describe('against the real provisioning service', () => {
-    /** The scheme the agent serves. The other one gets no answer, and neither does an agent that is down. */
     type Serves = 'http:' | 'https:' | null;
 
     async function enroll(

@@ -82,7 +82,6 @@ function isEnrollmentStart(value: unknown): value is RotateHostTlsResult {
   return value.started === false && isRunRefusal(value)
 }
 
-/** The host cannot work until someone acts on this result: an unverified host whose verification did not succeed, or an agent waiting for the plain HTTP confirmation. */
 function stillNeedsAction(agent: AgentInventoryEntry, enrollment: TlsEnrollmentStatus): boolean {
   if (enrollment.state === 'running') return false
   if (enrollment.state !== 'done') return agent.pending
@@ -90,7 +89,6 @@ function stillNeedsAction(agent: AgentInventoryEntry, enrollment: TlsEnrollmentS
   return agent.pending || enrollment.result.code === 'plaintext_confirmation_required'
 }
 
-/** A finished enrollment only shows when it ended after this tab first saw the row, so a reload shows the row as usual. A result the host still needs action on shows in every tab until the next run. */
 function rowEnrollmentFeedback(agent: AgentInventoryEntry, baselineAt: string | null): TimedFeedback | null {
   const enrollment = agent.enrollment
   if (!enrollment) return null
@@ -117,12 +115,11 @@ function newest(...candidates: (TimedFeedback | null | undefined)[]): TimedFeedb
 }
 
 export interface EnrollmentOptions {
-  /** Re-points the host: the run enrolls at this address and stores it only when it succeeds. */
   agentUrl?: string
   acceptPlaintextEnrollment?: boolean
 }
 
-/** `ended` settles from the live host list with the end of the run that holds the host, null when that is an agent update. It never settles for a host removed mid-run. */
+/** `ended` never settles for a host removed mid-run, and is null when an agent update holds the host. */
 export type EnrollmentStart =
   | { started: true; ended: Promise<EndedTlsEnrollment> }
   | { started: false; refusal: string; ended: Promise<EndedTlsEnrollment | null> }
@@ -152,7 +149,6 @@ function withUnseenBaselines(prev: Partial<Record<number, string | null>>, entri
   return unseen.length === 0 ? prev : { ...prev, ...Object.fromEntries(unseen.map((entry) => [entry.id, entry[key]?.at ?? null])) }
 }
 
-/** A start failure is stamped with the row's newest run. It still shows on a tie only because it is the last argument to newest(). */
 function latestRunAt(entry: AgentInventoryEntry | undefined): string {
   const update = entry?.update?.at ?? ''
   const enrollment = entry?.enrollment?.at ?? ''
@@ -169,7 +165,6 @@ export interface AgentInventoryState {
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: ZfsNodeSummary[] | null
   onUpdate: (hostId: number) => void
-  /** Rejects when the run could not be started. Its progress and result show on the host's row either way. */
   onEnroll: (hostId: number, options?: EnrollmentOptions) => Promise<EnrollmentStart>
   onRetry: () => void
 }
@@ -306,12 +301,10 @@ export function useAgentInventory(): AgentInventoryState {
     setEnrollmentBaselineByHost((prev) => ({ ...prev, [hostId]: shownAt }))
     try {
       const result = await rotateHostTls({ data: { hostId, ...options } })
-      // The fetcher resolves a non-Start response (a proxy or login page) as the result instead of rejecting.
       if (!isEnrollmentStart(result)) throw new Error('The enrollment call answered with something other than a start result', { cause: result })
       if (!result.started) {
         void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
         const refusal = hostRunRefusalMessage(result.code)
-        // The refusal carries no start time for the run that holds the host, which ends after whatever this tab showed at the press.
         if (result.code === 'enrollment_already_running') {
           return { started: false, refusal, ended: waitForEnd(hostId, (entry) => endedEnrollment(entry, shownAt ?? '')) }
         }
@@ -320,13 +313,10 @@ export function useAgentInventory(): AgentInventoryState {
       }
       const ended = waitForEnd(hostId, (entry) => endedEnrollment(entry, result.at))
       const entries = queryClient.setQueryData<AgentInventoryEntry[]>(AGENTS_INVENTORY_QUERY_KEY, (cached) => withRunning(cached, 'enrollment', hostId, result.at))
-      // The result can reach this tab on the live channel before this answer does.
       if (entries) settleRunWaiters(entries)
       return { started: true, ended }
     } catch (err) {
-      // A refused value is shown under its field by the form that sent it.
       if (!(err instanceof TaggedServerError && err.code === 'invalid_input')) {
-        // The caller words and logs the error it is handed, so this only picks the row's line.
         const message = err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : ENROLLMENT_START_FAILED_MESSAGE
         setLocal(hostId, { severity: 'error', message, at: latestRunAt(currentEntry(hostId)) })
       }

@@ -43,7 +43,6 @@ const sampleRow = {
   tls_enrollment_at: null,
 };
 
-// Real jsonb refuses the first two, and the third once it is cut. scripts/migration-verify asserts it.
 const UNUSUAL_TEXT: [name: string, message: string, stored: string][] = [
   ['a NUL', 'a\0b', 'ab'],
   ['half a surrogate pair', 'a\ud83d b', 'a b'],
