@@ -22,3 +22,8 @@ export const taggedServerErrorAdapter = createSerializationAdapter({
   toSerializable: (err) => ({ code: err.code, field: err.field, message: err.message }),
   fromSerializable: ({ code, field, message }) => new TaggedServerError(code, message, field),
 });
+
+/** Retries a failed load three times, unless the server refused it. A refusal does not change on its own. */
+export function retryUnlessRefused(failures: number, err: Error): boolean {
+  return !(err instanceof TaggedServerError) && failures < 3;
+}

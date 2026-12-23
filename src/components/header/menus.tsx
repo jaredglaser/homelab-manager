@@ -6,6 +6,7 @@ import { Popover } from '@base-ui/react/popover'
 import { Button } from '@/components/ui/button'
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { listManagedHostNames, listStacks } from '@/data/stacks/functions'
+import { retryUnlessRefused } from '@/lib/errors/tagged-server-error'
 import { getIconUrl } from '@/lib/utils/icon-resolver'
 import { SETTINGS_SECTIONS } from '@/components/header/nav-config'
 import type { MenuRouteKey } from '@/components/header/nav-config'
@@ -45,6 +46,7 @@ export function StacksMenuContent() {
   const { data: stacks, isLoading, isError } = useQuery({
     queryKey: STACKS_QUERY_KEY,
     queryFn: () => listStacks(),
+    retry: retryUnlessRefused,
     staleTime: 30_000,
   })
 

@@ -6,6 +6,8 @@ import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
+import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
@@ -115,6 +117,7 @@ const mockCheckImageUpdates = mock(
   (_args: unknown): Promise<{ summaries: ImageUpdateSummary[]; checked: number; changed: number; failed: number }> =>
     Promise.resolve({ summaries: [], checked: 0, changed: 0, failed: 0 }),
 );
+const mockGetStackDetail = mock((): Promise<StackDetail | null> => Promise.resolve(null));
 const realFns = await import('@/data/stacks/functions');
 mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', (real) => ({ ...real, 
   ...realFns,
@@ -127,6 +130,7 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
   rejectDeploy: mockRejectDeploy,
   scanDrift: mockScanDrift,
   checkImageUpdates: mockCheckImageUpdates,
+  getStackDetail: mockGetStackDetail,
 }));
 
 const detail: StackDetail = {
@@ -419,6 +423,16 @@ describe('StackEditorForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
     expect(mockShowToast.mock.calls[0][0]).toContain("Couldn't verify the latest version for 2 images");
+    expect(mockTriggerDeploy).not.toHaveBeenCalled();
+  });
+
+  it('refuses an update while the repository is missing, before it asks the registry', async () => {
+    mockCheckImageUpdates.mockClear();
+    mockGetStackDetail.mockImplementationOnce(() => Promise.reject(new TaggedServerError('stacks_repository_missing', 'refused')));
+    await renderForm();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
+    await waitFor(() => { expect(mockShowToast.mock.calls).toEqual([[STACKS_ACTION_REFUSED_MESSAGE, 'error']]); });
+    expect(mockCheckImageUpdates).not.toHaveBeenCalled();
     expect(mockTriggerDeploy).not.toHaveBeenCalled();
   });
 

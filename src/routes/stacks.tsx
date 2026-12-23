@@ -22,7 +22,6 @@ function StacksLayout() {
     queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
   }, [deployVersion, queryClient]);
 
-  // Renders the page whatever the list query does: hiding it would unmount an open editor and drop unsaved text.
   return (
     <StackStatusContext value={{ statusMap, deployVersion }}>
       <div className="flex-1 min-h-0 flex flex-col p-6">

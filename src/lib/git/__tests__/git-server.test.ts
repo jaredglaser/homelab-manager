@@ -51,6 +51,17 @@ describe('handleInfoRefs', () => {
     expect(contentType).toBe('application/x-git-receive-pack-advertisement');
   });
 
+  it('serves and receives a repository that another user owns', async () => {
+    process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+    try {
+      for (const service of ['git-upload-pack', 'git-receive-pack']) {
+        expect((await handleInfoRefs(repoPath, service)).status).toBe(200);
+      }
+    } finally {
+      delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    }
+  });
+
   it('should return 400 for invalid service', async () => {
     const response = await handleInfoRefs(repoPath, 'invalid');
     expect(response.status).toBe(400);

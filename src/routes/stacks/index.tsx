@@ -1,11 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import StacksOverview from '@/components/stacks/StacksOverview'
-import StacksRepositoryMissing from '@/components/stacks/StacksRepositoryMissing'
-import { StackListContext } from '@/components/stacks/stacks-context'
+import StacksLoadFailure from '@/components/stacks/StacksLoadFailure'
 import { listStacks, listManagedHostNames } from '@/data/stacks/functions'
-import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
+import { STACK_DRIFT_QUERY_KEY, STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
+import { retryUnlessRefused } from '@/lib/errors/tagged-server-error'
 import { Spinner } from '@/components/ui/spinner';
 
 export const Route = createFileRoute('/stacks/')({
@@ -16,9 +15,11 @@ export const Route = createFileRoute('/stacks/')({
 const HOST_NAMES_QUERY_KEY = ['managed-host-names']
 
 function StacksList() {
+  const queryClient = useQueryClient()
   const stacks = useQuery({
     queryKey: STACKS_QUERY_KEY,
     queryFn: () => listStacks(),
+    retry: retryUnlessRefused,
   })
 
   const hosts = useQuery({
@@ -26,19 +27,15 @@ function StacksList() {
     queryFn: () => listManagedHostNames(),
   })
 
-  if (isStacksRepositoryMissing(stacks.error)) {
-    return <StacksRepositoryMissing isChecking={stacks.isFetching} onCheckAgain={() => { void stacks.refetch() }} />
+  function checkAgain() {
+    queryClient.removeQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
+    void stacks.refetch()
+    void hosts.refetch()
   }
 
-  const failed = [stacks, hosts].find((query) => query.isLoadingError)
-  if (failed?.error) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-sm text-destructive">
-          Failed to load stacks: {failed.error.message}
-        </p>
-      </div>
-    )
+  const error = stacks.error ?? hosts.error
+  if (error) {
+    return <StacksLoadFailure error={error} isChecking={stacks.isFetching || hosts.isFetching} onCheckAgain={checkAgain} />
   }
 
   if (!stacks.data || !hosts.data) {
@@ -50,9 +47,5 @@ function StacksList() {
     )
   }
 
-  return (
-    <StackListContext value={{ stacks: stacks.data, hosts: hosts.data, isLoading: false }}>
-      <StacksOverview />
-    </StackListContext>
-  )
+  return <StacksOverview stacks={stacks.data} hosts={hosts.data} />
 }

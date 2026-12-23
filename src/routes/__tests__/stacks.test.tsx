@@ -14,7 +14,7 @@ import { queryClient } from '@/lib/query-client';
 import { mockModule } from '@/lib/test/mock-module';
 import { seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import type { StackDetail, StackSummary } from '@/types/stacks';
+import type { StackDetail, StackDriftReport, StackSummary } from '@/types/stacks';
 
 const summary: StackSummary = {
   name: 'plex',
@@ -39,6 +39,14 @@ const detail: StackDetail = {
 };
 
 const listStacks = mock((): Promise<StackSummary[]> => Promise.resolve([summary]));
+const untracked: StackDriftReport = {
+  items: [{ kind: 'untracked', host: 'alpha', stack: 'grafana', agentComposeHash: 'hash' }],
+  summary: { total: 1, ghost: 0, untracked: 1, content: 0 },
+  scanErrors: [],
+  hostAnomalies: [],
+};
+const noDrift: StackDriftReport = { ...untracked, items: [], summary: { total: 0, ghost: 0, untracked: 0, content: 0 } };
+const scanDrift = mock((): Promise<StackDriftReport> => Promise.resolve(noDrift));
 const getStackDetail = mock((): Promise<StackDetail | null> => Promise.resolve(detail));
 
 function ComposeInput() {
@@ -51,12 +59,7 @@ mockModule<typeof StackFunctions>('@/data/stacks/functions', (real) => ({
   getStackDetail,
   listManagedHostNames: () => Promise.resolve(['alpha']),
   getDeployHistory: () => Promise.resolve([]),
-  scanDrift: () => Promise.resolve({
-    items: [],
-    summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
-    scanErrors: [],
-    hostAnomalies: [],
-  }),
+  scanDrift,
 }));
 mockModule<typeof StackStatus>('@/hooks/useStackStatus', (real) => ({
   ...real,
@@ -110,6 +113,7 @@ function failBoth(failure: Error) {
 function succeedBoth() {
   listStacks.mockImplementation(() => Promise.resolve([summary]));
   getStackDetail.mockImplementation(() => Promise.resolve(detail));
+  scanDrift.mockImplementation(() => Promise.resolve(noDrift));
 }
 
 describe('stack pages when a load fails', () => {
@@ -175,27 +179,75 @@ describe('stack pages when a load fails', () => {
     expect(checkAgain()).toHaveLength(0);
   });
 
-  describe('for another reason', () => {
-    const outage = new TaggedServerError('invalid_input', 'database is down');
+  test.each([
+    ['/stacks', false],
+    ['/stacks/plex', true],
+  ])('%s stays on the failure when Check again meets a web container that is still starting', async (path, keepsForm) => {
+    const user = setupUser();
+    open(path);
+    await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
+    failBoth(missing);
+    await refetchAll();
 
-    test.each([
-      ['/stacks', () => screen.queryByText('Stacks Overview')],
-      ['/stacks/plex', () => screen.queryByLabelText('compose')],
-    ])('%s keeps the page it already loaded', async (path, page) => {
-      open(path);
-      await waitFor(() => { expect(page()).not.toBeNull(); });
-      failBoth(outage);
-      await refetchAll();
-      expect(page()).not.toBeNull();
-    });
+    // A refusal is the only way to fail without retries, which would outlast the test.
+    failBoth(new TaggedServerError('invalid_input', 'still starting'));
+    await user.click(checkAgain()[0]);
+    await screen.findByText('Failed to load stacks: still starting');
 
-    test.each([
-      ['/stacks', 'Failed to load stacks: database is down'],
-      ['/stacks/plex', 'Failed to load: database is down'],
-    ])('%s says so when nothing is loaded', async (path, message) => {
-      failBoth(outage);
-      open(path);
-      await screen.findByText(message);
-    });
+    expect(checkAgain()).toHaveLength(1);
+    expect(screen.queryByText('Stacks Overview')).toBeNull();
+    expect(screen.queryByLabelText('compose') !== null).toBe(keepsForm);
+  });
+
+  test.each(['/stacks', '/stacks/plex'])('%s offers Check again when the first load fails', async (path) => {
+    const user = setupUser();
+    failBoth(new TaggedServerError('invalid_input', 'database is down'));
+    open(path);
+    await screen.findByText('Failed to load stacks: database is down');
+
+    succeedBoth();
+    await user.click(checkAgain()[0]);
+    await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
+    expect(checkAgain()).toHaveLength(0);
+  });
+
+  test('Refresh in Stack Drift during an outage brings the list page to the message', async () => {
+    const user = setupUser();
+    scanDrift.mockImplementation(() => Promise.resolve(untracked));
+    open('/stacks');
+    const refresh = await screen.findByRole('button', { name: 'Refresh' });
+
+    failBoth(missing);
+    scanDrift.mockImplementation(() => Promise.reject(missing));
+    await user.click(refresh);
+    await waitFor(() => { expect(checkAgain()).toHaveLength(1); });
+    expect(screen.queryByText('alpha/grafana')).toBeNull();
+  });
+
+  test.each(['/stacks', '/stacks/plex'])('%s scans for drift again on Check again, also when the last scan is recent', async (path) => {
+    const user = setupUser();
+    open(path);
+    await waitFor(() => { expect(scanDrift).toHaveBeenCalled(); });
+    failBoth(missing);
+    await refetchAll();
+
+    succeedBoth();
+    scanDrift.mockClear();
+    await user.click(checkAgain()[0]);
+    await waitFor(() => { expect(scanDrift).toHaveBeenCalledTimes(1); });
+  });
+
+  test('Start over shows the untracked stacks after Check again', async () => {
+    const user = setupUser();
+    open('/stacks');
+    await screen.findByText('Stacks Overview');
+    failBoth(missing);
+    await refetchAll();
+
+    listStacks.mockImplementation(() => Promise.resolve([]));
+    scanDrift.mockImplementation(() => Promise.resolve(untracked));
+    await user.click(checkAgain()[0]);
+    await screen.findByText('No stacks yet.');
+    await screen.findByText('alpha/grafana');
   });
 });

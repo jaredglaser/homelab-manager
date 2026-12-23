@@ -12,6 +12,7 @@ import { useCanWrite } from '@/hooks/useAuth'
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast'
 import {
   getDeployHistory,
+  getStackDetail,
   triggerDeploy,
   deleteStack,
   updateStackSettings,
@@ -31,6 +32,7 @@ import StackSettingsDialog from '@/components/stacks/StackSettingsDialog'
 import StackDriftWarning from '@/components/stacks/StackDriftWarning'
 import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
+import { isStacksRepositoryMissing, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
 import type { StackFormValues } from '@/components/stacks/stack-form'
@@ -223,7 +225,11 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   // for a confirming second click when the verdict differs from what the panel
   // showed; the ref routes that confirming click straight to dispatch.
   const updateCheckMutation = useMutation({
-    mutationFn: () => checkImageUpdates({ data: { stack: stackName, host: detail.host } }),
+    mutationFn: async () => {
+      // Refuses when the repository is missing, which must come before what the registry says.
+      await getStackDetail({ data: { stackName } })
+      return await checkImageUpdates({ data: { stack: stackName, host: detail.host } })
+    },
     onSuccess: (result) => {
       if (result.failed > 0) {
         showToast(`Couldn't verify the latest version for ${result.failed} image${result.failed === 1 ? '' : 's'}; the update was not started. Try again in a moment.`, 'error')
@@ -243,7 +249,8 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
       deployMutation.mutate({ action: 'update' })
     },
     onError: (err) => {
-      showToast(`Update check failed: ${err instanceof Error ? err.message : String(err)}. The update was not started.`, 'error')
+      if (isStacksRepositoryMissing(err)) showToast(STACKS_ACTION_REFUSED_MESSAGE, 'error')
+      else showToast(`Update check failed: ${err instanceof Error ? err.message : String(err)}. The update was not started.`, 'error')
     },
   })
 
