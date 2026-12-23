@@ -25,6 +25,24 @@ export class AgentTlsPinMissingError extends Error {
   }
 }
 
+/** The pinned certificate could not be read, which says nothing about whether there is one. */
+export class AgentCertificateUnreadError extends Error {
+  constructor(cause: unknown) {
+    super(`Reading the pinned certificate failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'AgentCertificateUnreadError';
+  }
+}
+
+/** The pin an agent URL needs, or null when it needs none or the host has none. */
+export async function readPinnedCert(url: string, read: () => Promise<string | null>): Promise<string | null> {
+  if (!isTlsUrl(url)) return null;
+  try {
+    return await read();
+  } catch (err) {
+    throw new AgentCertificateUnreadError(err);
+  }
+}
+
 export function missingPinMessage(host: string): string {
   return `No pinned TLS certificate for host: ${host}. ${MISSING_PIN_RECOVERY_HINT}`;
 }
@@ -116,6 +134,11 @@ const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
 export function isCertificateRejectionError(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === 'string' && CERTIFICATE_REJECTION_CODES.has(code);
+}
+
+/** True when the server on a TLS port did not speak TLS, which is how an agent without a certificate answers. */
+export function isTlsHandshakeError(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'EPROTO';
 }
 
 const CERTIFICATE_PROBE_TIMEOUT_MS = 5_000;

@@ -51,7 +51,26 @@ describe('agent-health-service', () => {
       if (!result.healthy) {
         expect(result.reason).toBe('offline');
         expect(result.error).toContain('No pinned TLS certificate');
+        expect(result.pinMissing).toBe(true);
       }
+    });
+
+    describe('when the port does not speak TLS and the manager holds a pin', () => {
+      const plainServer = (body: string) => mock((url: string) =>
+        url.startsWith('https:')
+          ? Promise.reject(Object.assign(new TypeError('handshake failed'), { code: 'EPROTO' }))
+          : Promise.resolve(new Response(body)),
+      ) as unknown as typeof fetch;
+
+      it('reports awaiting-enrollment when an agent answers on plain HTTP', async () => {
+        const result = await checkAgentHealth('https://agent:9090', undefined, plainServer(healthBody), undefined, 'PINNED');
+        expect(result).toMatchObject({ healthy: false, reason: 'awaiting-enrollment' });
+      });
+
+      it('stays offline, without calling the pin missing, when something else answers', async () => {
+        const result = await checkAgentHealth('https://agent:9090', undefined, plainServer('hello'), undefined, 'PINNED');
+        expect(result).toEqual({ healthy: false, reason: 'offline', error: 'handshake failed' });
+      });
     });
 
     it('returns healthy result when agent responds with 200', async () => {

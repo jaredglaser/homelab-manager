@@ -23,7 +23,7 @@ import {
   hostVerifiedMessage,
   tlsRotatedMessage,
 } from '@/lib/hosts/enrollment-feedback'
-import { AGENT_UPDATE_ERRORED_MESSAGE } from '@/hooks/useAgentInventory'
+import { AGENT_UPDATE_ERRORED_MESSAGE } from '@/lib/errors/agent-route-failure-copy'
 import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'

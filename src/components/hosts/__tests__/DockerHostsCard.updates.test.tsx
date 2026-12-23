@@ -6,6 +6,7 @@ import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
 import { ENROLLMENT_ALREADY_RUNNING_MESSAGE, ENROLLMENT_ERRORED_MESSAGE, ENROLLMENT_RUNNING_MESSAGE, ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
+import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -175,7 +176,7 @@ describe('DockerHostsCard agent updates', () => {
 
   describe('when the update call fails', () => {
     const NETWORK_COPY = "Couldn't reach the dashboard. Check your connection and try again."
-    const FALLBACK_COPY = "Couldn't start the update. Reload the page and try again."
+    const FALLBACK_COPY = "Couldn't start the update. Reload the page, then use Update agent again."
     let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>
 
     beforeEach(() => {
@@ -301,10 +302,20 @@ describe('DockerHostsCard agent updates', () => {
     fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
     await finishUpdate()
     await waitFor(() =>
-      expect(screen.getByText(/The host did not answer the health check\./)).toBeDefined(),
+      expect(screen.getByText(updateFailureMessage('offline'), { exact: true })).toBeDefined(),
     )
-    expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain('The host did not answer')
+    expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain(updateFailureMessage('offline'))
     expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it('sends a half-set-up host that is offline to Finish setup', async () => {
+    inventoryResponse = [makeAgent({ pending: true, agentUrl: '', status: 'unknown' })]
+    rowResult = { healthy: false, code: 'offline', message: 'Invalid URL' }
+    await renderConnected()
+    await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
+    fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
+    await finishUpdate()
+    await screen.findByText(updateFailureMessage('offline', undefined, 'halfSetUpRow'), { exact: true })
   })
 
   it('renders an agent route refusal by its own code where the generic sentence used to stand', async () => {
@@ -338,7 +349,7 @@ describe('DockerHostsCard agent updates', () => {
     await waitFor(() =>
       expect(
         screen.getByText(
-          'The agent refused the update. Correct the cause on the agent host, then retry the update. a refusal from an older agent',
+          updateFailureMessage('agent_reported_error', 'a refusal from an older agent'),
         ),
       ).toBeDefined(),
     )
@@ -395,7 +406,7 @@ describe('DockerHostsCard agent updates', () => {
     renderConnected()
     await waitFor(() => expect(screen.getByText('homeserver')).toBeDefined())
     fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
-    await screen.findByText("Couldn't start the update. Reload the page and try again.")
+    await screen.findByText("Couldn't start the update. Reload the page, then use Update agent again.")
     expect(screen.queryByText(/Update (succeeded|confirmed)/)).toBeNull()
   })
 
@@ -414,9 +425,9 @@ describe('DockerHostsCard agent updates', () => {
     const W1 = 'Updating the agent. This takes up to a minute.'
     const W3 = 'An update is already running for this host. Wait for it to finish.'
     const W4 =
-      "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, and update again if it did not change."
+      "The dashboard restarted during this update, so its result was not recorded. Check the agent's version here, then use Update agent again if it did not change."
     const W5 =
-      "The update stopped with an error before its result was known. Check the agent's version here, and update again if it did not change."
+      "The update stopped with an error before its result was known. Check the agent's version here, then use Update agent again if it did not change."
     const STARTED_AT = '2026-11-27T10:00:00.000Z'
     const ENDED_AT = '2026-11-27T10:00:40.000Z'
     const running = { state: 'running' as const, at: STARTED_AT }
@@ -474,7 +485,7 @@ describe('DockerHostsCard agent updates', () => {
         media,
       )
       await waitFor(() =>
-        expect(within(row()).getByText('The agent is still running its previous image, so the update did not complete. Retry the update, and restart the agent container on the host if it repeats.')).toBeDefined(),
+        expect(within(row()).getByText(updateFailureMessage('update_interrupted'))).toBeDefined(),
       )
       expect(mockShowToast).not.toHaveBeenCalled()
     })
@@ -531,7 +542,7 @@ describe('DockerHostsCard agent updates', () => {
     })
 
     it('shows the stopped-with-an-error copy, not the restart copy, for an update that errored', async () => {
-      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/hooks/useAgentInventory')
+      const { AGENT_UPDATE_ERRORED_MESSAGE } = await import('@/lib/errors/agent-route-failure-copy')
       expect(AGENT_UPDATE_ERRORED_MESSAGE).toBe(W5)
       inventoryResponse = [makeAgent({ update: running }), media]
       await renderConnected()
@@ -591,8 +602,7 @@ describe('DockerHostsCard agent updates', () => {
       const failed = makeAgent({
         update: { state: 'done', at: ENDED_AT, result: { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' } },
       })
-      const copy =
-        'The agent did not come back after the update. Check that the agent container is running on the host, then retry the update. Agent did not restart after update'
+      const copy = updateFailureMessage('agent_did_not_restart')
       pushSnapshot(failed, media)
       await waitFor(() => expect(within(row()).getByText(copy)).toBeDefined())
       expect(mockShowToast).not.toHaveBeenCalled()
