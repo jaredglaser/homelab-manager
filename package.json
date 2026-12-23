@@ -130,8 +130,5 @@
     "typescript-eslint": "8.75.0",
     "undici": "8.14.1",
     "vite": "8.4.4"
-  },
-  "overrides": {
-    "seroval": "1.6.11"
   }
 }
