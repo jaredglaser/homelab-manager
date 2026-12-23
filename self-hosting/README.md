@@ -347,27 +347,30 @@ The master key is not stored in the database. A database backup without the key 
 
 ### Restore
 
-The database and the stacks folder (`git-repos` volume) belong together, so restore both. If the database is lost without a backup, so are your hosts, git tokens and stack secrets. If you have only one, skip the other step.
+The database and the stacks folder (`git-repos` volume) belong together, so restore both. If the database is lost without a backup, so are your hosts, git tokens and stack secrets. If you have only one, skip the other step. `<project>` is the app's directory name, unless you passed `-p`.
 
-1. Copy the backed-up `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then run only the database:
+1. If you restore the database, copy its `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then stop the app:
 
    ```bash
    docker compose create --no-recreate
-   docker compose stop worker web
-   docker compose up -d --wait postgres
+   docker compose stop
    ```
 
-2. Restore the stacks folder, with `git-repos.tgz` in the current directory. This replaces everything in the volume:
+2. Restore the stacks folder, with `git-repos.tgz` in the current directory. This replaces the whole volume:
 
    ```bash
    docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz ./stacks.git/HEAD > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
    ```
 
-3. Restore the database, with `homelab.dump` in the current directory. This replaces what is in the backup:
+3. Restore the database, with `homelab.dump` there too. This replaces the whole database:
 
    ```bash
-   docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_pre_restore();"'
-   docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < homelab.dump
+   docker compose run --rm -T postgres pg_restore -f /dev/null < homelab.dump &&
+   docker compose rm -sf postgres &&
+   docker volume rm <project>_pgdata &&
+   docker compose up -d --wait postgres &&
+   docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_pre_restore();"' &&
+   docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < homelab.dump &&
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_post_restore();"'
    ```
 
