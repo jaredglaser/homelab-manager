@@ -102,6 +102,16 @@ describe('fitKeepingPlace', () => {
       }
     });
 
+    it('keeps the text at the top when a wider terminal rewraps a line of many rows', async () => {
+      await new Promise<void>((resolve) => terminal.write(Array.from({ length: 60 }, (_, i) => `${String(i).padStart(29, '.')} `).join('') + '\n', resolve));
+      terminal.scrollToLine(TOP + 10);
+      const row = topRow();
+
+      resizeTo(20, true, 60);
+
+      expect(topRow()).toContain(row as string);
+    });
+
     it('keeps the row of a line that is still being written, which a wider terminal does not rewrap', async () => {
       await new Promise<void>((resolve) => terminal.write(Array.from({ length: 60 }, (_, i) => `${String(i).padStart(29, '.')} `).join(''), resolve));
       terminal.scrollToLine(TOP + 10);
