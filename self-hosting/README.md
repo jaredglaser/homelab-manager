@@ -368,6 +368,16 @@ docker compose start worker web
 
 **`.env`** - copy the backed-up `.env` back. Without `MASTER_KEY` the encrypted columns (stack secrets, agent keypairs, git tokens) are unrecoverable - see the warning above.
 
+### Start over
+
+If you deleted the stacks repository, or restored it from a git clone, tell the app to use what is in the folder now. Your hosts and deploy history stay. Run the command below, then open Stacks. The app takes the repository in the folder, or creates an empty one if there is none.
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
+```
+
+A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume. Mount the folder above `stacks.git`, never `stacks.git` itself.
+
 ## Health Monitoring
 
 The web service exposes an unauthenticated `GET /api/health` endpoint that verifies database reachability: `200 {"status":"ok","database":true}` when healthy, `503` otherwise. The compose file uses it for the `web` service's Docker healthcheck, and it is the right target for an external uptime monitor (e.g. Uptime Kuma). Neither the healthcheck nor `/api/health` reflects migration state - on first start the web container can report healthy while the worker is still applying migrations (see Quick Start).

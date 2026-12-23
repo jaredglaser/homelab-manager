@@ -744,6 +744,36 @@ describe('AgentClient', () => {
       expect(result.stacks).toEqual([{ name: 'grafana', hasComposeFile: true, composeHash: 'hash-1' }]);
       expect(result.errors).toEqual([{ name: 'plex', message: 'EACCES: permission denied' }]);
     });
+
+    it('stops waiting for a retry and sends no other request once its signal aborts', async () => {
+      const deadline = new AbortController();
+      const reason = new DOMException('The operation timed out.', 'TimeoutError');
+      const infoSpy = spyOn(console, 'info').mockImplementation(() => deadline.abort(reason));
+      fetchMock.mockImplementation(async () => agentResponse('starting', { status: 503 }));
+
+      try {
+        const thrown: unknown = await client.getStackInventory(deadline.signal).catch((err: unknown) => err);
+
+        expect(thrown).toBe(reason);
+        expect(infoSpy).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        infoSpy.mockRestore();
+      }
+    });
+
+    it('ends the request in flight when its signal aborts, and does not retry it', async () => {
+      const deadline = new AbortController();
+      fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error), { once: true });
+        deadline.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+      }));
+
+      const thrown: unknown = await client.getStackInventory(deadline.signal).catch((err: unknown) => err);
+
+      expect((thrown as AgentClientError).wasTimeout).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('getStackCompose', () => {

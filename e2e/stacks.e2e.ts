@@ -1,4 +1,5 @@
-import { test, expect, overrideServerFn } from './fixtures';
+import { readFile } from 'node:fs/promises';
+import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
 
 test('lists stacks grouped by host', async ({ page }) => {
   await page.goto('/stacks');
@@ -27,4 +28,65 @@ test('opens a stack to its detail view', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Secrets' })).toBeVisible();
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
+});
+
+test.describe('while the stacks repository is not in its folder', () => {
+  const REFUSED =
+    'The stacks repository is not in its folder, so nothing was changed. Check that its storage is mounted, restart the web container, then try again.';
+  const refusal = { code: 'stacks_repository_missing', field: null, message: REFUSED } as const;
+
+  for (const { path, fn, back } of [
+    { path: '/stacks', fn: 'listStacks', back: 'Stacks Overview' },
+    { path: '/stacks/traefik', fn: 'getStackDetail', back: 'Compose' },
+  ]) {
+    test(`${path} says so, and Check again brings the page back`, async ({ page }) => {
+      await rejectServerFn(page, fn, refusal);
+      await page.goto(path);
+
+      const message = page.getByRole('alert').filter({ hasText: 'stacks repository' });
+      await expect(message).toHaveText(
+        'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed or replaced the repository on purpose, follow "Start over" in the guide.',
+      );
+      await expect(message.getByRole('link', { name: 'Start over' })).toHaveAttribute('href', /self-hosting\/README\.md#start-over$/);
+      await expect(page.getByRole('button', { name: /New Stack|Adopt|Teardown/i })).toHaveCount(0);
+
+      await page.evaluate(() => {
+        (window as typeof window & { __mockServerFnRejections?: unknown }).__mockServerFnRejections = {};
+      });
+      await page.getByRole('button', { name: 'Check again' }).click();
+      await expect(page.getByText(back, { exact: true }).first()).toBeVisible();
+      await expect(message).toHaveCount(0);
+    });
+  }
+
+  test('an open stack page stays, with the message once above it', async ({ page }) => {
+    await page.goto('/stacks/traefik');
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
+
+    await page.evaluate((rejection) => {
+      (window as typeof window & { __mockServerFnRejections?: unknown }).__mockServerFnRejections = {
+        listStacks: rejection,
+        getStackDetail: rejection,
+      };
+      window.dispatchEvent(new Event('visibilitychange'));
+    }, refusal);
+    await expect(page.getByRole('alert').filter({ hasText: 'stacks repository' })).toHaveCount(1);
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
+  });
+
+  test('an action on an open page says that nothing was changed', async ({ page }) => {
+    await rejectServerFn(page, 'triggerDeploy', refusal);
+    await page.goto('/stacks/traefik');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+    await expect(page.locator('[data-sonner-toast]')).toHaveText(REFUSED);
+  });
+
+  test('the guide explains how to start over', async () => {
+    const guide = await readFile('self-hosting/README.md', 'utf8');
+    const section = guide.split('\n### Start over\n').at(1);
+    expect(section?.trimStart()).toMatch(
+      /^If you deleted the stacks repository, or restored it from a git clone, tell the app to use what is in the folder now\. Your hosts and deploy history stay\. Run the command below, then open Stacks\. The app takes the repository in the folder, or creates an empty one if there is none\.\n/,
+    );
+    expect(section).toContain('DELETE FROM stacks_repository;');
+  });
 });
