@@ -181,11 +181,13 @@ export async function commitFiles(
   });
 }
 
-/** isomorphic-git reports a lost branch ref just as it reports a repo with no commits. Only the lost one still has objects. */
+const OBJECT_FILE = /^(?:[0-9a-f]{2}\/[0-9a-f]{38,}|pack\/.+\.pack)$/;
+
+/** isomorphic-git reports a lost branch ref just as it reports a repo with no commits. Only the lost one still has loose objects or packs. */
 async function hasObjects(repoPath: string): Promise<boolean> {
   try {
-    const entries = await readdir(`${repoPath}/objects`, { recursive: true, withFileTypes: true });
-    return entries.some((entry) => entry.isFile());
+    const paths = await readdir(`${repoPath}/objects`, { recursive: true });
+    return paths.some((path) => OBJECT_FILE.test(path));
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw err;

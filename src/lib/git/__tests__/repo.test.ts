@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import git, { Errors } from 'isomorphic-git';
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
@@ -126,9 +127,32 @@ describe('readFileFromRepo', () => {
     expect(thrown).toBeInstanceOf(FileNotFoundError);
   });
 
-  it.each([['its branch ref', 'refs/heads/main'], ['its HEAD file', 'HEAD']])(
-    'does not take a repo that lost %s for one with no commits',
-    async (_label, lost) => {
+  it('finds no file in a repo that has no commits and only the pack list git maintenance writes', async () => {
+    const emptyPath = join(testDir, 'empty.git');
+    await initBareRepo(emptyPath);
+    writeFileSync(join(emptyPath, 'objects/info/packs'), '\n');
+    const thrown: unknown = await readFileFromRepo(emptyPath, 'manifest.yaml').catch((err: unknown) => err);
+    expect(thrown).toBeInstanceOf(FileNotFoundError);
+  });
+
+  async function packObjects(): Promise<void> {
+    const loose = readdirSync(join(repoPath, 'objects')).filter((name) => name.length === 2);
+    const oids = loose.flatMap((dir) => readdirSync(join(repoPath, 'objects', dir)).map((rest) => dir + rest));
+    const { filename } = await git.packObjects({ fs, gitdir: repoPath, oids, write: true });
+    await git.indexPack({ fs, dir: repoPath, gitdir: repoPath, filepath: `objects/pack/${filename}` });
+    for (const dir of loose) rmSync(join(repoPath, 'objects', dir), { recursive: true });
+  }
+
+  it.each([
+    ['its branch ref', 'loose', 'refs/heads/main'],
+    ['its HEAD file', 'loose', 'HEAD'],
+    ['its branch ref', 'packed', 'refs/heads/main'],
+    ['its HEAD file', 'packed', 'HEAD'],
+  ])(
+    'does not take a repo that lost %s and has %s objects for one with no commits',
+    async (_label, storage, lost) => {
+      if (storage === 'packed') await packObjects();
+      expect(await readFileFromRepo(repoPath, 'manifest.yaml')).toContain('plex:');
       rmSync(join(repoPath, lost));
       const thrown: unknown = await readFileFromRepo(repoPath, 'manifest.yaml').catch((err: unknown) => err);
       expect(thrown).toBeInstanceOf(Errors.NotFoundError);
