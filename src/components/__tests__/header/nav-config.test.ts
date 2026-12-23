@@ -26,6 +26,7 @@ mockModule<typeof import('@/lib/constants/preload-queries')>('@/lib/constants/pr
 }))
 
 const { NAV_ITEMS, SETTINGS_SECTIONS, PREFETCH_STALE_TIME, handlePrefetch } = await import('@/components/header/nav-config')
+const { loadStacks } = await import('@/components/stacks/stacks-query')
 
 beforeEach(() => {
   mockQuery.mockClear()
@@ -113,8 +114,9 @@ describe('handlePrefetch', () => {
   it('calls query for /stacks', () => {
     handlePrefetch('/stacks')
     expect(mockQuery).toHaveBeenCalledTimes(1)
-    const args = (mockQuery.mock.calls[0] as unknown as [{ queryKey: string[]; staleTime: number }])[0]
+    const args = (mockQuery.mock.calls[0] as unknown as [{ queryKey: string[]; queryFn: unknown; staleTime: number }])[0]
     expect(args.queryKey).toEqual(['stacks-list'])
+    expect(args.queryFn).toBe(loadStacks)
     expect(args.staleTime).toBe(PREFETCH_STALE_TIME)
   })
 

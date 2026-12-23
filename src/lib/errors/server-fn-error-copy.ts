@@ -55,7 +55,7 @@ export function isHostRemovalNoOp(err: unknown): boolean {
   return isHostGone(err) || (err instanceof TaggedServerError && err.code === 'host_not_pending');
 }
 
-export function isStacksRepositoryMissing(err: unknown): boolean {
+export function isStacksRepositoryMissing(err: unknown): err is TaggedServerError {
   return err instanceof TaggedServerError && err.code === 'stacks_repository_missing';
 }
 

@@ -87,7 +87,6 @@ async function createRepository(repoPath: string): Promise<void> {
     message: 'Initialize stacks repository',
     author: { name: 'homelab-manager', email: 'homelab-manager@localhost' },
   }));
-  await writeId(building);
   await rename(building, repoPath);
 }
 

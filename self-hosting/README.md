@@ -375,7 +375,7 @@ If you deleted the stacks repository, or restored it from a git clone, tell the 
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
 ```
 
-A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume.
+A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume. Mount the folder above `stacks.git`, never `stacks.git` itself.
 
 ## Health Monitoring
 

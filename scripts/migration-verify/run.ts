@@ -62,6 +62,7 @@ import {
   assertSchema,
   assertServiceKeyBackfill,
   assertAgentTlsCertificates,
+  assertDeployedSince,
   assertFinishedRemovalCleared,
   assertNullInvariantRepair,
   assertReadInvariantConstraints,
@@ -260,6 +261,7 @@ async function runUpgrade(): Promise<void> {
     }
     await assertRateRollupMatchesRaw(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
+    await assertDeployedSince(pool, checks);
 
     const backfillSql = readFileSync(
       join(REPO_ROOT, 'migrations', '037_backfill_container_service_keys.sql'),

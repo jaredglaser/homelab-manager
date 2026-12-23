@@ -46,7 +46,7 @@ function StackEditorView() {
   // Keyed by stackName so switching stacks mounts a fresh form (clean draft +
   // dirty baselines) instead of carrying the previous stack's edits over.
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       {failure}
       <div className="min-h-0 flex-1">
         <StackEditorForm key={stackName} stackName={stackName} detail={detail} />

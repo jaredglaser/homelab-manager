@@ -182,10 +182,29 @@ describe('stack pages when a load fails', () => {
     expect(checkAgain()).toHaveLength(0);
   });
 
-  test.each(['/stacks', '/stacks/plex'])('%s keeps a message and Check again when the web container is still starting', async (path) => {
+  test('a cached list stays away when a later load fails another way, until the server sends one', async () => {
     const user = setupUser();
-    open(path);
-    await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
+    open('/stacks');
+    await screen.findByText('Stacks Overview');
+    failBoth(missing);
+    await refetchAll();
+
+    failBoth(new TaggedServerError('invalid_input', 'still starting'));
+    await refetchAll();
+    expect(queryClient.getQueryState(STACKS_QUERY_KEY)?.status).toBe('error');
+    expect(screen.queryByText('Stacks Overview')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Start over' })).toBeDefined();
+
+    succeedBoth();
+    await user.click(checkAgain()[0]);
+    await screen.findByText('Stacks Overview');
+    expect(checkAgain()).toHaveLength(0);
+  });
+
+  test('an open stack page keeps a message and Check again when the web container is still starting', async () => {
+    const user = setupUser();
+    open('/stacks/plex');
+    await screen.findByLabelText('compose');
     failBoth(missing);
     await refetchAll();
 

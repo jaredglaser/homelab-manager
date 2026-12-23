@@ -30,12 +30,13 @@ function StacksList() {
     void hosts.refetch()
   }
 
-  const error = stacks.error ?? hosts.error
+  const list = stacks.data
+  const error = isStacksRepositoryMissing(list) ? list : stacks.error ?? hosts.error
   const failure = error && (
     <StacksLoadFailure error={error} isChecking={stacks.isFetching || hosts.isFetching} onCheckAgain={checkAgain} />
   )
 
-  if (!stacks.data || !hosts.data || isStacksRepositoryMissing(error)) {
+  if (!list || !hosts.data || isStacksRepositoryMissing(list)) {
     return failure ?? (
       <div className="flex items-center justify-center h-64 gap-2">
         <Spinner className="size-4" />
@@ -45,11 +46,9 @@ function StacksList() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       {failure}
-      <div>
-        <StacksOverview stacks={stacks.data} hosts={hosts.data} />
-      </div>
-    </div>
+      <StacksOverview stacks={list} hosts={hosts.data} />
+    </>
   )
 }

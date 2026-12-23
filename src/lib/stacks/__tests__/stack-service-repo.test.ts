@@ -157,6 +157,7 @@ describe('stack-service repo-backed operations', () => {
     stacks: StackManifest['stacks'],
     files: { path: string; content: string }[] = [],
   ): Promise<string> {
+    await initBareRepo(repoPath);
     return commitFiles(repoPath, () => ({
       files: [{ path: MANIFEST, content: serializeManifest({ stacks }) }, ...files],
       message: 'seed',
@@ -183,7 +184,6 @@ describe('stack-service repo-backed operations', () => {
     resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'stack-service-repo-'));
     repoPath = join(testDir, 'test.git');
-    await initBareRepo(repoPath);
 
     loadGitConfigSpy = spyOn(gitConfig, 'loadGitConfig').mockReturnValue({
       reposDir: testDir,
@@ -351,6 +351,13 @@ describe('stack-service repo-backed operations', () => {
     });
 
     test('creates the manifest when the repo has none yet', async () => {
+      await initBareRepo(repoPath);
+      await commitFiles(repoPath, () => ({
+        files: [{ path: 'README.md', content: 'pushed first' }],
+        message: 'readme',
+        author: { name: 'test', email: 'test@test.com' },
+      }));
+
       const { createStackInRepo } = await import('@/lib/stacks/stack-service');
       await createStackInRepo('plex', 'alpha', false);
 
