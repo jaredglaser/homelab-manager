@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { test, expect, rejectServerFn } from './fixtures';
 import { alertPosition, openAddDockerHost, openSettingsAsAdmin, openVerifyStep, registerFormMessageTests } from './form-messages';
 
@@ -77,8 +78,14 @@ test('a host name the server says is taken returns the wizard to the name, clear
 });
 
 async function failVerify(page: Page, code: 'pin_missing' | 'poll_timeout', message: string): Promise<Locator> {
-  const dialog = await openVerifyStep(page, { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } });
+  const dialog = await openVerifyStep(page);
   await dialog.getByRole('button', { name: 'Verify connection' }).click();
+  await expect(dialog.getByRole('button', { name: 'Verifying…' })).toBeVisible();
+  await page.evaluate((enrollment) => {
+    const overrides = (window as unknown as { __mockServerFnOverrides: { listAgentsInventory: AgentInventoryEntry[] } }).__mockServerFnOverrides;
+    overrides.listAgentsInventory = overrides.listAgentsInventory.map((entry) => ({ ...entry, enrollment }));
+    window.dispatchEvent(new Event('visibilitychange'));
+  }, { state: 'done', at: '2099-01-01T00:00:00.000Z', result: { ok: false, code, message } } as const);
   await expect(dialog.getByRole('button', { name: 'Re-run provisioning' })).toBeEnabled();
   return dialog.locator('[data-slot="dialog-body"]');
 }

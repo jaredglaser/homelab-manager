@@ -34,7 +34,7 @@ export function alertPosition(body: Locator) {
   });
 }
 
-export async function openVerifyStep(page: Page, enrollment: AgentInventoryEntry['enrollment'] = null): Promise<Locator> {
+export async function openVerifyStep(page: Page): Promise<Locator> {
   const devBox: AgentInventoryEntry = {
     id: 3,
     name: 'dev-box',
@@ -49,7 +49,7 @@ export async function openVerifyStep(page: Page, enrollment: AgentInventoryEntry
     agentOutOfDate: false,
     failure: null,
     update: null,
-    enrollment,
+    enrollment: null,
     checkedAt: '2026-01-01T00:00:00.000Z',
   };
   await overrideServerFn(page, 'listAgentsInventory', [devBox]);
