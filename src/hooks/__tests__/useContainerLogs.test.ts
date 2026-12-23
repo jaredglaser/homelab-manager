@@ -64,8 +64,9 @@ function emit(kind: 'data' | 'backlog_start' | 'backlog_done' | 'error', payload
   act(() => { fakeMux.emit(TOPIC, kind, payload); });
 }
 
-const emitLines = (prefix: string, count: number) =>
-  emit('data', { lines: Array.from({ length: count }, (_, i) => ({ text: `${prefix} ${i}`, stream: 'stdout' })) });
+function emitLines(prefix: string, count: number): void {
+  for (let i = 0; i < count; i++) emit('data', { text: `${prefix} ${i}`, stream: 'stdout' });
+}
 
 async function shown(): Promise<string[]> {
   paint();
@@ -103,14 +104,14 @@ describe('useContainerLogs', () => {
     expect(await shown()).toEqual(['line 0']);
   });
 
-  it('batches the lines of a frame into one terminal write', () => {
+  it('batches the log frames that arrive before a paint into one terminal write', () => {
     const write = spyOn(terminal, 'write');
     mountLogs();
-    emitLines('a', 1);
+    emitLines('a', 2);
     emitLines('b', 1);
     paint();
 
-    expect(write.mock.calls.map(([data]) => data)).toEqual(['a 0\nb 0\n']);
+    expect(write.mock.calls.map(([data]) => data)).toEqual(['a 0\na 1\nb 0\n']);
   });
 
   it('replaces the lines the terminal has not parsed yet, and none that come after', async () => {

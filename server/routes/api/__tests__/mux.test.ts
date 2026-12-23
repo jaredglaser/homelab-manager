@@ -628,7 +628,7 @@ describe('mux ws route', () => {
 
 describe('parseAgentSseBlock', () => {
   it('parses plain data frames as message events', () => {
-    expect(parseAgentSseBlock('data: {"lines":[]}')).toEqual({ event: 'message', data: '{"lines":[]}' });
+    expect(parseAgentSseBlock('data: {"text":"hi"}')).toEqual({ event: 'message', data: '{"text":"hi"}' });
   });
 
   it('parses named events and joins multi-line data', () => {
