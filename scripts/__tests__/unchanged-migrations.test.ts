@@ -75,8 +75,12 @@ describe('migrations on main stay as they are', () => {
     run('git', 'checkout', '-q', '--orphan', 'other');
     write('002_new.sql', 'SELECT 2;\n');
     commit();
-    expect(check()).toEqual({ status: 1, stderr: expect.stringContaining('main and this branch share no commit') });
+    const unrelated = check();
+    expect(unrelated.status).toBe(1);
+    expect(unrelated.stderr).toContain('main and this branch share no commit');
     run('git', 'update-ref', '-d', 'refs/remotes/origin/main');
-    expect(check()).toEqual({ status: 1, stderr: expect.stringContaining('Not a valid object name origin/main') });
+    const missing = check();
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('Not a valid object name origin/main');
   });
 });

@@ -8,7 +8,7 @@ function git(...args: string[]): string {
   const { status, stdout, stderr } = spawnSync('git', args, { encoding: 'utf-8' });
   if (status !== 0) {
     console.error(
-      `Cannot compare the migrations with main: ${stderr?.trim() || 'main and this branch share no commit here'}. ` +
+      `Cannot compare the migrations with main: ${stderr.trim() || 'main and this branch share no commit here'}. ` +
         'Run "git fetch origin main" with the full history, then run this check again.',
     );
     process.exit(1);
