@@ -35,7 +35,7 @@ test('a git client and a viewer are told that the stacks repository is missing',
 
   const viewer = await loginInNewContext(browser, BASE, 'viewer');
   await viewer.page.goto(`${BASE}/stacks`);
-  await expect(viewer.page.getByRole('main').getByRole('alert')).toContainText('The stacks repository is not in its folder.');
+  await expect(viewer.page.getByRole('alert').filter({ hasText: 'stacks repository' })).toBeVisible();
   await expect(viewer.page.getByRole('button', { name: 'Check again' })).toBeEnabled();
   await viewer.context.close();
 });

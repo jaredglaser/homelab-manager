@@ -43,7 +43,7 @@ test.describe('while the stacks repository is not in its folder', () => {
       await rejectServerFn(page, fn, refusal);
       await page.goto(path);
 
-      const message = page.getByRole('main').getByRole('alert');
+      const message = page.getByRole('alert').filter({ hasText: 'stacks repository' });
       await expect(message).toHaveText(
         'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed or replaced the repository on purpose, follow "Start over" in the guide.',
       );

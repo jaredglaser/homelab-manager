@@ -127,7 +127,8 @@ async function serveStacksRepository(serve: (repoPath: string) => Promise<Respon
     return await serve(await openStacksRepository());
   } catch (err) {
     if (!isStacksRepositoryMissing(err)) throw err;
-    return new Response(STACKS_REPOSITORY_MISSING_MESSAGE, { status: 503 });
+    // The production server sends an unset type as application/octet-stream, and git prints only text/plain.
+    return new Response(STACKS_REPOSITORY_MISSING_MESSAGE, { status: 503, headers: { 'Content-Type': 'text/plain' } });
   }
 }
 

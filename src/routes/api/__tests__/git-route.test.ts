@@ -90,7 +90,7 @@ describe('git route while the stacks repository is missing', () => {
     const response = await handlers[method]({ request: gitRequest(path, method) });
 
     expect(response.status).toBe(503);
-    expect(response.headers.get('Content-Type')).toStartWith('text/plain');
+    expect(response.headers.get('Content-Type')).toBe('text/plain');
     expect(await response.text()).toBe(
       'The stacks repository is not in its folder. Check that its storage is mounted, then restart the web container.',
     );
