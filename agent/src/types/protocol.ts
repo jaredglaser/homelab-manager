@@ -108,6 +108,9 @@ export const zAgentStatsEvent = z.object({
 });
 export type AgentStatsEvent = z.infer<typeof zAgentStatsEvent>;
 
+export const zAgentLogLine = z.object({ stream: z.enum(['stdout', 'stderr']), text: z.string() });
+export type AgentLogLine = z.infer<typeof zAgentLogLine>;
+
 /** `gone` means that opening the stream again cannot work, which includes logs that are refused every time. */
 export const zLogErrorFrame = z.object({
   error: z.string(),

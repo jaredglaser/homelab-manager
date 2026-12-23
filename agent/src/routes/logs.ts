@@ -2,7 +2,7 @@ import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { subscribe as subscribeToContainerEvents } from '../lib/docker-events-broadcaster';
 import { createSseStream, type SseEmitter } from '../lib/sse-stream';
-import type { LogErrorFrame } from '../types/protocol';
+import type { AgentLogLine, LogErrorFrame } from '../types/protocol';
 import { isContainerGone } from './stats';
 
 export const CONTAINER_REMOVED_MESSAGE = 'This container was removed, so its logs have ended.';
@@ -59,7 +59,7 @@ async function streamLogs(
     let lastTimestamp: string | null = null;
 
     const emitLines = (chunk: Buffer): void => {
-      let lines: LogLine[];
+      let lines: AgentLogLine[];
       if (isTty) {
         lines = parseTtyChunk(chunk);
       } else {
@@ -219,11 +219,6 @@ function extractTimestamp(text: string): string | null {
   return null;
 }
 
-interface LogLine {
-  stream: 'stdout' | 'stderr';
-  text: string;
-}
-
 /**
  * Parse a TTY-mode Docker log chunk into individual log lines.
  *
@@ -232,9 +227,9 @@ interface LogLine {
  * framing headers, so individual lines cannot be attributed to a specific stream.
  *
  * @param chunk - Raw buffer read from a container's TTY log stream
- * @returns An array of `LogLine` objects where `stream` is `'stdout'` and `text` is each non-empty line from the chunk
+ * @returns An array of `AgentLogLine` objects where `stream` is `'stdout'` and `text` is each non-empty line from the chunk
  */
-function parseTtyChunk(chunk: Buffer): LogLine[] {
+function parseTtyChunk(chunk: Buffer): AgentLogLine[] {
   return chunk
     .toString()
     .split('\n')
@@ -243,7 +238,7 @@ function parseTtyChunk(chunk: Buffer): LogLine[] {
 }
 
 interface MuxedParseResult {
-  lines: LogLine[];
+  lines: AgentLogLine[];
   remainder: Buffer;
 }
 
@@ -257,7 +252,7 @@ interface MuxedParseResult {
  * @returns An object with parsed `lines` and any incomplete `remainder` bytes.
  */
 function parseMuxedChunk(chunk: Buffer): MuxedParseResult {
-  const lines: LogLine[] = [];
+  const lines: AgentLogLine[] = [];
   let offset = 0;
 
   while (offset + 8 <= chunk.length) {

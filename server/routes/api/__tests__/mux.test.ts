@@ -713,7 +713,7 @@ describe('logs adapter pipe', () => {
   it('re-emits agent frames as mux frames and stops when the container is gone', async () => {
     const timers = captureTimers();
     const fetchMock = fetchBodies(
-      'data: {"lines":[{"text":"hi","stream":"stdout"}]}\n\n' +
+      'data: {"text":"hi","stream":"stdout"}\n\n' +
       'event: backlog_done\ndata: {}\n\n' +
       GONE_FRAME,
     );
@@ -721,7 +721,7 @@ describe('logs adapter pipe', () => {
     const logs = await subscribeToLogs('pipe-peer');
 
     expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'error', 'stream_end']);
-    expect(logs.events()[1].payload).toEqual({ lines: [{ text: 'hi', stream: 'stdout' }] });
+    expect(logs.events()[1].payload).toEqual({ text: 'hi', stream: 'stdout' });
     expect(logs.events()[3].payload).toEqual({ message: 'Container not found', gone: false });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(timers.delays).toEqual([]);
@@ -752,7 +752,7 @@ describe('logs adapter pipe', () => {
   it('does not reconnect to an older agent that ends its stream when the container stops', async () => {
     const timers = captureTimers();
     const fetchMock = fetchBodies(
-      'data: {"lines":[{"text":"bye","stream":"stdout"}]}\n\n' +
+      'data: {"text":"bye","stream":"stdout"}\n\n' +
       'event: backlog_done\ndata: {}\n\n' +
       'event: stream_end\ndata: {}\n\n',
     );
@@ -791,6 +791,26 @@ describe('logs adapter pipe', () => {
       { kind: 'backlog_done', payload: {} },
     ]);
     logs.close();
+  });
+
+  it('skips a line in the wrong shape, logs each cause once, and goes on with the lines that follow', async () => {
+    const timers = captureTimers();
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const bad = '"text"\n\ndata: 5\n\ndata: {}\n\ndata: {}\n\n';
+      fetchBodies(`: ok\n\ndata: ${bad}data: {"text":"good","stream":"stdout"}\n\n`, ': ok\n\ndata: {}\n\n');
+
+      const logs = await subscribeToLogs('pipe-peer-bad-lines');
+      await timers.fire();
+
+      expect(logs.events().filter((e) => e.kind === 'data').map((e) => e.payload)).toEqual([{ text: 'good', stream: 'stdout' }]);
+      const skipped = logged.mock.calls.filter(([line]) => String(line).includes('skipped a log line'));
+      expect(skipped).toHaveLength(3);
+      expect(skipped[2]).toEqual([expect.stringContaining('stream: '), { host: 'server1', containerId: 'abc' }]);
+      logs.close();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('clears the shown lines for a backlog with no lines', async () => {
@@ -999,7 +1019,7 @@ describe('logs adapter pipe', () => {
     (globalThis as unknown as Record<string, unknown>).fetch = mock(async () => {
       attempts++;
       if (attempts <= 2) throw new Error('agent down');
-      return new Response(sseBody('data: {"lines":[{"text":"back","stream":"stdout"}]}\n\n' + GONE_FRAME));
+      return new Response(sseBody('data: {"text":"back","stream":"stdout"}\n\n' + GONE_FRAME));
     }) as unknown as typeof fetch;
 
     const logs = await subscribeToLogs('pipe-peer-2');
