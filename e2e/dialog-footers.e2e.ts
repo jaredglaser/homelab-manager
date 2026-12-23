@@ -130,25 +130,35 @@ for (const [name, { path, trigger, stalls, press, staysOpen }] of Object.entries
     await tabToConfirm();
 
     const fail = await stallServerFn(page, stalls, { reject: true });
-    await page.keyboard.press('Enter');
+    await page.keyboard.down('Enter');
     await expect(confirm).toBeDisabled();
-    for (const key of ['Tab', 'Shift+Tab', 'Escape', 'Enter']) {
+    for (const key of ['Tab', 'Shift+Tab', 'Escape']) {
       await page.keyboard.press(key);
       await expect(confirm).toBeFocused();
     }
+    await page.keyboard.down('Enter');
 
     await fail('refused');
     if (staysOpen) {
       await expect(dialog.getByRole('alert')).toBeVisible();
       await expect(confirm).toBeFocused();
+      const presses = await confirm.evaluateHandle((el) => {
+        const seen: Event[] = [];
+        el.addEventListener('click', (event) => seen.push(event));
+        return seen;
+      });
+      await page.keyboard.down('Enter');
+      await page.keyboard.up('Enter');
+      expect(await presses.evaluate((seen) => seen.length)).toBe(0);
     } else {
       await expect(dialog).toBeHidden();
       await expect(opener).toBeFocused();
+      await page.keyboard.up('Enter');
       await page.keyboard.press('Enter');
       await tabToConfirm();
     }
     await stallServerFn(page, stalls);
-    await page.keyboard.press('Enter');
+    await page.keyboard.press(staysOpen ? 'Enter' : 'Space');
     await expect(confirm).toBeDisabled();
     await expect(confirm).toBeFocused();
   });

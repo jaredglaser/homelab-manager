@@ -56,7 +56,13 @@ function ConfirmDialog({
         <AlertDialogFooter>
           <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
           {/* Pressing it makes the dialog busy. A natively disabled button would drop focus to the page behind. */}
-          <Button variant="destructive" focusableWhenDisabled onClick={() => { if (open) onConfirm(); }}>
+          <Button
+            variant="destructive"
+            focusableWhenDisabled
+            onClick={() => { if (open) onConfirm(); }}
+            // Focus stays here through a failure, so an Enter still held down would run the action again.
+            onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
+          >
             {busy && <Spinner className="size-4" />}
             {shown.confirmLabel}
           </Button>
