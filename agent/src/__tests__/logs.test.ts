@@ -418,10 +418,10 @@ describe('handleLogStream', () => {
     });
 
     describe.each([
-      [403, PROXY_BLOCKS_LOGS_MESSAGE],
-      [501, DRIVER_KEEPS_NO_LOGS_MESSAGE],
-    ])('Docker answers %i', (statusCode, message) => {
-      const refusal = Object.assign(new Error(`(HTTP code ${statusCode}) raw answer`), { statusCode });
+      [403, 'unexpected - <html><body><h1>403 Forbidden</h1></body></html>', PROXY_BLOCKS_LOGS_MESSAGE],
+      [501, 'unexpected - configured logging driver does not support reading', DRIVER_KEEPS_NO_LOGS_MESSAGE],
+    ])('the logs are refused with %i', (statusCode, answer, message) => {
+      const refusal = Object.assign(new Error(`(HTTP code ${statusCode}) ${answer}`), { statusCode });
 
       test('to the backlog request: explained as an error no reconnect can fix, with the raw answer in the log', async () => {
         const logged = spyOn(console, 'error');
@@ -445,12 +445,23 @@ describe('handleLogStream', () => {
       });
     });
 
+    test.each([[false], [true]])('a 403 from Docker itself is not blamed on the proxy and stays an error worth a retry (follow: %p)', async (refusedFollow) => {
+      const refusal = Object.assign(new Error('(HTTP code 403) unexpected - authorization denied by plugin'), { statusCode: 403 });
+      const logs = openLogs();
+      logs.container.logs.mockImplementation((opts: { follow: boolean }) =>
+        opts.follow === refusedFollow ? Promise.reject<FollowStream>(refusal) : Promise.resolve(Buffer.from('')),
+      );
+
+      await logs.closed();
+      expect(logs.body()).toContain(sseError({ error: refusal.message }));
+    });
+
     test('a 403 on the inspect is not blamed on ALLOW_LOGS and stays an error worth a retry', async () => {
-      const refusal = Object.assign(new Error('(HTTP code 403) raw answer'), { statusCode: 403 });
+      const refusal = Object.assign(new Error('(HTTP code 403) unexpected - <html></html>'), { statusCode: 403 });
       const logs = openLogs({ inspectFailure: refusal });
 
       await logs.closed();
-      expect(logs.body()).toContain(sseError({ error: '(HTTP code 403) raw answer' }));
+      expect(logs.body()).toContain(sseError({ error: refusal.message }));
     });
   });
 

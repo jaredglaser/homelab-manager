@@ -207,6 +207,14 @@ function isAborted(signal: AbortSignal): boolean {
 }
 
 async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
+  try {
+    await streamLogs(topic, emit, signal);
+  } finally {
+    if (!isAborted(signal)) emit({ topic, kind: 'stream_end', payload: {} });
+  }
+}
+
+async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
   const { parseLogsTopic } = await import('../../../src/lib/mux/protocol');
   const parsed = parseLogsTopic(topic);
   if (!parsed) {

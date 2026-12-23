@@ -121,10 +121,16 @@ async function streamLogs(
 /** Reading the logs was refused, and would be refused again on every attempt. `message` is for the viewer, `cause` is what Docker or its proxy answered. */
 class LogsRefusedError extends Error {}
 
+/** The proxy refuses with an HTML page. Docker itself answers 403 as JSON, when an authorization plugin refuses, and ALLOW_LOGS changes nothing there. */
+function isProxyPage(error: unknown): boolean {
+  // eslint-disable-next-line local/no-error-message-matching -- Dockerode keeps the body of a refused follow in the message only
+  return error instanceof Error && /<html/i.test(error.message);
+}
+
 /** For the logs calls only: a 403 on any other call does not mean that ALLOW_LOGS=1 would fix it. */
 function throwLogsFailure(error: unknown): never {
   const statusCode = error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
-  if (statusCode === 403) throw new LogsRefusedError(PROXY_BLOCKS_LOGS_MESSAGE, { cause: error });
+  if (statusCode === 403 && isProxyPage(error)) throw new LogsRefusedError(PROXY_BLOCKS_LOGS_MESSAGE, { cause: error });
   if (statusCode === 501) throw new LogsRefusedError(DRIVER_KEEPS_NO_LOGS_MESSAGE, { cause: error });
   throw error;
 }

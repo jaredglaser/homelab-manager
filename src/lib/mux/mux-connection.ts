@@ -97,6 +97,11 @@ export class MuxConnection {
     };
   }
 
+  /** Makes the server start the topic over for the handlers it already has. A closed socket needs nothing, since reconnecting subscribes every topic. */
+  resubscribe(topic: string): void {
+    if (this.topics.has(topic)) this.sendCommand('sub', [topic]);
+  }
+
   subscribeStatus(listener: (status: MuxStatus) => void): () => void {
     this.statusListeners.add(listener);
     listener(this.status);

@@ -26,7 +26,8 @@ const STATS_SOURCES = ['docker', 'zfs', 'proxmox'] as const;
 
 export type StatsTopicSource = (typeof STATS_SOURCES)[number];
 
-export type MuxEventKind = 'data' | 'backlog_start' | 'backlog_done' | 'error' | 'dropped';
+/** `stream_end` means that the server sends nothing more for the topic until it is subscribed again. */
+export type MuxEventKind = 'data' | 'backlog_start' | 'backlog_done' | 'stream_end' | 'error' | 'dropped';
 
 export type MuxTopicClass = 'control' | 'bulk';
 

@@ -13,6 +13,7 @@ import { subscribeToContainerLogs, _resetLogStreams, type LogStreamSubscriber } 
 beforeEach(() => {
   _resetLogStreams();
   fakeMux.subscriptions.clear();
+  fakeMux.resubscribed.length = 0;
   fakeMux.status = { connected: false, error: null };
 });
 
@@ -189,6 +190,105 @@ describe('log-stream-registry', () => {
     fakeMux.emit('logs:server/abc', 'data', { lines: [{ text: 'fresh', stream: 'stdout' }] });
 
     expect(sub2.lines).toEqual([{ text: 'fresh', stream: 'stdout' }]);
+  });
+
+  describe('a stream the server has ended', () => {
+    const TOPIC = 'logs:server/abc';
+    const join = (subscriber: LogStreamSubscriber) => subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber });
+
+    /** What a terminal shows: it starts empty after every clear. */
+    function openViewer() {
+      let shown: string[] = [];
+      let error: Error | null = null;
+      const close = join({
+        onLine: (line) => { shown.push(line.text); },
+        onClear: () => { shown = []; },
+        onConnect: () => { error = null; },
+        onDisconnect: () => {},
+        onError: (err) => { error = err; },
+      });
+      return { shown: () => shown, error: () => error, close };
+    }
+
+    function endWith(message: string, gone = false): void {
+      fakeMux.emit(TOPIC, 'error', { message, gone });
+      fakeMux.emit(TOPIC, 'stream_end');
+    }
+
+    function expectOnly(viewer: ReturnType<typeof openViewer>, message: string): void {
+      expect(viewer.shown()).toHaveLength(1);
+      expect(viewer.shown()[0]).toContain(message);
+    }
+
+    beforeEach(() => {
+      fakeMux.status = { connected: true, error: null };
+    });
+
+    it('starts once for the viewers that open, and the open viewer follows it with its lines kept', () => {
+      const panel = openViewer();
+      fakeMux.emit(TOPIC, 'data', { text: 'old line', stream: 'stdout' });
+      endWith('refused');
+      expect(fakeMux.resubscribed).toEqual([]);
+
+      const modal = openViewer();
+      const other = openViewer();
+
+      expect(fakeMux.resubscribed).toEqual([TOPIC]);
+      expect(fakeMux.subscriptionCount(TOPIC)).toBe(1);
+      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['old line']);
+
+      fakeMux.emit(TOPIC, 'backlog_start');
+      fakeMux.emit(TOPIC, 'data', { text: 'new line', stream: 'stdout' });
+      for (const viewer of [panel, modal, other]) expect(viewer.shown()).toEqual(['new line']);
+    });
+
+    it('shows one refusal, not two, when it is refused again, and asks once per opening', () => {
+      const panel = openViewer();
+      endWith('refused');
+
+      for (const opening of [1, 2]) {
+        const modal = openViewer();
+        endWith('refused');
+        expectOnly(modal, 'refused');
+        expectOnly(panel, 'refused');
+        modal.close();
+        expect(fakeMux.resubscribed).toHaveLength(opening);
+      }
+    });
+
+    it('takes the error off the open viewers when it starts over', () => {
+      const panel = openViewer();
+      endWith('Unknown host', true);
+      expect(panel.error()).not.toBeNull();
+
+      const modal = openViewer();
+
+      expect(panel.error()).toBeNull();
+      expect(modal.error()).toBeNull();
+    });
+
+    it('does not ask again after a reconnect, which subscribes every topic by itself', () => {
+      const panel = openViewer();
+      endWith('refused');
+      fakeMux.setStatus({ connected: false, error: null });
+      fakeMux.setStatus({ connected: true, error: null });
+      endWith('refused');
+
+      expectOnly(panel, 'refused');
+      fakeMux.setStatus({ connected: false, error: null });
+      fakeMux.setStatus({ connected: true, error: null });
+      openViewer();
+      expect(fakeMux.resubscribed).toEqual([]);
+    });
+
+    it('is not started over by a viewer that joins while it runs', () => {
+      openViewer();
+      fakeMux.emit(TOPIC, 'error', { message: 'retrying', gone: false });
+      const modal = openViewer();
+
+      expectOnly(modal, 'retrying');
+      expect(fakeMux.resubscribed).toEqual([]);
+    });
   });
 
   it('reports a subscribe rejection as an onError on every subscriber', () => {

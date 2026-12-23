@@ -720,7 +720,7 @@ describe('logs adapter pipe', () => {
 
     const logs = await subscribeToLogs('pipe-peer');
 
-    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'error']);
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'error', 'stream_end']);
     expect(logs.events()[1].payload).toEqual({ lines: [{ text: 'hi', stream: 'stdout' }] });
     expect(logs.events()[3].payload).toEqual({ message: 'Container not found', gone: false });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -759,7 +759,7 @@ describe('logs adapter pipe', () => {
 
     const logs = await subscribeToLogs('pipe-peer-old-agent');
 
-    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done']);
+    expect(logs.events().map((e) => e.kind)).toEqual(['backlog_start', 'data', 'backlog_done', 'stream_end']);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(timers.delays).toEqual([]);
     logs.close();
@@ -1070,8 +1070,7 @@ describe('logs adapter pipe', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const events = peer.sent.filter((f) => f.type === 'event');
-    expect(events).toHaveLength(1);
-    expect(events[0].kind).toBe('error');
+    expect(events.map((e) => e.kind)).toEqual(['error', 'stream_end']);
     expect((events[0].payload as { gone?: boolean }).gone).toBe(true);
     expect((events[0].payload as { message?: string }).message).toContain('Unknown host');
     h.close(peer as unknown as Peer);
@@ -1091,8 +1090,7 @@ describe('logs adapter pipe', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const events = peer.sent.filter((f) => f.type === 'event');
-    expect(events).toHaveLength(1);
-    expect(events[0].kind).toBe('error');
+    expect(events.map((e) => e.kind)).toEqual(['error', 'stream_end']);
     expect((events[0].payload as { gone?: boolean }).gone).toBe(true);
     expect((events[0].payload as { message?: string }).message).toBe(
       'No pinned TLS certificate for host: server1. See the agent TLS recovery steps in the self-hosting guide.',
@@ -1114,7 +1112,7 @@ describe('logs adapter pipe', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
 
     const events = peer.sent.filter((f) => f.type === 'event');
-    expect(events).toHaveLength(1);
+    expect(events.map((e) => e.kind)).toEqual(['error', 'stream_end']);
     expect((events[0].payload as { gone?: boolean }).gone).toBe(true);
     h.close(peer as unknown as Peer);
   });
