@@ -1667,6 +1667,21 @@ describe('DockerHostsCard add-host flow', () => {
     expect(screen.getByTestId('step-env').textContent).toContain('wizard-key-x')
   })
 
+  it('shows a failed verification only in the open dialog, and on the row once the dialog is closed', async () => {
+    const user = setupUser()
+    await startVerify(user)
+    await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+    await endEnrollment(1, { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' })
+    const inDialog = tlsFailureGuidance('agent_unreachable').message
+    const onRow = tlsFailureMessage('agent_unreachable', undefined, RETRY_WITH_FINISH_SETUP)
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByText(inDialog)).toBeDefined())
+    expect(screen.queryAllByText(onRow)).toHaveLength(0)
+
+    await user.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!)
+    await dialogGone()
+    expect(hostRowLine()).toBe(onRow)
+  })
+
   it('reports a success that arrives after the dialog was closed on the row only', async () => {
     const user = setupUser()
     await startVerify(user)

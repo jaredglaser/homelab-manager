@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test';
 import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
-import { tlsFailureGuidance } from '@/lib/errors/tls-failure-copy';
-import { ENROLLMENT_RUNNING_MESSAGE, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
+import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
+import { ENROLLMENT_RUNNING_MESSAGE, RETRY_WITH_FINISH_SETUP, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
@@ -152,7 +152,7 @@ test('an offline host shows its health text and raw error, next to the plain HTT
   );
 });
 
-test('the Add Docker host dialog shows a failed verification inside the dialog, with one way to retry', async ({ page }) => {
+test('the Add Docker host dialog shows a failed verification with one way to retry, and the row shows it once the dialog is closed', async ({ page }) => {
   await overrideServerFn(page, 'rotateHostTls', { hostId: 3, at: '2026-12-16T10:00:00.000Z', started: true });
   await overrideServerFn(page, 'listAgentsInventory', [
     host(),
@@ -171,6 +171,12 @@ test('the Add Docker host dialog shows a failed verification inside the dialog, 
   await expect(dialog.getByText(tlsFailureGuidance('agent_unreachable').message, { exact: true })).toBeVisible();
   await expect(dialog.getByText('Use Re-run provisioning below.')).toHaveCount(1);
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+
+  const line = page.getByTestId('agent-row-dev-box').locator('[role=status]');
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(line).toHaveText(tlsFailureMessage('agent_unreachable', undefined, RETRY_WITH_FINISH_SETUP));
 });
 
 test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {

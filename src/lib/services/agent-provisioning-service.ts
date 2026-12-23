@@ -358,6 +358,11 @@ function isConnectionRefused(err: unknown): boolean {
   return (err as { code?: unknown } | null)?.code === 'ECONNREFUSED';
 }
 
+/** Bun reports every connection closed without an answer with this code, whether it ended or was reset. */
+function isConnectionClosed(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'ECONNRESET';
+}
+
 /** Transport failures worth another attempt here. A scheme mismatch falls through to the sibling URL instead. */
 export function isTransientEnrollmentFailure(err: unknown): boolean {
   return isConnectionRefused(err) || isRestartConnectionLoss(err);
@@ -467,6 +472,7 @@ async function enrollAgainstCandidates(
   // rotation can land inside that window and see the connection refused.
   const ENROLL_RETRIES = 3;
   let sawUnverifiableCert = false;
+  let plainHttpFailure: AgentChannelError | null = null;
   for (const candidate of candidates) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -481,11 +487,16 @@ async function enrollAgainstCandidates(
           await sleepFn(2000 + attempt * 2000);
           continue;
         }
+        if (!isTlsUrl(candidate)) plainHttpFailure = err;
         break;
       }
     }
   }
   if (!pinHeld) {
+    // An agent that already serves HTTPS closes a plain HTTP request. Any other failure means nothing answered.
+    if (plainHttpFailure && !isConnectionClosed(plainHttpFailure.cause)) {
+      throw new TlsProvisionFailure('agent_unreachable', plainHttpFailure.message);
+    }
     throw new TlsProvisionFailure(
       'pin_missing',
       missingPinRecovery(hostName, candidates[candidates.length - 1] ?? 'the agent'),
@@ -506,11 +517,10 @@ async function enrollAgainstCandidates(
   );
 }
 
-/** A missing pin is the one failure retrying cannot fix: the agent is either down or serving a certificate the manager no longer holds. */
 function missingPinRecovery(hostName: string, plainHttpUrl: string): string {
   return `The manager has no pinned certificate for host '${hostName}', and the enrollment could not be completed on ${plainHttpUrl}. `
-    + 'The agent is either not running, or serving HTTPS with a certificate the manager no longer holds. '
-    + 'If it is running, remove its certificate files on the host, restart it, then run Rotate TLS again. '
+    + 'What answers there is not an agent on plain HTTP. If it is the agent, it serves HTTPS with a certificate the manager does not hold: '
+    + 'remove its certificate files on the host, restart it, then run Rotate TLS again. '
     + 'See the agent TLS recovery steps in the self-hosting guide.';
 }
 

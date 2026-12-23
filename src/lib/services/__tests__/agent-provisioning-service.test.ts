@@ -345,15 +345,12 @@ describe('provisionHostTls', () => {
     expect(err.message).toContain('Invalid SAN');
   });
 
-  it('reports the recovery steps when the enroll request itself cannot connect', async () => {
-    // The challenge answered, so this is not "unreachable": it lands on the
-    // bootstrap recovery copy, which is the one action that helps either way.
+  it('says the agent could not be reached when the enroll request itself cannot connect', async () => {
     const { deps } = makeDeps({
-      fetchResponses: [challengeResponse(), new Error('ECONNREFUSED')],
+      fetchResponses: [challengeResponse(), new Error('no route')],
     });
-    await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /no pinned certificate for host 'myhost', and the enrollment could not be completed on http:\/\/myhost\.lan:9090/,
-    );
+    const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'agent_unreachable');
+    expect(err.message).toContain('(no route)');
   });
 
   it('retries the enrollment through a rotation restart window and succeeds', async () => {
@@ -606,7 +603,9 @@ describe('provisionHostTls', () => {
     ['unexpected_redirect', 'a redirect answers', CERT_PEM, () => [new Error('no route'), new Response(null, { status: 301 })]],
     ['agent_not_answering', 'a proxy answers', CERT_PEM, () => [new Error('no route'), new Response('<html></html>', { status: 502 })]],
     ['cert_unverifiable', 'the agent serves a certificate that is not the pinned one', CERT_PEM, () => [staleCertError(), resetError()]],
-    ['pin_missing', 'nothing answers and no pin is held', null, () => [new Error('no route')]],
+    ['agent_unreachable', 'nothing answers and no pin is held', null, () => [new Error('no route')]],
+    ['agent_unreachable', 'the agent never answers and no pin is held', null, () => [timeoutError()]],
+    ['pin_missing', 'the connection closes and no pin is held', null, () => [resetError()]],
   ] as const)('fails with %s instead of asking when %s on plain HTTP', async (code, _name, caCertPem, fetchResponses) => {
     const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -667,8 +666,20 @@ describe('provisionHostTls', () => {
     const { deps, delays } = makeDeps({ caCertPem: null });
     // Happy-DOM's AbortSignal makes Bun's own fetch reject before it connects, so the signal stays out.
     const fetchFn = ((input: string) => Bun.fetch(input)) as typeof fetch;
-    await expectFailure(provisionHostTls('myhost', url, { ...deps, fetchFn }), 'pin_missing');
+    await expectFailure(provisionHostTls('myhost', url, { ...deps, fetchFn }), 'agent_unreachable');
     expect(delays).toEqual([2000, 4000, 6000]);
+  });
+
+  it('keeps the certificate recovery for a listener that really closes a plain HTTP request, as an agent on HTTPS does', async () => {
+    const server = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: (socket) => { socket.end(); } } });
+    const { deps, delays } = makeDeps({ caCertPem: null });
+    const fetchFn = ((input: string) => Bun.fetch(input)) as typeof fetch;
+    try {
+      await expectFailure(provisionHostTls('myhost', `http://127.0.0.1:${server.port}`, { ...deps, fetchFn }), 'pin_missing');
+      expect(delays).toEqual([]);
+    } finally {
+      server.stop(true);
+    }
   });
 
   it('enrolls over HTTPS at an http address when the manager holds the pin the agent serves', async () => {
@@ -717,14 +728,15 @@ describe('provisionHostTls', () => {
     expect(stored).toEqual([['myhost', CERT_PEM]]);
   });
 
-  it('reports the recovery steps when no pin is held and nothing answers on plain HTTP', async () => {
+  it('says the agent could not be reached when no pin is held and nothing answers on plain HTTP', async () => {
     const connectError = connectRefusedError();
     const { deps } = makeDeps({
       fetchResponses: Array<Error>(4).fill(connectError),
       caCertPem: null,
     });
-    await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
-      /no pinned certificate for host 'myhost', and the enrollment could not be completed on http:\/\/myhost\.lan:9090/,
+    const err = await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'agent_unreachable');
+    expect(err.message).toBe(
+      'TLS enrollment failed: the enrollment challenge could not be completed because the agent could not be reached (Unable to connect. Is the computer able to access the url?).',
     );
   });
 
@@ -899,12 +911,12 @@ describe('provisionHostTls enrollment handshake', () => {
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
 
-  it('reports the recovery steps and never enrolls when the challenge cannot be reached', async () => {
+  it('reports the recovery steps and never enrolls when the challenge connection is closed', async () => {
     const { deps, fetchCalls } = makeDeps({
-      fetchResponses: [new Error('boom')],
+      fetchResponses: [resetError()],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
-      /no pinned certificate for host 'myhost', and the enrollment could not be completed on http:\/\/myhost\.lan:9090\. The agent is either not running, or serving HTTPS with a certificate the manager no longer holds\. If it is running, remove its certificate files on the host, restart it, then run Rotate TLS again\. See the agent TLS recovery steps in the self-hosting guide\./,
+      /no pinned certificate for host 'myhost', and the enrollment could not be completed on http:\/\/myhost\.lan:9090\. What answers there is not an agent on plain HTTP\. If it is the agent, it serves HTTPS with a certificate the manager does not hold: remove its certificate files on the host, restart it, then run Rotate TLS again\. See the agent TLS recovery steps in the self-hosting guide\./,
     );
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
