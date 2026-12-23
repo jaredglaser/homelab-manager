@@ -289,6 +289,7 @@ export const EXPECTED_TABLES = [
   'sessions',
   'settings',
   'stack_secrets',
+  'stacks_repository',
   'user_settings',
   'users',
   'zfs_nodes',
