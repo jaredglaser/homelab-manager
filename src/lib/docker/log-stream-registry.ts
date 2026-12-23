@@ -81,7 +81,7 @@ class LogStream {
         this.ended = true;
         return;
       case 'error':
-        this.ended = false;
+        if (this.hasFinalMessage()) return;
         this.setState({ message: (frame.payload as { message?: string } | null)?.message ?? 'Log stream error' });
         return;
       case 'backlog_done':
@@ -92,6 +92,11 @@ class LogStream {
         if (data) this.showLines('lines' in data ? data.lines : [data]);
       }
     }
+  }
+
+  /** Every reconnect asks for the logs again, and a removed container then answers with a vaguer message. */
+  private hasFinalMessage(): boolean {
+    return this.ended && this.state.message !== null;
   }
 
   private showLines(lines: LogLine[]): void {
@@ -106,8 +111,7 @@ class LogStream {
 
   private handleStatus({ connected }: MuxStatus): void {
     const lost = this.state.connected && !connected;
-    const endedWithMessage = this.ended && this.state.message !== null;
-    this.setState({ connected, ...(lost && !endedWithMessage && { message: CONNECTION_LOST_MESSAGE }) });
+    this.setState({ connected, ...(lost && !this.hasFinalMessage() && { message: CONNECTION_LOST_MESSAGE }) });
   }
 
   private handleSubscribeRejected(error: MuxSubscribeError): void {

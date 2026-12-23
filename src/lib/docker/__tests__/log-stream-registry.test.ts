@@ -223,7 +223,8 @@ describe('log-stream-registry', () => {
         connect();
         disconnect();
         connect();
-        endWith(REFUSED);
+        fakeMux.emit(TOPIC, 'error', UNREADABLE);
+        endWith({ message: 'Container not found', gone: true });
       }
 
       expect(new Set(viewer.history.slice(before).map((state) => state.message))).toEqual(new Set([REFUSED.message]));
@@ -241,13 +242,19 @@ describe('log-stream-registry', () => {
       expect(viewer.state.message).toBe(CONNECTION_LOST_MESSAGE);
     });
 
-    it.each([
-      ['a backlog', () => replay('live')],
-      ['an outage', () => fakeMux.emit(TOPIC, 'error', UNREADABLE)],
-    ])('runs again after %s', (_, startAgain) => {
+    it('shows the new answer when a viewer opens it again', () => {
+      const panel = openViewer();
+      endWith(REFUSED);
+      openViewer();
+      endWith({ message: 'Container not found', gone: true });
+
+      expect(panel.state.message).toBe('Container not found');
+    });
+
+    it('runs again after a backlog', () => {
       const viewer = openViewer();
       endWith(REFUSED);
-      startAgain();
+      replay('live');
 
       openViewer();
       expect(fakeMux.resubscribed).toEqual([]);
