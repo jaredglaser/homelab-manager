@@ -27,13 +27,6 @@ export const MISSING_REPO_COMPOSE_MESSAGE =
   'Compose file is missing in the repo. Commit it or remove the stack from the manifest; ' +
   'the drift resolutions are unavailable until the repo copy exists.';
 
-export const LOST_REPOSITORY_MESSAGE =
-  'The stacks repository does not have the commits your stacks were deployed from. ' +
-  'Check that its storage is mounted, then press Refresh.';
-
-export const CHANGED_REPOSITORY_MESSAGE =
-  'The stacks repository changed since the scan. Check that its storage is mounted, then press Refresh.';
-
 interface ScanHost {
   name: string;
   dockerEnabled: boolean;

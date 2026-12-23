@@ -6,26 +6,10 @@ import {
   getStackDriftKindLabel,
   getStackDriftResolutionLabel,
   isDestructiveStackDriftResolution,
-  CHANGED_REPOSITORY_MESSAGE,
-  LOST_REPOSITORY_MESSAGE,
   MISSING_REPO_COMPOSE_MESSAGE,
 } from '@/lib/stacks/stack-drift-service';
 
 const HEAD_SHA = 'sha-head';
-
-describe('repository messages', () => {
-  it('pins the sentence for a repository without the deployed commits', () => {
-    expect(LOST_REPOSITORY_MESSAGE).toBe(
-      'The stacks repository does not have the commits your stacks were deployed from. Check that its storage is mounted, then press Refresh.',
-    );
-  });
-
-  it('pins the sentence for a repository that changed after the scan', () => {
-    expect(CHANGED_REPOSITORY_MESSAGE).toBe(
-      'The stacks repository changed since the scan. Check that its storage is mounted, then press Refresh.',
-    );
-  });
-});
 
 const deploy = (overrides?: Partial<DeployRecord>): DeployRecord => ({
   id: 1,

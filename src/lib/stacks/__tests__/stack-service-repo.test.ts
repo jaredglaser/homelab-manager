@@ -46,7 +46,6 @@ mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/li
   DeployRepository: class {
     getLatestDeployPerStack = () =>
       latestDeploysError ? Promise.reject(latestDeploysError) : Promise.resolve(latestDeploys);
-    getDeployedCommits = () => Promise.resolve(latestDeploys.map((deploy) => deploy.commitSha));
     getDeployHistory = (stack: string, host: string, limit: number) =>
       Promise.resolve(
         deployHistory.filter((d) => d.stack === stack && d.host === host).slice(0, limit),

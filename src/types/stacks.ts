@@ -51,8 +51,6 @@ export interface StackDriftReport {
   summary: StackDriftSummary;
   scanErrors: StackDriftScanError[];
   hostAnomalies: StackDriftHostAnomaly[];
-  /** Set when the stacks repository itself stopped the scan, so no host was read. */
-  repositoryError?: string;
 }
 
 /**

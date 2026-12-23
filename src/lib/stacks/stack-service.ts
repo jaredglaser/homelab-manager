@@ -20,14 +20,9 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
-import {
-  buildStackDriftReport,
-  CHANGED_REPOSITORY_MESSAGE,
-  LOST_REPOSITORY_MESSAGE,
-  type RepoStackSnapshot,
-} from '@/lib/stacks/stack-drift-service';
+import type { RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { loadGitConfig } from '@/lib/config/git-config';
-import { readFileFromRepo, commitFiles, hasAnyCommit, FileNotFoundError, type CommitCallback } from '@/lib/git/repo';
+import { readFileFromRepo, commitFiles, FileNotFoundError } from '@/lib/git/repo';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -567,7 +562,6 @@ interface DriftScanInputs {
   hosts: ManagedHost[];
   latestDeploys: DeployRecord[];
   currentHeadSha: string | null;
-  repositoryLost: boolean;
 }
 
 async function loadDriftScanInputs(): Promise<DriftScanInputs> {
@@ -581,18 +575,14 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
   const pool = dbClient.getPool();
 
-  const [repoStacks, hosts, latestDeploys, deployedCommits, currentHeadSha] = await Promise.all([
+  const [repoStacks, hosts, latestDeploys, currentHeadSha] = await Promise.all([
     loadRepoStacks(),
     new HostRepository(pool).findAll(),
     new DeployRepository(pool).getLatestDeployPerStack(),
-    new DeployRepository(pool).getDeployedCommits(),
     git.resolveRef({ fs, gitdir: getRepoPath(), ref: 'HEAD' }).catch(() => null),
   ]);
 
-  // Git access and New Stack start a new repository where the storage is not mounted, so having commits proves nothing.
-  const repositoryLost = deployedCommits.length > 0 && !(await hasAnyCommit(getRepoPath(), deployedCommits));
-
-  return { repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost };
+  return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
 /** The race covers the waits that take no signal, such as a key lookup in the database. */
@@ -611,16 +601,8 @@ async function getStackInventoryBefore(deadline: AbortSignal, host: string): Ret
  */
 export async function scanStackDrift(): Promise<StackDriftReport> {
   const deadline = AbortSignal.timeout(DRIFT_SCAN_TIMEOUT_MS);
-  const { repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost } = await loadDriftScanInputs();
-  if (repositoryLost) {
-    return {
-      items: [],
-      summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
-      scanErrors: [],
-      hostAnomalies: [],
-      repositoryError: LOST_REPOSITORY_MESSAGE,
-    };
-  }
+  const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
+  const { repoStacks, hosts, latestDeploys, currentHeadSha } = await loadDriftScanInputs();
 
   const dockerHosts = hosts
     .filter((host) => host.capabilities.docker === true)
@@ -679,12 +661,12 @@ async function rescanDriftItem(
   agent: AgentClient,
   host: string,
   stack: string,
-): Promise<{ item: StackDriftItem | null; headSha: string | null }> {
-  const [{ repoStacks, hosts, latestDeploys, currentHeadSha, repositoryLost }, inventory] = await Promise.all([
+): Promise<StackDriftItem | null> {
+  const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
+  const [{ repoStacks, hosts, latestDeploys, currentHeadSha }, inventory] = await Promise.all([
     loadDriftScanInputs(),
     agent.getStackInventory(),
   ]);
-  if (repositoryLost) throw new Error(LOST_REPOSITORY_MESSAGE);
 
   const managedHost = hosts.find((entry) => entry.name === host);
   if (!managedHost || managedHost.capabilities.docker !== true) {
@@ -708,19 +690,7 @@ async function rescanDriftItem(
     );
   }
 
-  return { item: report.items.find((item) => item.stack === stack) ?? null, headSha: currentHeadSha };
-}
-
-/** The storage can come or go after the rescan, and a commit would then land in a repository the rescan never read. */
-async function commitDriftFiles(rescannedHeadSha: string | null, plan: CommitCallback): Promise<string> {
-  const repoPath = getRepoPath();
-  return await commitFiles(repoPath, async (existingFiles) => {
-    const unchanged = rescannedHeadSha === null
-      ? existingFiles.size === 0
-      : await hasAnyCommit(repoPath, [rescannedHeadSha]);
-    if (!unchanged) throw new Error(CHANGED_REPOSITORY_MESSAGE);
-    return await plan(existingFiles);
-  });
+  return report.items.find((item) => item.stack === stack) ?? null;
 }
 
 /**
@@ -735,7 +705,6 @@ async function captureAgentCompose(
   stack: string,
   kind: StackDriftKind,
   resolution: StackDriftResolution,
-  rescannedHeadSha: string | null,
 ): Promise<string> {
   const capturedAt = new Date().toISOString();
   try {
@@ -743,7 +712,7 @@ async function captureAgentCompose(
     if (!composeContent.trim()) {
       throw new Error('The agent returned an empty compose file, so there is nothing to recover from.');
     }
-    return await commitDriftFiles(rescannedHeadSha, () => ({
+    return await commitFiles(getRepoPath(), () => ({
       files: [{ path: driftRecoveryPath(host, stack, capturedAt), content: composeContent }],
       message: `Archive ${host}/${stack} compose before ${resolution} of ${kind} drift (${capturedAt})`,
       author: SYSTEM_AUTHOR,
@@ -763,11 +732,10 @@ async function adoptAgentCompose(
   host: string,
   stack: string,
   kind: StackDriftKind,
-  rescannedHeadSha: string | null,
 ): Promise<string> {
   const { composeContent } = await agent.getStackCompose(stack);
 
-  return await commitDriftFiles(rescannedHeadSha, (existingFiles) => {
+  return commitFiles(getRepoPath(), (existingFiles) => {
     const manifestContent = existingFiles.get(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
     manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };
@@ -842,7 +810,7 @@ export async function resolveStackDriftItem(input: {
   }
 
   const agent = await getAgentClientForHost(host);
-  const { item: current, headSha } = await rescanDriftItem(agent, host, stack);
+  const current = await rescanDriftItem(agent, host, stack);
 
   if (!current) {
     throw new Error(`"${host}/${stack}" is no longer drifted. Refresh the drift scan and retry.`);
@@ -866,13 +834,13 @@ export async function resolveStackDriftItem(input: {
   }
 
   if (kind !== 'ghost' && resolution === 'trust_agent') {
-    return { ...base, ...EMPTY_RESOLUTION, commitSha: await adoptAgentCompose(agent, host, stack, kind, headSha) };
+    return { ...base, ...EMPTY_RESOLUTION, commitSha: await adoptAgentCompose(agent, host, stack, kind) };
   }
 
   // `trust_repo` and `remove` are the same operation on an untracked stack: the
   // repo tracks no version to restore, so trusting it means the stack should not run.
   if (kind === 'untracked') {
-    const recoveryCommitSha = await captureAgentCompose(agent, host, stack, kind, resolution, headSha);
+    const recoveryCommitSha = await captureAgentCompose(agent, host, stack, kind, resolution);
     await teardownOnAgent(agent, host, stack, recoveryCommitSha);
     return { ...base, ...EMPTY_RESOLUTION, recoveryCommitSha };
   }
@@ -881,7 +849,7 @@ export async function resolveStackDriftItem(input: {
     throw new Error(`Resolution "remove" does not apply to ${kind} drift on "${host}/${stack}".`);
   }
 
-  const recoveryCommitSha = await captureAgentCompose(agent, host, stack, kind, resolution, headSha);
+  const recoveryCommitSha = await captureAgentCompose(agent, host, stack, kind, resolution);
   const deploy = await deployAfterCapture(host, stack, recoveryCommitSha);
   return { ...base, ...EMPTY_RESOLUTION, recoveryCommitSha, deployId: deploy.deployId, deployStatus: deploy.status };
 }

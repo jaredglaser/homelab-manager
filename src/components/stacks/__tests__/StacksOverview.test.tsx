@@ -3,21 +3,18 @@ import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys';
-import type { StackDriftReport } from '@/types/stacks';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockModule } from '@/lib/test/mock-module';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 const mockNavigate = mock(() => {});
 const mockCreateStack = mock(() => Promise.resolve({}));
-const EMPTY_DRIFT_REPORT: StackDriftReport = {
+const mockScanDrift = mock(() => Promise.resolve({
   items: [],
   summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
   scanErrors: [],
   hostAnomalies: [],
-};
-const mockScanDrift = mock(() => Promise.resolve(EMPTY_DRIFT_REPORT));
+}));
 const mockResolveDrift = mock(() => Promise.resolve({}));
 
 let mockListContext = {
@@ -82,27 +79,6 @@ describe('StacksOverview', () => {
     render(<StacksOverview />, { wrapper: createWrapper() });
     expect(screen.getByText('No stacks yet.')).toBeDefined();
     expect(screen.getByRole('button', { name: /New stack/i })).toBeDefined();
-  });
-
-  it('reloads the stack list along with the drift report on Refresh', async () => {
-    const loadStacks = mock(() => Promise.resolve([]));
-    function StackList() {
-      useQuery({ queryKey: STACKS_QUERY_KEY, queryFn: loadStacks });
-      return <StacksOverview />;
-    }
-    mockScanDrift.mockResolvedValue({ ...EMPTY_DRIFT_REPORT, repositoryError: 'the repository is empty' });
-    try {
-      render(<StackList />, { wrapper: createWrapper() });
-      await screen.findByText('the repository is empty');
-      expect(loadStacks).toHaveBeenCalledTimes(1);
-
-      await setupUser().click(screen.getByRole('button', { name: 'Refresh' }));
-
-      await waitFor(() => expect(loadStacks).toHaveBeenCalledTimes(2));
-      expect(mockScanDrift).toHaveBeenCalledTimes(2);
-    } finally {
-      mockScanDrift.mockResolvedValue(EMPTY_DRIFT_REPORT);
-    }
   });
 
   it('renders host summary cards and New stack button when stacks exist', () => {

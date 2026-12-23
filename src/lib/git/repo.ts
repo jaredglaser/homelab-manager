@@ -1,8 +1,7 @@
-import git, { Errors } from 'isomorphic-git';
+import git from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -181,34 +180,8 @@ export async function commitFiles(
   });
 }
 
-const OBJECT_FILE = /^(?:[0-9a-f]{2}\/[0-9a-f]{38,}|pack\/.+\.pack)$/;
-
-/** isomorphic-git reports a lost branch ref just as it reports a repo with no commits. Only the lost one still has loose objects or packs. */
-async function hasObjects(repoPath: string): Promise<boolean> {
-  try {
-    const paths = await readdir(`${repoPath}/objects`, { recursive: true });
-    return paths.some((path) => OBJECT_FILE.test(path));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw err;
-  }
-}
-
-export async function hasAnyCommit(repoPath: string, oids: readonly string[]): Promise<boolean> {
-  for (const oid of oids) {
-    try {
-      await git.readCommit({ fs, gitdir: repoPath, oid });
-      return true;
-    } catch (err) {
-      if (!(err instanceof Errors.NotFoundError)) throw err;
-    }
-  }
-  return false;
-}
-
 /**
- * Read a file's content from the repo at a given ref. A repo that does not exist
- * or has no commits holds no files, so it throws FileNotFoundError.
+ * Read a file's content from the repo at a given ref.
  * Note: `git.resolveRef` accepts both symbolic refs (e.g., 'HEAD', 'refs/heads/main')
  * and raw commit SHAs, so passing a commit OID directly works.
  */
@@ -217,13 +190,7 @@ export async function readFileFromRepo(
   filePath: string,
   ref: string = 'HEAD',
 ): Promise<string> {
-  let commitOid: string;
-  try {
-    commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
-  } catch (err) {
-    if (err instanceof Errors.NotFoundError && !(await hasObjects(repoPath))) throw new FileNotFoundError(filePath);
-    throw err;
-  }
+  const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
   const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
 
   const parts = filePath.split('/');

@@ -322,14 +322,6 @@ export class DeployRepository {
     return rows.map(toDeployRecord);
   }
 
-  /** Every commit a deploy of any status names, newest deploy first. */
-  async getDeployedCommits(): Promise<string[]> {
-    const { rows } = await this.pool.query<{ commit_sha: string }>(
-      `SELECT commit_sha FROM deploy_history GROUP BY commit_sha ORDER BY max(created_at) DESC`
-    );
-    return rows.map((row) => row.commit_sha);
-  }
-
   /**
    * Find deploys that reached a terminal-success state with the given
    * `post_success` value. Used by startup recovery to sweep up orphaned
