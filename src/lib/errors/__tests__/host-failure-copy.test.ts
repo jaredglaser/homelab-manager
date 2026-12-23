@@ -42,6 +42,10 @@ describe('hostFailureMessage', () => {
       'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then check again.',
     );
   });
+
+  it('ends every probe code in the check, which is the button that shows this text', () => {
+    for (const code of HOST_PROBE_FAILURE_CODES) expect(hostFailureMessage(code)).toEndWith(', then check again.');
+  });
 });
 
 describe('image_unconfirmed', () => {

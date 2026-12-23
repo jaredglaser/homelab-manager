@@ -472,7 +472,9 @@ export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: n
 async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
   const preCheck = await deps.checkHealth(host.agentUrl, host.name);
   if (!preCheck.healthy) {
-    return { healthy: false, code: probeFailureCode(preCheck), message: preCheck.error };
+    const code = probeFailureCode(preCheck);
+    console.error(`[hosts] The health check before the update on ${host.name} failed, ${code}: ${singleLine(preCheck.error)}`);
+    return { healthy: false, code, message: preCheck.error };
   }
 
   const resolveRelease = deps.resolveAgentImageRelease ?? resolveAgentImageRelease;

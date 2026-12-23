@@ -1116,6 +1116,18 @@ describe('handleUpdateAgent', () => {
     }
   });
 
+  it('logs the raw error of the failed health check, which the row leaves out', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const repo = { findById: mock(() => Promise.resolve(mockRow({ name: 'offline-host' }))) };
+      const deps = updateDeps(repo, mock(() => Promise.resolve({ healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' })));
+      await updateAndConfirm(deps, { hostId: 1 });
+      expect(errorSpy.mock.calls).toEqual([['[hosts] The health check before the update on offline-host failed, offline: ECONNREFUSED 10.0.0.5']]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it('reports already current without polling when no update is available', async () => {
     const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response(JSON.stringify({ updateAvailable: false }), { status: 200 })));
     try {

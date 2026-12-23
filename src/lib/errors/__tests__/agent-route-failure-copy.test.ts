@@ -7,7 +7,7 @@ import {
   type AgentRouteFailureCode,
 } from '@homelab-manager/agent/types';
 import { agentRouteFailureCopy, agentRouteOperatorMessage, updateFailureMessage } from '../agent-route-failure-copy';
-import { HOST_PROBE_FAILURE_CODES, hostFailureMessage } from '@/lib/errors/host-failure-copy';
+import { HOST_PROBE_FAILURE_CODES, hostFailureMessage, type HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
 
 describe('agentRouteFailureCopy', () => {
   it('has copy for every code, so a new code cannot ship without a sentence', () => {
@@ -121,17 +121,24 @@ describe('agentRouteFailureCopy', () => {
     );
   });
 
-  it('sends every probe code to the host copy, with the probe detail where that copy shows it', () => {
+  it('ends every failed health check before an update in Update agent, without the raw detail', () => {
+    const texts: Record<HostProbeFailureCode, string> = {
+      offline:
+        'The agent could not be reached. Check that its container is running and that the URL stored for this host is right, then use Update agent again.',
+      unreachable:
+        'Something answered at the host URL, but it is not a healthy agent. Check that the URL stored for this host points at the agent, then use Update agent again.',
+      'awaiting-enrollment':
+        'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then use Update agent again.',
+      'agent-unhealthy':
+        'The agent answered but reports that it is unhealthy, because it cannot reach Docker. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then use Update agent again.',
+      'certificate-rejected':
+        "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL. If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate, then use Update agent again.",
+      health_check_failed: 'The host health check did not pass. Check the agent logs, then use Update agent again.',
+    };
     for (const code of HOST_PROBE_FAILURE_CODES) {
       expect(isAgentRouteFailureCode(code)).toBe(false);
-      expect(updateFailureMessage(code, 'probe detail')).toBe(hostFailureMessage(code, 'probe detail'));
+      expect(updateFailureMessage(code, 'probe detail')).toBe(texts[code]);
     }
-    expect(updateFailureMessage('certificate-rejected', 'self signed certificate')).toBe(
-      "The manager rejected the agent's TLS certificate: it does not match the pinned one, has expired, or does not cover the host name in the URL. If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate, then check again. self signed certificate",
-    );
-    expect(updateFailureMessage('agent-unhealthy', 'probe detail')).toBe(
-      'The agent answered but reports that it is unhealthy, because it cannot reach Docker. Check that the Docker socket or daemon on the agent host is running and mounted into the agent container, then check again.',
-    );
   });
 
   it('never tells the operator to read something below, since the detail is appended inline', () => {

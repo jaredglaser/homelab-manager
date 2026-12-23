@@ -6,6 +6,7 @@ import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { setupUser } from '@/lib/test/user-event'
 import type { AgentInventoryEntry, AgentUpdateResult } from '@/lib/hosts/agent-inventory'
 import { ENROLLMENT_ALREADY_RUNNING_MESSAGE, ENROLLMENT_ERRORED_MESSAGE, ENROLLMENT_RUNNING_MESSAGE, ENROLLMENT_START_FAILED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
+import { updateFailureMessage } from '@/lib/errors/agent-route-failure-copy'
 
 const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntry => ({
   id: 1,
@@ -301,9 +302,9 @@ describe('DockerHostsCard agent updates', () => {
     fireEvent.click(screen.getByLabelText('Update agent on homeserver'))
     await finishUpdate()
     await waitFor(() =>
-      expect(screen.getByText(/The host did not answer the health check\./)).toBeDefined(),
+      expect(screen.getByText(updateFailureMessage('offline'), { exact: true })).toBeDefined(),
     )
-    expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain('The host did not answer')
+    expect(screen.getByTestId('agent-row-media-server').textContent).not.toContain(updateFailureMessage('offline'))
     expect(mockShowToast).not.toHaveBeenCalled()
   })
 

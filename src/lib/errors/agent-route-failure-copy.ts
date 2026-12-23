@@ -6,6 +6,8 @@ import {
 import {
   composeFailureMessage,
   hostFailureMessage,
+  isHostProbeFailureCode,
+  probeFailureBeforeUpdateMessage,
   type HostFailureCode,
   type HostFailureCopy,
 } from '@/lib/errors/host-failure-copy';
@@ -170,5 +172,6 @@ type AssertDisjoint<T extends never> = T;
 export type HostAndUpdateCodesAreDisjoint = AssertDisjoint<Extract<HostFailureCode, AgentUpdateFailureCode>>;
 
 export function updateFailureMessage(code: UpdateFailureCode, detail?: string): string {
-  return isAgentUpdateFailureCode(code) ? agentRouteOperatorMessage(code, detail) : hostFailureMessage(code, detail);
+  if (isAgentUpdateFailureCode(code)) return agentRouteOperatorMessage(code, detail);
+  return isHostProbeFailureCode(code) ? probeFailureBeforeUpdateMessage(code) : hostFailureMessage(code, detail);
 }

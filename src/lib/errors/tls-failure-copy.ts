@@ -9,6 +9,7 @@ interface FailurePlace {
 
 const PLACES = {
   verifiedRow: { address: 'the URL stored for this host', retry: 'use Rotate TLS again' },
+  updatedRow: { address: 'the URL stored for this host', retry: 'use Update agent again' },
   halfSetUpRow: { address: null, retry: 'open Finish setup again' },
   dialog: { address: 'the address above', retry: null },
 } as const satisfies Record<string, FailurePlace>;
