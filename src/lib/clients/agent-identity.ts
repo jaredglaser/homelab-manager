@@ -18,9 +18,14 @@ export interface NotAnsweringFailure {
   bodyReadFailure?: 'error' | 'timeout';
 }
 
-/** The only reader of the identity header: a failure response without it was not sent by the agent. */
+/** The only reader of the identity header. */
+export function carriesAgentIdentity(response: Response): boolean {
+  return response.headers.has(AGENT_IDENTITY_HEADER);
+}
+
+/** A failure response without the identity header was not sent by the agent. */
 export async function readNotAnsweringFailure(response: Response, bodyTimeoutMs = NOT_ANSWERING_BODY_TIMEOUT_MS): Promise<NotAnsweringFailure | null> {
-  if (response.headers.has(AGENT_IDENTITY_HEADER)) return null;
+  if (carriesAgentIdentity(response)) return null;
   const detail = `HTTP ${response.status}`;
   const body = await readBoundedBodyResult(response, MAX_AGENT_FAILURE_BODY_BYTES, bodyTimeoutMs);
   return {

@@ -36,6 +36,13 @@ export type AgentSelfRestartResponse = z.infer<typeof zAgentSelfRestartResponse>
 
 export const zAgentContainerRestartResponse = z.union([zAgentContainerControlResponse, zAgentSelfRestartResponse]);
 
+/** POST /agent/update: the agent already runs the target image, or it started the helper that swaps it. */
+export const zAgentUpdateResponse = z.union([
+  z.object({ updateAvailable: z.literal(false) }),
+  z.object({ started: z.literal(true) }),
+]);
+export type AgentUpdateResponse = z.infer<typeof zAgentUpdateResponse>;
+
 const zAgentStackInventoryEntry = z.object({
   name: z.string(),
   hasComposeFile: z.literal(true),

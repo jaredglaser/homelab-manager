@@ -843,6 +843,42 @@ describe('handleUpdateAgent', () => {
     }
   });
 
+  it.each([
+    ['a login page', () => new Response('<html>Sign in</html>', { status: 200 })],
+    ['another service', () => new Response(JSON.stringify({ ok: true }), { status: 200 })],
+  ])('does not mark the host up to date when %s answers the update with HTTP 200', async (_name, answer) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const { restore } = withFetch(() => Promise.resolve(answer()));
+    try {
+      const repo = mockRepo();
+      const result = await updateAndConfirm(updateDeps(repo), { hostId: 1 });
+      expect(result).toMatchObject({ healthy: false, code: 'agent_not_answering', message: 'HTTP 200' });
+      expect(repo.updateAgentInfo).not.toHaveBeenCalled();
+      expect(String(errorSpy.mock.calls[0]?.[0])).toContain('Could not read the reply to the update request');
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ['an HTTP 200 the agent sent in another shape', () => agentResponse('{}', { status: 200 })],
+    ['an HTTP 202 cut off by the restart', () => new Response('{"star', { status: 202 })],
+  ])('checks which image runs after %s', async (_name, answer) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const { restore } = withFetch(() => Promise.resolve(answer()));
+    try {
+      const checkHealth = mock(() => Promise.resolve({ healthy: true as const, version: '1.0.0', agentImageDigest: TEST_DIGEST }));
+      const result = await updateAndConfirm(updateDeps(undefined, checkHealth), { hostId: 1 });
+      expect(checkHealth.mock.calls.length).toBeGreaterThan(1);
+      expect(result.healthy).toBe(true);
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      timers.restore();
+      restore();
+    }
+  });
+
   it('reports already current without polling when no update is available', async () => {
     const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response(JSON.stringify({ updateAvailable: false }), { status: 200 })));
     try {

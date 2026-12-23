@@ -1,5 +1,6 @@
 import { describe, expect, test, mock, beforeEach } from 'bun:test';
 import { handleAgentUpdate, resetUpdateInProgressGuard } from '../routes/agent-update';
+import { zAgentUpdateResponse } from '../types';
 import type Dockerode from 'dockerode';
 
 beforeEach(() => {
@@ -159,8 +160,7 @@ describe('handleAgentUpdate', () => {
       updateRequest({ targetImage: TARGET }),
     );
     expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.updateAvailable).toBe(false);
+    expect(zAgentUpdateResponse.parse(await response.json())).toEqual({ updateAvailable: false });
     expect(capture.createOptions).toBeNull();
   });
 
@@ -173,8 +173,7 @@ describe('handleAgentUpdate', () => {
       updateRequest({ targetImage: TARGET }),
     );
     expect(response.status).toBe(202);
-    const body = await response.json();
-    expect(body.started).toBe(true);
+    expect(zAgentUpdateResponse.parse(await response.json())).toEqual({ started: true });
     expect(capture.createOptions).toMatchObject({
       Image: 'sha256:' + '1'.repeat(64),
       Cmd: ['bun', 'src/handover.ts'],
