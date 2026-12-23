@@ -347,11 +347,12 @@ The master key is not stored in the database. A database backup without the key 
 
 ### Restore
 
-The database and the stacks folder (`git-repos` volume) belong together, so restore both. Without a database backup you lose your hosts, git tokens and stack secrets, but not your stacks. If you have only one, skip the other step.
+The database and the stacks folder (`git-repos` volume) belong together, so restore both. If the database is lost without a backup, so are your hosts, git tokens and stack secrets. If you have only one, skip the other step.
 
-1. Copy the backed-up `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then stop the app and keep only the database running:
+1. Copy the backed-up `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then run only the database:
 
    ```bash
+   docker compose create --no-recreate
    docker compose stop worker web
    docker compose up -d --wait postgres
    ```
@@ -362,7 +363,7 @@ The database and the stacks folder (`git-repos` volume) belong together, so rest
    docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz ./stacks.git/HEAD > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
    ```
 
-3. Restore the database, with `homelab.dump` in the current directory. This replaces everything in the database:
+3. Restore the database, with `homelab.dump` in the current directory. This replaces what is in the backup:
 
    ```bash
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_pre_restore();"'
