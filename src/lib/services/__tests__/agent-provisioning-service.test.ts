@@ -1070,7 +1070,8 @@ describe('provisionHostTls when something other than the agent answers', () => {
     const { deps } = makeDeps({
       fetchResponses: [challengeResponse(), jsonResponse({ error: 'boom', code: 'agent_not_answering' }, 502)],
     });
-    await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'unexpected_agent_response');
+    const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'unexpected_agent_response');
+    expect(err.message).toEndWith('boom');
   });
 
   it('leaves a network error to its own failure code', async () => {

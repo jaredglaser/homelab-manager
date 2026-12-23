@@ -180,9 +180,9 @@ describe('AgentStatsCollector', () => {
     await expect((collector as any).collect()).rejects.toThrow('Agent returned 401');
   });
 
-  async function rowsCollectedFrom(frames: unknown[]): Promise<NewDockerStat[]> {
+  async function rowsCollectedFrom(frames: unknown[], connector = fixedStream(frames)): Promise<NewDockerStat[]> {
     const collector = new AgentStatsCollector(
-      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, fixedStream(frames),
+      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, connector,
     );
     mockDb.patchRepository(collector);
     await (collector as any).collect();
@@ -216,6 +216,24 @@ describe('AgentStatsCollector', () => {
     await rowsCollectedFrom([{ error: 'a' }, { error: 'b' }, { ...sampleAgentEvent, image: 7 }, { error: 'c' }]);
 
     expect(errorSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs a wrong shape that keeps coming again after a minute, and not before', async () => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    let now = 1_000_000;
+    using clock = spyOn(Date, 'now').mockReturnValue(now);
+    const loggedAfter: number[] = [];
+
+    await rowsCollectedFrom([], (() => (async function* () {
+      for (const wait of [0, 59_000, 1_000]) {
+        now += wait;
+        clock.mockReturnValue(now);
+        yield { error: 'a' };
+        loggedAfter.push(errorSpy.mock.calls.length);
+      }
+    })()) as unknown as StreamConnector);
+
+    expect(loggedAfter).toEqual([1, 1, 2]);
   });
 
   it('accepts what an agent on v0.3.0 sends: nanoseconds, the cgroup v1 "no limit" and fields added later', async () => {

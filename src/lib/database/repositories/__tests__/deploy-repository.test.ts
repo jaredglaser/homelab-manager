@@ -569,7 +569,7 @@ describe('DeployRepository', () => {
     });
 
     it('does not truncate mid-surrogate-pair', async () => {
-      // 199 'x' chars followed by a surrogate-pair emoji (2 UTF-16 code units)
+      // One less than the limit in 'x' chars, then a surrogate-pair emoji (2 UTF-16 code units)
       // straddling the limit: the emoji must be dropped whole.
       const longMessage = 'x'.repeat(MAX_MESSAGE_LENGTH - 1) + '\u{1F600}' + 'y'.repeat(10);
       await repo.notifyStackChange('plex', 'homeserver', {
