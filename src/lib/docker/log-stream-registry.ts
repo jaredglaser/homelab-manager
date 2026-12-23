@@ -75,7 +75,6 @@ class LogStream {
 
   private handleFrame(frame: MuxTopicFrame): void {
     if (frame.kind === 'backlog_start') {
-      // A `stream_end` sent before the last subscribe can still arrive after it.
       this.ended = false;
       this.buffer = [];
       for (const sub of this.subscribers) sub.onClear();
@@ -109,7 +108,6 @@ class LogStream {
     if (this.connected && !status.connected) this.appendNotice(CONNECTION_LOST_MESSAGE);
     this.connected = status.connected;
     if (status.connected) {
-      // The connection subscribes every topic again when it opens, so the server starts this stream over by itself.
       this.ended = false;
       this.error = null;
       for (const sub of this.subscribers) sub.onConnect();
@@ -123,7 +121,6 @@ class LogStream {
     for (const sub of this.subscribers) sub.onError(this.error);
   }
 
-  /** A stream that is started over can fail the same way again, and the view then keeps one line for it. */
   private appendNotice(message: string): void {
     const text = `\x1b[31m[Error] ${message}\x1b[0m`;
     if (this.buffer.at(-1)?.text !== text) this.appendLine({ text, stream: 'stderr' });

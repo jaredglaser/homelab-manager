@@ -37,7 +37,6 @@ function sseError(frame: { error: string; gone?: true }): string {
   return `event: error\ndata: ${JSON.stringify(frame)}`;
 }
 
-/** A follow stream as Dockerode returns it: `destroy()` ends in `close` with no `end`. */
 class FollowStream extends EventEmitter {
   destroyed = false;
   destroy(): void {
@@ -55,11 +54,9 @@ interface OpenOptions {
   running?: boolean;
   startedAt?: string;
   inspectFailure?: unknown;
-  /** What the request names the container by. Docker events always carry the full id. */
   openedAs?: string;
 }
 
-/** Opens a log stream on a fake Docker whose container state, follow streams and events feed the test drives. */
 function openLogs(options: OpenOptions = {}) {
   const { tty = true, backlog = Buffer.alloc(0), running = true, startedAt = 'run-1', openedAs = CONTAINER_ID } = options;
   const state = { Running: running, StartedAt: startedAt };
@@ -119,9 +116,7 @@ function openLogs(options: OpenOptions = {}) {
     sinces,
     events,
     body: () => body,
-    /** Resolves with the `count`th follow stream once the route listens to it. */
     following,
-    /** Resolves once the route waits on the Docker events feed for the next run. */
     waitingForNextRun: () => waitForCondition(() => events.listenerCount('data') > 0),
     setState: (next: Partial<typeof state>) => Object.assign(state, next),
     failInspect: (error: unknown) => {
@@ -493,7 +488,6 @@ describe('handleLogStream', () => {
 
       unsubscribe();
 
-      // One call and a closed feed mean the subscription above was the only one.
       expect(logs.docker.getEvents).toHaveBeenCalledTimes(1);
       expect(logs.events.destroyed).toBe(true);
     });

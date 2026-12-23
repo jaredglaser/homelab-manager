@@ -2,7 +2,6 @@ import { useEffect, useState, useRef } from 'react';
 import type { Terminal } from '@xterm/xterm';
 import { subscribeToContainerLogs, type LogStreamSubscriber } from '@/lib/docker/log-stream-registry';
 
-// Written with the lines that follow, because terminal.clear() acts before the writes that are still queued.
 const CLEAR_TERMINAL = '\x1b[H\x1b[2J\x1b[3J';
 
 interface UseContainerLogsOptions {
@@ -47,7 +46,6 @@ export function useContainerLogs({
     if (!enabled || !terminal) return;
 
     let mounted = true;
-    // The same terminal still holds the lines from before a pause, and the registry replays them.
     let clearFirst = hasOutputRef.current;
 
     const scheduleFlush = () => {

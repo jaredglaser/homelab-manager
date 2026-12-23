@@ -196,7 +196,6 @@ describe('log-stream-registry', () => {
     const TOPIC = 'logs:server/abc';
     const join = (subscriber: LogStreamSubscriber) => subscribeToContainerLogs({ host: 'server', containerId: 'abc', subscriber });
 
-    /** What a terminal shows: it starts empty after every clear. */
     function openViewer() {
       let shown: string[] = [];
       let clears = 0;
@@ -305,7 +304,6 @@ describe('log-stream-registry', () => {
 
     it('is not started over by a viewer that joins while it runs', () => {
       openViewer();
-      // The end of the subscription before this one, still on its way when this one was made.
       fakeMux.emit(TOPIC, 'stream_end');
       fakeMux.emit(TOPIC, 'backlog_start');
       fakeMux.emit(TOPIC, 'error', { message: 'retrying', gone: false });

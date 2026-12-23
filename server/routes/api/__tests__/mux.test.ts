@@ -765,7 +765,6 @@ describe('logs adapter pipe', () => {
     logs.close();
   });
 
-  // The agent opens every stream with a comment, before it knows whether it can read the container's logs.
   const unreadable = (error: string) => `: ok\n\nevent: error\ndata: {"error":"${error}"}\n\n`;
   const backlogOf = (text: string) => `: ok\n\ndata: {"text":"${text}","stream":"stdout"}\n\nevent: backlog_done\ndata: {}\n\n`;
 

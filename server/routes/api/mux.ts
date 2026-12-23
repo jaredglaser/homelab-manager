@@ -273,9 +273,7 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
   let attempt = 0;
   let lastOutage: string | null = null;
   const loggedCauses = new Set<string>();
-  // Never `gone: true` here: the viewer would cover the lines it already shows with the error.
   const showError = (message: string): void => emit({ topic, kind: 'error', payload: { message, gone: false } });
-  /** Runs on every failed reconnect. The view ends with the outage that is true now, and the server log names each cause once. */
   const reportOutage = (message: string, rawCause: string): void => {
     if (message !== lastOutage) showError(message);
     lastOutage = message;
@@ -288,7 +286,6 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
   while (!isAborted(signal)) {
     const startedAt = Date.now();
     let replayStarted = false;
-    /** The viewer clears its lines on `backlog_start`, so that goes out only once there is something to replace them with. */
     const show = (frame: MuxFrameBody): void => {
       if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
       replayStarted = true;
@@ -297,7 +294,6 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
       emit(frame);
     };
     try {
-      // The token expires in seconds, so one signed before the loop would fail every later reconnect.
       const jwt = await signAgentJwt(privateKey, host);
       if (isAborted(signal)) return;
       const agentResponse = await agentFetch(agentUrl, {
@@ -311,7 +307,6 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
       }
       for await (const { event, data } of readAgentSse(agentResponse.body)) {
         if (isAborted(signal)) return;
-        // An older agent ends its stream when the container stops. Reconnecting to it would clear the viewer and replay the backlog on every attempt.
         if (event === 'stream_end') return;
         if (event === 'error') {
           const frame = zLogErrorFrame.safeParse(parseJson(data));
@@ -323,7 +318,6 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
         } else if (event === 'message') {
-          // The agent's heartbeat comments also arrive here, with no data.
           const payload = parseJson(data);
           if (payload !== undefined) show({ topic, kind: 'data', payload });
         }
@@ -332,10 +326,8 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
       if (isAborted(signal)) return;
       reportOutage(LOGS_DEGRADED_MESSAGE, err instanceof Error ? err.message : String(err));
     }
-    // A stream that fails soon after its backlog replays that backlog on every reconnect, so only an attempt that lasted starts the backoff over.
     attempt = Date.now() - startedAt > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
     const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
-    // Only an abort rejects, and the loop condition ends on it.
     await abortableSleep(delay, signal).catch(() => undefined);
   }
 }

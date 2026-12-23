@@ -74,9 +74,9 @@ async function streamLogs(
       }
     };
 
-    // Captured before the backlog fetch so a follow with no timestamp to resume from still covers lines written during it.
+    // Taken before the backlog fetch, or the follow would miss lines written during it.
     const fallbackSinceSeconds = Date.now() / 1000;
-    // Docker's `since` is inclusive and a JS Date holds milliseconds, so the last line sent would match again. 1 ms later skips it.
+    // Docker's `since` is inclusive, so without the extra 1 ms the last line sent comes again.
     const sinceSeconds = (): number =>
       lastTimestamp ? (new Date(lastTimestamp).getTime() + 1) / 1000 : fallbackSinceSeconds;
 
@@ -118,16 +118,14 @@ async function streamLogs(
   }
 }
 
-/** Reading the logs was refused, and would be refused again on every attempt. `message` is for the viewer, `cause` is what Docker or its proxy answered. */
 class LogsRefusedError extends Error {}
 
-/** The proxy refuses with an HTML page. Docker itself answers 403 as JSON, when an authorization plugin refuses, and ALLOW_LOGS changes nothing there. */
+/** Docker itself also answers 403, as JSON, when an authorization plugin refuses. ALLOW_LOGS changes nothing there. */
 function isProxyPage(error: unknown): boolean {
   // eslint-disable-next-line local/no-error-message-matching -- Dockerode keeps the body of a refused follow in the message only
   return error instanceof Error && /<html/i.test(error.message);
 }
 
-/** For the logs calls only: a 403 on any other call does not mean that ALLOW_LOGS=1 would fix it. */
 function throwLogsFailure(error: unknown): never {
   const statusCode = error instanceof Error && 'statusCode' in error ? error.statusCode : undefined;
   if (statusCode === 403 && isProxyPage(error)) throw new LogsRefusedError(PROXY_BLOCKS_LOGS_MESSAGE, { cause: error });
@@ -167,17 +165,13 @@ async function followUntilEnd(
   }
 }
 
-/**
- * Resolves with the start time of the container's next run, which may already have ended. Rejects when the container is gone or `stopped` aborts.
- * Only the start time decides. A short run is over before the inspect, so `State.Running` would hide its lines, and Docker can report the ended run as running for a moment after its follow ends.
- */
+/** `State.Running` cannot decide this: a short run is over before the inspect, and an ended run can still read as running for a moment. */
 function nextRun(
   docker: Dockerode,
   fullId: string,
   endedRun: string,
   stopped: AbortSignal,
 ): Promise<string> {
-  // The first subscriber to the events feed makes it list and inspect every container.
   stopped.throwIfAborted();
   const { promise, resolve, reject } = Promise.withResolvers<string>();
 
@@ -190,7 +184,7 @@ function nextRun(
     }
   };
 
-  // The feed's `init` arrives on subscribe and again after it reconnects, so a start it missed is still seen.
+  // `init` comes again after the feed reconnects, which is the only sign of a start it missed.
   const subscription = subscribeToContainerEvents(docker, (event) => {
     if (event.op === 'init' || (event.op === 'upsert' ? event.container.Id : event.containerId) === fullId) {
       void check();
