@@ -10,6 +10,7 @@ import ContainerActionButtons from '@/components/docker/ContainerActionButtons';
 import IconPickerDialog from '@/components/docker/IconPickerDialog';
 import ContainerPortsMounts from '@/components/docker/ContainerPortsMounts';
 import { useToast } from '@/hooks/toastAtom';
+import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { ChartDataPoint } from '@/hooks/useContainerChartData';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
@@ -110,7 +111,7 @@ function StatusStrip({
 }) {
   const isRunning = inventory.state === 'running';
   const isExited = inventory.state === 'exited';
-  const shortId = inventory.containerId.slice(0, 12);
+  const shortId = shortContainerId(inventory.containerId);
 
   return (
     <div className="flex items-start lg:items-center gap-3 px-3 py-2 flex-wrap border-b border-border min-h-[40px]">

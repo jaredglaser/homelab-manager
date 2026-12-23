@@ -95,7 +95,7 @@ beforeEach(() => {
 
 describe('ContainerDetailPanel', () => {
   it('shows the first 12 characters of the container ID', () => {
-    renderPanel({ inventory: { ...sampleInventory, containerId: '0123456789abcdef0123456789abcdef' } });
+    renderPanel({ inventory: { ...sampleInventory, containerId: '0123456789abcdef'.repeat(4) } });
     expect(screen.getByText('0123456789ab')).toBeDefined();
   });
 
