@@ -347,39 +347,46 @@ The master key is not stored in the database. A database backup without the key 
 
 ### Restore
 
-Restore `.env` first (the stack cannot start without it). Then stop `worker` and `web` - everything from here on runs with them down - restore the `git-repos` volume, then the database. `postgres` stays up throughout: `pg_restore` runs inside it.
+The database and the stacks folder (`git-repos` volume) belong together, so restore both. Without a database backup you lose your hosts, git tokens and stack secrets, but not your stacks. If you have only one, skip the other step.
 
-The database and the stacks folder (`git-repos`) belong together, so restore both. If you only have the folder, restore it and open Stacks. If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit is kept. Hosts and git tokens are lost with the database.
+1. Copy the backed-up `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then stop the app and keep only the database running:
 
-**git-repos volume**: this replaces everything in it with the backup.
+   ```bash
+   docker compose stop worker web
+   docker compose up -d --wait postgres
+   ```
 
-```bash
-docker compose stop worker web
-docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
-```
+2. Restore the stacks folder, with `git-repos.tgz` in the current directory. This replaces everything in the volume:
 
-**Database** - preconditions: `postgres` is running and `homelab.dump` is in the current directory. `--clean` drops everything currently in the database and replaces it with the dump's contents (`--if-exists` makes the DROPs tolerate absent objects), and TimescaleDB hypertables require its pre/post restore wrappers:
+   ```bash
+   docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz ./stacks.git/HEAD > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
+   ```
 
-```bash
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_pre_restore();"'
-docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < homelab.dump
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_post_restore();"'
-docker compose start worker web
-```
+3. Restore the database, with `homelab.dump` in the current directory. This replaces everything in the database:
 
-**`.env`** - copy the backed-up `.env` back. Without `MASTER_KEY` the encrypted columns (stack secrets, agent keypairs, git tokens) are unrecoverable - see the warning above.
+   ```bash
+   docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_pre_restore();"'
+   docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < homelab.dump
+   docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_post_restore();"'
+   ```
+
+4. Start the app and open Stacks:
+
+   ```bash
+   docker compose up -d
+   ```
+
+   If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit in the folder is kept.
 
 ### Start over
 
-If you deleted the stacks repository, or restored it from a git clone, tell the app to use what is in the folder now. Your hosts and deploy history stay. Run the command below, then open Stacks. The app takes the repository in the folder, or creates an empty one if there is none.
+If you deleted or replaced the stacks repository, or restored it from a backup or a git clone, tell the app to use what is in the folder now. If you have a backup of the folder, [restore](#restore) it first. Your hosts and deploy history stay. Run the command below, then open Stacks. The app takes the repository in the folder, or creates an empty one if there is none.
 
 ```bash
 docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
 ```
 
 A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume. Mount the folder above `stacks.git`, never `stacks.git` itself.
-
-If you have a backup of the folder, restore it before you start over, because an empty folder gives you an empty repository.
 
 ## Health Monitoring
 

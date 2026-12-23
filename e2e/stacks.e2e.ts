@@ -85,7 +85,7 @@ test.describe('while the stacks repository is not in its folder', () => {
     const guide = await readFile('self-hosting/README.md', 'utf8');
     const section = guide.split('\n### Start over\n').at(1);
     expect(section?.trimStart()).toMatch(
-      /^If you deleted the stacks repository, or restored it from a git clone, tell the app to use what is in the folder now\. Your hosts and deploy history stay\. Run the command below, then open Stacks\. The app takes the repository in the folder, or creates an empty one if there is none\.\n/,
+      /^If you deleted or replaced the stacks repository, or restored it from a backup or a git clone, tell the app to use what is in the folder now\. If you have a backup of the folder, \[restore\]\(#restore\) it first\. Your hosts and deploy history stay\. Run the command below, then open Stacks\. The app takes the repository in the folder, or creates an empty one if there is none\.\n/,
     );
     expect(section).toContain('DELETE FROM stacks_repository;');
   });
