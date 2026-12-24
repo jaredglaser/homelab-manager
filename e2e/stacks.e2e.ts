@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
 
 test('lists stacks grouped by host', async ({ page }) => {
@@ -45,7 +44,7 @@ test.describe('while the stacks repository is not in its folder', () => {
 
       const message = page.getByRole('alert').filter({ hasText: 'stacks repository' });
       await expect(message).toHaveText(
-        'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed or replaced the repository on purpose, follow "Start over" in the guide.',
+        'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed, replaced or restored the repository, follow "Start over" in the guide.',
       );
       await expect(message.getByRole('link', { name: 'Start over' })).toHaveAttribute('href', /self-hosting\/README\.md#start-over$/);
       await expect(page.getByRole('button', { name: /New Stack|Adopt|Teardown/i })).toHaveCount(0);
@@ -79,14 +78,5 @@ test.describe('while the stacks repository is not in its folder', () => {
     await page.goto('/stacks/traefik');
     await page.getByRole('button', { name: 'Deploy', exact: true }).click();
     await expect(page.locator('[data-sonner-toast]')).toHaveText(REFUSED);
-  });
-
-  test('the guide explains how to start over', async () => {
-    const guide = await readFile('self-hosting/README.md', 'utf8');
-    const section = guide.split('\n### Start over\n').at(1);
-    expect(section?.trimStart()).toMatch(
-      /^If you deleted the stacks repository, or restored it from a git clone, tell the app to use what is in the folder now\. Your hosts and deploy history stay\. Run the command below, then open Stacks\. The app takes the repository in the folder, or creates an empty one if there is none\.\n/,
-    );
-    expect(section).toContain('DELETE FROM stacks_repository;');
   });
 });

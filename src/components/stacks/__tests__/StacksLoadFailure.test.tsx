@@ -13,7 +13,7 @@ test('says what is wrong, links the guide and checks again on request', async ()
   const { container, rerender } = render(<StacksLoadFailure error={missing} isChecking={false} onCheckAgain={onCheckAgain} />);
 
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-    'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed or replaced the repository on purpose, follow "Start over" in the guide.',
+    'The stacks repository is not in its folder. Check that its storage is mounted, restart the web container, then press Check again. If you removed, replaced or restored the repository, follow "Start over" in the guide.',
   );
   expect(screen.getByRole('link', { name: 'Start over' }).getAttribute('href')).toEndWith('self-hosting/README.md#start-over');
   // As a grid the link would stand on a line of its own.

@@ -16,7 +16,7 @@ export default function StacksLoadFailure({ error, onCheckAgain, isChecking }: R
         {isStacksRepositoryMissing(error) ? (
           <AlertDescription>
             The stacks repository is not in its folder. Check that its storage is mounted, restart the web container,
-            then press Check again. If you removed or replaced the repository on purpose, follow &quot;
+            then press Check again. If you removed, replaced or restored the repository, follow &quot;
             <DocLink anchor="start-over">Start over</DocLink>&quot; in the guide.
           </AlertDescription>
         ) : <AlertDescription>Failed to load stacks: {error.message}</AlertDescription>}

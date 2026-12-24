@@ -334,9 +334,9 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   })
 
   // The delete itself is not awaited, so a refusal has to come before the page and its unsaved text are gone.
-  const deleteCheckMutation = useMutation<unknown, Error, boolean>({
+  const deleteCheckMutation = useMutation({
     mutationFn: requireRepository,
-    onSuccess: (_result, teardown) => { startDelete(teardown) },
+    onSuccess: (_result, teardown: boolean) => { startDelete(teardown) },
     onError: (err) => {
       setDeleteDialogOpen(false)
       showToast(
