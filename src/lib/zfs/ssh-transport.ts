@@ -293,7 +293,7 @@ const INVISIBLE_FORMAT = /[\p{Cf}\p{Zl}\p{Zp}]/u;
 /** Node and network text goes to the worker log, so escapes, line breaks and invisible or bidi controls in it must not reach the terminal. */
 export function printableNodeText(text: string, maxLength = 500): string {
   let out = '';
-  const chars = [...text];
+  const chars = Array.from(text);
   for (let i = 0; i < chars.length && out.length < maxLength; i++) {
     const char = chars[i];
     const code = char.codePointAt(0)!;

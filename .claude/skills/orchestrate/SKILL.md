@@ -67,7 +67,7 @@ Criteria come from a plan page the maintainer answers before any agent starts. T
   - `e2e`: a Playwright run against the MSW app or demo build
   - `stack`: exercised against the real stack (Postgres, worker, agent, Pocket ID)
   - `ci`: a specific CI job and step, for things only CI can show
-  - `run`: a command and its output (a lint rule firing on a fixture, a migration run, a script)
+  - `run`: a command and its output (a lint rule firing on a scratch file, a migration run, a script). The output is the proof, so it adds no test or fixture to the PR (`AGENTS.md#tests-guard-our-code`)
 - **Pick a proof type the box can produce.** `stack` needs Docker running and the four compose images present or pullable. `scripts/cloud/env-check.sh` shows both. If `stack` is unavailable, prefer a CI job that exercises the same thing.
 - **Include what must not change.** At least one criterion per PR names existing behaviour the change sits next to and could break.
 - **Sources, in order:** the linked issue, the PR body, the maintainer's request, then the diff. For an existing PR with no stated intent, derive the criteria from the diff and mark them `derived`.

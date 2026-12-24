@@ -170,7 +170,7 @@ export default function ImageUpdateDialog({
       ? container.image.includes('@')
         ? <>The registry check can't compare versions for a digest pin. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
         : <>The registry check hasn't finished comparing versions yet. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
-      : summary.updateAvailable === false
+      : !summary.updateAvailable
         ? constraint !== null
           ? `You're on the newest version matching your tag.`
           : <>You're on the newest published build of {unbreakable(imageBase)}.</>
