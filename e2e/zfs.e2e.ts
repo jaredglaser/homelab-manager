@@ -63,8 +63,11 @@ async function dragBar(page: Page, by: number) {
 
 test('one to three pools keep their charts whole, and more take half of the space and scroll', async ({ page }) => {
   await openWithPools(page, 3);
-  await expect.poll(() => heightOf(chartsPart(page))).toBe(322);
-  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  for (const height of [700, 800]) {
+    await page.setViewportSize({ width: 1280, height });
+    await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(322, 0);
+    await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  }
 
   await page.evaluate(() => {
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;

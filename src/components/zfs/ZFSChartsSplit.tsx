@@ -29,8 +29,11 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
     if (isResizing || !tablePanel.current || !chartsPanel.current || !chartsContent.current) return;
     const space = tablePanel.current.getSize().inPixels + chartsPanel.current.getSize().inPixels;
     if (share === null) {
-      const wanted = chartsContent.current.offsetHeight;
-      chartsPanel.current.resize(wanted < space / 2 ? wanted : '50%');
+      const allRows = chartsContent.current.offsetHeight;
+      const drawn = [...chartsContent.current.querySelectorAll<HTMLElement>('[data-slot=zfs-pool-chart]')];
+      const oneRow = allRows - (drawn.at(-1)!.offsetTop - drawn[0].offsetTop);
+      const largest = oneRow >= space / 2 ? oneRow : '50%';
+      chartsPanel.current.resize(allRows > space / 2 ? largest : allRows);
     } else {
       // The library closes a panel that gets too small, but only the user may close the charts.
       const isTooSmall = share > 0 && (space * share) / 100 < CHARTS_MIN_PX;
