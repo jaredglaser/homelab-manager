@@ -1,3 +1,4 @@
+import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
 
 test('lists stacks grouped by host', async ({ page }) => {
@@ -27,6 +28,36 @@ test('opens a stack to its detail view', async ({ page }) => {
   await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Secrets' })).toBeVisible();
   await expect(page.getByText('Something went wrong')).toHaveCount(0);
+});
+
+test('hovering over the dot of a container shows its state', async ({ page }) => {
+  await page.goto('/stacks/plex');
+  await page.getByRole('tab', { name: 'Containers' }).click();
+  await page.getByRole('img', { name: 'status: running' }).hover();
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText('running');
+});
+
+test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
+  let started = 0;
+  page.on('request', (request) => {
+    if (resolveFunctionName(functionIdFromUrl(request.url()) ?? '') === 'triggerDeploy') started++;
+  });
+  await page.goto('/stacks/traefik');
+  const teardown = page.getByRole('button', { name: 'Teardown', exact: true });
+  const dialog = page.getByRole('alertdialog', { name: 'Tear down traefik?' });
+
+  await teardown.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await teardown.click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  expect(started).toBe(0);
+
+  await teardown.click();
+  await dialog.getByRole('button', { name: 'Teardown' }).click();
+  await expect(page.locator('[data-sonner-toast]')).toHaveText('Teardown of nas01/traefik succeeded');
+  expect(started).toBe(1);
 });
 
 test.describe('while the stacks repository is not in its folder', () => {

@@ -105,6 +105,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   const { showToast } = useToast()
 
   const [panel, setPanel] = useState<Panel>('compose')
+  const [teardownDialogOpen, setTeardownDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
   const [pendingConfirmAction, setPendingConfirmAction] = useState<ConfirmableDeployAction | null>(null)
@@ -415,14 +416,16 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     <FormProvider {...form}>
       <div className="flex flex-col h-full">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3">
-          <div className="flex items-center gap-3">
-            <h2 className="text-xl">{stackName}</h2>
-            <span className="text-xs opacity-50">{detail.host}</span>
-            <span className="text-xs opacity-50">&middot;</span>
-            <span className="text-xs opacity-50">
-              {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
-            </span>
+        <div className="flex items-center justify-between gap-3 pb-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+            <h2 className="text-xl truncate">{stackName}</h2>
+            <div className="flex min-w-0 items-center gap-3 text-xs opacity-50">
+              <span className="truncate">{detail.host}</span>
+              <span>&middot;</span>
+              <span className="whitespace-nowrap">
+                {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
+              </span>
+            </div>
           </div>
           <Button
             requires="write"
@@ -444,21 +447,21 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         )}
 
         {/* Tab bar */}
-        <div className="flex items-center gap-3 border-b border-border">
+        <div className="border-b border-border max-sm:overflow-x-auto">
           <Tabs value={panel} onValueChange={(value) => setPanel(value as Panel)}>
             <TabsList>
-              <TabsTrigger value="compose" className="py-2">
+              <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
                 Compose{composeDirty && <TabDirtyDot />}
               </TabsTrigger>
               <RoleGate requires="write" deniedReason={SECRETS_DENIED_COPY}>
                 {(blocked) => (
-                  <TabsTrigger value="secrets" className="py-2" disabled={blocked}>
+                  <TabsTrigger value="secrets" className="py-2 max-sm:px-1.5" disabled={blocked}>
                     Secrets{secretsDirty && <TabDirtyDot />}
                   </TabsTrigger>
                 )}
               </RoleGate>
-              <TabsTrigger value="containers" className="py-2">Containers</TabsTrigger>
-              <TabsTrigger value="deploys" className="py-2">Deploys</TabsTrigger>
+              <TabsTrigger value="containers" className="py-2 max-sm:px-1.5">Containers</TabsTrigger>
+              <TabsTrigger value="deploys" className="py-2 max-sm:px-1.5">Deploys</TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
@@ -516,11 +519,11 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         </div>
 
         {/* Sticky Action Bar */}
-        <div className="shrink-0 border-t border-border bg-background px-1 py-3">
+        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1">
           <StackActionBar
             onDeploy={handleDeploy}
             onUpdate={handleUpdate}
-            onTeardown={() => deployMutation.mutate({ action: 'teardown' })}
+            onTeardown={() => setTeardownDialogOpen(true)}
             onDelete={() => setDeleteDialogOpen(true)}
             isDeploying={deployMutation.isPending}
             activeDeploy={activeDeploy}
@@ -536,6 +539,18 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           isLoading={settingsMutation.isPending}
           onSave={(newHost, autoDeploy) => settingsMutation.mutate({ newHost, autoDeploy })}
           onClose={() => setSettingsDialogOpen(false)}
+        />
+        <ConfirmDialog
+          open={teardownDialogOpen}
+          title={`Tear down ${stackName}?`}
+          description={`This stops and removes the containers of this stack on ${detail.host}. The compose file, the secrets and named volumes stay. Deploy brings the stack back.`}
+          confirmLabel="Teardown"
+          busy={false}
+          onConfirm={() => {
+            setTeardownDialogOpen(false)
+            deployMutation.mutate({ action: 'teardown' })
+          }}
+          onClose={() => setTeardownDialogOpen(false)}
         />
         <DeleteStackDialog
           open={deleteDialogOpen}

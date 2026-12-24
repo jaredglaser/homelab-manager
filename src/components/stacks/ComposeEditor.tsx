@@ -83,7 +83,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
   return (
     <div className="mb-4 bg-chart-bg rounded-sm overflow-hidden">
       {/* Toolbar */}
-      <div className="flex items-center gap-3 px-3 py-2 border-b border-border">
+      <div className="flex items-center gap-3 px-3 py-2 border-b border-border max-sm:flex-wrap">
         <p className="text-sm font-medium flex-1">
           docker-compose.yml
         </p>
@@ -102,7 +102,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
           size="sm"
           onClick={() => saveMutation.mutate(getValues('compose'))}
           disabled={!isDirty || contentError !== null || saveMutation.isPending}
-          className="normal-case"
+          className="ml-auto normal-case"
         >
           {saveMutation.isPending ? <Spinner className="size-3.5" /> : <Save size={14} />}
           Save &amp; Commit

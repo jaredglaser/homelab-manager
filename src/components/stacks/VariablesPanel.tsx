@@ -137,7 +137,7 @@ export default function VariablesPanel({ stackName, composeVariables }: Readonly
 
   return (
     <div className="p-3 bg-chart-bg rounded-sm">
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-2 mb-3 max-sm:flex-wrap">
         <Key size={16} className="opacity-60" />
         <span className="text-sm font-medium">Variables</span>
         <Badge variant="secondary" className="text-xs h-5">{variableNames.length}</Badge>
@@ -157,7 +157,7 @@ export default function VariablesPanel({ stackName, composeVariables }: Readonly
           size="sm"
           onClick={() => saveAll.mutate()}
           disabled={!secretsDirty || saveAll.isPending}
-          className="normal-case"
+          className="normal-case max-sm:grow"
         >
           {saveAll.isPending ? <Spinner className="size-3.5" /> : <Save size={14} />}
           Save changes
