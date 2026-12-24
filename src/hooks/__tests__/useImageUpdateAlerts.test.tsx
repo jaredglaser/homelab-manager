@@ -36,14 +36,14 @@ describe('useImageUpdateAlerts', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client }, children);
     renderHook(() => useImageUpdateAlerts(), { wrapper });
-    muxState.onData!({ type: 'updates_changed', stack: 'web', host: 'host1', image: 'redis:7' });
+    muxState.onData!({ type: 'updates_changed', stack: 'web', host: 'host1', image: 'redis:7', update_available: true });
   });
 
   it('refetches the update results when a check changed one', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['image-update-info'] });
   });
 
-  it('shows no message for a changed result', () => {
+  it('shows no message when a check found an update', () => {
     expect(toastLog).toEqual([]);
   });
 });
