@@ -15,12 +15,15 @@ import { KILL_GRACE_MS } from '../lib/compose-run';
 import { zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
 import { mkdirSync, rmSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { withUpdateReads } from '../lib/test/fake-process';
 import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
   console.error = mock(() => {});
 });
 
+/** How long the update waits for each read before its pull. */
+const READ_TIMEOUT_MS = 15_000;
 const TEST_STACKS_DIR = join(import.meta.dir, '../../.test-stacks');
 
 const PLEX_COMPOSE = 'services:\n  plex:\n    image: plexinc/pms-docker';
@@ -429,7 +432,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(200);
@@ -480,7 +483,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     expect(response.status).toBe(200);
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     const upCall = (mockSpawn.mock.calls[1] as any)[0] as { cmd: string[] };
@@ -501,7 +504,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(500);
@@ -535,7 +538,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(500);
@@ -564,12 +567,75 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(200);
     expect(result.status).toBe('success');
     expect(result.stdout).toBe('pulling nginx...\nstarting nginx...\n');
+  });
+
+  describe('images built on this host', () => {
+    const BUILT = { Identity: { Build: [{ Ref: 'x' }] } };
+    const PULLED = { Identity: { Pull: [{ Repository: 'docker.io/library/nginx' }] } };
+    const images = {
+      'homemade:latest': BUILT,
+      'built-then-pulled:1': { Identity: { ...BUILT.Identity, ...PULLED.Identity } },
+      'nginx:1': PULLED,
+      'older-docker:1': { RepoDigests: [] },
+      'built-by-compose:1': BUILT,
+    };
+
+    async function update(services: Record<string, object>) {
+      const cmds: string[] = [];
+      const spawn = (opts: { cmd: string[] }) => {
+        cmds.push(opts.cmd.slice(4).join(' '));
+        return { exited: Promise.resolve(0), stdout: streamOf(`ran ${opts.cmd[4]}\n`), stderr: emptyStream() };
+      };
+      const request = new Request('http://localhost/stacks/update', {
+        method: 'POST',
+        body: JSON.stringify({ stack: 'mixed', composeContent: 'services: {}' }),
+      });
+      const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(spawn, { services, images }) as unknown as typeof Bun.spawn);
+      return { status: response.status, body: zAgentStackResponse.parse(await response.json()), cmds };
+    }
+
+    test('are left out of the pull, and the deploy log says so once per image', async () => {
+      const result = await update({
+        mine: { image: 'homemade:latest', environment: { TOKEN: 'hunter2' } },
+        mineToo: { image: 'homemade:latest', pull_policy: 'never' },
+        pulledSince: { image: 'built-then-pulled:1' },
+        web: { image: 'nginx:1' },
+        old: { image: 'older-docker:1' },
+        notHereYet: { image: 'redis:7' },
+        withBuild: { image: 'built-by-compose:1', build: {} },
+        buildOnly: { build: {} },
+      });
+
+      expect(result).toEqual({
+        status: 200,
+        body: {
+          status: 'success',
+          stdout: 'Skipped homemade:latest: it was built on this host.\nran pull\nran up\n',
+          stderr: '',
+        },
+        cmds: ['pull --ignore-buildable pulledSince web old notHereYet', 'up -d --remove-orphans'],
+      });
+    });
+
+    test('run no pull at all when nothing else is left', async () => {
+      const { body, cmds } = await update({ mine: { image: 'homemade:latest' }, withBuild: { build: {} } });
+
+      expect(cmds).toEqual(['up -d --remove-orphans']);
+      expect(body.stdout).toBe('Skipped homemade:latest: it was built on this host.\nran up\n');
+    });
+
+    test('change nothing for a stack that uses none', async () => {
+      const { body, cmds } = await update({ web: { image: 'nginx:1' }, old: { image: 'older-docker:1' } });
+
+      expect(cmds[0]).toBe('pull --ignore-buildable');
+      expect(body.stdout).toBe('ran pull\nran up\n');
+    });
   });
 
   test('returns 400 for invalid JSON body', async () => {
@@ -647,10 +713,10 @@ describe('handleStackUpdate: subprocess timeout', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, hangingSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(hangingSpawn) as any);
     const result = await response.json();
 
-    expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS)).toEqual([600_000]);
+    expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS && delay !== READ_TIMEOUT_MS)).toEqual([600_000]);
     expect(response.status).toBe(500);
     expect(result.status).toBe('failed');
     expect(result.stderr).toContain('timed out after 600s');
@@ -686,10 +752,10 @@ describe('handleStackUpdate: subprocess timeout', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
     const result = await response.json();
 
-    expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS)).toEqual([600_000, 300_000]);
+    expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS && delay !== READ_TIMEOUT_MS)).toEqual([600_000, 300_000]);
     expect(response.status).toBe(500);
     expect(result.status).toBe('failed');
     expect(result.stderr).toContain('timed out after 300s');
@@ -728,7 +794,7 @@ describe('handleStackUpdate: spawn failure', () => {
   test('returns 500 with detail when the pull spawn throws', async () => {
     const throwSpawn = mock(() => { throw new Error('docker: not found'); });
 
-    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, throwSpawn as any);
+    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, withUpdateReads(throwSpawn) as any);
     expect(response.status).toBe(500);
     const result = await response.json();
     expect(result.error).toContain('Failed to execute docker compose');

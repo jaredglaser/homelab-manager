@@ -98,10 +98,9 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
   const freshCutoff = now.getTime() - staleThresholdMs({ intervalMs });
   // Per-group classification: an errored row keeps its last good tags, so it
   // stays serveable within the freshness window instead of forcing live
-  // registry checks for the whole stack. A first-ever failure (NULL tags)
-  // has nothing to serve and still live-checks.
+  // registry checks for the whole stack.
   const serveable = (row: ImageUpdateCheckRow | undefined) =>
-    row !== undefined && row.checkedAt.getTime() > freshCutoff && (row.error === null || row.currentTag !== null);
+    row !== undefined && row.checkedAt.getTime() > freshCutoff;
   const persistedGroups = groups.filter((group) => serveable(rowsByImage.get(group.image)));
   const liveGroups = groups.filter((group) => !serveable(rowsByImage.get(group.image)));
 

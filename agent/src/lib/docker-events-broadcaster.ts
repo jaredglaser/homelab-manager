@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
-import type { ContainerPort, ContainerMount } from '../types/protocol';
+import { z } from 'zod';
+import { BUILT_ON_HOST, type ContainerPort, type ContainerMount } from '../types/protocol';
 
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 32_000;
@@ -27,7 +28,6 @@ export interface MinimalContainerInfo {
   Names: string[];
   State: string;
   Image: string;
-  /** Manifest digest the image was pulled by (RepoDigests), null for locally built images. */
   imageDigest: string | null;
   Labels: Record<string, string>;
   StartedAt: string | null;
@@ -37,19 +37,31 @@ export interface MinimalContainerInfo {
   Mounts: ContainerMount[];
 }
 
+/** Docker sends `Identity` from API 1.53 on, and only with the containerd image store. */
+export const zImageIdentity = z.object({
+  Identity: z.object({ Build: z.array(z.unknown()).nullish(), Pull: z.array(z.unknown()).nullish() }).nullish(),
+});
+type ImageIdentity = z.infer<typeof zImageIdentity>;
+
+export function isBuiltOnHost({ Identity }: ImageIdentity): boolean {
+  return !!Identity?.Build?.length && !Identity.Pull?.length;
+}
+
 /**
  * RepoDigests lives on the image inspect, not the container inspect, so each
  * container event would otherwise cost an extra Docker call. The cache is keyed
  * by the image ID (immutable per pull), never by the tag ref: a re-pulled
  * `latest` keeps its ref while the digest changes. A failed inspect is not
- * cached so the next event retries.
+ * cached so the next event retries, and neither is an image built here, since
+ * a later pull of the same content keeps its ID.
  */
 const imageDigestCache = new Map<string, string | null>();
 
 export async function resolveImageDigest(docker: Dockerode, imageRef: string): Promise<string | null> {
   if (imageDigestCache.has(imageRef)) return imageDigestCache.get(imageRef)!;
   try {
-    const inspectData = await docker.getImage(imageRef).inspect();
+    const inspectData: Dockerode.ImageInspectInfo & ImageIdentity = await docker.getImage(imageRef).inspect();
+    if (isBuiltOnHost(inspectData)) return BUILT_ON_HOST;
     const repoDigest = inspectData.RepoDigests?.[0];
     const digest = repoDigest ? repoDigest.slice(repoDigest.indexOf('@') + 1) || null : null;
     imageDigestCache.set(imageRef, digest);
@@ -289,11 +301,24 @@ function forgetContainer(containerId: string): void {
   broadcastToAll({ op: 'destroy', containerId });
 }
 
+/** Pulling the content of an image that was built here changes neither the image ID nor the container, so no container event follows. */
+async function refreshContainersBuiltOnHost(docker: Dockerode): Promise<void> {
+  const built = [...state.containers.values()].filter((c) => c.imageDigest === BUILT_ON_HOST);
+  await Promise.all(built.map(async (c) => {
+    if (await resolveImageDigest(docker, c.Image) === BUILT_ON_HOST) return;
+    await handleDockerEvent({ Type: 'container', Action: 'start', Actor: { ID: c.Id } });
+  }));
+}
+
 async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   const eventType = event.Type;
   const action = event.Action;
   const containerId = event.Actor?.ID ?? event.id;
 
+  if (eventType === 'image' && action === 'pull' && state.docker) {
+    await refreshContainersBuiltOnHost(state.docker);
+    return;
+  }
   if (eventType !== 'container') return;
   if (!action || !RELEVANT_ACTIONS.has(action)) return;
   if (!containerId) return;
@@ -389,7 +414,7 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
   try {
     // @types/dockerode 4.0.1 types getEvents() result as any; cast required to use Readable API
     const stream = await docker.getEvents({
-      filters: { type: ['container'] },
+      filters: { type: ['container', 'image'] },
     }) as unknown as Readable;
     if (generation !== state.generation) {
       stream.destroy?.();

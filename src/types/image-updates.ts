@@ -32,6 +32,8 @@ export interface ImageUpdateSummary {
   versionSource?: 'label' | 'tag' | null;
   /** Why the registry check failed, when it did. */
   error: string | null;
+  /** Set by a check that skipped the image, because it was built on the host and never pulled. */
+  builtOnHost?: true;
   /** When this state was produced: the persisted row's checked_at, or the moment of a live check. Absent only from legacy callers. */
   checkedAt?: string | null;
 }

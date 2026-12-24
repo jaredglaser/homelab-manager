@@ -323,7 +323,7 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test('an errored row without last-good tags still live-checks', async () => {
+  test('a failed check that never had a good result is served too, so the registry is not asked again', async () => {
     checkRepoState.rows = [{
       ...persistedRow({ error: 'Docker Hub returned 503', checkedAt: new Date() }),
       currentTag: null,
@@ -338,9 +338,8 @@ describe('getImageUpdateSummaries', () => {
     try {
       const { getImageUpdateSummaries } = await import('../image-update-service');
       const [summary] = await getImageUpdateSummaries('errornull', 'host1');
-      expect(fetchMock).toHaveBeenCalled();
-      expect(summary.error).toBeNull();
-      expect(checkRepoState.successes).toBe(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(summary.error).toBe('Docker Hub returned 503');
     } finally {
       restore();
     }

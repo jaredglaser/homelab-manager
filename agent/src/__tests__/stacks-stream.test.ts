@@ -14,7 +14,7 @@ import { ComposeRunRegistry } from '../lib/compose-run';
 import { agentRouteFailureMessage } from '../lib/error-body';
 import { AGENT_ROUTE_FAILURE_CODES, isAgentRouteFailureCode, type AgentRouteFailureCode } from '../types';
 import { zComposeFrames } from '../types/protocol';
-import { ControlledProcess, finishedProcess, unreadableProcess } from '../lib/test/fake-process';
+import { ControlledProcess, finishedProcess, unreadableProcess, withUpdateReads, type UpdateReads } from '../lib/test/fake-process';
 import { bounded, parseEventFrames, readUntil } from '../lib/test/sse-test-utils';
 
 beforeAll(() => {
@@ -38,11 +38,11 @@ const PHASE_OF: Record<Route, string> = {
 type Spawn = (opts: { cmd: string[] }) => unknown;
 type SpawnArg = Parameters<typeof handleStackDeploy>[2];
 
-function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number) {
+function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: UpdateReads = {}) {
   const s = spawn as unknown as SpawnArg;
   switch (route) {
     case 'deploy': return handleStackDeploy(request, DIR, s, timeoutMs, registry);
-    case 'update': return handleStackUpdate(request, DIR, s, timeoutMs, timeoutMs, registry);
+    case 'update': return handleStackUpdate(request, DIR, withUpdateReads(spawn, reads) as unknown as SpawnArg, timeoutMs, timeoutMs, registry);
     case 'teardown': return handleStackTeardown(request, DIR, s, timeoutMs, registry);
     case 'restart': return handleStackRestart(request, DIR, s, timeoutMs, registry);
     case 'start': return handleStackStart(request, DIR, s, timeoutMs, registry);
@@ -280,8 +280,8 @@ describe('JSON mode is unchanged', () => {
 });
 
 describe('SSE mode', () => {
-  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown } = {}) {
-    const response = await call(route, post(route, opts.body ?? validBody(route), STREAM), spawn, opts.registry, opts.timeoutMs);
+  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown; reads?: UpdateReads } = {}) {
+    const response = await call(route, post(route, opts.body ?? validBody(route), STREAM), spawn, opts.registry, opts.timeoutMs, opts.reads);
     const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
     for (const frame of frames) {
       const schema: { parse(data: unknown): unknown } = zComposeFrames[frame.event as keyof typeof zComposeFrames];
@@ -420,6 +420,16 @@ describe('SSE mode', () => {
       ]);
       expect(frames.slice(1).map((f) => f.data.seq)).toEqual([1, 2, 3, 4, 5]);
       expect(cmds).toHaveLength(2);
+    });
+
+    test('sends the line about an image built on this host before the up phase', async () => {
+      const reads = { services: { app: { image: 'homemade' } }, images: { homemade: { Identity: { Build: [{}] } } } };
+      const { frames } = await stream('update', () => finishedProcess(), { reads });
+      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status)}`)).toEqual([
+        'line:Skipped homemade: it was built on this host.',
+        'phase:up',
+        'result:success',
+      ]);
     });
 
     test('stops after a failed pull and names the pull phase', async () => {

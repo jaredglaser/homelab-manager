@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { BUILT_ON_HOST } from '@homelab-manager/agent/types/protocol';
 import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, parseExtraRegistries, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
@@ -861,6 +862,17 @@ describe('checkImageUpdate: floating tags', () => {
     try {
       const summary = await checkImageUpdate('ghcr.io/myorg/myapp:latest', {}, null);
       expect(summary.updateAvailable).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  test.each(['app:latest', 'app:1.2', 'nas.lan:5000/app:1'])('an image built on the host is never looked up: %s', async (image) => {
+    const { restore, fetchMock } = withFetch(() => Promise.reject(new Error('no lookup expected')));
+    try {
+      const summary = await checkImageUpdate(image, {}, BUILT_ON_HOST);
+      expect(summary).toMatchObject({ builtOnHost: true, updateAvailable: null, error: null });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();

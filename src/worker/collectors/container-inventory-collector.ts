@@ -57,6 +57,7 @@ interface CachedContainerState {
   state: ContainerState | null;
   eventType: 'upsert' | 'destroy';
   detailsFingerprint: string;
+  imageDigest: string | null;
 }
 
 export class ContainerInventoryCollector extends BaseCollector {
@@ -116,7 +117,8 @@ export class ContainerInventoryCollector extends BaseCollector {
         const detailsFingerprint = row.eventType === 'upsert'
           ? computeDetailsFingerprint(row.ports, row.mounts)
           : computeDetailsFingerprint([], []);
-        this.stateCache.set(row.containerId, { state, eventType: row.eventType, detailsFingerprint });
+        const imageDigest = row.eventType === 'upsert' ? row.imageDigest : null;
+        this.stateCache.set(row.containerId, { state, eventType: row.eventType, detailsFingerprint, imageDigest });
       }
     } catch (err) {
       console.error(`[ContainerInventoryCollector] Failed to hydrate cache for ${this.host.name}:`, err);
@@ -223,11 +225,7 @@ export class ContainerInventoryCollector extends BaseCollector {
     }
 
     for (const container of containers) {
-      const cached = this.stateCache.get(container.id);
-      const fingerprint = computeDetailsFingerprint(container.ports, container.mounts);
-      if (!cached || cached.state !== container.state || cached.eventType !== 'upsert' || cached.detailsFingerprint !== fingerprint) {
-        await this.writeEvent(container, 'upsert');
-      }
+      if (!this.isRecorded(container)) await this.writeEvent(container, 'upsert');
     }
 
     for (const [containerId, cached] of this.stateCache) {
@@ -235,6 +233,15 @@ export class ContainerInventoryCollector extends BaseCollector {
         await this.writeDestroyEvent(containerId);
       }
     }
+  }
+
+  /** A null digest is no difference: the agent sends it when an image inspect fails, and it would replace the known digest. */
+  private isRecorded(container: InventorySnapshotContainer): boolean {
+    const cached = this.stateCache.get(container.id);
+    return cached?.eventType === 'upsert'
+      && cached.state === container.state
+      && cached.detailsFingerprint === computeDetailsFingerprint(container.ports, container.mounts)
+      && (container.imageDigest === null || cached.imageDigest === container.imageDigest);
   }
 
   /** Schedules a write behind FLAP_WINDOW_MS; only the final state within the window is written, and only if it changed. */
@@ -249,11 +256,7 @@ export class ContainerInventoryCollector extends BaseCollector {
 
     const timer = globalThis.setTimeout(() => {
       this.pendingWrites.delete(container.id);
-      const cached = this.stateCache.get(container.id);
-      const fingerprint = computeDetailsFingerprint(container.ports, container.mounts);
-      if (cached && cached.eventType === 'upsert' && cached.state === container.state && cached.detailsFingerprint === fingerprint) {
-        return;
-      }
+      if (this.isRecorded(container)) return;
       this.writeEvent(container, eventType).catch((err) => {
         console.error(`[ContainerInventoryCollector] Write error for ${this.host.name}/${container.id}:`, err);
         this.triggerReconnect(`DB write failed for ${container.id}`);
@@ -309,7 +312,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         finishedAt: container.finishedAt ? new Date(container.finishedAt) : null,
         exitCode: container.exitCode,
       });
-      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint });
+      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest: container.imageDigest });
       await this.registerContainerMetadata(container);
     } catch (err) {
       console.error(`[ContainerInventoryCollector] DB error for ${this.host.name}/${container.id}:`, err);
@@ -350,7 +353,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         containerId,
         eventType: 'destroy',
       });
-      this.stateCache.set(containerId, { state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []) });
+      this.stateCache.set(containerId, { state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []), imageDigest: null });
     } catch (err) {
       console.error(`[ContainerInventoryCollector] DB destroy error for ${this.host.name}/${containerId}:`, err);
       throw err;

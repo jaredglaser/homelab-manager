@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { Dirent, mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, relative } from 'node:path';
@@ -15,6 +16,7 @@ import {
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
+import { isBuiltOnHost, zImageIdentity } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import type {
@@ -457,12 +459,44 @@ export async function handleStackDeploy(
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
 
+const zComposeConfig = z.object({
+  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional() })).default({}),
+});
+
+interface PullPlan {
+  /** Null pulls every service. An empty list must run no pull at all, since Compose pulls everything when no service is named. */
+  services: string[] | null;
+  builtOnHost: string[];
+}
+
+const PULL_EVERYTHING: PullPlan = { services: null, builtOnHost: [] };
+
+async function planPull(io: ComposeFlowIO, stack: string, composePath: string, context: Omit<ProcessSpec, 'cmd'>): Promise<PullPlan> {
+  const read = async <T>(cmd: string[], schema: z.ZodType<T>): Promise<T | null> => {
+    const { exitCode, stdout } = await io.runQuiet({ ...context, cmd }, PREPARE_TIMEOUT_MS);
+    return exitCode === 0 ? schema.parse(JSON.parse(stdout)) : null;
+  };
+  try {
+    const config = await read(['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig);
+    const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
+    const images = [...new Set(pullable.map(({ image }) => image))];
+    const inspected = await Promise.all(images.map((image) => read(['docker', 'image', 'inspect', image], z.tuple([zImageIdentity]))));
+    const builtOnHost = images.filter((_, index) => isBuiltOnHost(inspected[index]?.[0] ?? {}));
+    if (builtOnHost.length === 0) return PULL_EVERYTHING;
+    return { services: pullable.filter(({ image }) => !builtOnHost.includes(image)).map(({ service }) => service), builtOnHost };
+  } catch {
+    // The error is left out because it can quote the config, which holds resolved secrets.
+    console.error(`Failed to look for images built on this host before updating ${stack}, so every service is pulled`);
+    return PULL_EVERYTHING;
+  }
+}
+
 /**
  * Updates a Docker Compose stack by pulling fresh images and recreating changed services.
  *
  * Unlike {@link handleStackDeploy}, this always pulls first so a same-tag image refresh
  * (e.g. `nginx:latest`) actually picks up new content; a failed or timed-out pull aborts
- * before `up` runs so a partial image set is never applied.
+ * before `up` runs so a partial image set is never applied. Images built on this host are left out of the pull.
  *
  * @param pullTimeoutMs - Timeout budget for the pull step.
  * @param timeoutMs - Timeout budget for the `up` step.
@@ -495,13 +529,15 @@ export async function handleStackUpdate(
   const composeEnv = { ...process.env, COMPOSE_PROJECT_NAME: parsed.stack };
 
   const flow: ComposeFlow = async (io) => {
-    // --ignore-buildable keeps stacks with build: sections or locally-built images working
-    const pull = await execPhase(io, parsed.stack, 'pull', 'docker compose pull', {
-      cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable'],
+    const plan = await planPull(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv });
+    for (const image of plan.builtOnHost) io.log(`Skipped ${image}: it was built on this host.`);
+
+    const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', {
+      cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ?? [])],
       cwd: stackDir,
       env: composeEnv,
     }, pullTimeoutMs);
-    if (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError) return pull;
+    if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
 
     const up = await execPhase(io, parsed.stack, 'up', 'docker compose', {
       cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans'],
@@ -518,9 +554,9 @@ export async function handleStackUpdate(
         exitCode: up.result.exitCode,
         timedOut: up.result.timedOut,
         readError: up.result.readError,
-        ...(pull.result.outputIncomplete || up.result.outputIncomplete ? { outputIncomplete: true as const } : {}),
-        stdout: pull.result.stdout + up.result.stdout,
-        stderr: pull.result.stderr + up.result.stderr,
+        ...(pull?.result.outputIncomplete || up.result.outputIncomplete ? { outputIncomplete: true as const } : {}),
+        stdout: (pull?.result.stdout ?? '') + up.result.stdout,
+        stderr: (pull?.result.stderr ?? '') + up.result.stderr,
       },
     };
   };

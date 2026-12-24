@@ -118,7 +118,7 @@ export class ImageUpdateCheckRepository {
     );
   }
 
-  /** Records the failure without touching tag columns or checked_at, so the last good data stays readable and ages out normally. */
+  /** Records the failure without touching the tag columns. A row with good data keeps its checked_at, so that data ages out normally. */
   async upsertFailure(host: string, stack: string, image: string, error: string, at: Date): Promise<void> {
     await this.pool.query(
       `INSERT INTO image_update_checks
@@ -126,7 +126,8 @@ export class ImageUpdateCheckRepository {
        VALUES ($1, $2, $3, NULL, NULL, NULL, NULL, NULL, $4, $5, NULL, NULL, $5)
        ON CONFLICT (host, stack, image) DO UPDATE SET
          error = EXCLUDED.error,
-         last_error_at = EXCLUDED.last_error_at`,
+         last_error_at = EXCLUDED.last_error_at,
+         checked_at = CASE WHEN image_update_checks.current_tag IS NULL THEN EXCLUDED.checked_at ELSE image_update_checks.checked_at END`,
       [host, stack, image, error, at],
     );
   }

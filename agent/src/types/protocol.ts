@@ -43,6 +43,8 @@ export const zContainerMount = z.object({
 });
 export type ContainerMount = z.infer<typeof zContainerMount>;
 
+export const BUILT_ON_HOST = '';
+
 /**
  * Snapshot shape: emitted only on `op: 'init'`, sourced from `listContainers`
  * + inspect(). Labels are populated with real values.
@@ -51,7 +53,10 @@ export const zInventorySnapshotContainer = z.object({
   id: z.string(),
   name: z.string(),
   image: z.string(),
-  /** Manifest digest the image was pulled by; null for locally built images. Defaulted so an old agent streaming to a new worker still validates. */
+  /**
+   * Manifest digest the image was pulled by, `BUILT_ON_HOST` when it was built on the host and never pulled, null when unknown.
+   * `BUILT_ON_HOST` is empty so an older manager reads it as null. Defaulted so an old agent streaming to a new worker still validates.
+   */
   imageDigest: z.string().nullable().default(null),
   state: zContainerState,
   labels: z.record(z.string(), z.string()),

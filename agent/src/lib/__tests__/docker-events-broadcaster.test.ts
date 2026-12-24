@@ -13,6 +13,7 @@ import {
   AGENT_INIT_ROLE,
 } from '../docker-events-broadcaster';
 import type { MinimalContainerInfo, BroadcasterEvent } from '../docker-events-broadcaster';
+import { BUILT_ON_HOST } from '../../types/protocol';
 import { waitForCondition } from '../test/wait-for-condition';
 
 const originalConsoleError = console.error;
@@ -1759,6 +1760,40 @@ describe('resolveImageDigest', () => {
       })),
     };
     expect(await resolveImageDigest(docker as any, 'sha256:img2')).toBeNull();
+  });
+
+  test('an image built here is reported as such until a pull of it is known', async () => {
+    const Build = [{ Ref: 'x' }];
+    let image: object = { RepoDigests: [`app@${TEST_DIGEST}`], Identity: { Build } };
+    const docker = { getImage: mock(() => ({ inspect: () => Promise.resolve(image) })) };
+    expect(await resolveImageDigest(docker as unknown as Dockerode, 'sha256:built')).toBe(BUILT_ON_HOST);
+
+    image = { ...image, Identity: { Build, Pull: [{ Repository: 'docker.io/library/app' }] } };
+    expect(await resolveImageDigest(docker as unknown as Dockerode, 'sha256:built')).toBe(TEST_DIGEST);
+  });
+
+  test('pulling an image that was built here updates its containers, which Docker sends no event for', async () => {
+    const events = new EventEmitter();
+    let app: object = { RepoDigests: [`app@${TEST_DIGEST}`], Identity: { Build: [{}] } };
+    const docker = {
+      ...makeDocker([makeContainer('own', 'app', 'running', 'app:1'), makeContainer('other', 'web')], events),
+      getImage: (ref: string) => ({
+        inspect: () => Promise.resolve(ref === 'app:1' || ref.startsWith('sha256:own') ? app : { RepoDigests: [] }),
+      }),
+    };
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker as unknown as Dockerode, (e) => received.push(e));
+    const pull = Buffer.from(JSON.stringify({ Type: 'image', Action: 'pull', Actor: { ID: 'app:1' } }) + '\n');
+
+    app = { ...app, Identity: { Build: [{}], Pull: [{}] } };
+    events.emit('data', pull);
+    await waitForCondition(() => received.length > 1);
+    unsub();
+
+    expect(received).toMatchObject([
+      { op: 'init', containers: [{ Id: 'own', imageDigest: BUILT_ON_HOST }, { Id: 'other', imageDigest: null }] },
+      { op: 'upsert', container: { Id: 'own', imageDigest: TEST_DIGEST } },
+    ]);
   });
 
   test('caches per image ID so a second call skips the Docker inspect', async () => {

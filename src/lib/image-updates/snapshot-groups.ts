@@ -1,4 +1,5 @@
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
+import { BUILT_ON_HOST } from '@homelab-manager/agent/types/protocol';
 import { sourceRepoFromLabels } from './registry-client';
 
 export interface StackImageGroup {
@@ -12,7 +13,8 @@ export interface StackImageGroup {
 /**
  * One entry per distinct (host, stack, image). When several containers share
  * an image ref, the labels that carry a source repo win and the first non-null
- * digest is kept (pre-039 inventory rows carry null).
+ * digest is kept (pre-039 inventory rows carry null). An image built on the
+ * host wins, because Update images leaves its name alone.
  */
 export function groupStackContainersByImage(rows: DockerContainerEventUpsertRow[]): StackImageGroup[] {
   const byKey = new Map<string, StackImageGroup>();
@@ -33,7 +35,7 @@ export function groupStackContainersByImage(rows: DockerContainerEventUpsertRow[
     if (!sourceRepoFromLabels(existing.labels) && sourceRepoFromLabels(row.labels)) {
       existing.labels = row.labels;
     }
-    if (!existing.imageDigest && row.imageDigest) {
+    if (row.imageDigest === BUILT_ON_HOST || (existing.imageDigest === null && row.imageDigest)) {
       existing.imageDigest = row.imageDigest;
     }
   }

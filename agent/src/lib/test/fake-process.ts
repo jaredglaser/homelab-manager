@@ -23,6 +23,27 @@ export function finishedProcess(opts: { stdout?: Chunk[]; stderr?: Chunk[]; exit
   };
 }
 
+export interface UpdateReads {
+  services?: Record<string, object>;
+  images?: Partial<Record<string, object>>;
+}
+
+/**
+ * Answers the reads an update does before its pull, and passes every other command on to `spawn`.
+ * Without `services` the compose config cannot be read, so the update pulls every service.
+ */
+export function withUpdateReads<T extends { cmd: string[] }>(
+  spawn: (opts: T) => unknown,
+  { services, images = {} }: UpdateReads = {},
+) {
+  return (opts: T): unknown => {
+    if (opts.cmd.includes('config')) return finishedProcess(services ? { stdout: [JSON.stringify({ services })] } : { exitCode: 1 });
+    if (opts.cmd[1] !== 'image') return spawn(opts);
+    const image = images[opts.cmd[3]];
+    return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], exitCode: 1 });
+  };
+}
+
 /** A process whose stdout read fails. It reports `exitCode` at once, or only once it is killed. */
 export function unreadableProcess(exitCode: number, exitsOn: 'spawn' | 'kill') {
   let resolveExit!: (code: number) => void;

@@ -4,6 +4,7 @@ import type { DockerContainerEventRepository, NewContainerEvent } from '@/lib/da
 import type { ManagedHostInfo } from '../container-inventory-collector';
 import type { DockerContainerEventRow } from '@/lib/database/repositories/docker-container-event-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
+import { BUILT_ON_HOST } from '@homelab-manager/agent/types/protocol';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 
 /**
@@ -115,6 +116,19 @@ describe('ContainerInventoryCollector: state-change dedup', () => {
     await (collector as any).collect();
 
     expect(inserted).toHaveLength(0);
+  });
+
+  it('writes a digest that changed on its own once, and never replaces a known one with null', async () => {
+    const digest = 'sha256:' + 'a'.repeat(64);
+    const { repo, inserted } = createMockRepo([makeRow({ imageDigest: digest })]);
+    const frame = (imageDigest: string | null) => ({ op: 'init', containers: [makeContainer({ imageDigest })] });
+    const streamConnector = fixedStream([null, digest, BUILT_ON_HOST, BUILT_ON_HOST, null].map(frame));
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
+    await collector['hydrateCache']();
+    await collector['collect']();
+
+    expect(inserted.map((event) => event.eventType === 'upsert' && event.imageDigest)).toEqual([BUILT_ON_HOST]);
   });
 
   it('state change (running → exited) writes one row', async () => {
