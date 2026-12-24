@@ -543,6 +543,22 @@ describe('StackContainersPanel', () => {
     expect(pgBtn.className).toContain('text-success');
   });
 
+  it('shows an update that was found while the page was closed, when it opens again within a minute', async () => {
+    const summary: ImageUpdateSummary = {
+      image: 'postgres:16', currentTag: '16', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null,
+    };
+    const wrapper = createWrapper();
+    mockGetImageUpdateInfo.mockResolvedValue([summary]);
+    const first = render(<StackContainersPanel {...defaultProps} />, { wrapper });
+    await waitFor(() => expect(mockGetImageUpdateInfo).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    mockGetImageUpdateInfo.mockResolvedValue([{ ...summary, updateAvailable: true }]);
+    render(<StackContainersPanel {...defaultProps} />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Update available' })).toBeDefined();
+  });
+
   it('labels the button Update check failed when the summary carries an error', async () => {
     mockGetImageUpdateInfo.mockImplementation(async () => [
       {
