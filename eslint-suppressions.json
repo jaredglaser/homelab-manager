@@ -74,21 +74,6 @@
     }
   },
   "agent/src/__tests__/logs.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 28
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 24
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 3
-    },
     "@typescript-eslint/prefer-promise-reject-errors": {
       "count": 1
     }
@@ -310,11 +295,6 @@
       "count": 1
     }
   },
-  "agent/src/routes/logs.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    }
-  },
   "agent/src/routes/stacks.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
@@ -470,7 +450,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 11
+      "count": 10
     },
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -1282,12 +1262,6 @@
   },
   "src/hooks/__tests__/useContainerLogs.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
@@ -1440,14 +1414,6 @@
       "count": 3
     }
   },
-  "src/hooks/useContainerLogs.ts": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "react-hooks/refs": {
-      "count": 1
-    }
-  },
   "src/hooks/useContainerTerminal.ts": {
     "react-hooks/refs": {
       "count": 1
@@ -1488,9 +1454,6 @@
     }
   },
   "src/hooks/useXtermSetup.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
@@ -2126,11 +2089,6 @@
       "count": 3
     },
     "no-console": {
-      "count": 1
-    }
-  },
-  "src/lib/docker/log-stream-registry.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     }
   },
