@@ -36,8 +36,8 @@ const IconCell = memo(function IconCell({ slug, selected, onSelect }: { slug: st
     <button
       type="button"
       onClick={() => onSelect(slug)}
-      className={`flex flex-col items-center p-2 rounded-md cursor-pointer hover:bg-blue-500/10 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-        selected ? 'bg-blue-500/20 ring-1 ring-blue-500' : ''
+      className={`flex flex-col items-center p-2 rounded-md cursor-pointer hover:bg-primary/10 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+        selected ? 'bg-primary/20 ring-1 ring-primary' : ''
       }`}
     >
       <div className="relative w-8 h-8">

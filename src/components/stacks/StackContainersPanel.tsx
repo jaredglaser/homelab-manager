@@ -175,7 +175,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
               className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-accent group"
             >
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${container.status === 'running' ? 'bg-green-500' : 'bg-red-500'}`}
+                className={`w-2 h-2 rounded-full shrink-0 ${container.status === 'running' ? 'bg-indicator-active' : 'bg-destructive'}`}
                 aria-label={`status: ${container.status}`}
               />
               <span className="font-medium text-sm truncate min-w-0">{container.name}</span>

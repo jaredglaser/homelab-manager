@@ -156,7 +156,7 @@ export interface DockerHostRowProps {
   onFinishSetup: () => void
 }
 
-const FEEDBACK_COLOR: Record<AgentRowFeedback['severity'], string> = {
+const FEEDBACK_TONE_CLASS: Record<AgentRowFeedback['severity'], string> = {
   error: 'text-destructive',
   success: 'text-success',
   warning: 'text-warning',
@@ -253,7 +253,7 @@ export default function DockerHostRow({
         </div>
       </div>
       {feedback && (
-        <p role="status" aria-live="polite" className={cn('mt-1.5 text-xs wrap-anywhere', FEEDBACK_COLOR[feedback.severity])}>
+        <p role="status" aria-live="polite" className={cn('mt-1.5 text-xs wrap-anywhere', FEEDBACK_TONE_CLASS[feedback.severity])}>
           {feedback.message}
         </p>
       )}

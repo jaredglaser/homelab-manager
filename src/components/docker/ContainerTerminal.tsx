@@ -87,17 +87,17 @@ export default memo(function ContainerTerminal({
         </div>
       )}
       {frozen && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/40 rounded-sm">
+        <div className="absolute inset-0 flex items-center justify-center bg-scrim/40 rounded-sm">
           <p className="text-sm text-(--text-disabled)">Container stopped</p>
         </div>
       )}
       {error && !frozen && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/30 rounded-sm">
+        <div className="absolute inset-0 flex items-center justify-center bg-scrim/30 rounded-sm">
           <p className="text-sm text-destructive">{error.message}</p>
         </div>
       )}
       {sessionEnded && !frozen && !error && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 rounded-sm gap-3">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-scrim/40 rounded-sm gap-3">
           <p className="text-sm text-(--text-disabled)">Session ended</p>
           <Button size="sm" variant="outline" onClick={reconnect}>
             Reconnect

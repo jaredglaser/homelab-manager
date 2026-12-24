@@ -1,6 +1,6 @@
 # Claude Code cloud environment
 
-How to set up a [Claude Code cloud environment](https://code.claude.com/docs/en/cloud-environments) that can run this repo's tests, end-to-end checks and local stack. The `orchestrate` skill (`.claude/skills/orchestrate/`) assumes this setup.
+How to set up a [Claude Code cloud environment](https://code.claude.com/docs/en/cloud-environments) that can run this repo's tests, end-to-end checks and local stack. The `orchestrate` skill ([`.claude/skills/orchestrate/`](../.claude/skills/orchestrate/)) assumes this setup.
 
 ## Environment settings
 
@@ -31,14 +31,14 @@ REPO=/home/claude/homelab-manager
 exit 0
 ```
 
-`scripts/cloud/setup.sh` runs the start script below, pulls the images in `docker-compose.local.yml`, and prepares the base images for builds.
+[`scripts/cloud/setup.sh`](../scripts/cloud/setup.sh) runs the start script below, pulls the images in [`docker-compose.local.yml`](../docker-compose.local.yml), and prepares the base images for builds.
 
 ## What is cached and what is not
 
 The setup script runs when the environment's cache is built: on the first session, after the script or the allowed hosts change, and about weekly. Later sessions start from a snapshot of the disk.
 
 - **Kept:** the pinned Bun, Bun's package cache, pulled images.
-- **Not kept:** running processes. `scripts/cloud/session-start.sh` starts `dockerd`, puts Bun on the pin and installs dependencies when they are missing or older than the lockfile, then prints one status line. The SessionStart hook in `.claude/settings.json` runs it. A session with more than one repository attached starts in their parent directory and does not load repo hooks, so run the script first there, from any directory. The `orchestrate` skill runs it as its first step.
+- **Not kept:** running processes. [`scripts/cloud/session-start.sh`](../scripts/cloud/session-start.sh) starts `dockerd`, puts Bun on the pin and installs dependencies when they are missing or older than the lockfile, then prints one status line. The SessionStart hook in [`.claude/settings.json`](../.claude/settings.json) runs it. A session with more than one repository attached starts in their parent directory and does not load repo hooks, so run the script first there, from any directory. The `orchestrate` skill runs it as its first step.
 - **Possibly stale:** the clone the setup script made. Sessions work in their own fresh checkout.
 
 ## Checking a box
@@ -51,7 +51,7 @@ It reports the Bun pin, whether Docker is running, which stack images are cached
 
 ## Building images
 
-The box reaches the network only through a proxy that re-signs TLS, so builds go through `scripts/cloud/docker.sh`. It takes the base images from `mirror.gcr.io`, adds the proxy's certificate to the local `oven/bun` tag, and gives build steps the proxy. The Dockerfiles stay unchanged.
+The box reaches the network only through a proxy that re-signs TLS, so builds go through [`scripts/cloud/docker.sh`](../scripts/cloud/docker.sh). It takes the base images from `mirror.gcr.io`, adds the proxy's certificate to the local `oven/bun` tag, and gives build steps the proxy. The Dockerfiles stay unchanged.
 
 ```bash
 bash scripts/cloud/docker.sh build -t hlm-agent ./agent
@@ -66,7 +66,7 @@ bash scripts/cloud/docker.sh compose up -d --build   # the local stack, manageme
 | `run` | Lint rules on fixtures, scripts, a spawned agent entrypoint |
 | `e2e` | `bun run e2e:build:app`, serve it, Playwright on the installed Chrome (`channel: 'chrome'`, `--no-sandbox`) |
 | `ci` | `gh api repos/jaredglaser/homelab-manager/commits/<sha>/check-runs` and the job logs |
-| `stack` | `docker-compose.local.yml` with the management and oidc profiles. Needs Docker running and the images cached or pullable |
+| `stack` | [`docker-compose.local.yml`](../docker-compose.local.yml) with the management and oidc profiles. Needs Docker running and the images cached or pullable |
 
 ## Limits
 

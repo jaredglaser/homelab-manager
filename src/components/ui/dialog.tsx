@@ -33,7 +33,7 @@ function DialogContent({ className, children, ref, ...props }: ComponentProps<ty
     <DialogPrimitive.Portal>
       <DialogPrimitive.Backdrop
         data-slot="dialog-backdrop"
-        className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
+        className="fixed inset-0 z-50 bg-scrim/50 transition-opacity duration-150 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0"
       />
       <DialogPrimitive.Popup
         ref={popupRef}
