@@ -507,14 +507,12 @@ describe('subscribe: stream reconnect', () => {
       }
 
       // A new subscriber should be able to start fresh
-      let getEventsCallsBefore = docker.getEvents.mock.calls.length;
       const docker2 = makeDocker([], new EventEmitter());
       const unsub2 = await subscribe(docker2 as any, () => {});
       unsub2();
 
       // The fresh broadcaster (reset by unsub cleanup) should call getEvents again
       expect(docker2.getEvents.mock.calls.length).toBeGreaterThanOrEqual(1);
-      void getEventsCallsBefore;
     } finally {
       globalThis.setTimeout = originalSetTimeout;
     }

@@ -118,7 +118,7 @@ interface WorkflowStep {
 const workflow = Bun.YAML.parse(read(WORKFLOW)) as { jobs?: Record<string, { steps?: WorkflowStep[] } | undefined> };
 const jobs = workflow.jobs ?? {};
 
-const BUILD_ACTION = /^docker\/build-push-action@/;
+const BUILD_ACTION = 'docker/build-push-action@';
 const ROOT_CONTEXT = new Set(['.', './', '${{github.workspace}}', '${{github.workspace}}/']);
 const STEP_OUTPUT = /\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}/;
 
@@ -209,7 +209,7 @@ function buildProblems(build: ImageBuild): string[] {
 
 const builds: ImageBuild[] = Object.entries(jobs).flatMap(([job, definition]) =>
   (definition?.steps ?? [])
-    .filter((step) => step.uses !== undefined && BUILD_ACTION.test(step.uses))
+    .filter((step) => step.uses?.startsWith(BUILD_ACTION))
     .map((step) => ({ job, kind: classify(contextOf(step)), step })),
 );
 
@@ -288,7 +288,7 @@ describe('agent image channel', () => {
 
 function localCopySources(dockerfile: string): string[] {
   return [...dockerfile.matchAll(/^COPY\s+((?:--\S+\s+)*)(\S+)\s/gm)]
-    .filter((m) => !/--from=/.test(m[1]))
+    .filter((m) => !m[1].includes('--from='))
     .map((m) => m[2]);
 }
 
