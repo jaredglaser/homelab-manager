@@ -686,7 +686,7 @@ describe('StackEditorForm', () => {
 
   it('does not consume the gate on an in_progress trigger ack, leaving the terminal toast to the stream', async () => {
     const { deployToastGate } = await import('@/lib/stacks/deploy-outcome-toast');
-    mockTriggerDeploy.mockImplementation(() => Promise.resolve({ deployId: 810001, status: 'in_progress', logs: 'Image update started' }));
+    mockTriggerDeploy.mockImplementation(() => Promise.resolve({ deployId: 810001, status: 'in_progress' as DeployStatus, logs: 'Image update started' }));
     await renderForm();
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
@@ -699,7 +699,7 @@ describe('StackEditorForm', () => {
 
   it('never touches the gate on an in_progress approve ack, leaving the terminal toast to the stream', async () => {
     const { deployToastGate } = await import('@/lib/stacks/deploy-outcome-toast');
-    mockResumeDeploy.mockImplementation(() => Promise.resolve({ deployId: 810002, status: 'in_progress', logs: 'Image update started' }));
+    mockResumeDeploy.mockImplementation(() => Promise.resolve({ deployId: 810002, status: 'in_progress' as DeployStatus, logs: 'Image update started' }));
     await renderForm();
     fireEvent.click(screen.getByRole('tab', { name: /Deploys/ }));
 
