@@ -32,7 +32,7 @@ export async function overrideServerFn(
         __mockServerFnOverrides?: Record<string, unknown>;
       };
       w.__mockServerFnOverrides = w.__mockServerFnOverrides ?? {};
-      w.__mockServerFnOverrides[name] = value;
+      w.__mockServerFnOverrides[name as string] = value;
     },
     [functionName, result] as const,
   );

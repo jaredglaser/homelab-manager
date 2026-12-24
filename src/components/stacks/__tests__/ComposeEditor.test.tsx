@@ -289,7 +289,7 @@ describe('ComposeEditor component', () => {
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = mock(() => Promise.resolve());
-    queryClient.invalidateQueries = invalidateSpy;
+    queryClient.invalidateQueries = invalidateSpy as typeof queryClient.invalidateQueries;
 
     const { default: ComposeEditor } = await import('../ComposeEditor');
     render(
