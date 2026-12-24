@@ -722,9 +722,7 @@ export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: B
   }
 }
 
-export interface RowCountSnapshot {
-  [label: string]: number;
-}
+export type RowCountSnapshot = Record<string, number>;
 
 export async function captureRowCounts(pool: Pool): Promise<RowCountSnapshot> {
   const snapshot: RowCountSnapshot = {};

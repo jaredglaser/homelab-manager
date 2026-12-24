@@ -17,9 +17,7 @@ mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-mana
   buildSessionManager: mockBuildSessionManager,
   resetSessionManagerState: () => {},
   // Full shape kept so mock.module leaking into other files still compiles.
-  SessionManager: class MockSessionManager {
-    constructor() {}
-  },
+  SessionManager: function MockSessionManager() {},
 }));
 
 function makeUser(overrides?: Partial<AuthUser>): AuthUser {

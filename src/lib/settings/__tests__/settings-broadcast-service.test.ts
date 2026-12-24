@@ -46,7 +46,7 @@ describe('SettingsBroadcastService', () => {
   beforeEach(() => {
     stored.clear();
     stored.set('theme', 'dark');
-    harness = setup<void>({
+    harness = setup({
       loadAllSettings: () => Promise.resolve(new Map(stored)),
       loadSingleSetting: (key) => Promise.resolve(stored.get(key) ?? null),
     });
@@ -58,7 +58,7 @@ describe('SettingsBroadcastService', () => {
 
   it('listens on settings_change before it loads the settings it sends a new subscriber', async () => {
     let listenedAtLoad: string[] = [];
-    const { service, current } = setup<void>({
+    const { service, current } = setup({
       loadAllSettings: () => {
         listenedAtLoad = current().listened();
         return Promise.resolve(new Map([['theme', 'dark']]));
@@ -132,7 +132,7 @@ describe('SettingsBroadcastService', () => {
   it('sends a change that arrives during the reload after the reloaded settings, so the reload cannot overwrite it', async () => {
     const loads: ((settings: Map<string, string>) => void)[] = [];
     let changeRead = false;
-    const { service, connections } = setup<void>({
+    const { service, connections } = setup({
       loadAllSettings: () => new Promise((resolve) => loads.push(resolve)),
       loadSingleSetting: () => Promise.resolve('light').finally(() => {
         changeRead = true;

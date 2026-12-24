@@ -42,7 +42,7 @@ function getActionLabel(record: StackDeployRecord): string {
   return ACTION_LABEL[record.action];
 }
 
-const ROLLBACK_ELIGIBLE: Set<DeployStatus> = new Set(['succeeded', 'no_change']);
+const ROLLBACK_ELIGIBLE = new Set<DeployStatus>(['succeeded', 'no_change']);
 
 // A role-blocked action button never runs its onClick, and its reason popup is portaled but still bubbles through React, so neither can stop the click from toggling the row.
 function isFromRowAction(event: SyntheticEvent): boolean {

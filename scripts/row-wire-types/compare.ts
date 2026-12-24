@@ -133,7 +133,7 @@ export function compareObservations(
       findings.push(...compareField({ file: observed.file, line: observed.line, rowType: observed.rowType }, field, slot, requiredInAll));
     }
     for (const field of observed.rowFields) {
-      if (!observed.fields.has(field.name) && !/^\[/.test(field.name)) {
+      if (!observed.fields.has(field.name) && !field.name.startsWith('[')) {
         findings.push({ verdict: 'never-returned', file: observed.file, line: observed.line, rowType: observed.rowType, field: field.name, declared: field.type, detail: 'declared but no projection of this row type returns it' });
       }
     }

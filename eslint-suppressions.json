@@ -158,9 +158,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
-    },
-    "prefer-const": {
-      "count": 1
     }
   },
   "agent/src/lib/__tests__/jwt-auth.test.ts": {
@@ -1376,9 +1373,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/hooks/__tests__/useZfsNodes.test.tsx": {
@@ -1618,9 +1612,6 @@
   "src/lib/clients/__tests__/agent-http.test.ts": {
     "@typescript-eslint/await-thenable": {
       "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/lib/clients/__tests__/database-client.test.ts": {
@@ -2272,9 +2263,6 @@
     }
   },
   "src/lib/image-updates/registry-client.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "@typescript-eslint/return-await": {
       "count": 4
     }
@@ -2613,16 +2601,10 @@
     }
   },
   "src/lib/stream-utils.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
     "@typescript-eslint/no-explicit-any": {
       "count": 5
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {

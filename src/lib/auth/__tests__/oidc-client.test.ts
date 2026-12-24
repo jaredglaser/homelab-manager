@@ -43,8 +43,7 @@ function makeResponse(body: unknown, status = 200): Response {
 }
 
 function makeDiscoveryFetch(extraHandlers?: Record<string, () => Response>): FetchFn {
-  return asFetch(async (input, init) => {
-    void init;
+  return asFetch(async (input) => {
     const url = input.toString();
 
     if (url === DISCOVERY_URL) {
