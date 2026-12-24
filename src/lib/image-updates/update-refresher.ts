@@ -98,8 +98,6 @@ export class ImageUpdateRefresher {
       console.error('[image-updates] container snapshot has no compose containers; skipping the refresh and keep-list cleanup');
       return { checked: 0, changed: 0, failed: 0 };
     }
-    const rows = await this.deps.repo.getAll();
-    const byKey = new Map(rows.map((row) => [row.host + '/' + row.stack + '/' + row.image, row]));
     const now = new Date();
 
     let checked = 0;
@@ -108,7 +106,9 @@ export class ImageUpdateRefresher {
     const changedEvents: ImageUpdateChangedEvent[] = [];
 
     for (const group of groups) {
-      const prior = byKey.get(group.host + '/' + group.stack + '/' + group.image) ?? null;
+      // Read per image: a manual check can store and announce a result while this loop runs.
+      const rows = await this.deps.repo.getByStack(group.host, group.stack);
+      const prior = rows.find((row) => row.image === group.image) ?? null;
       const outcome = await checkAndPersistImage(group, prior, this.deps.repo, now);
       if (outcome.summary.error !== null) {
         failed++;
