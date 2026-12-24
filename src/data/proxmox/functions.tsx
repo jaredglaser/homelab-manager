@@ -27,7 +27,7 @@ export type { SaveProxmoxConnectionResult, TestProxmoxConnectionResult } from '@
  * Fetch historical Proxmox stats rows from the database.
  * Used by useTimeSeriesStream to preload data before live streaming begins.
  */
-export const getHistoricalProxmoxStats = createServerFn()
+export const getHistoricalProxmoxStats = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .validator(getHistoricalProxmoxStatsSchema)
   .handler(async ({ context, data }): Promise<ProxmoxStatsRow[]> => {
@@ -49,7 +49,7 @@ async function loadConnectionDeps(pool: Pool): Promise<ProxmoxConnectionDeps> {
   return createProxmoxConnectionDeps(pool, await loadMasterKeyring());
 }
 
-export const listProxmoxConnections = createServerFn()
+export const listProxmoxConnections = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .handler(async ({ context }): Promise<ProxmoxConnectionSummary[]> => {
     return await handleListProxmoxConnections(await loadConnectionDeps(context.pool));

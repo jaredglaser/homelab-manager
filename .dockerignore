@@ -10,6 +10,7 @@ dist
 .tanstack
 e2e-build
 THIRD-PARTY-NOTICES.txt
+license-report.json
 
 # Development files
 .git

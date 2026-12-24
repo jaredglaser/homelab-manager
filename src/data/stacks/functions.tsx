@@ -33,7 +33,7 @@ import type { ManualCheckResult } from '@/lib/image-updates/manual-check';
  * List all stacks from the manifest with their current sync status.
  * Reads the manifest via isomorphic-git, cross-references deploy_history for status.
  */
-export const listStacks = createServerFn()
+export const listStacks = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .handler(async (): Promise<StackSummary[]> => {
     const { getStackSummaries } = await import('@/lib/stacks/stack-service');
@@ -43,7 +43,7 @@ export const listStacks = createServerFn()
 /**
  * Get full detail for a single stack, including compose file content and variables.
  */
-export const getStackDetail = createServerFn()
+export const getStackDetail = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .validator(getStackDetailSchema)
   .handler(async ({ data }): Promise<StackDetail | null> => {
@@ -109,7 +109,7 @@ export const resolveDrift = createServerFn({ method: 'POST' })
 /**
  * Get deploy history for a stack.
  */
-export const getDeployHistory = createServerFn()
+export const getDeployHistory = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .validator(getDeployHistorySchema)
   .handler(async ({ data }): Promise<StackDeployRecord[]> => {
@@ -122,7 +122,7 @@ export const getDeployHistory = createServerFn()
  * After a successful commit, ensures DB secret entries exist for all detected variables.
  * Returns warnings if the secrets store is unavailable; the save itself still succeeds.
  */
-export const saveComposeFile = createServerFn()
+export const saveComposeFile = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .validator(saveComposeFileSchema)
   .handler(async ({ data }): Promise<{ commitSha: string; warnings?: string[] }> => {
@@ -293,7 +293,7 @@ export const ensureVariablesExist = createServerFn({ method: 'POST' })
     );
   });
 
-export const getImageUpdateInfo = createServerFn()
+export const getImageUpdateInfo = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .validator(getImageUpdateInfoSchema)
   .handler(async ({ data }): Promise<ImageUpdateSummary[]> => {
@@ -301,7 +301,7 @@ export const getImageUpdateInfo = createServerFn()
     return getImageUpdateSummaries(data.stack, data.host);
   });
 
-export const getImageChangelog = createServerFn()
+export const getImageChangelog = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .validator(getImageChangelogSchema)
   .handler(async ({ data }): Promise<ImageChangelog> => {

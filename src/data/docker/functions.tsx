@@ -15,7 +15,7 @@ import {
 /**
  * Get historical Docker stats (wide rows) for preloading.
  */
-export const getHistoricalDockerStats = createServerFn()
+export const getHistoricalDockerStats = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .validator(getHistoricalDockerStatsSchema)
   .handler(async ({ context, data }): Promise<DockerStatsRow[]> => {
@@ -38,7 +38,7 @@ export const getHistoricalDockerStats = createServerFn()
  * { iconSlug, serviceKeyEntity } for use in the live dashboard.
  * Icons are stored under the service_key entity so they survive container recreation.
  */
-export const getDockerEntityIcons = createServerFn()
+export const getDockerEntityIcons = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .handler(async ({ context }): Promise<Record<string, { iconSlug: string | null; serviceKeyEntity: string }>> => {
     try {
@@ -55,7 +55,7 @@ export const getDockerEntityIcons = createServerFn()
     }
   });
 
-export const getContainerHistory = createServerFn()
+export const getContainerHistory = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .validator(getContainerHistorySchema)
   .handler(async ({ context, data }): Promise<DockerStatsRow[]> => {
@@ -136,7 +136,7 @@ export const controlContainer = createServerFn({ method: 'POST' })
     }
   });
 
-export const updateContainerIcon = createServerFn()
+export const updateContainerIcon = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator'), databaseMiddleware])
   .validator(updateContainerIconSchema)
   .handler(async ({ context, data }): Promise<void> => {
@@ -148,7 +148,7 @@ export const updateContainerIcon = createServerFn()
     await repo.upsertEntityMetadata(data.serviceKeyEntity, 'icon', data.iconSlug);
   });
 
-export const clearContainerIcon = createServerFn()
+export const clearContainerIcon = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator'), databaseMiddleware])
   .validator(clearContainerIconSchema)
   .handler(async ({ context, data }): Promise<void> => {

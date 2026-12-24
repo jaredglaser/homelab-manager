@@ -12,7 +12,7 @@ import { hashGitToken } from '@/lib/git/git-token-auth';
 import { createGitTokenSchema } from '@/data/git-tokens.schemas';
 
 /** Creates a git token. The raw token is returned once and never stored in plaintext. */
-export const createGitToken = createServerFn()
+export const createGitToken = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .validator(createGitTokenSchema)
   .handler(async ({ data, context }): Promise<{ token: string }> => {
@@ -39,7 +39,7 @@ export const createGitToken = createServerFn()
  * List git tokens. Admins see all users' tokens. Operators see only their own.
  * Does not return encrypted values.
  */
-export const listGitTokens = createServerFn()
+export const listGitTokens = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .handler(async ({ context }) => {
     const dbConfig = loadDatabaseConfig();
@@ -61,7 +61,7 @@ export const listGitTokens = createServerFn()
 /**
  * Revoke a git token by ID. Admins may revoke any token. Operators may revoke only their own.
  */
-export const revokeGitToken = createServerFn()
+export const revokeGitToken = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .validator(z.object({ tokenId: z.number() }))
   .handler(async ({ data, context }): Promise<void> => {
