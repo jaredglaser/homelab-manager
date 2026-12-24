@@ -180,7 +180,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
                   <span className="font-medium text-sm truncate">{container.name}</span>
                   {container.status !== 'running' && <span className="opacity-50 text-xs">{container.status}</span>}
                 </div>
-                <span className="opacity-30 text-xs truncate hidden grow basis-0 max-w-max md:block">{container.image}</span>
+                <span className="opacity-30 text-xs truncate hidden grow shrink-0 basis-12 max-w-max md:block">{container.image}</span>
                 <ContainerPortsMountsInline ports={container.ports} mounts={container.mounts} />
 
                 <div className="ml-auto flex items-center gap-0.5 max-md:-ml-2 max-md:w-full">

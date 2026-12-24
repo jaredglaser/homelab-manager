@@ -317,6 +317,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
       if (pendingConfirmAction.action === 'update') {
         runUpdateCheckGate()
       } else {
+        skipUpdateCheckRef.current = null
         deployMutation.mutate(pendingConfirmAction)
       }
     }

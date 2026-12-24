@@ -53,6 +53,24 @@ test('on a wide screen the bar, a container and a deploy each keep to one line',
   expect(1280 - bar[3].right).toBe(bar[0].left);
 });
 
+test('at 768 px the ports wrap before the image or the name of a container is cut away', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 720 });
+  await openStackTab(page, 'plex', 'Containers');
+  const image = page.getByText('plexinc/pms-docker:latest');
+  await image.evaluate((el) => { el.textContent = 'registry.example.com/a-long-image-name/'.repeat(3); });
+  await page.getByText('32400->32400/tcp').evaluate((el) => { el.after(el.cloneNode(true), el.cloneNode(true), el.cloneNode(true)); });
+  const name = await page.getByText('plex', { exact: true }).last().elementHandle();
+  const missing = await name.evaluate((el) => {
+    el.textContent = 'a-container-name-of-forty-characters-abc';
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getBoundingClientRect().width - el.getBoundingClientRect().width;
+  });
+  expect(missing).toBeLessThan(0.05);
+  await name.evaluate((el) => { el.textContent = 'a-very-long-name-'.repeat(8); });
+  expect((await boxes(page.getByText('registry.example.com')))[0].width).toBeGreaterThanOrEqual(48);
+});
+
 test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
   let started = 0;
   page.on('request', (request) => {
@@ -60,19 +78,19 @@ test('a teardown starts only after its dialog is confirmed', async ({ page }) =>
   });
   await page.goto('/stacks/traefik');
   const teardown = page.getByRole('button', { name: 'Teardown', exact: true });
-  const dialog = page.getByRole('alertdialog', { name: 'Tear down traefik?' });
+  const dialog = page.getByRole('alertdialog', { name: 'Tear down traefik?', exact: true });
 
   await teardown.click();
-  await expect(dialog.getByText('This stops and removes the containers of this stack on nas01. The compose file, the secrets and named volumes stay. Deploy brings the stack back.')).toBeVisible();
+  await expect(dialog.getByText('This stops and removes the containers of this stack on nas01. The compose file, the secrets and named volumes stay. Deploy brings the stack back.', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await teardown.click();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(started).toBe(0);
 
   await teardown.click();
-  await dialog.getByRole('button', { name: 'Teardown' }).click();
+  await dialog.getByRole('button', { name: 'Teardown', exact: true }).click();
   await expect(page.locator('[data-sonner-toast]')).toHaveText('Teardown of nas01/traefik succeeded');
   expect(started).toBe(1);
 });

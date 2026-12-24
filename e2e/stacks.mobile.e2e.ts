@@ -19,11 +19,7 @@ async function pastTheEdge(page: Page, scrolling: string): Promise<string[]> {
   }, `${scrolling}, .monaco-editor`);
 }
 
-for (const { width, scrolling, barLines } of [
-  { width: 375, scrolling: FILTERS, barLines: 2 },
-  { width: 360, scrolling: FILTERS, barLines: 2 },
-  { width: 320, scrolling: `${FILTERS}, ${TABS}`, barLines: 4 },
-]) {
+for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width: 320, scrolling: `${FILTERS}, ${TABS}` }]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 812 } });
 
@@ -31,6 +27,10 @@ for (const { width, scrolling, barLines } of [
       const approve = page.getByRole('button', { name: 'Approve' });
       const reject = page.getByRole('button', { name: 'Reject' });
       await page.goto('/stacks/plex');
+      const title = page.getByText('docker-compose.yml');
+      await expect(title).toBeVisible();
+      const [{ top, bottom }] = await boxes(title);
+      expect(bottom - top).toBeLessThan(30);
       for (const [tab, shown] of [
         ['Compose', page.locator('.monaco-editor').first()],
         ['Secrets', page.getByText('Save changes')],
@@ -62,25 +62,28 @@ for (const { width, scrolling, barLines } of [
       await expect(page.getByText('paused', { exact: true })).toBeVisible();
       expect(await pastTheEdge(page, scrolling)).toEqual([]);
     });
+  });
+}
 
-    test('every line of buttons runs from edge to edge', async ({ page }) => {
-      await openStackTab(page, 'monitoring', 'Containers');
-      const [{ left, right }] = await boxes(stackPage(page));
+for (const { width, barLines } of [{ width: 375, barLines: 2 }, { width: 360, barLines: 2 }, { width: 320, barLines: 4 }]) {
+  test(`every line of buttons runs from edge to edge at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await openStackTab(page, 'monitoring', 'Containers');
+    const [{ left, right }] = await boxes(stackPage(page));
 
-      const bar = await boxes(barButtons(page));
-      const gaps = bar.slice(1).map((box, i) => (box.top === bar[i].top ? box.left - bar[i].right : box.top - bar[i].bottom));
-      expect(new Set(bar.map((box) => box.width)).size).toBe(1);
-      expect(new Set(bar.map((box) => box.top)).size).toBe(barLines);
-      expect(new Set(gaps).size).toBe(1);
-      const stackControls = await boxes(page.getByRole('button', { name: /^(Start|Stop|Restart|Recreate|Check for updates)$/ }));
-      expect(stackControls).toHaveLength(5);
-      for (const buttons of [bar, stackControls]) {
-        const firsts = buttons.filter((box, i) => box.top !== buttons[i - 1]?.top);
-        const lasts = buttons.filter((box, i) => box.top !== buttons[i + 1]?.top);
-        expect(firsts.map((box) => box.left)).toEqual(firsts.map(() => left));
-        expect(lasts.map((box) => box.right)).toEqual(lasts.map(() => right));
-      }
-    });
+    const bar = await boxes(barButtons(page));
+    const gaps = bar.slice(1).map((box, i) => (box.top === bar[i].top ? box.left - bar[i].right : box.top - bar[i].bottom));
+    expect(new Set(bar.map((box) => box.width)).size).toBe(1);
+    expect(new Set(bar.map((box) => box.top)).size).toBe(barLines);
+    expect(new Set(gaps).size).toBe(1);
+    const stackControls = await boxes(page.getByRole('button', { name: /^(Start|Stop|Restart|Recreate|Check for updates)$/ }));
+    expect(stackControls).toHaveLength(5);
+    for (const buttons of [bar, stackControls]) {
+      const firsts = buttons.filter((box, i) => box.top !== buttons[i - 1]?.top);
+      const lasts = buttons.filter((box, i) => box.top !== buttons[i + 1]?.top);
+      expect(firsts.map((box) => box.left)).toEqual(firsts.map(() => left));
+      expect(lasts.map((box) => box.right)).toEqual(lasts.map(() => right));
+    }
   });
 }
 

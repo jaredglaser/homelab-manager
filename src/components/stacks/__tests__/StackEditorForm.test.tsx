@@ -509,7 +509,10 @@ describe('StackEditorForm', () => {
     expect(mockTriggerDeploy).not.toHaveBeenCalled();
   });
 
-  it('clears the stale-verdict confirmation when a deploy action runs in between', async () => {
+  it.each([
+    ['deploy', ['action-deploy']],
+    ['teardown', ['action-teardown', 'Teardown']],
+  ])('clears the stale-verdict confirmation when a %s runs in between', async (action, presses) => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
@@ -525,8 +528,10 @@ describe('StackEditorForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-deploy' })); });
-    await waitFor(() => expect((mockTriggerDeploy.mock.calls[0][0] as { data: { action: string } }).data.action).toBe('deploy'));
+    for (const name of presses) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    }
+    await waitFor(() => expect((mockTriggerDeploy.mock.calls[0][0] as { data: { action: string } }).data.action).toBe(action));
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockCheckImageUpdates).toHaveBeenCalledTimes(2));
@@ -681,7 +686,7 @@ describe('StackEditorForm', () => {
 
   it('does not consume the gate on an in_progress trigger ack, leaving the terminal toast to the stream', async () => {
     const { deployToastGate } = await import('@/lib/stacks/deploy-outcome-toast');
-    mockTriggerDeploy.mockImplementation(() => Promise.resolve({ deployId: 810001, status: 'in_progress' as DeployStatus, logs: 'Image update started' }));
+    mockTriggerDeploy.mockImplementation(() => Promise.resolve({ deployId: 810001, status: 'in_progress', logs: 'Image update started' }));
     await renderForm();
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
@@ -694,7 +699,7 @@ describe('StackEditorForm', () => {
 
   it('never touches the gate on an in_progress approve ack, leaving the terminal toast to the stream', async () => {
     const { deployToastGate } = await import('@/lib/stacks/deploy-outcome-toast');
-    mockResumeDeploy.mockImplementation(() => Promise.resolve({ deployId: 810002, status: 'in_progress' as DeployStatus, logs: 'Image update started' }));
+    mockResumeDeploy.mockImplementation(() => Promise.resolve({ deployId: 810002, status: 'in_progress', logs: 'Image update started' }));
     await renderForm();
     fireEvent.click(screen.getByRole('tab', { name: /Deploys/ }));
 
