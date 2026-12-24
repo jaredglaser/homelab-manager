@@ -104,7 +104,7 @@ flowchart LR
 6. Stats are **inserted** into TimescaleDB wide hypertables
 7. **StatsPollService** runs one `setInterval(1s)` per source (docker, zfs, proxmox), querying for new rows using seq-based cursors and broadcasting results to the WebSocket topic adapters behind `stats:*`
 8. **One WebSocket at `/api/mux`** (`server/routes/api/mux.ts`) carries every live topic: `inventory`, `agent-inventory`, `settings`, `user-settings`, `stack-status`, `image-updates`, `proxmox-state` (control class), `stats:docker|zfs|proxmox`, and `logs:<host>/<containerId>` (bulk class). Multiple browser tabs share the same connection and the same poll - only 1 DB query/sec per source
-9. **Subscribe protocol** - the client sends `{ type: 'sub' | 'unsub', ref, topics }`; each command is answered by one `{ type: 'ack', ref, ok }` (with `error`/`code` on rejection), and topic data arrives as `{ type: 'event', topic, kind, payload }` with `kind` of `data`, `backlog_start`, `backlog_done`, `stream_end`, `error`, or `dropped`. Re-subscribing a topic restarts its adapter and re-delivers initial state (snapshots or log backlog) - that is the resync mechanism; after every reconnect the client re-sends its full topic set. Bulk frames are shed under socket backpressure and reported as `dropped` counts, and a session holds at most 250 topics (circuit breaker)
+9. **Subscribe protocol** - the client sends `{ type: 'sub' | 'unsub', ref, topics }`; each command is answered by one `{ type: 'ack', ref, ok }` (with `error`/`code` on rejection), and topic data arrives as `{ type: 'event', topic, kind, payload }` with `kind` of `data`, `backlog_start`, `backlog_done`, `stream_end` (nothing more until the topic is subscribed again), `error`, or `dropped`. Re-subscribing a topic restarts its adapter and re-delivers initial state (snapshots or log backlog) - that is the resync mechanism; after every reconnect the client re-sends its full topic set. Bulk frames are shed under socket backpressure and reported as `dropped` counts, and a session holds at most 250 topics (circuit breaker)
 10. The **`useTimeSeriesStream` hook** preloads history via REST, then merges topic updates into a time-windowed buffer with stale detection; shed frames surface as gap markers
 11. **Virtualized tables** render via the shared `DataTable` component (CSS Grid + conditional `useVirtualizer`). Tables under 150 rows use `contentVisibility: 'auto'` so the browser natively skips layout/paint for off-screen rows while preserving Collapse animations on nested detail panels (which break under virtualization); larger tables enable contained virtualization. Per-entity stale indicators highlight hosts that stop reporting
 
@@ -193,7 +193,7 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 | GET | `/info` | Agent version, the image reference and tag the agent runs, and Docker capability detail (authenticated) |
 | GET | `/auth/verify` | JWT verification |
 | GET | `/stats/stream` | SSE container stats with pre-computed metrics |
-| GET | `/logs/:containerId` | SSE container log streaming (backlog + live phases) |
+| GET | `/logs/:containerId` | SSE container log streaming: the last 200 lines, then live lines. The stream stays open when the container stops and follows its next run, until the container is removed |
 | GET | `/containers/events` | SSE container inventory stream |
 | POST | `/containers/:containerId/start` | Start a container |
 | POST | `/containers/:containerId/stop` | Stop a container |

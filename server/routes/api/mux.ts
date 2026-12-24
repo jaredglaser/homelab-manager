@@ -1,6 +1,8 @@
 import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
-import { agentFetch, isTlsUrl, missingPinMessage } from '../../../src/lib/clients/agent-http';
+import { zLogErrorFrame } from '../../../agent/src/types/protocol';
+import { agentFetch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
+import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import type { AuthUser } from '../../../src/lib/auth/types';
 import type { MuxDropPolicyConfig, MuxWriteQueue } from '../../../src/lib/mux/drop-policy';
@@ -16,7 +18,8 @@ const AGENT_INVENTORY_TOPIC = 'agent-inventory';
 const IMAGE_UPDATES_TOPIC = 'image-updates';
 const PROXMOX_STATE_TOPIC = 'proxmox-state';
 export const MAX_PENDING_FRAMES = 64;
-const LOGS_DEGRADED_MESSAGE = 'Agent unreachable, retrying in the background';
+export const LOGS_DEGRADED_MESSAGE = 'Agent unreachable, retrying in the background';
+export const LOGS_UNREADABLE_MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
 
 type EmitFrame = (frame: MuxFrameBody) => void;
 /** `user` is the session's authenticated user, never a value the client sent. */
@@ -73,6 +76,7 @@ function startTopic(session: MuxSession, topic: string, adapter: TopicAdapter): 
       console.error('[mux-ws] topic adapter failed:', err instanceof Error ? err.message : String(err), { topic });
       if (session.topics.get(topic)?.controller === controller) {
         emit({ topic, kind: 'error', payload: { message: 'Stream failed to start', gone: true } });
+        emit({ topic, kind: 'stream_end', payload: {} });
         stopTopic(session, topic);
       }
     });
@@ -204,6 +208,11 @@ function isAborted(signal: AbortSignal): boolean {
 }
 
 async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
+  await streamLogs(topic, emit, signal);
+  if (!isAborted(signal)) emit({ topic, kind: 'stream_end', payload: {} });
+}
+
+async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
   const { parseLogsTopic } = await import('../../../src/lib/mux/protocol');
   const parsed = parseLogsTopic(topic);
   if (!parsed) {
@@ -259,15 +268,34 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
     return;
   }
 
-  const jwt = await signAgentJwt(privateKey, host);
   const agentUrl = `${managedHost.agentUrl}/logs/${encodeURIComponent(containerId)}`;
 
   let attempt = 0;
-  let degraded = false;
-  for (;;) {
-    if (isAborted(signal)) return;
-    attempt++;
+  let lastOutage: string | null = null;
+  const loggedCauses = new Set<string>();
+  const showError = (message: string): void => emit({ topic, kind: 'error', payload: { message, gone: false } });
+  const reportOutage = (message: string, rawCause: string): void => {
+    if (message !== lastOutage) showError(message);
+    lastOutage = message;
+    const cause = singleLine(rawCause);
+    if (loggedCauses.has(cause)) return;
+    loggedCauses.add(cause);
+    console.error(`[mux-ws] log upstream degraded: ${cause}`, { host, containerId });
+  };
+
+  while (!isAborted(signal)) {
+    const startedAt = Date.now();
+    let replayStarted = false;
+    const show = (frame: MuxFrameBody): void => {
+      if (!replayStarted) emit({ topic, kind: 'backlog_start', payload: {} });
+      replayStarted = true;
+      lastOutage = null;
+      loggedCauses.clear();
+      emit(frame);
+    };
     try {
+      const jwt = await signAgentJwt(privateKey, host);
+      if (isAborted(signal)) return;
       const agentResponse = await agentFetch(agentUrl, {
         headers: { Authorization: 'Bearer ' + jwt },
         signal,
@@ -277,71 +305,47 @@ async function logsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal):
       if (!agentResponse.ok || !agentResponse.body) {
         throw new Error(`Agent request failed with status ${agentResponse.status}`);
       }
-      degraded = false;
-      emit({ topic, kind: 'backlog_start', payload: {} });
-      await pipeAgentSse(agentResponse.body, topic, emit, signal);
-      return;
+      for await (const { event, data } of readAgentSse(agentResponse.body)) {
+        if (isAborted(signal)) return;
+        if (event === 'stream_end') return;
+        if (event === 'error') {
+          const frame = zLogErrorFrame.safeParse(parseJson(data));
+          if (frame.data?.gone) {
+            showError(frame.data.error);
+            return;
+          }
+          reportOutage(LOGS_UNREADABLE_MESSAGE, `the agent answered: ${frame.data?.error ?? data}`);
+        } else if (event === 'backlog_done') {
+          show({ topic, kind: 'backlog_done', payload: {} });
+        } else if (event === 'message') {
+          const payload = parseJson(data);
+          if (payload !== undefined) show({ topic, kind: 'data', payload });
+        }
+      }
     } catch (err) {
       if (isAborted(signal)) return;
-      if (!degraded) {
-        degraded = true;
-        console.error('[mux-ws] log upstream degraded:', err instanceof Error ? err.message : String(err), { host, containerId });
-        emit({ topic, kind: 'error', payload: { message: LOGS_DEGRADED_MESSAGE, gone: false } });
-      }
-      const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, delay);
-        signal.addEventListener('abort', () => {
-          clearTimeout(timer);
-          resolve();
-        }, { once: true });
-      });
+      reportOutage(LOGS_DEGRADED_MESSAGE, err instanceof Error ? err.message : String(err));
     }
+    attempt = Date.now() - startedAt > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
+    const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
+    await abortableSleep(delay, signal).catch(() => undefined);
   }
 }
 
-async function pipeAgentSse(
-  body: ReadableStream<Uint8Array>,
-  topic: string,
-  emit: EmitFrame,
-  signal: AbortSignal,
-): Promise<void> {
+async function* readAgentSse(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: string }> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done || signal.aborted) return;
+      if (done) return;
       buffer += decoder.decode(value, { stream: true });
       let sep: number;
       while ((sep = buffer.indexOf('\n\n')) !== -1) {
         const block = buffer.slice(0, sep);
         buffer = buffer.slice(sep + 2);
-        const { event, data } = parseAgentSseBlock(block);
-        if (event === 'message') {
-          let payload: unknown = null;
-          try {
-            payload = data ? JSON.parse(data) : null;
-          } catch {
-            continue;
-          }
-          emit({ topic, kind: 'data', payload });
-        } else if (event === 'backlog_done') {
-          emit({ topic, kind: 'backlog_done', payload: {} });
-        } else if (event === 'stream_end') {
-          emit({ topic, kind: 'stream_end', payload: {} });
-          return;
-        } else if (event === 'error') {
-          let message = 'Log stream error';
-          try {
-            const parsedError = JSON.parse(data) as { message?: string; error?: string };
-            message = parsedError.message ?? parsedError.error ?? message;
-          } catch {
-            /* keep default message */
-          }
-          emit({ topic, kind: 'error', payload: { message, gone: false } });
-        }
+        yield parseAgentSseBlock(block);
       }
     }
   } finally {
