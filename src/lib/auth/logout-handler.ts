@@ -4,16 +4,13 @@ import { buildClearSessionCookie, parseSessionCookie } from '@/lib/auth/session-
 export interface LogoutHandlerDeps {
   /**
    * Returns the OIDC provider logout URL, or null if end_session_endpoint is absent.
-   * The base URL (`origin/login`) is pre-computed by the caller so this function
-   * doesn't need to know about the auth config.
+   * Called only after the session is revoked, so a throw here cannot leave it alive.
    */
-  getOidcLogoutUrl(postLogoutRedirectUri: string, idTokenHint?: string): Promise<string | null>;
+  getOidcLogoutUrl(idTokenHint?: string): Promise<string | null>;
   sessionManager: {
     getIdToken(hashedId: string): Promise<string | null>;
     revokeSession(hashedId: string): Promise<void>;
   };
-  /** Post-logout redirect URI base (origin + /login). */
-  postLogoutRedirectUri: string;
   isSecure: boolean;
 }
 
@@ -41,10 +38,7 @@ export async function handleLogout(
       await deps.sessionManager.revokeSession(hashedId);
 
       try {
-        oidcLogoutUrl = await deps.getOidcLogoutUrl(
-          deps.postLogoutRedirectUri,
-          idToken ?? undefined,
-        );
+        oidcLogoutUrl = await deps.getOidcLogoutUrl(idToken ?? undefined);
       } catch (err) {
         console.error('[auth/logout] Failed to build OIDC logout URL:', err);
       }
@@ -85,7 +79,6 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
 
   const config = loadAuthConfig();
   const isSecure = config.redirectUri.startsWith('https://');
-  const postLogoutRedirectUri = `${new URL(config.redirectUri).origin}/login`;
 
   const token = parseSessionCookie(cookieHeader, isSecure);
 
@@ -100,10 +93,7 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
     revokeSession: async (hashedId: string) => (await getSessionManager()).revokeSession(hashedId),
   };
 
-  const getOidcLogoutUrl = async (
-    postLogoutUri: string,
-    idTokenHint?: string,
-  ): Promise<string | null> => {
+  const getOidcLogoutUrl = async (idTokenHint?: string): Promise<string | null> => {
     const { OidcClient } = await import('@/lib/auth/oidc-client');
     const { getOidcClientSecret } = await import('@/lib/auth/oidc-secrets');
     const clientSecret = await getOidcClientSecret();
@@ -113,10 +103,10 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
       clientSecret,
       redirectUri: config.redirectUri,
     });
-    return oidc.getLogoutUrl(postLogoutUri, idTokenHint);
+    return oidc.getLogoutUrl(`${new URL(config.redirectUri).origin}/login`, idTokenHint);
   };
 
-  return handleLogout({ getOidcLogoutUrl, sessionManager, isSecure, postLogoutRedirectUri }, token);
+  return handleLogout({ getOidcLogoutUrl, sessionManager, isSecure }, token);
 }
 
 export async function logoutGetHandler({ request }: { request: Request }): Promise<Response> {

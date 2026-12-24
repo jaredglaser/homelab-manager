@@ -23,7 +23,7 @@ export type { CreateZfsNodeResult, ScanZfsNodeResult, VerifyZfsNodeResult } from
 /**
  * Get historical ZFS stats (wide rows) for preloading.
  */
-export const getHistoricalZFSStats = createServerFn()
+export const getHistoricalZFSStats = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .validator(getHistoricalZFSStatsSchema)
   .handler(async ({ context, data }): Promise<ZFSStatsRow[]> => {
@@ -40,7 +40,7 @@ export const getHistoricalZFSStats = createServerFn()
     }
   });
 
-export const getZfsLastSample = createServerFn()
+export const getZfsLastSample = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer'), databaseMiddleware])
   .validator(getZfsLastSampleSchema)
   .handler(async ({ context, data }): Promise<ZFSStatsRow[]> => {
@@ -64,7 +64,7 @@ async function loadZfsNodeDeps(): Promise<ZfsNodeHandlerDeps> {
   };
 }
 
-export const listZfsNodes = createServerFn()
+export const listZfsNodes = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .handler(async (): Promise<ZfsNodeSummary[]> => {
     const { handleListZfsNodes } = await import('@/data/zfs/handlers');
@@ -79,7 +79,7 @@ export const createZfsNode = createServerFn({ method: 'POST' })
     return handleCreateZfsNode(await loadZfsNodeDeps(), data);
   });
 
-export const getZfsNodeSetupScript = createServerFn()
+export const getZfsNodeSetupScript = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(zfsNodeIdSchema)
   .handler(async ({ data }): Promise<{ setupScript: string } | null> => {
