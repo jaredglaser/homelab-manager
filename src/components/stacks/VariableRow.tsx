@@ -38,11 +38,11 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
 
   return (
     <>
-      <div className="flex items-center gap-2">
+      <div className="flex gap-1 max-sm:flex-col sm:items-center sm:gap-2">
         <code className="text-xs font-mono min-w-[100px] opacity-80 truncate">
           {varName}
         </code>
-        <div className="relative flex-1 min-w-0">
+        <div className="relative min-w-40 sm:flex-1">
           <Input
             type={revealed ? 'text' : 'password'}
             autoComplete="off"

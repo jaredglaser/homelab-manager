@@ -26,14 +26,16 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
     test('every tab fits the page', async ({ page }) => {
       const approve = page.getByRole('button', { name: 'Approve' });
       const reject = page.getByRole('button', { name: 'Reject' });
+      await overrideServerFn(page, 'getStackVariableValues', { AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET: '' });
       await page.goto('/stacks/plex');
       const title = page.getByText('docker-compose.yml');
       await expect(title).toBeVisible();
       const [{ top, bottom }] = await boxes(title);
       expect(bottom - top).toBeLessThan(30);
+      expect((await boxes(page.getByRole('button', { name: 'Save & Commit' })))[0].top).toBeGreaterThanOrEqual(bottom);
       for (const [tab, shown] of [
         ['Compose', page.locator('.monaco-editor').first()],
-        ['Secrets', page.getByText('Save changes')],
+        ['Secrets', page.getByLabel('AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET value')],
         ['Containers', page.getByText('Check for updates')],
         ['Deploys', approve],
       ] as const) {

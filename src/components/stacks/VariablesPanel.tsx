@@ -163,7 +163,7 @@ export default function VariablesPanel({ stackName, composeVariables }: Readonly
           Save changes
         </Button>
       </div>
-      <div className="space-y-2">
+      <div className="space-y-2 max-sm:space-y-3">
         {variableNames.map((name) => (
           <VariableRow
             key={name}
