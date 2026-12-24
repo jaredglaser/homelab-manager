@@ -105,31 +105,35 @@ export class ImageUpdateRefresher {
     let failed = 0;
     const changedEvents: ImageUpdateChangedEvent[] = [];
 
-    for (const group of groups) {
-      // Read per image: a manual check can store and announce a result while this loop runs.
-      const rows = await this.deps.repo.getByStack(group.host, group.stack);
-      const prior = rows.find((row) => row.image === group.image) ?? null;
-      const outcome = await checkAndPersistImage(group, prior, this.deps.repo, now);
-      if (outcome.summary.error !== null) {
-        failed++;
-      } else {
-        checked++;
+    try {
+      for (const group of groups) {
+        // Read per image: a manual check can store and announce a result while this loop runs.
+        const rows = await this.deps.repo.getByStack(group.host, group.stack);
+        const prior = rows.find((row) => row.image === group.image) ?? null;
+        const outcome = await checkAndPersistImage(group, prior, this.deps.repo, now);
+        if (outcome.summary.error !== null) {
+          failed++;
+        } else {
+          checked++;
+        }
+        if (outcome.changed) {
+          changed++;
+          changedEvents.push({
+            stack: group.stack,
+            host: group.host,
+            image: group.image,
+            updateAvailable: outcome.summary.updateAvailable,
+            latestMatchingTag: outcome.summary.latestMatchingTag,
+          });
+        }
       }
-      if (outcome.changed) {
-        changed++;
-        changedEvents.push({
-          stack: group.stack,
-          host: group.host,
-          image: group.image,
-          updateAvailable: outcome.summary.updateAvailable,
-          latestMatchingTag: outcome.summary.latestMatchingTag,
-        });
-      }
-    }
 
-    await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
-    if (changedEvents.length > 0) {
-      await imageUpdateBroadcastService.publish(changedEvents);
+      await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
+    } finally {
+      // The next run sees no change for what is already stored, so a run that fails partway announces it now.
+      if (changedEvents.length > 0) {
+        await imageUpdateBroadcastService.publish(changedEvents);
+      }
     }
     return { checked, changed, failed };
   }

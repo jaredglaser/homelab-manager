@@ -276,6 +276,29 @@ describe('ImageUpdateRefresher', () => {
     expect(publishLog).toEqual([]);
   });
 
+  it.each(['getByStack', 'upsertSuccess', 'deleteMissing'] as const)('announces what is already stored when %s fails later in the tick', async (method) => {
+    registryState.results.set('app:1', {
+      summary: { image: 'app:1', currentTag: '1', latestMatchingTag: '1.1', latestOverallTag: null, updateAvailable: true, sourceRepo: null, error: null },
+      etag: null,
+      digest: null,
+    });
+    const { refresher, repo, upserts } = await buildRefresher(
+      [checkRow({ image: 'app:1' }), checkRow()],
+      [containerRow({ image: 'app:1' }), containerRow({ containerId: 'def456' })],
+    );
+    const dbDown = new Error('db down');
+    const failsAt = method === 'deleteMissing' ? 1 : 2;
+    const original = (repo[method] as (...args: unknown[]) => Promise<unknown>).bind(repo);
+    let calls = 0;
+    spyOn(repo, method).mockImplementation(((...args: unknown[]) => (++calls === failsAt ? Promise.reject(dbDown) : original(...args))) as never);
+
+    const error: unknown = await refresher.tick().catch((err: unknown) => err);
+
+    expect(error).toBe(dbDown);
+    expect(upserts[0].image).toBe('app:1');
+    expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'app:1', updateAvailable: true, latestMatchingTag: '1.1' }]]);
+  });
+
   it('tick checks each distinct (host, stack, image) once and sweeps rows missing from the snapshot', async () => {
     registryState.results.set('redis:7', {
       summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null },
