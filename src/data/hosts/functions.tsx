@@ -103,7 +103,7 @@ function makeProvisionTls(
   };
 }
 
-export const createPendingHost = createServerFn()
+export const createPendingHost = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(createPendingHostSchema)
   .handler(async ({ data }): Promise<{ host: HostListItem; publicJwk: import('jose').JWK }> => {
@@ -115,7 +115,7 @@ export const createPendingHost = createServerFn()
     }, data);
   });
 
-export const removeHost = createServerFn()
+export const removeHost = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(removeHostSchema)
   .handler(async ({ data }): Promise<{ success: boolean }> => {
@@ -143,14 +143,14 @@ export const removeHost = createServerFn()
  * pushes a fresh snapshot after each worker sweep. This server function
  * is the initial data source for the Hosts page.
  */
-export const listAgentsInventory = createServerFn()
+export const listAgentsInventory = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator', 'viewer')])
   .handler(async (): Promise<AgentInventoryEntry[]> => {
     const deps = await loadDeps();
     return handleListAgentsInventorySnapshot(deps);
   });
 
-export const checkHostHealth = createServerFn()
+export const checkHostHealth = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .validator(checkHostHealthSchema)
   .handler(async ({ data }): Promise<HostOperationResult> => {
@@ -158,7 +158,7 @@ export const checkHostHealth = createServerFn()
     return handleCheckHostHealth({ ...baseDeps, checkHealth: await buildProbeCheckHealth() }, data);
   });
 
-export const updateHost = createServerFn()
+export const updateHost = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(updateHostSchema)
   .handler(async ({ data }): Promise<HostListItem> => {
@@ -166,7 +166,7 @@ export const updateHost = createServerFn()
     return handleUpdateHost({ ...deps, checkHealth: await buildProbeCheckHealth() }, data);
   });
 
-export const getHostPublicJwk = createServerFn()
+export const getHostPublicJwk = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(getHostPublicJwkSchema)
   .handler(async ({ data }): Promise<{ publicJwk: import('jose').JWK; fingerprint: string | null }> => {
@@ -179,7 +179,7 @@ export const getHostPublicJwk = createServerFn()
     );
   });
 
-export const rotateHostKeypair = createServerFn()
+export const rotateHostKeypair = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(rotateHostKeypairSchema)
   .handler(async ({ data }): Promise<{ hostId: number; publicJwk: import('jose').JWK }> => {
