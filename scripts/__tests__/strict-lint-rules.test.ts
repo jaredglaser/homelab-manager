@@ -41,10 +41,10 @@ const STRICT_RULES = [
   'switch-exhaustiveness-check',
 ];
 
-const files = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts'], { cwd: root }).stdout.toString().trim().split('\n');
+const files = Bun.spawnSync(['git', 'ls-files', '*.ts', '*.tsx', '*.mts', '*.cts', ':!src/routeTree.gen.ts'], { cwd: root }).stdout.toString().trim().split('\n');
 
 // Reading the configs inside the test passes its 2000ms limit on a busy machine.
-const eslint = new ESLint({ cwd: root, ignore: false });
+const eslint = new ESLint({ cwd: root });
 const configs = await Promise.all(files.map((file) => eslint.calculateConfigForFile(join(root, file))));
 
 test('every strict rule is an error in every tracked TypeScript file', () => {
