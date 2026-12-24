@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { Terminal } from '@xterm/xterm';
 import { renderHook, act } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
@@ -10,7 +11,7 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
 }));
 
 import { useContainerLogs } from '../useContainerLogs';
-import { _resetLogStreams } from '@/lib/docker/log-stream-registry';
+import { CONNECTION_LOST_MESSAGE, _resetLogStreams, subscribeToContainerLogs } from '@/lib/docker/log-stream-registry';
 
 beforeEach(() => {
   _resetLogStreams();
@@ -22,176 +23,163 @@ afterEach(() => {
   _resetLogStreams();
 });
 
-const mockTerminal = {
-  writeln: mock(() => {}),
-  write: mock(() => {}),
-  clear: mock(() => {}),
-  dispose: mock(() => {}),
-};
+const TOPIC = 'logs:server/abc123';
+
+const originalRAF = globalThis.requestAnimationFrame;
+const originalCancelRAF = globalThis.cancelAnimationFrame;
+let frames = new Map<number, FrameRequestCallback>();
+let terminal: Terminal;
 
 beforeEach(() => {
-  mockTerminal.writeln.mockReset();
-  mockTerminal.write.mockReset();
-  mockTerminal.clear.mockReset();
+  frames = new Map();
+  let nextId = 1;
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(nextId, callback);
+    return nextId++;
+  };
+  globalThis.cancelAnimationFrame = (id) => { frames.delete(id); };
+  terminal = new Terminal({ convertEol: true, scrollback: 2000, rows: 5 });
 });
 
-function mountLogs(overrides: Record<string, unknown> = {}) {
-  return renderHook(() =>
-    useContainerLogs({
-      containerId: 'abc123',
-      host: 'server',
-      terminal: mockTerminal as unknown as import('@xterm/xterm').Terminal,
-      ...overrides,
-    }),
+afterEach(() => {
+  globalThis.requestAnimationFrame = originalRAF;
+  globalThis.cancelAnimationFrame = originalCancelRAF;
+  terminal.dispose();
+});
+
+function paint(): void {
+  const due = [...frames.values()];
+  frames.clear();
+  for (const callback of due) callback(0);
+}
+
+function mountLogs(initialProps: { enabled?: boolean; terminal?: Terminal | null } = {}) {
+  return renderHook(
+    (props) => useContainerLogs({ containerId: 'abc123', host: 'server', terminal, ...props }),
+    { initialProps },
   );
 }
 
+function emit(kind: 'data' | 'backlog_start' | 'backlog_done' | 'error', payload: unknown = {}): void {
+  act(() => { fakeMux.emit(TOPIC, kind, payload); });
+}
+
+const emitLines = (prefix: string, count: number) =>
+  emit('data', { lines: Array.from({ length: count }, (_, i) => ({ text: `${prefix} ${i}`, stream: 'stdout' })) });
+
+async function shown(): Promise<string[]> {
+  paint();
+  await new Promise<void>((resolve) => terminal.write('', resolve));
+  const { active } = terminal.buffer;
+  const rows = Array.from({ length: active.length }, (_, i) => active.getLine(i)?.translateToString(true) ?? '');
+  while (rows.at(-1) === '') rows.pop();
+  return rows;
+}
+
 describe('useContainerLogs', () => {
-  it('subscribes to the container logs mux topic on mount', () => {
-    mountLogs();
-    expect(fakeMux.subscribedTopics()).toEqual(['logs:server/abc123']);
+  it('subscribes while mounted', () => {
+    const { unmount } = mountLogs();
+    expect(fakeMux.subscribedTopics()).toEqual([TOPIC]);
+    unmount();
+    expect(fakeMux.subscribedTopics()).toEqual([]);
   });
 
-  it('sets isConnected on mux connect', () => {
+  it.each([{ enabled: false }, { terminal: null }])('does not subscribe with %p', (props) => {
+    mountLogs(props);
+    expect(fakeMux.subscribedTopics()).toEqual([]);
+  });
+
+  it('returns the connection and the message, and writes no message to the terminal', async () => {
     const { result } = mountLogs();
-    expect(result.current.isConnected).toBe(false);
+    expect(result.current).toEqual({ connected: false, message: null });
 
     act(() => { fakeMux.setStatus({ connected: true, error: null }); });
-    expect(result.current.isConnected).toBe(true);
+    emitLines('line', 1);
+    emit('error', { message: 'Container not found', gone: true });
+    expect(result.current).toEqual({ connected: true, message: 'Container not found' });
+
+    act(() => { fakeMux.setStatus({ connected: false, error: null }); });
+    expect(result.current).toEqual({ connected: false, message: CONNECTION_LOST_MESSAGE });
+    expect(await shown()).toEqual(['line 0']);
   });
 
-  describe('with queued RAF', () => {
-    const origRAF = globalThis.requestAnimationFrame;
-    let rafQueue: FrameRequestCallback[] = [];
+  it('batches the lines of a frame into one terminal write', () => {
+    const write = spyOn(terminal, 'write');
+    mountLogs();
+    emitLines('a', 1);
+    emitLines('b', 1);
+    paint();
 
-    beforeEach(() => {
-      rafQueue = [];
-      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-        rafQueue.push(cb);
-        return rafQueue.length;
-      }) as typeof requestAnimationFrame;
+    expect(write.mock.calls.map(([data]) => data)).toEqual(['a 0\nb 0\n']);
+  });
+
+  it('replaces the lines the terminal has not parsed yet, and none that come after', async () => {
+    mountLogs();
+    emitLines('old', 20);
+    paint();
+    emit('backlog_start');
+    emitLines('new', 3);
+    paint();
+    emitLines('live', 1);
+
+    expect(await shown()).toEqual(['new 0', 'new 1', 'new 2', 'live 0']);
+  });
+
+  it('drops the old lines that still wait for a frame', async () => {
+    mountLogs();
+    emitLines('old', 20);
+    emit('backlog_start');
+    emitLines('new', 1);
+
+    expect(await shown()).toEqual(['new 0']);
+  });
+
+  it('keeps the old lines until the new backlog has something to show', async () => {
+    mountLogs();
+    emitLines('old', 2);
+    paint();
+    emit('backlog_start');
+    expect(await shown()).toEqual(['old 0', 'old 1']);
+
+    emit('backlog_done');
+    expect(await shown()).toEqual([]);
+  });
+
+  it('shows the lines once after a pause', async () => {
+    const keepsStreamOpen = subscribeToContainerLogs({
+      host: 'server',
+      containerId: 'abc123',
+      subscriber: { onLine: () => {}, onClear: () => {}, onState: () => {} },
     });
+    const { rerender } = mountLogs({ enabled: true });
+    emitLines('line', 2);
+    paint();
+    emitLines('waiting', 1);
+    rerender({ enabled: false });
+    rerender({ enabled: true });
 
-    afterEach(() => {
-      globalThis.requestAnimationFrame = origRAF;
-    });
-
-    const flushRAF = () => {
-      const queue = rafQueue;
-      rafQueue = [];
-      for (const cb of queue) cb(0);
-    };
-
-    it('batches multiple lines into a single terminal write per frame', () => {
-      mountLogs();
-
-      // Batching across messages within a single frame is the optimization under test.
-      act(() => {
-        fakeMux.setStatus({ connected: true, error: null });
-        fakeMux.emit('logs:server/abc123', 'data', { text: 'hello world', stream: 'stdout' });
-        fakeMux.emit('logs:server/abc123', 'data', { text: 'error msg', stream: 'stderr' });
-      });
-
-      act(() => { flushRAF(); });
-
-      expect(mockTerminal.write).toHaveBeenCalledTimes(1);
-      expect(mockTerminal.write).toHaveBeenCalledWith('hello world\nerror msg\n');
-    });
+    expect(await shown()).toEqual(['line 0', 'line 1', 'waiting 0']);
+    keepsStreamOpen();
   });
 
-  it('does not subscribe when enabled=false', () => {
-    mountLogs({ enabled: false });
-    expect(fakeMux.subscribedTopics()).toEqual([]);
-  });
-
-  it('does not subscribe when terminal is null', () => {
-    mountLogs({ terminal: null });
-    expect(fakeMux.subscribedTopics()).toEqual([]);
-  });
-
-  it('unsubscribes on unmount', () => {
+  it('writes nothing after the view is gone', () => {
+    const write = spyOn(terminal, 'write');
     const { unmount } = mountLogs();
-    expect(fakeMux.subscriptionCount('logs:server/abc123')).toBe(1);
+    emitLines('line', 1);
     unmount();
-    expect(fakeMux.subscriptionCount('logs:server/abc123')).toBe(0);
+    paint();
+
+    expect(write).not.toHaveBeenCalled();
   });
 
-  it('reports a clean disconnect on stream_end without a Connection lost line', () => {
-    const { result } = mountLogs();
-    act(() => {
-      fakeMux.setStatus({ connected: true, error: null });
-      fakeMux.emit('logs:server/abc123', 'stream_end', {});
-    });
+  // ContainerLogViewer sizes its columns on the first parsed write, which has to hold a line.
+  it('writes nothing for a first backlog with no lines', () => {
+    const write = spyOn(terminal, 'write');
+    mountLogs();
+    emit('backlog_start');
+    emit('backlog_done');
+    paint();
 
-    expect(result.current.isConnected).toBe(false);
-    expect(result.current.error).toBeNull();
-    expect(mockTerminal.writeln).not.toHaveBeenCalled();
-  });
-
-  it('writes a Connection lost line on unclean connection loss', () => {
-    const origSetTimeout = globalThis.setTimeout;
-    (globalThis as unknown as Record<string, unknown>).setTimeout = ((_fn: () => void) => 0) as unknown as typeof setTimeout;
-    try {
-      mountLogs();
-      act(() => {
-        fakeMux.setStatus({ connected: true, error: null });
-        fakeMux.setStatus({ connected: false, error: null });
-      });
-
-      expect(mockTerminal.writeln).toHaveBeenCalledWith('\x1b[31m[Error] Connection lost\x1b[0m');
-    } finally {
-      (globalThis as unknown as Record<string, unknown>).setTimeout = origSetTimeout;
-    }
-  });
-
-  describe('error frames with immediate RAF', () => {
-    const origRAF = globalThis.requestAnimationFrame;
-    beforeEach(() => {
-      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => { cb(0); return 0; }) as typeof requestAnimationFrame;
-    });
-    afterEach(() => {
-      globalThis.requestAnimationFrame = origRAF;
-    });
-
-    it('handles agent error frames as terminal output', () => {
-      mountLogs();
-
-      act(() => {
-        fakeMux.setStatus({ connected: true, error: null });
-        fakeMux.emit('logs:server/abc123', 'error', { message: 'Container not found', gone: false });
-      });
-
-      // Flows through the per-frame write buffer, not writeln.
-      expect(mockTerminal.write).toHaveBeenCalledWith(
-        expect.stringContaining('Container not found'),
-      );
-    });
-
-    it('surfaces gone error frames as hook errors', () => {
-      const { result } = mountLogs();
-
-      act(() => {
-        fakeMux.setStatus({ connected: true, error: null });
-        fakeMux.emit('logs:server/abc123', 'error', {
-          message: 'Log stream disconnected after multiple reconnect attempts.',
-          gone: true,
-        });
-      });
-
-      expect(result.current.error?.message).toContain('multiple reconnect attempts');
-    });
-  });
-
-  it('surfaces a subscribe rejection as the hook error state', () => {
-    const { result } = mountLogs();
-
-    act(() => {
-      fakeMux.emitSubscribeRejected('logs:server/abc123', {
-        code: 'topic_limit',
-        message: 'Session topic limit (250) reached. Unsubscribe unused topics.',
-      });
-    });
-
-    expect(result.current.error?.message).toContain('Session topic limit');
+    expect(write).not.toHaveBeenCalled();
   });
 });
