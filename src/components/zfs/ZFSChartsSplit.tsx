@@ -36,8 +36,7 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
       chartsPanel.current.resize(Math.min(allRows, Math.max(oneRow, Math.floor(space / 2))));
     } else {
       // The library closes a panel that gets too small, but only the user may close the charts.
-      const isTooSmall = share > 0 && (space * share) / 100 < CHARTS_MIN_PX;
-      chartsPanel.current.resize(isTooSmall ? CHARTS_MIN_PX : `${share}%`);
+      chartsPanel.current.resize(share > 0 ? Math.max(CHARTS_MIN_PX, Math.round((space * share) / 100)) : 0);
     }
   }, [isResizing, share, tablePanel, chartsPanel]);
 

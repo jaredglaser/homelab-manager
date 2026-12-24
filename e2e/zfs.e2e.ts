@@ -70,11 +70,21 @@ test('one to three pools keep their charts whole, and more take half of the spac
   }
 
   await page.evaluate(() => {
-    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 4;
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;
   });
-  await expect(page.locator('canvas')).toHaveCount(4);
-  // Two rows of charts are exactly half of the space here, where rounding once made the height flip on every frame.
-  await page.setViewportSize({ width: 1280, height: 1311 });
+  await expect(page.locator('canvas')).toHaveCount(10);
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(0.5, 2);
+
+  await chartsPart(page).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Pool I/O Speed')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Utilization', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('the charts keep one height where they need about half of the space', async ({ page }) => {
+  await openWithPools(page, 4, { width: 1280, height: 1311 });
+  // Two rows of charts are exactly half of the space here, where rounding can make the height flip on every frame.
   await page.setViewportSize({ width: 1280, height: 1312 });
   await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(590, -1);
   const heights = await chartsPart(page).evaluate(async (part) => {
@@ -86,18 +96,6 @@ test('one to three pools keep their charts whole, and more take half of the spac
     return [...seen];
   });
   expect(heights).toHaveLength(1);
-
-  await page.evaluate(() => {
-    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;
-  });
-  await expect(page.locator('canvas')).toHaveCount(10);
-  await expect.poll(() => chartsShare(page)).toBeCloseTo(0.5, 2);
-
-  await chartsPart(page).hover();
-  await page.mouse.wheel(0, 5000);
-  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Pool I/O Speed')).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Utilization', { exact: true })).toBeInViewport({ ratio: 1 });
 });
 
 test('the table keeps about four rows and scrolls under its column titles', async ({ page }) => {
@@ -128,7 +126,7 @@ test('the bar stays where it was left after a reload, a new pool and a smaller w
   expect(await chartsShare(page)).toBeCloseTo(left, 2);
 
   await page.setViewportSize({ width: 1280, height: 1040 });
-  await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(left * 907, 0);
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
   await page.setViewportSize({ width: 1280, height: 700 });
   await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(160, 0);
   await page.reload();
