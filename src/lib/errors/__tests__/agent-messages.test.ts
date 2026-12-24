@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'bun:test';
-import { missingAgentKeypairError, missingAgentKeypairMessage } from '../agent-messages';
+import {
+  missingAgentKeypairError,
+  missingAgentKeypairMessage,
+  UNREADABLE_AGENT_ACTION_REPLY_MESSAGE,
+  UNREADABLE_AGENT_REPLY_MESSAGE,
+} from '../agent-messages';
 
 describe('missingAgentKeypairMessage', () => {
   it('names the host and the two controls that fix it', () => {
@@ -13,5 +18,19 @@ describe('missingAgentKeypairMessage', () => {
     const err = missingAgentKeypairError('media-server');
     expect(err.code).toBe('no_keypair');
     expect(err.message).toBe(missingAgentKeypairMessage('media-server'));
+  });
+});
+
+describe('a reply the dashboard could not read', () => {
+  it('says what to check after a read', () => {
+    expect(UNREADABLE_AGENT_REPLY_MESSAGE).toBe(
+      'The agent sent a reply the dashboard could not read. On the Hosts page, check that the agent is up to date and that its address leads to the agent and not to a proxy or login page.',
+    );
+  });
+
+  it('says that an action may have run', () => {
+    expect(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE).toBe(
+      'The agent sent a reply the dashboard could not read, so the action may or may not have run. Check the container or stack before trying again. If this keeps happening, check on the Hosts page that the agent is up to date.',
+    );
   });
 });

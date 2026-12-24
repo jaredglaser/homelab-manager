@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, mock, spyOn } from 'bun:test';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
+import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { DeployRecord, DeployRequest, ManagedHost, SecretResolver } from '@/lib/deploy/types';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
@@ -33,6 +35,7 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     insertDeploy: mock().mockResolvedValue(1),
     insertDeployIfNoActive: mock().mockResolvedValue(1),
     updateStatus: mock().mockResolvedValue(undefined),
+    clearPostSuccess: mock().mockResolvedValue(undefined),
     claimPending: mock().mockResolvedValue(true),
     getById: mock().mockResolvedValue(defaultPendingRecord),
     getLatestSuccessful: mock().mockResolvedValue(null),
@@ -1503,6 +1506,26 @@ describe('DeployPipeline', () => {
       expect(result.status).toBe('succeeded');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
       expect(writer.removeStackFromManifest).toHaveBeenCalledWith('plex');
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
+    });
+
+    it('still reports success when the finished removal cannot be marked as done', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      deployRepo = createMockDeployRepo({ clearPostSuccess: () => Promise.reject(new Error('connection lost')) });
+      pipeline = new DeployPipeline({
+        deployRepo,
+        hostsRepo,
+        agentClientFactory,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: createMockStackRepoWriter(),
+      });
+      const result = await pipeline.execute({
+        stack: 'plex', host: 'homeserver', commitSha: 'abc123', action: 'teardown', trigger: 'ui', autoApproved: true, postSuccess: 'removeFromManifest',
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+      expect(result.status).toBe('succeeded');
     });
 
     it('invokes removeStackFromManifest on the no_change path', async () => {
@@ -1552,6 +1575,31 @@ describe('DeployPipeline', () => {
       const result = await pipeline.execute(req);
       expect(result.status).toBe('no_change');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
+    });
+
+    it('does not claim that nothing changed when the repository goes missing after the teardown', async () => {
+      const refusal = new TaggedServerError('stacks_repository_missing', STACKS_ACTION_REFUSED_MESSAGE);
+      pipeline = new DeployPipeline({
+        deployRepo: deployRepo,
+        hostsRepo: hostsRepo,
+        agentClientFactory,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: { removeStackFromManifest: () => Promise.reject(refusal) },
+      });
+
+      const result = await pipeline.execute({
+        stack: 'plex',
+        host: 'homeserver',
+        commitSha: 'abc123',
+        action: 'teardown',
+        trigger: 'ui',
+        autoApproved: true,
+        postSuccess: 'removeFromManifest',
+      });
+
+      expect(result).toMatchObject({ status: 'failed', logs: STACKS_REPOSITORY_MISSING_MESSAGE });
     });
 
     it('returns failed and records status when manifest delete throws', async () => {

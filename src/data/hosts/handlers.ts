@@ -3,14 +3,14 @@ import { toHostListItem, getAgentImage } from '@/lib/hosts/host-utils';
 import { MissingAgentKeypairError, missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
-import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent } from '@homelab-manager/agent/types';
+import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent, zAgentUpdateResponse } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
-import { AgentCertificateUnreadError, agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, readPinnedCert, singleLine } from '@/lib/clients/agent-http';
-import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
+import { AgentCertificateUnreadError, agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readAgentReply, readBoundedBody, readPinnedCert, singleLine } from '@/lib/clients/agent-http';
+import { carriesAgentIdentity, notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult, type HostRunRefusalCode, type TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
@@ -586,12 +586,21 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
     return { healthy: false, code: 'unexpected_redirect', message: 'Agent URL returned an unexpected redirect' };
   }
 
-  if (triggerResponse.status === 200) {
-    await deps.repo.updateAgentInfo(host.id, { imageDigest: digest, outOfDate: false });
-    return { healthy: true, outcome: 'already_current' };
-  }
-
-  if (triggerResponse.status !== 202) {
+  if (triggerResponse.status === 200 || triggerResponse.status === 202) {
+    const reply = await readAgentReply(triggerResponse, zAgentUpdateResponse);
+    if (!reply.ok) {
+      const status = `HTTP ${triggerResponse.status}`;
+      const problem = `Could not read the reply to the update request: ${status}: ${reply.problem}`;
+      // A restarting agent can cut its own reply, and the checks below find out which image it runs.
+      if (!reply.cut && !carriesAgentIdentity(triggerResponse)) {
+        return { healthy: false, code: 'agent_not_answering', message: status, answer: problem };
+      }
+      console.error(`[hosts] ${host.name}: ${problem}`);
+    } else if ('updateAvailable' in reply.data) {
+      await deps.repo.updateAgentInfo(host.id, { imageDigest: digest, outOfDate: false });
+      return { healthy: true, outcome: 'already_current' };
+    }
+  } else {
     const notAnswering = await readNotAnsweringFailure(triggerResponse);
     if (notAnswering) {
       return { healthy: false, code: notAnswering.code, message: notAnswering.detail, answer: notAnsweringLogLine(notAnswering, 'the update request') };

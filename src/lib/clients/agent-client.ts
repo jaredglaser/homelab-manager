@@ -1,26 +1,45 @@
+import { z } from 'zod';
 import {
+  zAgentContainerControlResponse,
+  zAgentContainerRestartResponse,
+  zAgentInfoResponse,
   zAgentRouteErrorBodyFromAnyAgent,
+  zAgentStackComposeResponse,
+  zAgentStackInventoryResponse,
   zAgentStackResponse,
   type AgentRouteFailureCode,
   type AgentStackResponse,
-  type AgentInfoResponse,
-  type AgentStackInventoryResponse,
   type AgentStackInventoryEntry,
   type AgentStackInventoryError,
   type AgentStackComposeResponse,
 } from '@homelab-manager/agent/types';
 import type { AgentDeployPayload, AgentDeployResponse, AgentUpdatePayload } from '@/lib/deploy/types';
 import { retry } from '@/lib/utils/backoff';
-import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, parseJson, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
+import {
+  agentFetch,
+  checkAgentBody,
+  isCertificateRejectionError,
+  isMissingPinError,
+  isNoConnectionError,
+  isTimeoutError,
+  isTlsHandshakeError,
+  MAX_AGENT_FAILURE_BODY_BYTES,
+  parseJson,
+  readAgentReply,
+  readBoundedBodyResult,
+  singleLine,
+  type AgentReply,
+} from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
+import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
 /** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
 
 const WHOLE_BODY = Number.POSITIVE_INFINITY;
 
-/** Reads a non-2xx body a route answers with its own typed result. Null sends the body to the error path. */
-type FailureResultParser<T> = (raw: string) => T | null;
+/** A compose route answers a failed run with HTTP 500 and this body. */
+const zFailedStackRun = zAgentStackResponse.extend({ status: z.literal('failed') });
 
 /** The codes the agent sends, plus the one this manager raises when something else answered. */
 export type AgentClientFailureCode = AgentRouteFailureCode | AgentNotAnsweringCode;
@@ -30,11 +49,11 @@ export class AgentClientError extends Error {
     message: string,
     public readonly statusCode?: number,
     public readonly agentUrl?: string,
-    /** True when the per-attempt timeout fired. Retry classifier uses this to avoid
-     *  re-running a long-running operation (e.g. `docker compose up`) that may still
-     *  be in flight on the agent. */
+    /** True when the per-attempt timeout fired, so the operation may still be running on the agent. */
     public readonly wasTimeout: boolean = false,
     public readonly code?: AgentClientFailureCode,
+    /** True when no reply came for a reason other than the timeout, a TLS failure or a missing pin. On an action it also means that nothing was sent. */
+    public readonly wasUnreachable: boolean = false,
   ) {
     super(message);
     this.name = 'AgentClientError';
@@ -77,11 +96,9 @@ export type StackControlRequest =
  * https agent URLs are fetched through the agent-http wrapper with the host's
  * pinned certificate as trust anchor (self-signed per-host certs).
  *
- * Transient failures (network errors, 502/503/504) are retried up to 3 total
- * attempts with exponential backoff (1s, 2s) via the shared `retry()` helper.
- * 4xx responses, other 5xx responses, per-attempt timeouts, and invalid JSON
- * bodies fail immediately. A compose route's failed run (HTTP 500 with an
- * AgentStackResponse body) returns as a result and is never retried.
+ * A read is retried up to 3 total attempts with exponential backoff (1s, 2s) after a network error
+ * or a 502, 503 or 504. An action is retried only when no connection was made, because it may have
+ * run in every other case. Nothing is retried after a timeout or a reply that is off its contract.
  */
 export class AgentClient {
   private readonly agentUrl: string;
@@ -146,81 +163,76 @@ export class AgentClient {
   }
 
   async startContainer(containerId: string): Promise<void> {
-    await this.postJson<{ status: string }>(`/containers/${containerId}/start`, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/start`, zAgentContainerControlResponse, {}, this.controlTimeoutMs);
   }
 
   async stopContainer(containerId: string): Promise<void> {
-    await this.postJson<{ status: string }>(`/containers/${containerId}/stop`, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/stop`, zAgentContainerControlResponse, {}, this.controlTimeoutMs);
   }
 
   async restartContainer(containerId: string): Promise<void> {
-    await this.postJson<{ status: string }>(`/containers/${containerId}/restart`, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/restart`, zAgentContainerRestartResponse, {}, this.controlTimeoutMs);
   }
 
   async getStackInventory(signal?: AbortSignal): Promise<{ stacks: AgentStackInventoryEntry[]; errors: AgentStackInventoryError[] }> {
-    const raw = await this.getJson<AgentStackInventoryResponse>('/stacks/inventory', signal);
+    const raw = await this.getJson('/stacks/inventory', zAgentStackInventoryResponse, signal);
     return { stacks: raw.stacks, errors: raw.errors ?? [] };
   }
 
   async getStackCompose(stack: string): Promise<AgentStackComposeResponse> {
-    return this.getJson<AgentStackComposeResponse>(`/stacks/compose?stack=${encodeURIComponent(stack)}`);
+    return this.getJson(`/stacks/compose?stack=${encodeURIComponent(stack)}`, zAgentStackComposeResponse);
   }
 
   async health(): Promise<AgentHealthResponse> {
     // /health is liveness-only (no version field); the authenticated /info
     // endpoint carries the agent version, and this client always has a signer.
-    const raw = await this.getJson<AgentInfoResponse>('/info');
+    const raw = await this.getJson('/info', zAgentInfoResponse);
     return { status: raw.status, version: raw.agentVersion };
   }
 
-  private async postJson<T>(path: string, body: unknown, timeoutMs?: number, parseFailure?: FailureResultParser<T>): Promise<T> {
+  private async postJson<T>(path: string, contract: z.ZodType<T>, body: unknown, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     const jwt = await this.signer();
-    return this.request<T>(path, {
+    return this.request(path, contract, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${jwt}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
-    }, timeoutMs, parseFailure);
+    }, timeoutMs, failedRunContract);
   }
 
   private async postStack(path: string, body: unknown, timeoutMs?: number): Promise<AgentStackResponse> {
-    return await this.postJson<AgentStackResponse>(path, body, timeoutMs, parseStackFailure);
+    return await this.postJson(path, zAgentStackResponse, body, timeoutMs, zFailedStackRun);
   }
 
-  private async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  private async getJson<T>(path: string, contract: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
     const jwt = await this.signer();
-    return this.request<T>(path, {
+    return this.request(path, contract, {
       method: 'GET',
       headers: { 'Authorization': `Bearer ${jwt}` },
       signal,
     });
   }
 
-  /** Classifier used by the retry wrapper. Exposed as a static so the retry
-   *  helper can call it without binding `this`. */
-  private static isRetryable(err: unknown): boolean {
-    if (!(err instanceof AgentClientError)) return false;
-    // Never retry our own per-attempt timeout: the in-flight operation (e.g.
-    // `docker compose up`) may still be running on the agent.
-    if (err.wasTimeout) return false;
-    // Network-layer failures (fetch threw) have no statusCode, retry.
-    if (err.statusCode === undefined) return true;
-    // Transient gateway errors are retryable; everything else is not.
-    return err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
+  /** An action is sent again only when it cannot have arrived. A read is sent again after any passing failure. */
+  private static isRetryable(err: unknown, method: string | undefined): boolean {
+    if (!(err instanceof AgentClientError) || err.wasTimeout) return false;
+    if (method !== 'GET') return err.wasUnreachable;
+    return err.statusCode === undefined || err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
   }
 
-  private async request<T>(path: string, init: RequestInit, timeoutMs?: number, parseFailure?: FailureResultParser<T>): Promise<T> {
+  private async request<T>(path: string, contract: z.ZodType<T>, init: RequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     const MAX_RETRIES = 2; // maxAttempts - 1
     const url = `${this.agentUrl}${path}`;
-    return retry(() => this.attempt<T>(url, init, timeoutMs, parseFailure), {
+    return retry(() => this.attempt(url, contract, init, timeoutMs, failedRunContract), {
       maxAttempts: MAX_RETRIES + 1,
       baseMs: 1000,
       maxExponent: 2,
-      isRetryable: AgentClient.isRetryable,
+      isRetryable: (err) => AgentClient.isRetryable(err, init.method),
       signal: init.signal ?? undefined,
       onRetry: (err, attempt, delayMs) => {
+        if (init.signal?.aborted) return;
         const cause = err instanceof AgentClientError
           ? [err.statusCode ?? 'network error', err.code].filter((part) => part !== undefined).join(' ')
           : 'unknown';
@@ -231,7 +243,7 @@ export class AgentClient {
     });
   }
 
-  private async attempt<T>(url: string, init: RequestInit, timeoutMs?: number, parseFailure?: FailureResultParser<T>): Promise<T> {
+  private async attempt<T>(url: string, contract: z.ZodType<T>, init: RequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     const timeout = AbortSignal.timeout(timeoutMs ?? this.timeoutMs);
     let response: Response;
     try {
@@ -241,18 +253,14 @@ export class AgentClient {
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
     } catch (err) {
-      // Distinguish our own per-attempt timeout from a genuine network failure.
-      // DOMException('...', 'TimeoutError') is the canonical AbortSignal.timeout()
-      // rejection, but some runtimes surface a plain AbortError, treat both as
-      // "our timeout" to be safe.
-      const wasTimeout =
-        err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-      throw new AgentClientError(
-        `Agent request failed: ${err instanceof Error ? err.message : String(err)}`,
-        undefined,
-        url,
-        wasTimeout,
-      );
+      const cause = err instanceof Error ? err.message : String(err);
+      const wasTimeout = isTimeoutError(err);
+      const lostConnection = !wasTimeout && !isMissingPinError(err) && !isCertificateRejectionError(err) && !isTlsHandshakeError(err);
+      if (lostConnection && init.method !== 'GET' && !isNoConnectionError(err)) {
+        console.error(`[AgentClient] The connection broke before the reply to ${init.method} ${url}: ${cause}`);
+        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url);
+      }
+      throw new AgentClientError(`Agent request failed: ${cause}`, undefined, url, wasTimeout, undefined, lostConnection);
     }
 
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
@@ -265,13 +273,13 @@ export class AgentClient {
         console.error(`[AgentClient] ${notAnsweringLogLine(notAnswering, url)}`);
         throw new AgentClientError(notAnswering.message, response.status, url, notAnswering.bodyReadFailure === 'timeout', notAnswering.code);
       }
-      const isComposeFailure = parseFailure !== undefined && response.status >= 500;
-      const raw = await readBoundedBody(response, isComposeFailure ? WHOLE_BODY : MAX_AGENT_FAILURE_BODY_BYTES);
-      if (isComposeFailure) {
-        const result = parseFailure(raw);
-        if (result !== null) return result;
-      }
+      const failedRun = response.status >= 500 ? failedRunContract : undefined;
+      const { text: raw, failure: readFailure } = await readBoundedBodyResult(response, failedRun ? WHOLE_BODY : MAX_AGENT_FAILURE_BODY_BYTES);
       const failure = readAgentFailure(raw);
+      if (failedRun && !failure.onContract) {
+        const run = checkAgentBody(raw, failedRun);
+        return acceptReply(readFailure && !run.ok ? { ...run, problem: 'the body did not arrive whole' } : run, response, init, url);
+      }
       throw new AgentClientError(
         `Agent returned ${response.status}: ${failure.message}`,
         response.status,
@@ -281,18 +289,19 @@ export class AgentClient {
       );
     }
 
-    const text = await response.text();
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      throw new AgentClientError(
-        `Agent returned invalid JSON from ${url}: ${singleLine(text)}`,
-        response.status,
-        url,
-        false,
-      );
-    }
+    return acceptReply(await readAgentReply(response, contract), response, init, url);
   }
+}
+
+function acceptReply<T>(reply: AgentReply<T>, response: Response, init: RequestInit, url: string): T {
+  if (reply.ok) return reply.data;
+  console.error(`[AgentClient] Could not read the reply to ${init.method} ${url} (HTTP ${response.status}): ${reply.problem}`);
+  throw new AgentClientError(
+    init.method === 'GET' ? UNREADABLE_AGENT_REPLY_MESSAGE : UNREADABLE_AGENT_ACTION_REPLY_MESSAGE,
+    response.status,
+    url,
+    reply.timedOut,
+  );
 }
 
 function safeHost(agentUrl: string): string {
@@ -304,20 +313,12 @@ function safeHost(agentUrl: string): string {
 }
 
 /** Reads a failure body against the agent's error contract; anything off-contract is shown as the text that arrived. */
-function readAgentFailure(raw: string): { message: string; code?: AgentRouteFailureCode } {
+function readAgentFailure(raw: string): { onContract: boolean; message: string; code?: AgentRouteFailureCode } {
   const body = zAgentRouteErrorBodyFromAnyAgent.safeParse(parseJson(raw));
-  if (!body.success) return { message: singleLine(raw) };
+  if (!body.success) return { onContract: false, message: singleLine(raw) };
   const error = singleLine(body.data.error);
   const detail = body.data.detail === undefined ? '' : singleLine(body.data.detail);
-  return { message: detail ? `${error}: ${detail}` : error, code: body.data.code };
-}
-
-/** A compose route's failed run, read against the agent's stack contract. Null sends the body to the error path. */
-function parseStackFailure(raw: string): AgentStackResponse | null {
-  const parsed = parseJson(raw);
-  if (zAgentRouteErrorBodyFromAnyAgent.safeParse(parsed).success) return null;
-  const result = zAgentStackResponse.safeParse(parsed);
-  return result.success && result.data.status === 'failed' ? result.data : null;
+  return { onContract: true, message: detail ? `${error}: ${detail}` : error, code: body.data.code };
 }
 
 /** Map the agent's raw `{ status, stdout, stderr }` to internal `{ success, logs }`. */

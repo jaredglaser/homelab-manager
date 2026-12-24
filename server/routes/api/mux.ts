@@ -1,7 +1,7 @@
 import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
-import { zLogErrorFrame } from '../../../agent/src/types/protocol';
-import { agentFetch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
+import { zAgentLogLine, zLogErrorFrame } from '../../../agent/src/types/protocol';
+import { agentFetch, describeMismatch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
 import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import type { AuthUser } from '../../../src/lib/auth/types';
@@ -283,6 +283,13 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
     console.error(`[mux-ws] log upstream degraded: ${cause}`, { host, containerId });
   };
 
+  const skippedCauses = new Set<string>();
+  const logSkippedLine = (cause: string): void => {
+    if (skippedCauses.has(cause)) return;
+    skippedCauses.add(cause);
+    console.error(`[mux-ws] skipped a log line in the wrong shape: ${cause}`, { host, containerId });
+  };
+
   while (!isAborted(signal)) {
     const startedAt = Date.now();
     let replayStarted = false;
@@ -317,9 +324,10 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
           reportOutage(LOGS_UNREADABLE_MESSAGE, `the agent answered: ${frame.data?.error ?? data}`);
         } else if (event === 'backlog_done') {
           show({ topic, kind: 'backlog_done', payload: {} });
-        } else if (event === 'message') {
-          const payload = parseJson(data);
-          if (payload !== undefined) show({ topic, kind: 'data', payload });
+        } else if (event === 'message' && data !== '') {
+          const line = zAgentLogLine.safeParse(parseJson(data));
+          if (line.success) show({ topic, kind: 'data', payload: line.data });
+          else logSkippedLine(describeMismatch(line.error));
         }
       }
     } catch (err) {

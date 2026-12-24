@@ -118,7 +118,7 @@ describe('MuxWriteQueue drop policy', () => {
     setBuffered(HIGH_BYTES);
 
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'backlog_start', payload: {} })).toBe('delivered');
-    expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'data', payload: { lines: [] } })).toBe('shed');
+    expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'data', payload: { text: 'hi', stream: 'stdout' } })).toBe('shed');
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'backlog_done', payload: {} })).toBe('delivered');
     expect(queue.pushFrame({ topic: 'logs:s/abc', kind: 'error', payload: { message: 'x', gone: false } })).toBe('delivered');
     expect(queue.pushFrame({ topic: 'stats:docker', kind: 'dropped', count: 2 })).toBe('delivered');

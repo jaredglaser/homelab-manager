@@ -27,6 +27,12 @@ export const MISSING_REPO_COMPOSE_MESSAGE =
   'Compose file is missing in the repo. Commit it or remove the stack from the manifest; ' +
   'the drift resolutions are unavailable until the repo copy exists.';
 
+export const DRIFT_HOST_UNREACHABLE_MESSAGE =
+  'The agent could not be reached. Check that its container is running and that its address on the Hosts page is right, then press Refresh.';
+
+export const DRIFT_HOST_SETUP_UNFINISHED_MESSAGE =
+  'Setup of this host is not finished. Choose Finish setup on the Hosts page, then press Refresh.';
+
 interface ScanHost {
   name: string;
   dockerEnabled: boolean;

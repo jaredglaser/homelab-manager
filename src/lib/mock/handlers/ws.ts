@@ -198,10 +198,13 @@ export function createConnectionHandler({ client }: { client: MuxMockClient }): 
     // Backlog first so the terminal is not empty on open, then signal completion
     // with the same named event the real agent emits before live tailing.
     client.send(eventFrame(topic, 'backlog_start', {}));
-    client.send(eventFrame(topic, 'data', generateContainerLogHistory(containerName, new Date())));
+    const sendLines = ({ lines }: ReturnType<typeof generateContainerLogBatch>) => {
+      for (const line of lines) client.send(eventFrame(topic, 'data', line));
+    };
+    sendLines(generateContainerLogHistory(containerName, new Date()));
     client.send(eventFrame(topic, 'backlog_done', {}));
     const feedTimer = setInterval(() => {
-      client.send(eventFrame(topic, 'data', generateContainerLogBatch(containerName, new Date())));
+      sendLines(generateContainerLogBatch(containerName, new Date()));
     }, LOG_INTERVAL_MS);
     topicCleanups.set(topic, () => clearInterval(feedTimer));
   };

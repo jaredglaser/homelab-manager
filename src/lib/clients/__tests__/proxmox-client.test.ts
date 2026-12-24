@@ -196,7 +196,7 @@ describe('ProxmoxClient', () => {
 
     it('sorts a refused certificate into certificate_refused, read off the code or its cause', async () => {
       const direct = Object.assign(new Error('self signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
-      const wrapped = Object.assign(new Error('fetch failed'), { cause: { code: 'SELF_SIGNED_CERT_IN_CHAIN' } });
+      const wrapped = new TypeError('fetch failed', { cause: Object.assign(new Error('self signed certificate'), { code: 'SELF_SIGNED_CERT_IN_CHAIN' }) });
       fetchSpy.mockRejectedValueOnce(direct).mockRejectedValueOnce(wrapped);
       const client = new ProxmoxClient(createConfig({ allowSelfSignedCerts: false }));
       expect((await failureOf(client.getClusterStatus())).kind).toBe('certificate_refused');

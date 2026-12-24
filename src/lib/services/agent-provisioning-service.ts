@@ -1,8 +1,13 @@
-import { agentFetch, isTlsUrl, servesUnverifiableCert, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
+import { agentFetch, isTlsUrl, parseJson, readAgentReply, servesUnverifiableCert, singleLine, toPlainHttpUrl, MISSING_PIN_RECOVERY_HINT } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
-import { isTlsFailureCode, type TlsFailureCode } from '@homelab-manager/agent/types';
+import {
+  zAgentErrorBodyFromAnyAgent,
+  zAgentTlsChallengeResponseFromAnyAgent,
+  zAgentTlsEnrollResponseFromAnyAgent,
+  type TlsFailureCode,
+} from '@homelab-manager/agent/types';
 
 /** The agent image's healthcheck fetches https://localhost with this cert as its CA, so the cert must verify for it. */
 const HEALTHCHECK_EXTRA_SANS = ['localhost'] as const;
@@ -207,21 +212,22 @@ async function fetchChallenge(
     throw refusedStep('Enrollment challenge', detail);
   }
   const unread = response.clone();
-  const body = (await response.json().catch(() => null)) as { nonce?: unknown; tlsConfigured?: unknown } | null;
-  if (typeof body?.nonce !== 'string' || body.nonce === '') {
+  const challenge = await readAgentReply(response, zAgentTlsChallengeResponseFromAnyAgent);
+  if (!challenge.ok) {
     await throwIfNotAnswering(unread, baseUrl, 'enrollment challenge');
+    console.error(`[hosts] Could not read the TLS enrollment challenge reply from ${baseUrl}: ${challenge.problem}`);
     throw new TlsProvisionFailure(
       'unexpected_agent_response',
       'Enrollment challenge: no usable challenge came back.',
     );
   }
-  if (body.tlsConfigured === false) {
+  if (!challenge.data.tlsConfigured) {
     throw new TlsProvisionFailure(
       'not_configured_for_tls',
       'This agent is not configured for TLS, so it cannot serve HTTPS. Set TLS_CERT_PATH and TLS_KEY_PATH on the agent service, restart it, and retry.',
     );
   }
-  return body.nonce;
+  return challenge.data.nonce;
 }
 
 async function enrollCert(
@@ -268,16 +274,15 @@ async function enrollCert(
     // used to read as a rejected request, and a 4xx as a refusal, whatever had actually gone wrong.
     throw refusedStep('Enrollment request', detail);
   }
-  const body = (await response.json().catch(() => null)) as
-    | { certPem?: unknown; selfRestartScheduled?: unknown }
-    | null;
-  if (typeof body?.certPem !== 'string' || !body.certPem.includes('BEGIN CERTIFICATE')) {
+  const enrolled = await readAgentReply(response, zAgentTlsEnrollResponseFromAnyAgent);
+  if (!enrolled.ok) {
+    console.error(`[hosts] Could not read the TLS enrollment reply from ${baseUrl}: ${enrolled.problem}`);
     throw new TlsProvisionFailure(
       'no_cert_returned',
       'TLS enrollment failed: the agent returned no usable certificate.',
     );
   }
-  return { certPem: body.certPem, selfRestartScheduled: body.selfRestartScheduled === true };
+  return enrolled.data;
 }
 
 async function requestRestart(
@@ -425,17 +430,10 @@ function refusedStep(step: string, { code, message }: AgentErrorDetail): TlsProv
 
 async function readErrorDetail(response: Response): Promise<AgentErrorDetail> {
   const raw = await response.text().catch(() => '');
-  try {
-    const parsed = JSON.parse(raw) as { error?: unknown; code?: unknown };
-    if (typeof parsed?.error === 'string') {
-      return isTlsFailureCode(parsed.code)
-        ? { message: parsed.error, code: parsed.code }
-        : { message: parsed.error };
-    }
-  } catch {
-    // Body was not JSON. Keep the raw text.
-  }
-  return { message: raw || `unexpected status ${response.status}` };
+  const body = zAgentErrorBodyFromAnyAgent.safeParse(parseJson(raw));
+  return body.success
+    ? { message: body.data.error, code: body.data.code }
+    : { message: raw || `unexpected status ${response.status}` };
 }
 
 /**

@@ -26,27 +26,48 @@ export const zAgentStackResponse = z.object({
 });
 export type AgentStackResponse = z.infer<typeof zAgentStackResponse>;
 
-export interface AgentStackInventoryEntry {
-  name: string;
-  hasComposeFile: true;
-  composeHash: string;
-}
+/** Result from /containers/{id}/start, /stop and /restart. */
+export const zAgentContainerControlResponse = z.object({ status: z.literal('success') });
+export type AgentContainerControlResponse = z.infer<typeof zAgentContainerControlResponse>;
 
-export interface AgentStackInventoryError {
-  name: string;
-  message: string;
-}
+/** The agent's answer to a restart of its own container, sent before the restart ends its process. */
+export const zAgentSelfRestartResponse = z.object({ started: z.literal(true) });
+export type AgentSelfRestartResponse = z.infer<typeof zAgentSelfRestartResponse>;
 
-export interface AgentStackInventoryResponse {
-  stacks: AgentStackInventoryEntry[];
-  errors?: AgentStackInventoryError[];
-}
+export const zAgentContainerRestartResponse = z.union([zAgentContainerControlResponse, zAgentSelfRestartResponse]);
 
-export interface AgentStackComposeResponse {
-  stack: string;
-  composeContent: string;
-  composeHash: string;
-}
+/** POST /agent/update: the agent already runs the target image, or it started the helper that swaps it. */
+export const zAgentUpdateResponse = z.union([
+  z.object({ updateAvailable: z.literal(false) }),
+  z.object({ started: z.literal(true) }),
+]);
+export type AgentUpdateResponse = z.infer<typeof zAgentUpdateResponse>;
+
+const zAgentStackInventoryEntry = z.object({
+  name: z.string(),
+  hasComposeFile: z.literal(true),
+  composeHash: z.string(),
+});
+export type AgentStackInventoryEntry = z.infer<typeof zAgentStackInventoryEntry>;
+
+const zAgentStackInventoryError = z.object({
+  name: z.string(),
+  message: z.string(),
+});
+export type AgentStackInventoryError = z.infer<typeof zAgentStackInventoryError>;
+
+export const zAgentStackInventoryResponse = z.object({
+  stacks: z.array(zAgentStackInventoryEntry),
+  errors: z.array(zAgentStackInventoryError).optional(),
+});
+export type AgentStackInventoryResponse = z.infer<typeof zAgentStackInventoryResponse>;
+
+export const zAgentStackComposeResponse = z.object({
+  stack: z.string(),
+  composeContent: z.string(),
+  composeHash: z.string(),
+});
+export type AgentStackComposeResponse = z.infer<typeof zAgentStackComposeResponse>;
 
 /**
  * Liveness response from the unauthenticated /health endpoint
@@ -158,10 +179,41 @@ export function isAgentUpdateFailureCode(value: unknown): value is AgentUpdateFa
 }
 
 /** The agent's JSON error shape wherever it reports a TLS failure: a human message plus the reason. */
-export interface AgentErrorBody {
-  error: string;
-  code: TlsFailureCode;
-}
+export const zAgentErrorBody = z.object({
+  error: z.string(),
+  code: z.custom<TlsFailureCode>(isTlsFailureCode),
+});
+export type AgentErrorBody = z.infer<typeof zAgentErrorBody>;
+
+/** Like `zAgentRouteErrorBodyFromAnyAgent`, for the TLS codes. */
+export const zAgentErrorBodyFromAnyAgent = zAgentErrorBody.extend({
+  code: zAgentErrorBody.shape.code.optional().catch(undefined),
+});
+
+/** GET /tls/challenge. */
+export const zAgentTlsChallengeResponse = z.object({
+  nonce: z.string().min(1),
+  expiresAt: z.number(),
+  tlsConfigured: z.boolean(),
+});
+export type AgentTlsChallengeResponse = z.infer<typeof zAgentTlsChallengeResponse>;
+
+/** The first agents with a challenge route send no `tlsConfigured`. */
+export const zAgentTlsChallengeResponseFromAnyAgent = zAgentTlsChallengeResponse.extend({
+  tlsConfigured: z.boolean().default(true),
+});
+
+/** POST /tls/enroll. */
+export const zAgentTlsEnrollResponse = z.object({
+  certPem: z.string().includes('BEGIN CERTIFICATE'),
+  selfRestartScheduled: z.boolean(),
+});
+export type AgentTlsEnrollResponse = z.infer<typeof zAgentTlsEnrollResponse>;
+
+/** v0.3.0 and older agents never restart themselves and send no `selfRestartScheduled`. */
+export const zAgentTlsEnrollResponseFromAnyAgent = zAgentTlsEnrollResponse.extend({
+  selfRestartScheduled: z.boolean().default(false),
+});
 
 /** The agent's JSON error body for a route failure. `detail` carries upstream text a route did not fold into `error`. */
 export const zAgentRouteErrorBody = z.object({
@@ -179,24 +231,34 @@ export const zAgentRouteErrorBodyFromAnyAgent = zAgentRouteErrorBody.extend({
   code: zAgentRouteFailureCode.optional().catch(undefined),
 });
 
-export interface AgentDockerCapability {
-  available: boolean;
-  version?: string;
-  apiVersion?: string;
-}
+/** Text the manager stores and every user loads. The longest valid image reference is 455 characters, and Postgres refuses a NUL. */
+const zReportedText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(512)
+  .refine((text) => !text.includes('\0'), 'Contains a NUL character');
+
+const zAgentDockerCapability = z.object({
+  available: z.boolean(),
+  version: zReportedText.optional(),
+  apiVersion: zReportedText.optional(),
+});
+export type AgentDockerCapability = z.infer<typeof zAgentDockerCapability>;
 
 /** Detail response from the authenticated /info endpoint (HTTP 200 when healthy, 503 when unhealthy). */
-export interface AgentInfoResponse {
-  status: 'healthy' | 'unhealthy';
-  agentVersion: string;
+export const zAgentInfoResponse = z.object({
+  status: z.enum(['healthy', 'unhealthy']),
+  agentVersion: zReportedText,
   // Absent on agents predating image reporting; null means the agent looked and could not tell.
-  agentImage?: string | null;
-  agentImageTag?: string | null;
+  agentImage: zReportedText.nullable().optional(),
+  agentImageTag: zReportedText.nullable().optional(),
   // Absent on agents predating digest reporting. Null means the agent could not tell.
-  agentImageDigest?: string | null;
+  agentImageDigest: zReportedText.nullable().optional(),
   // Absent on agents predating source stamping. Null on an image built without AGENT_SOURCE_HASH (local builds).
-  agentSourceHash?: string | null;
-  capabilities: {
-    docker: AgentDockerCapability;
-  };
-}
+  agentSourceHash: zReportedText.nullable().optional(),
+  capabilities: z.object({
+    docker: zAgentDockerCapability,
+  }),
+});
+export type AgentInfoResponse = z.infer<typeof zAgentInfoResponse>;

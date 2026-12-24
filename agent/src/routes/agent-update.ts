@@ -2,6 +2,7 @@ import type Dockerode from 'dockerode';
 import { resolveRunningAgentReference } from '../lib/agent-image';
 import { spawnUpdateHelper } from '../lib/self-update';
 import { routeErrorBody } from '../lib/error-body';
+import type { AgentUpdateResponse } from '../types';
 
 // Full anchored Docker ref grammar: optional registry host with optional port,
 // lowercase path segments, then at-sha256 with exactly 64 hex.
@@ -59,7 +60,7 @@ export async function handleAgentUpdate(
   const currentDigest = running ? running.digest : null;
   const targetDigest = body.targetImage.split('@')[1];
   if (currentDigest !== null && currentDigest === targetDigest) {
-    return Response.json({ updateAvailable: false });
+    return Response.json({ updateAvailable: false } satisfies AgentUpdateResponse);
   }
 
   if (Date.now() - lastUpdateTriggeredAt < UPDATE_IN_PROGRESS_WINDOW_MS) {
@@ -84,5 +85,5 @@ export async function handleAgentUpdate(
     );
   }
 
-  return Response.json({ started: true }, { status: 202 });
+  return Response.json({ started: true } satisfies AgentUpdateResponse, { status: 202 });
 }

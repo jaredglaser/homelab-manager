@@ -514,7 +514,7 @@ describe('handleRotateHostTls', () => {
             fetchFn: ((url: string) => {
               const { protocol, pathname } = new URL(url);
               if (protocol !== serves) return Promise.reject(new TypeError('Unable to connect'));
-              return Promise.resolve(Response.json(pathname === '/tls/challenge' ? { nonce: 'n', tlsConfigured: true } : { certPem: 'BEGIN CERTIFICATE', selfRestartScheduled: true }));
+              return Promise.resolve(Response.json(pathname === '/tls/challenge' ? { nonce: 'n', expiresAt: 1, tlsConfigured: true } : { certPem: 'BEGIN CERTIFICATE', selfRestartScheduled: true }));
             }) as unknown as typeof fetch,
           }),
       });
@@ -1117,7 +1117,7 @@ describe('handleUpdateAgent', () => {
   });
 
   it('fails without triggering when the registry cannot resolve the digest', async () => {
-    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{"started":true}', { status: 202 })));
     try {
       const deps = updateDeps(undefined, undefined, mock(() => Promise.reject(new Error('ghcr.io answered HTTP 404'))));
       const result = await updateAndConfirm(deps, { hostId: 1 });
@@ -1132,7 +1132,7 @@ describe('handleUpdateAgent', () => {
   });
 
   it('fails before update when the agent is offline', async () => {
-    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{"started":true}', { status: 202 })));
     try {
       const deps = updateDeps(undefined, mock(() => Promise.resolve({ healthy: false as const, reason: 'offline' as const, error: 'connection refused' })));
       const result = await updateAndConfirm(deps, { hostId: 1 });
@@ -1140,6 +1140,43 @@ describe('handleUpdateAgent', () => {
       if (!result.healthy) expect(result.code).toBe('offline');
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ['a login page', 200, '<html>Sign in</html>'],
+    ['another service', 200, '{"ok":true}'],
+    ['a login page', 202, '<html>Sign in</html>'],
+  ])('does not mark the host up to date when %s answers the update with HTTP %i', async (_name, status, body) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const { restore } = withFetch(() => Promise.resolve(new Response(body, { status })));
+    try {
+      const repo = mockRepo();
+      const result = await updateAndConfirm(updateDeps(repo), { hostId: 1 });
+      expect(result).toMatchObject({ healthy: false, code: 'agent_not_answering', message: `HTTP ${status}` });
+      expect(repo.updateAgentInfo).not.toHaveBeenCalled();
+      expect(String(errorSpy.mock.calls[0]?.[0])).toContain('Could not read the reply to the update request');
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ['an HTTP 200 the agent sent in another shape', () => agentResponse('{}', { status: 200 })],
+    ['an HTTP 202 cut off by the restart', () => new Response(new ReadableStream({ pull: (stream) => stream.error(new Error('connection reset')) }), { status: 202 })],
+  ])('checks which image runs after %s', async (_name, answer) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const timers = mockSetTimeout({ fireImmediately: true });
+    const { restore } = withFetch(() => Promise.resolve(answer()));
+    try {
+      const checkHealth = mock(() => Promise.resolve({ healthy: true as const, version: '1.0.0', agentImageDigest: TEST_DIGEST }));
+      const result = await updateAndConfirm(updateDeps(undefined, checkHealth), { hostId: 1 });
+      expect(checkHealth.mock.calls.length).toBeGreaterThan(1);
+      expect(result.healthy).toBe(true);
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      timers.restore();
       restore();
     }
   });
@@ -1160,7 +1197,7 @@ describe('handleUpdateAgent', () => {
     }
 
     const down = { healthy: false as const, reason: 'offline' as const, error: 'ECONNREFUSED\n10.0.0.5' };
-    const accepted = () => Promise.resolve(new Response('{}', { status: 202 }));
+    const accepted = () => Promise.resolve(new Response('{"started":true}', { status: 202 }));
     const refused = (status: number, body: object) => () => Promise.resolve(agentResponse(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
     const onHttps = { findById: () => Promise.resolve(mockRow({ agentUrl: 'https://192.168.1.10:9090' })) };
     const failedRead = () => Promise.reject(new Error('connection terminated'));
@@ -1267,7 +1304,7 @@ describe('handleUpdateAgent', () => {
 
     async function updateWithLastCheck(first: HealthCheckOutcome, later: (poll: number) => Promise<HealthCheckOutcome>) {
       const timers = mockSetTimeout({ fireImmediately: true });
-      const { restore } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
+      const { restore } = withFetch(() => Promise.resolve(new Response('{"started":true}', { status: 202 })));
       try {
         let checks = 0;
         const deps = updateDeps(undefined, () => (checks++ === 0 ? Promise.resolve(first) : later(checks - 1)));
@@ -1314,7 +1351,7 @@ describe('handleUpdateAgent', () => {
       ...updateDeps(),
       getSigner: mock(async () => signingSigner),
     };
-    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{}', { status: 202 })));
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(new Response('{"started":true}', { status: 202 })));
     try {
       const result = await updateAndConfirm(deps, { hostId: 1 });
       expect(result.healthy).toBe(false);

@@ -83,6 +83,34 @@ export const zAgentContainerEvent = z.discriminatedUnion('op', [
 ]);
 export type AgentContainerEvent = z.infer<typeof zAgentContainerEvent>;
 
+/** The text frame an exec session sends once it knows which shell it started. */
+export const zAgentExecShellFrame = z.object({ type: z.literal('shell'), name: z.string() });
+export type AgentExecShellFrame = z.infer<typeof zAgentExecShellFrame>;
+
+const zText = z.string().refine((text) => !text.includes('\0'), 'Contains a NUL character');
+/** Not `z.int()`, which stops at 2^53: cgroup v1 reports "no memory limit" as a number just under 2^63. */
+const zByteCount = z.number().refine((bytes) => Number.isInteger(bytes) && bytes >= 0 && bytes < 2 ** 63, 'Not a byte count');
+
+/** A default `data:` frame of GET /stats/stream. One the database refuses would fail the insert of every entry batched with it. */
+export const zAgentStatsEvent = z.object({
+  containerId: zText,
+  containerName: zText,
+  image: zText,
+  cpuPercent: z.number(),
+  memoryUsage: zByteCount,
+  memoryLimit: zByteCount,
+  memoryPercent: z.number(),
+  networkRxBytesPerSec: z.number(),
+  networkTxBytesPerSec: z.number(),
+  blockReadBytesPerSec: z.number(),
+  blockWriteBytesPerSec: z.number(),
+  timestamp: z.iso.datetime({ offset: true }),
+});
+export type AgentStatsEvent = z.infer<typeof zAgentStatsEvent>;
+
+export const zAgentLogLine = z.object({ stream: z.enum(['stdout', 'stderr']), text: z.string() });
+export type AgentLogLine = z.infer<typeof zAgentLogLine>;
+
 /** `gone` means that opening the stream again cannot work, which includes logs that are refused every time. */
 export const zLogErrorFrame = z.object({
   error: z.string(),

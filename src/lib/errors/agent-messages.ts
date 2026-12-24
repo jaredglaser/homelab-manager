@@ -1,3 +1,12 @@
+export const UNREADABLE_AGENT_REPLY_MESSAGE =
+  'The agent sent a reply the dashboard could not read. On the Hosts page, check that the agent is up to date and that its address leads to the agent and not to a proxy or login page.';
+
+export const UNREADABLE_AGENT_ACTION_REPLY_MESSAGE =
+  'The agent sent a reply the dashboard could not read, so the action may or may not have run. Check the container or stack before trying again. If this keeps happening, check on the Hosts page that the agent is up to date.';
+
+export const BROKEN_AGENT_ACTION_CONNECTION_MESSAGE =
+  'The connection to the agent broke before it answered, so the action may or may not have run. Check the container or stack before trying again.';
+
 /** One wording for every site that can find no keypair for a host: the keypair dialog and remove-and-re-add are the only fixes. */
 export function missingAgentKeypairMessage(hostName: string): string {
   return `The manager has no keypair for host "${hostName}", so it cannot sign requests to it. `

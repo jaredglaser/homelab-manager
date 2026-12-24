@@ -1,3 +1,5 @@
+import { zAgentStatsEvent, type AgentStatsEvent } from '@homelab-manager/agent/types/protocol';
+import { describeMismatch } from '@/lib/clients/agent-http';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
@@ -5,22 +7,6 @@ import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
 import { BaseCollector } from './base-collector';
 import { connectAgentSseStream } from './agent-sse-stream';
-
-/** Shape of SSE events emitted by the agent's GET /stats/stream endpoint */
-interface AgentStatsEvent {
-  containerId: string;
-  containerName: string;
-  image: string;
-  cpuPercent: number;
-  memoryUsage: number;
-  memoryLimit: number;
-  memoryPercent: number;
-  networkRxBytesPerSec: number;
-  networkTxBytesPerSec: number;
-  blockReadBytesPerSec: number;
-  blockWriteBytesPerSec: number;
-  timestamp: string;
-}
 
 /** Injectable connector so tests can supply parsed events without opening a byte stream. */
 type StreamConnector = typeof connectAgentSseStream;
@@ -32,10 +18,7 @@ type StreamConnector = typeof connectAgentSseStream;
  */
 const FLUSH_INTERVAL_MS = 150;
 
-/** Return true if the event is an error-only event (no container data) */
-function isAgentErrorEvent(event: AgentStatsEvent): boolean {
-  return 'error' in event && !('containerId' in event);
-}
+const SKIPPED_ENTRY_LOG_INTERVAL_MS = 60_000;
 
 /** Maps an AgentStatsEvent to a NewDockerStat */
 function toNewDockerStat(event: AgentStatsEvent, hostName: string): NewDockerStat {
@@ -64,6 +47,7 @@ export class AgentStatsCollector extends BaseCollector {
   private readonly caCertPem: string | null;
   private readonly entityMetadataRepository: EntityMetadataRepository;
   private readonly knownContainers = new Set<string>();
+  private readonly skippedLoggedAt = new Map<string, number>();
   private pendingRows: NewDockerStat[] = [];
 
   constructor(
@@ -107,12 +91,22 @@ export class AgentStatsCollector extends BaseCollector {
     }
   }
 
-  /** Shape and queue a single already-parsed SSE frame, returning true if queued */
-  private async processFrame(frame: unknown): Promise<boolean> {
-    if (typeof frame !== 'object' || frame === null) return false;
-    const event = frame as AgentStatsEvent;
+  // An agent repeats a wrong shape every second for every container, so a line per entry would bury the log.
+  private logSkipped(problem: string): void {
+    const now = Date.now();
+    if (now - (this.skippedLoggedAt.get(problem) ?? -Infinity) < SKIPPED_ENTRY_LOG_INTERVAL_MS) return;
+    this.skippedLoggedAt.set(problem, now);
+    console.error(`[${this.name}] Skipped a stats entry the agent sent in the wrong shape: ${problem}`);
+  }
 
-    if (isAgentErrorEvent(event)) return false;
+  /** Returns true if the frame was queued. */
+  private async processFrame(frame: unknown): Promise<boolean> {
+    const parsed = zAgentStatsEvent.safeParse(frame);
+    if (!parsed.success) {
+      this.logSkipped(describeMismatch(parsed.error));
+      return false;
+    }
+    const event = parsed.data;
 
     await this.registerContainer(event);
 

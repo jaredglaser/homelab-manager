@@ -1,6 +1,7 @@
 import { describe, expect, test, mock, beforeAll } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { handleStatsStream, computeMetrics, type StatsStreamOptions, type ComputedStats } from '../routes/stats';
+import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
+import { zAgentStatsEvent, type AgentStatsEvent } from '../types/protocol';
 import { readUntil } from '../lib/test/sse-test-utils';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 
@@ -64,11 +65,11 @@ function makeStatsJson(overrides?: {
   return JSON.stringify(base);
 }
 
-/** Parse a flat ComputedStats from SSE text. */
-function parseStatsEvent(text: string): ComputedStats {
+/** Parse a flat AgentStatsEvent from SSE text. */
+function parseStatsEvent(text: string): AgentStatsEvent {
   const dataEvent = text.split('\n\n').filter(Boolean).find(e => e.includes('"containerId"'));
   if (!dataEvent) throw new Error('No containerId event found in SSE text');
-  return JSON.parse(dataEvent.replace(/^data:\s*/, ''));
+  return zAgentStatsEvent.parse(JSON.parse(dataEvent.replace(/^data:\s*/, '')));
 }
 
 describe('computeMetrics (unit)', () => {
@@ -135,20 +136,14 @@ describe('computeMetrics (unit)', () => {
     expect(result!.blockWriteBytesPerSec).toBe(1024);
   });
 
-  test('handles missing networks gracefully', () => {
-    const stats = JSON.parse(makeStatsJson({ networks: null }));
-    const prevFrames = new Map();
-    const result = computeMetrics('c1', 'test', 'img', stats, prevFrames);
-    expect(result!.networkRxBytesPerSec).toBe(0);
-    expect(result!.networkTxBytesPerSec).toBe(0);
-  });
-
-  test('handles missing blkio_stats gracefully', () => {
-    const stats = JSON.parse(makeStatsJson({ blkioStats: null }));
-    const prevFrames = new Map();
-    const result = computeMetrics('c1', 'test', 'img', stats, prevFrames);
-    expect(result!.blockReadBytesPerSec).toBe(0);
-    expect(result!.blockWriteBytesPerSec).toBe(0);
+  test('handles missing networks and blkio_stats gracefully', () => {
+    const stats = JSON.parse(makeStatsJson({ networks: null, blkioStats: null }));
+    expect(computeMetrics('c1', 'test', 'img', stats, new Map())).toMatchObject({
+      networkRxBytesPerSec: 0,
+      networkTxBytesPerSec: 0,
+      blockReadBytesPerSec: 0,
+      blockWriteBytesPerSec: 0,
+    });
   });
 
   test('uses stats.read as timestamp', () => {
@@ -157,6 +152,12 @@ describe('computeMetrics (unit)', () => {
     const prevFrames = new Map();
     const result = computeMetrics('c1', 'test', 'img', stats, prevFrames);
     expect(result!.timestamp).toBe(ts);
+  });
+
+  test('keeps the cgroup v1 "no memory limit" and a nanosecond timestamp inside the contract', () => {
+    const stats = JSON.parse(makeStatsJson({ memLimit: Number('9223372036854771712'), read: '2026-03-29T12:00:00.123456789Z' }));
+    const result = computeMetrics('c1', 'test', 'img', stats, new Map());
+    expect(zAgentStatsEvent.parse(JSON.parse(JSON.stringify(result)))).toEqual(result!);
   });
 
   test('returns null for the zero-sentinel frame without touching prevFrames', () => {
@@ -228,17 +229,7 @@ describe('handleStatsStream', () => {
     expect(parsed.containerId).toBe('abc123def456');
     expect(parsed.containerName).toBe('my-container');
     expect(parsed.image).toBe('nginx:latest');
-    expect(typeof parsed.cpuPercent).toBe('number');
-    expect(typeof parsed.memoryUsage).toBe('number');
-    expect(typeof parsed.memoryLimit).toBe('number');
-    expect(typeof parsed.memoryPercent).toBe('number');
-    expect(typeof parsed.networkRxBytesPerSec).toBe('number');
-    expect(typeof parsed.networkTxBytesPerSec).toBe('number');
-    expect(typeof parsed.blockReadBytesPerSec).toBe('number');
-    expect(typeof parsed.blockWriteBytesPerSec).toBe('number');
-    expect(typeof parsed.timestamp).toBe('string');
-    // Should NOT have nested stats object
-    expect((parsed as any).stats).toBeUndefined();
+    expect(text).not.toContain('"stats"');
   });
 
   test('drops zero-sentinel frames instead of emitting them', async () => {

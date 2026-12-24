@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+
 // Bun fetch pinned 1.4.4 ignores a node:https Agent dispatcher but honors its native tls option.
 export interface AgentTlsContext {
   /** PEM of the pinned per-host certificate. http/ws URLs ignore it. An https/wss URL without it refuses to connect. */
@@ -117,7 +119,13 @@ export function isMissingPinError(err: unknown): boolean {
   return err instanceof AgentTlsPinMissingError;
 }
 
-const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
+/** Bun puts the code on the error that fetch throws, Node (`bun dev`) on its cause. */
+function fetchErrorCode(err: unknown): { code?: unknown; syscall?: unknown } {
+  const cause = err instanceof Error ? err.cause : undefined;
+  return [err, cause].find((e) => e instanceof Error && 'code' in e) ?? {};
+}
+
+const CERTIFICATE_REJECTION_CODES: ReadonlySet<unknown> = new Set([
   'DEPTH_ZERO_SELF_SIGNED_CERT',
   'SELF_SIGNED_CERT_IN_CHAIN',
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
@@ -132,13 +140,30 @@ const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
 
 /** True when TLS verification refused the certificate the agent presented, read off the error's code and never its message. */
 export function isCertificateRejectionError(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && CERTIFICATE_REJECTION_CODES.has(code);
+  return CERTIFICATE_REJECTION_CODES.has(fetchErrorCode(err).code);
 }
 
 /** True when the server on a TLS port did not speak TLS, which is how an agent without a certificate answers. */
 export function isTlsHandshakeError(err: unknown): boolean {
-  return (err as { code?: unknown } | null)?.code === 'EPROTO';
+  const { code } = fetchErrorCode(err);
+  return code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER';
+}
+
+const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EAFNOSUPPORT',
+  'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+/** True only when nothing can have arrived. Node also gives ETIMEDOUT for an open connection that died, with a read or write as its syscall. */
+export function isNoConnectionError(err: unknown): boolean {
+  const { code, syscall } = fetchErrorCode(err);
+  return NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
 }
 
 const CERTIFICATE_PROBE_TIMEOUT_MS = 5_000;
@@ -228,4 +253,37 @@ export function parseJson(raw: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+export function isTimeoutError(err: unknown): boolean {
+  // Some runtimes surface AbortSignal.timeout() as a plain AbortError.
+  return err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+}
+
+/** The first field of a body that is off its contract, for the server log. */
+export function describeMismatch(error: z.ZodError): string {
+  const [first] = error.issues;
+  const issue = first.code === 'invalid_union' ? first.errors[0]?.[0] ?? first : first;
+  return `${issue.path.join('.') || 'the whole body'}: ${issue.message}`;
+}
+
+/** `problem` is for the server log only: it can hold the start of what arrived. */
+export type AgentReply<T> = { ok: true; data: T } | { ok: false; problem: string; timedOut: boolean; cut?: true };
+
+/** The way to read a success body an agent sent: nothing leaves here that was not checked against `contract`. */
+export async function readAgentReply<T>(response: Response, contract: z.ZodType<T>): Promise<AgentReply<T>> {
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (err) {
+    return { ok: false, problem: `the body did not arrive whole: ${err instanceof Error ? err.message : String(err)}`, timedOut: isTimeoutError(err), cut: true };
+  }
+  return checkAgentBody(text, contract);
+}
+
+export function checkAgentBody<T>(text: string, contract: z.ZodType<T>): AgentReply<T> {
+  const body = parseJson(text);
+  if (body === undefined) return { ok: false, problem: `not JSON: ${singleLine(text) || 'empty body'}`, timedOut: false };
+  const parsed = contract.safeParse(body);
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false, problem: describeMismatch(parsed.error), timedOut: false };
 }

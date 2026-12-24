@@ -5,6 +5,7 @@ import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { AgentDeployResponse } from '@/lib/deploy/types';
 import { agentResponse } from '@/lib/test/agent-response';
 import { truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
+import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
 function chunkedBody(chunks: Array<Uint8Array | Error>): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
   let index = 0;
@@ -169,8 +170,6 @@ describe('AgentClient', () => {
         errorSpy.mockRestore();
       });
 
-      const deployPayload = { stack: 'plex', composeContent: 'version: "3"', envContent: '', action: 'deploy' as const };
-
       async function failureOf(response: Response, call: () => Promise<unknown> = () => client.restartContainer('abc123')): Promise<AgentClientError> {
         fetchMock.mockResolvedValueOnce(response);
         try {
@@ -189,30 +188,12 @@ describe('AgentClient', () => {
         expect(thrown.code).toBeUndefined();
       });
 
-      it('flattens a multi-line HTML proxy page to one line and still retries a 502', async () => {
-        const timers = mockSetTimeout({ fireImmediately: true });
-        try {
-          fetchMock.mockImplementation(() =>
-            Promise.resolve(agentResponse('<html>\n<head><title>502 Bad Gateway</title></head>\r\n<body>nginx</body>\n</html>\n', { status: 502 })),
-          );
+      it('flattens a multi-line HTML page to one line', async () => {
+        const thrown = await failureOf(agentResponse('<html>\n<head><title>502 Bad Gateway</title></head>\r\n<body>nginx</body>\n</html>\n', { status: 502 }));
 
-          let thrown: unknown;
-          try {
-            await client.deploy(deployPayload);
-          } catch (err) {
-            thrown = err;
-          }
-
-          expect((thrown as AgentClientError).message).toBe(
-            'Agent returned 502: <html> <head><title>502 Bad Gateway</title></head> <body>nginx</body> </html>',
-          );
-          expect((thrown as AgentClientError).statusCode).toBe(502);
-          expect((thrown as AgentClientError).code).toBeUndefined();
-          expect(fetchMock.mock.calls).toHaveLength(3);
-          expect(timers.delays).toEqual([1000, 2000]);
-        } finally {
-          timers.restore();
-        }
+        expect(thrown.message).toBe('Agent returned 502: <html> <head><title>502 Bad Gateway</title></head> <body>nginx</body> </html>');
+        expect(thrown.statusCode).toBe(502);
+        expect(thrown.code).toBeUndefined();
       });
 
       it('replaces newlines and control characters in a plain-text body so it cannot forge a log line', async () => {
@@ -376,16 +357,6 @@ describe('AgentClient', () => {
         expect(thrown.statusCode).toBe(500);
       });
 
-      it('flattens and cuts a 200 HTML proxy page in the invalid JSON message', async () => {
-        const thrown = await failureOf(
-          agentResponse(`<html>\n<body>${'p'.repeat(500)}</body>\n</html>`, { status: 200, headers: { 'Content-Type': 'text/html' } }),
-          () => client.deploy(deployPayload),
-        );
-
-        expect(thrown.message).toBe(`Agent returned invalid JSON from http://agent:9090/stacks/deploy: <html> <body>${'p'.repeat(300 - '<html> <body>'.length)}...`);
-        expect(thrown.statusCode).toBe(200);
-        expect(thrown.code).toBeUndefined();
-      });
     });
 
     describe('compose failure result', () => {
@@ -480,27 +451,27 @@ describe('AgentClient', () => {
         expect(thrown.code).toBe('stack_not_found');
       });
 
-      it('still throws a flattened and cut message for an HTML 500 page', async () => {
+      it('says the action may have run for an HTML 500 page, and logs what arrived', async () => {
         const thrown = await failureOf(agentResponse(`<html>\n<body>${'p'.repeat(500)}</body>\n</html>`, { status: 500 }));
 
-        expect(thrown.message).toBe(`Agent returned 500: <html> <body>${'p'.repeat(300 - '<html> <body>'.length)}...`);
-        expect(thrown.code).toBeUndefined();
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(errorSpy.mock.calls.join()).toContain('/stacks/deploy (HTTP 500): not JSON: ');
       });
 
       it.each([
-        ['a numeric stderr and no stdout', { status: 'failed', exitCode: 1, stderr: 5 }],
-        ['no output fields', { status: 'failed', exitCode: 1 }],
-        ['a success status', { status: 'success', stdout: '', stderr: '' }],
-        ['an error message beside the output', { status: 'failed', error: 'Stack is busy', code: 'stack_not_found', stdout: '', stderr: 'boom' }],
-        ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }],
-        ['a missing stdout', { status: 'failed', exitCode: 2, stderr: 'boom' }],
-        ['a missing stderr', { status: 'failed', exitCode: 2, stdout: 'out' }],
-        ['a numeric stdout beside a string stderr', { status: 'failed', exitCode: 2, stdout: 9, stderr: 'boom' }],
-      ])('throws through the error path for a body with %s', async (_name, body) => {
+        ['a numeric stderr and no stdout', { status: 'failed', exitCode: 1, stderr: 5 }, 'stdout'],
+        ['no output fields', { status: 'failed', exitCode: 1 }, 'stdout'],
+        ['a success status', { status: 'success', stdout: '', stderr: '' }, 'status'],
+        ['a string exit code', { status: 'failed', exitCode: '1', stdout: 'out', stderr: 'boom' }, 'exitCode'],
+        ['a missing stdout', { status: 'failed', exitCode: 2, stderr: 'boom' }, 'stdout'],
+        ['a missing stderr', { status: 'failed', exitCode: 2, stdout: 'out' }, 'stderr'],
+        ['a numeric stdout beside a string stderr', { status: 'failed', exitCode: 2, stdout: 9, stderr: 'boom' }, 'stdout'],
+      ])('says the action may have run for a body with %s, and logs the field', async (_name, body, field) => {
         const thrown = await failureOf(agentResponse(JSON.stringify(body), { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toStartWith('Agent returned 500: ');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(errorSpy.mock.calls.join()).toMatch(new RegExp(`reply to POST http\\S+/stacks/deploy \\(HTTP 500\\): ${field}: `));
       });
 
       it('lets the error envelope win over a failed result that carries the same fields', async () => {
@@ -563,13 +534,14 @@ describe('AgentClient', () => {
         expect(cancelled()).toBe(true);
       });
 
-      it('throws an AgentClientError with the text that arrived and the status when the body stream errors', async () => {
+      it('says the action may have run when the body stream errors', async () => {
         const { body } = chunkedBody([new TextEncoder().encode('{"status":"failed","stderr":"pull'), new Error('connection reset')]);
 
         const thrown = await failureOf(agentResponse(body, { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toBe('Agent returned 500: {"status":"failed","stderr":"pull');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
+        expect(String(errorSpy.mock.calls.at(-1)?.[0])).toEndWith('/stacks/deploy (HTTP 500): the body did not arrive whole');
       });
 
       it('throws an AgentClientError when the body stream errors before any text', async () => {
@@ -578,42 +550,8 @@ describe('AgentClient', () => {
         const thrown = await failureOf(agentResponse(body, { status: 500 }));
 
         expect(thrown.statusCode).toBe(500);
-        expect(thrown.message).toBe('Agent returned 500: ');
+        expect(thrown.message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
       });
-    });
-
-    it('throws AgentClientError on invalid JSON response', async () => {
-      fetchMock.mockResolvedValueOnce(
-        agentResponse('<html>Bad Gateway</html>', {
-          status: 200,
-          headers: { 'Content-Type': 'text/html' },
-        })
-      );
-
-      await expect(client.deploy({
-        stack: 'plex',
-        composeContent: 'version: "3"',
-        envContent: '',
-        action: 'deploy',
-      })).rejects.toThrow(/invalid JSON.*\/stacks\/deploy/);
-    });
-
-    it('throws AgentClientError on fetch failure (network error)', async () => {
-      // Network errors retry up to 3 times: reject all attempts so we see the final error.
-      const timers = mockSetTimeout({ fireImmediately: true });
-      try {
-        fetchMock.mockRejectedValue(new Error('Connection refused'));
-
-        await expect(client.deploy({
-          stack: 'plex',
-          composeContent: 'version: "3"',
-          envContent: '',
-          action: 'deploy',
-        })).rejects.toThrow(AgentClientError);
-        expect(timers.delays).toEqual([1000, 2000]);
-      } finally {
-        timers.restore();
-      }
     });
 
     it('throws AgentClientError when agent URL returns a redirect (3xx)', async () => {
@@ -1037,7 +975,7 @@ describe('AgentClient', () => {
       let counter = 0;
       const signer = async () => `jwt-${++counter}`;
       const fetchFn = mock(async () =>
-        agentResponse(JSON.stringify({ status: 'healthy', version: '1.0.0', docker: { version: '24' } }), {
+        agentResponse(JSON.stringify({ status: 'healthy', agentVersion: '1.0.0', capabilities: { docker: { available: true } } }), {
           headers: { 'Content-Type': 'application/json' },
         }),
       ) as unknown as typeof fetch & { mock: { calls: Array<[string, RequestInit]> } };
@@ -1089,7 +1027,7 @@ describe('AgentClient', () => {
       throw new Error('expected the call to fail');
     }
 
-    it('reports a proxy 502 page as something other than the agent, after the retries, with the pinned copy', async () => {
+    it('reports a proxy 502 page as something other than the agent, with the pinned copy', async () => {
       const page = '<html>\n<head><title>502 Bad Gateway</title></head>\r\n<body>nginx</body>\n</html>\n';
       fetchMock.mockImplementation(() => Promise.resolve(new Response(page, { status: 502, headers: { 'content-type': 'text/html' } })));
 
@@ -1099,17 +1037,7 @@ describe('AgentClient', () => {
       expect(thrown.code).toBe('agent_not_answering');
       expect(thrown.statusCode).toBe(502);
       expect(thrown.wasTimeout).toBe(false);
-      expect(fetchMock.mock.calls).toHaveLength(3);
-      expect(timers.delays).toEqual([1000, 2000]);
-    });
-
-    it.each([502, 503, 504])('retries a %i without the header before reporting it', async (status) => {
-      fetchMock.mockImplementation(() => Promise.resolve(new Response('upstream down', { status })));
-
-      const thrown = await failureOf(() => client.startContainer('abc123'));
-
-      expect(thrown.code).toBe('agent_not_answering');
-      expect(fetchMock.mock.calls).toHaveLength(3);
+      expect(fetchMock.mock.calls).toHaveLength(1);
     });
 
     it.each(composeCalls)('accepts a header-less 200 result on %s', async (_name, call) => {
@@ -1122,20 +1050,18 @@ describe('AgentClient', () => {
     });
 
     it('accepts a header-less 200 on a control call and on a read', async () => {
-      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'ok' }), { status: 200 }));
+      fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'success' }), { status: 200 }));
       await client.restartContainer('abc123');
 
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ stacks: [] }), { status: 200 }));
       expect(await client.getStackInventory()).toEqual({ stacks: [], errors: [] });
     });
 
-    it('recovers when a retry reaches the agent', async () => {
+    it('recovers when a retried read reaches the agent', async () => {
       fetchMock.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
-      fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ status: 'success', stdout: 'ok', stderr: '' })));
+      fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ stacks: [] })));
 
-      const result = await client.deploy(deployPayload);
-
-      expect(result.success).toBe(true);
+      expect(await client.getStackInventory()).toEqual({ stacks: [], errors: [] });
       expect(fetchMock.mock.calls).toHaveLength(2);
     });
 
@@ -1154,12 +1080,12 @@ describe('AgentClient', () => {
       ]);
     });
 
-    it('logs the excerpt of every attempt, so a deploy that retried leaves each answer in the log', async () => {
+    it('logs the excerpt of every attempt of a read', async () => {
       fetchMock.mockImplementation(() => Promise.resolve(new Response('<html>nginx</html>', { status: 502 })));
 
-      await failureOf(() => client.deploy(deployPayload));
+      await failureOf(() => client.getStackInventory());
 
-      const line = '[AgentClient] Something other than the agent answered http://agent:9090/stacks/deploy: HTTP 502: <html>nginx</html>';
+      const line = '[AgentClient] Something other than the agent answered http://agent:9090/stacks/inventory: HTTP 502: <html>nginx</html>';
       expect(loggedLines()).toEqual([line, line, line]);
     });
 
@@ -1168,13 +1094,13 @@ describe('AgentClient', () => {
       try {
         fetchMock.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
         fetchMock.mockRejectedValueOnce(new Error('ECONNRESET'));
-        fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ status: 'success', stdout: '', stderr: '' })));
+        fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ stacks: [] })));
 
-        await client.deploy(deployPayload);
+        await client.getStackInventory();
 
         expect(infoSpy.mock.calls.map((call) => String(call[0]))).toEqual([
-          '[AgentClient] Retry 1/2 for /stacks/deploy after 502 agent_not_answering, waiting 1000ms',
-          '[AgentClient] Retry 2/2 for /stacks/deploy after network error, waiting 2000ms',
+          '[AgentClient] Retry 1/2 for /stacks/inventory after 502 agent_not_answering, waiting 1000ms',
+          '[AgentClient] Retry 2/2 for /stacks/inventory after network error, waiting 2000ms',
         ]);
       } finally {
         infoSpy.mockRestore();
@@ -1214,14 +1140,12 @@ describe('AgentClient', () => {
       }
     });
 
-    it('still retries a 502 whose body ends in a stream error, since nothing says the agent is running the call', async () => {
+    it('still retries a read after a 502 whose body ends in a stream error', async () => {
       const { body } = chunkedBody([new TextEncoder().encode('<html>'), new Error('connection reset')]);
       fetchMock.mockResolvedValueOnce(new Response(body, { status: 502 }));
-      fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ status: 'success', stdout: 'ok', stderr: '' })));
+      fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ stacks: [] })));
 
-      const result = await client.deploy(deployPayload);
-
-      expect(result.success).toBe(true);
+      expect(await client.getStackInventory()).toEqual({ stacks: [], errors: [] });
       expect(fetchMock.mock.calls).toHaveLength(2);
       expect(loggedLines().some((line) => line.includes('failed after 6 bytes: connection reset'))).toBe(true);
     });
@@ -1339,17 +1263,6 @@ describe('AgentClient', () => {
       expect(thrown.message).toBe('Agent returned 500: <html>oops</html>');
     });
 
-    it('leaves a network error as an unreachable agent with no code', async () => {
-      fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
-
-      const thrown = await failureOf(() => client.deploy(deployPayload));
-
-      expect(thrown.code).toBeUndefined();
-      expect(thrown.statusCode).toBeUndefined();
-      expect(thrown.message).toBe('Agent request failed: ECONNREFUSED');
-      expect(fetchMock.mock.calls).toHaveLength(3);
-    });
-
     it('leaves a per-attempt timeout as a timeout with no code', async () => {
       fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'));
 
@@ -1405,9 +1318,10 @@ describe('AgentClient', () => {
       expect(timers.delays).toEqual([]);
     });
 
-    it('network error on attempts 1 & 2, success on 3 → fetch called 3 times', async () => {
-      fetchMock.mockRejectedValueOnce(new Error('ECONNRESET'));
-      fetchMock.mockRejectedValueOnce(new Error('socket hang up'));
+    it('refused on attempts 1 & 2, success on 3 → fetch called 3 times', async () => {
+      const refused = Object.assign(new TypeError('Unable to connect'), { code: 'ECONNREFUSED' });
+      fetchMock.mockRejectedValueOnce(refused);
+      fetchMock.mockRejectedValueOnce(refused);
       fetchMock.mockResolvedValueOnce(successResponse());
 
       const result = await client.deploy(deployPayload);
@@ -1416,17 +1330,6 @@ describe('AgentClient', () => {
       expect(fetchMock.mock.calls).toHaveLength(3);
       // 1s then 2s (baseMs 1000, maxExponent 2 → 2^0=1, 2^1=2).
       expect(timers.delays).toEqual([1000, 2000]);
-    });
-
-    it('503 on attempt 1, 200 on attempt 2 → fetch called 2 times', async () => {
-      fetchMock.mockResolvedValueOnce(agentResponse('Service Unavailable', { status: 503 }));
-      fetchMock.mockResolvedValueOnce(successResponse());
-
-      const result = await client.deploy(deployPayload);
-
-      expect(result.success).toBe(true);
-      expect(fetchMock.mock.calls).toHaveLength(2);
-      expect(timers.delays).toEqual([1000]);
     });
 
     it('400 on attempt 1 → throws immediately, fetch called once', async () => {
@@ -1457,41 +1360,6 @@ describe('AgentClient', () => {
       expect((thrown as AgentClientError).statusCode).toBe(500);
       expect(fetchMock.mock.calls).toHaveLength(1);
       expect(timers.delays).toEqual([]);
-    });
-
-    it('504 all 3 attempts → throws AgentClientError with statusCode 504 after 3 fetches', async () => {
-      fetchMock.mockResolvedValueOnce(agentResponse('Gateway Timeout', { status: 504 }));
-      fetchMock.mockResolvedValueOnce(agentResponse('Gateway Timeout', { status: 504 }));
-      fetchMock.mockResolvedValueOnce(agentResponse('Gateway Timeout', { status: 504 }));
-
-      let thrown: unknown;
-      try {
-        await client.deploy(deployPayload);
-      } catch (err) {
-        thrown = err;
-      }
-      expect(thrown).toBeInstanceOf(AgentClientError);
-      expect((thrown as AgentClientError).statusCode).toBe(504);
-      expect(fetchMock.mock.calls).toHaveLength(3);
-      expect(timers.delays).toEqual([1000, 2000]);
-    });
-
-    it('network error all 3 attempts → throws with statusCode undefined after 3 fetches', async () => {
-      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-      fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
-
-      let thrown: unknown;
-      try {
-        await client.deploy(deployPayload);
-      } catch (err) {
-        thrown = err;
-      }
-      expect(thrown).toBeInstanceOf(AgentClientError);
-      expect((thrown as AgentClientError).statusCode).toBeUndefined();
-      expect((thrown as AgentClientError).wasTimeout).toBe(false);
-      expect(fetchMock.mock.calls).toHaveLength(3);
-      expect(timers.delays).toEqual([1000, 2000]);
     });
 
     it('per-attempt timeout → throws with wasTimeout true, fetch called exactly once', async () => {
@@ -1529,25 +1397,220 @@ describe('AgentClient', () => {
       expect(fetchMock.mock.calls).toHaveLength(1);
       expect(timers.delays).toEqual([]);
     });
+  });
 
-    it('invalid JSON response → throws immediately (non-retryable), fetch called once', async () => {
-      fetchMock.mockResolvedValueOnce(
-        agentResponse('<html>Not JSON</html>', {
-          status: 200,
-          headers: { 'Content-Type': 'text/html' },
-        }),
-      );
+  describe('every call', () => {
+    const READS = ['getStackInventory', 'getStackCompose', 'health'];
+    // Keyed by every public method, so a new one fails the type check until its bad replies are tested here.
+    const CALLS: Record<keyof AgentClient, { reply: () => Promise<unknown>; limitMs: number }> = {
+      deploy: { reply: () => client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', action: 'deploy' }), limitMs: 5000 },
+      update: { reply: () => client.update({ stack: 'plex', composeContent: 'services: {}', envContent: '' }), limitMs: 960_000 },
+      teardown: { reply: () => client.teardown('plex'), limitMs: 5000 },
+      start: { reply: () => client.start({ stack: 'plex', scope: 'stack' }), limitMs: 60_000 },
+      stop: { reply: () => client.stop({ stack: 'plex', scope: 'stack' }), limitMs: 60_000 },
+      restart: { reply: () => client.restart({ stack: 'plex', scope: 'stack' }), limitMs: 60_000 },
+      startContainer: { reply: () => client.startContainer('abc'), limitMs: 60_000 },
+      stopContainer: { reply: () => client.stopContainer('abc'), limitMs: 60_000 },
+      restartContainer: { reply: () => client.restartContainer('abc'), limitMs: 60_000 },
+      getStackInventory: { reply: () => client.getStackInventory(), limitMs: 5000 },
+      getStackCompose: { reply: () => client.getStackCompose('plex'), limitMs: 5000 },
+      health: { reply: () => client.health(), limitMs: 5000 },
+    };
+    const TRUNCATED = '<cut off>';
+    const BAD_REPLIES: Array<[string, string, string]> = [
+      ['an HTML login page', '<html>\n<body>Sign in</body></html>', 'not JSON: <html> <body>Sign in</body></html>'],
+      ['an empty body', '', 'not JSON: empty body'],
+      ['null', 'null', 'the whole body: '],
+      ['an array', '[]', 'the whole body: '],
+      ['an object with none of the fields', '{}', ': '],
+      ['a body that ends early', TRUNCATED, 'the body did not arrive whole: '],
+    ];
+    const cases = Object.entries(CALLS).flatMap(([name, { reply }]) =>
+      BAD_REPLIES.map(([label, body, problem]) => ({ name, label, reply, body, problem })),
+    );
+    let errorSpy: ReturnType<typeof spyOn<Console, 'error'>>;
 
-      let thrown: unknown;
+    beforeEach(() => {
+      errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      errorSpy.mockRestore();
+    });
+
+    it.each(cases)('$name refuses $label, logs why and sends nothing again', async ({ name, reply, body, problem }) => {
+      const sent = body === TRUNCATED ? chunkedBody([new TextEncoder().encode('{"sta'), new Error('ECONNRESET')]).body : body;
+      fetchMock.mockImplementation(async () => agentResponse(sent));
+
+      const thrown: unknown = await reply().catch((err: unknown) => err);
+
+      if (!(thrown instanceof AgentClientError)) throw new Error('expected an AgentClientError');
+      expect(thrown).toMatchObject({
+        message: READS.includes(name) ? UNREADABLE_AGENT_REPLY_MESSAGE : UNREADABLE_AGENT_ACTION_REPLY_MESSAGE,
+        statusCode: 200,
+        wasTimeout: false,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(errorSpy.mock.calls[0][0]).toStartWith(`[AgentClient] Could not read the reply to ${READS.includes(name) ? 'GET' : 'POST'} ${thrown.agentUrl} (HTTP 200): `);
+      expect(errorSpy.mock.calls[0][0]).toContain(problem);
+    });
+
+    it.each(Object.entries(CALLS))('%s ends when its own time limit passes', async (_name, { reply, limitMs }) => {
+      const limit = new AbortController();
+      const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+      fetchMock.mockImplementation((_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(limit.signal.reason as Error), { once: true });
+        limit.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+        if (!signal) reject(new Error('no time limit attached'));
+      }));
+
       try {
-        await client.deploy(deployPayload);
-      } catch (err) {
-        thrown = err;
+        expect(await reply().catch((err: unknown) => err)).toMatchObject({ wasTimeout: true });
+        expect(timeoutSpy.mock.calls).toEqual([[limitMs]]);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+      } finally {
+        timeoutSpy.mockRestore();
       }
-      expect(thrown).toBeInstanceOf(AgentClientError);
-      expect((thrown as AgentClientError).message).toMatch(/invalid JSON/);
-      expect(fetchMock.mock.calls).toHaveLength(1);
-      expect(timers.delays).toEqual([]);
+    });
+
+    it('marks a body cut off by the time limit as a timeout and does not send the action again', async () => {
+      fetchMock.mockImplementation(async () => agentResponse(chunkedBody([new DOMException('The operation timed out.', 'TimeoutError')]).body));
+
+      expect(await client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', action: 'deploy' }).catch((err: unknown) => err))
+        .toMatchObject({ message: UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, wasTimeout: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, () => Promise<unknown>, unknown, string]>([
+      ['a stack entry', () => client.getStackInventory(), { stacks: [{ name: 'plex', hasComposeFile: true }] }, 'stacks.0.composeHash: '],
+      ['a compose file', () => client.getStackCompose('plex'), { stack: 'plex', composeContent: 7, composeHash: 'h' }, 'composeContent: '],
+      ['a stack action', () => client.teardown('plex'), { status: 'done', stdout: '', stderr: '' }, 'status: '],
+      ['a container action', () => client.stopContainer('abc'), { status: 'ok' }, 'status: '],
+      ['a container restart', () => client.restartContainer('abc'), { status: 'ok' }, 'status: '],
+      ['an exit code too large to be a number', () => client.deploy({ stack: 'plex', composeContent: '', envContent: '', action: 'deploy' }), '{"status":"success","stdout":"","stderr":"","exitCode":1e999}', 'exitCode: '],
+    ])('names the first wrong field of %s in the log', async (_label, call, body, field) => {
+      fetchMock.mockResolvedValueOnce(agentResponse(typeof body === 'string' ? body : JSON.stringify(body)));
+
+      await call().catch(() => undefined);
+
+      expect(errorSpy.mock.calls[0][0]).toContain(`(HTTP 200): ${field}`);
+    });
+
+    describe('when no usable answer comes', () => {
+      const failing = (code: string | undefined, message: string) => () => Promise.reject(Object.assign(new TypeError(message), { code }));
+      const callsOf = (reads: boolean) => Object.entries(CALLS).filter(([name]) => READS.includes(name) === reads);
+      const BROKEN: Array<[string, () => Promise<Response>]> = [
+        ['the connection is reset', failing('ECONNRESET', 'The socket connection was closed unexpectedly')],
+        ['an open connection dies under Node', () => Promise.reject(new TypeError('fetch failed', { cause: Object.assign(new Error('read ETIMEDOUT'), { code: 'ETIMEDOUT', syscall: 'read' }) }))],
+        ['an unknown error comes', failing(undefined, 'something new')],
+      ];
+      const GATEWAY: Array<[string, () => Promise<Response>]> = [502, 503, 504].flatMap((status) => [
+        [`a proxy answers ${status}`, async () => new Response('down', { status })],
+        [`the agent answers ${status} off its contract`, async () => agentResponse('down', { status })],
+      ] satisfies Array<[string, () => Promise<Response>]>);
+      const NOT_SENT: Array<[string, () => Promise<Response>]> = ['CERT_HAS_EXPIRED', 'EPROTO'].map((code) => [code, failing(code, 'TLS failed')]);
+      const NO_CONNECTION = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'EAFNOSUPPORT', 'ETIMEDOUT'];
+      let timers: TimerMock;
+
+      beforeEach(() => {
+        timers = mockSetTimeout({ fireImmediately: true });
+      });
+
+      afterEach(() => {
+        timers.restore();
+      });
+
+      const failureOf = async (reply: () => Promise<unknown>, answer: () => Promise<Response>) => {
+        fetchMock.mockImplementation(answer);
+        return await reply().catch((err: unknown) => err);
+      };
+
+      it.each(BROKEN)('says that an action may have run, logs why and sends it once when %s', async (_label, answer) => {
+        const cause: unknown = await answer().catch((err: unknown) => err);
+        for (const [name, { reply }] of callsOf(false)) {
+          fetchMock.mockClear();
+          errorSpy.mockClear();
+          const thrown = await failureOf(reply, answer);
+
+          expect([name, thrown]).toMatchObject([name, { message: BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, wasUnreachable: false }]);
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+          expect(errorSpy.mock.calls).toEqual([[`[AgentClient] The connection broke before the reply to POST ${(thrown as AgentClientError).agentUrl}: ${(cause as Error).message}`]]);
+        }
+      });
+
+      it.each([...GATEWAY, ...NOT_SENT])('sends an action once when %s', async (_label, answer) => {
+        for (const [name, { reply }] of callsOf(false)) {
+          fetchMock.mockClear();
+          const thrown = await failureOf(reply, answer);
+
+          expect([name, thrown]).toMatchObject([name, { name: 'AgentClientError' }]);
+          expect((thrown as AgentClientError).message).not.toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+        }
+      });
+
+      it.each([...BROKEN, ...GATEWAY])('tries a read three times when %s', async (_label, answer) => {
+        for (const [name, { reply }] of callsOf(true)) {
+          fetchMock.mockClear();
+          const thrown = await failureOf(reply, answer);
+
+          expect([name, thrown]).toMatchObject([name, { name: 'AgentClientError' }]);
+          expect((thrown as AgentClientError).message).not.toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
+          expect(fetchMock).toHaveBeenCalledTimes(3);
+        }
+      });
+
+      it.each(NO_CONNECTION)('tries every call three times after %s, and keeps the text', async (code) => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockClear();
+          const thrown = await failureOf(reply, failing(code, 'no connection'));
+
+          expect([name, thrown]).toMatchObject([name, { message: 'Agent request failed: no connection', wasUnreachable: true }]);
+          expect(fetchMock).toHaveBeenCalledTimes(3);
+        }
+      });
+
+      it.each([502, 503, 504])('says that a compose action may have run when the agent answers %i off its contract', async (status) => {
+        expect(await failureOf(() => client.teardown('plex'), async () => agentResponse('{"status":"fail', { status })))
+          .toMatchObject({ message: UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, statusCode: status });
+      });
+
+      it('pins the words for a connection that broke during an action', () => {
+        expect(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE).toBe(
+          'The connection to the agent broke before it answered, so the action may or may not have run. Check the container or stack before trying again.',
+        );
+      });
+    });
+
+    it('accepts the answer of an agent that is about to restart itself, on a restart only', async () => {
+      fetchMock.mockImplementation(async () => agentResponse('{"started":true}', { status: 202 }));
+
+      await client.restartContainer('hlm-agent');
+      expect(await client.stopContainer('hlm-agent').catch((err: unknown) => err)).toMatchObject({ message: UNREADABLE_AGENT_ACTION_REPLY_MESSAGE });
+    });
+
+    it.each([UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, BROKEN_AGENT_ACTION_CONNECTION_MESSAGE])('fits the deploy toast whole: %s', (message) => {
+      expect(truncateDeployMessage(message, 'failed')).toBe(message);
+    });
+  });
+
+  // Bodies as the agent source at tag v0.3.0 builds them, sent with no identity header.
+  describe.each<[string, object]>([
+    ['an agent on v0.3.0', {}],
+    ['a newer agent that sends more fields', { extra: { nested: [1] } }],
+  ])('replies of %s', (_label, extra) => {
+    const answer = (body: object) => fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...body, ...extra })));
+
+    it('are accepted', async () => {
+      answer({ stacks: [{ name: 'plex', hasComposeFile: true, composeHash: 'h', ...extra }] });
+      expect(await client.getStackInventory()).toEqual({ stacks: [{ name: 'plex', hasComposeFile: true, composeHash: 'h' }], errors: [] });
+      answer({ stack: 'plex', composeContent: 'services: {}', composeHash: 'h' });
+      expect(await client.getStackCompose('plex')).toEqual({ stack: 'plex', composeContent: 'services: {}', composeHash: 'h' });
+      answer({ status: 'success', stdout: 'up', stderr: '' });
+      expect(await client.start({ stack: 'plex', scope: 'stack' })).toEqual({ success: true, logs: 'up' });
+      answer({ status: 'success' });
+      await client.stopContainer('abc');
     });
   });
 });

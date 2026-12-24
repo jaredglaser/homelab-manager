@@ -33,7 +33,7 @@ async function send(page: Page, kind: string, payload: unknown = {}): Promise<vo
 
 async function sendLines(page: Page, prefix: string, count: number): Promise<void> {
   await send(page, 'backlog_start');
-  await send(page, 'data', { lines: Array.from({ length: count }, (_, i) => ({ text: `${prefix} ${i}`, stream: 'stdout' })) });
+  for (let i = 0; i < count; i++) await send(page, 'data', { text: `${prefix} ${i}`, stream: 'stdout' });
   await send(page, 'backlog_done');
 }
 

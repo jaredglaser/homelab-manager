@@ -358,6 +358,8 @@ const AGENT_WIRE_READERS = [
   'src/lib/services/agent-*.ts',
   'src/data/hosts/handlers.ts',
   'src/worker/collectors/**/*.ts',
+  'src/hooks/useContainerTerminal.ts',
+  'server/routes/api/mux.ts',
 ];
 
 const noLocalAgentSchemaRule = {
@@ -374,25 +376,6 @@ const noLocalAgentSchemaRule = {
     return {
       "CallExpression[callee.object.name='z'][callee.property.name=/^(?:object|strictObject|looseObject)$/]"(node) {
         context.report({ node, messageId: 'localSchema' });
-      },
-    };
-  },
-};
-
-const noAgentBodyCastRule = {
-  meta: {
-    type: 'problem',
-    docs: { description: 'A parsed agent body is checked against the shared schema, not cast to a type.' },
-    schema: [],
-    messages: {
-      cast:
-        'This casts parsed JSON instead of checking it. Parse it with the agent contract schema from agent/src/types.ts or agent/src/types/protocol.ts (AGENTS.md#agent-wire-schemas).',
-    },
-  },
-  create(context) {
-    return {
-      "TSAsExpression > CallExpression[callee.object.name='JSON'][callee.property.name='parse']"(node) {
-        context.report({ node: node.parent, messageId: 'cast' });
       },
     };
   },
@@ -659,7 +642,6 @@ export default tseslint.config(
           'agent-error-code': agentErrorCodeRule,
           'no-overwide-union': noOverwideUnionRule,
           'no-local-agent-schema': noLocalAgentSchemaRule,
-          'no-agent-body-cast': noAgentBodyCastRule,
           'shared-pg-listener': sharedPgListenerRule,
         },
       },
@@ -689,7 +671,13 @@ export default tseslint.config(
   {
     files: AGENT_WIRE_READERS,
     ignores: ['**/__tests__/**'],
-    rules: { 'local/no-local-agent-schema': 'error', 'local/no-agent-body-cast': 'error' },
+    rules: { 'local/no-local-agent-schema': 'error' },
+  },
+
+  {
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts'],
+    ignores: ['**/__tests__/**', 'src/lib/test/**', 'agent/src/lib/test/**'],
+    rules: { '@typescript-eslint/no-unsafe-type-assertion': 'error' },
   },
 
   {

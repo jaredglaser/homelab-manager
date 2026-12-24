@@ -1,6 +1,5 @@
 import type { StackRepoWriter } from '@/lib/deploy/pipeline';
-import { loadGitConfig } from '@/lib/config/git-config';
-import { commitFiles } from '@/lib/git/repo';
+import { commitToStacksRepository } from '@/lib/git/stacks-repository';
 import { removeStackFromManifest as buildRemoveStackFromManifestPlan } from '@/lib/stacks/stack-repo-layout';
 
 /**
@@ -11,8 +10,7 @@ import { removeStackFromManifest as buildRemoveStackFromManifestPlan } from '@/l
 export function createStackRepoWriter(): StackRepoWriter {
   return {
     async removeStackFromManifest(stackName: string): Promise<{ commitSha: string }> {
-      const { repoPath } = loadGitConfig();
-      const commitSha = await commitFiles(repoPath, buildRemoveStackFromManifestPlan(stackName));
+      const commitSha = await commitToStacksRepository(buildRemoveStackFromManifestPlan(stackName));
       return { commitSha };
     },
   };

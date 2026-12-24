@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, spyOn } from 'bun:test';
+import { MAX_MESSAGE_LENGTH } from '@/lib/stacks/deploy-outcome-toast';
 import { DeployRepository } from '../deploy-repository';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 import { createMockPool } from '@/lib/test/mock-pool';
@@ -553,7 +554,7 @@ describe('DeployRepository', () => {
       expect(payload.outcome.message).toBe('badvaluehere');
     });
 
-    it('truncates the message to 200 chars', async () => {
+    it('truncates the message to the length limit', async () => {
       const longMessage = 'x'.repeat(300);
       await repo.notifyStackChange('plex', 'homeserver', {
         deployId: 42,
@@ -564,14 +565,13 @@ describe('DeployRepository', () => {
       });
 
       const payload = JSON.parse(mock.queries[0].params[0] as string);
-      expect(payload.outcome.message).toHaveLength(200);
-      expect(payload.outcome.message).toBe('x'.repeat(200));
+      expect(payload.outcome.message).toBe('x'.repeat(MAX_MESSAGE_LENGTH));
     });
 
     it('does not truncate mid-surrogate-pair', async () => {
-      // 199 'x' chars followed by a surrogate-pair emoji (2 UTF-16 code units)
-      // straddling the 200-char boundary: the emoji must be dropped whole.
-      const longMessage = 'x'.repeat(199) + '\u{1F600}' + 'y'.repeat(10);
+      // One less than the limit in 'x' chars, then a surrogate-pair emoji (2 UTF-16 code units)
+      // straddling the limit: the emoji must be dropped whole.
+      const longMessage = 'x'.repeat(MAX_MESSAGE_LENGTH - 1) + '\u{1F600}' + 'y'.repeat(10);
       await repo.notifyStackChange('plex', 'homeserver', {
         deployId: 42,
         status: 'succeeded',
@@ -581,7 +581,7 @@ describe('DeployRepository', () => {
       });
 
       const payload = JSON.parse(mock.queries[0].params[0] as string);
-      expect(payload.outcome.message).toBe('x'.repeat(199));
+      expect(payload.outcome.message).toBe('x'.repeat(MAX_MESSAGE_LENGTH - 1));
     });
 
     it('omits the message field when no message is given', async () => {
@@ -627,13 +627,13 @@ describe('DeployRepository', () => {
   describe('findSucceededPostSuccessDeploys', () => {
     it('returns rows with succeeded or no_change status and matching post_success', async () => {
       mock.pushResult([
-        { id: 1, stack: 'plex', host: 'home' },
-        { id: 2, stack: 'grafana', host: 'home' },
+        { id: 1, stack: 'plex', host: 'home', deployed_since: true },
+        { id: 2, stack: 'grafana', host: 'home', deployed_since: false },
       ]);
       const rows = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
       expect(rows).toEqual([
-        { id: 1, stack: 'plex', host: 'home' },
-        { id: 2, stack: 'grafana', host: 'home' },
+        { id: 1, stack: 'plex', host: 'home', deployedSince: true },
+        { id: 2, stack: 'grafana', host: 'home', deployedSince: false },
       ]);
       const sql = mock.queries[0].sql;
       expect(sql).toContain("status IN ('succeeded', 'no_change')");
@@ -646,6 +646,13 @@ describe('DeployRepository', () => {
       const rows = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
       expect(rows).toHaveLength(0);
     });
+  });
+
+  it('clearPostSuccess clears the flag of one row', async () => {
+    mock.pushResult([]);
+    await repo.clearPostSuccess(7);
+    expect(mock.queries[0].sql).toContain('SET post_success = NULL WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([7]);
   });
 
   describe('timeoutStuckDeploys', () => {

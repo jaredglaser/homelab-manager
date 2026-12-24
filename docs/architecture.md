@@ -286,13 +286,15 @@ flowchart LR
 
 Server-side git repository using isomorphic-git for repo operations and git CLI for HTTP smart protocol.
 
-**Initialization (lazy, on the first git HTTP request):**
+**One place opens the repository** (`stacks-repository.ts`):
+
+The `stacks_repository` table holds the ID of the stacks repository, and the folder holds the same ID in `homelab-manager-id`. Every read calls `openStacksRepository()` and every write runs in `changeStacksRepository()`, which checks again inside the repository lock.
 
 ```text
-First request to /api/git/stacks/...
-  -> ensureRepoInitialized()
-    -> initBareRepo (create /data/repos/stacks.git if needed)
-    -> No commits? Seed manifest.yaml with "stacks: {}"
+No ID recorded  -> take the repository in the folder, or create an empty one
+                -> write the ID file if there is none, then record the ID
+IDs match       -> go on
+Anything else   -> refuse with stacks_repository_missing, create nothing
 ```
 
 **Git HTTP smart protocol** ([`src/routes/api/git.$.ts`](../src/routes/api/git.$.ts)):
@@ -365,7 +367,7 @@ stacks:
 | `manifest.ts` | YAML manifest parsing and validation |
 | `post-receive.ts` | Change detection and deploy request builder |
 | `post-receive-handler.ts` | Post-receive orchestration with pipeline dispatch |
-| `init-repo.ts` | Lazy repo initialization (first git request) with seed manifest |
+| `stacks-repository.ts` | Checks, creates and adopts the stacks repository, and guards every write |
 | `editor-operations.ts` | In-app file save/commit and manifest updates |
 | `git-server-functions.ts` | File tree builder for UI |
 
