@@ -588,8 +588,8 @@ async function seedLegacyRestartDeploy(pool: Pool): Promise<void> {
 
 /** Only a base before 057 leaves finished removals marked. */
 async function seedRemovals(pool: Pool): Promise<void> {
-  const record = await pool.query<{ exists: boolean }>(`SELECT to_regclass('stacks_repository') IS NOT NULL AS exists`);
-  if (record.rows[0]?.exists !== false) return;
+  const record = await pool.query<{ missing: boolean }>(`SELECT to_regclass('stacks_repository') IS NULL AS missing`);
+  if (!record.rows[0]?.missing) return;
   await pool.query(
     `INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action, post_success)
      VALUES ($1, $3, 'a', '', '', 'succeeded', 'ui', 'teardown', 'removeFromManifest'),
