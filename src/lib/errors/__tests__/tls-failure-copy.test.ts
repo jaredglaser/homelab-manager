@@ -117,7 +117,7 @@ describe('tlsFailureMessage', () => {
     } as const;
     for (const code of TLS_FAILURE_CODES) {
       const message = tlsFailureMessage(code, 'halfSetUpRow');
-      expect(message).toBe(code in texts ? texts[code as keyof typeof texts] : TEXTS[code][0].replace(/use Rotate TLS again/i, (words) => `${words[0] === 'U' ? 'O' : 'o'}pen Finish setup again`));
+      expect(message).toBe(code in texts ? texts[code as keyof typeof texts] : TEXTS[code][0].replace(/use Rotate TLS again/i, (words) => `${words.startsWith('U') ? 'O' : 'o'}pen Finish setup again`));
     }
   });
 

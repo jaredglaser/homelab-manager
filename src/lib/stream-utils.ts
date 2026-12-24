@@ -1,5 +1,4 @@
 import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
 
 /**
  * Converts a Node.js Readable stream to an async iterator
@@ -13,7 +12,7 @@ export async function* streamToAsyncIterator<T>(
   stream: NodeJS.ReadableStream
 ): AsyncGenerator<T, void, unknown> {
   const rl = createInterface({
-    input: stream as Readable,
+    input: stream,
     terminal: false,
     crlfDelay: Infinity, // Handles both \n and \r\n
   });

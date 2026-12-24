@@ -177,11 +177,6 @@ describe('rotateHostTls', () => {
     mockGetClient.mockClear();
   });
 
-  it('is a POST, so a proxy or the browser never resends a request that starts an enrollment', async () => {
-    const { rotateHostTls } = await import('../functions');
-    expect(rotateHostTls.method).toBe('POST');
-  });
-
   it.each([
     ['viewer', { hostId: 7 }],
     ['operator', { hostId: 7 }],

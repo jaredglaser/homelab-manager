@@ -102,12 +102,12 @@ export default defineConfig(({ mode }) => {
     build: {
       rolldownOptions: {
         external: ['undici'],
-        onwarn(warning, warn) {
+        onLog(level, log, handler) {
           // Suppress "use client" directive warnings from MUI and other libraries
-          if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('"use client"')) {
+          if (level === 'warn' && log.code === 'MODULE_LEVEL_DIRECTIVE' && log.message.includes('"use client"')) {
             return
           }
-          warn(warning)
+          handler(level, log)
         },
       },
     },

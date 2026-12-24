@@ -9,7 +9,7 @@ const expected = readFileSync(join(root, '.bun-version'), 'utf-8').trim();
 
 const dockerfiles = PACKAGE_DIRS.flatMap((dir) =>
   readdirSync(join(root, dir))
-    .filter((name) => /^Dockerfile/.test(name))
+    .filter((name) => name.startsWith('Dockerfile'))
     .map((name) => join(dir, name)),
 );
 const packages = PACKAGE_DIRS.map((dir) => join(dir, 'package.json'));

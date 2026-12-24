@@ -11,7 +11,7 @@ import {
 } from '@homelab-manager/agent/types';
 import type { AgentDeployPayload, AgentDeployResponse, AgentUpdatePayload } from '@/lib/deploy/types';
 import { retry } from '@/lib/utils/backoff';
-import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
+import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, parseJson, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 
 /** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
@@ -157,8 +157,8 @@ export class AgentClient {
     await this.postJson<{ status: string }>(`/containers/${containerId}/restart`, {}, this.controlTimeoutMs);
   }
 
-  async getStackInventory(): Promise<{ stacks: AgentStackInventoryEntry[]; errors: AgentStackInventoryError[] }> {
-    const raw = await this.getJson<AgentStackInventoryResponse>('/stacks/inventory');
+  async getStackInventory(signal?: AbortSignal): Promise<{ stacks: AgentStackInventoryEntry[]; errors: AgentStackInventoryError[] }> {
+    const raw = await this.getJson<AgentStackInventoryResponse>('/stacks/inventory', signal);
     return { stacks: raw.stacks, errors: raw.errors ?? [] };
   }
 
@@ -189,11 +189,12 @@ export class AgentClient {
     return await this.postJson<AgentStackResponse>(path, body, timeoutMs, parseStackFailure);
   }
 
-  private async getJson<T>(path: string): Promise<T> {
+  private async getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
     const jwt = await this.signer();
     return this.request<T>(path, {
       method: 'GET',
       headers: { 'Authorization': `Bearer ${jwt}` },
+      signal,
     });
   }
 
@@ -218,6 +219,7 @@ export class AgentClient {
       baseMs: 1000,
       maxExponent: 2,
       isRetryable: AgentClient.isRetryable,
+      signal: init.signal ?? undefined,
       onRetry: (err, attempt, delayMs) => {
         const cause = err instanceof AgentClientError
           ? [err.statusCode ?? 'network error', err.code].filter((part) => part !== undefined).join(' ')
@@ -230,11 +232,12 @@ export class AgentClient {
   }
 
   private async attempt<T>(url: string, init: RequestInit, timeoutMs?: number, parseFailure?: FailureResultParser<T>): Promise<T> {
+    const timeout = AbortSignal.timeout(timeoutMs ?? this.timeoutMs);
     let response: Response;
     try {
       response = await agentFetch(url, {
         ...init,
-        signal: AbortSignal.timeout(timeoutMs ?? this.timeoutMs),
+        signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
     } catch (err) {
@@ -297,14 +300,6 @@ function safeHost(agentUrl: string): string {
     return new URL(agentUrl).host;
   } catch {
     return agentUrl;
-  }
-}
-
-function parseJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
   }
 }
 

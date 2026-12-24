@@ -421,7 +421,7 @@ describe('docker-exec websocket route', () => {
     });
 
     it('closes agentWs with 1001 and logs when peer.send throws', async () => {
-      const { upstream } = await openAndGetUpstream();
+      await openAndGetUpstream();
       const throwingPeer = makePeer({ url: 'http://localhost:3000/api/docker-exec/abc123?host=server1', id: 'peer-throw' });
       throwingPeer.send = mock(() => { throw new Error('peer gone'); });
       // Re-open with the throwing peer to register it under a new peer.id.
@@ -433,8 +433,6 @@ describe('docker-exec websocket route', () => {
 
       expect(throwingUpstream.close).toHaveBeenCalledWith(1001);
       expect(console.error).toHaveBeenCalled();
-      // Suppress unused-variable warning from outer upstream.
-      void upstream;
     });
 
     it('propagates agentWs close code and reason to peer.close', async () => {

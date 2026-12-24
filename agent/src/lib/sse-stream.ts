@@ -30,7 +30,7 @@ export type SseCleanup = () => void;
 export type SseOnStart = (
   emit: SseEmitter,
   signal: AbortSignal,
-) => void | SseCleanup | Promise<void | SseCleanup>;
+) => SseCleanup | undefined | Promise<SseCleanup | undefined>;
 
 export interface CreateSseStreamOptions {
   /** Called once per request after the flush and heartbeat are armed. May return a cleanup, run once at teardown. */
@@ -93,7 +93,7 @@ export function createSseStream(request: Request, opts: CreateSseStreamOptions):
       // Registered before onStart so an abort mid-setup tears down right away.
       request.signal.addEventListener('abort', teardown);
 
-      let result: void | SseCleanup = undefined;
+      let result: SseCleanup | undefined;
       try {
         result = await onStart(emit, request.signal);
       } catch (err) {

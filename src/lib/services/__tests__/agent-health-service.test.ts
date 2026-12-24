@@ -6,6 +6,13 @@ import { checkAgentHealth } from '../agent-health-service';
 
 const healthBody = JSON.stringify({ status: 'healthy' });
 
+const UNHEALTHY_ERROR = 'Agent reported itself unhealthy';
+const MISSING_STATUS_ERROR = 'Agent /health response missing expected status field';
+
+function answering(body: string, status: number): typeof fetch {
+  return mock(() => Promise.resolve(new Response(body, { status }))) as unknown as typeof fetch;
+}
+
 function infoBody(agentVersion = '0.1.0', dockerVersion = '24.0.7'): string {
   return JSON.stringify({
     status: 'healthy',
@@ -108,7 +115,7 @@ describe('agent-health-service', () => {
 
       const result = await checkAgentHealth('http://agent:9090', undefined, fetchFn);
 
-      expect(result).toEqual({ healthy: false, reason: 'agent-unhealthy', error: 'Agent reported itself unhealthy' });
+      expect(result).toEqual({ healthy: false, reason: 'agent-unhealthy', error: UNHEALTHY_ERROR });
     });
 
     it('keeps a 503 without the agent body, and a non-503 error with it, as unreachable', async () => {
@@ -245,6 +252,43 @@ describe('agent-health-service', () => {
 
       await checkAgentHealth('http://agent:9090', undefined, fetchFn);
       expect(capturedInit?.redirect).toBe('manual');
+    });
+  });
+
+  describe('/health body handling', () => {
+    const notAnAgent = { healthy: false, reason: 'unreachable', error: MISSING_STATUS_ERROR } as const;
+
+    it.each([
+      ['healthy with fields this manager does not know', '{"status":"healthy","version":"9","extra":{}}', { healthy: true } as const],
+      ['unhealthy', '{"status":"unhealthy"}', notAnAgent],
+      ['a status this manager does not know', '{"status":"degraded"}', notAnAgent],
+      ['null', 'null', notAnAgent],
+    ])('reads a 200 body that is %s', async (_label, body, expected) => {
+      expect(await checkAgentHealth('http://agent:9090', undefined, answering(body, 200))).toEqual(expected);
+    });
+
+    const unhealthy = { healthy: false, reason: 'agent-unhealthy', error: UNHEALTHY_ERROR } as const;
+    const plain503 = { healthy: false, reason: 'unreachable', error: 'Agent returned status 503' } as const;
+
+    it.each([
+      ['unhealthy with fields this manager does not know', '{"status":"unhealthy","extra":1}', unhealthy],
+      ['healthy', '{"status":"healthy"}', plain503],
+      ['a status this manager does not know', '{"status":"degraded"}', plain503],
+      ['null', 'null', plain503],
+    ])('reads a 503 body that is %s', async (_label, body, expected) => {
+      expect(await checkAgentHealth('http://agent:9090', undefined, answering(body, 503))).toEqual(expected);
+    });
+
+    it.each([
+      ['healthy with fields this manager does not know', '{"status":"healthy","extra":1}', 'awaiting-enrollment'],
+      ['a status this manager does not know', '{"status":"degraded"}', 'awaiting-enrollment'],
+      ['a status that is not a string', '{"status":1}', 'offline'],
+      ['null', 'null', 'offline'],
+      ['not JSON', 'not json', 'offline'],
+    ])('probes plain HTTP and reads a body that is %s', async (_label, body, reason) => {
+      const result = await checkAgentHealth('https://agent:9090', undefined, answering(body, 200), undefined, null);
+
+      expect(result).toMatchObject({ healthy: false, reason });
     });
   });
 

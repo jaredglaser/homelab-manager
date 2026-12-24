@@ -87,7 +87,7 @@ function parseBlocks(source: string): ReactNode[] {
       i++;
       continue;
     }
-    const fence = line.match(/^```(\S*)\s*$/);
+    const fence = /^```(\S*)\s*$/.exec(line);
     if (fence) {
       const code: string[] = [];
       i++;
@@ -110,7 +110,7 @@ function parseBlocks(source: string): ReactNode[] {
       );
       continue;
     }
-    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
       const level = heading[1].length;
       const Tag = `h${level}` as 'h1';

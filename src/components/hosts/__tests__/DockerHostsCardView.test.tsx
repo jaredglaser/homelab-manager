@@ -764,7 +764,7 @@ describe('DockerHostsCardView host actions', () => {
 
     it('keeps the remove dialog open until the removal settles', async () => {
       const user = setupUser()
-      const { promise, resolve } = Promise.withResolvers<void>()
+      const { promise, resolve } = Promise.withResolvers<undefined>()
       const props = makeProps({ agents: [makeHost()], onRemove: () => promise })
       const view = render(<DockerHostsCardView {...props} />)
       await user.click(screen.getByLabelText('Remove server1'))
@@ -776,7 +776,7 @@ describe('DockerHostsCardView host actions', () => {
       await user.keyboard('{Escape}')
       expect(confirmDialog()).toBeDefined()
 
-      resolve()
+      resolve(undefined)
       view.rerender(<DockerHostsCardView {...props} removingHostId={null} />)
       await dialogGone()
     })

@@ -257,6 +257,11 @@ describe('stacks.functions module', () => {
   });
 
   describe('scanDrift', () => {
+    it('is a GET', async () => {
+      const { scanDrift } = await import('../functions');
+      expect(scanDrift).toHaveProperty('method', 'GET');
+    });
+
     it('delegates to scanStackDrift', async () => {
       const { scanDrift } = await import('../functions');
       await withStartContext(() => scanDrift());

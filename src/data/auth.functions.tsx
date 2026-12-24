@@ -22,14 +22,14 @@ export const sessionReadMiddleware = createMiddleware().server<{ sessionUser: Au
  */
 // Unauthenticated by design: session bootstrap, callable without an existing session.
 // eslint-disable-next-line local/endpoint-auth
-export const getSession = createServerFn()
+export const getSession = createServerFn({ method: 'GET' })
   .middleware([sessionReadMiddleware])
   .handler(async ({ context }): Promise<AuthUser | null> => context.sessionUser);
 
 /**
  * List all users (admin only).
  */
-export const listUsers = createServerFn()
+export const listUsers = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .handler(async () => {
     const { databaseConnectionManager } = await import('@/lib/clients/database-client');
@@ -46,7 +46,7 @@ export const listUsers = createServerFn()
 /**
  * List all active sessions with user info (admin only).
  */
-export const listSessions = createServerFn()
+export const listSessions = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .handler(async () => {
     const { databaseConnectionManager } = await import('@/lib/clients/database-client');
@@ -63,7 +63,7 @@ export const listSessions = createServerFn()
 /**
  * Revoke a session by ID (admin only).
  */
-export const revokeSession = createServerFn()
+export const revokeSession = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(z.object({ sessionId: z.string() }))
   .handler(async ({ data }): Promise<void> => {
@@ -81,7 +81,7 @@ export const revokeSession = createServerFn()
 /**
  * Revoke all sessions for a user (admin only).
  */
-export const revokeAllUserSessions = createServerFn()
+export const revokeAllUserSessions = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(z.object({ userId: z.number() }))
   .handler(async ({ data }): Promise<void> => {
@@ -100,7 +100,7 @@ export const revokeAllUserSessions = createServerFn()
  * Returns the OIDC group names mapped to each role (admin only).
  * Reads server-side OIDC_ROLE_* env vars so the UI shows the actual deployed values.
  */
-export const getRoleMapping = createServerFn()
+export const getRoleMapping = createServerFn({ method: 'GET' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .handler(async (): Promise<{ admin: string; operator: string; viewer: string }> => {
     const { isAuthDisabled, loadAuthConfig } = await import('@/lib/config/auth-config');
