@@ -69,7 +69,7 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
               onResize={fit}
               minSize={CHARTS_MIN_PX}
               collapsible
-              collapsedSize="3.3125rem"
+              collapsedSize="3.25rem"
               className={share === 0 ? 'overflow-hidden!' : undefined}
             >
               <div ref={chartsContent}>{charts}</div>

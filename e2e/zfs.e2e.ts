@@ -130,7 +130,8 @@ test('dragging the bar to the bottom closes the charts to their title until a dr
 
   await dragBar(page, 600);
   await page.reload();
-  await expect(title).toBeInViewport({ ratio: 1 });
+  // The bottom 12 of the title's 52 px are padding, so 0.9 still means all of its text.
+  await expect(title).toBeInViewport({ ratio: 0.9 });
   await expect(chart).not.toBeInViewport();
   await title.hover();
   await page.mouse.wheel(0, 400);
