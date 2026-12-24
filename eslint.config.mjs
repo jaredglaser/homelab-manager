@@ -294,8 +294,6 @@ export default tseslint.config(
       'coverage/**',
       'public/**',
       'src/routeTree.gen.ts',
-      // Breaks every strict rule on purpose. strict-lint-rules.test.ts lints it with ignores off.
-      'scripts/__tests__/fixtures/strict-rules/**',
     ],
   },
 
