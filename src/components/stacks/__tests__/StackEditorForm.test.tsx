@@ -3,7 +3,7 @@ import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
 import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -313,7 +313,9 @@ describe('StackEditorForm', () => {
     blockerReturn = { status: 'blocked', proceed: proceedSpy, reset: resetSpy };
     await renderForm();
 
-    expect(screen.getByRole('heading', { name: 'Unsaved changes' })).toBeDefined();
+    const dialog = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
+    expect(within(dialog).getByText('You have unsaved changes that will be lost if you leave. Save them first, or discard to continue.')).toBeDefined();
+    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing', 'Discard changes']);
     fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
     expect(proceedSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));

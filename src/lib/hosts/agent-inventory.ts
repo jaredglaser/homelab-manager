@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { isAgentUpdateFailureCode } from '@homelab-manager/agent/types';
+import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types';
 import type { HostCapabilities, ManagedHost } from '@/lib/database/repositories/host-repository';
-import { isHostFailureCode, type HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
+import type { HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
 import type { UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 
 /** The wire schema reads its members from this list: a status it rejects drops the client's whole snapshot. */
@@ -29,9 +29,8 @@ export interface AgentInventoryFailure {
   message: string;
 }
 
-const zUpdateFailureCode = z.custom<UpdateFailureCode>(
-  (value) => isHostFailureCode(value) || isAgentUpdateFailureCode(value),
-);
+// Rejecting an unknown code would drop the whole snapshot, every host in it included. updateFailureMessage has a text for one.
+const zUpdateFailureCode = z.custom<UpdateFailureCode>((value) => typeof value === 'string');
 
 /** Also the JSONB stored on the host row, so a change must still read rows an older build wrote. */
 export const zAgentUpdateResult = z.union([
@@ -41,29 +40,57 @@ export const zAgentUpdateResult = z.union([
 ]);
 export type AgentUpdateResult = z.infer<typeof zAgentUpdateResult>;
 
-export const zAgentUpdateStatus = z.discriminatedUnion('state', [
-  z.object({ state: z.literal('running'), at: z.string() }),
-  z.object({ state: z.literal('done'), at: z.string(), result: zAgentUpdateResult }),
-  z.object({ state: z.literal('interrupted'), at: z.string() }),
-  z.object({ state: z.literal('errored'), at: z.string() }),
-]);
+function zRunStatus<Result extends z.ZodType>(result: Result) {
+  return z.discriminatedUnion('state', [
+    z.object({ state: z.literal('running'), at: z.string() }),
+    z.object({ state: z.literal('done'), at: z.string(), result }),
+    z.object({ state: z.literal('interrupted'), at: z.string() }),
+    z.object({ state: z.literal('errored'), at: z.string() }),
+  ]);
+}
+
+export const zAgentUpdateStatus = zRunStatus(zAgentUpdateResult);
 /** `at` is an ISO timestamp: when a running update started, or when it ended. */
 export type AgentUpdateStatus = z.infer<typeof zAgentUpdateStatus>;
 
-export type StoredAgentUpdate =
+export type StoredRun<Result> =
   | { state: 'running'; at: Date }
-  | { state: 'done'; at: Date; result: AgentUpdateResult }
+  | { state: 'done'; at: Date; result: Result }
   | { state: 'interrupted'; at: Date }
   | { state: 'errored'; at: Date };
+
+export type StoredAgentUpdate = StoredRun<AgentUpdateResult>;
 
 /** The longest update is about 3 minutes (a 30 s trigger, six polls and the digest re-reads, each probe up to 10 s), so a running row older than this belongs to no live update. */
 export const AGENT_UPDATE_STALE_AFTER_MS = 10 * 60_000;
 
-function wireUpdate(update: StoredAgentUpdate | null, now: Date): AgentUpdateStatus | null {
-  if (update === null) return null;
-  const staleAt = update.at.getTime() + AGENT_UPDATE_STALE_AFTER_MS;
-  if (update.state === 'running' && staleAt <= now.getTime()) return { state: 'errored', at: new Date(staleAt).toISOString() };
-  return { ...update, at: update.at.toISOString() };
+/** Also the JSONB stored on the host row, so a change must still read rows an older build wrote. */
+export const zTlsEnrollmentResult = z.union([
+  z.object({
+    ok: z.literal(true),
+    agentUrl: z.string(),
+    enrolledOverPlainHttp: z.boolean(),
+    firstVerification: z.boolean(),
+  }),
+  z.object({ ok: z.literal(false), code: z.enum(TLS_FAILURE_CODES), message: z.string() }),
+]);
+export type TlsEnrollmentResult = z.infer<typeof zTlsEnrollmentResult>;
+
+export const zTlsEnrollmentStatus = zRunStatus(zTlsEnrollmentResult);
+export type TlsEnrollmentStatus = z.infer<typeof zTlsEnrollmentStatus>;
+
+export type StoredTlsEnrollment = StoredRun<TlsEnrollmentResult>;
+
+/** The longest enrollment is about 7 minutes (two addresses, four attempts of a 10 s and a 30 s call each, a 30 s restart, then eight polls), so a running row older than this belongs to no live enrollment. */
+export const TLS_ENROLLMENT_STALE_AFTER_MS = 15 * 60_000;
+
+export type HostRunRefusalCode = 'update_already_running' | 'enrollment_already_running';
+
+function wireRun<Result>(run: StoredRun<Result> | null, staleAfterMs: number, now: Date) {
+  if (run === null) return null;
+  const staleAt = run.at.getTime() + staleAfterMs;
+  if (run.state === 'running' && staleAt <= now.getTime()) return { state: 'errored' as const, at: new Date(staleAt).toISOString() };
+  return { ...run, at: run.at.toISOString() };
 }
 
 export interface AgentInventoryEntry {
@@ -84,8 +111,13 @@ export interface AgentInventoryEntry {
   agentOutOfDate: boolean;
   failure: AgentInventoryFailure | null;
   update: AgentUpdateStatus | null;
+  enrollment: TlsEnrollmentStatus | null;
   /** ISO timestamp of the inventory pass that produced this entry. */
   checkedAt: string;
+}
+
+export function shownHealthFailure(agent: Pick<AgentInventoryEntry, 'status' | 'failure'>): AgentInventoryFailure | null {
+  return agent.status === 'online' ? null : agent.failure;
 }
 
 /** pg NOTIFY channel the worker fires after each inventory sweep; the server's broadcast service LISTENs on it. */
@@ -131,7 +163,8 @@ export function buildStoredAgentInventoryEntry(host: ManagedHost, now: Date = ne
     agentImageDigest: host.agentImageDigest,
     agentOutOfDate: host.agentOutOfDate,
     failure: host.failure === null ? null : { code: host.failure.code, message: host.failure.detail ?? '' },
-    update: wireUpdate(host.agentUpdate, now),
+    update: wireRun(host.agentUpdate, AGENT_UPDATE_STALE_AFTER_MS, now),
+    enrollment: wireRun(host.tlsEnrollment, TLS_ENROLLMENT_STALE_AFTER_MS, now),
     // Not updatedAt: every writer to managed_hosts bumps that column (rename,
     // URL edit, key rotation, a single-host health check), so it reports a
     // fresher sweep than actually ran. A host created but not yet swept falls
@@ -153,3 +186,8 @@ export function buildAgentInventorySnapshot(hosts: ManagedHost[]): AgentInventor
     sweptAt: sweptAt ? sweptAt.toISOString() : null,
   };
 }
+
+export type AgentRowFeedback = {
+  severity: 'success' | 'info' | 'warning' | 'error';
+  message: string;
+};

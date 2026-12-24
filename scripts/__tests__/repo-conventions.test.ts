@@ -67,6 +67,11 @@ function decoded(text: string): string | undefined {
   }
 }
 
+// A leaf's text is HTML-escaped (&amp;), its raw is not.
+function plainText(tokens: Token[]): string {
+  return tokens.map((token) => ('tokens' in token && token.tokens ? plainText(token.tokens) : token.type === 'html' ? '' : token.raw)).join('');
+}
+
 function markdown(text: string) {
   const tokens = Lexer.lex(text);
   const all: Token[] = [];
@@ -79,7 +84,7 @@ function markdown(text: string) {
   return {
     targets: [...of('link'), ...of('image')].map(({ href }) => href).concat(definitions),
     codeSpans: of('codespan').map(({ text }) => text),
-    headings: of('heading').map(({ text }) => text),
+    headings: of('heading').map(({ tokens }) => plainText(tokens)),
   };
 }
 
@@ -103,8 +108,6 @@ function headingIds(text: string): Set<string> {
   return new Set(
     markdown(text).headings.map((heading) => {
       const id = heading
-        .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/<[^>]+>/g, '')
         .toLowerCase()
         .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
         .replace(/\s/g, '-');

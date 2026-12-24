@@ -133,6 +133,7 @@ function host(name: string, dockerEnabled: boolean): ManagedHost {
     updatedAt: new Date('2026-05-01T00:00:00Z'),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
   };
 }
 

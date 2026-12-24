@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,6 +39,8 @@ export function KeypairDialog({
 }: KeypairDialogProps) {
   const [confirmingRotate, setConfirmingRotate] = useState(false)
   const [rotated, setRotated] = useState(false)
+  const warningRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { warningRef.current?.scrollIntoView({ block: 'nearest' }) }, [confirmingRotate])
 
   const [prevOpen, setPrevOpen] = useState(open)
   if (open !== prevOpen) {
@@ -80,7 +82,7 @@ export function KeypairDialog({
   return (
     <Dialog open={open} busy={isRotating} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
-        <DialogTitle>Agent Keypair</DialogTitle>
+        <DialogTitle>Agent keypair</DialogTitle>
         <DialogBody className="flex flex-col gap-4 pt-1">
           {isLoading ? (
             <div className="flex items-center gap-2 py-2">
@@ -109,7 +111,7 @@ export function KeypairDialog({
                 </div>
               )}
               {confirmingRotate && (
-                <Alert variant="error">
+                <Alert ref={warningRef} variant="error">
                   <AlertDescription>
                     Rotating replaces the stored keypair. Until you set the new key as{' '}
                     <code>AGENT_TRUSTED_PUBKEY</code> on the agent and restart it, every authenticated
@@ -133,13 +135,15 @@ export function KeypairDialog({
           )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <Button variant="neutral" onClick={confirmingRotate ? () => setConfirmingRotate(false) : onClose}>
+            {confirmingRotate ? 'Cancel' : 'Close'}
+          </Button>
           {publicJwkJson && !rotated && (
             <Button
               variant={confirmingRotate ? 'destructive' : 'ghost'}
               onClick={handleRotate}
             >
-              {isRotating ? <Spinner className="size-4" /> : null}
+              {isRotating && <Spinner className="size-4" />}
               {confirmingRotate ? 'Confirm rotation' : 'Rotate keypair'}
             </Button>
           )}

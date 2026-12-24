@@ -2,14 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Server, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -198,20 +192,15 @@ export function ProxmoxConnectionsCardView({
         onClose={() => setFormTarget(null)}
       />
 
-      <Dialog open={removeTarget !== null} busy={removing} onOpenChange={(open) => { if (!open) setRemoveTarget(null) }}>
-        <DialogContent className="w-auto min-w-75">
-          <DialogTitle>Remove Proxmox cluster</DialogTitle>
-          <DialogBody>
-            <DialogDescription className="px-0">{proxmoxRemoveQuestion(removeTarget?.name ?? '')}</DialogDescription>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setRemoveTarget(null)}>Cancel</Button>
-            <Button variant="ghost" className="text-destructive" onClick={() => { void confirmRemove() }}>
-              {removing ? <Spinner className="size-4" /> : 'Remove'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={removeTarget !== null}
+        title="Remove Proxmox cluster"
+        description={proxmoxRemoveQuestion(removeTarget?.name ?? '')}
+        confirmLabel="Remove"
+        busy={removing}
+        onConfirm={() => { void confirmRemove() }}
+        onClose={() => setRemoveTarget(null)}
+      />
     </section>
   )
 }
@@ -308,7 +297,7 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
     <Dialog open={target !== null} busy={busy !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent>
         <DialogTitle>{existing ? 'Edit Proxmox cluster' : 'Add Proxmox cluster'}</DialogTitle>
-        <form onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void submit() }}>
           <DialogBody className="flex flex-col gap-4 pt-1">
             <Field id="proxmox-address" label={PROXMOX_FIELD_LABELS.address} error={addressError}>
               <Input id="proxmox-address" value={address} disabled={busy !== null} autoComplete="off" placeholder="pve.lan"
@@ -344,12 +333,14 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
             )}
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="neutral" onClick={onClose}>Cancel</Button>
             <Button type="button" variant="outline" disabled={!valid} onClick={() => { void runTest() }}>
-              {busy === 'test' ? <Spinner className="size-4" /> : 'Test connection'}
+              {busy === 'test' && <Spinner className="size-4" />}
+              Test connection
             </Button>
             <Button type="submit" disabled={!valid}>
-              {busy === 'save' ? <Spinner className="size-4" /> : 'Save'}
+              {busy === 'save' && <Spinner className="size-4" />}
+              Save
             </Button>
           </DialogFooter>
         </form>

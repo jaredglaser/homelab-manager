@@ -134,7 +134,6 @@ describe('test file selectors', () => {
     "expect(/a/.test('a')).toBe(true);",
     'cursor.skip(1).only();',
     'jest.useFakeTimers();',
-    'const cases = { xtest: 1, xit: 2 };',
     "import { xit } from 'other-runner';",
     'test[`only${suffix}`];',
     'await readUntil(response, () => true, 2000);',
@@ -365,12 +364,11 @@ describe('tailwind classes', () => {
     expect(appFiles.filter((index) => ruleOf(index) !== 2).map((index) => LINTED[index])).toEqual([]);
   });
 
-  test.each(['text-white', 'bg-black/50', 'bg-green-500', 'bg-sucess'])('fails %s, which the theme does not define', (className) => {
-    expect(unknownClasses(`const a = <div className="p-2 ${className}" />;`)).toEqual([`Unknown class detected: ${className}`]);
+  test('the theme drops the built-in palette', () => {
+    expect(unknownClasses('const a = <div className="p-2 text-white" />;')).toEqual(['Unknown class detected: text-white']);
   });
 
   test.each([
-    "const a = <div className={cn('p-2', on && 'bg-green-500')} />;",
     "const DOT_CLASS = { idle: 'p-2 bg-green-500' };",
     "const rowClassName = (row: Row) => (row.old ? 'p-2 bg-green-500' : '');",
     "const barClasses = on ? { bar: 'p-2 bg-green-500' } : { bar: 'p-2' };",
@@ -382,11 +380,8 @@ describe('tailwind classes', () => {
     expect(unknownClasses(code)).toEqual(['Unknown class detected: bg-green-500']);
   });
 
-  test.each([
-    'const a = <div className="text-success bg-scrim/50 bg-indicator-active bg-transparent text-current text-inherit themed-scrollbar hover:bg-primary/10" />;',
-    "const TOPICS = new Map([['inventory', { class: 'control' }]]);",
-    "const label = 'Start container';",
-  ])('passes %s', (code) => {
-    expect(unknownClasses(code)).toEqual([]);
+  test('passes the tokens and utilities App.css defines, and the color keywords', () => {
+    const classes = 'text-success bg-scrim/50 bg-indicator-active bg-transparent text-current text-inherit themed-scrollbar hover:bg-primary/10';
+    expect(unknownClasses(`const a = <div className="${classes}" />;`)).toEqual([]);
   });
 });

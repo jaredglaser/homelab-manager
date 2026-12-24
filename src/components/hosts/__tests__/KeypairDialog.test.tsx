@@ -1,4 +1,4 @@
-import { describe, it, expect, mock } from 'bun:test'
+import { describe, it, expect, mock, spyOn } from 'bun:test'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { setupUser } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
@@ -69,6 +69,43 @@ describe('KeypairDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm rotation' }))
     expect(onRotate).toHaveBeenCalledTimes(1)
+  })
+
+  it('scrolls the rotation warning into view each time it appears', () => {
+    const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
+    try {
+      render(<KeypairDialog {...makeProps()} />)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]])
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('alert'))
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+      expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    } finally {
+      scrollIntoView.mockRestore()
+    }
+  })
+
+  it('goes back to the key from Cancel at the rotation warning, without rotating or closing', () => {
+    const props = makeProps()
+    render(<KeypairDialog {...props} />)
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate keypair' }))
+    expect(screen.getByText(/Rotating replaces the stored keypair/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByText(/Rotating replaces the stored keypair/)).toBeNull()
+    expect(screen.getByTestId('host-pubkey-display').textContent).toBe(OLD_JWK)
+    expect(screen.getByRole('button', { name: 'Rotate keypair' })).toBeDefined()
+    expect(props.onRotate).not.toHaveBeenCalled()
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
   })
 
   it('exits the confirm state and shows a success alert when the rotated key arrives', () => {

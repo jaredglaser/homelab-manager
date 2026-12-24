@@ -119,14 +119,7 @@ async function main() {
       );
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
       const tlsCerts = new AgentTlsCertificatesRepository(db.getPool());
-      const getCaCert = async (hostname: string): Promise<string | null> => {
-        try {
-          return await tlsCerts.getCertForHost(hostname);
-        } catch (err) {
-          console.error(`[Worker] TLS cert lookup failed for ${hostname}:`, err instanceof Error ? err.message : err);
-          return null;
-        }
-      };
+      const getCaCert = (hostname: string) => tlsCerts.getCertForHost(hostname);
       const getSigner = async (hostname: string): Promise<(() => Promise<string>) | null> => {
         const privateKey = await keypairs.getPrivateKeyForHost(hostname);
         if (!privateKey) return null;
@@ -203,8 +196,7 @@ async function main() {
       // Worker-owned agent inventory sweep: probes every host once per tick
       // regardless of how many clients are subscribed to /api/agent-inventory,
       // persists the results, then NOTIFies the server to push a snapshot.
-      const { checkAgentHealth } = await import('@/lib/services/agent-health-service');
-      const { handleSweepAgentInventory } = await import('@/data/hosts/handlers');
+      const { createCheckHealth, handleSweepAgentInventory } = await import('@/data/hosts/handlers');
       const { resolveAgentImageRelease } = await import('@/lib/hosts/agent-image-digest');
       const sweeper = stack.use(
         new AgentInventorySweeper(
@@ -213,11 +205,7 @@ async function main() {
               handleSweepAgentInventory({
                 repo: hostRepo,
                 resolveAgentImageRelease,
-                checkHealth: async (url, hostName) => {
-                  const signer = await getSigner(hostName);
-                  const caCertPem = await getCaCert(hostName);
-                  return checkAgentHealth(url, undefined, fetch, signer ?? undefined, caCertPem);
-                },
+                checkHealth: createCheckHealth(getCaCert, getSigner),
               }),
             notifySweep: async (at) => {
               await db.getPool().query('SELECT pg_notify($1, $2)', [

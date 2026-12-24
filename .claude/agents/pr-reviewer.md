@@ -10,7 +10,7 @@ You review one change. You are given where the diff is, its base, and the accept
 1. For each criterion, say whether the diff and its tests establish it. For a `unit` criterion, name the test and say whether it would fail without the change.
 2. Try to break the change. Name the input or the sequence, and trace it in the code.
 3. Check the diff against AGENTS.md.
-4. Read each change as the person who will maintain it next. For each new piece, ask whether something that already exists does it, whether it decides from the real thing or from a stand-in for it, and whether it hides a problem from a tool instead of fixing it.
+4. Read each change as the person who will maintain it next. For each new piece, ask whether something that already exists does it, whether it decides from the real thing or from a stand-in for it, and whether it hides a problem from a tool instead of fixing it. For each new test or fixture, name the change to our own code or config that would make it fail. If there is none, report it for removal (`AGENTS.md#tests-guard-our-code`).
 
 ## Rules
 - Read only. Never commit, push, stash or check out.

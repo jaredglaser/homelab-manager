@@ -84,11 +84,11 @@ try {
   await expectRejected(`https://127.0.0.2:${tlsServer.port}/`, { caCertPem: fixtureCert });
   await expectRejected(`https://localhost:${tlsServer.port}/`, {});
 
+  const overPlain = await agentFetch(`https://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert }).then(() => null, (err: unknown) => err);
+  if (!isTlsHandshakeError(overPlain)) throw new Error(`https to a plain HTTP port was not read as a failed handshake: ${String(overPlain)}`);
+
   const plain = await agentFetch(`http://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert });
   if (plain.status !== 200) throw new Error(`http pass-through returned ${plain.status}`);
-
-  const plainOnTlsUrl = await agentFetch(`https://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert }).catch((err: unknown) => err);
-  if (!isTlsHandshakeError(plainOnTlsUrl)) throw new Error(`plain HTTP behind an https URL gave ${String(plainOnTlsUrl)}`);
 
   const cutServer = Bun.listen({ port: 0, hostname: 'localhost', socket: { data: (socket) => { socket.end(); } } });
   const cutUrl = `http://localhost:${cutServer.port}/`;

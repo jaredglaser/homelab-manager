@@ -9,7 +9,7 @@ export interface AgentTlsContext {
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 interface RequestInitWithTls extends RequestInit {
-  tls?: { ca: string; rejectUnauthorized: boolean };
+  tls?: { ca?: string; rejectUnauthorized: boolean };
 }
 
 export const MISSING_PIN_RECOVERY_HINT = 'See the agent TLS recovery steps in the self-hosting guide.';
@@ -24,6 +24,24 @@ export class AgentTlsPinMissingError extends Error {
   constructor() {
     super(MISSING_CERT_MESSAGE);
     this.name = 'AgentTlsPinMissingError';
+  }
+}
+
+/** The pinned certificate could not be read, which says nothing about whether there is one. */
+export class AgentCertificateUnreadError extends Error {
+  constructor(cause: unknown) {
+    super(`Reading the pinned certificate failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'AgentCertificateUnreadError';
+  }
+}
+
+/** The pin an agent URL needs, or null when it needs none or the host has none. */
+export async function readPinnedCert(url: string, read: () => Promise<string | null>): Promise<string | null> {
+  if (!isTlsUrl(url)) return null;
+  try {
+    return await read();
+  } catch (err) {
+    throw new AgentCertificateUnreadError(err);
   }
 }
 
@@ -62,7 +80,7 @@ export async function agentFetch(
     throw new AgentTlsPinMissingError();
   }
   const initWithTls: RequestInitWithTls = { ...init, tls: { ca: caCertPem, rejectUnauthorized: true } };
-  return fetchImpl(url, initWithTls as RequestInit);
+  return fetchImpl(url, initWithTls);
 }
 
 interface AgentWebSocketOptions {
@@ -125,7 +143,7 @@ export function isCertificateRejectionError(err: unknown): boolean {
   return CERTIFICATE_REJECTION_CODES.has(fetchErrorCode(err).code);
 }
 
-/** True when the peer answered the connection but not with TLS, such as an agent that serves plain HTTP on that port. */
+/** True when the server on a TLS port did not speak TLS, which is how an agent without a certificate answers. */
 export function isTlsHandshakeError(err: unknown): boolean {
   const { code } = fetchErrorCode(err);
   return code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER';
@@ -146,6 +164,26 @@ const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
 export function isNoConnectionError(err: unknown): boolean {
   const { code, syscall } = fetchErrorCode(err);
   return NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
+}
+
+const CERTIFICATE_PROBE_TIMEOUT_MS = 5_000;
+
+/** Without a pin nothing the server says can be trusted, so this reads only how the handshake failed. A refused certificate ends it before the request is sent. */
+export async function servesUnverifiableCert(url: string, fetchImpl: FetchFn = fetch): Promise<boolean> {
+  const target = new URL(url);
+  target.username = '';
+  target.password = '';
+  const init: RequestInitWithTls = {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(CERTIFICATE_PROBE_TIMEOUT_MS),
+    tls: { rejectUnauthorized: true },
+  };
+  try {
+    await fetchImpl(target.href, init);
+    return false;
+  } catch (err) {
+    return isCertificateRejectionError(err);
+  }
 }
 
 /** The plain-HTTP sibling of a TLS agent URL, which is the address an agent without a certificate serves. */

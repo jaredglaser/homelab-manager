@@ -1,18 +1,19 @@
-import type { ManagedHost, HostHealthVerdict, HostRepository, SettledAgentUpdate } from '@/lib/database/repositories/host-repository';
+import type { ManagedHost, HostHealthVerdict, HostRepository, RunsLiveSince, SettledAgentUpdate, SettledRun, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
 import { toHostListItem, getAgentImage } from '@/lib/hosts/host-utils';
 import { MissingAgentKeypairError, missingAgentKeypairError } from '@/lib/errors/agent-messages';
+import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
-import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent, zAgentUpdateResponse, type TlsFailureCode } from '@homelab-manager/agent/types';
+import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent, zAgentUpdateResponse } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
+import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
-import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readAgentReply, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
+import { AgentCertificateUnreadError, agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readAgentReply, readBoundedBody, readPinnedCert, singleLine } from '@/lib/clients/agent-http';
 import { carriesAgentIdentity, notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
-import { AGENT_UPDATE_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult } from '@/lib/hosts/agent-inventory';
+import { AGENT_UPDATE_STALE_AFTER_MS, TLS_ENROLLMENT_STALE_AFTER_MS, type AgentInventoryEntry, type AgentUpdateResult, type HostRunRefusalCode, type TlsEnrollmentResult } from '@/lib/hosts/agent-inventory';
 import type { JWK } from 'jose';
 
 export type { HostListItem } from '@/lib/hosts/host-utils';
@@ -47,8 +48,11 @@ export type HealthCheckResult = HostOperationResult;
 /** The update itself reports on the host row. `at` orders this answer against the row's own `at`. */
 export type UpdateAgentResult = { hostId: number; at: string } & (
   | { healthy: true; outcome: 'started' }
-  | { healthy: false; code: 'update_already_running'; message: string }
+  | { healthy: false; code: HostRunRefusalCode }
 );
+
+// The agent puts these words before the Docker error, and the row's own sentence already says them.
+const UPDATE_START_FAILED_PREFIX = /^Could not start the agent update: /;
 
 function readUpdateRefusal(response: Response, body: string): { code: UpdateFailureCode; message: string } {
   let parsed: unknown;
@@ -60,7 +64,7 @@ function readUpdateRefusal(response: Response, body: string): { code: UpdateFail
   const refusal = zAgentRouteErrorBodyFromAnyAgent.safeParse(parsed);
   if (refusal.success) {
     const { code, error } = refusal.data;
-    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(error) };
+    return { code: isAgentUpdateFailureCode(code) ? code : 'agent_reported_error', message: singleLine(code === 'update_start_failed' ? error.replace(UPDATE_START_FAILED_PREFIX, '') : error) };
   }
   const isText = response.headers.get('content-type')?.toLowerCase().startsWith('text/plain') ?? false;
   const text = isText ? singleLine(body) : '';
@@ -91,8 +95,10 @@ export interface HostRepo {
   updateLastSweptAt(id: number, at: Date): Promise<void>;
   updateAgentInfo(id: number, fields: { version?: string; image?: string | null; imageTag?: string | null; imageDigest?: string | null; outOfDate?: boolean }): Promise<void>;
   update(id: number, fields: { name?: string; agentUrl?: string; capabilities?: { docker?: boolean; zfs?: boolean } }): Promise<ManagedHost>;
-  claimAgentUpdate(id: number, startedAt: Date, runningBefore: Date): Promise<boolean>;
+  claimAgentUpdate(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean>;
   settleAgentUpdate(id: number, startedAt: Date, settled: SettledAgentUpdate, at: Date): Promise<void>;
+  claimTlsEnrollment(id: number, startedAt: Date, liveSince: RunsLiveSince): Promise<boolean>;
+  settleTlsEnrollment(id: number, startedAt: Date, settled: SettledTlsEnrollment, at: Date): Promise<void>;
 }
 
 export interface HostHandlerDeps {
@@ -100,15 +106,21 @@ export interface HostHandlerDeps {
 }
 
 export async function handleCheckHostHealth(
-  deps: HostHandlerDeps & { checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome> },
+  deps: HostHandlerDeps & { checkHealth: CheckHealthDep },
   data: { hostId: number },
 ): Promise<HostOperationResult> {
-
-
   const host = await deps.repo.findById(data.hostId);
   if (!host) throw new Error(`Host with id ${data.hostId} not found`);
 
-  const healthResult = await deps.checkHealth(host.agentUrl, host.name);
+  let healthResult: HealthCheckOutcome;
+  try {
+    healthResult = await deps.checkHealth(host.agentUrl, host.name);
+  } catch (err) {
+    if (!(err instanceof AgentCertificateUnreadError)) throw err;
+    // Nothing is stored: the agent was not asked, so its last status stands.
+    console.error(`[hosts] The health check of ${host.name} did not run: ${singleLine(err.message)}`);
+    return { hostId: host.id, healthy: false, code: 'certificate_unread', message: err.message };
+  }
 
   await deps.repo.updateHealth(host.id, probeVerdict(host, healthResult), host.agentUrl);
 
@@ -159,7 +171,23 @@ export async function handleRemoveHost(
   return { success: true };
 }
 
+/** Rejects with AgentCertificateUnreadError when the pin could not be read, because no health verdict fits an agent that was not asked. */
 type CheckHealthDep = (url: string, hostName: string) => Promise<HealthCheckOutcome>;
+
+/** The one health check of the server and the worker. A keypair that cannot be read costs only the version detail. */
+export function createCheckHealth(
+  readCert: (hostName: string) => Promise<string | null>,
+  getSigner?: (hostName: string) => Promise<(() => Promise<string>) | null>,
+): CheckHealthDep {
+  return async (url, hostName) => {
+    const caCertPem = await readPinnedCert(url, () => readCert(hostName));
+    return await checkAgentHealth(url, undefined, fetch, getSigner && (async () => {
+      const signer = await getSigner(hostName);
+      if (!signer) throw missingAgentKeypairError(hostName);
+      return await signer();
+    }), caCertPem);
+  };
+}
 
 /** A failed probe leaves a pending host pending: never verified is not the same as an agent that went down. */
 function probeVerdict(host: ManagedHost, outcome: HealthCheckOutcome): HostHealthVerdict {
@@ -246,7 +274,7 @@ export async function handleRotateHostKeypair(
 
 /**
  * Create (or reuse) the pending host record and its Ed25519 keypair, and return
- * the public JWK. Called when the Add Host wizard enters the Compose File step,
+ * the public JWK. Called when the Add Host wizard enters the Compose file step,
  * so the generated .env (referenced by the compose) carries the real
  * AGENT_TRUSTED_PUBKEY and the agent boots already trusting the manager.
  * Provisioning is a separate step (handleRotateHostTls) that runs once the
@@ -295,140 +323,228 @@ export async function handleCreatePendingHost(
   };
 }
 
-/**
- * Runs TLS provisioning for a host: the Add Host wizard's first contact, or a
- * re-run for an enrolled host. Failure leaves the host record and its enrolled
- * keypair untouched.
- *
- * An explicit `agentUrl` re-points the host: provisioning runs against it, and
- * only a successful run (which flips the URL to https) is persisted. A failed
- * attempt never writes, so a bad address cannot clobber a working one.
- */
-/**
- * Expected failures come back as data rather than as a throw, so the UI maps a code to its fix
- * instead of matching on prose. A rejected session, a transport failure or a bug still throws.
- */
-export type RotateHostTlsResult =
-  | { ok: true; hostId: number; agentUrl: string; enrolledOverPlainHttp: boolean; fingerprint: string }
-  | { ok: false; code: TlsFailureCode; message: string };
-
-export async function handleRotateHostTls(
-  deps: HostHandlerDeps & {
-    checkHealth: CheckHealthDep;
-    provisionTls: (
-      hostName: string,
-      agentUrl: string,
-      options: { allowPlaintextEnrollment: boolean },
-    ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean; fingerprint?: string }>;
-  },
-  data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
-): Promise<RotateHostTlsResult> {
-  const host = await deps.repo.findById(data.hostId);
-  if (!host) throw new Error(`Host with id ${data.hostId} not found`);
-
-  // A host the wizard is still enrolling has no established trust to protect, so it confirms by existing.
-  const allowPlaintextEnrollment = host.status === 'pending' || data.acceptPlaintextEnrollment === true;
-  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean; fingerprint?: string };
-  try {
-    provisioned = await deps.provisionTls(host.name, data.agentUrl ?? host.agentUrl, { allowPlaintextEnrollment });
-  } catch (err) {
-    if (err instanceof TlsProvisionFailure) return { ok: false, code: err.code, message: err.message };
-    // The manager has no keypair to sign with, which is the one failure that names a control in the UI.
-    if (err instanceof MissingAgentKeypairError) return { ok: false, code: 'no_keypair', message: err.message };
-    throw err;
-  }
-  await deps.repo.update(host.id, { agentUrl: provisioned.agentUrl });
-  await reprobeAfterRepair(deps, host.id);
-  return {
-    ok: true,
-    hostId: host.id,
-    agentUrl: provisioned.agentUrl,
-    enrolledOverPlainHttp: provisioned.enrolledOverPlainHttp === true,
-    fingerprint: provisioned.fingerprint ?? '',
-  };
-}
-
-export type UpdateAgentDeps = HostHandlerDeps & {
-  getSigner: (hostname: string) => Promise<() => Promise<string>>;
-  checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
-  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
-  /** Pinned TLS certificate lookup. Without it, https agent URLs refuse to connect. */
-  getCaCert?: (hostname: string) => Promise<string | null>;
+export type HostRunDeps = HostHandlerDeps & {
   sleep?: (ms: number) => Promise<void>;
   now?: () => Date;
-  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear an update this process never ran. */
+  /** Recovery runs on the first live-page connection, so a claim must not wait for it to clear a run this process never started. */
   processStartedAt?: Date;
   runDetached?: (task: () => Promise<void>) => void;
 };
 
+const HOST_RUNS = {
+  agentUpdate: { what: 'agent update', staleAfterMs: AGENT_UPDATE_STALE_AFTER_MS, refusal: 'update_already_running' },
+  tlsEnrollment: { what: 'certificate enrollment', staleAfterMs: TLS_ENROLLMENT_STALE_AFTER_MS, refusal: 'enrollment_already_running' },
+} as const satisfies Record<keyof RunsLiveSince, { what: string; staleAfterMs: number; refusal: HostRunRefusalCode }>;
+
+type HostRunKind = keyof typeof HOST_RUNS;
+const MAX_CLAIM_ATTEMPTS = 6;
+const HOST_RUN_KINDS = ['agentUpdate', 'tlsEnrollment'] as const satisfies readonly HostRunKind[];
+type HostRunStart = { at: string; started: true } | { at: string; started: false; code: HostRunRefusalCode };
+
+interface HostRun<Result> {
+  kind: HostRunKind;
+  claim: (startedAt: Date, liveSince: RunsLiveSince) => Promise<boolean>;
+  execute: (host: ManagedHost) => Promise<Result>;
+  settle: (startedAt: Date, settled: SettledRun<Result>, at: Date) => Promise<void>;
+}
+
+async function startHostRun<Result>(deps: HostRunDeps, hostId: number, run: HostRun<Result>): Promise<HostRunStart> {
+  const { what, staleAfterMs } = HOST_RUNS[run.kind];
+  const now = deps.now ?? (() => new Date());
+  const { name } = await requireHost(deps, hostId);
+
+  const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
+  const tryClaim = async (): Promise<{ startedAt: Date; refusal?: HostRunRefusalCode } | null> => {
+    const startedAt = now();
+    const liveSinceFor = (kind: HostRunKind) => new Date(Math.max(startedAt.getTime() - HOST_RUNS[kind].staleAfterMs, processStartedAt.getTime()));
+    const liveSince: RunsLiveSince = { agentUpdate: liveSinceFor('agentUpdate'), tlsEnrollment: liveSinceFor('tlsEnrollment') };
+    if (await run.claim(startedAt, liveSince)) return { startedAt };
+    const held = await requireHost(deps, hostId);
+    const holder = HOST_RUN_KINDS.find((kind) => {
+      const other = held[kind];
+      return other?.state === 'running' && other.at >= liveSince[kind];
+    });
+    return holder ? { startedAt, refusal: HOST_RUNS[holder].refusal } : null;
+  };
+  let attempt: Awaited<ReturnType<typeof tryClaim>> = null;
+  for (let tries = 0; !attempt && tries < MAX_CLAIM_ATTEMPTS; tries++) attempt = await tryClaim();
+  if (!attempt) throw new Error(`Could not claim ${name} for the ${what}: other runs kept starting and ending`);
+  const { startedAt, refusal } = attempt;
+  const at = startedAt.toISOString();
+  if (refusal) return { at, started: false, code: refusal };
+
+  const runDetached = deps.runDetached ?? ((task) => void task());
+  runDetached(async () => {
+    let settled: SettledRun<Result>;
+    try {
+      settled = { state: 'done', result: await run.execute(await requireHost(deps, hostId)) };
+    } catch (err) {
+      console.error(`[hosts] The ${what} on ${name} crashed:`, err);
+      settled = { state: 'errored' };
+    }
+    await settleRun({ sleep: deps.sleep, hostName: name, what, staleAfterMs }, () =>
+      run.settle(startedAt, settled, new Date(Math.max(now().getTime(), startedAt.getTime() + 1))),
+    );
+  });
+  return { at, started: true };
+}
+
+async function requireHost(deps: HostHandlerDeps, hostId: number): Promise<ManagedHost> {
+  const host = await deps.repo.findById(hostId);
+  if (!host) throw new Error(`Host with id ${hostId} not found`);
+  return host;
+}
+
 const SETTLE_RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
-async function settleUpdate(
-  deps: UpdateAgentDeps,
-  host: ManagedHost,
-  startedAt: Date,
-  settled: SettledAgentUpdate,
-  at: Date,
+async function settleRun(
+  run: { sleep?: (ms: number) => Promise<void>; hostName: string; what: 'agent update' | 'certificate enrollment'; staleAfterMs: number },
+  settle: () => Promise<void>,
 ): Promise<void> {
-  const sleep = deps.sleep ?? sleepMs;
+  const sleep = run.sleep ?? sleepMs;
   for (let attempt = 0; ; attempt++) {
     try {
-      await deps.repo.settleAgentUpdate(host.id, startedAt, settled, at);
+      await settle();
       return;
     } catch (err) {
       const message = err instanceof Error ? err.message : err;
       if (attempt >= SETTLE_RETRY_DELAYS_MS.length) {
-        console.error(`[hosts] Could not record the end of the agent update on ${host.name}, the row reads as stopped after ${AGENT_UPDATE_STALE_AFTER_MS / 60_000} minutes:`, message);
+        console.error(`[hosts] Could not record the end of the ${run.what} on ${run.hostName}, the row reads as stopped after ${run.staleAfterMs / 60_000} minutes:`, message);
         return;
       }
-      console.error(`[hosts] Recording the end of the agent update on ${host.name} failed, retrying:`, message);
+      console.error(`[hosts] Recording the end of the ${run.what} on ${run.hostName} failed, retrying:`, message);
       await sleep(SETTLE_RETRY_DELAYS_MS[attempt]);
     }
   }
 }
 
-// Scoped to this host's agentUrl. Never touches any other host.
-export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: number }): Promise<UpdateAgentResult> {
-  const now = deps.now ?? (() => new Date());
-  const host = await deps.repo.findById(data.hostId);
-  if (!host) throw new Error(`Host with id ${data.hostId} not found`);
+export type RotateHostTlsResult = { hostId: number; at: string } & (
+  | { started: true }
+  | { started: false; code: HostRunRefusalCode }
+);
 
-  const startedAt = now();
-  const processStartedAt = deps.processStartedAt ?? new Date(performance.timeOrigin);
-  const runningBefore = new Date(Math.max(startedAt.getTime() - AGENT_UPDATE_STALE_AFTER_MS, processStartedAt.getTime()));
-  if (!(await deps.repo.claimAgentUpdate(host.id, startedAt, runningBefore))) {
-    return { hostId: host.id, at: startedAt.toISOString(), healthy: false, code: 'update_already_running', message: '' };
-  }
+export type RotateHostTlsDeps = HostRunDeps & {
+  checkHealth: CheckHealthDep;
+  provisionTls: (
+    hostName: string,
+    agentUrl: string,
+    options: { allowPlaintextEnrollment: boolean },
+  ) => Promise<{ agentUrl: string; enrolledOverPlainHttp?: boolean }>;
+};
 
-  const runDetached = deps.runDetached ?? ((task) => void task());
-  runDetached(async () => {
-    let settled: SettledAgentUpdate;
-    try {
-      settled = { state: 'done', result: await runAgentUpdate(deps, host) };
-    } catch (err) {
-      console.error(`[hosts] The agent update on ${host.name} crashed:`, err);
-      settled = { state: 'errored' };
-    }
-    await settleUpdate(deps, host, startedAt, settled, now());
+/** An explicit `agentUrl` re-points the host and is stored only after a successful run, so a bad address cannot clobber a working one. */
+export async function handleRotateHostTls(
+  deps: RotateHostTlsDeps,
+  data: { hostId: number; agentUrl?: string; acceptPlaintextEnrollment?: boolean },
+): Promise<RotateHostTlsResult> {
+  const start = await startHostRun<TlsEnrollmentResult>(deps, data.hostId, {
+    kind: 'tlsEnrollment',
+    claim: (startedAt, liveSince) => deps.repo.claimTlsEnrollment(data.hostId, startedAt, liveSince),
+    execute: (host) => runTlsEnrollment(deps, host, data),
+    settle: (startedAt, settled, endedAt) => deps.repo.settleTlsEnrollment(data.hostId, startedAt, settled, endedAt),
   });
-  return { hostId: host.id, at: startedAt.toISOString(), healthy: true, outcome: 'started' };
+  return { hostId: data.hostId, ...start };
 }
 
-async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
-  const preCheck = await deps.checkHealth(host.agentUrl, host.name);
-  if (!preCheck.healthy) {
-    return { healthy: false, code: probeFailureCode(preCheck), message: preCheck.error };
+async function runTlsEnrollment(
+  deps: RotateHostTlsDeps,
+  host: ManagedHost,
+  data: { agentUrl?: string; acceptPlaintextEnrollment?: boolean },
+): Promise<TlsEnrollmentResult> {
+  // A host the wizard is still enrolling has no established trust to protect, so it confirms by existing.
+  const firstVerification = host.status === 'pending';
+  const allowPlaintextEnrollment = firstVerification || data.acceptPlaintextEnrollment === true;
+  let provisioned: { agentUrl: string; enrolledOverPlainHttp?: boolean };
+  try {
+    provisioned = await deps.provisionTls(host.name, data.agentUrl ?? host.agentUrl, { allowPlaintextEnrollment });
+  } catch (err) {
+    // The manager has no keypair to sign with, which is the one failure that names a control in the UI.
+    const code = err instanceof TlsProvisionFailure ? err.code : err instanceof MissingAgentKeypairError ? 'no_keypair' : null;
+    if (code === null || !(err instanceof Error)) throw err;
+    console.error(`[hosts] The certificate enrollment on ${host.name} failed, ${code}: ${singleLine(err.message)}`);
+    return { ok: false, code, message: err.message };
   }
+  await deps.repo.update(host.id, { agentUrl: provisioned.agentUrl });
+  await reprobeAfterRepair(deps, host.id);
+  return {
+    ok: true,
+    agentUrl: provisioned.agentUrl,
+    enrolledOverPlainHttp: provisioned.enrolledOverPlainHttp === true,
+    firstVerification,
+  };
+}
+
+export type UpdateAgentDeps = HostRunDeps & {
+  getSigner: (hostname: string) => Promise<() => Promise<string>>;
+  checkHealth: CheckHealthDep;
+  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease>;
+  /** Pinned TLS certificate lookup. Without it, https agent URLs refuse to connect. */
+  getCaCert?: (hostname: string) => Promise<string | null>;
+};
+
+// Scoped to this host's agentUrl. Never touches any other host.
+export async function handleUpdateAgent(deps: UpdateAgentDeps, data: { hostId: number }): Promise<UpdateAgentResult> {
+  const start = await startHostRun<AgentUpdateResult>(deps, data.hostId, {
+    kind: 'agentUpdate',
+    claim: (startedAt, liveSince) => deps.repo.claimAgentUpdate(data.hostId, startedAt, liveSince),
+    execute: (host) => runLoggedAgentUpdate(deps, host),
+    settle: (startedAt, settled, endedAt) => deps.repo.settleAgentUpdate(data.hostId, startedAt, settled, endedAt),
+  });
+  return start.started
+    ? { hostId: data.hostId, at: start.at, healthy: true, outcome: 'started' }
+    : { hostId: data.hostId, at: start.at, healthy: false, code: start.code };
+}
+
+/** `answer` is an HTTP reply as the log needs it, with the status or an excerpt that `message` leaves out. */
+type AgentUpdateOutcome =
+  | Extract<AgentUpdateResult, { healthy: true }>
+  | (Extract<AgentUpdateResult, { healthy: false }> & { answer?: string });
+
+async function runLoggedAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateResult> {
+  const outcome = await runAgentUpdate(deps, host);
+  if (outcome.healthy) return outcome;
+  const { code, message, answer = message } = outcome;
+  console.error(`[hosts] The agent update on ${host.name} failed, ${code}: ${singleLine(answer)}`);
+  return { healthy: false, code, message: shownUpdateDetail(code, message) };
+}
+
+type FailedUpdateProbe = { healthy: false; code: HostFailureCode; message: string; verdict?: HostHealthVerdict };
+
+/** Decides the cause of every failed health check of an update, before it and after it. */
+async function probeForUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<Extract<HealthCheckOutcome, { healthy: true }> | FailedUpdateProbe> {
+  try {
+    const outcome = await deps.checkHealth(host.agentUrl, host.name);
+    if (outcome.healthy) return outcome;
+    const code = outcome.pinMissing ? 'pin_missing' : probeFailureCode(outcome);
+    return { healthy: false, code, message: outcome.error, verdict: probeVerdict(host, outcome) };
+  } catch (err) {
+    if (!(err instanceof AgentCertificateUnreadError)) throw err;
+    return { healthy: false, code: 'certificate_unread', message: err.message };
+  }
+}
+
+/** Stores what the check found, so the status beside the update's text does not describe an earlier check. */
+async function endOnFailedProbe(deps: UpdateAgentDeps, host: ManagedHost, { code, message, verdict }: FailedUpdateProbe): Promise<AgentUpdateOutcome> {
+  if (verdict) await deps.repo.updateHealth(host.id, verdict, host.agentUrl);
+  return { healthy: false, code, message };
+}
+
+function triggerFailureCode(err: unknown): HostFailureCode {
+  if (err instanceof AgentCertificateUnreadError) return 'certificate_unread';
+  return isMissingPinError(err) ? 'pin_missing' : 'agent_unreachable';
+}
+
+async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise<AgentUpdateOutcome> {
+  const preCheck = await probeForUpdate(deps, host);
+  if (!preCheck.healthy) return await endOnFailedProbe(deps, host, preCheck);
 
   const resolveRelease = deps.resolveAgentImageRelease ?? resolveAgentImageRelease;
   const imageRef = getAgentImage();
-  const release = await resolveRelease(imageRef);
-  if (!release) {
-    return {
-      healthy: false,
-      code: 'image_digest_unresolved',
-      message: 'Could not resolve the agent image digest from the registry',
-    };
+  let release: AgentImageRelease;
+  try {
+    release = await resolveRelease(imageRef);
+  } catch (err) {
+    return { healthy: false, code: 'image_digest_unresolved', message: String(err) };
   }
   // The agent decides by digest alone, so without this a rebuild of unchanged source swaps the container for nothing.
   if (release.sourceHash && preCheck.agentSourceHash === release.sourceHash) {
@@ -441,15 +557,15 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   let signer: () => Promise<string>;
   try {
     signer = await deps.getSigner(host.name);
-  } catch {
-    return { healthy: false, code: 'keypair_unavailable', message: 'Could not retrieve agent keypair' };
+  } catch (err) {
+    return { healthy: false, code: err instanceof MissingAgentKeypairError ? 'keypair_unavailable' : 'keypair_unread', message: String(err) };
   }
 
   let jwt: string;
   try {
     jwt = await signer();
-  } catch {
-    return { healthy: false, code: 'token_signing_failed', message: 'Could not sign the agent request token' };
+  } catch (err) {
+    return { healthy: false, code: 'token_signing_failed', message: String(err) };
   }
 
   let triggerResponse: Response;
@@ -461,9 +577,9 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
       body: JSON.stringify({ targetImage }),
       redirect: 'manual',
       signal: AbortSignal.timeout(UPDATE_TRIGGER_TIMEOUT_MS),
-    }, { caCertPem: deps.getCaCert ? await deps.getCaCert(host.name) : null });
+    }, { caCertPem: await readPinnedCert(host.agentUrl, async () => (await deps.getCaCert?.(host.name)) ?? null) });
   } catch (err) {
-    return { healthy: false, code: 'agent_unreachable', message: err instanceof Error ? err.message : String(err) };
+    return { healthy: false, code: triggerFailureCode(err), message: err instanceof Error ? err.message : String(err) };
   }
 
   if (triggerResponse.type === 'opaqueredirect' || (triggerResponse.status >= 300 && triggerResponse.status < 400)) {
@@ -473,11 +589,13 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   if (triggerResponse.status === 200 || triggerResponse.status === 202) {
     const reply = await readAgentReply(triggerResponse, zAgentUpdateResponse);
     if (!reply.ok) {
-      console.error(`[hosts] Could not read the reply to the update request for ${host.name} (HTTP ${triggerResponse.status}): ${reply.problem}`);
+      const status = `HTTP ${triggerResponse.status}`;
+      const problem = `Could not read the reply to the update request: ${status}: ${reply.problem}`;
       // A restarting agent can cut its own reply, and the checks below find out which image it runs.
       if (!reply.cut && !carriesAgentIdentity(triggerResponse)) {
-        return { healthy: false, code: 'agent_not_answering', message: `HTTP ${triggerResponse.status}` };
+        return { healthy: false, code: 'agent_not_answering', message: status, answer: problem };
       }
+      console.error(`[hosts] ${host.name}: ${problem}`);
     } else if ('updateAvailable' in reply.data) {
       await deps.repo.updateAgentInfo(host.id, { imageDigest: digest, outOfDate: false });
       return { healthy: true, outcome: 'already_current' };
@@ -485,16 +603,14 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
   } else {
     const notAnswering = await readNotAnsweringFailure(triggerResponse);
     if (notAnswering) {
-      console.error(`[hosts] ${notAnsweringLogLine(notAnswering, `the update request for ${host.name}`)}`);
-      return { healthy: false, code: notAnswering.code, message: notAnswering.detail };
+      return { healthy: false, code: notAnswering.code, message: notAnswering.detail, answer: notAnsweringLogLine(notAnswering, 'the update request') };
     }
     const body = await readBoundedBody(triggerResponse, MAX_AGENT_FAILURE_BODY_BYTES);
     const { code, message } = readUpdateRefusal(triggerResponse, body);
-    console.error(`[hosts] Agent update refused for ${host.name}: HTTP ${triggerResponse.status} ${code}: ${message}`);
-    return { healthy: false, code, message };
+    return { healthy: false, code, message, answer: `HTTP ${triggerResponse.status}: ${message || singleLine(body) || 'empty body'}` };
   }
 
-  return confirmAgentUpdate(deps, host, {
+  return await confirmAgentUpdate(deps, host, {
     currentVersion: preCheck.version,
     // A missing pre-update version only implies an upgrade when /info 404s. Any
     // other cause would make a later version read look like a change that never happened.
@@ -507,10 +623,10 @@ async function confirmAgentUpdate(
   deps: UpdateAgentDeps,
   host: ManagedHost,
   before: { currentVersion: string | undefined; preInfoUnsupported: boolean; digest: string },
-): Promise<AgentUpdateResult> {
+): Promise<AgentUpdateOutcome> {
   const sleep = deps.sleep ?? sleepMs;
   const { currentVersion, preInfoUnsupported, digest } = before;
-  let lastResult: HealthCheckOutcome = { healthy: false, error: 'Health check not attempted' };
+  let lastResult: Awaited<ReturnType<typeof probeForUpdate>> = { healthy: false, code: 'offline', message: 'Health check not attempted' };
   let newVersion: string | undefined;
   // The helper pulls the new image before stopping the old agent, so on an /info-less host a
   // healthy poll alone proves nothing. A restart is only evidenced by an observed failed poll.
@@ -518,9 +634,10 @@ async function confirmAgentUpdate(
 
   for (const delay of HEALTH_CHECK_DELAYS_MS) {
     await sleep(delay);
-    lastResult = await deps.checkHealth(host.agentUrl, host.name);
+    lastResult = await probeForUpdate(deps, host);
     if (!lastResult.healthy) {
-      sawRestart = true;
+      // Without a pin nothing was sent to the agent, so the failure is no sign of a restart.
+      if (lastResult.code !== 'pin_missing' && lastResult.code !== 'certificate_unread') sawRestart = true;
       continue;
     }
     if (lastResult.version === undefined) continue;
@@ -544,7 +661,7 @@ async function confirmAgentUpdate(
       for (const delay of IMAGE_DIGEST_RETRY_DELAYS_MS) {
         if (typeof runningDigest === 'string') break;
         await sleep(delay);
-        const reread = await deps.checkHealth(host.agentUrl, host.name);
+        const reread = await probeForUpdate(deps, host);
         if (reread.healthy && reread.version === currentVersion) runningDigest = reread.agentImageDigest;
       }
       if (typeof runningDigest === 'string') {
@@ -579,7 +696,9 @@ async function confirmAgentUpdate(
         message: 'Agent is reachable but its version could not be read, so the update could not be confirmed',
       };
     }
-    return { healthy: false, code: 'agent_did_not_restart', message: 'Agent did not restart after update' };
+    // Silence names no cause of its own. Any other last check does.
+    const silent = lastResult.code === 'offline' || lastResult.code === 'health_check_failed';
+    return await endOnFailedProbe(deps, host, silent ? { ...lastResult, code: 'agent_did_not_restart' } : lastResult);
   }
 
   await deps.repo.updateHealth(host.id, { status: 'healthy', failure: null }, host.agentUrl);
@@ -597,9 +716,18 @@ export async function recoverInterruptedAgentUpdates(
   if (ids.length > 0) console.info(`[Server] Marked ${ids.length} agent update(s) interrupted by the restart`);
 }
 
+export async function recoverInterruptedTlsEnrollments(
+  repo: Pick<HostRepository, 'interruptTlsEnrollments'>,
+  processStartedAt: Date,
+  now: Date = new Date(),
+): Promise<void> {
+  const ids = await repo.interruptTlsEnrollments(processStartedAt, now);
+  if (ids.length > 0) console.info(`[Server] Marked ${ids.length} certificate enrollment(s) interrupted by the restart`);
+}
+
 export interface AgentsInventoryDeps extends HostHandlerDeps {
-  checkHealth: (url: string, hostName: string) => Promise<HealthCheckOutcome>;
-  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease | null>;
+  checkHealth: CheckHealthDep;
+  resolveAgentImageRelease?: (imageRef: string) => Promise<AgentImageRelease>;
 }
 
 // CI republishes the agent on every merge, so a digest alone flags rebuilds of unchanged source. The digest is the fallback for unstamped images.
@@ -636,6 +764,10 @@ export async function handleSweepAgentInventory(
         try {
           return await deps.checkHealth(host.agentUrl, host.name);
         } catch (err) {
+          if (err instanceof AgentCertificateUnreadError) {
+            console.error(`[agent-inventory] Host ${host.name} was not checked and keeps its last status: ${singleLine(err.message)}`);
+            return undefined;
+          }
           return {
             healthy: false,
             reason: 'offline' as const,

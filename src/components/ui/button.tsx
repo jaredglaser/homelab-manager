@@ -7,11 +7,11 @@ import { useRoleAccess, type RoleRequirement } from '@/hooks/useAuth';
 import { useModalBusy } from '@/components/ui/modal-busy';
 
 /*
- * default = filled, outline = outlined, ghost = text. Uppercase + tracking
+ * default = filled, outline = outlined, ghost = text, neutral = text for a dialog's dismiss and Back. Uppercase + tracking
  * mirrors the MUI default to avoid visible regressions.
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium uppercase tracking-[0.02857em] transition-colors disabled:pointer-events-none disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium uppercase tracking-[0.02857em] transition-colors disabled:pointer-events-none disabled:opacity-50 aria-disabled:opacity-50 aria-disabled:cursor-not-allowed [&_svg]:pointer-events-none [&_[data-slot=spinner]]:text-current [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
   {
     variants: {
       variant: {
@@ -20,6 +20,7 @@ const buttonVariants = cva(
         outline: 'border border-primary/50 text-primary hover:bg-primary/5 hover:border-primary',
         secondary: 'bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
         ghost: 'text-primary hover:bg-primary/10',
+        neutral: 'text-foreground hover:bg-primary/10',
         link: 'text-primary underline-offset-4 hover:underline normal-case tracking-normal',
       },
       size: {

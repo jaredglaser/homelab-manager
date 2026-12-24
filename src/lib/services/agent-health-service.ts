@@ -3,7 +3,7 @@ import {
   zAgentHealthCheckResponseFromAnyAgent,
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
   version?: string;
@@ -18,7 +18,7 @@ export interface AgentInfoDetail {
 /**
  * Why a health check failed. `offline` means nothing answered at the network level. `unreachable`
  * means something answered but is not a healthy agent. `awaiting-enrollment` means the agent
- * answered on plain HTTP because it holds no certificate, so no https pin can match it.
+ * answered on plain HTTP because it holds no certificate, whether or not the manager still has a pin for it.
  * `agent-unhealthy` means the agent answered /health and reported itself unhealthy (it cannot reach Docker).
  * `certificate-rejected` means TLS verification refused the agent's certificate (pin mismatch, expired, or a name the URL uses that it does not cover).
  */
@@ -31,7 +31,13 @@ export type AgentHealthFailureReason =
 
 export type AgentHealthResult =
   | ({ healthy: true } & AgentInfoDetail)
-  | { healthy: false; reason?: AgentHealthFailureReason; error: string };
+  | {
+      healthy: false;
+      reason?: AgentHealthFailureReason;
+      /** The manager holds no pinned certificate for the https URL, so nothing was sent to it. */
+      pinMissing?: true;
+      error: string;
+    };
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
@@ -168,7 +174,7 @@ export async function checkAgentHealth(
       };
     }
 
-    if (isMissingPinError(err)) {
+    if (isMissingPinError(err) || isTlsHandshakeError(err)) {
       const restricted = await probePlainHttpAgent(agentUrl, timeoutMs, fetchFn);
       if (restricted) {
         return {
@@ -191,6 +197,7 @@ export async function checkAgentHealth(
     return {
       healthy: false,
       reason: 'offline',
+      ...(isMissingPinError(err) ? { pinMissing: true as const } : {}),
       error: err instanceof Error ? err.message : String(err),
     };
   }

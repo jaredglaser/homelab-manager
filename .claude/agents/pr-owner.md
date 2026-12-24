@@ -28,6 +28,7 @@ You own exactly one PR, or you create it for a follow-up task. Make it satisfy i
   - `AGENTS.md#comments` and `AGENTS.md#no-claudisms`, which also cover commit messages and PR bodies
   - `AGENTS.md#user-error-copy`
   - `AGENTS.md#commit-scope`
+  - `AGENTS.md#tests-guard-our-code`
   - the PR-title and stack rules in its Workflow section
   - `AGENTS.md#bun-version-drift` and `AGENTS.md#migration-numbers-unique`
 - In PR bodies, commit messages, code and comments, state decisions as plain facts. Never name the maintainer or refer to him in the third person. Link other PRs by number (`#N`).
