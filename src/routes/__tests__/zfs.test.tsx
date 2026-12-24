@@ -112,7 +112,7 @@ describe('ZFS page, bar between the table and the charts', () => {
 
   it('shows neither while no node has a pool', async () => {
     nodes = [node({ id: 1, name: 'pve1', state: 'pending' })];
-    history = [];
+    history = [{ ...poolRow('pve1'), pool: '', entity: '', entity_type: 'host' }];
     renderPage();
 
     expect(await screen.findByText(ZFS_NODE_PENDING_MESSAGE)).toBeTruthy();

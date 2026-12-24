@@ -56,13 +56,9 @@ export default function ZFSPoolSpeedCharts({ rows, heldPools = NO_POOLS }: ZFSPo
     return result;
   }, [rows, heldPools]);
 
-  if (pools.length === 0) {
-    return null;
-  }
-
   return (
     <div className="rounded-sm bg-card border border-border">
-      <p className="sticky top-0 z-10 rounded-sm bg-card px-4 pt-4 pb-3 text-base">
+      <p className="in-data-[slot=resizable-panel]:sticky top-0 z-10 rounded-sm bg-card px-4 pt-4 pb-3 text-base">
         Pool I/O Speed
       </p>
       <div className="px-4 pb-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

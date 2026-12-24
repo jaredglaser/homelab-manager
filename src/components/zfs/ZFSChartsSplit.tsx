@@ -8,6 +8,7 @@ import { MOBILE_BREAKPOINT } from '@/lib/constants/breakpoints';
 const ROOM_FOR_BAR = `(min-width: ${MOBILE_BREAKPOINT}px) and (min-height: 700px)`;
 const GROUP_ID = 'zfs-split';
 const CHARTS_ID = 'zfs-charts';
+const CHARTS_MIN_PX = 160;
 
 interface ZFSChartsSplitProps {
   table: ReactNode;
@@ -15,7 +16,6 @@ interface ZFSChartsSplitProps {
   charts: ReactNode | null;
 }
 
-/** The pool table above the charts, with a bar to drag between them where the window has room for one. */
 export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSplitProps>) {
   const hasRoom = useMediaQuery(ROOM_FOR_BAR);
   const hasBar = hasRoom && charts !== null;
@@ -28,9 +28,14 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
   const fit = useCallback(() => {
     if (isResizing || !tablePanel.current || !chartsPanel.current || !chartsContent.current) return;
     const space = tablePanel.current.getSize().inPixels + chartsPanel.current.getSize().inPixels;
-    const wanted = chartsContent.current.offsetHeight;
-    const unmoved = wanted < space / 2 ? wanted : '50%';
-    chartsPanel.current.resize(share === null ? unmoved : `${share}%`);
+    if (share === null) {
+      const wanted = chartsContent.current.offsetHeight;
+      chartsPanel.current.resize(wanted < space / 2 ? wanted : '50%');
+    } else {
+      // The library closes a panel that gets too small, but only the user may close the charts.
+      const isTooSmall = share > 0 && (space * share) / 100 < CHARTS_MIN_PX;
+      chartsPanel.current.resize(isTooSmall ? CHARTS_MIN_PX : `${share}%`);
+    }
   }, [isResizing, share, tablePanel, chartsPanel]);
 
   useLayoutEffect(() => {
@@ -42,7 +47,7 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
 
   return (
     <>
-      {/* One tree for both layouts, so crossing the limit keeps the table's state. */}
+      {/* One tree for both layouts, so crossing the limit does not remount the table. */}
       <ResizableGroup
         id={GROUP_ID}
         orientation="vertical"
@@ -58,7 +63,15 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
           <>
             <ResizableHandle aria-label="Resize the charts" disableDoubleClick onDoubleClick={() => setShare(() => null)} />
             {/* Closed, the panel is as tall as the charts' title. */}
-            <ResizablePanel id={CHARTS_ID} panelRef={chartsPanel} minSize="10rem" collapsible collapsedSize="3.3125rem">
+            <ResizablePanel
+              id={CHARTS_ID}
+              panelRef={chartsPanel}
+              onResize={fit}
+              minSize={CHARTS_MIN_PX}
+              collapsible
+              collapsedSize="3.3125rem"
+              className={share === 0 ? 'overflow-hidden!' : undefined}
+            >
               <div ref={chartsContent}>{charts}</div>
             </ResizablePanel>
           </>

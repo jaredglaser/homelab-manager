@@ -11,7 +11,6 @@ function ResizablePanel({ className, ...props }: ComponentProps<typeof Panel>) {
   return <Panel data-slot="resizable-panel" className={cn('touch-auto!', className)} {...props} />;
 }
 
-/** The bar between two panels of a vertical group. */
 function ResizableHandle({ className, ...props }: ComponentProps<typeof Separator>) {
   return (
     <Separator

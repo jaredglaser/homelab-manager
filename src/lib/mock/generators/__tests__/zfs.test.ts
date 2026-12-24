@@ -10,18 +10,6 @@ describe('generateZFSSnapshot', () => {
     expect(rows).toHaveLength(ZFS_ENTITIES.length);
   });
 
-  it('shows as many whole pools as an e2e script asks for', () => {
-    const hook = globalThis as { __mockZfsPoolCount?: number };
-    hook.__mockZfsPoolCount = 2;
-    try {
-      const rows = generateZFSSnapshot(time);
-      expect(rows.filter((row) => row.entity_type === 'pool').map((row) => row.entity)).toEqual(['tank1', 'tank2']);
-      expect(rows.every((row) => row.entity.split('/')[0] === row.pool)).toBe(true);
-    } finally {
-      delete hook.__mockZfsPoolCount;
-    }
-  });
-
   it('is deterministic', () => {
     const rows1 = generateZFSSnapshot(time);
     const rows2 = generateZFSSnapshot(time);

@@ -87,6 +87,7 @@ test('the ZFS pools show on a phone, and the page scrolls on to the last chart',
   const lastChart = page.locator('canvas').last();
   await lastChart.scrollIntoViewIfNeeded();
   await expect(lastChart).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Pool I/O Speed')).not.toBeInViewport();
 });
 
 test('a finger scrolls the ZFS charts inside their part on a tablet', async ({ page }) => {

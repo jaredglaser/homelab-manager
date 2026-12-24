@@ -91,10 +91,10 @@ test('the table keeps about four rows and scrolls under its column titles', asyn
 });
 
 test('the bar stays where it was left after a reload, a new pool and a smaller window', async ({ page }) => {
-  await openWithPools(page, 4);
-  await dragBar(page, 100);
+  await openWithPools(page, 4, { width: 1280, height: 1080 });
+  await dragBar(page, 303);
   const left = await chartsShare(page);
-  expect(left).toBeLessThan(0.4);
+  expect(left).toBeCloseTo(0.18, 2);
 
   await page.reload();
   await expect(page.locator('canvas')).toHaveCount(4);
@@ -106,15 +106,20 @@ test('the bar stays where it was left after a reload, a new pool and a smaller w
   await expect(page.locator('canvas')).toHaveCount(5);
   expect(await chartsShare(page)).toBeCloseTo(left, 2);
 
-  await page.setViewportSize({ width: 1280, height: 750 });
-  await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
+  await page.setViewportSize({ width: 1280, height: 1040 });
+  await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(left * 907, 0);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(160, 0);
+  await page.reload();
+  await expect(page.locator('canvas')).toHaveCount(4);
+  await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(160, 0);
 
   await page.setViewportSize({ width: 1280, height: 699 });
   await expect(chartsBar(page)).toHaveCount(0);
   await page.locator('canvas').last().scrollIntoViewIfNeeded();
   await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
 
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1280, height: 1080 });
   await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
 });
 
@@ -127,6 +132,8 @@ test('dragging the bar to the bottom closes the charts to their title until a dr
   await page.reload();
   await expect(title).toBeInViewport({ ratio: 1 });
   await expect(chart).not.toBeInViewport();
+  await title.hover();
+  await page.mouse.wheel(0, 400);
 
   await dragBar(page, -300);
   await expect(chart).toBeInViewport({ ratio: 1 });
