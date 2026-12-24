@@ -7,10 +7,7 @@ import { imageUpdateBroadcastService, type ImageUpdateChangedEvent } from '@/lib
 export interface ManualCheckResult {
   summaries: ImageUpdateSummary[];
   checked: number;
-  changed: number;
   failed: number;
-  /** Images whose verdict moved in this run, so a single-image caller can scope the count. */
-  changedImages?: string[];
 }
 
 /** One manual check per (host, stack) at a time; concurrent callers join the running one. */
@@ -38,9 +35,7 @@ function scopeResult(result: ManualCheckResult, image: string | undefined): Manu
   return {
     summaries,
     checked: summaries.filter((summary) => summary.error === null).length,
-    changed: (result.changedImages ?? []).filter((changed) => changed === image).length,
     failed: summaries.filter((summary) => summary.error !== null).length,
-    changedImages: (result.changedImages ?? []).filter((changed) => changed === image),
   };
 }
 
@@ -95,8 +90,6 @@ async function performCheck(stack: string, host: string, image?: string): Promis
   return {
     summaries,
     checked: outcomes.filter((outcome) => outcome.summary.error === null).length,
-    changed: changedEvents.length,
     failed: outcomes.filter((outcome) => outcome.summary.error !== null).length,
-    changedImages: changedEvents.map((event) => event.image),
   };
 }

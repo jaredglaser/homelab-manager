@@ -82,12 +82,12 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
     mutationFn: () => checkImageUpdates({ data: { stack: stackName, host } }),
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: [...IMAGE_UPDATE_INFO_QUERY_KEY, host, stackName] });
+      const checked = `Checked ${result.checked} image${result.checked === 1 ? '' : 's'}.`;
+      const updates = result.summaries.filter((summary) => summary.updateAvailable === true).length;
       if (result.failed > 0) {
-        toast.warning(`Checked ${result.checked} image${result.checked === 1 ? '' : 's'}. ${result.failed} failed and ${result.failed === 1 ? 'keeps its' : 'keep their'} last known state.`);
-      } else if (result.changed > 0) {
-        toast.success(`Update availability changed for ${result.changed} image${result.changed === 1 ? '' : 's'}.`);
+        toast.warning(`${checked} ${result.failed} failed and ${result.failed === 1 ? 'keeps its' : 'keep their'} last known state.`);
       } else {
-        toast.success(`Checked ${result.checked} image${result.checked === 1 ? '' : 's'}. ${result.checked === 1 ? 'It is' : 'All are'} up to date.`);
+        toast.success(`${checked} ${updates > 0 ? `Update available for ${updates}.` : 'No updates found.'}`);
       }
     },
     onError: (err) => {

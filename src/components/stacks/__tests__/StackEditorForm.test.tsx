@@ -112,8 +112,8 @@ const mockScanDrift = mock(() => Promise.resolve({
 }));
 const mockGetDeployHistory = mock((_args: unknown): Promise<StackDeployRecord[]> => Promise.resolve([]));
 const mockCheckImageUpdates = mock(
-  (_args: unknown): Promise<{ summaries: ImageUpdateSummary[]; checked: number; changed: number; failed: number }> =>
-    Promise.resolve({ summaries: [], checked: 0, changed: 0, failed: 0 }),
+  (_args: unknown): Promise<{ summaries: ImageUpdateSummary[]; checked: number; failed: number }> =>
+    Promise.resolve({ summaries: [], checked: 0, failed: 0 }),
 );
 const realFns = await import('@/data/stacks/functions');
 mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', (real) => ({ ...real, 
@@ -181,7 +181,7 @@ describe('StackEditorForm', () => {
     mockScanDrift.mockClear();
     mockGetDeployHistory.mockClear();
     mockCheckImageUpdates.mockClear();
-    mockCheckImageUpdates.mockImplementation(() => Promise.resolve({ summaries: [], checked: 0, changed: 0, failed: 0 }));
+    mockCheckImageUpdates.mockImplementation(() => Promise.resolve({ summaries: [], checked: 0, failed: 0 }));
     mockGetDeployHistory.mockImplementation(() => Promise.resolve([]));
   });
 
@@ -414,7 +414,7 @@ describe('StackEditorForm', () => {
 
   it('aborts the update without a deploy row when the check reports failures', async () => {
     mockCheckImageUpdates.mockImplementation(() =>
-      Promise.resolve({ summaries: [], checked: 2, changed: 0, failed: 2 }));
+      Promise.resolve({ summaries: [], checked: 2, failed: 2 }));
     await renderForm();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
@@ -437,7 +437,6 @@ describe('StackEditorForm', () => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
-      changed: 1,
       failed: 0,
     }));
     const { queryClient } = await renderForm();
@@ -464,7 +463,6 @@ describe('StackEditorForm', () => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
-      changed: 1,
       failed: 0,
     }));
     const { queryClient } = await renderForm();
@@ -488,7 +486,6 @@ describe('StackEditorForm', () => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
-      changed: 1,
       failed: 0,
     }));
     const { queryClient } = await renderForm();
@@ -511,7 +508,6 @@ describe('StackEditorForm', () => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
-      changed: 0,
       failed: 0,
     }));
     const { queryClient } = await renderForm();

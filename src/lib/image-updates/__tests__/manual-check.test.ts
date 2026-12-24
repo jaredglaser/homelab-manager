@@ -154,7 +154,6 @@ describe('runManualImageUpdateCheck', () => {
     expect(registryState.calls).toHaveLength(2);
     expect(result.checked).toBe(2);
     expect(result.failed).toBe(0);
-    expect(result.changed).toBe(0);
     expect(result.summaries.map((s) => s.image)).toEqual(['app:1', 'redis:7']);
     expect(result.summaries.every((s) => typeof s.checkedAt === 'string')).toBe(true);
   });
@@ -236,9 +235,8 @@ describe('runManualImageUpdateCheck', () => {
       etag: null,
     });
     const run = await buildManualCheck();
-    const result = await run('web', 'host1');
+    await run('web', 'host1');
 
-    expect(result.changed).toBe(1);
     expect(publishLog).toHaveLength(1);
     expect(publishLog[0]).toEqual([
       { stack: 'web', host: 'host1', image: 'redis:7' },
@@ -249,9 +247,8 @@ describe('runManualImageUpdateCheck', () => {
     containerRows = [containerRow({ image: 'redis:7' })];
     repoMock = createRepoMock([checkRow({ updateAvailable: false, latestMatchingTag: null })]);
     const run = await buildManualCheck();
-    const result = await run('web', 'host1');
+    await run('web', 'host1');
 
-    expect(result.changed).toBe(0);
     expect(publishLog).toHaveLength(0);
   });
 
