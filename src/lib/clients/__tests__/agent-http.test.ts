@@ -91,9 +91,7 @@ describe('openAgentWebSocket', () => {
     // the Bun-specific header/tls arg shape is verified by the loopback probe,
     // not here.
     const original = globalThis.WebSocket;
-    class WsStub {
-      constructor(..._args: unknown[]) {}
-    }
+    function WsStub() {}
     (globalThis as unknown as { WebSocket: unknown }).WebSocket = WsStub;
     try {
       expect(() =>

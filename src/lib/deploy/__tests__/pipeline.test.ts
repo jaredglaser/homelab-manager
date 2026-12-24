@@ -62,13 +62,17 @@ function createMockHostsRepo(host: ManagedHost | null = null): HostRepository {
   } as unknown as HostRepository;
 }
 
-function createMockAgentClient(success = true): AgentClient {
+function mockAgentMethods(success: boolean) {
   return {
     deploy: mock().mockResolvedValue({ success, logs: success ? 'deployed ok' : 'deploy failed' }),
     teardown: mock().mockResolvedValue({ success, logs: 'torn down' }),
     update: mock().mockResolvedValue({ success, logs: success ? 'updated ok' : 'update failed' }),
     health: mock().mockResolvedValue({ status: 'healthy', version: '0.1.0' }),
-  } as unknown as AgentClient;
+  };
+}
+
+function createMockAgentClient(success = true): AgentClient {
+  return mockAgentMethods(success) as unknown as AgentClient;
 }
 
 function createMockSecretResolver(): SecretResolver {
@@ -1271,7 +1275,7 @@ describe('DeployPipeline', () => {
     it('logs a failed compose run to the server log with its exit code and the end of its output', async () => {
       const longLog = `${'progress line\n'.repeat(500)}Error response from daemon: pull access denied`;
       useAgent({
-        ...createMockAgentClient(false),
+        ...mockAgentMethods(false),
         update: mock().mockResolvedValue({ success: false, logs: longLog, exitCode: 137 }),
       } as unknown as AgentClient);
 
@@ -1285,7 +1289,7 @@ describe('DeployPipeline', () => {
 
     it('logs the output tail as one escaped line so container output cannot forge a log line', async () => {
       useAgent({
-        ...createMockAgentClient(false),
+        ...mockAgentMethods(false),
         update: mock().mockResolvedValue({ success: false, logs: 'first\n[Pipeline] forged line\r\u0007', exitCode: 1 }),
       } as unknown as AgentClient);
 
@@ -1735,7 +1739,7 @@ describe('DeployPipeline', () => {
     }
 
     function useAgentResult(method: 'deploy' | 'teardown' | 'update', result: { success: boolean; logs: string }): void {
-      agentClientFactory = mock().mockReturnValue({ ...createMockAgentClient(true), [method]: mock().mockResolvedValue(result) });
+      agentClientFactory = mock().mockReturnValue({ ...mockAgentMethods(true), [method]: mock().mockResolvedValue(result) });
       pipeline = new DeployPipeline({
         deployRepo,
         hostsRepo,
