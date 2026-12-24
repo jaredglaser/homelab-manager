@@ -32,8 +32,8 @@ export default function ZFSChartsSplit({ table, charts }: Readonly<ZFSChartsSpli
       const allRows = chartsContent.current.offsetHeight;
       const drawn = [...chartsContent.current.querySelectorAll<HTMLElement>('[data-slot=zfs-pool-chart]')];
       const oneRow = allRows - (drawn.at(-1)!.offsetTop - drawn[0].offsetTop);
-      const largest = oneRow >= space / 2 ? oneRow : '50%';
-      chartsPanel.current.resize(allRows > space / 2 ? largest : allRows);
+      // `space` sums two rounded heights, so without `floor` half of it can flip between two values on every frame.
+      chartsPanel.current.resize(Math.min(allRows, Math.max(oneRow, Math.floor(space / 2))));
     } else {
       // The library closes a panel that gets too small, but only the user may close the charts.
       const isTooSmall = share > 0 && (space * share) / 100 < CHARTS_MIN_PX;

@@ -70,6 +70,24 @@ test('one to three pools keep their charts whole, and more take half of the spac
   }
 
   await page.evaluate(() => {
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 4;
+  });
+  await expect(page.locator('canvas')).toHaveCount(4);
+  // Two rows of charts are exactly half of the space here, where rounding once made the height flip on every frame.
+  await page.setViewportSize({ width: 1280, height: 1311 });
+  await page.setViewportSize({ width: 1280, height: 1312 });
+  await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(590, -1);
+  const heights = await chartsPart(page).evaluate(async (part) => {
+    const seen = new Set<number>();
+    for (let frame = 0; frame < 20; frame++) {
+      await new Promise(requestAnimationFrame);
+      seen.add(part.getBoundingClientRect().height);
+    }
+    return [...seen];
+  });
+  expect(heights).toHaveLength(1);
+
+  await page.evaluate(() => {
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;
   });
   await expect(page.locator('canvas')).toHaveCount(10);
