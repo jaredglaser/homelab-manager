@@ -23,7 +23,7 @@ export function carriesAgentIdentity(response: Response): boolean {
   return response.headers.has(AGENT_IDENTITY_HEADER);
 }
 
-/** A failure response without the identity header was not sent by the agent. */
+/** A failure response, or a success reply off its contract, was not sent by the agent when it lacks the identity header. */
 export async function readNotAnsweringFailure(response: Response, bodyTimeoutMs = NOT_ANSWERING_BODY_TIMEOUT_MS): Promise<NotAnsweringFailure | null> {
   if (carriesAgentIdentity(response)) return null;
   const detail = `HTTP ${response.status}`;
