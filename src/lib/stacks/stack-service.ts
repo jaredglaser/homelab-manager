@@ -44,6 +44,11 @@ export const SAFE_PATH_SEGMENT_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export { resolveDeleteStack } from '@/lib/stacks/delete-stack-resolver';
 export type { DeleteStackDeps, DeleteStackResult } from '@/lib/stacks/delete-stack-resolver';
 
+/** The scan is a GET, and the production server drops one after 10 to 12 seconds, taking every host's results with it. */
+const DRIFT_SCAN_TIMEOUT_MS = 8000;
+export const DRIFT_SCAN_NO_ANSWER_MESSAGE =
+  `No answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds. Check that the agent on this host is running, then press Refresh.`;
+
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 
 function getRepoPath(): string {
@@ -582,11 +587,21 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
+async function getStackInventoryBefore(deadline: AbortSignal, host: string): ReturnType<AgentClient['getStackInventory']> {
+  deadline.throwIfAborted();
+  const expired = new Promise<never>((_resolve, reject) => {
+    deadline.addEventListener('abort', () => reject(deadline.reason as Error), { once: true });
+  });
+  const inventory = getAgentClientForHost(host).then((agent) => agent.getStackInventory(deadline));
+  return await Promise.race([inventory, expired]);
+}
+
 /**
  * Compare the repo manifest against each Docker host's on-disk stack inventory.
  * Read-only: one agent inventory call per host, no writes anywhere.
  */
 export async function scanStackDrift(): Promise<StackDriftReport> {
+  const deadline = AbortSignal.timeout(DRIFT_SCAN_TIMEOUT_MS);
   const { buildStackDriftReport } = await import('@/lib/stacks/stack-drift-service');
   const { repoStacks, hosts, latestDeploys, currentHeadSha } = await loadDriftScanInputs();
 
@@ -609,12 +624,12 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
   // abort the other host scans and lose visibility on hosts that are reachable.
   await Promise.all(dockerHosts.map(async (host) => {
     try {
-      const agent = await getAgentClientForHost(host.name);
-      const inventory = await agent.getStackInventory();
+      const inventory = await getStackInventoryBefore(deadline, host.name);
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const reason = err instanceof Error ? err.message : String(err);
+      const message = deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : reason;
       console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
       scanErrors.push({ host: host.name, message });
     }

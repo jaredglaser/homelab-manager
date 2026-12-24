@@ -105,6 +105,20 @@ describe('MuxConnection', () => {
     ]);
   });
 
+  it('resubscribes a topic on the wire once however many handlers it has', () => {
+    connection.subscribe('inventory', makeHandlers());
+    connection.subscribe('inventory', makeHandlers());
+    sockets[0].fireOpen();
+
+    connection.resubscribe('inventory');
+    connection.resubscribe('settings');
+
+    expect(sockets[0].sent).toEqual([
+      { type: 'sub', ref: 0, topics: ['inventory'] },
+      { type: 'sub', ref: 1, topics: ['inventory'] },
+    ]);
+  });
+
   it('closes the socket when the last topic unsubscribes', () => {
     const unsub = connection.subscribe('inventory', makeHandlers());
     sockets[0].fireOpen();

@@ -83,6 +83,13 @@ export const zAgentContainerEvent = z.discriminatedUnion('op', [
 ]);
 export type AgentContainerEvent = z.infer<typeof zAgentContainerEvent>;
 
+/** `gone` means that opening the stream again cannot work, which includes logs that are refused every time. */
+export const zLogErrorFrame = z.object({
+  error: z.string(),
+  gone: z.literal(true).optional(),
+});
+export type LogErrorFrame = z.infer<typeof zLogErrorFrame>;
+
 export const zComposeAction = z.enum(['deploy', 'update', 'teardown', 'restart', 'start', 'stop']);
 export type ComposeAction = z.infer<typeof zComposeAction>;
 
