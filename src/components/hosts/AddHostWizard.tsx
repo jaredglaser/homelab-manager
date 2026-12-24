@@ -11,6 +11,7 @@ import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Stepper } from '@/components/ui/stepper'
+import { DialogBody, DialogFooter } from '@/components/ui/dialog'
 import { getAgentImage } from '@/lib/hosts/host-utils'
 import { generateAgentStackCompose, generateAgentStackEnv } from '@/lib/templates/agent-stack-compose'
 import HostNameStep from '@/components/hosts/wizard-steps/HostNameStep'
@@ -27,7 +28,7 @@ import {
   type VerifyStepValues,
 } from '@/components/hosts/add-host-form'
 
-const WIZARD_STEPS = ['Host', 'Compose File', 'Configuration', 'Verify Connection'] as const
+const WIZARD_STEPS = ['Host', 'Compose file', 'Configuration', 'Verify connection'] as const
 
 export interface PendingHostState {
   id: number
@@ -37,7 +38,7 @@ export interface PendingHostState {
 }
 
 interface AddHostWizardProps {
-  /** Name of a half-set-up host to finish. The wizard then opens on Compose File, and the caller loads that host's keypair. */
+  /** Name of a half-set-up host to finish. The wizard then opens on Compose file, and the caller loads that host's keypair. */
   resumeName?: string
   isCreating: boolean
   isProvisioning: boolean
@@ -47,9 +48,12 @@ interface AddHostWizardProps {
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   /** Settles with a refusal of the agent address, or null. Every other failure arrives as `provisionError`. */
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onCancelVerify: () => void
-  onDiscard: () => void
   onClose: () => void
+}
+
+function verifyLabel(isProvisioning: boolean, error: TlsFailureGuidance | null): string {
+  if (isProvisioning) return 'Verifying…'
+  return error ? 'Re-run provisioning' : 'Verify connection'
 }
 
 function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
@@ -59,7 +63,7 @@ function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<
 }>) {
   return (
     <FormProvider {...form}>
-      <form noValidate className="flex flex-col gap-4" onSubmit={(event) => { void form.handleSubmit(onSubmit)(event) }}>
+      <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void form.handleSubmit(onSubmit)(event) }}>
         {children}
       </form>
     </FormProvider>
@@ -74,8 +78,6 @@ export default function AddHostWizard({
   pendingHost,
   onCreateHost,
   onVerify,
-  onCancelVerify,
-  onDiscard,
   onClose,
 }: AddHostWizardProps) {
   const [activeStep, setActiveStep] = useState(resumeName === undefined ? 0 : 1)
@@ -98,7 +100,6 @@ export default function AddHostWizard({
   useFocusRefusedField(verifyForm, isProvisioning)
 
   const currentStepName = WIZARD_STEPS[activeStep]
-  const busy = isCreating || isProvisioning
 
   const agentStackConfig = useMemo(() => ({
     hostName: name,
@@ -128,7 +129,7 @@ export default function AddHostWizard({
   async function advance(next: AddHostFormValues) {
     setValues(next)
     setActiveStep(activeStep + 1)
-    if (WIZARD_STEPS[activeStep + 1] !== 'Compose File') return
+    if (WIZARD_STEPS[activeStep + 1] !== 'Compose file') return
     setCreateRefusal(null)
     const refusal = await onCreateHost(next.name, { docker: true })
     if (!refusal) return
@@ -147,46 +148,37 @@ export default function AddHostWizard({
     if (refusal) verifyForm.setError('agentHost', { type: 'server', message: refusal.message })
   }
 
-  function handleReset() {
-    onDiscard()
-    setActiveStep(0)
-    setValues(ADD_HOST_FORM_DEFAULTS)
-    setCreateRefusal(null)
-    hostNameForm.reset({ name: ADD_HOST_FORM_DEFAULTS.name })
-    verifyForm.reset()
-  }
-
-  function footer(next: 'submit' | (() => void) | null, submitting = false) {
+  function layout(body: ReactNode, primary: ReactNode) {
     return (
-      <div className="flex items-start justify-between gap-2">
-        <div className="shrink-0">
+      <>
+        <DialogBody className="pt-1">
+          <div className="min-h-[200px]">{body}</div>
+        </DialogBody>
+        <DialogFooter>
           {activeStep > 0 && (
-            <Button size="sm" variant="ghost" className="text-foreground" onClick={() => setActiveStep(activeStep - 1)} disabled={busy}>
+            <Button variant="neutral" className="mr-auto" disabled={isProvisioning} onClick={() => setActiveStep(activeStep - 1)}>
               Back
             </Button>
           )}
-        </div>
-        <div className="flex min-w-0 items-start gap-2">
-          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={onClose} disabled={busy}>
+          <Button variant="neutral" onClick={onClose}>
             Close
           </Button>
-          <Button size="sm" variant="ghost" className="shrink-0 text-foreground" onClick={handleReset} disabled={busy}>
-            Reset
-          </Button>
-          {next !== null && (
-            <Button
-              requires="admin"
-              size="sm"
-              className="shrink-0"
-              type={next === 'submit' ? 'submit' : 'button'}
-              onClick={next === 'submit' ? undefined : next}
-              disabled={isCreating || submitting || (currentStepName === 'Compose File' && !pendingHost)}
-            >
-              Next
-            </Button>
-          )}
-        </div>
-      </div>
+          {primary}
+        </DialogFooter>
+      </>
+    )
+  }
+
+  function nextButton(next: 'submit' | (() => void), disabled = false) {
+    return (
+      <Button
+        requires="admin"
+        type={next === 'submit' ? 'submit' : 'button'}
+        onClick={next === 'submit' ? undefined : next}
+        disabled={disabled}
+      >
+        Next
+      </Button>
     )
   }
 
@@ -194,62 +186,60 @@ export default function AddHostWizard({
   if (currentStepName === 'Host') {
     step = (
       <StepForm form={hostNameForm} onSubmit={(accepted) => advance({ ...values, ...accepted })}>
-        <div className="min-h-[200px]"><HostNameStep /></div>
-        {footer('submit', hostNameForm.formState.isSubmitting)}
+        {layout(<HostNameStep />, nextButton('submit', hostNameForm.formState.isSubmitting))}
       </StepForm>
     )
-  } else if (currentStepName === 'Verify Connection') {
+  } else if (currentStepName === 'Verify connection') {
     step = (
       <StepForm form={verifyForm} onSubmit={handleVerify}>
-        <div className="min-h-[200px]">
-          <VerifyConnectionStep
-            isProvisioning={isProvisioning}
-            isSubmitting={verifyForm.formState.isSubmitting}
-            canVerify={!!pendingHost}
-            error={provisionError}
-            onCancel={onCancelVerify}
-          />
-        </div>
-        {footer(null)}
+        {layout(
+          <VerifyConnectionStep isProvisioning={isProvisioning} error={provisionError} />,
+          <Button requires="admin" type="submit" className="max-sm:basis-full" disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}>
+            {isProvisioning && <Spinner className="size-4" />}
+            {verifyLabel(isProvisioning, provisionError)}
+          </Button>,
+        )}
       </StepForm>
     )
   } else {
     step = (
-      <div className="flex flex-col gap-4">
-        <div className="min-h-[200px]">
-          {currentStepName === 'Compose File' && (
-            <div className="flex flex-col gap-2">
-              {createRefusal && (
-                <Alert variant="error">
-                  <AlertDescription>{createRefusal.message}</AlertDescription>
-                </Alert>
-              )}
-              {isCreating ? (
-                <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Spinner className="size-3.5" />
-                  Generating this host's keypair…
-                </div>
-              ) : composeYaml ? (
-                <ComposeFileStep composeYaml={composeYaml} />
-              ) : createRefusal ? null : (
-                <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
-              )}
-            </div>
-          )}
+      <div className="flex min-h-0 flex-1 flex-col">
+        {layout(
+          <>
+            {currentStepName === 'Compose file' && (
+              <div className="flex flex-col gap-2">
+                {createRefusal && (
+                  <Alert variant="error">
+                    <AlertDescription>{createRefusal.message}</AlertDescription>
+                  </Alert>
+                )}
+                {isCreating ? (
+                  <div data-testid="step-compose-loading" className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Spinner className="size-4" />
+                    Generating this host's keypair…
+                  </div>
+                ) : composeYaml ? (
+                  <ComposeFileStep composeYaml={composeYaml} />
+                ) : createRefusal ? null : (
+                  <p className="text-sm text-muted-foreground">The keypair is generated when you reach this step.</p>
+                )}
+              </div>
+            )}
 
-          {currentStepName === 'Configuration' && (
-            <ConfigurationStep envFile={envFile ?? ''} />
-          )}
-        </div>
-        {footer(() => setActiveStep(activeStep + 1))}
+            {currentStepName === 'Configuration' && (
+              <ConfigurationStep envFile={envFile ?? ''} />
+            )}
+          </>,
+          nextButton(() => setActiveStep(activeStep + 1), currentStepName === 'Compose file' && !pendingHost),
+        )}
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <Stepper steps={WIZARD_STEPS} activeStep={activeStep} />
+    <>
+      <Stepper steps={WIZARD_STEPS} activeStep={activeStep} className="px-6 pb-4" />
       {step}
-    </div>
+    </>
   )
 }

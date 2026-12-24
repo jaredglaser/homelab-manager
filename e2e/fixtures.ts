@@ -61,6 +61,19 @@ export async function rejectServerFn(
   );
 }
 
+export async function stallServerFn(page: Page, functionName: string, { reject: fails = false } = {}): Promise<(result: unknown) => Promise<void>> {
+  if (!registeredServerFnNames.includes(functionName)) {
+    throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);
+  }
+  const answer = await page.evaluateHandle(([name, rejects]) => {
+    const w = window as typeof window & { __mockServerFnOverrides?: Record<string, unknown> };
+    const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+    w.__mockServerFnOverrides = { ...w.__mockServerFnOverrides, [name]: promise };
+    return rejects ? (message: unknown) => reject(new Error(String(message))) : resolve;
+  }, [functionName, fails] as const);
+  return (result) => answer.evaluate((resolve, value) => { resolve(value); }, result);
+}
+
 /**
  * A single change is also produced by the page settling after load, so two are
  * required: only the second one rules out a stream that sent one frame and died.

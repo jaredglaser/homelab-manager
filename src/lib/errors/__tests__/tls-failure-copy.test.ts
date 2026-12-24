@@ -1,14 +1,123 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'bun:test';
 import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types';
-import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
-import { tlsFailureCopy, tlsFailureGuidance, tlsFailureMessage } from '../tls-failure-copy';
+import { tlsFailureGuidance, tlsFailureMessage } from '../tls-failure-copy';
 
-describe('tlsFailureCopy', () => {
-  it('has copy for every code, so a new code cannot ship without a sentence', () => {
+const TEXTS: Record<(typeof TLS_FAILURE_CODES)[number], [row: string, dialog: string]> = {
+  not_configured_for_tls: [
+    'This agent is not configured for TLS, so it cannot serve HTTPS. Set TLS_CERT_PATH and TLS_KEY_PATH on the agent service, restart it, then use Rotate TLS again.',
+    'This agent is not configured for TLS, so it cannot serve HTTPS. Set TLS_CERT_PATH and TLS_KEY_PATH on the agent service, restart it, then retry.',
+  ],
+  invalid_request: [
+    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail in this message.',
+    'The agent rejected the enrollment request as malformed. This is a manager-side problem rather than anything to fix on the host. Report it with the detail in this message.',
+  ],
+  challenge_expired: [
+    'The enrollment challenge expired before the agent could verify it. Use Rotate TLS again. A loaded manager can let the 60 second window lapse.',
+    'The enrollment challenge expired before the agent could verify it. A loaded manager can let the 60 second window lapse.',
+  ],
+  signature_invalid: [
+    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose file and .env generated for this host together, or copy the current key from this host's keypair dialog into the .env and restart the agent, then use Rotate TLS again.",
+    "The agent rejected the manager's request: the AGENT_TRUSTED_PUBKEY in the deployed .env does not match this host's keypair, or AGENT_HOST_NAME does not match the host being verified. Deploy the compose file and .env generated for this host together, or copy the current key from this host's keypair dialog into the .env and restart the agent, then retry.",
+  ],
+  challenge_reused: [
+    'The agent has already accepted this enrollment request. Use Rotate TLS again so a fresh challenge is issued.',
+    'The agent has already accepted this enrollment request.',
+  ],
+  key_generation_failed: [
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error, then use Rotate TLS again.',
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error.',
+  ],
+  key_write_failed: [
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error, then use Rotate TLS again.',
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error.',
+  ],
+  cert_sign_failed: [
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error, then use Rotate TLS again.',
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error.',
+  ],
+  cert_write_failed: [
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error, then use Rotate TLS again.',
+    'The agent could not create the certificate. Check the agent logs for the openssl or filesystem error.',
+  ],
+  restricted_plain_http: [
+    'The agent is serving plain HTTP with its API restricted until a certificate is enrolled. Use Rotate TLS again.',
+    'The agent is serving plain HTTP with its API restricted until a certificate is enrolled.',
+  ],
+  internal_error: [
+    'The agent hit an internal error. Check the agent logs, then use Rotate TLS again.',
+    'The agent hit an internal error. Check the agent logs.',
+  ],
+  pin_missing: [
+    'The manager has no pinned certificate for this host, and the enrollment could not be completed. If the agent is running, remove its certificate files on the agent host, restart it, then use Rotate TLS again.',
+    'The manager has no pinned certificate for this host, and the enrollment could not be completed. If the agent is running, remove its certificate files on the agent host, restart it, then retry.',
+  ],
+  cert_unverifiable: [
+    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it, then use Rotate TLS again.',
+    'The agent is serving a certificate the manager cannot verify for this host. The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it, then retry.',
+  ],
+  agent_unreachable: [
+    'The agent could not be reached. Check that its container is running and that the URL stored for this host is right, then use Rotate TLS again.',
+    'The agent could not be reached. Check that its container is running and that the address above is right.',
+  ],
+  plaintext_confirmation_required: [
+    'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use. Run Rotate TLS on this host and confirm when asked.',
+    'This agent is serving plain HTTP, so the certificate it presents would be accepted on first use. Run Rotate TLS on this host and confirm when asked.',
+  ],
+  no_cert_returned: [
+    'The agent reported success but returned no certificate. Use Rotate TLS again, and check the agent logs if it repeats.',
+    'The agent reported success but returned no certificate. Check the agent logs if it repeats.',
+  ],
+  store_failed: [
+    'The certificate was enrolled but the manager could not save it. Check the manager logs and its database, then use Rotate TLS again.',
+    'The certificate was enrolled but the manager could not save it. Check the manager logs and its database.',
+  ],
+  restart_unavailable: [
+    'This agent has no Docker capability, so it cannot restart itself. Restart it manually (docker restart hlm-agent on the agent host), then use Rotate TLS again.',
+    'This agent has no Docker capability, so it cannot restart itself. Restart it manually (docker restart hlm-agent on the agent host), then retry.',
+  ],
+  poll_timeout: [
+    'The agent did not serve the new certificate over HTTPS in time. Restart it manually (docker restart hlm-agent on the agent host) if it cannot restart itself, then use Rotate TLS again.',
+    'The agent did not serve the new certificate over HTTPS in time. Restart it manually (docker restart hlm-agent on the agent host) if it cannot restart itself.',
+  ],
+  no_keypair: [
+    "The manager has no keypair for this host, so it cannot sign requests to it. Rotate the keypair from this host's keypair dialog, or remove and re-add the host.",
+    "The manager has no keypair for this host, so it cannot sign requests to it. Rotate the keypair from this host's keypair dialog, or remove and re-add the host.",
+  ],
+  unexpected_agent_response: [
+    'The agent answered with an error this manager does not recognise. Check the agent logs and its version, then use Rotate TLS again.',
+    'The agent answered with an error this manager does not recognise. Check the agent logs and its version.',
+  ],
+  agent_not_answering: [
+    'Something other than the agent answered. Check that the URL stored for this host points at the agent and that any proxy in front of it is running, then use Rotate TLS again.',
+    'Something other than the agent answered. Check that the address above points at the agent and that any proxy in front of it is running.',
+  ],
+  unexpected_redirect: [
+    'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the agent port and that no proxy redirects it, then use Rotate TLS again.',
+    'The agent URL redirected the request instead of answering it. Check that the address above uses the agent port and that no proxy redirects it, then retry.',
+  ],
+};
+
+describe('tlsFailureMessage', () => {
+  it('says how to retry once: in the row by its control, and in the dialog only where its Re-run provisioning line does not show', () => {
+    const texts = Object.fromEntries(
+      TLS_FAILURE_CODES.map((code) => [code, [tlsFailureMessage(code, 'verifiedRow'), tlsFailureGuidance(code).message]]),
+    );
+    expect(texts).toEqual(TEXTS);
+  });
+
+  it('asks a half-set-up host to check the address in Finish setup, where it is entered', () => {
+    const texts = {
+      agent_unreachable:
+        'The agent could not be reached. Check that its container is running, then open Finish setup again and check the address.',
+      unexpected_redirect:
+        'The agent URL redirected the request instead of answering it. Check that no proxy redirects the request, then open Finish setup again and check the address.',
+      agent_not_answering:
+        'Something other than the agent answered. Check that any proxy in front of the agent is running, then open Finish setup again and check the address.',
+    } as const;
     for (const code of TLS_FAILURE_CODES) {
-      const { headline } = tlsFailureCopy(code);
-      expect((typeof headline === 'function' ? headline('HTTP 502') : headline).length).toBeGreaterThan(0);
-      expect(tlsFailureCopy(code).fix.length).toBeGreaterThan(0);
+      const message = tlsFailureMessage(code, 'halfSetUpRow');
+      expect(message).toBe(code in texts ? texts[code as keyof typeof texts] : TEXTS[code][0].replace(/use Rotate TLS again/i, (words) => `${words.startsWith('U') ? 'O' : 'o'}pen Finish setup again`));
     }
   });
 
@@ -21,6 +130,7 @@ describe('tlsFailureCopy', () => {
       'no_keypair',
       'restart_unavailable',
       'invalid_request',
+      'plaintext_confirmation_required',
     ] as const;
     for (const code of retryUseless) {
       expect(tlsFailureGuidance(code).retryUseless).toBe(true);
@@ -28,52 +138,26 @@ describe('tlsFailureCopy', () => {
     expect(tlsFailureGuidance('poll_timeout').retryUseless).toBe(false);
   });
 
-  it('never appends a retry hint, because only the surface knows which control it offers', () => {
+  it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
+    expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docAnchor)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
+  });
+
+  it('links to headings that exist in the self-hosting guide', () => {
+    const guide = readFileSync(new URL('../../../../self-hosting/README.md', import.meta.url), 'utf8');
+    const headings = [...guide.matchAll(/^#+ (.+)$/gm)].map(([, heading]) =>
+      heading.toLowerCase().replaceAll(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-'));
     for (const code of TLS_FAILURE_CODES) {
-      expect(tlsFailureMessage(code)).not.toMatch(/to try again/i);
+      const { docAnchor } = tlsFailureGuidance(code);
+      if (docAnchor) expect(headings).toContain(docAnchor);
     }
   });
 
-  it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
-    expect(tlsFailureGuidance('pin_missing').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    expect(tlsFailureGuidance('cert_unverifiable').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    // An unreachable agent may be one that already enrolled and now serves HTTPS only.
-    expect(tlsFailureGuidance('agent_unreachable').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    expect(tlsFailureGuidance('poll_timeout').docAnchor).toBeUndefined();
-  });
-
-  it('sends the user to the host row on the Hosts page to enroll a certificate', () => {
-    expect(tlsFailureCopy('restricted_plain_http').fix).toBe(
-      'Enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
-    );
-    expect(tlsFailureCopy('pin_missing').fix).toBe(
-      'If the agent is running, remove its certificate files on the agent host, restart it, then enroll a certificate for this host from its row under Docker hosts on the Hosts page.',
-    );
-  });
-
   it('appends the detail only where it carries the diagnosis', () => {
-    expect(tlsFailureMessage('unexpected_agent_response', 'the agent said no')).toContain('the agent said no');
-    expect(tlsFailureMessage('no_keypair', 'internal detail')).not.toContain('internal detail');
+    expect(tlsFailureMessage('unexpected_agent_response', 'verifiedRow', 'the agent said no')).toContain('the agent said no');
+    expect(tlsFailureMessage('no_keypair', 'verifiedRow', 'internal detail')).not.toContain('internal detail');
   });
 
-  it('says something other than the agent answered, with the status and the next step', () => {
-    expect(tlsFailureMessage('agent_not_answering', 'HTTP 502')).toBe(
-      'Something other than the agent answered (HTTP 502). Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.',
-    );
-    expect(tlsFailureMessage('agent_not_answering')).toBe(
-      'Something other than the agent answered. Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.',
-    );
-    expect(tlsFailureGuidance('agent_not_answering', 'HTTP 502').retryUseless).toBe(false);
-  });
-
-  it('says the agent URL redirected, and points at the scheme and port', () => {
-    expect(tlsFailureMessage('unexpected_redirect', 'HTTP 301')).toBe(
-      'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the right scheme (http or https) and the agent port, and that no proxy redirects it, then retry.',
-    );
-    expect(tlsFailureGuidance('unexpected_redirect').retryUseless).toBe(true);
-  });
-
-  it('keeps the not-answering sentence the same as the host update surface shows', () => {
-    expect(tlsFailureMessage('agent_not_answering', 'HTTP 504')).toBe(hostFailureMessage('agent_not_answering', 'HTTP 504'));
+  it('names the status of an answer that did not come from the agent', () => {
+    expect(tlsFailureMessage('agent_not_answering', 'dialog', 'HTTP 502')).toStartWith('Something other than the agent answered (HTTP 502). ');
   });
 });

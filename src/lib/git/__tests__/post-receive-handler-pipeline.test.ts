@@ -54,6 +54,7 @@ const TEST_HOST: ManagedHost = {
   updatedAt: new Date(),
   lastSweptAt: null,
   agentUpdate: null,
+  tlsEnrollment: null,
 };
 
 async function buildPlexChangeCommits(repoPath: string): Promise<{ sha1: string; sha2: string }> {

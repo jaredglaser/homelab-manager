@@ -54,7 +54,7 @@ function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimit
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('px-6 py-4 text-xl font-medium', className)}
+      className={cn('px-6 py-4 text-xl font-medium wrap-anywhere', className)}
       {...props}
     />
   );
@@ -80,11 +80,14 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
+const DIALOG_FOOTER_CLASS =
+  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow max-sm:[&>:has([data-slot=spinner])]:px-1';
+
 function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn('flex items-center justify-end gap-2 p-2', className)}
+      className={cn(DIALOG_FOOTER_CLASS, className)}
       {...props}
     />
   );
@@ -99,4 +102,5 @@ export {
   DialogDescription,
   DialogBody,
   DialogFooter,
+  DIALOG_FOOTER_CLASS,
 };

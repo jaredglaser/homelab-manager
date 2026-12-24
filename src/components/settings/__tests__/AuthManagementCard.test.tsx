@@ -583,6 +583,7 @@ describe('AuthManagementCard', () => {
       renderCard()
       await user.click((await screen.findAllByLabelText('Revoke token'))[1])
       expect(within(screen.getByRole('alertdialog')).getByText('Revoke "Backup key"? Applications using it will lose access. This cannot be undone.')).toBeDefined()
+      expect(within(screen.getByRole('alertdialog')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Revoke'])
       await user.click(screen.getByRole('button', { name: 'Revoke' }))
       await waitFor(() => expect(gitFns().revokeGitToken).toHaveBeenCalledTimes(1))
       expect(gitFns().revokeGitToken).toHaveBeenCalledWith({ data: { tokenId: 9 } })

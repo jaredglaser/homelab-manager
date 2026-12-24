@@ -99,7 +99,7 @@ export default function StackDriftResolveDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>
+          <Button variant="neutral" onClick={onClose}>
             Cancel
           </Button>
           <Button

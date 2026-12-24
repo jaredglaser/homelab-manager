@@ -1,22 +1,20 @@
-import { useState, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createPendingHost, removeHost, checkHostHealth, updateHost, getHostPublicJwk, rotateHostKeypair, rotateHostTls } from '@/data/hosts/functions'
+import { createPendingHost, removeHost, updateHost, getHostPublicJwk, rotateHostKeypair } from '@/data/hosts/functions'
 import { DockerHostsCardView, type AddHostDialogState } from '@/components/hosts/DockerHostsCardView'
 import type { PendingHostState } from '@/components/hosts/AddHostWizard'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import { AGENTS_INVENTORY_QUERY_KEY, useAgentInventory } from '@/hooks/useAgentInventory'
+import { ENROLLMENT_START_FAILED_MESSAGE, VERIFY_ERRORED_MESSAGE, VERIFY_INTERRUPTED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
 import { useToast } from '@/hooks/toastAtom'
 import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import {
   HOST_CREATE_FAILED_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
   HOST_REMOVE_FAILED_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
-  HOST_VERIFY_FAILED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
-  pendingHostDiscardFailedMessage,
   serverFailureCopy,
   serverFnErrorMessage,
   stalePendingHostRemovalFailedMessage,
@@ -29,13 +27,13 @@ export default function DockerHostsCard() {
   const hosts = inventory.agents
   const [addDialog, setAddDialog] = useState<AddHostDialogState | null>(null)
   const addDialogOpensRef = useRef(0)
-  const [checkingHostIds, setCheckingHostIds] = useState<Set<number>>(new Set())
   const { showToast } = useToast()
   const [pendingHost, setPendingHost] = useState<PendingHostState | null>(null)
   const [provisionError, setProvisionError] = useState<TlsFailureGuidance | null>(null)
   const [keypairJwkJson, setKeypairJwkJson] = useState<string | null>(null)
   const [keypairFingerprint, setKeypairFingerprint] = useState<string | null>(null)
-  const [rotatingTlsHostIds, setRotatingTlsHostIds] = useState<Set<number>>(new Set())
+  const [plaintextQuestions, setPlaintextQuestions] = useState<{ id: number; name: string; askedAt: string }[]>([])
+  const [verifyingHostId, setVerifyingHostId] = useState<number | null>(null)
 
   // The snapshot's status is write-once from create-response time, but the server
   // flips the row later (worker sweep, health checks). Destructive actions must
@@ -85,93 +83,67 @@ export default function DockerHostsCard() {
     },
   })
 
-  // The handler persists the candidate URL only when provisioning with it succeeds
-  // (storing the https-flipped URL), so a failed verify never writes a dead address.
-  const provisionGenerationRef = useRef(0)
-  // A host whose agent serves plain HTTP is enrolled on trust, so it takes a second deliberate click.
-  const [plaintextConfirmHostIds, setPlaintextConfirmHostIds] = useState<Set<number>>(new Set())
-  const provisionMutation = useMutation({
-    mutationFn: async ({ hostId, agentUrl, generation }: { hostId: number; agentUrl: string; generation: number }) => {
-      const result = await rotateHostTls({
-        data: { hostId, agentUrl, acceptPlaintextEnrollment: plaintextConfirmHostIds.has(hostId) },
-      })
-      return { result, generation, hostId }
-    },
-    onSuccess: ({ result, generation, hostId }) => {
-      // A stale completion (the operator cancelled or re-ran) must not act.
-      if (generation !== provisionGenerationRef.current) return
-      if (!result.ok) {
-        // A plaintext enrollment needs the operator's explicit consent before anything changes.
-        if (result.code === 'plaintext_confirmation_required') {
-          setPlaintextConfirmHostIds((prev) => new Set(prev).add(hostId))
-        }
-        setProvisionError(tlsFailureGuidance(result.code, result.message))
-        return
-      }
-      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-      closeAddDialog()
-      setPlaintextConfirmHostIds((prev) => {
-        if (!prev.has(result.hostId)) return prev
-        const next = new Set(prev)
-        next.delete(result.hostId)
-        return next
-      })
-      showToast(
-        result.enrolledOverPlainHttp
-          ? `Host verified. The agent is served over ${result.agentUrl}. It had no certificate, so the new one was accepted on first use over plain HTTP. Compare the fingerprint in this host's keypair dialog with the one the agent prints at startup (docker logs hlm-agent).`
-          : `Host verified. The agent is served over ${result.agentUrl}.`,
-        result.enrolledOverPlainHttp ? 'warning' : 'success',
-      )
-    },
-  })
+  const isHostRemoved = (hostId: number) => !inventory.isLoading && !inventory.isError && !hosts.some((host) => host.id === hostId)
 
-  const settleCancelledRunRef = useRef<(() => void) | null>(null)
+  const provisionGenerationRef = useRef(0)
+  useEffect(() => () => { provisionGenerationRef.current += 1 }, [])
 
   async function verify(hostId: number, agentUrl: string): Promise<ServerFailureCopy | null> {
     const generation = ++provisionGenerationRef.current
+    const shown = () => generation === provisionGenerationRef.current
     setProvisionError(null)
-    // A cancel settles the run at once, so the Verify step is free again without waiting for the abandoned request.
-    const cancelled = new Promise<void>((resolve) => { settleCancelledRunRef.current = resolve })
+    setVerifyingHostId(hostId)
+    const settle = () => { if (shown()) setVerifyingHostId(null) }
+    let start
     try {
-      await Promise.race([provisionMutation.mutateAsync({ hostId, agentUrl, generation }), cancelled])
-      return null
+      start = await inventory.onEnroll(hostId, { agentUrl })
     } catch (err) {
-      const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: HOST_VERIFY_FAILED_MESSAGE })
-      if (refusal.field !== null) return refusal
-      setProvisionError({ message: refusal.message, retryUseless: false })
+      settle()
+      const refusal = serverFailureCopy(err, { labels: { agentUrl: 'Agent host or IP' }, fallback: ENROLLMENT_START_FAILED_MESSAGE })
+      if (refusal.field !== null) {
+        if (!shown()) showToast(refusal.message, 'error')
+        return refusal
+      }
+      if (shown()) setProvisionError({ message: refusal.message, retryUseless: true })
       return null
     }
+    if (!start.started) {
+      settle()
+      if (shown()) setProvisionError({ message: start.refusal, retryUseless: true })
+      else showToast(start.refusal, 'error')
+    }
+    void start.ended.then((end) => {
+      settle()
+      if (!shown()) return
+      if (end === null) setProvisionError(null)
+      else if (end.state === 'interrupted') setProvisionError({ message: VERIFY_INTERRUPTED_MESSAGE, retryUseless: false })
+      else if (end.state === 'errored') setProvisionError({ message: VERIFY_ERRORED_MESSAGE, retryUseless: false })
+      else if (!end.result.ok) setProvisionError(tlsFailureGuidance(end.result.code, end.result.message))
+      else closeAddDialog()
+    })
+    return null
   }
 
-  const cancelVerification = () => {
-    settleCancelledRunRef.current?.()
-    // Supersede the in-flight run so its late completion cannot act.
-    provisionGenerationRef.current += 1
-    provisionMutation.reset()
-    setProvisionError(null)
-  }
-
-  const discardPendingHost = () => {
-    if (pendingHost && isStillPending(pendingHost)) {
-      const { id: hostId, name: hostName } = pendingHost
-      void removeHost({ data: { hostId, expectStatus: 'pending' } })
-        .catch((err: unknown) => {
-          // The row may already be gone or no longer pending, which makes discard a no-op, not a failure.
-          if (!isHostRemovalNoOp(err)) throw err
-        })
-        .then(() => {
-          void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-          setPendingHost((current) => (current?.id === hostId ? null : current))
-          setProvisionError(null)
-        })
-        .catch((err: unknown) => {
-          showToast(serverFnErrorMessage(err, pendingHostDiscardFailedMessage(hostName)), 'warning')
-        })
+  async function rotateTls(host: { id: number; name: string }, acceptPlaintextEnrollment: boolean) {
+    let start
+    try {
+      start = await inventory.onEnroll(host.id, { acceptPlaintextEnrollment })
+    } catch (err) {
+      console.error(err)
       return
     }
-    setPendingHost(null)
-    setProvisionError(null)
+    if (!start.started) {
+      showToast(start.refusal, 'error')
+      return
+    }
+    const end = await start.ended
+    if (end.state === 'done' && !end.result.ok && end.result.code === 'plaintext_confirmation_required') {
+      setPlaintextQuestions((prev) => [...prev, { id: host.id, name: host.name, askedAt: end.at }])
+    }
   }
+
+  const plaintextConfirmHost = plaintextQuestions.find(({ id, askedAt }) => hosts.find((host) => host.id === id)?.enrollment?.at === askedAt) ?? null
+  const dropPlaintextQuestion = (hostId: number) => setPlaintextQuestions((prev) => prev.filter(({ id }) => id !== hostId))
 
   const removeMutation = useMutation({
     mutationFn: (hostId: number) =>
@@ -228,52 +200,6 @@ export default function DockerHostsCard() {
     },
   })
 
-  const rotateTlsMutation = useMutation({
-    mutationFn: (hostId: number) => {
-      setRotatingTlsHostIds((prev) => new Set(prev).add(hostId))
-      return rotateHostTls({ data: { hostId } })
-    },
-    onSuccess: (result, hostId) => {
-      setRotatingTlsHostIds((prev) => { const next = new Set(prev); next.delete(hostId); return next })
-      if (!result.ok) {
-        const guidance = tlsFailureGuidance(result.code, result.message)
-        showToast(
-          guidance.retryUseless ? guidance.message : `${guidance.message} Use Rotate TLS on this host's row to try again.`,
-          'error',
-        )
-        return
-      }
-      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-      showToast(`TLS certificate rotated for ${result.agentUrl}. The agent is now serving the new certificate.`, 'success')
-    },
-    onError: (err: unknown, hostId: number) => {
-      setRotatingTlsHostIds((prev) => { const next = new Set(prev); next.delete(hostId); return next })
-      const message = err instanceof Error ? err.message : 'Failed to rotate the TLS certificate'
-      showToast(message, 'error')
-    },
-  })
-
-  const healthMutation = useMutation({
-    mutationFn: (hostId: number) => {
-      setCheckingHostIds(prev => new Set(prev).add(hostId))
-      return checkHostHealth({ data: { hostId } })
-    },
-    onSuccess: (result, hostId) => {
-      setCheckingHostIds(prev => { const next = new Set(prev); next.delete(hostId); return next })
-      void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
-      if (result.healthy) {
-        showToast(`Host is healthy${result.version ? ` (v${result.version})` : ''}`, 'success')
-      } else {
-        showToast(hostFailureMessage(result.code, result.message), 'error')
-      }
-    },
-    onError: (err: unknown, hostId: number) => {
-      setCheckingHostIds(prev => { const next = new Set(prev); next.delete(hostId); return next })
-      const message = err instanceof Error ? err.message : 'Health check failed'
-      showToast(message, 'error')
-    },
-  })
-
   const createHost = (name: string, capabilities: { docker: boolean }, resumeHostId?: number) => {
     const stale = pendingHost && isStillPending(pendingHost) && pendingHost.name !== name ? pendingHost : null
     return createHostMutation.mutateAsync({ name, capabilities, staleHostId: stale?.id ?? null, resumeHostId }).then(
@@ -291,8 +217,10 @@ export default function DockerHostsCard() {
     setAddDialog({ key: addDialogOpensRef.current, resume })
   }
 
-  // Closing keeps a half-set-up host: only Reset discards it. Forgetting it here stops the next host added from replacing it as a rename.
+  // Forgetting the host here stops the next host added from replacing it as a rename.
   const closeAddDialog = () => {
+    provisionGenerationRef.current += 1
+    setVerifyingHostId(null)
     setAddDialog(null)
     setPendingHost(null)
     setProvisionError(null)
@@ -305,6 +233,7 @@ export default function DockerHostsCard() {
       isError={inventory.isError}
       onRetry={inventory.onRetry}
       updatingHostIds={inventory.updatingHostIds}
+      enrollingHostIds={inventory.enrollingHostIds}
       feedbackByHost={inventory.feedbackByHost}
       zfsNodes={inventory.zfsNodes}
       onUpdateAgent={inventory.onUpdate}
@@ -321,13 +250,11 @@ export default function DockerHostsCard() {
       onCloseAdd={closeAddDialog}
       onCreateHost={(name, capabilities) => createHost(name, capabilities, pendingHost?.name === name ? pendingHost.id : undefined)}
       isCreating={createHostMutation.isPending}
-      isProvisioning={provisionMutation.isPending}
+      isProvisioning={pendingHost !== null && ((verifyingHostId === pendingHost.id && !isHostRemoved(pendingHost.id)) || inventory.enrollingHostIds.has(pendingHost.id))}
       provisionError={provisionError}
       pendingHost={pendingHost}
       onVerify={verify}
-      onCancelVerify={cancelVerification}
-      onDiscard={discardPendingHost}
-      onRemove={(hostId) => removeMutation.mutate(hostId)}
+      onRemove={(hostId) => removeMutation.mutateAsync(hostId).then(() => undefined, () => undefined)}
       removingHostId={removeMutation.isPending ? removeMutation.variables : null}
       onUpdate={(hostId, name, agentUrl) =>
         updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {
@@ -340,8 +267,8 @@ export default function DockerHostsCard() {
         })
       }
       isUpdating={updateMutation.isPending}
-      onHealthCheck={(hostId) => healthMutation.mutate(hostId)}
-      checkingHostIds={checkingHostIds}
+      onHealthCheck={(hostId) => inventory.onCheck(hostId)}
+      checkingHostIds={inventory.checkingHostIds}
       onViewKeypair={(hostId) => {
         setKeypairJwkJson(null)
         viewKeypairMutation.mutate(hostId)
@@ -351,8 +278,13 @@ export default function DockerHostsCard() {
       keypairRotating={rotateKeypairMutation.isPending}
       keypairJwkJson={keypairJwkJson}
       keypairFingerprint={keypairFingerprint}
-      onRotateTls={(hostId) => rotateTlsMutation.mutate(hostId)}
-      rotatingTlsHostIds={rotatingTlsHostIds}
+      onRotateTls={(host) => void rotateTls(host, false)}
+      plaintextConfirmHost={plaintextConfirmHost}
+      onConfirmPlaintextEnrollment={(host) => {
+        dropPlaintextQuestion(host.id)
+        void rotateTls(host, true)
+      }}
+      onCancelPlaintextEnrollment={(host) => dropPlaintextQuestion(host.id)}
     />
   )
 }
