@@ -85,14 +85,14 @@ async function getPullToken(registry: string, repo: string, base: string): Promi
 
   const probe = await fetch(base + '/v2/', { redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (probe.ok) return null;
-  const authHeader = probe.headers.get('www-authenticate');
-  const realm = authHeader?.match(/realm="([^"]+)"/)?.[1];
+  const authHeader = probe.headers.get('www-authenticate') ?? '';
+  const realm = /realm="([^"]+)"/.exec(authHeader)?.[1];
   if (probe.status !== 401 || !realm) {
     throw new RegistryCheckError(
       'Registry ' + registry + ' does not allow anonymous tag access, so its update state cannot be checked.',
     );
   }
-  const service = authHeader?.match(/service="([^"]+)"/)?.[1];
+  const service = /service="([^"]+)"/.exec(authHeader)?.[1];
   const scope = 'repository:' + repo + ':pull';
   const realmUrl = new URL(realm);
   const baseHost = new URL(base).host;
@@ -191,8 +191,8 @@ function nextLink(header: string | null, registry: string, baseHost: string): st
   // The bare-URL fallback is only for headers carrying no rel attribute at
   // all, rel="prev" and rel="last" must not be read as a next page.
   const match = header.includes('rel=')
-    ? header.match(/<([^>]+)>\s*;\s*rel="next"/)
-    : header.match(/<([^>]+)>/);
+    ? /<([^>]+)>\s*;\s*rel="next"/.exec(header)
+    : /<([^>]+)>/.exec(header);
   if (!match) return null;
   const next = new URL(match[1], 'https://' + baseHost);
   if (next.host !== baseHost) {

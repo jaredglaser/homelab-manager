@@ -26,6 +26,10 @@ async function makeSigner() {
 
 const noUpgrade = { upgrade: () => false };
 
+interface SendInit {
+  headers?: Record<string, string>;
+}
+
 // The root test run installs Happy-DOM, whose Request drops the forbidden `upgrade` header, so the handler gets a plain shape.
 function requestTo(path: string, headers: HeadersInit): Request {
   return { url: `http://agent.test${path}`, method: 'GET', headers: new Headers(headers) } as Request;
@@ -41,20 +45,20 @@ async function harness(overrides: Partial<AgentFetchDeps> = {}) {
       if (url.pathname === '/health') return handleHealth(null);
       if (url.pathname === '/json') return Response.json({ ok: true });
       if (url.pathname === '/refused') return Response.json({ error: 'nope', code: 'invalid_json' }, { status: 400 });
-      if (url.pathname === '/stream') return createSseStream(request, { onStart: (emit) => emit.data({ n: 1 }) });
+      if (url.pathname === '/stream') return createSseStream(request, { onStart: (emit) => { emit.data({ n: 1 }); } });
       if (url.pathname === '/boom') throw new Error('route exploded');
       if (url.pathname === '/reject') return Promise.reject(new Error('route rejected'));
       return null;
     },
     ...overrides,
   });
-  const send = (path: string, init: RequestInit = {}, server: Parameters<typeof handler>[1] = noUpgrade) =>
+  const send = (path: string, init: SendInit = {}, server: Parameters<typeof handler>[1] = noUpgrade) =>
     handler(requestTo(path, { Authorization: `Bearer ${token}`, ...init.headers }), server);
   return { handler, send };
 }
 
 describe('agent identity header', () => {
-  const paths: { name: string; status: number; path: string; init?: RequestInit; overrides?: Partial<AgentFetchDeps> }[] = [
+  const paths: { name: string; status: number; path: string; init?: SendInit; overrides?: Partial<AgentFetchDeps> }[] = [
     { name: 'a JSON route response', status: 200, path: '/json' },
     { name: 'a route error response', status: 400, path: '/refused' },
     { name: 'the unauthenticated health response', status: 503, path: '/health', init: { headers: { Authorization: '' } } },

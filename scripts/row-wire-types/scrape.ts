@@ -283,7 +283,7 @@ export interface SourceScan {
 }
 
 function isScannedFile(file: string, dirs: string[]): boolean {
-  if (!/\.tsx?$/.test(file) || /\.d\.ts$/.test(file)) return false;
+  if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return false;
   return dirs.some((dir) => {
     const relative = path.relative(dir, file);
     if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) return false;
