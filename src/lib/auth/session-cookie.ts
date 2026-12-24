@@ -14,7 +14,7 @@ export function getSessionCookieName(isSecure: boolean): string {
 export function parseCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = header.match(new RegExp(`(?:^|;\\s*)${escapedName}=([^;]*)`));
+  const match = new RegExp(`(?:^|;\\s*)${escapedName}=([^;]*)`).exec(header);
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);

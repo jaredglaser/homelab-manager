@@ -42,7 +42,6 @@ const mockObserve = mock(() => {});
 const mockDisconnect = mock(() => {});
 
 class MockResizeObserver {
-  constructor(_cb: () => void) {}
   observe = mockObserve;
   disconnect = mockDisconnect;
   unobserve = mock(() => {});

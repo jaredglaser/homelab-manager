@@ -19,7 +19,7 @@ const workerConfig: WorkerConfig = {
   agents: { allowInsecurePlaintext: false },
 };
 
-const db = { id: 'test', getPool: () => ({}) as Pool } as unknown as DatabaseClient;
+const db = { id: 'test', getPool: () => ({}) } as unknown as DatabaseClient;
 
 function connection(overrides: Partial<ProxmoxConnection> = {}): ProxmoxConnection {
   return {

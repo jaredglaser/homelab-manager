@@ -78,8 +78,16 @@ describe('useVisibleRAF', () => {
     return { current: document.createElement('div') };
   }
 
+  it('accepts only callbacks that return a boolean or nothing', () => {
+    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
+    const asyncTick: Parameters<typeof useVisibleRAF>[1] = async () => true;
+    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
+    const numberTick: Parameters<typeof useVisibleRAF>[1] = (now: number) => now + 1;
+    expect([asyncTick, numberTick]).toHaveLength(2);
+  });
+
   it('runs rAF when IntersectionObserver reports isIntersecting: true', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -98,7 +106,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('cancels rAF when IntersectionObserver reports isIntersecting: false', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -118,7 +126,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('resumes rAF when transitioning false → true', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -135,7 +143,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('re-scheduling itself continues the loop while visible', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -155,7 +163,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('disconnects observer and cancels rAF on unmount', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     const { unmount } = renderHook(() => useVisibleRAF(targetRef, cb));
@@ -173,12 +181,12 @@ describe('useVisibleRAF', () => {
   });
 
   it('uses latest callback without re-subscribing (stale-closure free)', () => {
-    const cb1 = mock(() => {});
-    const cb2 = mock(() => {});
+    const cb1 = mock(() => undefined);
+    const cb2 = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     const { rerender } = renderHook(
-      ({ fn }: { fn: (ts: number) => void }) => useVisibleRAF(targetRef, fn),
+      ({ fn }: { fn: (ts: number) => boolean | undefined }) => useVisibleRAF(targetRef, fn),
       { initialProps: { fn: cb1 } },
     );
 
@@ -196,7 +204,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('warns and no-ops (no observer) when targetRef.current is null', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = { current: null };
 
     const warnSpy = mock(() => {});
@@ -217,7 +225,7 @@ describe('useVisibleRAF', () => {
   it('starts the loop when a batched dispatch ends in isIntersecting:true', () => {
     // Regression: a batched first dispatch carries a stale "false" then the
     // corrective "true"; the loop must key off the last entry, not the first.
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -237,7 +245,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('stays stopped when a batched dispatch ends in isIntersecting:false', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -258,7 +266,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('does not double-schedule rAF on repeated isIntersecting:true emits', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
 
     renderHook(() => useVisibleRAF(targetRef, cb));
@@ -278,7 +286,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('disconnects old observer and observes new element when targetRef identity changes', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const targetRef1 = makeTargetRef();
     const targetRef2 = makeTargetRef();
 
@@ -303,7 +311,7 @@ describe('useVisibleRAF', () => {
     (globalThis as any).IntersectionObserver = undefined;
 
     try {
-      const cb = mock(() => {});
+      const cb = mock(() => undefined);
       const targetRef = makeTargetRef();
 
       renderHook(() => useVisibleRAF(targetRef, cb));
@@ -324,7 +332,7 @@ describe('useVisibleRAF', () => {
     (globalThis as any).IntersectionObserver = undefined;
 
     try {
-      const cb = mock(() => {});
+      const cb = mock(() => undefined);
       const targetRef = makeTargetRef();
 
       const { unmount } = renderHook(() => useVisibleRAF(targetRef, cb));
@@ -343,10 +351,8 @@ describe('useVisibleRAF', () => {
   it('falls back to unconditional rAF when IntersectionObserver constructor throws', () => {
     const originalIoInner = globalThis.IntersectionObserver;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (globalThis as any).IntersectionObserver = class {
-      constructor() {
-        throw new Error('options bag rejected');
-      }
+    (globalThis as any).IntersectionObserver = function ThrowingObserver() {
+      throw new Error('options bag rejected');
     };
 
     const errSpy = mock(() => {});
@@ -354,7 +360,7 @@ describe('useVisibleRAF', () => {
     console.error = errSpy as unknown as typeof console.error;
 
     try {
-      const cb = mock(() => {});
+      const cb = mock(() => undefined);
       const targetRef = makeTargetRef();
 
       renderHook(() => useVisibleRAF(targetRef, cb));
@@ -388,7 +394,7 @@ describe('useVisibleRAF', () => {
     console.error = errSpy as unknown as typeof console.error;
 
     try {
-      const cb = mock(() => {});
+      const cb = mock(() => undefined);
       const targetRef = makeTargetRef();
 
       renderHook(() => useVisibleRAF(targetRef, cb));
@@ -405,7 +411,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('fires onActiveChange on visibility transitions', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const onActive = mock((_a: boolean) => {});
     const targetRef = makeTargetRef();
 
@@ -438,7 +444,7 @@ describe('useVisibleRAF', () => {
   });
 
   it('suppresses duplicate same-state onActiveChange dispatches', () => {
-    const cb = mock(() => {});
+    const cb = mock(() => undefined);
     const onActive = mock((_a: boolean) => {});
     const targetRef = makeTargetRef();
 
@@ -472,7 +478,7 @@ describe('useVisibleRAF', () => {
   it('stops the loop and logs when the callback throws, allowing resume on next visibility toggle', () => {
     const error = new Error('boom');
     let throwOnce = true;
-    const cb = mock((_ts: number) => {
+    const cb = mock((_ts: number): undefined => {
       if (throwOnce) {
         throwOnce = false;
         throw error;

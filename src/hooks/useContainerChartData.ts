@@ -37,8 +37,7 @@ export function buildContainerChartData(chartData: DockerStatsRow[]): {
   const networkRx: SparklinePoint[] = [];
   const networkTx: SparklinePoint[] = [];
 
-  for (let i = 0; i < chartData.length; i++) {
-    const row = chartData[i];
+  for (const row of chartData) {
     const timestamp = row.time;
     const cpuPercent = row.cpu_percent ?? 0;
     const memoryPercent = row.memory_percent ?? 0;

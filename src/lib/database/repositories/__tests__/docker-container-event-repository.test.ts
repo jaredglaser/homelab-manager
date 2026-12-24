@@ -209,7 +209,7 @@ describe('DockerContainerEventRepository', () => {
       };
       mock.pushResult([rowWithNulls]);
 
-      const result = await repo.insert(baseEvent);
+      await repo.insert(baseEvent);
       // Re-push for getCurrentSnapshot to use
       mock.pushResult([rowWithNulls]);
       const rows = await repo.getCurrentSnapshot();
@@ -220,7 +220,6 @@ describe('DockerContainerEventRepository', () => {
       expect(row.startedAt).toBeNull();
       expect(row.finishedAt).toBeNull();
       expect(row.exitCode).toBeNull();
-      void result;
     });
 
     it('preserves exitCode integer', async () => {

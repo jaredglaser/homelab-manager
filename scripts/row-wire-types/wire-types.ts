@@ -96,8 +96,11 @@ export const RUNTIME_SHAPE_BY_WIRE_TYPE: Readonly<Record<string, string[] | unde
 
 export type TypeParser = (value: string) => unknown;
 
+// pg's TypeId enum lists only built-in OIDs, and the database returns others.
+const getTypeParserForAnyOid: (oid: number, format: 'text') => TypeParser = pg.types.getTypeParser;
+
 /** The pool's own parser instance, so a setTypeParser override is respected. */
-export const parserFor = (oid: number): TypeParser => pg.types.getTypeParser(oid, 'text') as TypeParser;
+export const parserFor = (oid: number): TypeParser => getTypeParserForAnyOid(oid, 'text');
 
 export function runtimeTypeOf(value: unknown): string {
   if (value === null) return 'null';

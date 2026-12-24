@@ -74,21 +74,6 @@
     }
   },
   "agent/src/__tests__/logs.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 28
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 24
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 3
-    },
     "@typescript-eslint/prefer-promise-reject-errors": {
       "count": 1
     }
@@ -173,9 +158,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
-    },
-    "prefer-const": {
-      "count": 1
     }
   },
   "agent/src/lib/__tests__/jwt-auth.test.ts": {
@@ -308,11 +290,6 @@
     },
     "@typescript-eslint/return-await": {
       "count": 1
-    }
-  },
-  "agent/src/routes/logs.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
     }
   },
   "agent/src/routes/stacks.ts": {
@@ -470,7 +447,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 11
+      "count": 10
     },
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -1282,12 +1259,6 @@
   },
   "src/hooks/__tests__/useContainerLogs.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
@@ -1402,9 +1373,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 3
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/hooks/__tests__/useZfsNodes.test.tsx": {
@@ -1438,14 +1406,6 @@
   "src/hooks/useAgentInventory.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    }
-  },
-  "src/hooks/useContainerLogs.ts": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    },
-    "react-hooks/refs": {
-      "count": 1
     }
   },
   "src/hooks/useContainerTerminal.ts": {
@@ -1488,9 +1448,6 @@
     }
   },
   "src/hooks/useXtermSetup.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
@@ -1655,9 +1612,6 @@
   "src/lib/clients/__tests__/agent-http.test.ts": {
     "@typescript-eslint/await-thenable": {
       "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/lib/clients/__tests__/database-client.test.ts": {
@@ -2129,11 +2083,6 @@
       "count": 1
     }
   },
-  "src/lib/docker/log-stream-registry.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    }
-  },
   "src/lib/errors/__tests__/server-fn-error-copy.test.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
@@ -2319,9 +2268,6 @@
     }
   },
   "src/lib/image-updates/registry-client.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "@typescript-eslint/return-await": {
       "count": 4
     }
@@ -2526,10 +2472,7 @@
   },
   "src/lib/services/agent-health-service.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    },
-    "local/no-agent-body-cast": {
-      "count": 1
+      "count": 2
     }
   },
   "src/lib/services/agent-provisioning-service.ts": {
@@ -2663,16 +2606,10 @@
     }
   },
   "src/lib/stream-utils.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
     "@typescript-eslint/no-explicit-any": {
       "count": 5
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
