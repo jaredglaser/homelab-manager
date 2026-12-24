@@ -11,7 +11,7 @@ import {
 } from '@homelab-manager/agent/types';
 import type { AgentDeployPayload, AgentDeployResponse, AgentUpdatePayload } from '@/lib/deploy/types';
 import { retry } from '@/lib/utils/backoff';
-import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
+import { agentFetch, MAX_AGENT_FAILURE_BODY_BYTES, parseJson, readBoundedBody, singleLine } from '@/lib/clients/agent-http';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 
 /** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
@@ -300,14 +300,6 @@ function safeHost(agentUrl: string): string {
     return new URL(agentUrl).host;
   } catch {
     return agentUrl;
-  }
-}
-
-function parseJson(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return undefined;
   }
 }
 

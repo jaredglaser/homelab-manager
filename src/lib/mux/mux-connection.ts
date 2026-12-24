@@ -97,6 +97,10 @@ export class MuxConnection {
     };
   }
 
+  resubscribe(topic: string): void {
+    if (this.topics.has(topic)) this.sendCommand('sub', [topic]);
+  }
+
   subscribeStatus(listener: (status: MuxStatus) => void): () => void {
     this.statusListeners.add(listener);
     listener(this.status);
