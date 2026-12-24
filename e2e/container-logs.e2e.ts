@@ -59,7 +59,7 @@ async function expectNoRowBehind(rows: Locator, strip: Locator): Promise<void> {
   expect(last.y + last.height).toBeLessThanOrEqual(message.y);
 }
 
-/** Reads in an animation frame: xterm draws the first line wrong while it resizes and corrects it before the paint. */
+/** Call it once the row count has changed: xterm draws the first line wrong while it resizes and corrects it before the paint. */
 async function firstPaintedLine(rows: Locator): Promise<string> {
   return await rows.first().evaluate((row: HTMLElement) => new Promise<string>((resolve) => {
     requestAnimationFrame(() => resolve(row.innerText));
