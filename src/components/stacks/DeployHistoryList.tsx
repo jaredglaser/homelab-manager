@@ -67,7 +67,7 @@ export default function DeployHistoryList({
       {hasStatusVariety && (
         <div className="flex items-center gap-3 mb-3 flex-wrap">
           <ToggleGroup
-            className="max-w-full whitespace-nowrap max-sm:overflow-x-auto"
+            className="max-w-full whitespace-nowrap max-sm:overflow-x-auto max-sm:*:ring-inset"
             value={[statusFilter]}
             onValueChange={(groupValue) => { const v = groupValue[0]; if (v) setStatusFilter(v as typeof statusFilter) }}
           >

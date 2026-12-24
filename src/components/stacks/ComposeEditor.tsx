@@ -84,7 +84,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
     <div className="mb-4 bg-chart-bg rounded-sm overflow-hidden">
       {/* Toolbar */}
       <div className="flex items-center gap-3 px-3 py-2 border-b border-border max-sm:flex-wrap">
-        <p className="text-sm font-medium flex-1">
+        <p className="text-sm font-medium flex-1 whitespace-nowrap">
           docker-compose.yml
         </p>
         {isDirty && contentError && (

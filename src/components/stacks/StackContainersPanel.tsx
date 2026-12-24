@@ -104,8 +104,8 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
 
   return (
     <div className="flex flex-col gap-4 py-4">
-      <div className="flex flex-wrap items-center gap-2 max-sm:*:grow">
-        <span className="text-xs opacity-50 mr-1 max-sm:hidden">Stack</span>
+      <div className="flex flex-wrap items-center gap-2 max-md:*:grow">
+        <span className="text-xs opacity-50 mr-1 max-md:hidden">Stack</span>
         <Button
           requires="write"
           size="sm"
@@ -172,18 +172,18 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           {containers.map((container) => (
             <div
               key={container.id}
-              className="flex sm:items-center gap-2 py-1.5 px-2 rounded hover:bg-accent group"
+              className="flex md:items-center gap-2 py-1.5 px-2 rounded hover:bg-accent group"
             >
               <StatusDot status={container.status} />
-              <div className="flex min-w-0 flex-1 items-center gap-x-2 max-sm:flex-wrap">
+              <div className="flex min-w-0 flex-1 items-center gap-x-2 max-md:flex-wrap">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="font-medium text-sm truncate">{container.name}</span>
                   {container.status !== 'running' && <span className="opacity-50 text-xs">{container.status}</span>}
                 </div>
-                <span className="opacity-30 text-xs truncate hidden sm:block">{container.image}</span>
+                <span className="opacity-30 text-xs truncate hidden grow basis-0 max-w-max md:block">{container.image}</span>
                 <ContainerPortsMountsInline ports={container.ports} mounts={container.mounts} />
 
-                <div className="ml-auto flex items-center gap-0.5 max-sm:-ml-2 max-sm:w-full">
+                <div className="ml-auto flex items-center gap-0.5 max-md:-ml-2 max-md:w-full">
                   <UpdateInfoButton
                     summary={updateInfoByImage.get(container.image)}
                     onOpen={() => setUpdateDialogContainer(container)}
@@ -287,13 +287,13 @@ function ContainerPortsMountsInline({ ports, mounts }: { ports: ContainerPort[];
 
   return (
     <TooltipProvider>
-      <div className="flex items-center gap-1 sm:shrink-0 max-sm:flex-wrap">
+      <div className="flex items-center gap-1 flex-wrap md:shrink-9999">
         {visiblePorts.map((port, idx) => {
           const published = port.hostPort !== null;
           return (
             <span
               key={portKey(port, idx)}
-              className={`font-mono text-[10px] px-1 py-0.5 rounded bg-chart-bg break-all ${published ? 'text-foreground' : 'text-muted-foreground'}`}
+              className={`font-mono text-[10px] px-1 py-0.5 rounded bg-chart-bg max-md:break-all md:whitespace-nowrap ${published ? 'text-foreground' : 'text-muted-foreground'}`}
             >
               {formatPortMapping(port)}
             </span>

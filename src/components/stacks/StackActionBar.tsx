@@ -41,7 +41,7 @@ export default function StackActionBar({
 }: StackActionBarProps) {
   const blocked = isDeploying || activeDeploy !== null;
   return (
-    <div className="grid gap-2 min-[375px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-center">
+    <div className="grid gap-2 min-[360px]:grid-cols-2 max-sm:[&>button]:px-2 sm:flex sm:flex-wrap sm:items-center">
       <Button requires="write" size="sm" disabled={blocked} onClick={onDeploy}>
         {isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />}
         Deploy

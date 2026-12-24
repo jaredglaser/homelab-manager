@@ -357,18 +357,17 @@ describe('StackEditorForm', () => {
     expect(mockShowToast).toHaveBeenCalledWith('Deploy of host1/web succeeded', 'success');
   });
 
-  it('asks before a teardown and starts it on confirm', async () => {
-    await renderForm();
+  it('drops a teardown confirmed after a deploy has started', async () => {
+    const historyKey = [...DEPLOY_HISTORY_QUERY_KEY, 'web'];
+    const { queryClient } = await renderForm();
+    await waitFor(() => expect(queryClient.getQueryData(historyKey)).toEqual([]));
     fireEvent.click(screen.getByRole('button', { name: 'action-teardown' }));
 
-    const dialog = screen.getByRole('alertdialog', { name: 'Tear down web?' });
-    expect(within(dialog).getByText('This stops and removes the containers of this stack on host1. The compose file, the secrets and named volumes stay. Deploy brings the stack back.')).toBeDefined();
-    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Teardown']);
-    expect(mockTriggerDeploy).not.toHaveBeenCalled();
+    act(() => { queryClient.setQueryData(historyKey, [deployRecord({ status: 'in_progress' })]); });
+    await waitFor(() => expect(screen.getByTestId('active-deploy').textContent).toBe('in_progress:deploy'));
 
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Teardown' })); });
-    expect(mockTriggerDeploy).toHaveBeenCalledWith({ data: { stack: 'web', host: 'host1', action: 'teardown', forceRecreate: undefined } });
-    expect(mockShowToast).toHaveBeenCalledWith('Teardown of host1/web succeeded', 'success');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Teardown' })); });
+    expect(mockTriggerDeploy).not.toHaveBeenCalled();
   });
 
   it('warns before deploying with unsaved changes and deploys on confirm', async () => {

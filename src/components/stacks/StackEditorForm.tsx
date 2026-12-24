@@ -50,10 +50,16 @@ function findActiveDeploy(records: StackDeployRecord[] | undefined, host: string
   return null
 }
 
-type ConfirmableDeployAction = { action: 'deploy' | 'update'; forceRecreate?: boolean }
 type DeployMutationParams = { action: 'deploy' | 'teardown' | 'update'; forceRecreate?: boolean }
 
-function getUnsavedChangesConfirmCopy({ action, forceRecreate }: ConfirmableDeployAction) {
+function getConfirmCopy({ action, forceRecreate }: DeployMutationParams, { name, host }: StackDetail) {
+  if (action === 'teardown') {
+    return {
+      title: `Tear down ${name}?`,
+      description: `This stops and removes the containers of this stack on ${host}. The compose file, the secrets and named volumes stay. Deploy brings the stack back.`,
+      confirmLabel: 'Teardown',
+    }
+  }
   if (forceRecreate) {
     return {
       title: 'Recreate with unsaved changes?',
@@ -105,10 +111,9 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   const { showToast } = useToast()
 
   const [panel, setPanel] = useState<Panel>('compose')
-  const [teardownDialogOpen, setTeardownDialogOpen] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
-  const [pendingConfirmAction, setPendingConfirmAction] = useState<ConfirmableDeployAction | null>(null)
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<DeployMutationParams | null>(null)
   // Set (with a timestamp) when a pre-update check finds the verdict moved; the
   // confirming click consumes it to dispatch instead of re-running the check.
   // Timestamped so an abandoned confirmation cannot silently dispatch a much
@@ -318,7 +323,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     setPendingConfirmAction(null)
   }
 
-  const confirmDialogCopy = getUnsavedChangesConfirmCopy(pendingConfirmAction ?? { action: 'deploy' })
+  const confirmDialogCopy = getConfirmCopy(pendingConfirmAction ?? { action: 'deploy' }, detail)
 
   const deleteMutation = useMutation({
     mutationFn: (teardown: boolean) =>
@@ -447,9 +452,9 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         )}
 
         {/* Tab bar */}
-        <div className="border-b border-border max-sm:overflow-x-auto">
-          <Tabs value={panel} onValueChange={(value) => setPanel(value as Panel)}>
-            <TabsList>
+        <div className="border-b border-border">
+          <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
+            <TabsList className="max-sm:*:ring-inset">
               <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
                 Compose{composeDirty && <TabDirtyDot />}
               </TabsTrigger>
@@ -523,7 +528,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           <StackActionBar
             onDeploy={handleDeploy}
             onUpdate={handleUpdate}
-            onTeardown={() => setTeardownDialogOpen(true)}
+            onTeardown={() => setPendingConfirmAction({ action: 'teardown' })}
             onDelete={() => setDeleteDialogOpen(true)}
             isDeploying={deployMutation.isPending}
             activeDeploy={activeDeploy}
@@ -539,18 +544,6 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           isLoading={settingsMutation.isPending}
           onSave={(newHost, autoDeploy) => settingsMutation.mutate({ newHost, autoDeploy })}
           onClose={() => setSettingsDialogOpen(false)}
-        />
-        <ConfirmDialog
-          open={teardownDialogOpen}
-          title={`Tear down ${stackName}?`}
-          description={`This stops and removes the containers of this stack on ${detail.host}. The compose file, the secrets and named volumes stay. Deploy brings the stack back.`}
-          confirmLabel="Teardown"
-          busy={false}
-          onConfirm={() => {
-            setTeardownDialogOpen(false)
-            deployMutation.mutate({ action: 'teardown' })
-          }}
-          onClose={() => setTeardownDialogOpen(false)}
         />
         <DeleteStackDialog
           open={deleteDialogOpen}

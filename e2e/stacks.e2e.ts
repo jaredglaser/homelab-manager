@@ -1,5 +1,6 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
+import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
 test('lists stacks grouped by host', async ({ page }) => {
   await page.goto('/stacks');
@@ -31,10 +32,25 @@ test('opens a stack to its detail view', async ({ page }) => {
 });
 
 test('hovering over the dot of a container shows its state', async ({ page }) => {
-  await page.goto('/stacks/plex');
-  await page.getByRole('tab', { name: 'Containers' }).click();
+  await openStackTab(page, 'plex', 'Containers');
   await page.getByRole('img', { name: 'status: running' }).hover();
   await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText('running');
+});
+
+test('on a wide screen the bar, a container and a deploy each keep to one line', async ({ page }) => {
+  const times = await deployTimes(page);
+  expect(times.length).toBeGreaterThan(2);
+  expect(new Set(times.map((time) => time.right)).size).toBe(1);
+
+  await page.getByRole('tab', { name: 'Containers' }).click();
+  const [name] = await boxes(page.getByText('plex', { exact: true }).last());
+  const [start] = await boxes(page.getByRole('button', { name: 'Start plex' }));
+  expect(start.top).toBeLessThan(name.top);
+  expect(start.bottom).toBeGreaterThan(name.bottom);
+
+  const bar = await boxes(barButtons(page));
+  expect(new Set(bar.map((box) => box.top)).size).toBe(1);
+  expect(1280 - bar[3].right).toBe(bar[0].left);
 });
 
 test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
@@ -47,6 +63,7 @@ test('a teardown starts only after its dialog is confirmed', async ({ page }) =>
   const dialog = page.getByRole('alertdialog', { name: 'Tear down traefik?' });
 
   await teardown.click();
+  await expect(dialog.getByText('This stops and removes the containers of this stack on nas01. The compose file, the secrets and named volumes stay. Deploy brings the stack back.')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await teardown.click();
