@@ -241,7 +241,7 @@ describe('runManualImageUpdateCheck', () => {
     expect(result.changed).toBe(1);
     expect(publishLog).toHaveLength(1);
     expect(publishLog[0]).toEqual([
-      { stack: 'web', host: 'host1', image: 'redis:7', updateAvailable: true, latestMatchingTag: '7.4.2' },
+      { stack: 'web', host: 'host1', image: 'redis:7' },
     ]);
   });
 

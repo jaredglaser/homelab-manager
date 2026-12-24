@@ -118,13 +118,7 @@ export class ImageUpdateRefresher {
         }
         if (outcome.changed) {
           changed++;
-          changedEvents.push({
-            stack: group.stack,
-            host: group.host,
-            image: group.image,
-            updateAvailable: outcome.summary.updateAvailable,
-            latestMatchingTag: outcome.summary.latestMatchingTag,
-          });
+          changedEvents.push({ stack: group.stack, host: group.host, image: group.image });
         }
       }
 

@@ -7,8 +7,6 @@ const event: ImageUpdateChangedEvent = {
   stack: 'web',
   host: 'host1',
   image: 'redis:7',
-  updateAvailable: true,
-  latestMatchingTag: '7.4.2',
 };
 
 describe('ImageUpdateBroadcastService', () => {

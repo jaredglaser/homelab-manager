@@ -83,13 +83,7 @@ async function performCheck(stack: string, host: string, image?: string): Promis
   const changedEvents: ImageUpdateChangedEvent[] = [];
   for (const outcome of outcomes) {
     if (outcome.changed) {
-      changedEvents.push({
-        stack,
-        host,
-        image: outcome.summary.image,
-        updateAvailable: outcome.summary.updateAvailable,
-        latestMatchingTag: outcome.summary.latestMatchingTag,
-      });
+      changedEvents.push({ stack, host, image: outcome.summary.image });
     }
   }
   if (changedEvents.length > 0) {

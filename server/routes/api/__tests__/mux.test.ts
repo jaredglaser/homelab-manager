@@ -1586,8 +1586,8 @@ describe('topic adapters and an abort before they subscribe', () => {
     ['stack-status', { type: 'deploy_changed', stack: 'plex', host: 'server1' }, { type: 'deploy_changed', stack: 'plex', host: 'server1' }],
     [
       'image-updates',
-      { stack: 'plex', host: 'server1', image: 'plexinc/pms-docker', updateAvailable: true, latestMatchingTag: '1.2' },
-      expect.objectContaining({ type: 'updates_changed', stack: 'plex', host: 'server1', image: 'plexinc/pms-docker', update_available: true, latest_matching_tag: '1.2' }),
+      { stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
+      { type: 'updates_changed', stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
     ],
     ['stats:docker', [{ time: 1000, host: 'server1' }], [{ time: 1000, host: 'server1' }]],
   ] as const)('forwards %s events as data frames until unsubscribed', async (topic, event, payload) => {

@@ -296,7 +296,7 @@ describe('ImageUpdateRefresher', () => {
 
     expect(error).toBe(dbDown);
     expect(upserts[0].image).toBe('app:1');
-    expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'app:1', updateAvailable: true, latestMatchingTag: '1.1' }]]);
+    expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'app:1' }]]);
   });
 
   it('tick checks each distinct (host, stack, image) once and sweeps rows missing from the snapshot', async () => {
@@ -381,7 +381,7 @@ describe('ImageUpdateRefresher', () => {
     expect(result).toEqual({ checked: 1, changed: 1, failed: 0 });
     expect(publishLog).toHaveLength(1);
     expect(publishLog[0]).toEqual([
-      { stack: 'web', host: 'host1', image: 'redis:7', updateAvailable: true, latestMatchingTag: '7.4.2' },
+      { stack: 'web', host: 'host1', image: 'redis:7' },
     ]);
   });
 

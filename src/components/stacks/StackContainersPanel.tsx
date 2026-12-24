@@ -85,10 +85,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
       if (result.failed > 0) {
         toast.warning(`Checked ${result.checked} image${result.checked === 1 ? '' : 's'}. ${result.failed} failed and ${result.failed === 1 ? 'keeps its' : 'keep their'} last known state.`);
       } else if (result.changed > 0) {
-        // useImageUpdateAlerts already names each image an update was found for.
-        const found = result.summaries.filter((summary) => summary.updateAvailable === true && result.changedImages?.includes(summary.image)).length;
-        const others = result.changed - found;
-        if (others > 0) toast.success(`Update availability changed for ${others} image${others === 1 ? '' : 's'}.`);
+        toast.success(`Update availability changed for ${result.changed} image${result.changed === 1 ? '' : 's'}.`);
       } else {
         toast.success(`Checked ${result.checked} image${result.checked === 1 ? '' : 's'}. ${result.checked === 1 ? 'It is' : 'All are'} up to date.`);
       }

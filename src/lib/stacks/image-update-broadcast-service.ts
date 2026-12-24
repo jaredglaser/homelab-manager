@@ -6,8 +6,6 @@ const zImageUpdateChangedEvent = z.object({
   stack: z.string(),
   host: z.string(),
   image: z.string(),
-  updateAvailable: z.boolean().nullable(),
-  latestMatchingTag: z.string().nullable(),
 });
 
 export type ImageUpdateChangedEvent = z.infer<typeof zImageUpdateChangedEvent>;
