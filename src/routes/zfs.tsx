@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import ZFSPoolsTable from '@/components/zfs/ZFSPoolsTable'
 import ZFSPoolSpeedCharts from '@/components/zfs/ZFSPoolSpeedCharts'
+import ZFSChartsSplit from '@/components/zfs/ZFSChartsSplit'
 import PageStatusBar from '@/components/PageStatusBar'
 import ZFSStatusSummary from '@/components/zfs/ZFSStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
@@ -46,22 +47,25 @@ function ZFSPageContent() {
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
+  const hasPools = shown.heldPools.length > 0 || live.rows.some((row) => row.entity_type === 'pool')
+
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
       <PageStatusBar left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />} />
-      {/* Narrow or short screens size the table to its rows, or the charts squeeze it to nothing. */}
-      <div className="flex flex-col flex-1 min-h-0 max-lg:flex-none [@media(max-height:699px)]:flex-none">
-        <ZFSPoolsTable
-          latestByEntity={shown.latestByEntity}
-          oldHosts={shown.oldHosts}
-          hasData={stream.hasData}
-          isConnected={stream.isConnected}
-          error={stream.error}
-          isStale={stream.isStale}
-          nodeNotices={nodeNotices}
-        />
-      </div>
-      <ZFSPoolSpeedCharts rows={live.rows} heldPools={shown.heldPools} />
+      <ZFSChartsSplit
+        table={
+          <ZFSPoolsTable
+            latestByEntity={shown.latestByEntity}
+            oldHosts={shown.oldHosts}
+            hasData={stream.hasData}
+            isConnected={stream.isConnected}
+            error={stream.error}
+            isStale={stream.isStale}
+            nodeNotices={nodeNotices}
+          />
+        }
+        charts={hasPools ? <ZFSPoolSpeedCharts rows={live.rows} heldPools={shown.heldPools} /> : null}
+      />
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectLiveTextUpdate } from './fixtures';
 
 test('renders the ZFS pool hierarchy', async ({ page }) => {
@@ -28,4 +29,116 @@ test('streams live ZFS stats that change over time', async ({ page }) => {
   await expectLiveTextUpdate(
     page.locator('[role="button"]').filter({ hasText: 'nas01' }),
   );
+});
+
+const chartsBar = (page: Page) => page.getByRole('separator', { name: 'Resize the charts', exact: true });
+const tablePart = (page: Page) => page.locator('#zfs-table');
+const chartsPart = (page: Page) => page.locator('#zfs-charts');
+
+async function openWithPools(page: Page, pools: number, size = { width: 1280, height: 800 }) {
+  await page.setViewportSize(size);
+  await page.addInitScript((count) => {
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = count;
+  }, pools);
+  await page.goto('/zfs');
+  await expect(page.locator('canvas')).toHaveCount(pools);
+}
+
+async function heightOf(part: Locator): Promise<number> {
+  return (await part.boundingBox())!.height;
+}
+
+async function chartsShare(page: Page): Promise<number> {
+  const charts = await heightOf(chartsPart(page));
+  return charts / (charts + (await heightOf(tablePart(page))));
+}
+
+async function dragBar(page: Page, by: number) {
+  const { x, y, width, height } = (await chartsBar(page).boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y + height / 2 + by, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('one to three pools keep their charts whole, and more take half of the space and scroll', async ({ page }) => {
+  await openWithPools(page, 3);
+  await expect.poll(() => heightOf(chartsPart(page))).toBe(322);
+  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+
+  await page.evaluate(() => {
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;
+  });
+  await expect(page.locator('canvas')).toHaveCount(10);
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(0.5, 2);
+
+  await chartsPart(page).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Pool I/O Speed')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Utilization', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('the table keeps about four rows and scrolls under its column titles', async ({ page }) => {
+  await openWithPools(page, 10);
+  await dragBar(page, -700);
+  await expect.poll(() => heightOf(tablePart(page))).toBe(200);
+
+  await tablePart(page).hover();
+  await page.mouse.wheel(0, 5000);
+  await expect(tablePart(page).getByText('tank9', { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Utilization', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
+test('the bar stays where it was left after a reload, a new pool and a smaller window', async ({ page }) => {
+  await openWithPools(page, 4);
+  await dragBar(page, 100);
+  const left = await chartsShare(page);
+  expect(left).toBeLessThan(0.4);
+
+  await page.reload();
+  await expect(page.locator('canvas')).toHaveCount(4);
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
+
+  await page.evaluate(() => {
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 5;
+  });
+  await expect(page.locator('canvas')).toHaveCount(5);
+  expect(await chartsShare(page)).toBeCloseTo(left, 2);
+
+  await page.setViewportSize({ width: 1280, height: 750 });
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
+
+  await page.setViewportSize({ width: 1280, height: 699 });
+  await expect(chartsBar(page)).toHaveCount(0);
+  await page.locator('canvas').last().scrollIntoViewIfNeeded();
+  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
+});
+
+test('dragging the bar to the bottom closes the charts to their title until a drag or a double click', async ({ page }) => {
+  await openWithPools(page, 4);
+  const title = page.getByText('Pool I/O Speed');
+  const chart = page.locator('canvas').first();
+
+  await dragBar(page, 600);
+  await page.reload();
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(chart).not.toBeInViewport();
+
+  await dragBar(page, -300);
+  await expect(chart).toBeInViewport({ ratio: 1 });
+
+  await dragBar(page, 600);
+  await expect(chart).not.toBeInViewport();
+  await chartsBar(page).dblclick();
+  await expect(chart).toBeInViewport({ ratio: 1 });
+  expect(await chartsShare(page)).toBeCloseTo(0.5, 2);
+});
+
+test('a window under 1024 px wide has no bar', async ({ page }) => {
+  await openWithPools(page, 4, { width: 1023, height: 800 });
+  await expect(chartsBar(page)).toHaveCount(0);
 });

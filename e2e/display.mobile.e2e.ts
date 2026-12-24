@@ -88,3 +88,22 @@ test('the ZFS pools show on a phone, and the page scrolls on to the last chart',
   await lastChart.scrollIntoViewIfNeeded();
   await expect(lastChart).toBeInViewport({ ratio: 1 });
 });
+
+test('a finger scrolls the ZFS charts inside their part on a tablet', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.addInitScript(() => {
+    (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 7;
+  });
+  await page.goto('/zfs');
+  await expect(page.locator('canvas')).toHaveCount(7);
+
+  const client = await page.context().newCDPSession(page);
+  const { x, y } = (await page.locator('#zfs-charts').boundingBox())!;
+  const touch = (type: 'touchStart' | 'touchMove', by: number) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x: x + 200, y: y + 250 - by }] });
+  await touch('touchStart', 0);
+  for (let by = 20; by <= 200; by += 20) await touch('touchMove', by);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+  await expect.poll(() => page.locator('#zfs-charts > div').evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+});

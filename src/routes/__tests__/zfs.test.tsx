@@ -99,3 +99,24 @@ describe('ZFS page, node wiring', () => {
     expect((await screen.findByText('hosts')).parentElement?.textContent).toBe('1 hosts');
   });
 });
+
+describe('ZFS page, bar between the table and the charts', () => {
+  it('shows the charts and the bar once a node has a pool', async () => {
+    nodes = [node({ id: 1, name: 'pve1' })];
+    history = [poolRow('pve1')];
+    renderPage();
+
+    expect(await screen.findByRole('separator', { name: 'Resize the charts' })).toBeTruthy();
+    expect(screen.getByText('Pool I/O Speed')).toBeTruthy();
+  });
+
+  it('shows neither while no node has a pool', async () => {
+    nodes = [node({ id: 1, name: 'pve1', state: 'pending' })];
+    history = [];
+    renderPage();
+
+    expect(await screen.findByText(ZFS_NODE_PENDING_MESSAGE)).toBeTruthy();
+    expect(screen.queryByRole('separator', { name: 'Resize the charts' })).toBeNull();
+    expect(screen.queryByText('Pool I/O Speed')).toBeNull();
+  });
+});

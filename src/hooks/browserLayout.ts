@@ -10,6 +10,7 @@ export const BROWSER_LAYOUT_KEYS = {
   zfsExpandedHosts: 'zfs/expandedHosts',
   zfsExpandedPools: 'zfs/expandedPools',
   zfsExpandedVdevs: 'zfs/expandedVdevs',
+  zfsChartsShare: 'zfs/chartsShare',
   proxmoxCollapsedHosts: 'proxmox/collapsedHosts',
   proxmoxCollapsedSections: 'proxmox/collapsedSections',
 } as const;
@@ -96,6 +97,13 @@ const stringRecordCodec: Codec<Readonly<Record<string, string>>> = {
     Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))),
 };
 
+/** A percentage from 0 to 100, or null while the user has set none. */
+const shareCodec: Codec<number | null> = {
+  fallback: () => null,
+  decode: (stored) => (typeof stored === 'number' && stored >= 0 && stored <= 100 ? stored : undefined),
+  encode: (value) => value,
+};
+
 export function toggledInSet(set: ReadonlySet<string>, item: string): ReadonlySet<string> {
   const next = new Set(set);
   if (next.has(item)) next.delete(item);
@@ -110,5 +118,6 @@ export const stacksExpandedAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.stacksEx
 export const zfsExpandedHostsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsExpandedHosts, stringSetCodec);
 export const zfsExpandedPoolsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsExpandedPools, stringSetCodec);
 export const zfsExpandedVdevsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsExpandedVdevs, stringSetCodec);
+export const zfsChartsShareAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsChartsShare, shareCodec);
 export const proxmoxCollapsedHostsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.proxmoxCollapsedHosts, stringSetCodec);
 export const proxmoxCollapsedSectionsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.proxmoxCollapsedSections, stringSetCodec);
