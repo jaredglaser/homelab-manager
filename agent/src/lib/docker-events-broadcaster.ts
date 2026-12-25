@@ -45,10 +45,7 @@ export const zImageOrigin = z.object({
 });
 type ImageOrigin = z.infer<typeof zImageOrigin>;
 
-/**
- * Without `Identity`, only a missing `Descriptor` tells Docker's older image store, where an image keeps its repo digest for good.
- * In the containerd store a pulled image loses it once its tag moves on.
- */
+/** Without the `Descriptor` check, a pulled image whose tag moved on in the containerd store of Docker 28 and 29.1 would count as not from a registry. */
 export function isNotFromRegistry({ RepoDigests, Descriptor, Identity }: ImageOrigin): boolean {
   if (Identity) return !!Identity.Build?.length && !Identity.Pull?.length;
   return !Descriptor && RepoDigests?.length === 0;
@@ -330,8 +327,9 @@ async function refreshImagesNotFromRegistry(docker: Dockerode): Promise<void> {
   await Promise.all([...imageDigestCache].map(async ([imageId, cached]) => {
     if (cached !== NOT_FROM_REGISTRY) return;
     const imageDigest = await readImageDigest(docker, imageId).catch((err: unknown) => {
-      // A rebuild can delete the image of a running container, which keeps its answer.
-      if (!isNotFound(err)) logImageInspectFailure(imageId, err);
+      // A rebuild can delete the image of a running container. The worker then keeps the digest it has.
+      if (isNotFound(err)) imageDigestCache.delete(imageId);
+      else logImageInspectFailure(imageId, err);
       return null;
     });
     if (!imageDigest) return;
@@ -402,8 +400,8 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
  * that container with null timestamps/exit code, don't fail the whole init.
  */
 async function listAndEnrichContainers(docker: Dockerode): Promise<MinimalContainerInfo[]> {
-  // While no event stream is open, pulls and pushes go unseen.
-  for (const [imageId, digest] of imageDigestCache) if (digest === NOT_FROM_REGISTRY) imageDigestCache.delete(imageId);
+  // A pull or push can give these images a digest, and goes unseen while no event stream is open.
+  for (const [imageId, digest] of imageDigestCache) if (!digest) imageDigestCache.delete(imageId);
   const listed = (await docker.listContainers({ all: true })).filter((c) => !isHiddenContainer(c.Labels));
   const enriched = await Promise.all(
     listed.map(async (c): Promise<MinimalContainerInfo> => {

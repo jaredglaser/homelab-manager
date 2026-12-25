@@ -1824,9 +1824,9 @@ describe('resolveImageDigest', () => {
   });
 
   test.each([
-    { failure: 'is gone', statusCode: 404, logged: 0 },
-    { failure: 'cannot be read', statusCode: 500, logged: 1 },
-  ])('an image that $failure at the next pull keeps its answer while a container runs it', async ({ statusCode, logged }) => {
+    { failure: 'is gone', outcome: 'is forgotten', statusCode: 404, imageDigest: null },
+    { failure: 'cannot be read', outcome: 'keeps its answer', statusCode: 500, imageDigest: NOT_FROM_REGISTRY },
+  ])('an image that $failure at the next pull $outcome', async ({ statusCode, imageDigest }) => {
     const name = `rebuilt-${statusCode}`;
     const { inspectImage, received, unsub, send } = await subscribeToOwnImage(name);
     using errors = spyOn(console, 'error').mockImplementation(() => undefined);
@@ -1839,8 +1839,22 @@ describe('resolveImageDigest', () => {
     await waitForCondition(() => received.length > 1);
     unsub();
 
-    expect(received.slice(1)).toMatchObject([{ op: 'upsert', container: { Id: `${name}-a`, imageDigest: NOT_FROM_REGISTRY } }]);
-    expect(errors).toHaveBeenCalledTimes(logged);
+    expect(received.slice(1)).toMatchObject([{ op: 'upsert', container: { Id: `${name}-a`, imageDigest } }]);
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
+
+  test('a pull is seen for an image that no container uses at that time', async () => {
+    const { inspectImage, received, unsub, send, setImage } = await subscribeToOwnImage('idle');
+    send({ Type: 'container', Action: 'destroy', Actor: { ID: 'idle-a' } });
+    send({ Type: 'container', Action: 'destroy', Actor: { ID: 'idle-b' } });
+    setImage({ RepoDigests });
+    send({ Type: 'image', Action: 'pull', Actor: { ID: 'app:1' } });
+    await waitForCondition(() => inspectImage.mock.calls.length === 1);
+    send({ Type: 'container', Action: 'start', Actor: { ID: 'idle-a' } });
+    await waitForCondition(() => received.length > 3);
+    unsub();
+
+    expect(received[3]).toMatchObject({ op: 'upsert', container: { imageDigest: TEST_DIGEST } });
   });
 
   test('a container removed while a pull of its image is looked at stays removed', async () => {
@@ -1857,9 +1871,12 @@ describe('resolveImageDigest', () => {
     expect(received.slice(1)).toMatchObject([{ op: 'destroy', containerId: 'removed-a' }, { op: 'upsert', container: { Id: 'removed-b' } }]);
   });
 
-  test('a pull that nothing was subscribed for is seen by the next subscriber', async () => {
-    const image = mock(() => Promise.resolve<object>(BUILT));
-    const docker = { ...makeDocker([makeContainer('unseen', 'app')]), getImage: () => ({ inspect: image }) } as unknown as Dockerode;
+  test.each([
+    { origin: 'that did not come from a registry', before: BUILT },
+    { origin: 'of unknown origin', before: { RepoDigests: [], Descriptor } },
+  ])('a pull of an image $origin that nothing was subscribed for is seen by the next subscriber', async ({ origin, before }) => {
+    const image = mock(() => Promise.resolve<object>(before));
+    const docker = { ...makeDocker([makeContainer(origin, 'app')]), getImage: () => ({ inspect: image }) } as unknown as Dockerode;
     (await subscribe(docker, () => {}))();
 
     image.mockResolvedValue({ RepoDigests });
