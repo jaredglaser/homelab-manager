@@ -6,7 +6,7 @@ import type {
   InventorySnapshotContainer,
   InventoryUpdateContainer,
 } from '@/types/docker-inventory';
-import { NOT_FROM_REGISTRY, zAgentContainerEvent } from '@homelab-manager/agent/types/protocol';
+import { zAgentContainerEvent } from '@homelab-manager/agent/types/protocol';
 import type { DockerContainerEventRepository } from '@/lib/database/repositories/docker-container-event-repository';
 import type { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import { computeServiceKey } from '@/lib/utils/docker-hierarchy-builder';
@@ -235,16 +235,13 @@ export class ContainerInventoryCollector extends BaseCollector {
     }
   }
 
-  /**
-   * A null digest is no difference to a real one: the agent sends it when an image inspect fails.
-   * It does replace `NOT_FROM_REGISTRY`, which an agent older than that value could never correct.
-   */
+  /** A null digest is no difference: the agent sends it when it cannot read the image, for example because a rebuild deleted it. */
   private isRecorded(container: InventorySnapshotContainer): boolean {
     const cached = this.stateCache.get(container.id);
     return cached?.eventType === 'upsert'
       && cached.state === container.state
       && cached.detailsFingerprint === computeDetailsFingerprint(container.ports, container.mounts)
-      && ((container.imageDigest === null && cached.imageDigest !== NOT_FROM_REGISTRY) || cached.imageDigest === container.imageDigest);
+      && (container.imageDigest === null || cached.imageDigest === container.imageDigest);
   }
 
   /** Schedules a write behind FLAP_WINDOW_MS; only the final state within the window is written, and only if it changed. */
@@ -297,6 +294,7 @@ export class ContainerInventoryCollector extends BaseCollector {
     const labels = 'labels' in container ? container.labels : {};
     const serviceKey = computeServiceKey(labels, container.name);
     const detailsFingerprint = computeDetailsFingerprint(container.ports, container.mounts);
+    const imageDigest = container.imageDigest ?? this.stateCache.get(container.id)?.imageDigest ?? null;
     try {
       await this.eventRepository.insert({
         at: new Date(),
@@ -306,7 +304,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         state: container.state,
         name: container.name,
         image: container.image,
-        imageDigest: container.imageDigest ?? null,
+        imageDigest,
         labels,
         ports: container.ports,
         mounts: container.mounts,
@@ -315,7 +313,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         finishedAt: container.finishedAt ? new Date(container.finishedAt) : null,
         exitCode: container.exitCode,
       });
-      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest: container.imageDigest });
+      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest });
       await this.registerContainerMetadata(container);
     } catch (err) {
       console.error(`[ContainerInventoryCollector] DB error for ${this.host.name}/${container.id}:`, err);

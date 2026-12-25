@@ -16,7 +16,7 @@ import {
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
-import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
+import { isNotFromRegistry, usesOlderImageStore, zDockerInfo, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import type {
@@ -482,9 +482,11 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, c
     const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig, console.error);
     const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
     const images = [...new Set(pullable.map(({ image }) => image))];
+    const info = await read('docker info', ['docker', 'info', '--format', '{{json .}}'], zDockerInfo, console.error);
+    const olderImageStore = info !== null && usesOlderImageStore(info);
     const inspected = await Promise.all(images.map((image) =>
       read(`docker image inspect ${image}`, ['docker', 'image', 'inspect', '--', image], z.tuple([zImageOrigin]), console.info)));
-    const notFromRegistry = images.filter((_, index) => isNotFromRegistry(inspected[index]?.[0] ?? {}));
+    const notFromRegistry = images.filter((_, index) => isNotFromRegistry(inspected[index]?.[0] ?? {}, olderImageStore));
     if (notFromRegistry.length === 0) return PULL_EVERYTHING;
     return { services: pullable.filter(({ image }) => !notFromRegistry.includes(image)).map(({ service }) => service), notFromRegistry };
   } catch {

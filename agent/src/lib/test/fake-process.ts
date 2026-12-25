@@ -26,6 +26,7 @@ export function finishedProcess(opts: { stdout?: Chunk[]; stderr?: Chunk[]; exit
 export interface UpdateReads {
   services?: Record<string, object>;
   images?: Partial<Record<string, object>>;
+  info?: object;
 }
 
 /**
@@ -34,10 +35,11 @@ export interface UpdateReads {
  */
 export function withUpdateReads<T extends { cmd: string[] }>(
   spawn: (opts: T) => unknown,
-  { services, images = {} }: UpdateReads = {},
+  { services, images = {}, info = { Driver: 'overlay2' } }: UpdateReads = {},
 ) {
   return (opts: T): unknown => {
     if (opts.cmd.includes('config')) return finishedProcess(services ? { stdout: [JSON.stringify({ services })] } : { exitCode: 1 });
+    if (opts.cmd[1] === 'info') return finishedProcess({ stdout: [JSON.stringify(info)] });
     if (opts.cmd[1] !== 'image') return spawn(opts);
     const image = images[opts.cmd[4]];
     return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], exitCode: 1 });

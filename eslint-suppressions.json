@@ -209,7 +209,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 2
+      "count": 3
     },
     "@typescript-eslint/return-await": {
       "count": 1

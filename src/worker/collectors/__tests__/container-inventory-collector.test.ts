@@ -118,17 +118,28 @@ describe('ContainerInventoryCollector: state-change dedup', () => {
     expect(inserted).toHaveLength(0);
   });
 
-  it('writes a digest that changed on its own once, and null only over one that an older agent cannot correct', async () => {
+  it('writes a digest that changed on its own once, and never replaces a known one with null', async () => {
     const digest = 'sha256:' + 'a'.repeat(64);
     const { repo, inserted } = createMockRepo([makeRow({ imageDigest: digest })]);
     const frame = (imageDigest: string | null) => ({ op: 'init', containers: [makeContainer({ imageDigest })] });
-    const streamConnector = fixedStream([null, digest, NOT_FROM_REGISTRY, NOT_FROM_REGISTRY, null, null].map(frame));
+    const streamConnector = fixedStream([null, digest, NOT_FROM_REGISTRY, NOT_FROM_REGISTRY, null].map(frame));
 
     const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector);
     await collector['hydrateCache']();
     await collector['collect']();
 
-    expect(inserted.map((event) => event.eventType === 'upsert' && event.imageDigest)).toEqual([NOT_FROM_REGISTRY, null]);
+    expect(inserted.map((event) => event.eventType === 'upsert' && event.imageDigest)).toEqual([NOT_FROM_REGISTRY]);
+  });
+
+  it('keeps the known digest when the container changes and the agent can no longer read its image', async () => {
+    const { repo, inserted } = createMockRepo([makeRow({ imageDigest: NOT_FROM_REGISTRY })]);
+    const stopped = { op: 'init', containers: [makeContainer({ state: 'exited', imageDigest: null })] };
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, fixedStream([stopped]));
+    await collector['hydrateCache']();
+    await collector['collect']();
+
+    expect(inserted).toMatchObject([{ state: 'exited', imageDigest: NOT_FROM_REGISTRY }]);
   });
 
   it('state change (running → exited) writes one row', async () => {

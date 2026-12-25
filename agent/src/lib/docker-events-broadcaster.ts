@@ -38,21 +38,25 @@ export interface MinimalContainerInfo {
   Mounts: ContainerMount[];
 }
 
+export const zDockerInfo = z.object({ Driver: z.string().min(1), DriverStatus: z.array(z.array(z.string())).nullish() });
+
+export function usesOlderImageStore({ DriverStatus }: z.infer<typeof zDockerInfo>): boolean {
+  return !DriverStatus?.some(([key, value]) => key === 'driver-type' && value === 'io.containerd.snapshotter.v1');
+}
+
 export const zImageOrigin = z.object({
   RepoDigests: z.array(z.string()).nullish(),
-  GraphDriver: z.object({ Data: z.record(z.string(), z.unknown()).nullish() }).nullish(),
   Identity: z.object({ Build: z.array(z.unknown()).nullish(), Pull: z.array(z.unknown()).nullish() }).nullish(),
 });
 type ImageOrigin = z.infer<typeof zImageOrigin>;
 
 /**
- * Docker's older image store, the only one that sends `GraphDriver.Data`, gives an image a repo digest when it is
- * pulled or pushed and keeps it. In the containerd store a pulled image loses its repo digest once its tag moves on,
- * so there only `Identity` tells, which Docker 29.1 and older do not send.
+ * The older image store gives an image a repo digest when it is pulled or pushed, and keeps it. In the containerd
+ * store a pulled image loses its repo digest once its tag moves on, so there only `Identity` tells.
  */
-export function isNotFromRegistry({ RepoDigests, GraphDriver, Identity }: ImageOrigin): boolean {
-  if (Identity?.Pull?.length) return false;
-  return !!Identity?.Build?.length || (!!GraphDriver?.Data && RepoDigests?.length === 0);
+export function isNotFromRegistry({ RepoDigests, Identity }: ImageOrigin, olderImageStore: boolean): boolean {
+  if (Identity) return !!Identity.Build?.length && !Identity.Pull?.length;
+  return olderImageStore && RepoDigests?.length === 0;
 }
 
 /**
@@ -64,36 +68,40 @@ export function isNotFromRegistry({ RepoDigests, GraphDriver, Identity }: ImageO
  * stays, so pull and push events read those images again.
  */
 const imageDigestCache = new Map<string, string | null>();
+let pullsAndPushes = 0;
+/** False when Docker did not say, so that an image without `Identity` counts as unknown. */
+let olderImageStore = Promise.resolve(false);
 
-async function readImageDigest(docker: Dockerode, imageId: string): Promise<string | null> {
-  const inspectData: Dockerode.ImageInspectInfo & ImageOrigin = await docker.getImage(imageId).inspect();
-  if (isNotFromRegistry(inspectData)) return NOT_FROM_REGISTRY;
+async function readOlderImageStore(docker: Dockerode): Promise<boolean> {
+  try {
+    return usesOlderImageStore(zDockerInfo.parse(await docker.info()));
+  } catch (err) {
+    console.error('[DockerEventsBroadcaster] Could not read which image store Docker uses:', err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+async function readImageDigest(docker: Dockerode, imageRef: string): Promise<string | null> {
+  const inspectData: Dockerode.ImageInspectInfo & ImageOrigin = await docker.getImage(imageRef).inspect();
+  if (isNotFromRegistry(inspectData, await olderImageStore)) return NOT_FROM_REGISTRY;
   const repoDigest = inspectData.RepoDigests?.[0];
   return repoDigest ? repoDigest.slice(repoDigest.indexOf('@') + 1) || null : null;
 }
 
-function logImageInspectFailure(imageId: string, err: unknown): void {
-  console.error(`[DockerEventsBroadcaster] Image inspect failed for ${imageId}:`, err instanceof Error ? err.message : String(err));
-}
-
-export async function resolveImageDigest(docker: Dockerode, imageId: string): Promise<string | null> {
-  if (imageDigestCache.has(imageId)) return imageDigestCache.get(imageId)!;
+export async function resolveImageDigest(docker: Dockerode, imageRef: string): Promise<string | null> {
+  if (imageDigestCache.has(imageRef)) return imageDigestCache.get(imageRef)!;
+  const seen = pullsAndPushes;
   try {
-    const digest = await readImageDigest(docker, imageId);
-    imageDigestCache.set(imageId, digest);
+    const digest = await readImageDigest(docker, imageRef);
+    // Docker may have answered before the pull or push that came in meanwhile.
+    if (seen !== pullsAndPushes) return await resolveImageDigest(docker, imageRef);
+    imageDigestCache.set(imageRef, digest);
     return digest;
   } catch (err) {
-    logImageInspectFailure(imageId, err);
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[DockerEventsBroadcaster] Image inspect failed for ${imageRef}:`, message);
     return null;
   }
-}
-
-function cachedImagesNotFromRegistry(): string[] {
-  return [...imageDigestCache].flatMap(([imageId, digest]) => (digest === NOT_FROM_REGISTRY ? [imageId] : []));
-}
-
-function isNotFound(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'statusCode' in err && err.statusCode === 404;
 }
 
 function normalizeTimestamp(value: string | null | undefined): string | null {
@@ -328,20 +336,20 @@ function forgetContainer(containerId: string): void {
 
 /** Pulling or pushing the content a container already runs changes neither its image ID nor the container, so no container event follows. */
 async function refreshImagesNotFromRegistry(docker: Dockerode): Promise<void> {
-  await Promise.all(cachedImagesNotFromRegistry().map(async (imageId) => {
-    let digest: string | null;
-    try {
-      digest = await readImageDigest(docker, imageId);
-    } catch (err) {
-      if (isNotFound(err)) imageDigestCache.delete(imageId);
-      else logImageInspectFailure(imageId, err);
+  const inUse = new Set([...state.containers.values()].map((c) => c.ImageID));
+  await Promise.all([...imageDigestCache].map(async ([imageId, cached]) => {
+    if (cached !== NOT_FROM_REGISTRY) return;
+    if (!inUse.has(imageId)) {
+      imageDigestCache.delete(imageId);
       return;
     }
-    if (digest === NOT_FROM_REGISTRY) return;
-    imageDigestCache.set(imageId, digest);
+    // A rebuild can delete the image of a running container, which keeps its answer.
+    const imageDigest = await readImageDigest(docker, imageId).catch(() => null);
+    if (!imageDigest) return;
+    imageDigestCache.set(imageId, imageDigest);
     for (const known of state.containers.values()) {
       if (known.ImageID !== imageId) continue;
-      const container = { ...known, imageDigest: digest };
+      const container = { ...known, imageDigest };
       state.containers.set(container.Id, container);
       broadcastToAll({ op: 'upsert', container });
     }
@@ -354,6 +362,9 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   const containerId = event.Actor?.ID ?? event.id;
 
   if (eventType === 'image' && (action === 'pull' || action === 'push')) {
+    pullsAndPushes++;
+    // The containers of a first listing are known only once it ends.
+    await state.starting;
     if (state.docker) await refreshImagesNotFromRegistry(state.docker);
     return;
   }
@@ -381,7 +392,7 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
     broadcastToAll({ op: 'upsert', container: containerInfo });
   } catch (err: unknown) {
     if (generation !== state.generation) return;
-    if (isNotFound(err)) {
+    if (typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode: number }).statusCode === 404) {
       forgetContainer(containerId);
     } else {
       // Treat non-404 errors as transient: do not update state or broadcast.
@@ -402,8 +413,9 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
  * that container with null timestamps/exit code, don't fail the whole init.
  */
 async function listAndEnrichContainers(docker: Dockerode): Promise<MinimalContainerInfo[]> {
-  // Pulls and pushes go unseen while no event stream is open.
-  for (const imageId of cachedImagesNotFromRegistry()) imageDigestCache.delete(imageId);
+  // While no event stream is open, pulls and pushes go unseen and the host can change its image store.
+  olderImageStore = readOlderImageStore(docker);
+  for (const [imageId, digest] of imageDigestCache) if (!digest) imageDigestCache.delete(imageId);
   const listed = (await docker.listContainers({ all: true })).filter((c) => !isHiddenContainer(c.Labels));
   const enriched = await Promise.all(
     listed.map(async (c): Promise<MinimalContainerInfo> => {
@@ -419,8 +431,7 @@ async function listAndEnrichContainers(docker: Dockerode): Promise<MinimalContai
       }
     }),
   );
-  // A pull or push during the listing updates the cache, not these entries.
-  return enriched.map((c) => ({ ...c, imageDigest: imageDigestCache.get(c.ImageID) ?? c.imageDigest }));
+  return enriched;
 }
 
 function scheduleReconnect(docker: Dockerode): void {

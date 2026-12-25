@@ -582,12 +582,12 @@ describe('handleStackUpdate', () => {
       'homemade:latest': BUILT,
       'built-then-pulled:1': { Identity: { ...BUILT.Identity, ...PULLED.Identity } },
       'nginx:1': PULLED,
-      'older-store:1': { RepoDigests: [], GraphDriver: { Data: { MergedDir: '/x' } } },
+      'older-store:1': { RepoDigests: [] },
       'older-store-pulled:1': { RepoDigests: ['older-store-pulled@sha256:1'] },
       'built-by-compose:1': BUILT,
     };
 
-    async function update(services: Record<string, object>) {
+    async function update(services: Record<string, object>, info?: object) {
       const cmds: string[] = [];
       const spawn = (opts: { cmd: string[] }) => {
         cmds.push(opts.cmd.slice(4).join(' '));
@@ -597,7 +597,7 @@ describe('handleStackUpdate', () => {
         method: 'POST',
         body: JSON.stringify({ stack: 'mixed', composeContent: 'services: {}' }),
       });
-      const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(spawn, { services, images }) as unknown as typeof Bun.spawn);
+      const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(spawn, { services, images, info }) as unknown as typeof Bun.spawn);
       return { status: response.status, body: zAgentStackResponse.parse(await response.json()), cmds };
     }
 
@@ -630,6 +630,13 @@ describe('handleStackUpdate', () => {
 
       expect(cmds).toEqual(['up -d --remove-orphans']);
       expect(body.stdout).toBe('Skipped homemade:latest: it did not come from a registry.\nran up\n');
+    });
+
+    test('are not told by a missing digest on the containerd image store', async () => {
+      const info = { Driver: 'overlayfs', DriverStatus: [['driver-type', 'io.containerd.snapshotter.v1']] };
+      const { body } = await update({ mine: { image: 'homemade:latest' }, moved: { image: 'older-store:1' } }, info);
+
+      expect(body.stdout).toBe('Skipped homemade:latest: it did not come from a registry.\nran pull\nran up\n');
     });
 
     test('change nothing for a stack that uses none', async () => {
