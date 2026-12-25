@@ -7,10 +7,7 @@ import { imageUpdateBroadcastService, type ImageUpdateChangedEvent } from '@/lib
 export interface ManualCheckResult {
   summaries: ImageUpdateSummary[];
   checked: number;
-  changed: number;
   failed: number;
-  /** Images whose verdict moved in this run, so a single-image caller can scope the count. */
-  changedImages?: string[];
 }
 
 /** One manual check per (host, stack) at a time; concurrent callers join the running one. */
@@ -32,15 +29,15 @@ export function bumpCheckGeneration(host: string, stack: string): void {
   generations.set(key, (generations.get(key) ?? 0) + 1);
 }
 
+const wasChecked = (summary: ImageUpdateSummary) => summary.error === null && !summary.notFromRegistry;
+
 function scopeResult(result: ManualCheckResult, image: string | undefined): ManualCheckResult {
   if (image === undefined) return result;
   const summaries = result.summaries.filter((summary) => summary.image === image);
   return {
     summaries,
-    checked: summaries.filter((summary) => summary.error === null).length,
-    changed: (result.changedImages ?? []).filter((changed) => changed === image).length,
+    checked: summaries.filter(wasChecked).length,
     failed: summaries.filter((summary) => summary.error !== null).length,
-    changedImages: (result.changedImages ?? []).filter((changed) => changed === image),
   };
 }
 
@@ -101,9 +98,7 @@ async function performCheck(stack: string, host: string, image?: string): Promis
   summaries.sort((a, b) => a.image.localeCompare(b.image));
   return {
     summaries,
-    checked: outcomes.filter((outcome) => outcome.summary.error === null).length,
-    changed: changedEvents.length,
-    failed: outcomes.filter((outcome) => outcome.summary.error !== null).length,
-    changedImages: changedEvents.map((event) => event.image),
+    checked: summaries.filter(wasChecked).length,
+    failed: summaries.filter((summary) => summary.error !== null).length,
   };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, parseExtraRegistries, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
@@ -861,6 +862,17 @@ describe('checkImageUpdate: floating tags', () => {
     try {
       const summary = await checkImageUpdate('ghcr.io/myorg/myapp:latest', {}, null);
       expect(summary.updateAvailable).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  test.each(['app:latest', 'app:1.2', 'nas.lan:5000/app:1'])('an image that did not come from a registry is never looked up: %s', async (image) => {
+    const { restore, fetchMock } = withFetch(() => Promise.reject(new Error('no lookup expected')));
+    try {
+      const summary = await checkImageUpdate(image, {}, NOT_FROM_REGISTRY);
+      expect(summary).toMatchObject({ notFromRegistry: true, updateAvailable: null, error: null });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();

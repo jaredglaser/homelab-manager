@@ -1,3 +1,4 @@
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { parseImageRef } from './image-ref';
 import {
   compareVersions,
@@ -376,6 +377,7 @@ export async function checkImageUpdateWithMeta(
     return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
   }
   base.currentTag = ref.tag;
+  if (imageDigest === NOT_FROM_REGISTRY) return { summary: { ...base, notFromRegistry: true }, etag: null, digest: null };
   if (!ref.tag) return { summary: base, etag: null, digest: null };
 
   if (!isRegistryAllowed(ref.registry)) {
@@ -395,7 +397,7 @@ export async function checkImageUpdateWithMeta(
   if (!constraint) {
     // Floating tag: the tag itself is the update channel, so an update is a
     // moved manifest digest, not a newer version number. Without the local
-    // digest (locally built image, or pre-039 inventory row) the check is
+    // digest (failed inspect, or pre-039 inventory row) the check is
     // inconclusive rather than "up to date".
     if (!imageDigest) {
       // The pair is atomic: an etag without the digest it vouched for (a row

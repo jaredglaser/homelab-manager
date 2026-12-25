@@ -14,7 +14,7 @@ import { ComposeRunRegistry } from '../lib/compose-run';
 import { agentRouteFailureMessage } from '../lib/error-body';
 import { AGENT_ROUTE_FAILURE_CODES, isAgentRouteFailureCode, type AgentRouteFailureCode } from '../types';
 import { zComposeFrames } from '../types/protocol';
-import { ControlledProcess, finishedProcess, unreadableProcess } from '../lib/test/fake-process';
+import { ControlledProcess, finishedProcess, unreadableProcess, withUpdateReads, type UpdateReads } from '../lib/test/fake-process';
 import { bounded, parseEventFrames, readUntil } from '../lib/test/sse-test-utils';
 
 beforeAll(() => {
@@ -38,11 +38,11 @@ const PHASE_OF: Record<Route, string> = {
 type Spawn = (opts: { cmd: string[] }) => unknown;
 type SpawnArg = Parameters<typeof handleStackDeploy>[2];
 
-function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number) {
+function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: UpdateReads = {}) {
   const s = spawn as unknown as SpawnArg;
   switch (route) {
     case 'deploy': return handleStackDeploy(request, DIR, s, timeoutMs, registry);
-    case 'update': return handleStackUpdate(request, DIR, s, timeoutMs, timeoutMs, registry);
+    case 'update': return handleStackUpdate(request, DIR, withUpdateReads(spawn, reads) as unknown as SpawnArg, timeoutMs, timeoutMs, registry);
     case 'teardown': return handleStackTeardown(request, DIR, s, timeoutMs, registry);
     case 'restart': return handleStackRestart(request, DIR, s, timeoutMs, registry);
     case 'start': return handleStackStart(request, DIR, s, timeoutMs, registry);
@@ -280,8 +280,8 @@ describe('JSON mode is unchanged', () => {
 });
 
 describe('SSE mode', () => {
-  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown } = {}) {
-    const response = await call(route, post(route, opts.body ?? validBody(route), STREAM), spawn, opts.registry, opts.timeoutMs);
+  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown; reads?: UpdateReads } = {}) {
+    const response = await call(route, post(route, opts.body ?? validBody(route), STREAM), spawn, opts.registry, opts.timeoutMs, opts.reads);
     const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
     for (const frame of frames) {
       const schema: { parse(data: unknown): unknown } = zComposeFrames[frame.event as keyof typeof zComposeFrames];
@@ -422,6 +422,16 @@ describe('SSE mode', () => {
       expect(cmds).toHaveLength(2);
     });
 
+    test('sends the line about a skipped image before the up phase', async () => {
+      const reads = { services: { app: { image: 'homemade' } }, images: { homemade: { Identity: { Build: [{}] } } } };
+      const { frames } = await stream('update', () => finishedProcess(), { reads });
+      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status)}`)).toEqual([
+        'line:Skipped homemade: it did not come from a registry.',
+        'phase:up',
+        'result:success',
+      ]);
+    });
+
     test('stops after a failed pull and names the pull phase', async () => {
       const cmds: string[][] = [];
       const spawn = (opts: { cmd: string[] }) => {
@@ -541,6 +551,9 @@ describe('SSE mode', () => {
       beforeEach(() => {
         errors = spyOn(console, 'error').mockImplementation(() => undefined);
         infos = spyOn(console, 'info').mockImplementation(() => undefined);
+        // Another test file can leave its mock on console, and spyOn then returns that mock with its earlier calls.
+        errors.mockClear();
+        infos.mockClear();
       });
 
       afterEach(() => {
@@ -615,6 +628,15 @@ describe('SSE mode', () => {
         const line = logged().find((l) => l.includes('docker rm -f web-1'));
         expect(line).toContain('for app');
         expect(line).toContain('timed out after 10000ms');
+      });
+
+      test.each([
+        { read: 'compose config', reads: {}, spy: () => errors },
+        { read: 'image inspect nginx:1', reads: { services: { web: { image: 'nginx:1', environment: { TOKEN: SECRET } } } }, spy: () => infos },
+      ])('a failing docker $read before an update names the stack, run and exit code', async ({ read, reads, spy }) => {
+        const { frames } = await stream('update', () => finishedProcess(), { reads });
+        expect(logged()).toEqual([`[update] docker ${read} for app (run ${String(frames[0].data.runId)}) exited with 1`]);
+        expect(spy()).toHaveBeenCalledTimes(1);
       });
 
       test('a prepare step that succeeds logs nothing', async () => {

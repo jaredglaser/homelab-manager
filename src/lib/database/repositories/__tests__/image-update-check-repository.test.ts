@@ -84,18 +84,24 @@ describe('ImageUpdateCheckRepository', () => {
     expect(params[10]).toEqual(new Date('2026-01-03T00:00:00Z'));
   });
 
-  it('upsertFailure inserts error-only rows and updates only error columns on conflict', async () => {
+  it('upsertFailure inserts error-only rows and keeps the tags on conflict, dating the row anew only when it has none', async () => {
     await repo.upsertFailure('host1', 'web', 'redis:7', 'Docker Hub returned 503', new Date('2026-01-04T00:00:00Z'));
     const { sql, params } = mock.queries[0];
     expect(sql).toContain('INSERT INTO image_update_checks');
     expect(sql).toContain('ON CONFLICT (host, stack, image) DO UPDATE');
     expect(sql).toContain('error = EXCLUDED.error');
     expect(sql).toContain('last_error_at = EXCLUDED.last_error_at');
+    expect(sql).toContain('checked_at = CASE WHEN image_update_checks.current_tag IS NULL THEN EXCLUDED.checked_at ELSE image_update_checks.checked_at END');
     expect(sql).not.toContain('current_tag = EXCLUDED');
     expect(params[0]).toBe('host1');
     expect(params[1]).toBe('web');
     expect(params[3]).toBe('Docker Hub returned 503');
     expect(params[4]).toEqual(new Date('2026-01-04T00:00:00Z'));
+  });
+
+  it('delete removes the row of one image', async () => {
+    await repo.delete('host1', 'web', 'homemade:1');
+    expect(mock.queries[0]).toEqual({ sql: 'DELETE FROM image_update_checks WHERE host = $1 AND stack = $2 AND image = $3', params: ['host1', 'web', 'homemade:1'] });
   });
 
   it('deleteMissing removes rows whose (host, stack, image) triple is absent from the snapshot', async () => {

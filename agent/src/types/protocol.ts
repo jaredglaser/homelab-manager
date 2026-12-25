@@ -43,6 +43,8 @@ export const zContainerMount = z.object({
 });
 export type ContainerMount = z.infer<typeof zContainerMount>;
 
+export const NOT_FROM_REGISTRY = '';
+
 /**
  * Snapshot shape: emitted only on `op: 'init'`, sourced from `listContainers`
  * + inspect(). Labels are populated with real values.
@@ -51,7 +53,10 @@ export const zInventorySnapshotContainer = z.object({
   id: z.string(),
   name: z.string(),
   image: z.string(),
-  /** Manifest digest the image was pulled by; null for locally built images. Defaulted so an old agent streaming to a new worker still validates. */
+  /**
+   * Manifest digest the image was pulled by, `NOT_FROM_REGISTRY` when it never came from a registry, null when its origin is unknown.
+   * `NOT_FROM_REGISTRY` is empty so an older manager reads it as null. Defaulted so an old agent streaming to a new worker still validates.
+   */
   imageDigest: z.string().nullable().default(null),
   state: zContainerState,
   labels: z.record(z.string(), z.string()),

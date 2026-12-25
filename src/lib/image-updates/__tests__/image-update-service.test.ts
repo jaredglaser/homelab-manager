@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
@@ -8,9 +9,10 @@ const checkRepoState: {
   rows: ImageUpdateCheckRow[];
   successes: number;
   failures: number;
+  deleted: string[];
   readError: boolean;
   writeError: boolean;
-} = { rows: [], successes: 0, failures: 0, readError: false, writeError: false };
+} = { rows: [], successes: 0, failures: 0, deleted: [], readError: false, writeError: false };
 
 mockModule<typeof import('@/lib/database/repositories/image-update-check-repository')>(
   '@/lib/database/repositories/image-update-check-repository',
@@ -30,6 +32,9 @@ mockModule<typeof import('@/lib/database/repositories/image-update-check-reposit
       }
       async upsertFailure() {
         checkRepoState.failures++;
+      }
+      async delete(_host: string, _stack: string, image: string) {
+        checkRepoState.deleted.push(image);
       }
     },
   }),
@@ -107,6 +112,7 @@ beforeEach(() => {
   checkRepoState.rows = [];
   checkRepoState.successes = 0;
   checkRepoState.failures = 0;
+  checkRepoState.deleted = [];
   checkRepoState.readError = false;
   checkRepoState.writeError = false;
 });
@@ -323,7 +329,21 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test('an errored row without last-good tags still live-checks', async () => {
+  test('an image that did not come from a registry is reported as such, and an earlier check of its name is removed', async () => {
+    checkRepoState.rows = [persistedRow({ image: 'homemade:7', checkedAt: new Date() })];
+    mockSnapshot([containerRow({ image: 'homemade:7', imageDigest: NOT_FROM_REGISTRY, composeProject: 'ownname' })]);
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      expect(await getImageUpdateSummaries('ownname', 'host1')).toMatchObject([{ notFromRegistry: true, updateAvailable: null }]);
+      expect(checkRepoState).toMatchObject({ successes: 0, deleted: ['homemade:7'] });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  test('a failed check that never had a good result is served too, so the registry is not asked again', async () => {
     checkRepoState.rows = [{
       ...persistedRow({ error: 'Docker Hub returned 503', checkedAt: new Date() }),
       currentTag: null,
@@ -338,9 +358,8 @@ describe('getImageUpdateSummaries', () => {
     try {
       const { getImageUpdateSummaries } = await import('../image-update-service');
       const [summary] = await getImageUpdateSummaries('errornull', 'host1');
-      expect(fetchMock).toHaveBeenCalled();
-      expect(summary.error).toBeNull();
-      expect(checkRepoState.successes).toBe(1);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(summary.error).toBe('Docker Hub returned 503');
     } finally {
       restore();
     }

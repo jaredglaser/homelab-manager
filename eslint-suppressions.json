@@ -94,7 +94,7 @@
       "count": 101
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 7
+      "count": 6
     },
     "@typescript-eslint/no-unsafe-argument": {
       "count": 87
@@ -142,13 +142,13 @@
   },
   "agent/src/lib/__tests__/docker-events-broadcaster.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 89
+      "count": 88
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 7
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 81
+      "count": 80
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 7
@@ -209,7 +209,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/return-await": {
       "count": 1

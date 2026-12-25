@@ -318,6 +318,14 @@ describe('ImageUpdateDialog', () => {
     expect(screen.getByText('Not checked yet')).toBeDefined();
   });
 
+  it('says that an image which did not come from a registry is left alone, and offers no check', async () => {
+    renderDialog({ summary: { ...summary, updateAvailable: null, notFromRegistry: true, checkedAt: '2026-10-01T12:00:00Z' } });
+    expect(await screen.findByText('This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.')).toBeDefined();
+    expect(screen.queryByText(/Last checked|Not checked yet/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Re-check' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDefined();
+  });
+
   it('pins the exact footer sentence', async () => {
     renderDialog();
     await screen.findByText('v2.9.4');

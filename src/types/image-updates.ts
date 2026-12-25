@@ -32,6 +32,8 @@ export interface ImageUpdateSummary {
   versionSource?: 'label' | 'tag' | null;
   /** Why the registry check failed, when it did. */
   error: string | null;
+  /** Set when the image is never checked, because it did not come from a registry. */
+  notFromRegistry?: true;
   /** When this state was produced: the persisted row's checked_at, or the moment of a live check. Absent only from legacy callers. */
   checkedAt?: string | null;
 }

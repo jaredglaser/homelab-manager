@@ -281,25 +281,36 @@ export default function ImageUpdateDialog({
             </ul>
           )}
         </DialogBody>
-        <DialogFooter className="grid grid-cols-2 items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_auto]">
-          <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1">{footerText}</p>
-          <Button
-            requires="write"
-            variant="neutral"
-            className="col-start-1 row-start-3 sm:col-start-2 sm:row-start-1 sm:row-span-2"
-            disabled={recheckMutation.isPending}
-            onClick={() => recheckMutation.mutate()}
-          >
-            {recheckMutation.isPending ? <Spinner className="size-3" /> : null}
-            Re-check
-          </Button>
-          <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
-            {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
-          </p>
-          <Button variant="neutral" className="col-start-2 row-start-3 sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
-            Close
-          </Button>
-        </DialogFooter>
+        {summary?.notFromRegistry ? (
+          <DialogFooter>
+            <p className="text-xs text-muted-foreground max-sm:basis-full sm:flex-1">
+              This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.
+            </p>
+            <Button variant="neutral" onClick={onClose}>
+              Close
+            </Button>
+          </DialogFooter>
+        ) : (
+          <DialogFooter className="grid grid-cols-2 items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_auto]">
+            <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1">{footerText}</p>
+            <Button
+              requires="write"
+              variant="neutral"
+              className="col-start-1 row-start-3 sm:col-start-2 sm:row-start-1 sm:row-span-2"
+              disabled={recheckMutation.isPending}
+              onClick={() => recheckMutation.mutate()}
+            >
+              {recheckMutation.isPending ? <Spinner className="size-3" /> : null}
+              Re-check
+            </Button>
+            <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
+              {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
+            </p>
+            <Button variant="neutral" className="col-start-2 row-start-3 sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
+              Close
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
