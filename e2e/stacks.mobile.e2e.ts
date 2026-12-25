@@ -33,13 +33,21 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
       await expect(title).toBeVisible();
       const [{ top, bottom }] = await boxes(title);
       expect(bottom - top).toBeLessThan(30);
-      expect((await boxes(page.getByRole('button', { name: 'Save & Commit' })))[0].top).toBeGreaterThanOrEqual(bottom);
+      const editor = page.locator('.monaco-editor').first();
+      await editor.locator('.view-line').first().click();
+      const untouched = await boxes(editor);
+      await page.keyboard.type('#');
+      await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+      expect(await boxes(editor)).toEqual(untouched);
+
       await page.getByRole('tab', { name: 'Secrets' }).click();
       const secretField = page.getByLabel(`${LONG_SECRET} value`);
       await expect(secretField).toBeVisible();
-      expect((await boxes(page.getByText(LONG_SECRET, { exact: true })))[0].bottom).toBeLessThanOrEqual((await boxes(secretField))[0].top);
+      const secretName = page.getByText(LONG_SECRET, { exact: true });
+      expect(await secretName.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
+      expect((await boxes(secretName))[0].bottom).toBeLessThanOrEqual((await boxes(secretField))[0].top);
       for (const [tab, shown] of [
-        ['Compose', page.locator('.monaco-editor').first()],
+        ['Compose', editor],
         ['Secrets', secretField],
         ['Containers', page.getByText('Check for updates')],
         ['Deploys', approve],
@@ -49,6 +57,9 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
         expect(await pastTheEdge(page, scrolling), tab).toEqual([]);
       }
       expect(await page.locator(TABS).evaluate((el) => el.scrollLeft > 0)).toBe(scrolling.includes(TABS));
+
+      const filterLine = page.locator(FILTERS).locator('..');
+      expect((await boxes(filterLine.locator('> :last-child')))[0].right).toBe((await boxes(filterLine))[0].right);
 
       expect((await boxes(approve))[0].top).toBe((await boxes(reject))[0].top);
       await approve.click();
