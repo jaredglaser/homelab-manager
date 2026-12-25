@@ -11,7 +11,7 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 mock.module('@/components/ui/tooltip', () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,
   TooltipTrigger: ({ render: el }: { render: ReactElement }) => el,
-  TooltipContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  TooltipContent: ({ children }: { children: ReactNode }) => <div data-slot="tooltip-content">{children}</div>,
   TooltipProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
@@ -186,12 +186,14 @@ describe('StackContainersPanel', () => {
     expect(await screen.findByText('Recreate plex?')).toBeDefined();
   });
 
-  it('renders container names and statuses', () => {
-    renderPanel();
-    expect(screen.getByText('plex-web-1')).toBeDefined();
-    expect(screen.getByText('running')).toBeDefined();
-    expect(screen.getByText('plex-db-1')).toBeDefined();
-    expect(screen.getByText('exited')).toBeDefined();
+  it('writes the state beside a container name unless it runs, and names the dot for a screen reader only then', () => {
+    const states = ['running', 'exited', 'paused', 'restarting'];
+    renderPanel({ ...defaultProps, containers: states.map((status) => ({ ...mockContainers[0], id: status, name: `is-${status}`, status })) });
+
+    const words = states.map((status) => screen.getByText(`is-${status}`).parentElement?.textContent);
+    expect(words).toEqual(['is-running', 'is-exitedexited', 'is-pausedpaused', 'is-restartingrestarting']);
+    expect(screen.queryByText('running', { ignore: '[data-slot="tooltip-content"]' })).toBeNull();
+    expect(screen.getAllByRole('img').map((dot) => dot.getAttribute('aria-label'))).toEqual(['status: running']);
   });
 
   it('renders stack-level Start, Stop, Restart buttons', () => {

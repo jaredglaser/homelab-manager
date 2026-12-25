@@ -288,7 +288,7 @@ Two targets share the handlers in [`src/lib/mock`](../src/lib/mock/): `demo` (th
 build, smoke-tested) and `app` (the real non-demo build with `VITE_ENABLE_MSW`,
 deep flows). Specs live in `e2e/`; `*.demo.e2e.ts` run on `demo`, all other
 `*.e2e.ts` on `app`, and `*.mobile.e2e.ts` run on the dedicated `mobile`
-Playwright project (viewport-sized smoke checks that pin the shell chrome). The
+Playwright project (layout checks at phone sizes: the shell chrome and the stack page). The
 `.e2e.ts` suffix is deliberate: `bun test` collects
 `*.spec.ts`, and Playwright's `test()` throws when bun's runner loads it. Tests
 reshape individual responses per scenario with `overrideServerFn` (see

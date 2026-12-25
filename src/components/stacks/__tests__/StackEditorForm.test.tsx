@@ -355,10 +355,19 @@ describe('StackEditorForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-deploy' })); });
     await waitFor(() => expect(mockTriggerDeploy).toHaveBeenCalledTimes(1));
     expect(mockShowToast).toHaveBeenCalledWith('Deploy of host1/web succeeded', 'success');
+  });
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-teardown' })); });
-    await waitFor(() => expect(mockTriggerDeploy).toHaveBeenCalledTimes(2));
-    expect(mockShowToast).toHaveBeenCalledWith('Teardown of host1/web succeeded', 'success');
+  it('drops a teardown confirmed after a deploy has started', async () => {
+    const historyKey = [...DEPLOY_HISTORY_QUERY_KEY, 'web'];
+    const { queryClient } = await renderForm();
+    await waitFor(() => expect(queryClient.getQueryData(historyKey)).toEqual([]));
+    fireEvent.click(screen.getByRole('button', { name: 'action-teardown' }));
+
+    act(() => { queryClient.setQueryData(historyKey, [deployRecord({ status: 'in_progress' })]); });
+    await waitFor(() => expect(screen.getByTestId('active-deploy').textContent).toBe('in_progress:deploy'));
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Teardown' })); });
+    expect(mockTriggerDeploy).not.toHaveBeenCalled();
   });
 
   it('warns before deploying with unsaved changes and deploys on confirm', async () => {
@@ -500,7 +509,10 @@ describe('StackEditorForm', () => {
     expect(mockTriggerDeploy).not.toHaveBeenCalled();
   });
 
-  it('clears the stale-verdict confirmation when a deploy action runs in between', async () => {
+  it.each([
+    ['deploy', ['action-deploy']],
+    ['teardown', ['action-teardown', 'Teardown']],
+  ])('clears the stale-verdict confirmation when a %s runs in between', async (action, presses) => {
     mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
       summaries: [{ image: 'nginx:1', currentTag: '1', latestMatchingTag: '1.26', latestOverallTag: '1.26', updateAvailable: true, sourceRepo: null, error: null }],
       checked: 1,
@@ -516,8 +528,10 @@ describe('StackEditorForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-deploy' })); });
-    await waitFor(() => expect((mockTriggerDeploy.mock.calls[0][0] as { data: { action: string } }).data.action).toBe('deploy'));
+    for (const name of presses) {
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+    }
+    await waitFor(() => expect((mockTriggerDeploy.mock.calls[0][0] as { data: { action: string } }).data.action).toBe(action));
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
     await waitFor(() => expect(mockCheckImageUpdates).toHaveBeenCalledTimes(2));

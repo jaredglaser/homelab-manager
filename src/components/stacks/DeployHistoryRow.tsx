@@ -91,7 +91,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
           tabIndex={record.logs ? 0 : undefined}
           onClick={(e) => { if (record.logs && !isFromRowAction(e)) setExpanded(!expanded); }}
           onKeyDown={record.logs ? (e) => { if ((e.key === 'Enter' || e.key === ' ') && !isFromRowAction(e)) { e.preventDefault(); setExpanded(!expanded); } } : undefined}
-          className={`flex items-center gap-3 px-3 py-2 text-sm ${record.logs ? 'cursor-pointer hover:bg-accent' : ''}`}
+          className={`flex items-center gap-x-3 gap-y-2 max-md:flex-wrap px-3 py-2 text-sm ${record.logs ? 'cursor-pointer hover:bg-accent' : ''}`}
         >
           {record.logs && (
             <ChevronRight
@@ -120,57 +120,59 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
             </Badge>
           )}
 
-          <span className="ml-auto opacity-50 text-xs whitespace-nowrap">
-            {timestamp.toLocaleDateString()} {timestamp.toLocaleTimeString()}
-          </span>
-
-          {showApprovalActions && onApprove !== undefined && (
-            <Button
-              requires="write"
-              size="sm"
-              className="text-xs h-6 px-2 ml-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                onApprove(record.id);
-              }}
-              onKeyDown={(e) => e.stopPropagation()}
-              disabled={isApproving || isRejecting}
-            >
-              Approve
-            </Button>
-          )}
-          {showApprovalActions && onReject !== undefined && (
-            <Button
-              requires="write"
-              size="sm"
-              variant="outline"
-              className="text-xs h-6 px-2 ml-1 text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5"
-              onClick={(e) => {
-                e.stopPropagation();
-                onReject(record.id);
-              }}
-              onKeyDown={(e) => e.stopPropagation()}
-              disabled={isApproving || isRejecting}
-            >
-              Reject
-            </Button>
-          )}
-
-          {canRollback && (
-            <Button
-              requires="write"
-              size="sm"
-              variant="outline"
-              className="text-xs h-6 px-2 ml-1 border-destructive text-destructive hover:bg-destructive/10"
-              onClick={(e) => {
-                e.stopPropagation();
-                setRollbackOpen(true);
-              }}
-              disabled={rollbackMutation.isPending}
-            >
-              Rollback
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 max-md:w-full md:ml-auto md:flex-row-reverse md:gap-3">
+            <span className="opacity-50 text-xs whitespace-nowrap md:min-w-[22ch] md:text-right md:tabular-nums">
+              {timestamp.toLocaleDateString()} {timestamp.toLocaleTimeString()}
+            </span>
+            <div className="ml-auto flex items-center gap-2">
+              {showApprovalActions && onApprove !== undefined && (
+                <Button
+                  requires="write"
+                  size="sm"
+                  className="text-xs h-6 px-2"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onApprove(record.id);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  disabled={isApproving || isRejecting}
+                >
+                  Approve
+                </Button>
+              )}
+              {showApprovalActions && onReject !== undefined && (
+                <Button
+                  requires="write"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-6 px-2 text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onReject(record.id);
+                  }}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  disabled={isApproving || isRejecting}
+                >
+                  Reject
+                </Button>
+              )}
+              {canRollback && (
+                <Button
+                  requires="write"
+                  size="sm"
+                  variant="outline"
+                  className="text-xs h-6 px-2 border-destructive text-destructive hover:bg-destructive/10"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRollbackOpen(true);
+                  }}
+                  disabled={rollbackMutation.isPending}
+                >
+                  Rollback
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
 
         {record.logs && (

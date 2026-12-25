@@ -104,8 +104,8 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
 
   return (
     <div className="flex flex-col gap-4 py-4">
-      <div className="flex items-center gap-2">
-        <span className="text-xs opacity-50 mr-1">Stack</span>
+      <div className="flex flex-wrap items-center gap-2 max-md:*:grow">
+        <span className="text-xs opacity-50 mr-1 max-md:hidden">Stack</span>
         <Button
           requires="write"
           size="sm"
@@ -172,31 +172,32 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           {containers.map((container) => (
             <div
               key={container.id}
-              className="flex items-center gap-2 py-1.5 px-2 rounded hover:bg-accent group"
+              className="flex md:items-center gap-2 py-1.5 px-2 rounded hover:bg-accent group"
             >
-              <span
-                className={`w-2 h-2 rounded-full shrink-0 ${container.status === 'running' ? 'bg-indicator-active' : 'bg-destructive'}`}
-                aria-label={`status: ${container.status}`}
-              />
-              <span className="font-medium text-sm truncate min-w-0">{container.name}</span>
-              <span className="opacity-50 text-xs">{container.status}</span>
-              <span className="opacity-30 text-xs truncate hidden sm:block">{container.image}</span>
-              <ContainerPortsMountsInline ports={container.ports} mounts={container.mounts} />
+              <StatusDot status={container.status} />
+              <div className="flex min-w-0 flex-1 items-center gap-x-2 max-md:flex-wrap">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="font-medium text-sm truncate">{container.name}</span>
+                  {container.status !== 'running' && <span className="opacity-50 text-xs">{container.status}</span>}
+                </div>
+                <span className="opacity-30 text-xs truncate hidden grow shrink-0 basis-12 max-w-max md:block">{container.image}</span>
+                <ContainerPortsMountsInline ports={container.ports} mounts={container.mounts} />
 
-              <div className="ml-auto flex items-center gap-0.5">
-                <UpdateInfoButton
-                  summary={updateInfoByImage.get(container.image)}
-                  onOpen={() => setUpdateDialogContainer(container)}
-                />
-                {container.service && (
-                  <ServiceControls
-                    service={container.service}
-                    isPending={controlMutation.isPending}
-                    trigger={trigger}
-                    onOpenLogs={() => setModalState({ container, view: 'logs' })}
-                    onOpenTerminal={() => setModalState({ container, view: 'terminal' })}
+                <div className="ml-auto flex items-center gap-0.5 max-md:-ml-2 max-md:w-full">
+                  <UpdateInfoButton
+                    summary={updateInfoByImage.get(container.image)}
+                    onOpen={() => setUpdateDialogContainer(container)}
                   />
-                )}
+                  {container.service && (
+                    <ServiceControls
+                      service={container.service}
+                      isPending={controlMutation.isPending}
+                      trigger={trigger}
+                      onOpenLogs={() => setModalState({ container, view: 'logs' })}
+                      onOpenTerminal={() => setModalState({ container, view: 'terminal' })}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -255,6 +256,22 @@ const ACTION_PAST: Record<ControlAction, string> = {
   restart: 'restarted',
 };
 
+function StatusDot({ status }: { status: string }) {
+  const isRunning = status === 'running';
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger
+          render={<span {...(isRunning && { role: 'img', 'aria-label': 'status: running' })} className="-mx-1 flex h-5 w-4 shrink-0 items-center justify-center" />}
+        >
+          <span className={`size-2 rounded-full ${isRunning ? 'bg-indicator-active' : 'bg-destructive'}`} />
+        </TooltipTrigger>
+        <TooltipContent>{status}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
+
 const MAX_VISIBLE_PORT_CHIPS = 4;
 
 function portKey(port: ContainerPort, idx: number): string {
@@ -271,13 +288,13 @@ function ContainerPortsMountsInline({ ports, mounts }: { ports: ContainerPort[];
 
   return (
     <TooltipProvider>
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1 flex-wrap md:shrink-9999">
         {visiblePorts.map((port, idx) => {
           const published = port.hostPort !== null;
           return (
             <span
               key={portKey(port, idx)}
-              className={`font-mono text-[10px] px-1 py-0.5 rounded bg-chart-bg shrink-0 ${published ? 'text-foreground' : 'text-muted-foreground'}`}
+              className={`font-mono text-[10px] px-1 py-0.5 rounded bg-chart-bg max-md:break-all md:whitespace-nowrap ${published ? 'text-foreground' : 'text-muted-foreground'}`}
             >
               {formatPortMapping(port)}
             </span>
