@@ -263,13 +263,14 @@ const ACTION_PAST: Record<ControlAction, string> = {
 };
 
 function StatusDot({ status }: { status: string }) {
+  const isRunning = status === 'running';
   return (
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger
-          render={<span role="img" aria-label={`status: ${status}`} className="-mx-1 flex h-5 w-4 shrink-0 items-center justify-center" />}
+          render={<span {...(isRunning && { role: 'img', 'aria-label': 'status: running' })} className="-mx-1 flex h-5 w-4 shrink-0 items-center justify-center" />}
         >
-          <span className={`size-2 rounded-full ${status === 'running' ? 'bg-indicator-active' : 'bg-destructive'}`} />
+          <span className={`size-2 rounded-full ${isRunning ? 'bg-indicator-active' : 'bg-destructive'}`} />
         </TooltipTrigger>
         <TooltipContent>{status}</TooltipContent>
       </Tooltip>

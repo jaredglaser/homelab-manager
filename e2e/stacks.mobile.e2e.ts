@@ -4,6 +4,7 @@ import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
 const FILTERS = '[data-slot="toggle-group"]';
 const TABS = '[data-slot="tabs"]';
+const LONG_SECRET = 'AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET';
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
 
 const stackPage = (page: Page) => page.locator('div', { has: page.getByRole('heading', { level: 2 }) }).filter({ has: page.locator(TABS) }).last();
@@ -26,14 +27,20 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
     test('every tab fits the page', async ({ page }) => {
       const approve = page.getByRole('button', { name: 'Approve' });
       const reject = page.getByRole('button', { name: 'Reject' });
+      await overrideServerFn(page, 'getStackVariableValues', { [LONG_SECRET]: '' });
       await page.goto('/stacks/plex');
       const title = page.getByText('docker-compose.yml');
       await expect(title).toBeVisible();
       const [{ top, bottom }] = await boxes(title);
       expect(bottom - top).toBeLessThan(30);
+      expect((await boxes(page.getByRole('button', { name: 'Save & Commit' })))[0].top).toBeGreaterThanOrEqual(bottom);
+      await page.getByRole('tab', { name: 'Secrets' }).click();
+      const secretField = page.getByLabel(`${LONG_SECRET} value`);
+      await expect(secretField).toBeVisible();
+      expect((await boxes(page.getByText(LONG_SECRET, { exact: true })))[0].bottom).toBeLessThanOrEqual((await boxes(secretField))[0].top);
       for (const [tab, shown] of [
         ['Compose', page.locator('.monaco-editor').first()],
-        ['Secrets', page.getByText('Save changes')],
+        ['Secrets', secretField],
         ['Containers', page.getByText('Check for updates')],
         ['Deploys', approve],
       ] as const) {
