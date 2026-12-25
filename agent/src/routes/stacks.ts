@@ -347,6 +347,7 @@ function composeResultToResponse(result: SpawnResult, timeoutMs: number = COMPOS
 
 function logPrepareFailure(
   io: ComposeFlowIO,
+  step: 'forceRecreate' | 'update',
   stack: string,
   what: string,
   result: SpawnResult,
@@ -354,9 +355,9 @@ function logPrepareFailure(
   log: (message: string) => void,
 ): void {
   if (result.timedOut) {
-    console.error(`[forceRecreate] ${what} for ${stack}${io.runId ? ` (run ${io.runId})` : ''} timed out after ${timeoutMs}ms`);
+    console.error(`[${step}] ${what} for ${stack}${io.runId ? ` (run ${io.runId})` : ''} timed out after ${timeoutMs}ms`);
   } else if (result.exitCode !== 0) {
-    log(`[forceRecreate] ${what} for ${stack}${io.runId ? ` (run ${io.runId})` : ''} exited with ${String(result.exitCode)}`);
+    log(`[${step}] ${what} for ${stack}${io.runId ? ` (run ${io.runId})` : ''} exited with ${String(result.exitCode)}`);
   }
 }
 
@@ -387,7 +388,7 @@ async function prepareForceRecreate(
     if (configResult.exitCode === 0 && configResult.stdout.trim()) {
       resolvedContent = configResult.stdout;
     } else {
-      logPrepareFailure(io, stack, 'docker compose config', configResult, PREPARE_TIMEOUT_MS, console.error);
+      logPrepareFailure(io, 'forceRecreate', stack, 'docker compose config', configResult, PREPARE_TIMEOUT_MS, console.error);
     }
   } catch (err) {
     console.error(`[forceRecreate] Failed to resolve compose variables for ${stack}, falling back to raw content:`, err instanceof Error ? err.message : String(err));
@@ -404,7 +405,7 @@ async function prepareForceRecreate(
         cwd: stackDir,
         env: composeEnv,
       }, PREPARE_RM_TIMEOUT_MS);
-      logPrepareFailure(io, stack, `docker rm -f ${name}`, rmResult, PREPARE_RM_TIMEOUT_MS, console.info);
+      logPrepareFailure(io, 'forceRecreate', stack, `docker rm -f ${name}`, rmResult, PREPARE_RM_TIMEOUT_MS, console.info);
     } catch (err) {
       console.error(`[forceRecreate] Failed to run docker rm for '${name}':`, err instanceof Error ? err.message : String(err));
     }
@@ -472,21 +473,23 @@ interface PullPlan {
 const PULL_EVERYTHING: PullPlan = { services: null, notFromRegistry: [] };
 
 async function planPull(io: ComposeFlowIO, stack: string, composePath: string, context: Omit<ProcessSpec, 'cmd'>): Promise<PullPlan> {
-  const read = async <T>(cmd: string[], schema: z.ZodType<T>): Promise<T | null> => {
-    const { exitCode, stdout } = await io.runQuiet({ ...context, cmd }, PREPARE_TIMEOUT_MS);
-    return exitCode === 0 ? schema.parse(JSON.parse(stdout)) : null;
+  const read = async <T>(what: string, cmd: string[], schema: z.ZodType<T>, log: (message: string) => void): Promise<T | null> => {
+    const result = await io.runQuiet({ ...context, cmd }, PREPARE_TIMEOUT_MS);
+    logPrepareFailure(io, 'update', stack, what, result, PREPARE_TIMEOUT_MS, log);
+    return result.exitCode === 0 ? schema.parse(JSON.parse(result.stdout)) : null;
   };
   try {
-    const config = await read(['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig);
+    const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig, console.error);
     const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
     const images = [...new Set(pullable.map(({ image }) => image))];
-    const inspected = await Promise.all(images.map((image) => read(['docker', 'image', 'inspect', image], z.tuple([zImageOrigin]))));
+    const inspected = await Promise.all(images.map((image) =>
+      read(`docker image inspect ${image}`, ['docker', 'image', 'inspect', '--', image], z.tuple([zImageOrigin]), console.info)));
     const notFromRegistry = images.filter((_, index) => isNotFromRegistry(inspected[index]?.[0] ?? {}));
     if (notFromRegistry.length === 0) return PULL_EVERYTHING;
     return { services: pullable.filter(({ image }) => !notFromRegistry.includes(image)).map(({ service }) => service), notFromRegistry };
   } catch {
     // The error is left out because it can quote the config, which holds resolved secrets.
-    console.error(`Failed to look for images that did not come from a registry before updating ${stack}, so every service is pulled`);
+    console.error(`[update] Failed to look for images that did not come from a registry before updating ${stack}, so every service is pulled`);
     return PULL_EVERYTHING;
   }
 }
@@ -533,7 +536,7 @@ export async function handleStackUpdate(
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
     const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', {
-      cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ?? [])],
+      cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ? ['--', ...plan.services] : [])],
       cwd: stackDir,
       env: composeEnv,
     }, pullTimeoutMs);

@@ -551,6 +551,9 @@ describe('SSE mode', () => {
       beforeEach(() => {
         errors = spyOn(console, 'error').mockImplementation(() => undefined);
         infos = spyOn(console, 'info').mockImplementation(() => undefined);
+        // Another test file can leave its mock on console, and spyOn then returns that mock with its earlier calls.
+        errors.mockClear();
+        infos.mockClear();
       });
 
       afterEach(() => {
@@ -625,6 +628,15 @@ describe('SSE mode', () => {
         const line = logged().find((l) => l.includes('docker rm -f web-1'));
         expect(line).toContain('for app');
         expect(line).toContain('timed out after 10000ms');
+      });
+
+      test.each([
+        { read: 'compose config', reads: {}, spy: () => errors },
+        { read: 'image inspect nginx:1', reads: { services: { web: { image: 'nginx:1', environment: { TOKEN: SECRET } } } }, spy: () => infos },
+      ])('a failing docker $read before an update names the stack, run and exit code', async ({ read, reads, spy }) => {
+        const { frames } = await stream('update', () => finishedProcess(), { reads });
+        expect(logged()).toEqual([`[update] docker ${read} for app (run ${String(frames[0].data.runId)}) exited with 1`]);
+        expect(spy()).toHaveBeenCalledTimes(1);
       });
 
       test('a prepare step that succeeds logs nothing', async () => {

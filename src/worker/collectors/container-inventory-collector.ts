@@ -6,7 +6,7 @@ import type {
   InventorySnapshotContainer,
   InventoryUpdateContainer,
 } from '@/types/docker-inventory';
-import { zAgentContainerEvent } from '@homelab-manager/agent/types/protocol';
+import { NOT_FROM_REGISTRY, zAgentContainerEvent } from '@homelab-manager/agent/types/protocol';
 import type { DockerContainerEventRepository } from '@/lib/database/repositories/docker-container-event-repository';
 import type { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import { computeServiceKey } from '@/lib/utils/docker-hierarchy-builder';
@@ -235,13 +235,16 @@ export class ContainerInventoryCollector extends BaseCollector {
     }
   }
 
-  /** A null digest is no difference: the agent sends it when an image inspect fails, and it would replace the known digest. */
+  /**
+   * A null digest is no difference to a real one: the agent sends it when an image inspect fails.
+   * It does replace `NOT_FROM_REGISTRY`, which an agent older than that value could never correct.
+   */
   private isRecorded(container: InventorySnapshotContainer): boolean {
     const cached = this.stateCache.get(container.id);
     return cached?.eventType === 'upsert'
       && cached.state === container.state
       && cached.detailsFingerprint === computeDetailsFingerprint(container.ports, container.mounts)
-      && (container.imageDigest === null || cached.imageDigest === container.imageDigest);
+      && ((container.imageDigest === null && cached.imageDigest !== NOT_FROM_REGISTRY) || cached.imageDigest === container.imageDigest);
   }
 
   /** Schedules a write behind FLAP_WINDOW_MS; only the final state within the window is written, and only if it changed. */

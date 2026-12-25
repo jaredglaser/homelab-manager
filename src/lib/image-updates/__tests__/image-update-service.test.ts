@@ -9,9 +9,10 @@ const checkRepoState: {
   rows: ImageUpdateCheckRow[];
   successes: number;
   failures: number;
+  deleted: string[];
   readError: boolean;
   writeError: boolean;
-} = { rows: [], successes: 0, failures: 0, readError: false, writeError: false };
+} = { rows: [], successes: 0, failures: 0, deleted: [], readError: false, writeError: false };
 
 mockModule<typeof import('@/lib/database/repositories/image-update-check-repository')>(
   '@/lib/database/repositories/image-update-check-repository',
@@ -31,6 +32,9 @@ mockModule<typeof import('@/lib/database/repositories/image-update-check-reposit
       }
       async upsertFailure() {
         checkRepoState.failures++;
+      }
+      async delete(_host: string, _stack: string, image: string) {
+        checkRepoState.deleted.push(image);
       }
     },
   }),
@@ -108,6 +112,7 @@ beforeEach(() => {
   checkRepoState.rows = [];
   checkRepoState.successes = 0;
   checkRepoState.failures = 0;
+  checkRepoState.deleted = [];
   checkRepoState.readError = false;
   checkRepoState.writeError = false;
 });
@@ -324,13 +329,14 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test('an image that did not come from a registry is reported as such, whatever an earlier check of its name says', async () => {
+  test('an image that did not come from a registry is reported as such, and an earlier check of its name is removed', async () => {
     checkRepoState.rows = [persistedRow({ image: 'homemade:7', checkedAt: new Date() })];
     mockSnapshot([containerRow({ image: 'homemade:7', imageDigest: NOT_FROM_REGISTRY, composeProject: 'ownname' })]);
     const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
     try {
       const { getImageUpdateSummaries } = await import('../image-update-service');
       expect(await getImageUpdateSummaries('ownname', 'host1')).toMatchObject([{ notFromRegistry: true, updateAvailable: null }]);
+      expect(checkRepoState).toMatchObject({ successes: 0, deleted: ['homemade:7'] });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();

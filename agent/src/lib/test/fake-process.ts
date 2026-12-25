@@ -39,7 +39,7 @@ export function withUpdateReads<T extends { cmd: string[] }>(
   return (opts: T): unknown => {
     if (opts.cmd.includes('config')) return finishedProcess(services ? { stdout: [JSON.stringify({ services })] } : { exitCode: 1 });
     if (opts.cmd[1] !== 'image') return spawn(opts);
-    const image = images[opts.cmd[3]];
+    const image = images[opts.cmd[4]];
     return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], exitCode: 1 });
   };
 }

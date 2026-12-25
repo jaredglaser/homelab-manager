@@ -140,7 +140,9 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
   // Write-through is best effort. A failed persist must not break the read.
   try {
     for (const { summary, etag, digest } of results) {
-      if (summary.error !== null) {
+      if (summary.notFromRegistry) {
+        await checkRepo.delete(host, stack, summary.image);
+      } else if (summary.error !== null) {
         await checkRepo.upsertFailure(host, stack, summary.image, summary.error, now);
       } else {
         await checkRepo.upsertSuccess({

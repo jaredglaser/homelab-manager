@@ -99,6 +99,11 @@ describe('ImageUpdateCheckRepository', () => {
     expect(params[4]).toEqual(new Date('2026-01-04T00:00:00Z'));
   });
 
+  it('delete removes the row of one image', async () => {
+    await repo.delete('host1', 'web', 'homemade:1');
+    expect(mock.queries[0]).toEqual({ sql: 'DELETE FROM image_update_checks WHERE host = $1 AND stack = $2 AND image = $3', params: ['host1', 'web', 'homemade:1'] });
+  });
+
   it('deleteMissing removes rows whose (host, stack, image) triple is absent from the snapshot', async () => {
     await repo.deleteMissing([
       { host: 'host1', stack: 'web', image: 'redis:7' },

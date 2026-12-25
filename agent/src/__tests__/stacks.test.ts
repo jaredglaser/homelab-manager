@@ -582,7 +582,7 @@ describe('handleStackUpdate', () => {
       'homemade:latest': BUILT,
       'built-then-pulled:1': { Identity: { ...BUILT.Identity, ...PULLED.Identity } },
       'nginx:1': PULLED,
-      'older-store:1': { RepoDigests: [] },
+      'older-store:1': { RepoDigests: [], GraphDriver: { Data: { MergedDir: '/x' } } },
       'older-store-pulled:1': { RepoDigests: ['older-store-pulled@sha256:1'] },
       'built-by-compose:1': BUILT,
     };
@@ -621,7 +621,7 @@ describe('handleStackUpdate', () => {
           stdout: 'Skipped homemade:latest: it did not come from a registry.\nSkipped older-store:1: it did not come from a registry.\nran pull\nran up\n',
           stderr: '',
         },
-        cmds: ['pull --ignore-buildable pulledSince web oldPulled notHereYet', 'up -d --remove-orphans'],
+        cmds: ['pull --ignore-buildable -- pulledSince web oldPulled notHereYet', 'up -d --remove-orphans'],
       });
     });
 

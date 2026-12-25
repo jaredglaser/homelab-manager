@@ -132,6 +132,10 @@ export class ImageUpdateCheckRepository {
     );
   }
 
+  async delete(host: string, stack: string, image: string): Promise<void> {
+    await this.pool.query('DELETE FROM image_update_checks WHERE host = $1 AND stack = $2 AND image = $3', [host, stack, image]);
+  }
+
   /** Deletes rows whose (host, stack, image) triple is absent from the inventory snapshot. */
   async deleteMissing(keep: Array<{ host: string; stack: string; image: string }>): Promise<void> {
     const hosts = keep.map((entry) => entry.host);

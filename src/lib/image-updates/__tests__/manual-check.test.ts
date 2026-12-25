@@ -115,6 +115,9 @@ function createRepoMock(initialRows: ImageUpdateCheckRow[]) {
     upsertFailure: async (host: string, stack: string, image: string, error: string) => {
       failures.push({ host, stack, image, error });
     },
+    delete: async (host: string, stack: string, image: string) => {
+      rows = rows.filter((r) => !(r.host === host && r.stack === stack && r.image === image));
+    },
     deleteMissing: async () => {},
     isRefreshDue: async () => rows.length === 0,
   };
@@ -280,7 +283,7 @@ describe('runManualImageUpdateCheck', () => {
     expect(publishLog).toHaveLength(0);
   });
 
-  it('counts an image that did not come from a registry as neither checked nor failed, and clears its stored failure', async () => {
+  it('counts an image that did not come from a registry as neither checked nor failed, and removes its stored failure', async () => {
     containerRows = [
       containerRow({ image: 'redis:7' }),
       containerRow({ image: 'homemade:1', containerId: 'b', imageDigest: 'sha256:' + 'a'.repeat(64) }),
@@ -291,8 +294,7 @@ describe('runManualImageUpdateCheck', () => {
     const result = await run('web', 'host1');
 
     expect(result).toMatchObject({ checked: 1, failed: 0, summaries: [{ image: 'homemade:1', notFromRegistry: true }, { image: 'redis:7' }] });
-    expect(repoMock.upserts.map((upsert) => upsert.image)).toContain('homemade:1');
-    expect(repoMock.failures).toEqual([]);
+    expect((await repoMock.repo.getAll()).map((row) => row.image)).toEqual(['redis:7']);
   });
 
   it('records a thrown registry error as a failure with the thrown message', async () => {
