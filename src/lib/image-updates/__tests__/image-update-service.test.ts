@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
@@ -318,6 +319,19 @@ describe('getImageUpdateSummaries', () => {
       expect(summary.error).toBe('Docker Hub returned 503');
       expect(summary.latestMatchingTag).toBe('7.4.1');
       expect(checkRepoState.successes).toBe(0);
+    } finally {
+      restore();
+    }
+  });
+
+  test('an image that did not come from a registry is reported as such, whatever an earlier check of its name says', async () => {
+    checkRepoState.rows = [persistedRow({ image: 'homemade:7', checkedAt: new Date() })];
+    mockSnapshot([containerRow({ image: 'homemade:7', imageDigest: NOT_FROM_REGISTRY, composeProject: 'ownname' })]);
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      expect(await getImageUpdateSummaries('ownname', 'host1')).toMatchObject([{ notFromRegistry: true, updateAvailable: null }]);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();
     }

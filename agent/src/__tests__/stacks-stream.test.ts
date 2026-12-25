@@ -422,11 +422,11 @@ describe('SSE mode', () => {
       expect(cmds).toHaveLength(2);
     });
 
-    test('sends the line about an image built on this host before the up phase', async () => {
+    test('sends the line about a skipped image before the up phase', async () => {
       const reads = { services: { app: { image: 'homemade' } }, images: { homemade: { Identity: { Build: [{}] } } } };
       const { frames } = await stream('update', () => finishedProcess(), { reads });
       expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status)}`)).toEqual([
-        'line:Skipped homemade: it was built on this host.',
+        'line:Skipped homemade: it did not come from a registry.',
         'phase:up',
         'result:success',
       ]);

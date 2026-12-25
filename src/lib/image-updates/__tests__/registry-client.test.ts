@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { BUILT_ON_HOST } from '@homelab-manager/agent/types/protocol';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, parseExtraRegistries, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
@@ -868,11 +868,11 @@ describe('checkImageUpdate: floating tags', () => {
     }
   });
 
-  test.each(['app:latest', 'app:1.2', 'nas.lan:5000/app:1'])('an image built on the host is never looked up: %s', async (image) => {
+  test.each(['app:latest', 'app:1.2', 'nas.lan:5000/app:1'])('an image that did not come from a registry is never looked up: %s', async (image) => {
     const { restore, fetchMock } = withFetch(() => Promise.reject(new Error('no lookup expected')));
     try {
-      const summary = await checkImageUpdate(image, {}, BUILT_ON_HOST);
-      expect(summary).toMatchObject({ builtOnHost: true, updateAvailable: null, error: null });
+      const summary = await checkImageUpdate(image, {}, NOT_FROM_REGISTRY);
+      expect(summary).toMatchObject({ notFromRegistry: true, updateAvailable: null, error: null });
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();

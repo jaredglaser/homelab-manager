@@ -29,7 +29,7 @@ export function bumpCheckGeneration(host: string, stack: string): void {
   generations.set(key, (generations.get(key) ?? 0) + 1);
 }
 
-const wasChecked = (summary: ImageUpdateSummary) => summary.error === null && !summary.builtOnHost;
+const wasChecked = (summary: ImageUpdateSummary) => summary.error === null && !summary.notFromRegistry;
 
 function scopeResult(result: ManualCheckResult, image: string | undefined): ManualCheckResult {
   if (image === undefined) return result;

@@ -1,7 +1,7 @@
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { z } from 'zod';
-import { BUILT_ON_HOST, type ContainerPort, type ContainerMount } from '../types/protocol';
+import { NOT_FROM_REGISTRY, type ContainerPort, type ContainerMount } from '../types/protocol';
 
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 32_000;
@@ -37,14 +37,19 @@ export interface MinimalContainerInfo {
   Mounts: ContainerMount[];
 }
 
-/** Docker sends `Identity` from API 1.53 on, and only with the containerd image store. */
-export const zImageIdentity = z.object({
+export const zImageOrigin = z.object({
+  RepoDigests: z.array(z.string()).nullish(),
   Identity: z.object({ Build: z.array(z.unknown()).nullish(), Pull: z.array(z.unknown()).nullish() }).nullish(),
 });
-type ImageIdentity = z.infer<typeof zImageIdentity>;
+type ImageOrigin = z.infer<typeof zImageOrigin>;
 
-export function isBuiltOnHost({ Identity }: ImageIdentity): boolean {
-  return !!Identity?.Build?.length && !Identity.Pull?.length;
+/**
+ * Docker's older image store sends no `Identity`, but gives an image a repo digest only when it is pulled or pushed.
+ * The containerd store gives every tagged image a repo digest, so there only `Identity` tells.
+ */
+export function isNotFromRegistry({ RepoDigests, Identity }: ImageOrigin): boolean {
+  if (Identity?.Pull?.length) return false;
+  return !!Identity?.Build?.length || RepoDigests?.length === 0;
 }
 
 /**
@@ -52,16 +57,16 @@ export function isBuiltOnHost({ Identity }: ImageIdentity): boolean {
  * container event would otherwise cost an extra Docker call. The cache is keyed
  * by the image ID (immutable per pull), never by the tag ref: a re-pulled
  * `latest` keeps its ref while the digest changes. A failed inspect is not
- * cached so the next event retries, and neither is an image built here, since
- * a later pull of the same content keeps its ID.
+ * cached so the next event retries, and neither is an image that did not come
+ * from a registry, since a later pull of the same content keeps its ID.
  */
 const imageDigestCache = new Map<string, string | null>();
 
 export async function resolveImageDigest(docker: Dockerode, imageRef: string): Promise<string | null> {
   if (imageDigestCache.has(imageRef)) return imageDigestCache.get(imageRef)!;
   try {
-    const inspectData: Dockerode.ImageInspectInfo & ImageIdentity = await docker.getImage(imageRef).inspect();
-    if (isBuiltOnHost(inspectData)) return BUILT_ON_HOST;
+    const inspectData: Dockerode.ImageInspectInfo & ImageOrigin = await docker.getImage(imageRef).inspect();
+    if (isNotFromRegistry(inspectData)) return NOT_FROM_REGISTRY;
     const repoDigest = inspectData.RepoDigests?.[0];
     const digest = repoDigest ? repoDigest.slice(repoDigest.indexOf('@') + 1) || null : null;
     imageDigestCache.set(imageRef, digest);
@@ -301,13 +306,10 @@ function forgetContainer(containerId: string): void {
   broadcastToAll({ op: 'destroy', containerId });
 }
 
-/** Pulling the content of an image that was built here changes neither the image ID nor the container, so no container event follows. */
-async function refreshContainersBuiltOnHost(docker: Dockerode): Promise<void> {
-  const built = [...state.containers.values()].filter((c) => c.imageDigest === BUILT_ON_HOST);
-  await Promise.all(built.map(async (c) => {
-    if (await resolveImageDigest(docker, c.Image) === BUILT_ON_HOST) return;
-    await handleDockerEvent({ Type: 'container', Action: 'start', Actor: { ID: c.Id } });
-  }));
+/** Pulling or pushing the content a container already runs changes neither its image ID nor the container, so no container event follows. */
+async function refreshContainersNotFromRegistry(): Promise<void> {
+  const candidates = [...state.containers.values()].filter((c) => c.imageDigest === NOT_FROM_REGISTRY);
+  await Promise.all(candidates.map((c) => handleDockerEvent({ Type: 'container', Action: 'start', Actor: { ID: c.Id } })));
 }
 
 async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
@@ -315,8 +317,8 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   const action = event.Action;
   const containerId = event.Actor?.ID ?? event.id;
 
-  if (eventType === 'image' && action === 'pull' && state.docker) {
-    await refreshContainersBuiltOnHost(state.docker);
+  if (eventType === 'image' && (action === 'pull' || action === 'push')) {
+    await refreshContainersNotFromRegistry();
     return;
   }
   if (eventType !== 'container') return;

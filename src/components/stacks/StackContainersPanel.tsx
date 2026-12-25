@@ -83,13 +83,13 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
     onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: [...IMAGE_UPDATE_INFO_QUERY_KEY, host, stackName] });
       const updates = result.summaries.filter((summary) => summary.updateAvailable === true).length;
-      const skipped = result.summaries.filter((summary) => summary.builtOnHost).length;
+      const skipped = result.summaries.filter((summary) => summary.notFromRegistry).length;
       if (skipped > 0 && result.checked === 0 && result.failed === 0) {
-        toast.success(`Nothing to check. This stack only uses images built on ${host}.`);
+        toast.success('Nothing to check. This stack has no images from a registry.');
         return;
       }
       const checked = `Checked ${result.checked} image${result.checked === 1 ? '' : 's'}.`;
-      const skippedNote = skipped > 0 ? ` Skipped ${skipped} that ${skipped === 1 ? 'was' : 'were'} built on ${host}.` : '';
+      const skippedNote = skipped > 0 ? ` Skipped ${skipped} that did not come from a registry.` : '';
       if (result.failed > 0) {
         toast.warning(`${checked} ${result.failed} could not be checked.${skippedNote}`);
       } else {

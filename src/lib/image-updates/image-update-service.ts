@@ -1,9 +1,10 @@
 import type { DockerContainerEventRow, DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { BoundedCache } from '@/lib/bounded-cache';
 import type { ImageChangelog, ImageUpdateSummary } from '@/types/image-updates';
 import { checkImageUpdateWithMeta, declaredVersionFields, RELEASE_REPO_LABEL, resolveReleaseRepo } from './registry-client';
 import { fetchGitHubReleases } from './github-releases';
-import { groupStackContainersByImage } from './snapshot-groups';
+import { groupStackContainersByImage, type StackImageGroup } from './snapshot-groups';
 import { DEFAULT_REFRESH_INTERVAL_MS, loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
@@ -99,10 +100,13 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
   // Per-group classification: an errored row keeps its last good tags, so it
   // stays serveable within the freshness window instead of forcing live
   // registry checks for the whole stack.
-  const serveable = (row: ImageUpdateCheckRow | undefined) =>
-    row !== undefined && row.checkedAt.getTime() > freshCutoff;
-  const persistedGroups = groups.filter((group) => serveable(rowsByImage.get(group.image)));
-  const liveGroups = groups.filter((group) => !serveable(rowsByImage.get(group.image)));
+  // An image that did not come from a registry never uses its row, which may hold the check of another image with that name.
+  const serveable = (group: StackImageGroup) => {
+    const row = rowsByImage.get(group.image);
+    return row !== undefined && row.checkedAt.getTime() > freshCutoff && group.imageDigest !== NOT_FROM_REGISTRY;
+  };
+  const persistedGroups = groups.filter(serveable);
+  const liveGroups = groups.filter((group) => !serveable(group));
 
   const persistedSummaries = persistedGroups.flatMap((group) => {
     const row = rowsByImage.get(group.image);

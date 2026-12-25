@@ -13,7 +13,7 @@ import {
   AGENT_INIT_ROLE,
 } from '../docker-events-broadcaster';
 import type { MinimalContainerInfo, BroadcasterEvent } from '../docker-events-broadcaster';
-import { BUILT_ON_HOST } from '../../types/protocol';
+import { NOT_FROM_REGISTRY } from '../../types/protocol';
 import { waitForCondition } from '../test/wait-for-condition';
 
 const originalConsoleError = console.error;
@@ -1753,46 +1753,42 @@ describe('resolveImageDigest', () => {
     expect(digest).toBe(TEST_DIGEST);
   });
 
-  test('locally built images (no RepoDigests) resolve to null', async () => {
-    const docker = {
-      getImage: mock(() => ({
-        inspect: mock(() => Promise.resolve({ RepoDigests: [] })),
-      })),
-    };
-    expect(await resolveImageDigest(docker as any, 'sha256:img2')).toBeNull();
+  const RepoDigests = [`app@${TEST_DIGEST}`];
+  const Build = [{ Ref: 'x' }];
+  const Pull = [{ Repository: 'docker.io/library/app' }];
+
+  test.each<{ name: string; image: object; digest: string | null }>([
+    { name: 'built, on the older image store', image: { RepoDigests: [] }, digest: NOT_FROM_REGISTRY },
+    { name: 'built, on the containerd image store', image: { RepoDigests, Identity: { Build } }, digest: NOT_FROM_REGISTRY },
+    { name: 'built and later pulled or pushed', image: { RepoDigests, Identity: { Build, Pull } }, digest: TEST_DIGEST },
+    { name: 'pulled, and its tag has moved on', image: { RepoDigests: [], Identity: { Pull } }, digest: null },
+    { name: 'without any word on its origin', image: {}, digest: null },
+  ])('an image $name', async ({ name, image, digest }) => {
+    const docker = { getImage: () => ({ inspect: () => Promise.resolve(image) }) };
+    expect(await resolveImageDigest(docker as unknown as Dockerode, name)).toBe(digest);
   });
 
-  test('an image built here is reported as such until a pull of it is known', async () => {
-    const Build = [{ Ref: 'x' }];
-    let image: object = { RepoDigests: [`app@${TEST_DIGEST}`], Identity: { Build } };
-    const docker = { getImage: mock(() => ({ inspect: () => Promise.resolve(image) })) };
-    expect(await resolveImageDigest(docker as unknown as Dockerode, 'sha256:built')).toBe(BUILT_ON_HOST);
-
-    image = { ...image, Identity: { Build, Pull: [{ Repository: 'docker.io/library/app' }] } };
-    expect(await resolveImageDigest(docker as unknown as Dockerode, 'sha256:built')).toBe(TEST_DIGEST);
-  });
-
-  test('pulling an image that was built here updates its containers, which Docker sends no event for', async () => {
+  test.each(['pull', 'push'])('a %s of an image that did not come from a registry updates its containers, which Docker sends no event for', async (action) => {
     const events = new EventEmitter();
-    let app: object = { RepoDigests: [`app@${TEST_DIGEST}`], Identity: { Build: [{}] } };
+    let app: object = { RepoDigests: [] };
     const docker = {
-      ...makeDocker([makeContainer('own', 'app', 'running', 'app:1'), makeContainer('other', 'web')], events),
+      ...makeDocker([makeContainer(action, 'app', 'running', 'app:1'), makeContainer('other', 'web')], events),
       getImage: (ref: string) => ({
-        inspect: () => Promise.resolve(ref === 'app:1' || ref.startsWith('sha256:own') ? app : { RepoDigests: [] }),
+        inspect: () => Promise.resolve(ref.startsWith(`sha256:${action}`) ? app : {}),
       }),
     };
     const received: BroadcasterEvent[] = [];
     const unsub = await subscribe(docker as unknown as Dockerode, (e) => received.push(e));
-    const pull = Buffer.from(JSON.stringify({ Type: 'image', Action: 'pull', Actor: { ID: 'app:1' } }) + '\n');
+    const event = Buffer.from(JSON.stringify({ Type: 'image', Action: action, Actor: { ID: 'app:1' } }) + '\n');
 
-    app = { ...app, Identity: { Build: [{}], Pull: [{}] } };
-    events.emit('data', pull);
+    app = { RepoDigests };
+    events.emit('data', event);
     await waitForCondition(() => received.length > 1);
     unsub();
 
     expect(received).toMatchObject([
-      { op: 'init', containers: [{ Id: 'own', imageDigest: BUILT_ON_HOST }, { Id: 'other', imageDigest: null }] },
-      { op: 'upsert', container: { Id: 'own', imageDigest: TEST_DIGEST } },
+      { op: 'init', containers: [{ Id: action, imageDigest: NOT_FROM_REGISTRY }, { Id: 'other', imageDigest: null }] },
+      { op: 'upsert', container: { Id: action, imageDigest: TEST_DIGEST } },
     ]);
   });
 

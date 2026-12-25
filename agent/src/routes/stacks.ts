@@ -16,7 +16,7 @@ import {
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
-import { isBuiltOnHost, zImageIdentity } from '../lib/docker-events-broadcaster';
+import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import type {
@@ -466,10 +466,10 @@ const zComposeConfig = z.object({
 interface PullPlan {
   /** Null pulls every service. An empty list must run no pull at all, since Compose pulls everything when no service is named. */
   services: string[] | null;
-  builtOnHost: string[];
+  notFromRegistry: string[];
 }
 
-const PULL_EVERYTHING: PullPlan = { services: null, builtOnHost: [] };
+const PULL_EVERYTHING: PullPlan = { services: null, notFromRegistry: [] };
 
 async function planPull(io: ComposeFlowIO, stack: string, composePath: string, context: Omit<ProcessSpec, 'cmd'>): Promise<PullPlan> {
   const read = async <T>(cmd: string[], schema: z.ZodType<T>): Promise<T | null> => {
@@ -480,13 +480,13 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, c
     const config = await read(['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig);
     const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
     const images = [...new Set(pullable.map(({ image }) => image))];
-    const inspected = await Promise.all(images.map((image) => read(['docker', 'image', 'inspect', image], z.tuple([zImageIdentity]))));
-    const builtOnHost = images.filter((_, index) => isBuiltOnHost(inspected[index]?.[0] ?? {}));
-    if (builtOnHost.length === 0) return PULL_EVERYTHING;
-    return { services: pullable.filter(({ image }) => !builtOnHost.includes(image)).map(({ service }) => service), builtOnHost };
+    const inspected = await Promise.all(images.map((image) => read(['docker', 'image', 'inspect', image], z.tuple([zImageOrigin]))));
+    const notFromRegistry = images.filter((_, index) => isNotFromRegistry(inspected[index]?.[0] ?? {}));
+    if (notFromRegistry.length === 0) return PULL_EVERYTHING;
+    return { services: pullable.filter(({ image }) => !notFromRegistry.includes(image)).map(({ service }) => service), notFromRegistry };
   } catch {
     // The error is left out because it can quote the config, which holds resolved secrets.
-    console.error(`Failed to look for images built on this host before updating ${stack}, so every service is pulled`);
+    console.error(`Failed to look for images that did not come from a registry before updating ${stack}, so every service is pulled`);
     return PULL_EVERYTHING;
   }
 }
@@ -496,7 +496,7 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, c
  *
  * Unlike {@link handleStackDeploy}, this always pulls first so a same-tag image refresh
  * (e.g. `nginx:latest`) actually picks up new content; a failed or timed-out pull aborts
- * before `up` runs so a partial image set is never applied. Images built on this host are left out of the pull.
+ * before `up` runs so a partial image set is never applied. Images that did not come from a registry are left out.
  *
  * @param pullTimeoutMs - Timeout budget for the pull step.
  * @param timeoutMs - Timeout budget for the `up` step.
@@ -530,7 +530,7 @@ export async function handleStackUpdate(
 
   const flow: ComposeFlow = async (io) => {
     const plan = await planPull(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv });
-    for (const image of plan.builtOnHost) io.log(`Skipped ${image}: it was built on this host.`);
+    for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
     const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', {
       cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ?? [])],

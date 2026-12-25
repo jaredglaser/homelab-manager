@@ -575,14 +575,15 @@ describe('handleStackUpdate', () => {
     expect(result.stdout).toBe('pulling nginx...\nstarting nginx...\n');
   });
 
-  describe('images built on this host', () => {
+  describe('images that did not come from a registry', () => {
     const BUILT = { Identity: { Build: [{ Ref: 'x' }] } };
     const PULLED = { Identity: { Pull: [{ Repository: 'docker.io/library/nginx' }] } };
     const images = {
       'homemade:latest': BUILT,
       'built-then-pulled:1': { Identity: { ...BUILT.Identity, ...PULLED.Identity } },
       'nginx:1': PULLED,
-      'older-docker:1': { RepoDigests: [] },
+      'older-store:1': { RepoDigests: [] },
+      'older-store-pulled:1': { RepoDigests: ['older-store-pulled@sha256:1'] },
       'built-by-compose:1': BUILT,
     };
 
@@ -606,7 +607,8 @@ describe('handleStackUpdate', () => {
         mineToo: { image: 'homemade:latest', pull_policy: 'never' },
         pulledSince: { image: 'built-then-pulled:1' },
         web: { image: 'nginx:1' },
-        old: { image: 'older-docker:1' },
+        old: { image: 'older-store:1' },
+        oldPulled: { image: 'older-store-pulled:1' },
         notHereYet: { image: 'redis:7' },
         withBuild: { image: 'built-by-compose:1', build: {} },
         buildOnly: { build: {} },
@@ -616,10 +618,10 @@ describe('handleStackUpdate', () => {
         status: 200,
         body: {
           status: 'success',
-          stdout: 'Skipped homemade:latest: it was built on this host.\nran pull\nran up\n',
+          stdout: 'Skipped homemade:latest: it did not come from a registry.\nSkipped older-store:1: it did not come from a registry.\nran pull\nran up\n',
           stderr: '',
         },
-        cmds: ['pull --ignore-buildable pulledSince web old notHereYet', 'up -d --remove-orphans'],
+        cmds: ['pull --ignore-buildable pulledSince web oldPulled notHereYet', 'up -d --remove-orphans'],
       });
     });
 
@@ -627,11 +629,11 @@ describe('handleStackUpdate', () => {
       const { body, cmds } = await update({ mine: { image: 'homemade:latest' }, withBuild: { build: {} } });
 
       expect(cmds).toEqual(['up -d --remove-orphans']);
-      expect(body.stdout).toBe('Skipped homemade:latest: it was built on this host.\nran up\n');
+      expect(body.stdout).toBe('Skipped homemade:latest: it did not come from a registry.\nran up\n');
     });
 
     test('change nothing for a stack that uses none', async () => {
-      const { body, cmds } = await update({ web: { image: 'nginx:1' }, old: { image: 'older-docker:1' } });
+      const { body, cmds } = await update({ web: { image: 'nginx:1' }, old: { image: 'older-store-pulled:1' } });
 
       expect(cmds[0]).toBe('pull --ignore-buildable');
       expect(body.stdout).toBe('ran pull\nran up\n');

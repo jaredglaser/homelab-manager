@@ -664,20 +664,20 @@ describe('StackContainersPanel', () => {
   const upToDate: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: false };
   const outdated: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: true };
   const failure: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: null, error: 'Docker Hub returned 404' };
-  const built: ImageUpdateSummary = { ...CHECKED, image: 'homemade:1', updateAvailable: null, builtOnHost: true };
+  const skipped: ImageUpdateSummary = { ...CHECKED, image: 'homemade:1', updateAvailable: null, notFromRegistry: true };
 
   it.each<{ summaries: ImageUpdateSummary[]; message: string }>([
     { summaries: [upToDate, upToDate], message: 'Checked 2 images. No updates found.' },
     { summaries: [outdated], message: 'Checked 1 image. Update available for 1.' },
-    { summaries: [upToDate, upToDate, built], message: 'Checked 2 images. No updates found. Skipped 1 that was built on nas01.' },
-    { summaries: [upToDate, outdated, built], message: 'Checked 2 images. Update available for 1. Skipped 1 that was built on nas01.' },
-    { summaries: [upToDate, built, built], message: 'Checked 1 image. No updates found. Skipped 2 that were built on nas01.' },
-    { summaries: [built, built], message: 'Nothing to check. This stack only uses images built on nas01.' },
+    { summaries: [upToDate, upToDate, skipped], message: 'Checked 2 images. No updates found. Skipped 1 that did not come from a registry.' },
+    { summaries: [upToDate, outdated, skipped], message: 'Checked 2 images. Update available for 1. Skipped 1 that did not come from a registry.' },
+    { summaries: [upToDate, skipped, skipped], message: 'Checked 1 image. No updates found. Skipped 2 that did not come from a registry.' },
+    { summaries: [skipped, skipped], message: 'Nothing to check. This stack has no images from a registry.' },
     { summaries: [upToDate, outdated, failure], message: 'Checked 2 images. 1 could not be checked.' },
-    { summaries: [upToDate, failure, failure, built], message: 'Checked 1 image. 2 could not be checked. Skipped 1 that was built on nas01.' },
+    { summaries: [upToDate, failure, failure, skipped], message: 'Checked 1 image. 2 could not be checked. Skipped 1 that did not come from a registry.' },
   ])('says "$message" after a check', async ({ summaries, message }) => {
     const failed = summaries.filter((summary) => summary.error !== null).length;
-    const checked = summaries.filter((summary) => summary.error === null && !summary.builtOnHost).length;
+    const checked = summaries.filter((summary) => summary.error === null && !summary.notFromRegistry).length;
     mockCheckImageUpdates.mockResolvedValue({ summaries, checked, failed });
     renderPanel({ ...defaultProps, host: 'nas01' });
 

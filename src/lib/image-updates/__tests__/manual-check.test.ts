@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, spyOn } from 'bun:test';
-import { BUILT_ON_HOST } from '@homelab-manager/agent/types/protocol';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { mockModule } from '@/lib/test/mock-module';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
@@ -62,7 +62,7 @@ mockModule<typeof import('@/lib/image-updates/registry-client')>('@/lib/image-up
   return {
     ...real,
     checkImageUpdateWithMeta: async (image: string, labels: Record<string, string>, digest: string | null, storedEtag: string | null) => {
-      if (digest === BUILT_ON_HOST) return await lookUp(image, labels, digest);
+      if (digest === NOT_FROM_REGISTRY) return await lookUp(image, labels, digest);
       registryState.calls.push(image + '|' + (storedEtag ?? ''));
       const result = registryState.results.get(image);
       if (result) return result;
@@ -280,17 +280,17 @@ describe('runManualImageUpdateCheck', () => {
     expect(publishLog).toHaveLength(0);
   });
 
-  it('counts an image built on the host as neither checked nor failed, and clears its stored failure', async () => {
+  it('counts an image that did not come from a registry as neither checked nor failed, and clears its stored failure', async () => {
     containerRows = [
       containerRow({ image: 'redis:7' }),
       containerRow({ image: 'homemade:1', containerId: 'b', imageDigest: 'sha256:' + 'a'.repeat(64) }),
-      containerRow({ image: 'homemade:1', containerId: 'c', imageDigest: BUILT_ON_HOST }),
+      containerRow({ image: 'homemade:1', containerId: 'c', imageDigest: NOT_FROM_REGISTRY }),
     ];
     repoMock = createRepoMock([checkRow({ image: 'homemade:1', currentTag: null, updateAvailable: null, error: 'Docker Hub returned 404' })]);
     const run = await buildManualCheck();
     const result = await run('web', 'host1');
 
-    expect(result).toMatchObject({ checked: 1, failed: 0, summaries: [{ image: 'homemade:1', builtOnHost: true }, { image: 'redis:7' }] });
+    expect(result).toMatchObject({ checked: 1, failed: 0, summaries: [{ image: 'homemade:1', notFromRegistry: true }, { image: 'redis:7' }] });
     expect(repoMock.upserts.map((upsert) => upsert.image)).toContain('homemade:1');
     expect(repoMock.failures).toEqual([]);
   });

@@ -170,7 +170,9 @@ export default function ImageUpdateDialog({
   // The error check is hoisted above the verdict branches: a served errored row
   // keeps its last-good verdict, and a footer naming an update under a Check
   // failed badge would contradict it.
-  const footerText: ReactNode = summary !== null && summary.error
+  const footerText: ReactNode = summary?.notFromRegistry
+    ? 'This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.'
+    : summary !== null && summary.error
     ? <>The last registry check failed, so this panel can't tell whether an update exists. Use "Re-check" to try again; "Update images" re-pulls the image either way.</>
     : summary === null || summary.updateAvailable === null
       ? container.image.includes('@')
@@ -282,7 +284,7 @@ export default function ImageUpdateDialog({
           )}
         </DialogBody>
         <DialogFooter className="grid grid-cols-2 items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_auto]">
-          <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1">{footerText}</p>
+          <p className={`col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1 ${summary?.notFromRegistry ? 'sm:row-span-2' : ''}`}>{footerText}</p>
           <Button
             requires="write"
             variant="neutral"
@@ -293,9 +295,11 @@ export default function ImageUpdateDialog({
             {recheckMutation.isPending ? <Spinner className="size-3" /> : null}
             Re-check
           </Button>
-          <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
-            {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
-          </p>
+          {!summary?.notFromRegistry && (
+            <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
+              {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
+            </p>
+          )}
           <Button variant="neutral" className="col-start-2 row-start-3 sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
             Close
           </Button>
