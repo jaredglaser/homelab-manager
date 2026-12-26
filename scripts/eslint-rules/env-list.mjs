@@ -22,6 +22,22 @@ const isRuntime = (node) => {
   return object?.type === 'MemberExpression' && ['process', 'Bun'].includes(nameOf(object.property, object.computed));
 };
 
+const wrapperOf = (node) => {
+  let current = node;
+  while (current.parent.type.startsWith('TS') && current.parent.expression === current) current = current.parent;
+  return current;
+};
+
+const isPassedOn = (node, sourceCode) => {
+  const value = wrapperOf(node);
+  const { parent } = value;
+  if (parent.type === 'Property') return parent.value === value && nameOf(parent.key, parent.computed) === 'env';
+  if (parent.type === 'CallExpression') return parent.arguments.includes(value);
+  if (parent.type !== 'VariableDeclarator' || parent.id.type !== 'Identifier' || parent.parent.parent.type === 'ExportNamedDeclaration') return false;
+  const [variable] = sourceCode.getDeclaredVariables(parent);
+  return variable.references.every(({ init, identifier }) => init || isPassedOn(identifier, sourceCode));
+};
+
 const isImportMeta = (node) => unwrap(node)?.type === 'MetaProperty';
 
 export const envListRule = {
@@ -56,6 +72,9 @@ export const envListRule = {
       VariableDeclarator: (node) => checkPattern(node, node.id, node.init),
       AssignmentExpression: (node) => checkPattern(node, node.left, node.right),
       AssignmentPattern: (node) => checkPattern(node, node.left, node.right),
+      "ImportSpecifier[imported.name='wholeEnv'][local.name!='wholeEnv']"(node) {
+        context.report({ node, messageId: 'whole' });
+      },
       ImportDeclaration(node) {
         if (!RUNTIME_MODULES.includes(node.source.value)) return;
         const takesEnv = node.specifiers.some((specifier) =>
@@ -68,7 +87,8 @@ export const envListRule = {
         if (node.specifiers.some((specifier) => nameOf(specifier.local, false) === 'env')) context.report({ node, messageId: 'direct' });
       },
       "CallExpression[callee.name='wholeEnv']"(node) {
-        if (node.parent.type !== 'SpreadElement') context.report({ node, messageId: 'whole' });
+        const { parent } = node;
+        if (parent.type !== 'SpreadElement' || !isPassedOn(parent.parent, context.sourceCode)) context.report({ node, messageId: 'whole' });
       },
     };
   },
