@@ -2,6 +2,7 @@ import { enforceAuthConfig } from '@/lib/config/auth-config';
 import { statsPollService } from '@/lib/database/subscription-service';
 import { settingsBroadcastService, userSettingsBroadcastService } from '@/lib/settings/settings-broadcast-service';
 import { stackStatusBroadcastService } from '@/lib/stacks/stack-status-broadcast-service';
+import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast-service';
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { DeployWatchdog } from '@/lib/deploy/deploy-watchdog';
 import { retry } from '@/lib/utils/backoff';
@@ -148,6 +149,7 @@ export function initServer(): void {
       await settingsBroadcastService.stop();
       await userSettingsBroadcastService.stop();
       await stackStatusBroadcastService.stop();
+      await imageUpdateBroadcastService.stop();
       await databaseConnectionManager.closeAll();
 
       console.info('[Server] Cleanup complete');

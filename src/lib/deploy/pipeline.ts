@@ -37,8 +37,6 @@ interface PipelineDeps {
   runDetached?: (fn: () => Promise<void>) => void;
   /** Fires after a successful update dispatch so panel update state converges. Tests record the call. */
   onUpdateSuccess?: (stack: string, host: string, completedAt: number) => void;
-  /** Fires after a successful deploy or teardown so cached update summaries cannot outlive the container set. */
-  onDeploySuccess?: (stack: string, host: string) => void;
 }
 
 /** By now the containers are gone, so the refusal's own "nothing was changed" would be false. */
@@ -60,7 +58,6 @@ export class DeployPipeline {
   private readonly stackRepoWriter: StackRepoWriter;
   private readonly runDetached: PipelineDeps['runDetached'];
   private readonly onUpdateSuccess: PipelineDeps['onUpdateSuccess'];
-  private readonly onDeploySuccess: PipelineDeps['onDeploySuccess'];
 
   constructor(deps: PipelineDeps) {
     this.deployRepo = deps.deployRepo;
@@ -71,7 +68,6 @@ export class DeployPipeline {
     this.stackRepoWriter = deps.stackRepoWriter;
     this.runDetached = deps.runDetached;
     this.onUpdateSuccess = deps.onUpdateSuccess;
-    this.onDeploySuccess = deps.onDeploySuccess;
   }
 
   /**
@@ -566,13 +562,6 @@ export class DeployPipeline {
         this.onUpdateSuccess(request.stack, host.name, Date.now());
       } catch (err) {
         console.error(`[Pipeline] Failed to schedule the post-update check for "${request.stack}" on "${host.name}":`, err);
-      }
-    }
-    if (treatAsSuccess && (request.action === 'deploy' || request.action === 'teardown') && this.onDeploySuccess !== undefined) {
-      try {
-        this.onDeploySuccess(request.stack, host.name);
-      } catch (err) {
-        console.error(`[Pipeline] Failed to invalidate cached update state for "${request.stack}" on "${host.name}":`, err);
       }
     }
     if (treatAsSuccess && request.postSuccess === 'removeFromManifest') {
