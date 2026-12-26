@@ -94,6 +94,11 @@ beforeEach(() => {
 });
 
 describe('ContainerDetailPanel', () => {
+  it('shows the first 12 characters of the container ID', () => {
+    renderPanel({ inventory: { ...sampleInventory, containerId: '0123456789abcdef'.repeat(4) } });
+    expect(screen.getByText('0123456789ab')).toBeDefined();
+  });
+
   it('disables the Icon control for a viewer with the role reason, and a click opens no picker', async () => {
     seedSession('viewer');
     renderPanel();

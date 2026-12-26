@@ -19,6 +19,7 @@ import {
   attachStatsToHierarchy,
   buildDockerInventoryHierarchy,
   rowToDockerStats,
+  shortContainerId,
 } from '@/lib/utils/docker-hierarchy-builder';
 import ContainerDetailPanel from '@/components/docker/ContainerDetailPanel';
 import { buildContainerChartData } from '@/hooks/useContainerChartData';
@@ -99,7 +100,7 @@ export default function ContainerTable({
 
     for (const row of latestByEntity.values()) {
       const entityId = `${row.host}/${row.container_id}`;
-      const name = row.container_name || row.container_id.substring(0, 12);
+      const name = row.container_name || shortContainerId(row.container_id);
       const meta = entityIcons?.[entityId];
       const stat = rowToDockerStats(row, meta?.iconSlug ?? null, meta?.serviceKeyEntity ?? `${row.host}/${name}`);
 
