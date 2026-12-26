@@ -1,10 +1,11 @@
 import type { AuthConfig } from '@/lib/auth/types';
+import { serverEnv } from '@/lib/config/env';
 
 const TRUTHY_VALUES = new Set(['true', '1', 'yes', 'on']);
 const FALSY_VALUES = new Set(['false', '0', 'no', 'off']);
 
 function normalizedAuthDisabled(): string | undefined {
-  return process.env.AUTH_DISABLED?.trim().toLowerCase();
+  return serverEnv.AUTH_DISABLED?.trim().toLowerCase();
 }
 
 /**
@@ -28,7 +29,7 @@ export function isAuthDisabled(): boolean {
  * When auth is disabled, logs a prominent warning instead of throwing.
  */
 export function enforceAuthConfig(): void {
-  if (process.env.AUTH_ENABLED !== undefined) {
+  if (serverEnv.AUTH_ENABLED !== undefined) {
     throw new Error(
       'AUTH_ENABLED was replaced by AUTH_DISABLED; authentication is now required by default. ' +
         'Remove AUTH_ENABLED, then either configure OIDC (OIDC_ISSUER_URL, OIDC_CLIENT_ID, ' +
@@ -44,7 +45,7 @@ export function enforceAuthConfig(): void {
     !FALSY_VALUES.has(value)
   ) {
     throw new Error(
-      `AUTH_DISABLED is set to "${process.env.AUTH_DISABLED}", which is not a recognized value. ` +
+      `AUTH_DISABLED is set to "${serverEnv.AUTH_DISABLED}", which is not a recognized value. ` +
         'Accepted values: true/1/yes/on to disable authentication, false/0/no/off (or unset) to require it.'
     );
   }
@@ -74,19 +75,19 @@ export function enforceAuthConfig(): void {
  * an unauthenticated request has to resolve to null, not a 500.
  */
 export function isSecureCookie(): boolean {
-  return process.env.OIDC_REDIRECT_URI?.startsWith('https://') ?? false;
+  return serverEnv.OIDC_REDIRECT_URI?.startsWith('https://') ?? false;
 }
 
 /** The dashboard's public origin, taken from OIDC_REDIRECT_URI. Null when it is unset or not an http(s) URL, so a bad value never widens a check. */
 export function oidcRedirectOrigin(): string | null {
-  const url = URL.parse(process.env.OIDC_REDIRECT_URI ?? '');
+  const url = URL.parse(serverEnv.OIDC_REDIRECT_URI ?? '');
   return url?.protocol === 'http:' || url?.protocol === 'https:' ? url.origin : null;
 }
 
 export function loadAuthConfig(): AuthConfig {
-  const issuerUrl = process.env.OIDC_ISSUER_URL;
-  const clientId = process.env.OIDC_CLIENT_ID;
-  const redirectUri = process.env.OIDC_REDIRECT_URI;
+  const issuerUrl = serverEnv.OIDC_ISSUER_URL;
+  const clientId = serverEnv.OIDC_CLIENT_ID;
+  const redirectUri = serverEnv.OIDC_REDIRECT_URI;
 
   if (!issuerUrl || !clientId || !redirectUri) {
     throw new Error(
@@ -94,19 +95,12 @@ export function loadAuthConfig(): AuthConfig {
     );
   }
 
-  const sessionTtlRaw = process.env.SESSION_TTL_HOURS ?? '8';
-  if (!/^\d+$/.test(sessionTtlRaw)) {
-    throw new Error('SESSION_TTL_HOURS must be a positive integer');
-  }
-  const sessionTtlHours = Number.parseInt(sessionTtlRaw, 10);
-  if (!Number.isFinite(sessionTtlHours) || sessionTtlHours <= 0) {
-    throw new Error('SESSION_TTL_HOURS must be a positive integer');
-  }
+  const sessionTtlHours = serverEnv.SESSION_TTL_HOURS;
 
   const roleMapping = {
-    admin: (process.env.OIDC_ROLE_ADMIN ?? 'homelab-admins').trim(),
-    operator: (process.env.OIDC_ROLE_OPERATOR ?? 'homelab-operators').trim(),
-    viewer: (process.env.OIDC_ROLE_VIEWER ?? 'homelab-viewers').trim(),
+    admin: serverEnv.OIDC_ROLE_ADMIN,
+    operator: serverEnv.OIDC_ROLE_OPERATOR,
+    viewer: serverEnv.OIDC_ROLE_VIEWER,
   };
   if (!roleMapping.admin || !roleMapping.operator || !roleMapping.viewer) {
     throw new Error('OIDC_ROLE_ADMIN, OIDC_ROLE_OPERATOR, and OIDC_ROLE_VIEWER must be non-empty');

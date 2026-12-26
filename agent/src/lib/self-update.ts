@@ -1,4 +1,5 @@
 import type Dockerode from 'dockerode';
+import { agentEnvEntry, agentImageVariables } from '../env';
 
 // The agent cannot replace its own container in-process: the stop kills this process and the replacement cannot bind the published port while the old one runs, so a short-lived helper container performs the swap.
 
@@ -48,8 +49,6 @@ export async function pullImage(docker: Dockerode, imageName: string): Promise<v
   });
 }
 
-const IMAGE_STAMPED_ENV = ['AGENT_VERSION', 'AGENT_SOURCE_HASH'];
-
 function buildContainerOptions(
   image: string,
   info: Dockerode.ContainerInspectInfo,
@@ -61,7 +60,7 @@ function buildContainerOptions(
     Image: image,
     // CI stamps these into the image. Carrying the old values would freeze
     // what the agent reports after an update.
-    Env: info.Config.Env?.filter((entry) => !IMAGE_STAMPED_ENV.some((name) => entry.startsWith(`${name}=`))),
+    Env: info.Config.Env?.filter((entry) => !agentImageVariables.some((name) => entry.startsWith(`${name}=`))),
     Cmd: info.Config.Cmd,
     Entrypoint: info.Config.Entrypoint,
     HostConfig: info.HostConfig,
@@ -210,10 +209,10 @@ export async function spawnUpdateHelper(
     Object.keys(info.NetworkSettings.Networks).map((network) => [network, {}]),
   );
   const env = [
-    `HLM_UPDATE_TARGET_IMAGE=${opts.targetImage}`,
-    `HLM_UPDATE_CONTAINER=${opts.containerName}`,
-    `HLM_UPDATE_AGENT_PORT=${opts.agentPort}`,
-    ...(opts.dockerHost ? [`DOCKER_HOST=${opts.dockerHost}`] : []),
+    agentEnvEntry('HLM_UPDATE_TARGET_IMAGE', opts.targetImage),
+    agentEnvEntry('HLM_UPDATE_CONTAINER', opts.containerName),
+    agentEnvEntry('HLM_UPDATE_AGENT_PORT', String(opts.agentPort)),
+    ...(opts.dockerHost ? [agentEnvEntry('DOCKER_HOST', opts.dockerHost)] : []),
   ];
   const helper = await docker.createContainer({
     Image: info.Image,

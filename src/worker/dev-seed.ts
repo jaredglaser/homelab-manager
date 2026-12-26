@@ -4,18 +4,14 @@ import type { JWK } from 'jose';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentKeypairsRepository } from '@/lib/database/repositories/agent-keypairs-repository';
+import { serverEnv } from '@/lib/config/env';
 import { loadMasterKeyring } from '@/lib/crypto/master-key';
 
 const DEV_AGENT_URL = 'http://localhost:9090';
 const DEV_HEALTH_CHECK_URL = 'http://hlm-agent:9090';
-const DEV_DEFAULT_HOST_NAME = 'localhost';
-const DEFAULT_PUBKEY_FILE = process.env.DEV_AGENT_PUBKEY_FILE || './data/dev-agent-pubkey.json';
+const DEFAULT_PUBKEY_FILE = serverEnv.DEV_AGENT_PUBKEY_FILE;
 const HEALTH_CHECK_ATTEMPTS = 5;
 const HEALTH_CHECK_DELAY_MS = 2000;
-
-function getDevHostName(): string {
-  return process.env.DEV_HOST_NAME || DEV_DEFAULT_HOST_NAME;
-}
 
 /**
  * Auto-seed a managed host + agent keypair for local development.
@@ -26,9 +22,9 @@ function getDevHostName(): string {
  * container can read it via AGENT_TRUSTED_PUBKEY_FILE.
  */
 export async function seedDevAgent(db: DatabaseClient): Promise<void> {
-  if (process.env.HOMELAB_DEV_SEED !== 'true') return;
+  if (!serverEnv.HOMELAB_DEV_SEED) return;
 
-  const devHostName = getDevHostName();
+  const devHostName = serverEnv.DEV_HOST_NAME;
   const pool = db.getPool();
   const hostRepo = new HostRepository(pool);
   const keyring = await loadMasterKeyring();

@@ -1,4 +1,5 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
+import { serverEnv } from '@/lib/config/env';
 import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 
 /**
@@ -8,7 +9,7 @@ import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox
  * (e.g. 192.168.1.50:9090) pass through unchanged.
  */
 export function resolveAgentUrl(url: string): string {
-  const dockerHost = process.env.WORKER_LOCALHOST_AGENT;
+  const dockerHost = serverEnv.WORKER_LOCALHOST_AGENT;
   if (!dockerHost) return url;
   return url.replace(/:\/\/(\[?::1\]?|localhost|127\.0\.0\.1):/, `://${dockerHost}:`);
 }

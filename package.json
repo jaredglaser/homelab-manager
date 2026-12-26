@@ -43,6 +43,7 @@
     "dev:local:logs:agent": "docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local.yml --profile management --profile oidc logs -f agent",
     "dev:local:logs:pocketid": "docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local.yml --profile oidc logs -f pocket-id",
     "icons:download": "bun scripts/download-icons.ts",
+    "env:example": "bun scripts/env-example.ts",
     "schema:download": "bun scripts/download-compose-schema.ts",
     "migrate-secrets": "bun run scripts/migrate-master-key.ts",
     "e2e:clean": "rm -rf .output .nitro .tanstack",

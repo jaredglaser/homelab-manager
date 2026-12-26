@@ -1,3 +1,4 @@
+import { serverEnv } from '@/lib/config/env';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 
 export type WatchdogRepo = Pick<DeployRepository, 'timeoutStuckDeploys' | 'notifyStackChange'>;
@@ -9,26 +10,13 @@ export interface DeployWatchdogConfig {
   thresholdMinutes: number;
 }
 
-const DEFAULT_INTERVAL_MS = 2 * 60 * 1000;
-const DEFAULT_THRESHOLD_MINUTES = 20;
 const FAILURE_ESCALATION_THRESHOLD = 3;
 
-/**
- * Defaults: 2 min interval / 20 min threshold (~1.3x the agent's 15-min
- * update budget: 10-min pull + 5-min up), so a legitimate image update
- * mid-pull is not false-failed by the watchdog.
- */
 export function loadDeployWatchdogConfig(): DeployWatchdogConfig {
   return {
-    intervalMs: parsePositiveInt(process.env.DEPLOY_WATCHDOG_INTERVAL_MS, DEFAULT_INTERVAL_MS),
-    thresholdMinutes: parsePositiveInt(process.env.DEPLOY_WATCHDOG_TIMEOUT_MINUTES, DEFAULT_THRESHOLD_MINUTES),
+    intervalMs: serverEnv.DEPLOY_WATCHDOG_INTERVAL_MS,
+    thresholdMinutes: serverEnv.DEPLOY_WATCHDOG_TIMEOUT_MINUTES,
   };
-}
-
-function parsePositiveInt(raw: string | undefined, fallback: number): number {
-  if (!raw) return fallback;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
 }
 
 /** Periodic sweep that fails deploys stuck in `in_progress` past the threshold. */

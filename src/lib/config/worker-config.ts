@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { serverEnv } from '@/lib/config/env';
 
 const WorkerConfigSchema = z.object({
   docker: z.object({
@@ -18,22 +19,19 @@ export type WorkerConfig = z.infer<typeof WorkerConfigSchema>;
 /**
  * Load and validate worker configuration from environment variables.
  *
- * Reads configuration values from process.env, applies defaults where needed,
- * and validates the result against the WorkerConfigSchema.
- *
  * @returns The validated worker configuration.
  * @throws {z.ZodError} If the configuration is invalid according to the schema.
  */
 export function loadWorkerConfig(): WorkerConfig {
   const config = {
     docker: {
-      enabled: process.env.WORKER_DOCKER_ENABLED === 'true',
+      enabled: serverEnv.WORKER_DOCKER_ENABLED,
     },
     collection: {
-      interval: parseInt(process.env.WORKER_COLLECTION_INTERVAL_MS || '1000', 10),
+      interval: serverEnv.WORKER_COLLECTION_INTERVAL_MS,
     },
     agents: {
-      allowInsecurePlaintext: process.env.WORKER_ALLOW_INSECURE_AGENTS === 'true',
+      allowInsecurePlaintext: serverEnv.WORKER_ALLOW_INSECURE_AGENTS,
     },
   };
 

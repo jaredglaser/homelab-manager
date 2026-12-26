@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { join } from 'node:path';
+import { serverEnv } from '@/lib/config/env';
 
 export const STACKS_REPO_NAME = 'stacks';
 
@@ -17,7 +18,7 @@ export type GitConfig = z.infer<typeof GitConfigSchema>;
  * @returns Validated git configuration
  */
 export function loadGitConfig(): GitConfig {
-  const reposDir = process.env.GIT_REPOS_DIR || '/data/repos';
+  const reposDir = serverEnv.GIT_REPOS_DIR;
   const repoPath = join(reposDir, `${STACKS_REPO_NAME}.git`);
 
   return GitConfigSchema.parse({ reposDir, repoName: STACKS_REPO_NAME, repoPath });

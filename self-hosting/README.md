@@ -209,7 +209,7 @@ These variables are set on each **agent** container (not on the dashboard or wor
 | `AGENT_TRUSTED_PUBKEY` or `AGENT_TRUSTED_PUBKEY_FILE` | - | Trusted Ed25519 public JWK the agent verifies request JWTs against. The generated .env carries this value and the compose references it via `${AGENT_TRUSTED_PUBKEY}`, so deploying the generated pair sets it for you. Set one of the two; if both are set, the `_FILE` variant wins. |
 | `AGENT_PORT` | `9090` | Port the agent listens on |
 | `DOCKER_HOST` | - | Docker endpoint (socket proxy recommended, e.g. `tcp://socket-proxy:2375`). Enables the Docker capability. |
-| `TLS_CERT_PATH` / `TLS_KEY_PATH` | - | Optional TLS for the agent's listener. Set both together. |
+| `TLS_CERT_PATH` / `TLS_KEY_PATH` | - | Where the agent reads its certificate and key. The generated compose file sets both. Keep them as they are, because the manager writes the certificate there. |
 
 ### Docker Monitoring
 

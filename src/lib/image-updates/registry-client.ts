@@ -8,6 +8,7 @@ import {
 } from './version';
 import type { ParsedVersionTag } from './version';
 import { BoundedCache } from '@/lib/bounded-cache';
+import { serverEnv } from '@/lib/config/env';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -29,23 +30,7 @@ const DEFAULT_ALLOWED_REGISTRIES = new Set([
   'lscr.io',
 ]);
 
-const REGISTRY_HOST_PATTERN = /^[a-z0-9][a-z0-9.-]*(?::\d{1,5})?$/;
-
-export function parseExtraRegistries(value: string | undefined): string[] {
-  if (value === undefined) return [];
-  const entries = value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-  return entries.map((entry) => {
-    if (!REGISTRY_HOST_PATTERN.test(entry.toLowerCase())) {
-      throw new Error(
-        'IMAGE_UPDATE_EXTRA_REGISTRIES entry "' + entry + '" is not a valid registry host. ' +
-          'Use comma-separated hostnames with an optional port, for example IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"',
-      );
-    }
-    return entry.toLowerCase();
-  });
-}
-
-const EXTRA_REGISTRIES = new Set(parseExtraRegistries(process.env.IMAGE_UPDATE_EXTRA_REGISTRIES));
+const EXTRA_REGISTRIES = new Set(serverEnv.IMAGE_UPDATE_EXTRA_REGISTRIES);
 
 export function isRegistryAllowed(registry: string, extraRegistries: ReadonlySet<string> = EXTRA_REGISTRIES): boolean {
   const host = registry.toLowerCase();

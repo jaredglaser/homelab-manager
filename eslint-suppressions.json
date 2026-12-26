@@ -2240,11 +2240,6 @@
       "count": 1
     }
   },
-  "src/lib/image-updates/refresher-config.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/lib/image-updates/registry-client.ts": {
     "@typescript-eslint/return-await": {
       "count": 4

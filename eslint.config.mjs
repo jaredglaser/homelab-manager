@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import js from '@eslint/js';
 import pluginQuery from '@tanstack/eslint-plugin-query';
 import pluginRouter from '@tanstack/eslint-plugin-router';
@@ -5,6 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 import { endpointAuthRule } from './scripts/eslint-rules/endpoint-auth.mjs';
+import { envListRule } from './scripts/eslint-rules/env-list.mjs';
 import { modalBusyRule } from './scripts/eslint-rules/modal-busy.mjs';
 import { sharedPgListenerRule } from './scripts/eslint-rules/shared-pg-listener.mjs';
 
@@ -282,6 +284,8 @@ const asErrors = (config) =>
 const MODAL_PRIMITIVE_MESSAGE =
   'Use the Dialog, AlertDialog or Sheet wrapper from @/components/ui, which requires busy (AGENTS.md#modal-busy). The Base UI primitive skips it.';
 
+const BUILD_VARIABLES = Object.keys(JSON.parse(readFileSync(new URL('./src/lib/config/build-env.json', import.meta.url), 'utf-8')));
+
 export default tseslint.config(
   {
     ignores: [
@@ -500,6 +504,7 @@ export default tseslint.config(
         rules: {
           'modal-busy': modalBusyRule,
           'endpoint-auth': endpointAuthRule,
+          'env-list': envListRule,
           'no-error-message-matching': noErrorMessageMatchingRule,
           'agent-error-code': agentErrorCodeRule,
           'no-overwide-union': noOverwideUnionRule,
@@ -548,6 +553,13 @@ export default tseslint.config(
     files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts', 'scripts/**/*.{ts,js,mjs}'],
     ignores: ['**/__tests__/**', 'src/lib/database/pg-listener.ts'],
     rules: { 'local/shared-pg-listener': 'error' },
+  },
+
+  // AGENTS.md#env-list.
+  {
+    files: ['src/**/*.{ts,tsx}', 'server/**/*.ts', 'agent/src/**/*.ts'],
+    ignores: ['**/__tests__/**', 'src/lib/test/**', 'agent/src/lib/env.ts'],
+    rules: { 'local/env-list': ['error', { buildVariables: BUILD_VARIABLES }] },
   },
 
   // A stale eslint-disable is enforcement that reads as done, so it fails the build instead of warning.
