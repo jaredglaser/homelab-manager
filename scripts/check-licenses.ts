@@ -72,7 +72,7 @@ function installedLicenses(dir: string): LicenseList {
   return parseLicenseList(run.stdout.toString());
 }
 
-if ((import.meta as ImportMeta & { main?: boolean }).main) {
+if (import.meta.main) {
   const root = path.resolve(import.meta.dirname, '..');
   const report: Record<string, LicenseList> = {};
   for (const [name, dir] of [['app', root], ['agent', path.join(root, 'agent')]] as const) {
