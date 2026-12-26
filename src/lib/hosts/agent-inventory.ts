@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types';
 import type { HostCapabilities, ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { HostProbeFailureCode } from '@/lib/errors/host-failure-copy';
-import type { UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 
 /** The wire schema reads its members from this list: a status it rejects drops the client's whole snapshot. */
 export const AGENT_INVENTORY_STATUSES = [
@@ -29,8 +28,8 @@ export interface AgentInventoryFailure {
   message: string;
 }
 
-// Rejecting an unknown code would drop the whole snapshot, every host in it included. updateFailureMessage has a text for one.
-const zUpdateFailureCode = z.custom<UpdateFailureCode>((value) => typeof value === 'string');
+// An unknown code must not drop the whole snapshot, every host in it included: updateFailureMessage has a text for one.
+const zUpdateFailureCode = z.string();
 
 /** Also the JSONB stored on the host row, so a change must still read rows an older build wrote. */
 export const zAgentUpdateResult = z.union([
