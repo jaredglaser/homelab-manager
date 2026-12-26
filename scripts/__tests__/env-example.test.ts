@@ -9,12 +9,15 @@ const example = readFileSync(join(root, '.env.example'), 'utf-8');
 const namesIn = (path: string, pattern: RegExp) => [...readFileSync(join(root, path), 'utf-8').matchAll(pattern)].map(([, name]) => name);
 
 const setByOurCode = new Set([
-  ...namesIn('agent/Dockerfile', /^ENV ([A-Z0-9_]+)=\$\{\1\}$/gm),
-  ...namesIn('agent/src/lib/self-update.ts', /`(HLM_UPDATE_[A-Z0-9_]+)=\$\{/g),
+  ...['Dockerfile', 'agent/Dockerfile'].flatMap((path) => namesIn(path, /^ARG ([A-Z0-9_]+)(?:=.*)?\nENV \1=\$\{\1\}$/gm)),
+  ...namesIn('package.json', /\b(VITE_[A-Z0-9_]+)=/g),
+  ...namesIn('agent/src/lib/self-update.ts', /^\s*`(HLM_UPDATE_[A-Z0-9_]+)=\$\{/gm),
 ]);
 
 const internalList: Record<string, string> = {
   AUTH_ENABLED: 'removed, read only so startup can refuse it',
+  BASE_URL: 'set by Vite',
+  DEV: 'set by Vite',
   TMPDIR: 'set by the operating system',
 };
 
@@ -25,8 +28,7 @@ interface EnvRead {
 
 function envReads(path: string, text: string): EnvRead[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  // Vite replaces import.meta.env when it builds the app, so no setting on a running install reaches it.
-  const isEnv = (node?: ts.Node) => node !== undefined && /(?:^|(?<!^import\.meta)\.)env$/.test(node.getText(source));
+  const isEnv = (node?: ts.Node) => node !== undefined && /(?:^|\.)env$/.test(node.getText(source));
   const reads: EnvRead[] = [];
   const add = (key: ts.Node) => {
     if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && /^[A-Z][A-Z0-9_]*$/.test(key.text)) reads.push({ name: key.text, path });
@@ -63,16 +65,14 @@ describe('.env.example', () => {
     "process.env['SOME_NAME']",
     'Bun.env.SOME_NAME',
     'Bun.env["SOME_NAME"]',
+    'import.meta.env.SOME_NAME',
+    "import.meta.env['SOME_NAME']",
     'function load(env = process.env) { return env.SOME_NAME; }',
     "function load(env = process.env) { return env['SOME_NAME']; }",
     'deps.env.SOME_NAME',
     'const { SOME_NAME: value } = process.env;',
   ])('the scan finds the name in %s', (code) => {
     expect(envReads('a.ts', code)).toEqual([{ name: 'SOME_NAME', path: 'a.ts' }]);
-  });
-
-  test.each(['import.meta.env.SOME_NAME', "import.meta.env['SOME_NAME']"])('the scan skips %s, which is fixed at build time', (code) => {
-    expect(envReads('a.ts', code)).toEqual([]);
   });
 
   test('a constant in brackets is not taken for the name of a variable', () => {
