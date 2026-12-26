@@ -2,7 +2,8 @@ export type EnvSource = Record<string, string | undefined>;
 
 interface EnvReader<T> {
   default?: string;
-  parse: (raw: string | undefined) => T;
+  /** `fallback` is the entry's own default, or empty when it has none. */
+  parse: (raw: string | undefined, fallback: string) => T;
 }
 
 export interface EnvFileEntry {
@@ -27,19 +28,22 @@ export type EnvValues<S extends Record<string, EnvSpec>> = { readonly [K in keyo
 export const optional = { parse: (raw: string | undefined) => raw };
 
 /** An empty value counts as unset. */
-export const text = (fallback: string) => ({ default: fallback, parse: (raw: string | undefined) => raw || fallback });
+export const text = (raw: string | undefined, fallback: string) => raw || fallback;
 
 /** An empty value is kept, so it does not fall back to the default. */
-export const textOrEmpty = (fallback: string) => ({ default: fallback, parse: (raw: string | undefined) => raw ?? fallback });
+export const textOrEmpty = (raw: string | undefined, fallback: string) => raw ?? fallback;
 
 /** Each property parses its variable on every read, so an invalid value fails where it is used and not at import. */
 export function readEnv<S extends Record<string, EnvSpec>>(specs: S, source: () => EnvSource = () => process.env): EnvValues<S> {
   const values = {};
   for (const [name, spec] of Object.entries(specs)) {
-    Object.defineProperty(values, name, { enumerable: true, get: () => spec.parse(source()[name]) });
+    Object.defineProperty(values, name, { enumerable: true, get: () => spec.parse(source()[name], spec.default ?? '') });
   }
   return values as EnvValues<S>;
 }
 
-/** The whole environment, for a child process or a scan by name pattern. */
+/** The whole environment, to spread into that of a child process. */
 export const wholeEnv = (): EnvSource => ({ ...process.env });
+
+/** For names that are only known at runtime, such as MASTER_KEY_v2. */
+export const envEntriesStartingWith = (prefix: string) => Object.entries(process.env).filter(([name]) => name.startsWith(prefix));

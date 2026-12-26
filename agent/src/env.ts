@@ -16,7 +16,7 @@ export const agentEnvSpecs = {
     comment: "The manager's public key the agent trusts, inline or as a path to a file. Set one of the two. The Add Docker host dialog fills it in.",
   },
   AGENT_TRUSTED_PUBKEY_FILE: { ...operator, ...optional, example: '/run/secrets/agent-pubkey.json' },
-  AGENT_PORT: { ...operator, ...text('9090'), comment: 'Port the agent listens on. Defaults to {default}.' },
+  AGENT_PORT: { ...operator, default: '9090', parse: text, comment: 'Port the agent listens on. Defaults to {default}.' },
   DOCKER_HOST: {
     ...operator,
     ...optional,
@@ -38,21 +38,23 @@ export const agentEnvSpecs = {
   },
   AGENT_CONTAINER_NAME: {
     ...operator,
-    ...textOrEmpty('hlm-agent'),
+    default: 'hlm-agent',
+    parse: textOrEmpty,
     comment: "The agent's own container name, used when it updates itself. Defaults to {default}. Change it only if you renamed the container.",
   },
   STACKS_DIR: {
     ...operator,
-    ...text('/opt/homelab-manager/stacks'),
+    default: '/opt/homelab-manager/stacks',
+    parse: text,
     comment: 'Where stack files live inside the agent container. Defaults to {default}. To move them on the host, change HLM_STACKS_DIR instead.',
   },
 
   AGENT_VERSION: { setBy: 'image', ...optional },
   AGENT_SOURCE_HASH: { setBy: 'image', ...optional },
   HLM_UPDATE_TARGET_IMAGE: { setBy: 'updater', ...optional },
-  HLM_UPDATE_CONTAINER: { setBy: 'updater', ...textOrEmpty('hlm-agent') },
-  HLM_UPDATE_AGENT_PORT: { setBy: 'updater', default: '9090', parse: (raw: string | undefined) => Number(raw ?? 9090) },
-  TMPDIR: { setBy: 'system', ...textOrEmpty('/tmp') },
+  HLM_UPDATE_CONTAINER: { setBy: 'updater', default: 'hlm-agent', parse: textOrEmpty },
+  HLM_UPDATE_AGENT_PORT: { setBy: 'updater', default: '9090', parse: (raw: string | undefined, fallback: string) => Number(raw ?? fallback) },
+  TMPDIR: { setBy: 'system', default: '/tmp', parse: textOrEmpty },
 } satisfies Record<string, EnvSpec>;
 
 export const agentEnv = readEnv(agentEnvSpecs);

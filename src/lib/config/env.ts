@@ -1,37 +1,34 @@
 import '@tanstack/react-start/server-only';
-import { optional, readEnv, text, type EnvFileEntry, type EnvSpec } from '@homelab-manager/agent/lib/env';
+// The dev server cannot resolve the @homelab-manager/agent alias, and it loads this file for every page.
+// eslint-disable-next-line @typescript-eslint/no-restricted-imports
+import { envEntriesStartingWith, optional, readEnv, text, type EnvFileEntry, type EnvSpec } from '../../../agent/src/lib/env';
 
 const operator = { setBy: 'operator', active: true } as const;
 const operatorCommented = { setBy: 'operator' } as const;
 const developer = { setBy: 'developer' } as const;
 
-const isExactlyTrue = (raw: string | undefined) => raw === 'true';
+const isExactlyTrue = (raw: string | undefined, fallback: string) => (raw ?? fallback) === 'true';
 
-const leadingInteger = (fallback: string) => ({ default: fallback, parse: (raw: string | undefined) => parseInt(raw || fallback, 10) });
+const leadingInteger = (raw: string | undefined, fallback: string) => parseInt(raw || fallback, 10);
 
-const trimmedOrEmpty = (fallback: string) => ({ default: fallback, parse: (raw: string | undefined) => (raw ?? fallback).trim() });
+const trimmedOrEmpty = (raw: string | undefined, fallback: string) => (raw ?? fallback).trim();
 
-const booleanOrDefault = (fallback: boolean) => ({
-  default: String(fallback),
-  parse: (raw: string | undefined) => {
-    const normalized = raw?.trim().toLowerCase();
-    if (normalized === 'true' || normalized === '1') return true;
-    if (normalized === 'false' || normalized === '0') return false;
-    return fallback;
-  },
-});
+function booleanOrDefault(raw: string | undefined, fallback: string): boolean {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'false' || normalized === '0') return false;
+  return fallback === 'true';
+}
 
-const positiveIntegerOrDefault = (fallback: number) => ({
-  default: String(fallback),
-  parse: (raw: string | undefined) => {
-    const n = Number(raw || fallback);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
-  },
-});
+function positiveIntegerOrDefault(raw: string | undefined, fallback: string): number {
+  const n = Number(raw || fallback);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number(fallback);
+}
 
-function sessionTtlHours(raw = '8'): number {
-  const hours = Number.parseInt(raw, 10);
-  if (!/^\d+$/.test(raw) || !Number.isFinite(hours) || hours <= 0) {
+function sessionTtlHours(raw: string | undefined, fallback: string): number {
+  const value = raw ?? fallback;
+  const hours = Number.parseInt(value, 10);
+  if (!/^\d+$/.test(value) || !Number.isFinite(hours) || hours <= 0) {
     throw new Error('SESSION_TTL_HOURS must be a positive integer');
   }
   return hours;
@@ -39,11 +36,10 @@ function sessionTtlHours(raw = '8'): number {
 
 export const DEFAULT_REFRESH_INTERVAL_MS = 12 * 60 * 60_000;
 
-function refreshIntervalMs(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_REFRESH_INTERVAL_MS;
-  const parsed = Number(raw);
+function refreshIntervalMs(raw: string | undefined, fallback: string): number {
+  const parsed = Number(raw ?? fallback);
   if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new Error(`IMAGE_UPDATE_REFRESH_INTERVAL_MS must be a positive integer number of milliseconds, got "${raw}".`);
+    throw new Error(`IMAGE_UPDATE_REFRESH_INTERVAL_MS must be a positive integer number of milliseconds, got "${raw ?? fallback}".`);
   }
   return parsed;
 }
@@ -65,24 +61,25 @@ function extraRegistries(raw = ''): string[] {
 
 /** Every variable the web server and the worker read. .env.example is generated from this and agent/src/env.ts, in this order: run `bun run env:example`. */
 export const serverEnvSpecs = {
-  POSTGRES_HOST: { ...operator, section: 'postgres', ...text('localhost') },
-  POSTGRES_PORT: { ...operator, section: 'postgres', ...leadingInteger('5432') },
-  POSTGRES_DB: { ...operator, section: 'postgres', ...text('homelab') },
-  POSTGRES_USER: { ...operator, section: 'postgres', ...text('homelab') },
-  POSTGRES_PASSWORD: { ...operator, section: 'postgres', ...text(''), example: 'changeme' },
+  POSTGRES_HOST: { ...operator, section: 'postgres', default: 'localhost', parse: text },
+  POSTGRES_PORT: { ...operator, section: 'postgres', default: '5432', parse: leadingInteger },
+  POSTGRES_DB: { ...operator, section: 'postgres', default: 'homelab', parse: text },
+  POSTGRES_USER: { ...operator, section: 'postgres', default: 'homelab', parse: text },
+  POSTGRES_PASSWORD: { ...operator, section: 'postgres', default: '', parse: text, example: 'changeme' },
   POSTGRES_SSL: { ...operator, section: 'postgres', default: 'false', parse: isExactlyTrue },
   POSTGRES_SSL_REJECT_UNAUTHORIZED: {
     ...operator,
     section: 'postgres',
-    ...booleanOrDefault(true),
+    default: 'true',
+    parse: booleanOrDefault,
     comment: `Verify the PostgreSQL server's TLS certificate when POSTGRES_SSL is enabled.
 Defaults to "{default}". Set to "false" ONLY for self-signed certificates: this
 disables chain validation and exposes the connection to MITM attacks.`,
   },
-  POSTGRES_POOL_SIZE: { ...operator, section: 'postgres', ...leadingInteger('10') },
+  POSTGRES_POOL_SIZE: { ...operator, section: 'postgres', default: '10', parse: leadingInteger },
 
   WORKER_DOCKER_ENABLED: { ...operator, section: 'worker', default: 'false', parse: isExactlyTrue, example: 'true' },
-  WORKER_COLLECTION_INTERVAL_MS: { ...operator, section: 'worker', ...leadingInteger('1000') },
+  WORKER_COLLECTION_INTERVAL_MS: { ...operator, section: 'worker', default: '1000', parse: leadingInteger },
   WORKER_LOCALHOST_AGENT: {
     ...operatorCommented,
     section: 'worker',
@@ -102,7 +99,7 @@ from agents whose URL is plain http://. Production agents flip to https
 after TLS provisioning; the worker skips http:// hosts without this.`,
   },
 
-  GIT_REPOS_DIR: { ...operator, section: 'stacks', ...text('/data/repos'), example: './data/repos' },
+  GIT_REPOS_DIR: { ...operator, section: 'stacks', default: '/data/repos', parse: text, example: './data/repos' },
   IMAGE_UPDATE_EXTRA_REGISTRIES: {
     ...operatorCommented,
     section: 'stacks',
@@ -129,11 +126,12 @@ panel reads then fall back to the default interval.`,
   DEPLOY_WATCHDOG_INTERVAL_MS: {
     ...operatorCommented,
     section: 'stacks',
-    ...positiveIntegerOrDefault(120_000),
+    default: '120000',
+    parse: positiveIntegerOrDefault,
     comment: 'Deploy watchdog: fails deploys stuck in "in_progress" past the threshold.',
   },
   // Above the agent's 15 minute update budget (10 minute pull and 5 minute up), so an image update still pulling is not failed.
-  DEPLOY_WATCHDOG_TIMEOUT_MINUTES: { ...operatorCommented, section: 'stacks', ...positiveIntegerOrDefault(20) },
+  DEPLOY_WATCHDOG_TIMEOUT_MINUTES: { ...operatorCommented, section: 'stacks', default: '20', parse: positiveIntegerOrDefault },
 
   MASTER_KEY: {
     ...operator,
@@ -159,13 +157,15 @@ Enabled by docker-compose.local.yml; leave disabled here to avoid accidental pro
   DEV_HOST_NAME: {
     ...developer,
     section: 'devSeed',
-    ...text('localhost'),
+    default: 'localhost',
+    parse: text,
     comment: "Name the seeder gives the host. Defaults to {default}. It must equal the agent's AGENT_HOST_NAME, which docker-compose.local.yml sets to localhost.",
   },
   DEV_AGENT_PUBKEY_FILE: {
     ...developer,
     section: 'devSeed',
-    ...text('./data/dev-agent-pubkey.json'),
+    default: './data/dev-agent-pubkey.json',
+    parse: text,
     comment: "Where the seeder writes the agent's public key. Defaults to {default}. The local agent reads that file, so if you change this, change AGENT_TRUSTED_PUBKEY_FILE and its mount in docker-compose.local.yml to match.",
   },
 
@@ -186,12 +186,14 @@ seeder has run. Remove this line in production and configure OIDC below.`,
   OIDC_CLIENT_SECRET: { ...operatorCommented, section: 'oidc', ...optional, example: 'replace-with-client-secret' },
   OIDC_REDIRECT_URI: { ...operatorCommented, section: 'oidc', ...optional, example: 'http://localhost:3000/api/auth/callback' },
   SESSION_TTL_HOURS: { ...operator, section: 'session', default: '8', parse: sessionTtlHours },
-  OIDC_ROLE_ADMIN: { ...operator, section: 'roles', ...trimmedOrEmpty('homelab-admins') },
-  OIDC_ROLE_OPERATOR: { ...operator, section: 'roles', ...trimmedOrEmpty('homelab-operators') },
-  OIDC_ROLE_VIEWER: { ...operator, section: 'roles', ...trimmedOrEmpty('homelab-viewers') },
+  OIDC_ROLE_ADMIN: { ...operator, section: 'roles', default: 'homelab-admins', parse: trimmedOrEmpty },
+  OIDC_ROLE_OPERATOR: { ...operator, section: 'roles', default: 'homelab-operators', parse: trimmedOrEmpty },
+  OIDC_ROLE_VIEWER: { ...operator, section: 'roles', default: 'homelab-viewers', parse: trimmedOrEmpty },
 } satisfies Record<string, EnvSpec>;
 
 export const serverEnv = readEnv(serverEnvSpecs);
+
+export const masterKeyEntries = () => envEntriesStartingWith('MASTER_KEY');
 
 /** Lines .env.example needs for variables no code reads by name: the compose files read them, or master-key.ts finds them by pattern. */
 export const otherEnvFileEntries: Record<string, EnvFileEntry> = {
