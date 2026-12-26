@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { DOCKER_ENTITIES } from '@/lib/mock/entities';
-import { logsTopic } from '@/lib/mux/protocol';
+import { logsTopic, type MuxEventKind } from '@/lib/mux/protocol';
 
 const container = DOCKER_ENTITIES.find((entity) => entity.containerName === 'nginx-proxy');
 if (!container) throw new Error('nginx-proxy is not a mock container');
@@ -9,9 +9,11 @@ const TOPIC = logsTopic(container.host, container.containerId);
 
 const MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
 
+type MockFrameKind = Exclude<MuxEventKind, 'dropped'>;
+
 type MockWindow = Window & {
   __mockMuxTopicErrors?: string[];
-  __mockMux: { emit(topic: string, kind: string, payload: unknown): void; close(): void };
+  __mockMux: { emit(topic: string, kind: MockFrameKind, payload: unknown): void; close(): void };
 };
 
 async function openLogs(page: Page) {
@@ -25,7 +27,7 @@ async function openLogs(page: Page) {
   return { dialog, rows: dialog.locator('.xterm-rows > div'), strip: dialog.getByRole('alert') };
 }
 
-async function send(page: Page, kind: string, payload: unknown = {}): Promise<void> {
+async function send(page: Page, kind: MockFrameKind, payload: unknown = {}): Promise<void> {
   await page.evaluate(([topic, name, body]) => {
     (window as unknown as MockWindow).__mockMux.emit(topic, name, body);
   }, [TOPIC, kind, payload] as const);
