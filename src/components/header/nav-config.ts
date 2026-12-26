@@ -7,7 +7,7 @@ import {
   preloadDockerStats, preloadZFSStats, preloadProxmoxStats,
 } from '@/lib/constants/preload-queries'
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { listStacks } from '@/data/stacks/functions'
+import { loadStacks } from '@/components/stacks/stacks-query'
 import type { SettingsSectionId } from '@/lib/constants/settings-sections'
 
 export type { SettingsSectionId }
@@ -57,7 +57,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDescriptor[] = [
 
 const PREFETCH_CONFIG: Partial<Record<RouteKey, { queryKey: readonly string[]; queryFn: () => Promise<unknown> }>> = {
   '/docker': { queryKey: [...DOCKER_PRELOAD_KEY], queryFn: () => preloadDockerStats() },
-  '/stacks': { queryKey: [...STACKS_QUERY_KEY], queryFn: () => listStacks() },
+  '/stacks': { queryKey: [...STACKS_QUERY_KEY], queryFn: loadStacks },
   '/zfs': { queryKey: [...ZFS_PRELOAD_KEY], queryFn: preloadZFSStats },
   '/proxmox': { queryKey: [...PROXMOX_PRELOAD_KEY], queryFn: preloadProxmoxStats },
 }

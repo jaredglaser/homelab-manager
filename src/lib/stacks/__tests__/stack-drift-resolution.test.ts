@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
@@ -10,6 +10,8 @@ import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
 
 const AGENT_COMPOSE = 'services:\n  plex:\n    image: plex:host-only\n';
@@ -25,13 +27,8 @@ let latestDeploys: DeployRecord[] = [];
 let agentConstructions = 0;
 let privateKeyDecrypts = 0;
 
-mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({ ...real, 
-  databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => ({}) }) },
-}));
 
-mockModule<typeof import('@/lib/config/database-config')>('@/lib/config/database-config', (real) => ({ ...real, 
-  loadDatabaseConfig: () => ({}),
-}));
+mockStacksRepositoryRecord();
 
 mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/lib/database/repositories/deploy-repository', (real) => ({ ...real, 
   DeployRepository: class {
@@ -128,6 +125,7 @@ describe('resolveStackDriftItem', () => {
       Promise.resolve({ stack: 'plex', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' });
     teardownResponse = () => Promise.resolve({ success: true, logs: 'down' });
 
+    resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'drift-resolve-'));
     repoPath = join(testDir, 'test.git');
     await initBareRepo(repoPath);
@@ -277,6 +275,24 @@ describe('resolveStackDriftItem', () => {
 
       expect(events).toEqual(['inventory', 'compose']);
       expect(await recoveryFiles()).toEqual([]);
+    });
+
+    test('storage that drops out after the scan aborts before teardown', async () => {
+      composeResponse = () => {
+        renameSync(repoPath, `${repoPath}.away`);
+        return Promise.resolve({ stack: 'grafana', composeContent: AGENT_COMPOSE, composeHash: 'agent-hash' });
+      };
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+
+      const refusal = await resolveStackDriftItem({
+        host: 'alpha', stack: 'grafana', kind: 'untracked', resolution: 'remove',
+      }).catch((err: unknown) => err);
+      expect(refusal).toMatchObject({ code: 'stacks_repository_missing', message: STACKS_ACTION_REFUSED_MESSAGE });
+      errorSpy.mockRestore();
+
+      expect(events).toEqual(['inventory', 'compose']);
+      expect(existsSync(repoPath)).toBe(false);
     });
 
     test('a failed archive commit aborts before teardown', async () => {

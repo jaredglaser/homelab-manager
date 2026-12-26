@@ -3,8 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import git from 'isomorphic-git';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { initBareRepo, commitFiles } from '@/lib/git/repo';
 import { handleInfoRefs, handleUploadPack, handleReceivePack, getHeadOid } from '../git-server';
+
+mockStacksRepositoryRecord();
 
 describe('handleInfoRefs', () => {
   let testDir: string;
@@ -46,6 +49,17 @@ describe('handleInfoRefs', () => {
 
     const contentType = response.headers.get('Content-Type');
     expect(contentType).toBe('application/x-git-receive-pack-advertisement');
+  });
+
+  it('serves and receives a repository that another user owns', async () => {
+    process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+    try {
+      for (const service of ['git-upload-pack', 'git-receive-pack']) {
+        expect((await handleInfoRefs(repoPath, service)).status).toBe(200);
+      }
+    } finally {
+      delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    }
   });
 
   it('should return 400 for invalid service', async () => {
@@ -129,7 +143,9 @@ describe('handleReceivePack', () => {
 
   beforeEach(async () => {
     testDir = mkdtempSync(join(getTestTmpDir(), 'git-receive-'));
-    repoPath = join(testDir, 'test.git');
+    repoPath = join(testDir, 'stacks.git');
+    process.env.GIT_REPOS_DIR = testDir;
+    resetRecordedRepository();
     await initBareRepo(repoPath);
     await commitFiles(repoPath, () => ({
       files: [{ path: 'test.txt', content: 'hello' }],
@@ -140,6 +156,7 @@ describe('handleReceivePack', () => {
 
   afterEach(() => {
     rmSync(testDir, { recursive: true, force: true });
+    delete process.env.GIT_REPOS_DIR;
   });
 
   it('should return 500 for empty request body', async () => {
@@ -149,7 +166,7 @@ describe('handleReceivePack', () => {
       },
     });
 
-    const { response } = await handleReceivePack(repoPath, body);
+    const { response } = await handleReceivePack(body);
     expect(response.status).toBe(500);
   });
 
@@ -161,7 +178,9 @@ describe('request body size limit', () => {
 
   beforeEach(async () => {
     testDir = mkdtempSync(join(getTestTmpDir(), 'git-size-'));
-    repoPath = join(testDir, 'test.git');
+    repoPath = join(testDir, 'stacks.git');
+    process.env.GIT_REPOS_DIR = testDir;
+    resetRecordedRepository();
     await initBareRepo(repoPath);
     await commitFiles(repoPath, () => ({
       files: [{ path: 'test.txt', content: 'hello' }],
@@ -172,6 +191,7 @@ describe('request body size limit', () => {
 
   afterEach(() => {
     rmSync(testDir, { recursive: true, force: true });
+    delete process.env.GIT_REPOS_DIR;
   });
 
   it('should return 413 when request body exceeds MAX_GIT_BODY_SIZE', async () => {
@@ -191,7 +211,7 @@ describe('request body size limit', () => {
       },
     });
 
-    const { response } = await handleReceivePack(repoPath, body);
+    const { response } = await handleReceivePack(body);
     expect(response.status).toBe(413);
     expect(await response.text()).toBe('Payload too large');
   });

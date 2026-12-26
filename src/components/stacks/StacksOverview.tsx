@@ -3,16 +3,22 @@ import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Server, Layers, Plus } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useStackListContext, useStackStatusContext } from '@/components/stacks/stacks-context'
+import { useStackStatusContext } from '@/components/stacks/stacks-context'
 import CreateStackDialog from '@/components/stacks/CreateStackDialog'
 import StackDriftSummary from '@/components/stacks/StackDriftSummary'
 import { createStack, scanDrift } from '@/data/stacks/functions'
 import { useCanWrite } from '@/hooks/useAuth'
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { STACK_CREATE_FAILED_MESSAGE, STACK_NAME_TAKEN_MESSAGE, serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
+import { retryUnlessRefused } from '@/lib/errors/tagged-server-error'
+import type { StackSummary } from '@/types/stacks'
 
-export default function StacksOverview() {
-  const { stacks, hosts, isLoading } = useStackListContext()
+interface StacksOverviewProps {
+  stacks: StackSummary[]
+  hosts: string[]
+}
+
+export default function StacksOverview({ stacks, hosts }: Readonly<StacksOverviewProps>) {
   const { statusMap } = useStackStatusContext()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -26,6 +32,7 @@ export default function StacksOverview() {
     // Each scan fans out an HTTP call per docker host, so keep the result warm
     // across route swaps; Refresh forces a fresh scan.
     staleTime: 60_000,
+    retry: retryUnlessRefused,
     refetchOnWindowFocus: false,
     enabled: canWrite,
   })
@@ -65,6 +72,11 @@ export default function StacksOverview() {
     }))
   }
 
+  function refresh() {
+    void refetchDrift()
+    void queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
+  }
+
   function openDialog() {
     setDialogOpen(true)
   }
@@ -83,17 +95,9 @@ export default function StacksOverview() {
     <StackDriftSummary
       report={driftReport}
       isLoading={driftLoading}
-      onRefresh={() => { void refetchDrift() }}
+      onRefresh={refresh}
     />
   ) : null
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64 opacity-50">
-        <p className="text-sm">Loading stacks...</p>
-      </div>
-    )
-  }
 
   if (stacks.length === 0) {
     return (

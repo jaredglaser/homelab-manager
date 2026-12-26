@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { initBareRepo, commitFiles } from '@/lib/git/repo';
 import * as gitConfig from '@/lib/config/git-config';
 import { createStackRepoWriter } from '@/lib/deploy/stack-repo-writer';
+
+mockStacksRepositoryRecord();
 
 const MANIFEST_WITH_PLEX = `stacks:
   plex:
@@ -26,6 +29,7 @@ describe('createStackRepoWriter', () => {
   let loadGitConfigSpy: ReturnType<typeof spyOn>;
 
   beforeEach(async () => {
+    resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'stack-repo-writer-'));
     repoPath = join(testDir, 'stacks.git');
     await initBareRepo(repoPath);

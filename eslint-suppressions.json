@@ -2165,11 +2165,6 @@
       "count": 1
     }
   },
-  "src/lib/git/repo.ts": {
-    "@typescript-eslint/return-await": {
-      "count": 1
-    }
-  },
   "src/lib/health/__tests__/health-handler.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
@@ -2521,7 +2516,7 @@
       "count": 15
     },
     "@typescript-eslint/consistent-type-imports": {
-      "count": 10
+      "count": 8
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 2
@@ -2546,13 +2541,13 @@
       "count": 10
     },
     "@typescript-eslint/consistent-type-imports": {
-      "count": 8
+      "count": 7
     },
     "@typescript-eslint/no-unsafe-call": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/return-await": {
       "count": 1
@@ -2901,18 +2896,13 @@
   },
   "src/routes/api/__tests__/git-route.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 10
+      "count": 9
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    }
-  },
-  "src/routes/api/git.$.ts": {
-    "@typescript-eslint/return-await": {
-      "count": 2
     }
   },
   "src/routes/docker.$containerId.tsx": {
