@@ -8,7 +8,7 @@
 import git from 'isomorphic-git';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { withRepoLock } from '@/lib/git/repo';
+import { changeStacksRepository } from '@/lib/git/stacks-repository';
 
 const VALID_SERVICES = ['git-upload-pack', 'git-receive-pack'] as const;
 
@@ -30,7 +30,7 @@ export async function handleInfoRefs(
     return new Response('Invalid service', { status: 400 });
   }
 
-  const { stdout, stderr, exitCode } = await spawnGit([service, '--stateless-rpc', '--advertise-refs', repoPath]);
+  const { stdout, stderr, exitCode } = await spawnGit([service.replace('git-', ''), '--stateless-rpc', '--advertise-refs'], repoPath);
 
   if (exitCode !== 0) {
     console.error(`[GitServer] ${service} --advertise-refs failed:`, stderr);
@@ -63,7 +63,8 @@ export async function handleUploadPack(
   repoPath: string,
   body: ReadableStream<Uint8Array> | null,
 ): Promise<Response> {
-  return runGitService('git-upload-pack', repoPath, body);
+  const input = await readBody(body);
+  return input ? runGitService('git-upload-pack', repoPath, input) : payloadTooLarge();
 }
 
 export interface ReceivePackResult {
@@ -82,13 +83,13 @@ export interface ReceivePackResult {
  * the lock lets a concurrent push's ref update bleed in: a rejected non-ff push
  * would otherwise inherit the other push's newHead and re-trigger its deploy.
  */
-export async function handleReceivePack(
-  repoPath: string,
-  body: ReadableStream<Uint8Array> | null,
-): Promise<ReceivePackResult> {
-  return withRepoLock(repoPath, async () => {
+export async function handleReceivePack(body: ReadableStream<Uint8Array> | null): Promise<ReceivePackResult> {
+  // Read before the lock: the repository is checked when the lock is taken, and an upload can take minutes.
+  const input = await readBody(body);
+  if (!input) return { response: payloadTooLarge(), oldHead: null, newHead: null };
+  return changeStacksRepository(async (repoPath) => {
     const oldHead = await getHeadOid(repoPath);
-    const response = await runGitService('git-receive-pack', repoPath, body);
+    const response = await runGitService('git-receive-pack', repoPath, input);
     const newHead = await getHeadOid(repoPath);
     return { response, oldHead, newHead };
   });
@@ -110,22 +111,26 @@ export async function getHeadOid(repoPath: string): Promise<string | null> {
   }
 }
 
+/** Null when the body cannot be read, which in practice means it is over the size limit. */
+async function readBody(body: ReadableStream<Uint8Array> | null): Promise<Buffer | null> {
+  if (!body) return Buffer.alloc(0);
+  try {
+    return await streamToBuffer(body);
+  } catch {
+    return null;
+  }
+}
+
+function payloadTooLarge(): Response {
+  return new Response('Payload too large', { status: 413 });
+}
+
 async function runGitService(
   service: string,
   repoPath: string,
-  body: ReadableStream<Uint8Array> | null,
+  input: Buffer,
 ): Promise<Response> {
-  let stdinBuffer: Buffer | undefined;
-  try {
-    stdinBuffer = body ? await streamToBuffer(body) : undefined;
-  } catch {
-    return new Response('Payload too large', { status: 413 });
-  }
-
-  const { stdout, stderr, exitCode } = await spawnGit(
-    [service, '--stateless-rpc', repoPath],
-    stdinBuffer,
-  );
+  const { stdout, stderr, exitCode } = await spawnGit([service.replace('git-', ''), '--stateless-rpc'], repoPath, input);
 
   if (exitCode !== 0) {
     console.error(`[GitServer] ${service} failed (exit ${exitCode}):`, stderr);
@@ -144,10 +149,12 @@ async function runGitService(
 /** Spawn a git process and collect stdout/stderr. Works in both Bun and Node.js. */
 function spawnGit(
   args: string[],
+  repoPath: string,
   stdinData?: Buffer,
 ): Promise<{ stdout: ArrayBuffer; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
-    const proc = spawn(args[0], args.slice(1));
+    // git refuses a repository owned by another user, which a restored clone or backup often is.
+    const proc = spawn('git', ['-c', `safe.directory=${repoPath}`, ...args, repoPath]);
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];

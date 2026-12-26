@@ -468,7 +468,7 @@ describe('subscribe: stream reconnect', () => {
       eventsEmitter.emit('error', new Error('disconnect'));
       await waitForCondition(() => (console.error as ReturnType<typeof mock>).mock.calls.length > 0);
 
-      for (const cb of timerCallbacks) {
+      for (const cb of [...timerCallbacks]) {
         await (cb as () => Promise<void> | void)();
       }
 
@@ -847,8 +847,7 @@ describe('subscribe: error handling', () => {
     unsub();
 
     expect(console.error).toHaveBeenCalled();
-    // Still sends init (empty) since the subscribe continues after the error
-    expect(received[0].op).toBe('init');
+    expect(received).toEqual([]);
   });
 
   test('ignores irrelevant docker event actions', async () => {

@@ -66,3 +66,12 @@ export async function userSettingValue(email: string, key: string): Promise<stri
     return result.rows[0]?.value ?? null;
   });
 }
+
+export async function recordStacksRepositoryId(id: string): Promise<void> {
+  await clearStacksRepositoryId();
+  await withPool((pool) => pool.query('INSERT INTO stacks_repository (id) VALUES ($1)', [id]));
+}
+
+export async function clearStacksRepositoryId(): Promise<void> {
+  await withPool((pool) => pool.query('DELETE FROM stacks_repository'));
+}

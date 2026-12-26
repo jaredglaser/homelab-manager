@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, mock, spyOn, beforeEach, afterEach, type Mock } from 'bun:test';
 import {
   performStartupRecovery,
   type StartupRecoveryRepo,
@@ -12,6 +12,7 @@ function createRepo(overrides: Partial<StartupRecoveryRepo> = {}): StartupRecove
     timeoutStuckDeploys: mock().mockResolvedValue([]) as unknown as StartupRecoveryRepo['timeoutStuckDeploys'],
     notifyStackChange: mock().mockResolvedValue(undefined) as unknown as StartupRecoveryRepo['notifyStackChange'],
     findSucceededPostSuccessDeploys: mock().mockResolvedValue([]) as unknown as StartupRecoveryRepo['findSucceededPostSuccessDeploys'],
+    clearPostSuccess: mock(() => Promise.resolve()),
     ...overrides,
   };
 }
@@ -168,9 +169,10 @@ describe('performStartupRecovery', () => {
       expect(removeStackFromManifest).toHaveBeenCalledTimes(2);
       expect(removeStackFromManifest.mock.calls[0]).toEqual(['orphan-1']);
       expect(removeStackFromManifest.mock.calls[1]).toEqual(['orphan-2']);
+      expect((repo.clearPostSuccess as Mock<(id: number) => Promise<void>>).mock.calls).toEqual([[10], [11]]);
     });
 
-    it('skips rows whose stack is already gone from the manifest', async () => {
+    it('marks a removal as done when its stack is already gone from the manifest', async () => {
       const repo = createRepo({
         findSucceededPostSuccessDeploys: mock().mockResolvedValue([
           { id: 10, stack: 'ghost', host: 'home' },
@@ -187,9 +189,24 @@ describe('performStartupRecovery', () => {
       });
 
       expect(removeStackFromManifest).not.toHaveBeenCalled();
+      expect(repo.clearPostSuccess).toHaveBeenCalledWith(10);
     });
 
-    it('continues after a per-stack failure', async () => {
+    it('keeps a stack that was deployed again after the removal, and marks the removal as done', async () => {
+      const removal = { id: 10, stack: 'plex', host: 'home', deployedSince: true };
+      const repo = createRepo({ findSucceededPostSuccessDeploys: () => Promise.resolve([removal]) });
+      const removeStackFromManifest = mock(() => Promise.resolve({ commitSha: 'x' }));
+
+      await performStartupRecovery(repo, createWatchdog(), {
+        manifestReader: { listStackNames: () => Promise.resolve(new Set(['plex'])) },
+        stackRepoWriter: { removeStackFromManifest },
+      });
+
+      expect(removeStackFromManifest).not.toHaveBeenCalled();
+      expect(repo.clearPostSuccess).toHaveBeenCalledWith(10);
+    });
+
+    it('continues after a per-stack failure, and leaves the failed one for the next start', async () => {
       const repo = createRepo({
         findSucceededPostSuccessDeploys: mock().mockResolvedValue([
           { id: 10, stack: 'a', host: 'home' },
@@ -210,6 +227,7 @@ describe('performStartupRecovery', () => {
       });
 
       expect(removeStackFromManifest).toHaveBeenCalledTimes(2);
+      expect((repo.clearPostSuccess as Mock<(id: number) => Promise<void>>).mock.calls).toEqual([[11]]);
       errSpy.mockRestore();
     });
 
@@ -232,6 +250,7 @@ describe('performStartupRecovery', () => {
       });
 
       expect(removeStackFromManifest).toHaveBeenCalledTimes(1);
+      expect(repo.clearPostSuccess).toHaveBeenCalledTimes(3);
     });
 
     it('skips the sweep entirely when manifestReader or writer is omitted', async () => {
@@ -285,8 +304,8 @@ describe('performStartupRecovery', () => {
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
 
-      // Should not attempt any manifest delete
       expect(removeStackFromManifest).not.toHaveBeenCalled();
+      expect(repo.clearPostSuccess).not.toHaveBeenCalled();
       // Watchdog still starts
       expect(watchdog.startMock).toHaveBeenCalledTimes(1);
       const messages = errSpy.mock.calls.map((c) => String(c[0]));

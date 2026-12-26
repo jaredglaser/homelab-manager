@@ -3,7 +3,6 @@ import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/data
 import { checkAndPersistImage } from './check-run';
 import { groupStackContainersByImage } from './snapshot-groups';
 import { imageUpdateBroadcastService, type ImageUpdateChangedEvent } from '@/lib/stacks/image-update-broadcast-service';
-import { clearImageUpdateSummaryCache } from './image-update-service';
 
 export interface ImageUpdateRefresherDeps {
   repo: ImageUpdateCheckRepository;
@@ -99,8 +98,6 @@ export class ImageUpdateRefresher {
       console.error('[image-updates] container snapshot has no compose containers; skipping the refresh and keep-list cleanup');
       return { checked: 0, changed: 0, failed: 0 };
     }
-    const rows = await this.deps.repo.getAll();
-    const byKey = new Map(rows.map((row) => [row.host + '/' + row.stack + '/' + row.image, row]));
     const now = new Date();
 
     let checked = 0;
@@ -108,30 +105,29 @@ export class ImageUpdateRefresher {
     let failed = 0;
     const changedEvents: ImageUpdateChangedEvent[] = [];
 
-    for (const group of groups) {
-      const prior = byKey.get(group.host + '/' + group.stack + '/' + group.image) ?? null;
-      const outcome = await checkAndPersistImage(group, prior, this.deps.repo, now);
-      if (outcome.summary.error !== null) {
-        failed++;
-      } else {
-        checked++;
+    try {
+      for (const group of groups) {
+        // Read per image: a manual check can store and announce a result while this loop runs.
+        const rows = await this.deps.repo.getByStack(group.host, group.stack);
+        const prior = rows.find((row) => row.image === group.image) ?? null;
+        const outcome = await checkAndPersistImage(group, prior, this.deps.repo, now);
+        if (outcome.summary.error !== null) {
+          failed++;
+        } else {
+          checked++;
+        }
+        if (outcome.changed) {
+          changed++;
+          changedEvents.push({ stack: group.stack, host: group.host, image: group.image });
+        }
       }
-      if (outcome.changed) {
-        changed++;
-        changedEvents.push({
-          stack: group.stack,
-          host: group.host,
-          image: group.image,
-          updateAvailable: outcome.summary.updateAvailable,
-          latestMatchingTag: outcome.summary.latestMatchingTag,
-        });
-      }
-    }
 
-    await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
-    clearImageUpdateSummaryCache();
-    if (changedEvents.length > 0) {
-      imageUpdateBroadcastService.publish(changedEvents);
+      await this.deps.repo.deleteMissing(groups.map((group) => ({ host: group.host, stack: group.stack, image: group.image })));
+    } finally {
+      // The next run sees no change for what is already stored, so a run that fails partway announces it now.
+      if (changedEvents.length > 0) {
+        await imageUpdateBroadcastService.publish(changedEvents);
+      }
     }
     return { checked, changed, failed };
   }

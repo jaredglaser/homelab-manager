@@ -12,6 +12,7 @@ import ContainerStateChip from '@/components/docker/ContainerStateChip';
 import ContainerActionButtons from '@/components/docker/ContainerActionButtons';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
 import { useRoleAccess } from '@/hooks/useAuth';
+import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
 export type ModalTab = 'logs' | 'terminal' | 'history';
@@ -122,7 +123,7 @@ function ModalHeader({
   onClose: () => void;
 }) {
   const isRunning = inventory.state === 'running';
-  const shortId = inventory.containerId.slice(-8);
+  const shortId = shortContainerId(inventory.containerId);
 
   return (
     <div
@@ -258,7 +259,7 @@ export default memo(function ContainerModal({
 
   return (
     <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
-      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] h-[calc(100vh-80px)] p-0">
+      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] h-[calc(100dvh-80px)] p-0">
       <ModalHeader
         inventory={inventory}
         containerId={containerId}

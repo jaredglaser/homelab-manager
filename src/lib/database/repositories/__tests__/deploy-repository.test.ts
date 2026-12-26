@@ -627,13 +627,13 @@ describe('DeployRepository', () => {
   describe('findSucceededPostSuccessDeploys', () => {
     it('returns rows with succeeded or no_change status and matching post_success', async () => {
       mock.pushResult([
-        { id: 1, stack: 'plex', host: 'home' },
-        { id: 2, stack: 'grafana', host: 'home' },
+        { id: 1, stack: 'plex', host: 'home', deployed_since: true },
+        { id: 2, stack: 'grafana', host: 'home', deployed_since: false },
       ]);
       const rows = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
       expect(rows).toEqual([
-        { id: 1, stack: 'plex', host: 'home' },
-        { id: 2, stack: 'grafana', host: 'home' },
+        { id: 1, stack: 'plex', host: 'home', deployedSince: true },
+        { id: 2, stack: 'grafana', host: 'home', deployedSince: false },
       ]);
       const sql = mock.queries[0].sql;
       expect(sql).toContain("status IN ('succeeded', 'no_change')");
@@ -646,6 +646,13 @@ describe('DeployRepository', () => {
       const rows = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
       expect(rows).toHaveLength(0);
     });
+  });
+
+  it('clearPostSuccess clears the flag of one row', async () => {
+    mock.pushResult([]);
+    await repo.clearPostSuccess(7);
+    expect(mock.queries[0].sql).toContain('SET post_success = NULL WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([7]);
   });
 
   describe('timeoutStuckDeploys', () => {

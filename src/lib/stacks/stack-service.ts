@@ -21,8 +21,9 @@ import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-clien
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
-import { loadGitConfig } from '@/lib/config/git-config';
-import { readFileFromRepo, commitFiles, FileNotFoundError } from '@/lib/git/repo';
+import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
+import { readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
+import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -51,19 +52,15 @@ export const DRIFT_SCAN_NO_ANSWER_MESSAGE =
 
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 
-function getRepoPath(): string {
-  const config = loadGitConfig();
-  return config.repoPath;
-}
-
 export async function getStackSummaries(): Promise<StackSummary[]> {
-  const repoPath = getRepoPath();
+  const repoPath = await openStacksRepository();
 
   let manifestContent: string;
   try {
     manifestContent = await readFileFromRepo(repoPath, MANIFEST);
-  } catch {
-    return [];
+  } catch (err) {
+    if (err instanceof FileNotFoundError) return [];
+    throw err;
   }
 
   const manifest = parseManifest(manifestContent);
@@ -106,8 +103,8 @@ export async function getStackSummaries(): Promise<StackSummary[]> {
 export async function getStackDetailByName(
   stackName: string,
 ): Promise<StackDetail | null> {
+  const repoPath = await openStacksRepository();
   try {
-    const repoPath = getRepoPath();
     const manifestContent = await readFileFromRepo(repoPath, MANIFEST);
     const manifest = parseManifest(manifestContent);
     const entry = manifest.stacks[stackName];
@@ -139,13 +136,12 @@ export async function triggerStackDeploy(params: {
   forceRecreate?: boolean;
   postSuccess?: 'removeFromManifest';
 }): Promise<{ deployId: number; status: DeployStatus; logs: string }> {
-  const repoPath = getRepoPath();
-
   const { default: git } = await import('isomorphic-git');
   const fs = await import('node:fs');
   const { createDeployPipeline } = await import('@/lib/deploy/pipeline-factory');
 
   const { pipeline } = await createDeployPipeline();
+  const repoPath = await openStacksRepository();
 
   if (params.commitSha) {
     // Rollback is always a full deploy with forceRecreate, regardless of the original action.
@@ -275,6 +271,7 @@ export async function rejectPendingDeploy(deployId: number): Promise<{ deployId:
 async function buildRequestFromDeployRecord(
   deploy: DeployRecord,
 ): Promise<DeployRequest> {
+  const repoPath = await openStacksRepository();
   const base = {
     stack: deploy.stack,
     host: deploy.host,
@@ -285,7 +282,6 @@ async function buildRequestFromDeployRecord(
   };
 
   if (deploy.action === 'deploy' || deploy.action === 'update') {
-    const repoPath = getRepoPath();
     let composeContent = '';
     try {
       composeContent = await readFileFromRepo(
@@ -316,9 +312,7 @@ export async function getStackDeployHistory(
   stackName: string,
   limit: number,
 ): Promise<StackDeployRecord[]> {
-  const repoPath = getRepoPath();
-  if (!repoPath) return [];
-
+  const repoPath = await openStacksRepository();
   const manifestContent = await readFileFromRepo(repoPath, MANIFEST);
   const manifest = parseManifest(manifestContent);
   const entry = manifest.stacks[stackName];
@@ -340,9 +334,7 @@ export async function saveStackComposeFile(
   stackName: string,
   content: string,
 ): Promise<{ commitSha: string }> {
-  const repoPath = getRepoPath();
-
-  return saveAndCommitFile(repoPath, {
+  return saveAndCommitFile({
     filePath: composePath(stackName),
     content,
     author: SYSTEM_AUTHOR,
@@ -355,8 +347,6 @@ export async function createStackInRepo(
   host: string,
   autoDeploy: boolean,
 ): Promise<{ commitSha: string }> {
-  const repoPath = getRepoPath();
-
   if (!SAFE_PATH_SEGMENT_PATTERN.test(stackName)) {
     throw new Error(`Invalid stack name "${stackName}": must contain only letters, numbers, hyphens, and underscores`);
   }
@@ -372,7 +362,7 @@ export async function createStackInRepo(
   const managedHost = await hostsRepo.findByName(host);
   if (!managedHost) throw new Error(`Host "${host}" not found in managed_hosts`);
 
-  const commitSha = await commitFiles(repoPath, (existingFiles) => {
+  const commitSha = await commitToStacksRepository((existingFiles) => {
     const manifestContent = existingFiles.get(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
 
@@ -399,7 +389,7 @@ export async function deleteStackFromRepo(
   stackName: string,
   teardown: boolean,
 ): Promise<DeleteStackResult> {
-  const repoPath = getRepoPath();
+  const repoPath = await openStacksRepository();
 
   const manifestContent = await readFileFromRepo(repoPath, MANIFEST);
   const manifest = parseManifest(manifestContent);
@@ -521,8 +511,7 @@ export async function controlStackForHost(
   }
 }
 
-async function loadRepoStacks(): Promise<RepoStackSnapshot[]> {
-  const repoPath = getRepoPath();
+async function loadRepoStacks(repoPath: string): Promise<RepoStackSnapshot[]> {
   let manifestContent: string;
   try {
     manifestContent = await readFileFromRepo(repoPath, MANIFEST);
@@ -576,12 +565,13 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
 
   const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
   const pool = dbClient.getPool();
+  const repoPath = await openStacksRepository();
 
   const [repoStacks, hosts, latestDeploys, currentHeadSha] = await Promise.all([
-    loadRepoStacks(),
+    loadRepoStacks(repoPath),
     new HostRepository(pool).findAll(),
     new DeployRepository(pool).getLatestDeployPerStack(),
-    git.resolveRef({ fs, gitdir: getRepoPath(), ref: 'HEAD' }).catch(() => null),
+    git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' }).catch(() => null),
   ]);
 
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
@@ -630,7 +620,10 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       const message = deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : reason;
-      console.error(`[StackService] drift scan failed for host "${host.name}":`, err);
+      console.error(
+        `[StackService] drift scan failed for host "${host.name}":`,
+        deadline.aborted ? `no answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds` : err,
+      );
       scanErrors.push({ host: host.name, message });
     }
   }));
@@ -712,12 +705,13 @@ async function captureAgentCompose(
     if (!composeContent.trim()) {
       throw new Error('The agent returned an empty compose file, so there is nothing to recover from.');
     }
-    return await commitFiles(getRepoPath(), () => ({
+    return await commitToStacksRepository(() => ({
       files: [{ path: driftRecoveryPath(host, stack, capturedAt), content: composeContent }],
       message: `Archive ${host}/${stack} compose before ${resolution} of ${kind} drift (${capturedAt})`,
       author: SYSTEM_AUTHOR,
     }));
   } catch (err) {
+    if (isStacksRepositoryMissing(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[StackService] drift capture failed for "${host}/${stack}":`, err);
     throw new Error(
@@ -735,7 +729,7 @@ async function adoptAgentCompose(
 ): Promise<string> {
   const { composeContent } = await agent.getStackCompose(stack);
 
-  return commitFiles(getRepoPath(), (existingFiles) => {
+  return commitToStacksRepository((existingFiles) => {
     const manifestContent = existingFiles.get(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
     manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };
@@ -773,6 +767,7 @@ async function deployAfterCapture(
   try {
     return await triggerStackDeploy({ stack, host, action: 'deploy', forceRecreate: true });
   } catch (err) {
+    if (isStacksRepositoryMissing(err)) throw err;
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[StackService] drift redeploy failed for "${host}/${stack}":`, err);
     throw new Error(
@@ -809,6 +804,7 @@ export async function resolveStackDriftItem(input: {
     throw new Error(`Invalid stack name "${stack}": must contain only letters, numbers, hyphens, and underscores`);
   }
 
+  await openStacksRepository();
   const agent = await getAgentClientForHost(host);
   const current = await rescanDriftItem(agent, host, stack);
 

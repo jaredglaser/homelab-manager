@@ -41,6 +41,7 @@ const NODE = {
 function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, insertFails: () => boolean = () => false) {
   const ticker = new ManualTicker();
   const samples: NewZFSStat[][] = [];
+  const insertedAt: number[] = [];
   const failures: [ZfsNodeFailure, string | null | undefined][] = [];
   const successes: (Date | null)[] = [];
   const ratedWhileFailed: Date[] = [];
@@ -69,6 +70,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
       insertRows: async (rows) => {
         if (insertFails()) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
         samples.push(rows);
+        insertedAt.push(ticker.clock);
         ticker.clock += insertTakesMs;
       },
       now: ticker.now,
@@ -83,7 +85,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
   const steps = async (count: number) => {
     for (let i = 0; i < count; i++) await step();
   };
-  return { ticker, samples, failures, successes, ratedWhileFailed, controller, collector, step, steps, nextFailure };
+  return { ticker, samples, insertedAt, failures, successes, ratedWhileFailed, controller, collector, step, steps, nextFailure };
 }
 
 function pool(rows: NewZFSStat[], name = 'tank'): NewZFSStat | undefined {
@@ -112,7 +114,7 @@ describe('ZfsNodeCollector', () => {
     timers = null;
   });
 
-  test('asks zpool_influxdb once a second and writes rates, leaving the first sample blank', async () => {
+  test('asks zpool_influxdb once a second and writes rates at the worker\'s clock, leaving the first sample blank', async () => {
     let ops = 0;
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
     const h = harness(transport);
@@ -124,6 +126,7 @@ describe('ZfsNodeCollector', () => {
 
     expect(pool(h.samples[0])?.readOpsPerSec).toBeNull();
     expect(pool(h.samples[1])).toMatchObject({ host: 'pve1', entity: 'tank', readOpsPerSec: 10, readBytesPerSec: 40960 });
+    expect(h.samples.map((rows) => [...new Set(rows.map((row) => row.time.getTime()))])).toEqual(h.insertedAt.map((at) => [at]));
     expect(transport.sessions).toHaveLength(1);
     expect(h.successes.length).toBeGreaterThanOrEqual(1);
     expect(transport.sessions[0].closed).toBe(true);
