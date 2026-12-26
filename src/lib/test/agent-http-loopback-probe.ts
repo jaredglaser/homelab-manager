@@ -5,7 +5,7 @@
  * (the production runtime environment the wrapper actually serves).
  */
 import { join } from 'node:path';
-import { agentFetch, isMissingPinError, openAgentWebSocket } from '../clients/agent-http';
+import { agentFetch, isMissingPinError, isTlsHandshakeError, openAgentWebSocket } from '../clients/agent-http';
 
 const fixtureDir = join(import.meta.dir, '../clients/__tests__/fixtures');
 const fixtureCert = await Bun.file(join(fixtureDir, 'agent-tls-fixture-cert.pem')).text();
@@ -83,6 +83,9 @@ try {
   await expectRejected(`https://localhost:${tlsServer.port}/`, { caCertPem: 'not a certificate' });
   await expectRejected(`https://127.0.0.2:${tlsServer.port}/`, { caCertPem: fixtureCert });
   await expectRejected(`https://localhost:${tlsServer.port}/`, {});
+
+  const overPlain = await agentFetch(`https://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert }).then(() => null, (err: unknown) => err);
+  if (!isTlsHandshakeError(overPlain)) throw new Error(`https to a plain HTTP port was not read as a failed handshake: ${String(overPlain)}`);
 
   const plain = await agentFetch(`http://localhost:${plainServer.port}/`, {}, { caCertPem: fixtureCert });
   if (plain.status !== 200) throw new Error(`http pass-through returned ${plain.status}`);

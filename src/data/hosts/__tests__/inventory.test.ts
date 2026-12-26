@@ -1,6 +1,6 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
 import type { HostRepo, AgentsInventoryDeps } from '@/data/hosts/handlers';
-import { handleSweepAgentInventory, handleListAgentsInventorySnapshot } from '@/data/hosts/handlers';
+import { createCheckHealth, handleSweepAgentInventory, handleListAgentsInventorySnapshot } from '@/data/hosts/handlers';
 import type { ManagedHost, HostHealthVerdict, UpdateAgentInfoInput } from '@/lib/database/repositories/host-repository';
 import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { buildAgentInventorySnapshot } from '@/lib/hosts/agent-inventory';
@@ -24,6 +24,7 @@ function mockRow(overrides?: Partial<ManagedHost>): ManagedHost {
     updatedAt: NOW,
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   } as ManagedHost;
 }
@@ -69,7 +70,8 @@ function deps(
       ? {
           resolveAgentImageRelease: async (imageRef: string) => {
             const digest = await resolveAgentImageDigest(imageRef);
-            return digest ? { digest, sourceHash: expectedSourceHash } : null;
+            if (!digest) throw new Error('the registry named no digest');
+            return { digest, sourceHash: expectedSourceHash };
           },
         }
       : {}),
@@ -222,6 +224,19 @@ describe('handleSweepAgentInventory', () => {
       [1, { status: 'unhealthy', failure: { code: 'offline', detail: 'boom' } }, 'http://192.168.1.10:9090'],
       [2, { status: 'healthy', failure: null }, 'http://192.168.1.10:9090'],
     ]);
+  });
+
+  it('keeps the last status of a host whose pinned certificate could not be read', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const repo = mockRepo([mockRow({ id: 1, name: 'a', agentUrl: 'https://192.168.1.10:9090' })]);
+      await handleSweepAgentInventory({ repo, checkHealth: createCheckHealth(() => Promise.reject(new Error('connection terminated'))) }, NOW);
+      expect(repo.updateHealth).not.toHaveBeenCalled();
+      expect(repo.updateLastSweptAt).not.toHaveBeenCalled();
+      expect(errorSpy.mock.calls).toEqual([['[agent-inventory] Host a was not checked and keeps its last status: Reading the pinned certificate failed: connection terminated']]);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('stamps lastSweptAt for every probed host, including a pending one it leaves alone', async () => {

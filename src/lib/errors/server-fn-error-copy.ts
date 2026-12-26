@@ -10,8 +10,6 @@ export const HOST_CREATE_FAILED_MESSAGE = 'The host could not be added. Try agai
 
 export const HOST_UPDATE_FAILED_MESSAGE = 'The host could not be updated. Try again.';
 
-export const HOST_VERIFY_FAILED_MESSAGE = 'The connection to the agent could not be verified.';
-
 export const STACK_CREATE_FAILED_MESSAGE = 'The stack could not be created. Try again.';
 
 export const STACK_DELETE_FAILED_MESSAGE = 'The stack could not be deleted. Try again.';
@@ -27,10 +25,6 @@ export const STACKS_REPOSITORY_MISSING_MESSAGE =
 export const HOST_REMOVE_FAILED_MESSAGE = 'The host could not be removed. Try again.';
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
-
-export function pendingHostDiscardFailedMessage(name: string): string {
-  return `The pending host "${name}" could not be removed. Remove it from the host list.`;
-}
 
 export function stalePendingHostRemovalFailedMessage(name: string): string {
   return `The old pending host "${name}" could not be removed. Remove it from the host list.`;

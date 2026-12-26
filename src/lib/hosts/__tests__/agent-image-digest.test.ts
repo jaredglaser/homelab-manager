@@ -207,7 +207,7 @@ describe('resolveAgentImageRelease', () => {
     const resolve = createAgentImageReleaseResolver();
     const { restore } = await registry({ label: SOURCE_HASH, tamper: true, indexDigest: 'sha256:' + '4'.repeat(64) });
     try {
-      expect((await resolve(`${REPO}:main`))?.sourceHash).toBeUndefined();
+      expect((await resolve(`${REPO}:main`)).sourceHash).toBeUndefined();
     } finally {
       restore();
     }
@@ -216,7 +216,7 @@ describe('resolveAgentImageRelease', () => {
   test('rejects a label that is not a sha256 hex hash', async () => {
     const { restore } = await registry({ label: 'not-a-hash', indexDigest: 'sha256:' + '5'.repeat(64) });
     try {
-      expect((await resolveAgentImageRelease(`${REPO}:main`))?.sourceHash).toBeNull();
+      expect((await resolveAgentImageRelease(`${REPO}:main`)).sourceHash).toBeNull();
     } finally {
       restore();
     }
@@ -226,7 +226,7 @@ describe('resolveAgentImageRelease', () => {
     const resolve = createAgentImageReleaseResolver();
     const first = await registry({ label: SOURCE_HASH, indexDigest: 'sha256:' + '6'.repeat(64) });
     try {
-      expect((await resolve(`${REPO}:main`))?.sourceHash).toBe(SOURCE_HASH);
+      expect((await resolve(`${REPO}:main`)).sourceHash).toBe(SOURCE_HASH);
     } finally {
       first.restore();
     }
@@ -243,8 +243,8 @@ describe('resolveAgentImageRelease', () => {
     const { restore } = await registry({ label: SOURCE_HASH, tamper: true, indexDigest: 'sha256:' + '8'.repeat(64) });
     try {
       const release = await resolve(`${REPO}:main`);
-      expect(release?.digest).toBe('sha256:' + '8'.repeat(64));
-      expect(release && 'sourceHash' in release ? release.sourceHash : 'missing').toBeUndefined();
+      expect(release.digest).toBe('sha256:' + '8'.repeat(64));
+      expect('sourceHash' in release ? release.sourceHash : 'missing').toBeUndefined();
     } finally {
       restore();
     }
@@ -255,8 +255,8 @@ describe('resolveAgentImageRelease', () => {
     const { restore } = await registry({ label: SOURCE_HASH, padding: 1024 * 1024, indexDigest: 'sha256:' + 'f'.repeat(64) });
     try {
       const release = await resolve(`${REPO}:main`);
-      expect(release?.digest).toBe('sha256:' + 'f'.repeat(64));
-      expect(release?.sourceHash).toBeUndefined();
+      expect(release.digest).toBe('sha256:' + 'f'.repeat(64));
+      expect(release.sourceHash).toBeUndefined();
     } finally {
       restore();
     }
@@ -275,7 +275,7 @@ describe('resolveAgentImageRelease', () => {
     try {
       expect(declared().headers.get('content-length')).toBe(String(1024 * 1024 + 1));
       pulls = 0;
-      expect((await resolve(`${REPO}:main`))?.sourceHash).toBeUndefined();
+      expect((await resolve(`${REPO}:main`)).sourceHash).toBeUndefined();
       expect(pulls).toBe(0);
     } finally {
       restore();
@@ -293,17 +293,23 @@ describe('resolveAgentImageRelease', () => {
     }), { status: 200 });
     const { restore } = await registry({ label: SOURCE_HASH, blob: endless, indexDigest: 'sha256:' + 'e'.repeat(64) });
     try {
-      expect((await resolve(`${REPO}:main`))?.sourceHash).toBeUndefined();
+      expect((await resolve(`${REPO}:main`)).sourceHash).toBeUndefined();
       expect(pulls).toBeLessThan(20);
     } finally {
       restore();
     }
   });
 
-  test('returns null when the digest itself is unresolvable', async () => {
-    const { restore } = withFetch(() => Promise.resolve(manifestResponse(404)));
+  test.each<[string, string, () => Promise<Response>, string]>([
+    ['an error status', `${REPO}:main`, () => Promise.resolve(manifestResponse(404)), 'ghcr.io answered HTTP 404 for jaredglaser/homelab-manager-agent:main'],
+    ['a refused anonymous read', `${REPO}:main`, () => Promise.resolve(manifestResponse(401)), 'ghcr.io refused an anonymous read of jaredglaser/homelab-manager-agent'],
+    ['an answer with no valid digest', `${REPO}:main`, () => Promise.resolve(manifestResponse(200)), 'ghcr.io named no valid digest for jaredglaser/homelab-manager-agent:main'],
+    ['a network failure', `${REPO}:main`, () => Promise.reject(new Error('getaddrinfo ENOTFOUND ghcr.io')), 'getaddrinfo ENOTFOUND ghcr.io'],
+    ['a reference without a tag', REPO, () => Promise.resolve(manifestResponse(200)), `${REPO} is not a tagged image reference`],
+  ])('names the reason when the digest cannot be read after %s', async (_label, imageRef, answer, reason) => {
+    const { restore } = withFetch(answer);
     try {
-      expect(await resolveAgentImageRelease(`${REPO}:main`)).toBeNull();
+      expect(await resolveAgentImageRelease(imageRef).then(() => null, (err: Error) => err.message)).toBe(reason);
     } finally {
       restore();
     }

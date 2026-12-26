@@ -42,13 +42,9 @@ describe('hostFailureMessage', () => {
       'The agent is serving plain HTTP because it holds no certificate yet. Enroll a certificate for this host, then check again.',
     );
   });
-});
 
-describe('image_unconfirmed', () => {
-  it('pins the sentence the operator reads', () => {
-    expect(hostFailureMessage('image_unconfirmed')).toBe(
-      'The agent reports the same version as before and does not report which image it runs, so the update could not be confirmed. Check which image the agent container runs on the host, and update it by hand there if it is still the old one.',
-    );
+  it('ends every probe code in the check, which is the button that shows this text', () => {
+    for (const code of HOST_PROBE_FAILURE_CODES) expect(hostFailureMessage(code)).toEndWith(', then check again.');
   });
 });
 

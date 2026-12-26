@@ -1,5 +1,6 @@
 import { StrictMode, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { renderToString } from 'react-dom/server';
 import { describe, it, expect, mock, spyOn, type Mock } from 'bun:test';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import type { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
@@ -444,6 +445,83 @@ describe('one modal at a time', () => {
       await waitFor(() => expect(screen.queryByText('Second title')).toBeNull());
 
       expect(spy).toHaveBeenCalledTimes(0);
+    });
+  });
+
+  function Yielding({ title, open = true }: Readonly<{ title: string; open?: boolean }>) {
+    return (
+      <Dialog busy={false} open={open} yieldToOtherModals>
+        <DialogContent>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  it.each(KINDS)('keeps a yielding dialog closed while a $name is open, whichever asked first', async (kind) => {
+    await withErrorSpy(async (spy) => {
+      const page = (other: boolean, yielding: boolean) => (
+        <>
+          <Yielding title="Yielding title" open={yielding} />
+          <kind.Modal open={other} busy={false} onOpenChange={() => undefined} />
+        </>
+      );
+      const { rerender } = render(page(true, false));
+      await screen.findByText('Modal title');
+      rerender(page(true, true));
+      expect(screen.queryByText('Yielding title')).toBeNull();
+      rerender(page(false, true));
+      await screen.findByText('Yielding title');
+      expect(spy).not.toHaveBeenCalled();
+
+      rerender(page(true, true));
+      await screen.findByText('Modal title');
+      await waitFor(() => expect(screen.queryByText('Yielding title')).toBeNull());
+      rerender(page(false, true));
+      await screen.findByText('Yielding title');
+    });
+  });
+
+  it.each(KINDS)('follows a $name that stays mounted elsewhere on the page as it opens and closes', async (kind) => {
+    render(<Yielding title="Yielding title" />);
+    await screen.findByText('Yielding title');
+    const other = (open: boolean) => <kind.Modal open={open} busy={false} onOpenChange={() => undefined} />;
+    const { rerender } = render(other(false));
+    rerender(other(true));
+    await waitFor(() => expect(screen.queryAllByText('Yielding title')).toHaveLength(0));
+    rerender(other(false));
+    await screen.findByText('Yielding title');
+  });
+
+  it('renders on a server', () => {
+    expect(() => renderToString(<Yielding title="Yielding title" />)).not.toThrow();
+  });
+
+  it('shows a yielding dialog again when the modal in front of it unmounts while open', async () => {
+    const page = (other: boolean) => (
+      <>
+        {other && <Two first second={false} />}
+        <Yielding title="Yielding title" />
+      </>
+    );
+    const { rerender } = render(page(true));
+    await screen.findByText('First title');
+    await waitFor(() => expect(screen.queryByText('Yielding title')).toBeNull());
+    rerender(page(false));
+    await screen.findByText('Yielding title');
+  });
+
+  it('logs two yielding dialogs like any other two, instead of closing each for the other', async () => {
+    await withErrorSpy(async (spy) => {
+      render(
+        <>
+          <Yielding title="First yielding" />
+          <Yielding title="Second yielding" />
+        </>,
+      );
+      await screen.findByText('Second yielding');
+      expect(screen.getByText('First yielding')).toBeDefined();
+      expect(spy).toHaveBeenCalledTimes(1);
     });
   });
 

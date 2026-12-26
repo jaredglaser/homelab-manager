@@ -1,9 +1,12 @@
 import { describe, it, expect, afterEach } from 'bun:test'
 import {
   MOCK_AGENT_UPDATE_MS,
+  MOCK_TLS_ENROLLMENT_MS,
+  createPendingHost,
   listAgentsInventory,
   removeHost,
-  resetMockAgentUpdates,
+  resetMockHostState,
+  rotateHostTls,
   updateAgent,
   updateHost,
 } from '@/lib/mock/functions/hosts.functions'
@@ -52,7 +55,7 @@ describe('mock removeHost', () => {
 })
 
 describe('mock updateAgent', () => {
-  afterEach(() => resetMockAgentUpdates())
+  afterEach(() => resetMockHostState())
 
   it('starts the update at once, shows it running, then publishes the success after a moment', async () => {
     const timers = mockSetTimeout()
@@ -79,13 +82,97 @@ describe('mock updateAgent', () => {
     }
   })
 
-  it('refuses a second update while one runs', async () => {
+  it('refuses a second update, and an enrollment, while one runs', async () => {
     const timers = mockSetTimeout()
     try {
       const [host] = await listAgentsInventory()
       await updateAgent({ hostId: host.id })
-      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'update_already_running', message: '' })
+      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'update_already_running' })
+      expect(await rotateHostTls({ hostId: host.id })).toMatchObject({ started: false, code: 'update_already_running' })
       expect(timers.delays).toHaveLength(1)
+    } finally {
+      timers.restore()
+    }
+  })
+})
+
+describe('mock rotateHostTls', () => {
+  afterEach(() => resetMockHostState())
+
+  it('starts the enrollment at once, shows it running, then publishes the rotation after a moment', async () => {
+    const timers = mockSetTimeout()
+    let off = () => {}
+    const publishedDone = new Promise<AgentInventoryMessage>((resolve) => {
+      off = agentInventoryUpdates.on((message) => {
+        if (message.entries[0].enrollment?.state === 'done') resolve(message)
+      })
+    })
+    try {
+      const [host] = await listAgentsInventory()
+      const answer = await rotateHostTls({ hostId: host.id })
+      expect(answer).toEqual({ hostId: host.id, at: answer.at, started: true })
+      expect(timers.delays).toEqual([MOCK_TLS_ENROLLMENT_MS])
+      expect((await listAgentsInventory())[0].enrollment).toEqual({ state: 'running', at: answer.at })
+
+      timers.fireNext()
+      const [after] = await listAgentsInventory()
+      expect(after.enrollment).toMatchObject({
+        state: 'done',
+        result: { ok: true, agentUrl: 'https://192.168.1.10:9090', enrolledOverPlainHttp: false, firstVerification: false },
+      })
+      expect((await publishedDone).entries[0].enrollment).toEqual(after.enrollment)
+    } finally {
+      off()
+      timers.restore()
+    }
+  })
+
+  it('refuses a second enrollment, and an update, while one runs', async () => {
+    const timers = mockSetTimeout()
+    try {
+      const [host] = await listAgentsInventory()
+      await rotateHostTls({ hostId: host.id })
+      expect(await rotateHostTls({ hostId: host.id })).toMatchObject({ started: false, code: 'enrollment_already_running' })
+      expect(await updateAgent({ hostId: host.id })).toMatchObject({ healthy: false, code: 'enrollment_already_running' })
+      expect(timers.delays).toHaveLength(1)
+    } finally {
+      timers.restore()
+    }
+  })
+
+  it('lists a host created in the session once its verification starts, half set up, then online at its HTTPS address', async () => {
+    const timers = mockSetTimeout()
+    try {
+      const { host } = await createPendingHost({ name: 'newbox', capabilities: { docker: true } })
+      expect((await listAgentsInventory()).map((entry) => entry.name)).toEqual(['homeserver', 'media-server'])
+
+      await rotateHostTls({ hostId: host.id, agentUrl: 'http://10.0.0.9:9090' })
+      const running = (await listAgentsInventory()).find((entry) => entry.id === host.id)
+      expect(running).toMatchObject({ name: 'newbox', pending: true, status: 'unknown', enrollment: { state: 'running' } })
+
+      timers.fireNext()
+      const verified = (await listAgentsInventory()).find((entry) => entry.id === host.id)
+      expect(verified).toMatchObject({
+        pending: false,
+        status: 'online',
+        agentUrl: 'https://10.0.0.9:9090',
+        enrollment: { state: 'done', result: { ok: true, agentUrl: 'https://10.0.0.9:9090', firstVerification: true } },
+      })
+    } finally {
+      timers.restore()
+    }
+  })
+
+  it('forgets enrollments and session hosts on reset', async () => {
+    const timers = mockSetTimeout()
+    try {
+      const { host } = await createPendingHost({ name: 'newbox' })
+      await rotateHostTls({ hostId: host.id, agentUrl: 'http://10.0.0.9:9090' })
+      await rotateHostTls({ hostId: 1 })
+      resetMockHostState()
+      const entries = await listAgentsInventory()
+      expect(entries.map((entry) => entry.name)).toEqual(['homeserver', 'media-server'])
+      expect(entries.map((entry) => entry.enrollment)).toEqual([null, null])
     } finally {
       timers.restore()
     }
