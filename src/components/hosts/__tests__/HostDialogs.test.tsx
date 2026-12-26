@@ -1,8 +1,16 @@
-import { describe, it, expect, mock } from 'bun:test'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { useLayoutEffect } from 'react'
+import { describe, it, expect, mock, spyOn } from 'bun:test'
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
-import { RemoveDialog, EditDialog } from '@/components/hosts/HostDialogs'
+import {
+  RemoveDialog,
+  EditDialog,
+  PlaintextEnrollDialog,
+  PLAINTEXT_ENROLL_CONFIRM_LABEL,
+  PLAINTEXT_ENROLL_TITLE,
+  plaintextEnrollMessage,
+} from '@/components/hosts/HostDialogs'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 
@@ -406,5 +414,96 @@ describe('EditDialog', () => {
     const urlInput = screen.getByLabelText('Edit Agent URL') as HTMLInputElement
     expect(nameInput.value).toBe('server2')
     expect(urlInput.value).toBe('http://10.0.0.2:9090')
+  })
+})
+
+describe('PlaintextEnrollDialog', () => {
+  const server1 = { id: 1, name: 'server1' }
+  const server2 = { id: 2, name: 'server2' }
+
+  function renderDialog(host: typeof server1 | null = server1) {
+    const props = { host, onConfirm: mock(() => undefined), onClose: mock(() => undefined) }
+    const view = render(<PlaintextEnrollDialog {...props} />)
+    return { ...props, ask: (next: typeof server1 | null) => view.rerender(<PlaintextEnrollDialog {...props} host={next} />) }
+  }
+
+  it('asks the question in words that say what trusting plain HTTP means', () => {
+    expect(PLAINTEXT_ENROLL_TITLE).toBe('Enroll over plain HTTP?')
+    expect(PLAINTEXT_ENROLL_CONFIRM_LABEL).toBe('Enroll over plain HTTP')
+    expect(plaintextEnrollMessage('server1')).toBe(
+      "The agent on server1 has no certificate and answers over plain HTTP. The dashboard cannot check that the certificate it gets back comes from this agent, and would trust it from then on. Continue only if you removed the agent's certificate files yourself.",
+    )
+  })
+
+  it('shows the title, the message for its host, and a Cancel and a confirm button', () => {
+    renderDialog()
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain(PLAINTEXT_ENROLL_TITLE)
+    expect(dialog.textContent).toContain(plaintextEnrollMessage('server1'))
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', PLAINTEXT_ENROLL_CONFIRM_LABEL])
+  })
+
+  it('confirms only from the confirm button', async () => {
+    const user = setupUser()
+    const props = renderDialog()
+    await user.click(screen.getByRole('button', { name: PLAINTEXT_ENROLL_CONFIRM_LABEL }))
+    expect(props.onConfirm).toHaveBeenCalledTimes(1)
+    expect(props.onConfirm).toHaveBeenCalledWith(server1)
+    expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes on its host before it asks about the next one, and its buttons answer for neither while it fades out', async () => {
+    let fadedOut!: () => void
+    const fade = { finished: new Promise<void>((resolve) => { fadedOut = resolve }), playState: 'running', pending: false, effect: null }
+    const getAnimations = spyOn(Element.prototype, 'getAnimations').mockImplementation(() => [fade as unknown as Animation])
+    globalThis.BASE_UI_ANIMATIONS_DISABLED = false
+    try {
+      const { ask, onConfirm, onClose } = renderDialog()
+      const popup = screen.getByRole('dialog')
+      const [cancel, confirm] = screen.getAllByRole('button')
+
+      ask(server2)
+      expect(document.contains(confirm)).toBe(true)
+      expect(popup.textContent).toContain(plaintextEnrollMessage('server1'))
+      fireEvent.click(confirm)
+      fireEvent.click(cancel)
+      expect(onConfirm).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+
+      fadedOut()
+      await waitFor(() => expect(screen.getByRole('dialog').textContent).toContain(plaintextEnrollMessage('server2')))
+      expect(document.contains(popup)).toBe(false)
+    } finally {
+      globalThis.BASE_UI_ANIMATIONS_DISABLED = true
+      getAnimations.mockRestore()
+    }
+  })
+
+  it('does not answer for the next host when Escape lands as the question changes hosts', () => {
+    const onClose = mock(() => undefined)
+    function Page({ host }: Readonly<{ host: typeof server1 }>) {
+      useLayoutEffect(() => {
+        if (host === server2) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      }, [host])
+      return <PlaintextEnrollDialog host={host} onConfirm={() => undefined} onClose={onClose} />
+    }
+    const { rerender } = render(<Page host={server1} />)
+    rerender(<Page host={server2} />)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('closes without confirming on Cancel and on Escape', async () => {
+    const user = setupUser()
+    const props = renderDialog()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(props.onClose).toHaveBeenCalledTimes(1)
+    await user.keyboard('{Escape}')
+    expect(props.onClose).toHaveBeenCalledTimes(2)
+    expect(props.onConfirm).not.toHaveBeenCalled()
+  })
+
+  it('renders nothing while closed', () => {
+    renderDialog(null)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

@@ -6,12 +6,12 @@ import { removeHostSchema, checkHostHealthSchema, createPendingHostSchema, updat
 import { authMiddleware } from '@/middleware/auth-middleware';
 import { roleMiddleware } from '@/lib/auth/role-middleware';
 import {
-  handleCheckHostHealth, handleRemoveHost,
+  createCheckHealth, handleCheckHostHealth, handleRemoveHost,
   handleUpdateHost, handleCreatePendingHost, handleUpdateAgent, handleListAgentsInventorySnapshot, handleGetHostPublicJwk, handleRotateHostKeypair, handleRotateHostTls,
-  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps,
+  type HostOperationResult, type UpdateAgentResult, type HostHandlerDeps, type RotateHostTlsDeps,
 } from '@/data/hosts/handlers';
 
-export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult } from '@/data/hosts/handlers';
+export type { HostListItem, HostOperationResult, HealthCheckResult, UpdateAgentResult, RotateHostTlsResult } from '@/data/hosts/handlers';
 export type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agent-inventory';
 
 async function loadDeps(): Promise<HostHandlerDeps> {
@@ -41,32 +41,12 @@ async function loadTlsCertsRepo(): Promise<import('@/lib/database/repositories/a
   return new AgentTlsCertificatesRepository(dbClient.getPool());
 }
 
-/**
- * Build a checkHealth function that probes the unauthenticated /health endpoint
- * for liveness, then pulls version detail from the authenticated /info endpoint
- * with a JWT minted from the host's keypair. Hosts without an enrolled keypair
- * still get a liveness verdict, just without version info.
- */
-async function buildCheckHealth(
-  keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository,
-  tlsCerts?: import('@/lib/database/repositories/agent-tls-certificates-repository').AgentTlsCertificatesRepository,
-): Promise<(url: string, hostName: string) => Promise<import('@/lib/services/agent-health-service').AgentHealthResult>> {
-  const { checkAgentHealth } = await import('@/lib/services/agent-health-service');
-  const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
-  return async (url, hostName) => {
-    let caCertPem: string | null = null;
-    if (tlsCerts) {
-      try {
-        caCertPem = await tlsCerts.getCertForHost(hostName);
-      } catch (err) {
-        console.error(`[hosts] TLS cert lookup failed for ${hostName}:`, err instanceof Error ? err.message : err);
-      }
-    }
-    return checkAgentHealth(url, undefined, fetch, async () => {
-      const privateKey = await keypairs.getPrivateKeyForHost(hostName);
-      if (!privateKey) throw missingAgentKeypairError(hostName);
-      return signAgentJwt(privateKey, hostName);
-    }, caCertPem);
+function hostSigner(keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository) {
+  return async (hostName: string): Promise<() => Promise<string>> => {
+    const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
+    const privateKey = await keypairs.getPrivateKeyForHost(hostName);
+    if (!privateKey) throw missingAgentKeypairError(hostName);
+    return () => signAgentJwt(privateKey, hostName);
   };
 }
 
@@ -74,25 +54,17 @@ async function buildCheckHealth(
  * checkHealth for read-only probes. The keypair repo needs a master key a deployment
  * may not have, so an unusable keyring degrades to liveness instead of throwing.
  */
-async function buildProbeCheckHealth(): Promise<
-  (url: string, hostName: string) => Promise<import('@/lib/services/agent-health-service').AgentHealthResult>
-> {
+async function buildProbeCheckHealth() {
+  const tlsCerts = await loadTlsCertsRepo();
+  const readCert = (hostName: string) => tlsCerts.getCertForHost(hostName);
   try {
-    const keypairs = await loadKeypairsRepo();
-    let tlsCerts: import('@/lib/database/repositories/agent-tls-certificates-repository').AgentTlsCertificatesRepository | undefined;
-    try {
-      tlsCerts = await loadTlsCertsRepo();
-    } catch {
-      tlsCerts = undefined;
-    }
-    return await buildCheckHealth(keypairs, tlsCerts);
+    return createCheckHealth(readCert, hostSigner(await loadKeypairsRepo()));
   } catch (err) {
     console.info(
       '[hosts] Agent keypairs unavailable, probing liveness without version detail:',
       err instanceof Error ? err.message : err,
     );
-    const { checkAgentHealth } = await import('@/lib/services/agent-health-service');
-    return (url) => checkAgentHealth(url);
+    return createCheckHealth(readCert);
   }
 }
 
@@ -111,23 +83,14 @@ function makeKeypairsDep(
 function makeProvisionTls(
   keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository,
   tlsCerts: import('@/lib/database/repositories/agent-tls-certificates-repository').AgentTlsCertificatesRepository,
-): (
-  hostName: string,
-  agentUrl: string,
-  options: { allowPlaintextEnrollment: boolean },
-) => Promise<{ agentUrl: string; enrolledOverPlainHttp: boolean; fingerprint: string }> {
+): RotateHostTlsDeps['provisionTls'] {
   return async (hostName, agentUrl, options) => {
     const { provisionHostTls } = await import('@/lib/services/agent-provisioning-service');
     const { checkAgentHealth } = await import('@/lib/services/agent-health-service');
     const { signAgentJwt, signAgentPayload } = await import('@/lib/crypto/agent-jwt');
     const privateKey = await keypairs.getPrivateKeyForHost(hostName);
     if (!privateKey) throw missingAgentKeypairError(hostName);
-    let caCertPem: string | null = null;
-    try {
-      caCertPem = await tlsCerts.getCertForHost(hostName);
-    } catch (err) {
-      console.error(`[hosts] TLS cert lookup failed for ${hostName}:`, err instanceof Error ? err.message : err);
-    }
+    const caCertPem = await tlsCerts.getCertForHost(hostName);
     return provisionHostTls(hostName, agentUrl, {
       getSigner: () => signAgentJwt(privateKey, hostName),
       signEnrollmentPayload: (payload) => signAgentPayload(privateKey, payload),
@@ -246,23 +209,8 @@ export const updateAgent = createServerFn({ method: 'POST' })
     const baseDeps = await loadDeps();
     const keypairs = await loadKeypairsRepo();
     const tlsCerts = await loadTlsCertsRepo();
-    const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
-    return handleUpdateAgent({
-      ...baseDeps,
-      getSigner: async (hostname) => {
-        const privateKey = await keypairs.getPrivateKeyForHost(hostname);
-        if (!privateKey) throw missingAgentKeypairError(hostname);
-        return () => signAgentJwt(privateKey, hostname);
-      },
-      checkHealth: await buildCheckHealth(keypairs, tlsCerts),
-      getCaCert: async (hostname) => {
-        try {
-          return await tlsCerts.getCertForHost(hostname);
-        } catch (err) {
-          console.error(`[hosts] TLS cert lookup failed for ${hostname}:`, err instanceof Error ? err.message : err);
-          return null;
-        }
-      },
-    }, data);
+    const getSigner = hostSigner(keypairs);
+    const getCaCert = (hostName: string) => tlsCerts.getCertForHost(hostName);
+    return handleUpdateAgent({ ...baseDeps, getSigner, checkHealth: createCheckHealth(getCaCert, getSigner), getCaCert }, data);
   });
 

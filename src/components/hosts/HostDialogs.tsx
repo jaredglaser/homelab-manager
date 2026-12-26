@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -40,6 +41,41 @@ export function RemoveDialog({ open, hostName, isRemoving, onConfirm, onClose }:
           <Button variant="ghost" className="text-destructive" onClick={onConfirm}>
             {isRemoving ? <Spinner className="size-4" /> : 'Remove'}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export const PLAINTEXT_ENROLL_TITLE = 'Enroll over plain HTTP?'
+export const PLAINTEXT_ENROLL_CONFIRM_LABEL = 'Enroll over plain HTTP'
+
+export function plaintextEnrollMessage(hostName: string): string {
+  return `The agent on ${hostName} has no certificate and answers over plain HTTP. The dashboard cannot check that the certificate it gets back comes from this agent, and would trust it from then on. Continue only if you removed the agent's certificate files yourself.`
+}
+
+interface PlaintextEnrollDialogProps {
+  host: { id: number; name: string } | null
+  onConfirm: (host: { id: number; name: string }) => void
+  onClose: (host: { id: number; name: string }) => void
+}
+
+export function PlaintextEnrollDialog({ host, onConfirm, onClose }: PlaintextEnrollDialogProps) {
+  const [popup, setPopup] = useState<HTMLElement | null>(null)
+  const [asked, setAsked] = useState(host)
+  if (popup === null && asked?.id !== host?.id) setAsked(host)
+  const answerable = host !== null && asked?.id === host.id
+
+  return (
+    <Dialog open={answerable} yieldToOtherModals busy={false} onOpenChange={(isOpen) => { if (!isOpen && answerable) onClose(host) }}>
+      <DialogContent ref={setPopup} className="max-w-md">
+        <DialogTitle>{PLAINTEXT_ENROLL_TITLE}</DialogTitle>
+        <DialogBody>
+          <DialogDescription className="px-0">{asked && plaintextEnrollMessage(asked.name)}</DialogDescription>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => { if (answerable) onClose(host) }}>Cancel</Button>
+          <Button variant="ghost" onClick={() => { if (answerable) onConfirm(host) }}>{PLAINTEXT_ENROLL_CONFIRM_LABEL}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

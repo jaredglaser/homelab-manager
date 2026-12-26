@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import type { RoleRequirement } from '@/hooks/useAuth'
-import type { AgentRowFeedback } from '@/hooks/useAgentInventory'
-import type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agent-inventory'
+import { shownHealthFailure } from '@/lib/hosts/agent-inventory'
+import type { AgentInventoryEntry, AgentInventoryStatus, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import { hostFailureDetail, hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
 
@@ -142,8 +142,9 @@ export interface DockerHostRowProps {
   isUpdating: boolean
   isChecking: boolean
   isRemoving: boolean
-  isRotatingTls: boolean
+  isEnrolling: boolean
   feedback: AgentRowFeedback | undefined
+  failuresInDialog: boolean
   needsZfsNode: boolean
   onUpdate: () => void
   onHealthCheck: () => void
@@ -157,6 +158,7 @@ export interface DockerHostRowProps {
 function feedbackClass(severity: AgentRowFeedback['severity']): string {
   if (severity === 'error') return 'text-xs text-destructive mt-1.5'
   if (severity === 'success') return 'text-xs text-success mt-1.5'
+  if (severity === 'warning') return 'text-xs text-warning mt-1.5'
   return 'text-xs text-muted-foreground mt-1.5'
 }
 
@@ -166,8 +168,9 @@ export default function DockerHostRow({
   isUpdating,
   isChecking,
   isRemoving,
-  isRotatingTls,
-  feedback,
+  isEnrolling,
+  feedback: hostFeedback,
+  failuresInDialog,
   needsZfsNode,
   onUpdate,
   onHealthCheck,
@@ -177,7 +180,11 @@ export default function DockerHostRow({
   onRotateTls,
   onFinishSetup,
 }: Readonly<DockerHostRowProps>) {
-  const busy = isChecking || isRemoving || isRotatingTls
+  const busy = isChecking || isRemoving || isEnrolling
+  const cannotEnroll = busy || isUpdating
+  const failed = hostFeedback?.severity === 'error'
+  const feedback = failed && failuresInDialog ? undefined : hostFeedback
+  const healthFailure = failed || failuresInDialog ? null : shownHealthFailure(agent)
   return (
     <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>
       <div className="flex flex-wrap items-center gap-3">
@@ -191,14 +198,14 @@ export default function DockerHostRow({
             {agent.agentOutOfDate && <UpdateAvailableBadge />}
           </div>
           <span className="text-xs font-mono text-muted-foreground block truncate">{agent.agentUrl}</span>
-          {agent.status !== 'online' && agent.failure && <AgentFailure failure={agent.failure} />}
+          {healthFailure && <AgentFailure failure={healthFailure} />}
           {needsZfsNode && (
             <p className="text-xs text-muted-foreground break-words" data-testid={`agent-zfs-moved-${agent.name}`}>{AGENT_ZFS_MOVED_MESSAGE}</p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 min-w-0 ml-auto">
           {agent.pending && (
-            <Button requires="admin" size="sm" variant="outline" disabled={busy} onClick={onFinishSetup} aria-label={`Finish setup of ${agent.name}`}>
+            <Button requires="admin" size="sm" variant="outline" disabled={cannotEnroll} onClick={onFinishSetup} aria-label={`Finish setup of ${agent.name}`}>
               Finish setup
             </Button>
           )}
@@ -227,8 +234,8 @@ export default function DockerHostRow({
               <KeyRound size={14} />
             </IconAction>
             {!agent.pending && agent.agentUrl !== '' && (
-              <IconAction tooltip="Rotate TLS" ariaLabel={`Rotate TLS on ${agent.name}`} disabled={busy} onClick={onRotateTls} requires="admin">
-                {isRotatingTls ? <Spinner className="size-3.5" /> : <ShieldCheck size={14} />}
+              <IconAction tooltip="Rotate TLS" ariaLabel={`Rotate TLS on ${agent.name}`} disabled={cannotEnroll} onClick={onRotateTls} requires="admin">
+                {isEnrolling ? <Spinner className="size-3.5" /> : <ShieldCheck size={14} />}
               </IconAction>
             )}
             <IconAction

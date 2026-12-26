@@ -7,21 +7,9 @@ import { groupStackContainersByImage } from './snapshot-groups';
 import { DEFAULT_REFRESH_INTERVAL_MS, loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
-const SUMMARY_CACHE_TTL_MS = 5 * 60_000;
 const CHANGELOG_CACHE_TTL_MS = 60 * 60_000;
 const CACHE_MAX_ENTRIES = 300;
 
-const summaryCache = new BoundedCache<ImageUpdateSummary[]>(CACHE_MAX_ENTRIES);
-
-/** Drops every cached summary so the next read reflects freshly persisted rows. */
-export function clearImageUpdateSummaryCache(): void {
-  summaryCache.clear();
-}
-
-/** Drops one stack's cached summary; a no-op when nothing is cached. */
-export function invalidateImageUpdateSummaryCache(host: string, stack: string): void {
-  summaryCache.delete(host + '/' + stack);
-}
 const changelogCache = new BoundedCache<ImageChangelog>(CACHE_MAX_ENTRIES);
 
 export async function loadStackContainers(stack: string, host: string): Promise<DockerContainerEventUpsertRow[]> {
@@ -65,17 +53,9 @@ function rowToSummary(row: ImageUpdateCheckRow): ImageUpdateSummary {
 }
 
 export async function getImageUpdateSummaries(stack: string, host: string): Promise<ImageUpdateSummary[]> {
-  const cacheKey = host + '/' + stack;
-  const cached = summaryCache.get(cacheKey);
-  if (cached) return cached;
-
   const containers = await loadStackContainers(stack, host);
   const groups = groupStackContainersByImage(containers);
-  if (groups.length === 0) {
-    const empty: ImageUpdateSummary[] = [];
-    summaryCache.set(cacheKey, empty, SUMMARY_CACHE_TTL_MS);
-    return empty;
-  }
+  if (groups.length === 0) return [];
 
   const now = new Date();
   const checkRepo = await loadCheckRepository();
@@ -112,7 +92,6 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
 
   if (liveGroups.length === 0) {
     persistedSummaries.sort((a, b) => a.image.localeCompare(b.image));
-    summaryCache.set(cacheKey, persistedSummaries, SUMMARY_CACHE_TTL_MS);
     return persistedSummaries;
   }
 
@@ -159,11 +138,6 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
     console.error('[image-updates] failed to persist update checks:', err);
   }
 
-  // A live failure stays uncached: caching would pin a registry outage's error
-  // in the panel for the full TTL. Served last-good rows are cacheable.
-  if (liveSummaries.every((summary) => summary.error === null)) {
-    summaryCache.set(cacheKey, summaries, SUMMARY_CACHE_TTL_MS);
-  }
   return summaries;
 }
 

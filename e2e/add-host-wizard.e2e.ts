@@ -39,12 +39,12 @@ test('a message under a field does not move the wizard buttons', async ({ page }
   const name = page.getByLabel('Host Name');
   await expect(name).toBeVisible();
 
-  const reset = page.getByRole('button', { name: 'Reset' });
-  const before = await offsetWithinStep(reset, 'step-host-name');
+  const close = page.getByRole('button', { name: 'Close' });
+  const before = await offsetWithinStep(close, 'step-host-name');
   await name.fill('my host');
   await name.blur();
   await expect(page.getByText('Use only letters, numbers, hyphens and underscores. Spaces are not allowed.')).toBeVisible();
-  expect(await offsetWithinStep(reset, 'step-host-name')).toBe(before);
+  expect(await offsetWithinStep(close, 'step-host-name')).toBe(before);
 });
 
 test('a host name the server says is taken returns the wizard to the name, clears on an edit, and is sent again from Next', async ({ page }) => {

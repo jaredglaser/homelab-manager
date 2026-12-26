@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
-import { initBareRepo, commitFiles } from '@/lib/git/repo';
+import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
 import {
   MANIFEST,
   composePath,
@@ -105,16 +105,8 @@ describe('removeStackFromManifest', () => {
 
     await commitFiles(repoPath, removeStackFromManifest('plex'));
 
-    // Read the updated manifest from the repo via a subsequent commit callback.
-    let updatedManifest = '';
-    await commitFiles(repoPath, (existingFiles) => {
-      updatedManifest = existingFiles.get(MANIFEST) ?? '';
-      expect(existingFiles.get('plex/docker-compose.yml')).toBeUndefined();
-      expect(existingFiles.get('plex/.env')).toBeUndefined();
-      // Return null to skip an actual commit.
-      return null;
-    });
-
+    expect(await listFilesInRepo(repoPath)).toEqual([MANIFEST]);
+    const updatedManifest = await readFileFromRepo(repoPath, MANIFEST);
     expect(updatedManifest).not.toContain('plex:');
     expect(updatedManifest).toContain('traefik:');
   });

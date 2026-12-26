@@ -234,6 +234,8 @@ Agent updates are manager-driven and manual only: the manager resolves the regis
 
 **Confirmation:** `updateAgent` is a POST that claims the host row (`agent_update_state = 'running'`, migration 050) before it calls the agent, so a second request while one runs is refused without reaching the agent. The request returns `started` as soon as it holds the row, because the agent's own 202 can take over a second. The rest runs in the background: the pre-check, the call to the agent and the health polling that confirms the swap. Every outcome, including already current and a refusal, is written to the row, with the final write retried three times. A crash in the background run stores `errored`. Every change to those columns fires `agent_inventory_change`, so each open Hosts page gets it on the `agent-inventory` topic. `initServer()` runs on the first `/api/mux` connection after the process starts, not at process start, and marks an update that started before the process as `interrupted`. The claim does not wait for it: a running row that started before the process, or more than 10 minutes ago (`AGENT_UPDATE_STALE_AFTER_MS`, past the longest update of about 3 minutes), can be claimed again, and the snapshot shows such a stale row as `errored`.
 
+**Certificate enrollment:** `rotateHostTls` (Verify Connection in the Add Docker host dialog, and Rotate TLS on a host row) follows the same pattern, because an enrollment can run for minutes. A reverse proxy ends a request that stays silent past its own limit, and the production server ends one with no body (any GET) after 10 seconds of silence (measured on Bun 1.4.4, which does not cut a POST that carries a body). It is a POST that claims the host row (`tls_enrollment_state = 'running'`, migration 056) and returns `started`. The enrollment runs in the background and writes its result to the row: the new https URL, or a failure code. The page reads it on the `agent-inventory` topic, so the row shows the run and its result in every tab, and only the tab that started it opens the plain HTTP question. A failure is shown once, in the row: its red line replaces the health text until the next Check, Update agent or Rotate TLS in that tab and gives way to a health failure that is newer than it. While the Add Docker host dialog is open for a host, the dialog shows its failure instead of the row. A toast appears only for a failure the row cannot show. A verified host whose agent only answers over plain HTTP ends with `plaintext_confirmation_required` and nothing changed, and the row's confirm dialog starts a second run with `acceptPlaintextEnrollment`. A host that was never verified needs no confirmation. A tab that loads after a run ended shows no line for it, with two exceptions that stay until the next run: a result waiting for the plain HTTP confirmation, and a verification that did not succeed on a host that was never verified. A run interrupted by a restart is marked `interrupted` by the same startup step, and a running row older than 15 minutes (`TLS_ENROLLMENT_STALE_AFTER_MS`, past the longest enrollment of about 7 minutes) can be claimed again and reads as `errored`. An agent update and an enrollment both restart the agent, so only one of them holds a host: the row disables each while the other runs, and each claim's `UPDATE` refuses while a live run of either kind holds the row and names the one in the way.
+
 ### Deploy Pipeline (`src/lib/deploy/`)
 
 Trigger-agnostic orchestration layer. Accepts `DeployRequest` objects assembled inline by each caller: `src/lib/git/post-receive-handler.ts` for git pushes, `src/lib/stacks/stack-service.ts` for UI actions (deploy/teardown/rollback). There is no separate trigger-builder layer.
@@ -284,13 +286,15 @@ flowchart LR
 
 Server-side git repository using isomorphic-git for repo operations and git CLI for HTTP smart protocol.
 
-**Initialization (lazy, on the first git HTTP request):**
+**One place opens the repository** (`stacks-repository.ts`):
+
+The `stacks_repository` table holds the ID of the stacks repository, and the folder holds the same ID in `homelab-manager-id`. Every read calls `openStacksRepository()` and every write runs in `changeStacksRepository()`, which checks again inside the repository lock.
 
 ```text
-First request to /api/git/stacks/...
-  -> ensureRepoInitialized()
-    -> initBareRepo (create /data/repos/stacks.git if needed)
-    -> No commits? Seed manifest.yaml with "stacks: {}"
+No ID recorded  -> take the repository in the folder, or create an empty one
+                -> write the ID file if there is none, then record the ID
+IDs match       -> go on
+Anything else   -> refuse with stacks_repository_missing, create nothing
 ```
 
 **Git HTTP smart protocol** (`src/routes/api/git.$.ts`):
@@ -363,7 +367,7 @@ stacks:
 | `manifest.ts` | YAML manifest parsing and validation |
 | `post-receive.ts` | Change detection and deploy request builder |
 | `post-receive-handler.ts` | Post-receive orchestration with pipeline dispatch |
-| `init-repo.ts` | Lazy repo initialization (first git request) with seed manifest |
+| `stacks-repository.ts` | Checks, creates and adopts the stacks repository, and guards every write |
 | `editor-operations.ts` | In-app file save/commit and manifest updates |
 | `git-server-functions.ts` | File tree builder for UI |
 
@@ -398,7 +402,7 @@ Full stack management interface at `/stacks` (top-level navigation).
 
 On-demand registry checks behind two GET server functions (`getImageUpdateInfo`, `getImageChangelog`). The stack containers panel calls `getImageUpdateInfo` on mount. Each distinct image the stack runs is checked against its registry's tag list, and the running tag doubles as the constraint: `redis:7` matches newer 7.x only, `redis:7.4` newer 7.4.x, variant suffixes (`7-alpine`) must match exactly, and prereleases never count as updates unless the running tag is one. Floating tags (`latest`) are digest-compared instead: the agent resolves each container's `RepoDigests` at event time (cached per image ID in the broadcaster) and the inventory pipeline persists it as `docker_container_events.image_digest` (migration 039, also carried in the NOTIFY payload), so an update is a moved manifest digest on the registry side. Without a stored digest (locally built image) the check stays inconclusive. The running version used for the comparison is the image's declared `org.opencontainers.image.version` when it agrees with the version axes the tag pins; otherwise the check guesses from the tag name and records that (`versionSource`), which the dialog surfaces as a Version-unknown badge. Registries: Docker Hub via its Hub API, everything else through the anonymous Docker Registry v2 token flow with the token realm pinned to the registry's own host. Results are cached in memory (summaries 5 min, release notes 1 hour). Failures are not cached.
 
-The scheduled refresher (`src/lib/image-updates/update-refresher.ts`) re-checks every stack image every `IMAGE_UPDATE_REFRESH_INTERVAL_MS` (default 12h, wall-clock anchored to the newest row's `checked_at`) and persists results in `image_update_checks` (migration 042, rekeyed per stack by migration 043): one row per (host, stack, image) with the summary fields, a `checked_at` stamp, and the registry manifest `etag` plus the `manifest_digest` it was returned for, so floating-tag checks can send a conditional request and get a 304 when nothing moved - and the 304 is only honored while the stored digest still matches what the containers run. A failed check updates only the error columns and keeps the last known good tags. State changes versus the stored row are published in-process by `imageUpdateBroadcastService` onto the `image-updates` mux topic, where the client toasts and refetches the panel query. `getImageUpdateSummaries` serves panel reads from the persisted rows and falls back to a live check (writing through) only when rows are missing, errored without last-good tags, or older than twice the interval.
+The scheduled refresher (`src/lib/image-updates/update-refresher.ts`) re-checks every stack image every `IMAGE_UPDATE_REFRESH_INTERVAL_MS` (default 12h, wall-clock anchored to the newest row's `checked_at`) and persists results in `image_update_checks` (migration 042, rekeyed per stack by migration 043): one row per (host, stack, image) with the summary fields, a `checked_at` stamp, and the registry manifest `etag` plus the `manifest_digest` it was returned for, so floating-tag checks can send a conditional request and get a 304 when nothing moved - and the 304 is only honored while the stored digest still matches what the containers run. A failed check updates only the error columns and keeps the last known good tags. State changes versus the stored row are published in-process by `imageUpdateBroadcastService` onto the `image-updates` mux topic, where the client refetches the panel query. `getImageUpdateSummaries` serves panel reads from the persisted rows and falls back to a live check (writing through) only when rows are missing, errored without last-good tags, or older than twice the interval.
 
 Release notes come from GitHub Releases, resolved from the image's `org.opencontainers.image.source` label, and are fetched only when the dialog opens to stay inside GitHub's anonymous rate limit. A container label `homelab-manager.release-repo` overrides that resolution for images whose source label points at a wrapper repo (e.g. `caddyserver/caddy-docker` publishes no GitHub releases; the project's releases live at `caddyserver/caddy`). Its value is always a full repository URL and the host decides the provider, so adding a second forge later means adding its host and API grammar, not a new label syntax; only `github.com` is supported today, and other hosts get an error saying so. Empty and failed changelogs carry fix-it copy (add the label, fix its value) instead of a bare "no releases", and empty results are not cached so a label fix takes effect on the next dialog open. The dialog defaults to releases matching the running tag's constraint with an all-releases toggle, so an out-of-constraint major (3.0 while running `:2`) stays discoverable without being offered as the update. Releases render as collapsible rows (tag and date in the trigger, notes collapsed) with the newest expanded, so a long changelog does not take over the dialog.
 
@@ -408,7 +412,7 @@ Docker hosts are set up in the Docker hosts section of the Hosts page (`src/comp
 
 | Component | Purpose |
 |-----------|---------|
-| `AddHostWizard` | The steps inside the Add Docker host dialog: keypair generation, agent stack and .env generation, and TLS provisioning. Closing it keeps the half-set-up host, and Finish setup on its row reopens it |
+| `AddHostWizard` | The steps inside the Add Docker host dialog: keypair generation, agent stack and .env generation, and TLS provisioning. Closing it keeps the half-set-up host, and Finish setup on its row reopens it. A verification keeps running when the dialog is closed, and the host's row shows its result |
 | `DockerHostsCard` | Host list with status, agent version, and actions |
-| `HostDialogs` | Edit and delete confirmation dialogs |
+| `HostDialogs` | Edit and delete confirmation dialogs, and the question Rotate TLS asks before it enrolls over plain HTTP |
 | `DockerHostRow` | One host: status, agent version and image tag, and its actions |

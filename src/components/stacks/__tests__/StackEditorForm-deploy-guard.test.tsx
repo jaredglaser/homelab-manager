@@ -45,6 +45,7 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
     scanErrors: [],
   hostAnomalies: [],
   })),
+  getStackDetail: mock(() => Promise.resolve(null)),
   checkImageUpdates: mock(() => Promise.resolve({ summaries: [], checked: 0, changed: 0, failed: 0 })),
 }));
 

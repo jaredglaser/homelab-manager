@@ -2,18 +2,17 @@ import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { useState } from 'react'
 import { Plus, RefreshCw, TriangleAlert } from 'lucide-react'
 
-import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
+import type { AgentInventoryEntry, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import type { AgentRowFeedback } from '@/hooks/useAgentInventory'
 import { DEFAULT_AGENT_IMAGE_TAG, getAgentImage, getAgentImageTag } from '@/lib/hosts/host-utils'
 import { agentNeedsZfsNode, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import DockerHostRow, { AGENT_UPDATE_AVAILABLE_MESSAGE } from '@/components/hosts/DockerHostRow'
 import { KeypairDialog } from '@/components/hosts/KeypairDialog'
-import { RemoveDialog, EditDialog } from '@/components/hosts/HostDialogs'
+import { RemoveDialog, EditDialog, PlaintextEnrollDialog } from '@/components/hosts/HostDialogs'
 import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogBody, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 
 export const DOCKER_HOSTS_HEADING = 'Docker hosts'
@@ -33,7 +32,8 @@ export interface DockerHostsCardViewProps {
   isError: boolean
   onRetry: () => void
   updatingHostIds: ReadonlySet<number>
-  feedbackByHost: Record<number, AgentRowFeedback>
+  enrollingHostIds: ReadonlySet<number>
+  feedbackByHost: Partial<Record<number, AgentRowFeedback>>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
   onUpdateAgent: (hostId: number) => void
@@ -47,14 +47,12 @@ export interface DockerHostsCardViewProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onCancelVerify: () => void
-  onDiscard: () => void
   onRemove: (hostId: number) => void
   removingHostId: number | null
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
   onHealthCheck: (hostId: number) => void
-  checkingHostIds: Set<number>
+  checkingHostIds: ReadonlySet<number>
   onViewKeypair: (hostId: number) => void
   keypairLoading: boolean
   onRotateKeypair: (hostId: number) => void
@@ -62,8 +60,10 @@ export interface DockerHostsCardViewProps {
   keypairJwkJson: string | null
   /** Absent when the host has no pinned certificate to fingerprint. */
   keypairFingerprint?: string | null
-  onRotateTls: (hostId: number) => void
-  rotatingTlsHostIds: Set<number>
+  onRotateTls: (host: AgentInventoryEntry) => void
+  plaintextConfirmHost: { id: number; name: string } | null
+  onConfirmPlaintextEnrollment: (host: { id: number; name: string }) => void
+  onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void
 }
 
 export interface AgentChannelBuckets {
@@ -164,6 +164,7 @@ export function DockerHostsCardView({
   isError,
   onRetry,
   updatingHostIds,
+  enrollingHostIds,
   feedbackByHost,
   zfsNodes,
   onUpdateAgent,
@@ -177,8 +178,6 @@ export function DockerHostsCardView({
   pendingHost,
   onCreateHost,
   onVerify,
-  onCancelVerify,
-  onDiscard,
   onRemove,
   removingHostId,
   onUpdate,
@@ -192,7 +191,9 @@ export function DockerHostsCardView({
   keypairJwkJson,
   keypairFingerprint,
   onRotateTls,
-  rotatingTlsHostIds,
+  plaintextConfirmHost,
+  onConfirmPlaintextEnrollment,
+  onCancelPlaintextEnrollment,
 }: Readonly<DockerHostsCardViewProps>) {
   const [removeTarget, setRemoveTarget] = useState<AgentInventoryEntry | null>(null)
   const [editTarget, setEditTarget] = useState<AgentInventoryEntry | null>(null)
@@ -275,41 +276,39 @@ export function DockerHostsCardView({
               isUpdating={updatingHostIds.has(agent.id)}
               isChecking={checkingHostIds.has(agent.id)}
               isRemoving={removingHostId === agent.id}
-              isRotatingTls={rotatingTlsHostIds.has(agent.id)}
+              isEnrolling={enrollingHostIds.has(agent.id)}
               feedback={feedbackByHost[agent.id]}
+              failuresInDialog={pendingHost?.id === agent.id}
               needsZfsNode={zfsNodes !== null && agentNeedsZfsNode(agent, zfsNodes)}
               onUpdate={() => onUpdateAgent(agent.id)}
               onHealthCheck={() => onHealthCheck(agent.id)}
               onEdit={() => setEditTarget(agent)}
               onRemove={() => setRemoveTarget(agent)}
               onKeypair={() => setKeypairTarget(agent)}
-              onRotateTls={() => onRotateTls(agent.id)}
+              onRotateTls={() => onRotateTls(agent)}
               onFinishSetup={() => onFinishSetup(agent)}
             />
           ))}
         </div>
       )}
 
-      <Dialog open={addDialog !== null} busy={isCreating || isProvisioning} onOpenChange={(isOpen) => { if (!isOpen) onCloseAdd() }}>
+      {/* Not busy while verifying: the enrollment runs on the server and the host's row reports it, so closing loses nothing. */}
+      <Dialog open={addDialog !== null} busy={isCreating} onOpenChange={(isOpen) => { if (!isOpen) onCloseAdd() }}>
         <DialogContent className="max-w-2xl">
           <DialogTitle>{ADD_DOCKER_HOST_LABEL}</DialogTitle>
-          <DialogBody className="pt-1">
-            {addDialog && (
-              <AddHostWizard
-                key={addDialog.key}
-                resumeName={addDialog.resume?.name}
-                isCreating={isCreating}
-                isProvisioning={isProvisioning}
-                provisionError={provisionError}
-                pendingHost={pendingHost}
-                onCreateHost={onCreateHost}
-                onVerify={onVerify}
-                onCancelVerify={onCancelVerify}
-                onDiscard={onDiscard}
-                onClose={onCloseAdd}
-              />
-            )}
-          </DialogBody>
+          {addDialog && (
+            <AddHostWizard
+              key={addDialog.key}
+              resumeName={addDialog.resume?.name}
+              isCreating={isCreating}
+              isProvisioning={isProvisioning}
+              provisionError={provisionError}
+              pendingHost={pendingHost}
+              onCreateHost={onCreateHost}
+              onVerify={onVerify}
+              onClose={onCloseAdd}
+            />
+          )}
         </DialogContent>
       </Dialog>
 
@@ -327,6 +326,12 @@ export function DockerHostsCardView({
         isRemoving={removingHostId !== null}
         onConfirm={handleRemoveConfirm}
         onClose={() => setRemoveTarget(null)}
+      />
+
+      <PlaintextEnrollDialog
+        host={plaintextConfirmHost}
+        onConfirm={onConfirmPlaintextEnrollment}
+        onClose={onCancelPlaintextEnrollment}
       />
 
       <KeypairDialog

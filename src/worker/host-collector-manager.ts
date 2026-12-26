@@ -1,5 +1,6 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import { readPinnedCert } from '@/lib/clients/agent-http';
 import {
   type HostCapabilities,
   type ManagedHost,
@@ -226,7 +227,7 @@ export class HostCollectorManager implements AsyncDisposable {
       // certificate would otherwise leave them reconnecting with the old pin.
       let currentCert: string | null = null;
       try {
-        currentCert = await this.getCaCert(host.name);
+        currentCert = await readPinnedCert(host.agentUrl, () => this.getCaCert(host.name));
       } catch (err) {
         console.error(
           `[HostCollectorManager] CA cert lookup failed for ${host.name}:`,
@@ -266,7 +267,7 @@ export class HostCollectorManager implements AsyncDisposable {
 
     let caCertPem: string | null;
     try {
-      caCertPem = await this.getCaCert(host.name);
+      caCertPem = await readPinnedCert(host.agentUrl, () => this.getCaCert(host.name));
     } catch (err) {
       console.error(
         `[HostCollectorManager] CA cert lookup failed for ${host.name}:`,
