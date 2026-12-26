@@ -35,10 +35,9 @@ const mockGetImageChangelog = mock(
 const mockCheckImageUpdates = mock(
   async (
     _opts: { data: { stack: string; host: string; image?: string } },
-  ): Promise<{ summaries: ImageUpdateSummary[]; checked: number; changed: number; failed: number }> => ({
+  ): Promise<{ summaries: ImageUpdateSummary[]; checked: number; failed: number }> => ({
     summaries: [],
     checked: 0,
-    changed: 0,
     failed: 0,
   }),
 );
@@ -544,6 +543,22 @@ describe('StackContainersPanel', () => {
     expect(pgBtn.className).toContain('text-success');
   });
 
+  it('shows an update that was found while the page was closed, when it opens again within a minute', async () => {
+    const summary: ImageUpdateSummary = {
+      image: 'postgres:16', currentTag: '16', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null,
+    };
+    const wrapper = createWrapper();
+    mockGetImageUpdateInfo.mockResolvedValue([summary]);
+    const first = render(<StackContainersPanel {...defaultProps} />, { wrapper });
+    await waitFor(() => expect(mockGetImageUpdateInfo).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    mockGetImageUpdateInfo.mockResolvedValue([{ ...summary, updateAvailable: true }]);
+    render(<StackContainersPanel {...defaultProps} />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Update available' })).toBeDefined();
+  });
+
   it('labels the button Update check failed when the summary carries an error', async () => {
     mockGetImageUpdateInfo.mockImplementation(async () => [
       {
@@ -658,47 +673,42 @@ describe('StackContainersPanel', () => {
     expect(screen.getByRole('button', { name: 'Check for updates' })).toHaveProperty('disabled', true);
   });
 
-  it('calls checkImageUpdates for the stack and reports an all-clear toast', async () => {
-    mockCheckImageUpdates.mockImplementation(async () => ({
-      summaries: [],
-      checked: 2,
-      changed: 0,
-      failed: 0,
+  it.each([
+    { updateAvailable: [false, true, null], message: 'Checked 3 images. Update available for 1.' },
+    { updateAvailable: [false, null, false], message: 'Checked 3 images. No updates found.' },
+    { updateAvailable: [true], message: 'Checked 1 image. Update available for 1.' },
+  ])('says "$message" after a check, matching the update icons', async ({ updateAvailable, message }) => {
+    const summaries = updateAvailable.map((available, i): ImageUpdateSummary => ({
+      image: `app-${i}:1`,
+      currentTag: '1',
+      latestMatchingTag: null,
+      latestOverallTag: null,
+      updateAvailable: available,
+      sourceRepo: null,
+      error: null,
     }));
-    renderPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    await waitFor(() => expect(mockCheckImageUpdates).toHaveBeenCalledTimes(1));
-    const firstCall = (mockCheckImageUpdates.mock.calls as unknown as { data: Record<string, unknown> }[][])[0][0];
-    expect(firstCall.data.stack).toBe('plex');
-    expect(firstCall.data.host).toBe('server1');
-    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Checked 2 images. All are up to date.'));
-  });
+    mockGetImageUpdateInfo.mockResolvedValue(summaries);
+    mockCheckImageUpdates.mockResolvedValue({ summaries, checked: summaries.length, failed: 0 });
+    renderPanel({ ...defaultProps, containers: summaries.map(({ image }, i) => ({ ...mockContainers[0], id: `c${i}`, image })) });
 
-  it('reports singular grammar for a one-image all-clear', async () => {
-    mockCheckImageUpdates.mockImplementation(async () => ({
-      summaries: [],
-      checked: 1,
-      changed: 0,
-      failed: 0,
-    }));
-    renderPanel({ ...defaultProps, containers: [mockContainers[0]] });
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledWith('Checked 1 image. It is up to date.'));
+
+    await waitFor(() => expect(mockToastSuccess.mock.calls).toEqual([[message]]));
+    expect(mockCheckImageUpdates.mock.calls).toEqual([[{ data: { stack: 'plex', host: 'server1' } }]]);
+    const icons = updateAvailable.filter((available) => available === true).length;
+    expect(screen.queryAllByRole('button', { name: 'Update available' })).toHaveLength(icons);
   });
 
   it('shows a warning toast when some images fail the check and keeps last known state', async () => {
     mockCheckImageUpdates.mockImplementation(async () => ({
       summaries: [],
       checked: 2,
-      changed: 0,
       failed: 1,
     }));
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
-    const message = mockToastWarning.mock.calls[0][0];
-    expect(message).toContain('Checked 2 images. 1 failed');
-    expect(message).toContain('keeps its last known state');
+    expect(mockToastWarning.mock.calls[0][0]).toBe('Checked 2 images. 1 failed and keeps its last known state.');
     expect(mockToastSuccess).not.toHaveBeenCalled();
   });
 
@@ -706,29 +716,12 @@ describe('StackContainersPanel', () => {
     mockCheckImageUpdates.mockImplementation(async () => ({
       summaries: [],
       checked: 3,
-      changed: 0,
       failed: 2,
     }));
     renderPanel();
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
-    const message = mockToastWarning.mock.calls[0][0];
-    expect(message).toContain('Checked 3 images. 2 failed');
-    expect(message).toContain('keep their last known state');
-  });
-
-  it('reports changed verdicts in the success toast after a check', async () => {
-    mockCheckImageUpdates.mockImplementation(async () => ({
-      summaries: [],
-      checked: 2,
-      changed: 1,
-      failed: 0,
-    }));
-    renderPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
-    const message = mockToastSuccess.mock.calls[0][0];
-    expect(message).toContain('changed for 1 image');
+    expect(mockToastWarning.mock.calls[0][0]).toBe('Checked 3 images. 2 failed and keep their last known state.');
   });
 
   it('shows an error toast when the check request fails', async () => {
@@ -745,7 +738,7 @@ describe('StackContainersPanel', () => {
     let resolveCheck!: () => void;
     mockCheckImageUpdates.mockImplementationOnce(
       () => new Promise((resolve) => {
-        resolveCheck = () => resolve({ summaries: [], checked: 2, changed: 0, failed: 0 });
+        resolveCheck = () => resolve({ summaries: [], checked: 2, failed: 0 });
       }),
     );
     renderPanel();

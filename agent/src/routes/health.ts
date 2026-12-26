@@ -1,5 +1,6 @@
 import type Dockerode from 'dockerode';
 import type { AgentImageInfo } from '../lib/agent-image';
+import type { AgentHealthCheckResponse } from '../types';
 // CI stamps AGENT_VERSION from the release tag at image build time. Local dev
 // falls back to the short commit hash, matching what non-tag CI images report.
 let gitRevision: string | undefined;
@@ -68,7 +69,7 @@ export async function handleHealth(
 ): Promise<Response> {
   const { isHealthy } = await checkHealthy(docker);
   return Response.json(
-    { status: isHealthy ? 'healthy' : 'unhealthy' },
+    { status: isHealthy ? 'healthy' : 'unhealthy' } satisfies AgentHealthCheckResponse,
     { status: isHealthy ? 200 : 503 }
   );
 }

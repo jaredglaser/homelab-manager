@@ -289,6 +289,7 @@ export const EXPECTED_TABLES = [
   'sessions',
   'settings',
   'stack_secrets',
+  'stacks_repository',
   'user_settings',
   'users',
   'zfs_nodes',
@@ -350,6 +351,12 @@ export const NULL_INVARIANT_ROWS = {
   host: 'ci-null-status-host',
   metadataEntity: `${DOCKER_HOST}/ci-null-value`,
   countLabel: 'managed_hosts/null-status',
+};
+
+export const FINISHED_REMOVAL = {
+  stack: 'ci-finished-removal',
+  openStack: 'ci-open-removal',
+  countLabel: 'deploy_history/finished-removal',
 };
 
 export const LEGACY_RESTART_DEPLOY = {

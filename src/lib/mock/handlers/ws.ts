@@ -74,10 +74,12 @@ export function statsTickFrame(topic: string, tick: number, time: Date): string 
 /**
  * Test hooks an e2e init script seeds before the page loads: `__mockProxmoxState` replaces the worker's
  * recorded connections, and a topic in `__mockMuxTopicErrors` answers with a retrying error frame.
+ * The mock sets `__mockMux` to the page's current socket, for frames and a lost connection in the middle of a test.
  */
 interface MockMuxOverrides {
   __mockProxmoxState?: ProxmoxCollectorStateView[];
   __mockMuxTopicErrors?: string[];
+  __mockMux?: { emit: (topic: string, kind: string, payload: unknown) => void; close: () => void };
 }
 
 function mockOverrides(): MockMuxOverrides {
@@ -99,6 +101,7 @@ const mux = ws.link('*/api/mux');
 
 export interface MuxMockClient {
   send(data: string): void;
+  close?(): void;
   addEventListener(type: 'message' | 'close', listener: (event: { data?: unknown }) => void): void;
 }
 
@@ -108,6 +111,10 @@ function demoSettingsWhere(keep: (key: string) => boolean): Record<string, strin
 }
 
 export function createConnectionHandler({ client }: { client: MuxMockClient }): void {
+  mockOverrides().__mockMux = {
+    emit: (topic, kind, payload) => client.send(eventFrame(topic, kind, payload)),
+    close: () => client.close?.(),
+  };
   const topicCleanups = new Map<string, () => void>();
   const stopTopic = (topic: string) => {
     const cleanup = topicCleanups.get(topic);

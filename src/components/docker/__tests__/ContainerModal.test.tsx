@@ -83,6 +83,11 @@ describe('ContainerModal', () => {
     screen.getByText('nginx-proxy');
   });
 
+  it('shows the first 12 characters of the container ID', () => {
+    renderModal();
+    screen.getByText('server / abc123def456');
+  });
+
   it('shows the log viewer by default', () => {
     renderModal();
     expect(screen.getByTestId('log-viewer')).toBeDefined();

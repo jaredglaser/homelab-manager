@@ -8,6 +8,7 @@ export interface StartupRecoveryRepo extends WatchdogRepo {
   // web process runs against the database.
   recoverStuckDeploys(logMessage: string): Promise<StuckDeployRow[]>;
   findSucceededPostSuccessDeploys(kind: 'removeFromManifest'): Promise<PostSuccessDeployRow[]>;
+  clearPostSuccess(id: number): Promise<void>;
 }
 
 export interface WatchdogController {
@@ -99,7 +100,8 @@ export async function performStartupRecovery(
  * Finds rows where teardown succeeded with postSuccess='removeFromManifest'
  * but the stack is still in the manifest (process crashed between the
  * agent ACK and the manifest delete). Runs the manifest delete for each.
- * Idempotent: skips stacks that are no longer in the manifest.
+ * A finished row is cleared, also when its stack is already gone or was deployed again
+ * since, so a later stack with the same name is not removed.
  */
 async function sweepOrphanedManifestDeletes(
   repo: StartupRecoveryRepo,
@@ -108,15 +110,6 @@ async function sweepOrphanedManifestDeletes(
 ): Promise<void> {
   const orphaned = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
   if (orphaned.length === 0) return;
-
-  // Deduplicate: a stack may have multiple succeeded teardown rows over time.
-  const seen = new Set<string>();
-  const uniqueStacks: PostSuccessDeployRow[] = [];
-  for (const row of orphaned) {
-    if (seen.has(row.stack)) continue;
-    seen.add(row.stack);
-    uniqueStacks.push(row);
-  }
 
   let manifestStacks: Set<string>;
   try {
@@ -127,11 +120,14 @@ async function sweepOrphanedManifestDeletes(
   }
 
   let removed = 0;
-  for (const row of uniqueStacks) {
-    if (!manifestStacks.has(row.stack)) continue; // already gone, skip
+  for (const row of orphaned) {
     try {
-      await stackRepoWriter.removeStackFromManifest(row.stack);
-      removed += 1;
+      if (manifestStacks.has(row.stack) && !row.deployedSince) {
+        await stackRepoWriter.removeStackFromManifest(row.stack);
+        manifestStacks.delete(row.stack);
+        removed += 1;
+      }
+      await repo.clearPostSuccess(row.id);
     } catch (err) {
       console.error(
         `[Server] Orphaned manifest-delete failed for stack "${row.stack}":`,

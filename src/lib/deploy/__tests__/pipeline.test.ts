@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, mock, spyOn } from 'bun:test';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
+import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { DeployRecord, DeployRequest, ManagedHost, SecretResolver } from '@/lib/deploy/types';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
@@ -33,6 +35,7 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     insertDeploy: mock().mockResolvedValue(1),
     insertDeployIfNoActive: mock().mockResolvedValue(1),
     updateStatus: mock().mockResolvedValue(undefined),
+    clearPostSuccess: mock().mockResolvedValue(undefined),
     claimPending: mock().mockResolvedValue(true),
     getById: mock().mockResolvedValue(defaultPendingRecord),
     getLatestSuccessful: mock().mockResolvedValue(null),
@@ -62,13 +65,17 @@ function createMockHostsRepo(host: ManagedHost | null = null): HostRepository {
   } as unknown as HostRepository;
 }
 
-function createMockAgentClient(success = true): AgentClient {
+function mockAgentMethods(success: boolean) {
   return {
     deploy: mock().mockResolvedValue({ success, logs: success ? 'deployed ok' : 'deploy failed' }),
     teardown: mock().mockResolvedValue({ success, logs: 'torn down' }),
     update: mock().mockResolvedValue({ success, logs: success ? 'updated ok' : 'update failed' }),
     health: mock().mockResolvedValue({ status: 'healthy', version: '0.1.0' }),
-  } as unknown as AgentClient;
+  };
+}
+
+function createMockAgentClient(success = true): AgentClient {
+  return mockAgentMethods(success) as unknown as AgentClient;
 }
 
 function createMockSecretResolver(): SecretResolver {
@@ -93,6 +100,7 @@ const testHost: ManagedHost = {
   updatedAt: new Date(),
   lastSweptAt: null,
   agentUpdate: null,
+  tlsEnrollment: null,
 };
 
 const testRequest: DeployRequest = {
@@ -1271,7 +1279,7 @@ describe('DeployPipeline', () => {
     it('logs a failed compose run to the server log with its exit code and the end of its output', async () => {
       const longLog = `${'progress line\n'.repeat(500)}Error response from daemon: pull access denied`;
       useAgent({
-        ...createMockAgentClient(false),
+        ...mockAgentMethods(false),
         update: mock().mockResolvedValue({ success: false, logs: longLog, exitCode: 137 }),
       } as unknown as AgentClient);
 
@@ -1285,7 +1293,7 @@ describe('DeployPipeline', () => {
 
     it('logs the output tail as one escaped line so container output cannot forge a log line', async () => {
       useAgent({
-        ...createMockAgentClient(false),
+        ...mockAgentMethods(false),
         update: mock().mockResolvedValue({ success: false, logs: 'first\n[Pipeline] forged line\r\u0007', exitCode: 1 }),
       } as unknown as AgentClient);
 
@@ -1383,8 +1391,8 @@ describe('DeployPipeline', () => {
       expect(onUpdateSuccess).toHaveBeenCalledWith('plex', 'homeserver', expect.any(Number));
     });
 
-    it('fires onDeploySuccess for deploy and teardown actions but not for updates', async () => {
-      const onDeploySuccess = mock();
+    it('schedules no post-update check after a deploy or a teardown', async () => {
+      const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1393,22 +1401,18 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
       await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
+      await pipeline.execute({ ...testUpdateRequest, action: 'teardown' });
       await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
-      expect(onDeploySuccess).toHaveBeenCalledWith('plex', 'homeserver');
-
-      await pipeline.execute(testUpdateRequest);
-      await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
+      expect(onUpdateSuccess).not.toHaveBeenCalled();
     });
 
-    it('does not fire onDeploySuccess when the deploy fails', async () => {
-      const onDeploySuccess = mock();
-      agentClientFactory = mock().mockReturnValue(createMockAgentClient(false));
+    it('keeps an update succeeded when its post-update check cannot be scheduled', async () => {
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const onUpdateSuccess = mock(() => { throw new Error('no timer'); });
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1417,12 +1421,17 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
-      await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
-      await drainDetached();
-      expect(onDeploySuccess).not.toHaveBeenCalled();
+      try {
+        await pipeline.execute(testUpdateRequest);
+        await drainDetached();
+        expect(onUpdateSuccess).toHaveBeenCalledTimes(1);
+        expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(1, 'succeeded', expect.any(String));
+      } finally {
+        errSpy.mockRestore();
+      }
     });
 
     it('does not schedule a post-update check when the update fails', async () => {
@@ -1498,6 +1507,26 @@ describe('DeployPipeline', () => {
       expect(result.status).toBe('succeeded');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
       expect(writer.removeStackFromManifest).toHaveBeenCalledWith('plex');
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
+    });
+
+    it('still reports success when the finished removal cannot be marked as done', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      deployRepo = createMockDeployRepo({ clearPostSuccess: () => Promise.reject(new Error('connection lost')) });
+      pipeline = new DeployPipeline({
+        deployRepo,
+        hostsRepo,
+        agentClientFactory,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: createMockStackRepoWriter(),
+      });
+      const result = await pipeline.execute({
+        stack: 'plex', host: 'homeserver', commitSha: 'abc123', action: 'teardown', trigger: 'ui', autoApproved: true, postSuccess: 'removeFromManifest',
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      errorSpy.mockRestore();
+      expect(result.status).toBe('succeeded');
     });
 
     it('invokes removeStackFromManifest on the no_change path', async () => {
@@ -1547,6 +1576,31 @@ describe('DeployPipeline', () => {
       const result = await pipeline.execute(req);
       expect(result.status).toBe('no_change');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
+      expect(deployRepo.clearPostSuccess).toHaveBeenCalledWith(1);
+    });
+
+    it('does not claim that nothing changed when the repository goes missing after the teardown', async () => {
+      const refusal = new TaggedServerError('stacks_repository_missing', STACKS_ACTION_REFUSED_MESSAGE);
+      pipeline = new DeployPipeline({
+        deployRepo: deployRepo,
+        hostsRepo: hostsRepo,
+        agentClientFactory,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: { removeStackFromManifest: () => Promise.reject(refusal) },
+      });
+
+      const result = await pipeline.execute({
+        stack: 'plex',
+        host: 'homeserver',
+        commitSha: 'abc123',
+        action: 'teardown',
+        trigger: 'ui',
+        autoApproved: true,
+        postSuccess: 'removeFromManifest',
+      });
+
+      expect(result).toMatchObject({ status: 'failed', logs: STACKS_REPOSITORY_MISSING_MESSAGE });
     });
 
     it('returns failed and records status when manifest delete throws', async () => {
@@ -1735,7 +1789,7 @@ describe('DeployPipeline', () => {
     }
 
     function useAgentResult(method: 'deploy' | 'teardown' | 'update', result: { success: boolean; logs: string }): void {
-      agentClientFactory = mock().mockReturnValue({ ...createMockAgentClient(true), [method]: mock().mockResolvedValue(result) });
+      agentClientFactory = mock().mockReturnValue({ ...mockAgentMethods(true), [method]: mock().mockResolvedValue(result) });
       pipeline = new DeployPipeline({
         deployRepo,
         hostsRepo,

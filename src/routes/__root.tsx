@@ -40,6 +40,11 @@ export const Route = createRootRoute({
         charSet: 'utf-8',
       },
       {
+        // Over plain HTTP the CSRF check knows the app's own reads only by their Referer, which a proxy's no-referrer policy would strip.
+        name: 'referrer',
+        content: 'same-origin',
+      },
+      {
         name: 'viewport',
         content: 'initial-scale=1, width=device-width, viewport-fit=cover',
       },

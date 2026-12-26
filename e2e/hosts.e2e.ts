@@ -1,6 +1,9 @@
 import type { Page } from '@playwright/test';
 import { HOST_NAME_MAX_LENGTH } from '@/data/hosts/schemas';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
+import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
+import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
+import { ENROLLMENT_RUNNING_MESSAGE, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
@@ -20,6 +23,7 @@ function host(overrides: Partial<AgentInventoryEntry> = {}): AgentInventoryEntry
     agentOutOfDate: false,
     failure: null,
     update: null,
+    enrollment: null,
     checkedAt: new Date().toISOString(),
     ...overrides,
   };
@@ -110,6 +114,70 @@ test('a half-set-up host shows as Awaiting enrollment, and Finish setup opens it
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(row.getByRole('button', { name: 'Finish setup of dev-box' })).toBeVisible();
+});
+
+test('Rotate TLS runs in the background: the row says it is enrolling, then shows the result from the live host list', async ({ page }) => {
+  await page.goto('/hosts');
+  const row = page.getByTestId('agent-row-homeserver');
+  const rotate = row.getByRole('button', { name: 'Rotate TLS on homeserver' });
+  await rotate.click();
+  await expect(row.getByRole('status')).toHaveText(ENROLLMENT_RUNNING_MESSAGE);
+  await expect(rotate).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Update agent on homeserver' })).toBeDisabled();
+
+  await expect(row.getByRole('status')).toHaveText(tlsRotatedMessage('https://192.168.1.10:9090'));
+  await expect(rotate).toBeEnabled();
+});
+
+test('an offline host shows its health text and raw error, next to the plain HTTP question when it waits for one', async ({ page }) => {
+  const failure = { code: 'offline', message: 'connect ECONNREFUSED 192.168.1.11:9090' } as const;
+  const enrollment = {
+    state: 'done',
+    at: '2026-12-16T10:00:00.000Z',
+    result: { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' },
+  } as const;
+  await overrideServerFn(page, 'listAgentsInventory', [
+    host({ status: 'offline', failure }),
+    host({ id: 2, name: 'media-server', status: 'offline', failure, enrollment }),
+  ]);
+  await page.goto('/hosts');
+  for (const name of ['homeserver', 'media-server']) {
+    const row = page.getByTestId(`agent-row-${name}`);
+    await expect(row.getByText(hostFailureMessage(failure.code), { exact: true })).toBeVisible();
+    await expect(row.getByText(failure.message, { exact: true })).toBeVisible();
+  }
+  await expect(page.getByTestId('agent-row-homeserver').getByRole('status')).toHaveCount(0);
+  await expect(page.getByTestId('agent-row-media-server').getByRole('status')).toHaveText(
+    enrollmentRowFeedback(enrollment, { pending: false }).message,
+  );
+});
+
+test('the Add Docker host dialog shows a failed verification with one way to retry, and the row shows it once the dialog is closed', async ({ page }) => {
+  await overrideServerFn(page, 'rotateHostTls', { hostId: 3, at: '2026-12-16T10:00:00.000Z', started: true });
+  await overrideServerFn(page, 'listAgentsInventory', [host(), halfSetUp]);
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Finish setup of dev-box' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByRole('button', { name: 'Next' }).click();
+  await dialog.getByLabel('Agent host or IP').fill('192.168.1.12');
+  await dialog.getByRole('button', { name: 'Verify Connection' }).click();
+  await expect(dialog.getByRole('button', { name: 'Verifying…' })).toBeVisible();
+  const failed = { state: 'done', at: '2026-12-16T10:00:20.000Z', result: { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } } as const;
+  await page.evaluate((entries) => {
+    (window as unknown as { __mockServerFnOverrides: Record<string, unknown> }).__mockServerFnOverrides.listAgentsInventory = entries;
+    // The list is read again when the tab regains focus.
+    window.dispatchEvent(new Event('visibilitychange'));
+  }, [host(), { ...halfSetUp, enrollment: failed }]);
+  await expect(dialog.getByText(tlsFailureGuidance('agent_unreachable').message, { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Use Re-run provisioning below.')).toHaveCount(1);
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+
+  const line = page.getByTestId('agent-row-dev-box').locator('[role=status]');
+  await expect(line).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(line).toHaveText(tlsFailureMessage('agent_unreachable', 'halfSetUpRow'));
 });
 
 test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {

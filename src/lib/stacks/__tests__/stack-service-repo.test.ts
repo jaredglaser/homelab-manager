@@ -1,5 +1,5 @@
-import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { describe, test, expect, mock, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord } from '@/lib/deploy/types';
@@ -14,6 +14,9 @@ import { MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
+import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { openStacksRepository } from '@/lib/git/stacks-repository';
+import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -27,12 +30,16 @@ let managedHosts: ManagedHost[] = [];
 let inventoryByHost = new Map<string, AgentStackInventoryEntry[]>();
 let inventoryErrorsByHost = new Map<string, AgentStackInventoryError[]>();
 let unreachableHosts = new Set<string>();
+let silentHosts = new Map<string, () => Promise<never>>();
+let silentKeyLookups = new Set<string>();
+let hostList: () => Promise<ManagedHost[]> = () => Promise.resolve(managedHosts);
+let onWait: (host: string) => void = () => {};
+let onInventoryRead: (host: string) => void = () => {};
+let inventoryCalls: { host: string; signal: AbortSignal | undefined }[] = [];
 
-mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({ ...real, 
-  databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => ({}) }) },
-}));
+const never = () => new Promise<never>(() => {});
 
-mockModule<typeof import('@/lib/config/database-config')>('@/lib/config/database-config', (real) => ({ ...real,  loadDatabaseConfig: () => ({}) }));
+mockStacksRepositoryRecord();
 
 mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/lib/database/repositories/deploy-repository', (real) => ({ ...real, 
   DeployRepository: class {
@@ -48,34 +55,47 @@ mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/li
 
 mockModule<typeof import('@/lib/database/repositories/host-repository')>('@/lib/database/repositories/host-repository', (real) => ({ ...real, 
   HostRepository: class {
-    findAll = () => Promise.resolve(managedHosts);
+    findAll = () => hostList();
     findByName = (name: string) => Promise.resolve(managedHosts.find((h) => h.name === name) ?? null);
   },
 }));
 
 mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => ({ ...real, 
   AgentClient: class {
-    getStackInventory: () => Promise<{
+    getStackInventory: (signal?: AbortSignal) => Promise<{
       stacks: AgentStackInventoryEntry[];
       errors: AgentStackInventoryError[];
     }>;
 
     constructor(opts: { agentUrl: string }) {
       const host = managedHosts.find((h) => h.agentUrl === opts.agentUrl)?.name ?? '';
-      this.getStackInventory = () =>
-        unreachableHosts.has(host)
-          ? Promise.reject(new Error(`agent ${host} unreachable`))
-          : Promise.resolve({
-              stacks: inventoryByHost.get(host) ?? [],
-              errors: inventoryErrorsByHost.get(host) ?? [],
-            });
+      this.getStackInventory = (signal) => {
+        inventoryCalls.push({ host, signal });
+        const silent = silentHosts.get(host);
+        if (silent) {
+          onWait(host);
+          return silent();
+        }
+        if (unreachableHosts.has(host)) return Promise.reject(new Error(`agent ${host} unreachable`));
+        return Promise.resolve({
+          stacks: inventoryByHost.get(host) ?? [],
+          get errors() {
+            onInventoryRead(host);
+            return inventoryErrorsByHost.get(host) ?? [];
+          },
+        });
+      };
     }
   },
 }));
 
 mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository')>('@/lib/database/repositories/agent-keypairs-repository', (real) => ({ ...real, 
   AgentKeypairsRepository: class {
-    getPrivateKeyForHost = () => Promise.resolve({ kty: 'OKP', crv: 'Ed25519', x: 'x', d: 'd' });
+    getPrivateKeyForHost = (name: string) => {
+      if (!silentKeyLookups.has(name)) return Promise.resolve({ kty: 'OKP', crv: 'Ed25519', x: 'x', d: 'd' });
+      onWait(name);
+      return never();
+    };
   },
 }));
 
@@ -99,6 +119,7 @@ function host(name: string, dockerEnabled: boolean): ManagedHost {
     updatedAt: new Date('2026-05-01T00:00:00Z'),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
   };
 }
 
@@ -137,6 +158,7 @@ describe('stack-service repo-backed operations', () => {
     stacks: StackManifest['stacks'],
     files: { path: string; content: string }[] = [],
   ): Promise<string> {
+    await initBareRepo(repoPath);
     return commitFiles(repoPath, () => ({
       files: [{ path: MANIFEST, content: serializeManifest({ stacks }) }, ...files],
       message: 'seed',
@@ -153,10 +175,16 @@ describe('stack-service repo-backed operations', () => {
     inventoryByHost = new Map();
     inventoryErrorsByHost = new Map();
     unreachableHosts = new Set();
+    silentHosts = new Map();
+    silentKeyLookups = new Set();
+    hostList = () => Promise.resolve(managedHosts);
+    onWait = () => {};
+    onInventoryRead = () => {};
+    inventoryCalls = [];
 
+    resetRecordedRepository();
     testDir = mkdtempSync(join(getTestTmpDir(), 'stack-service-repo-'));
     repoPath = join(testDir, 'test.git');
-    await initBareRepo(repoPath);
 
     loadGitConfigSpy = spyOn(gitConfig, 'loadGitConfig').mockReturnValue({
       reposDir: testDir,
@@ -294,13 +322,6 @@ describe('stack-service repo-backed operations', () => {
       const { getStackDeployHistory } = await import('@/lib/stacks/stack-service');
       expect(await getStackDeployHistory('sonarr', 10)).toEqual([]);
     });
-
-    test('returns [] when no repo path is configured', async () => {
-      loadGitConfigSpy.mockReturnValue({ reposDir: testDir, repoName: 'test', repoPath: '' });
-
-      const { getStackDeployHistory } = await import('@/lib/stacks/stack-service');
-      expect(await getStackDeployHistory('plex', 10)).toEqual([]);
-    });
   });
 
   describe('saveStackComposeFile', () => {
@@ -331,6 +352,13 @@ describe('stack-service repo-backed operations', () => {
     });
 
     test('creates the manifest when the repo has none yet', async () => {
+      await initBareRepo(repoPath);
+      await commitFiles(repoPath, () => ({
+        files: [{ path: 'README.md', content: 'pushed first' }],
+        message: 'readme',
+        author: { name: 'test', email: 'test@test.com' },
+      }));
+
       const { createStackInRepo } = await import('@/lib/stacks/stack-service');
       await createStackInRepo('plex', 'alpha', false);
 
@@ -412,6 +440,54 @@ describe('stack-service repo-backed operations', () => {
 
       const { deleteStackFromRepo } = await import('@/lib/stacks/stack-service');
       await expect(deleteStackFromRepo('plex', false)).rejects.toThrow(/active deploy in progress/);
+    });
+  });
+
+  describe('while the stacks repository is not in its folder', () => {
+    const execute = mock(() => Promise.resolve({ deployId: 99, status: 'succeeded' as const, logs: '' }));
+    let pipelineSpy: Mock<typeof pipelineFactory.createDeployPipeline>;
+    let errorSpy: Mock<typeof console.error>;
+
+    beforeEach(async () => {
+      await seed({ plex: { host: 'alpha', autoDeploy: true } }, [{ path: composePath('plex'), content: PLEX_COMPOSE }]);
+      await openStacksRepository();
+      renameSync(repoPath, `${repoPath}.away`);
+      inventoryCalls = [];
+      execute.mockClear();
+      errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      pipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline').mockResolvedValue({
+        pipeline: { execute } as unknown as DeployPipeline,
+        deployRepo: {} as never,
+        stackRepoWriter: {} as never,
+      });
+    });
+
+    afterEach(() => {
+      pipelineSpy.mockRestore();
+      errorSpy.mockRestore();
+    });
+
+    type Service = typeof import('@/lib/stacks/stack-service');
+    test.each<[string, (service: Service) => Promise<unknown>]>([
+      ['the stack list', (service) => service.getStackSummaries()],
+      ['a stack page', (service) => service.getStackDetailByName('plex')],
+      ['the drift scan', (service) => service.scanStackDrift()],
+      ['deploy', (service) => service.triggerStackDeploy({ stack: 'plex', host: 'alpha', action: 'deploy' })],
+      ['update', (service) => service.triggerStackDeploy({ stack: 'plex', host: 'alpha', action: 'update' })],
+      ['teardown', (service) => service.triggerStackDeploy({ stack: 'plex', host: 'alpha', action: 'teardown' })],
+      ['rollback', (service) => service.triggerStackDeploy({ stack: 'plex', host: 'alpha', action: 'deploy', commitSha: 'a'.repeat(40) })],
+      ['save', (service) => service.saveStackComposeFile('plex', 'changed')],
+      ['new stack', (service) => service.createStackInRepo('sonarr', 'alpha', true)],
+      ['delete', (service) => service.deleteStackFromRepo('plex', false)],
+      ['delete with teardown', (service) => service.deleteStackFromRepo('plex', true)],
+      ['a drift action', (service) => service.resolveStackDriftItem({ host: 'alpha', stack: 'plex', kind: 'content', resolution: 'trust_repo' })],
+    ])('refuses %s, asks no host and starts no deploy', async (_label, act) => {
+      const refusal = await act(await import('@/lib/stacks/stack-service')).catch((err: unknown) => err);
+      expect(refusal).toMatchObject({ code: 'stacks_repository_missing', message: STACKS_ACTION_REFUSED_MESSAGE });
+
+      expect(execute).not.toHaveBeenCalled();
+      expect(inventoryCalls).toEqual([]);
+      expect(existsSync(repoPath)).toBe(false);
     });
   });
 
@@ -507,6 +583,110 @@ describe('stack-service repo-backed operations', () => {
       expect(report.scanErrors).toEqual([{ host: 'beta', message: 'agent beta unreachable' }]);
       expect(report.items).toHaveLength(1);
       errorSpy.mockRestore();
+    });
+
+    describe('time limit', () => {
+      const TIMED_OUT = new DOMException('The operation timed out.', 'TimeoutError');
+      let deadline: AbortController;
+      let timeoutSpy: Mock<typeof AbortSignal.timeout>;
+      let errorSpy: Mock<typeof console.error>;
+
+      beforeEach(async () => {
+        managedHosts = [host('alpha', true), host('beta', true)];
+        await seed({});
+        inventoryByHost.set('alpha', [
+          { name: 'plex', hasComposeFile: true, composeHash: await hashOf(PLEX_COMPOSE) },
+        ]);
+        deadline = new AbortController();
+        timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation(() => deadline.signal);
+        errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      });
+
+      afterEach(() => {
+        timeoutSpy.mockRestore();
+        errorSpy.mockRestore();
+      });
+
+      test('pins the sentence for a host that did not answer', async () => {
+        const { DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
+        expect(DRIFT_SCAN_NO_ANSWER_MESSAGE).toBe(
+          'No answer within 8 seconds. Check that the agent on this host is running, then press Refresh.',
+        );
+      });
+
+      let failRequest: () => void;
+
+      test.each<[string, () => void]>([
+        ['its agent never answers', () => { silentHosts.set('beta', never); }],
+        ['its aborted request fails before the scan sees the deadline', () => {
+          spyOn(deadline.signal, 'addEventListener').mockImplementation(() => {});
+          silentHosts.set('beta', () => new Promise((_resolve, reject) => {
+            failRequest = () => reject(new Error('Agent request failed: The operation timed out.'));
+          }));
+        }],
+        ['its keypair lookup never returns', () => { silentKeyLookups.add('beta'); }],
+      ])('lists a host as timed out and still reports the others when %s', async (_label, silenceBeta) => {
+        failRequest = () => {};
+        silenceBeta();
+        const { scanStackDrift, DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
+        const betaWaits = new Promise<string>((resolve) => { onWait = resolve; });
+        const alphaRecorded = new Promise<string>((resolve) => { onInventoryRead = resolve; });
+        const scan = scanStackDrift();
+        await Promise.all([betaWaits, alphaRecorded]);
+        failRequest();
+        deadline.abort(TIMED_OUT);
+        const report = await scan;
+
+        expect(report.scanErrors).toEqual([{ host: 'beta', message: DRIFT_SCAN_NO_ANSWER_MESSAGE }]);
+        expect(report.items).toHaveLength(1);
+        expect(report.items[0]).toMatchObject({ kind: 'untracked', host: 'alpha', stack: 'plex' });
+        expect(errorSpy.mock.calls.filter(([line]) => String(line).includes('drift scan failed'))).toEqual([
+          ['[StackService] drift scan failed for host "beta":', 'no answer within 8 seconds'],
+        ]);
+      });
+
+      test('counts the load before the hosts against the 8 seconds, and calls no agent once they are over', async () => {
+        const { scanStackDrift, DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
+        let finishLoad: () => void = () => {};
+        const loading = new Promise<void>((resolve) => {
+          hostList = () => {
+            resolve();
+            return new Promise((done) => { finishLoad = () => done(managedHosts); });
+          };
+        });
+        const scan = scanStackDrift();
+        await loading;
+        expect(timeoutSpy.mock.calls).toEqual([[8000]]);
+        deadline.abort(TIMED_OUT);
+        finishLoad();
+        const report = await scan;
+
+        expect(timeoutSpy).toHaveBeenCalledTimes(1);
+        expect(inventoryCalls).toEqual([]);
+        expect(report.scanErrors).toEqual([
+          { host: 'alpha', message: DRIFT_SCAN_NO_ANSWER_MESSAGE },
+          { host: 'beta', message: DRIFT_SCAN_NO_ANSWER_MESSAGE },
+        ]);
+      });
+
+      test('shares one deadline between the hosts and leaves the rescan before a drift action without one', async () => {
+        const { scanStackDrift, resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+        await scanStackDrift();
+        expect(inventoryCalls).toEqual([
+          { host: 'alpha', signal: deadline.signal },
+          { host: 'beta', signal: deadline.signal },
+        ]);
+        expect(inventoryCalls[0].signal).toBe(deadline.signal);
+
+        inventoryCalls = [];
+        const refusal: unknown = await resolveStackDriftItem({
+          host: 'beta', stack: 'plex', kind: 'content', resolution: 'trust_repo',
+        }).catch((err: unknown) => err);
+
+        expect(String(refusal)).toMatch(/no longer drifted/);
+        expect(inventoryCalls).toEqual([{ host: 'beta', signal: undefined }]);
+        expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      });
     });
 
     test('surfaces per-stack agent inventory errors', async () => {
@@ -608,9 +788,10 @@ describe('stack-service repo-backed operations', () => {
 
     test('rethrows when the manifest read fails for a reason other than absence', async () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-      const readSpy = spyOn(repoModule, 'readFileFromRepo').mockRejectedValue(
-        new Error('object store is corrupt'),
-      );
+      await openStacksRepository();
+      const readSpy = spyOn(repoModule, 'readFileFromRepo')
+        .mockResolvedValueOnce('stacks: {}\n')
+        .mockRejectedValue(new Error('object store is corrupt'));
 
       const { scanStackDrift } = await import('@/lib/stacks/stack-service');
       await expect(scanStackDrift()).rejects.toThrow('object store is corrupt');

@@ -247,7 +247,7 @@ describe('useEChartTimeScroll', () => {
     // A probe subscriber shares the ticker: with the unready chart idle-gated,
     // rapid frames reach it exactly once. If the guard held full rate, the
     // probe would tick on every frame.
-    const probe = mock((_t: number) => {});
+    const probe = mock((_t: number) => undefined);
     const unsubProbe = subscribeRafTicker(probe);
 
     try {

@@ -252,7 +252,7 @@ describe('saveProxmoxConnection', () => {
   it('rolls back and releases the client when the update fails', async () => {
     await save(form);
     const query = db.pool.query;
-    db.pool.query = (sql: string, params: unknown[] = []) =>
+    db.pool.query = (sql: string, params?: unknown[]) =>
       sql.includes('UPDATE proxmox_connections') ? Promise.reject(new Error('connection lost')) : query(sql, params);
 
     await expect(save({ ...form, id: 1, name: 'renamed', tokenSecret: '' })).rejects.toThrow('connection lost');

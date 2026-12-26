@@ -51,3 +51,4 @@ agent-token
 /playwright/.cache/
 /e2e-build/
 /THIRD-PARTY-NOTICES.txt
+/license-report.json

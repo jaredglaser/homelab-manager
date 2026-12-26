@@ -3,13 +3,16 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { cn } from '@/lib/utils/cn';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
-type DialogProps = ComponentProps<typeof DialogPrimitive.Root> & ModalBusyProps;
+type DialogProps = ComponentProps<typeof DialogPrimitive.Root> &
+  ModalBusyProps & {
+    yieldToOtherModals?: boolean;
+  };
 
-function Dialog({ busy, onOpenChange, ...props }: Readonly<DialogProps>) {
-  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange });
+function Dialog({ busy, yieldToOtherModals = false, onOpenChange, ...props }: Readonly<DialogProps>) {
+  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange, yields: yieldToOtherModals });
   return (
     <ModalRootProvider value={root.value}>
-      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} />
+      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} open={yieldToOtherModals ? root.value.open : props.open} />
     </ModalRootProvider>
   );
 }
@@ -80,11 +83,14 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   );
 }
 
+const DIALOG_FOOTER_CLASS =
+  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow';
+
 function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn('flex items-center justify-end gap-2 p-2', className)}
+      className={cn(DIALOG_FOOTER_CLASS, className)}
       {...props}
     />
   );

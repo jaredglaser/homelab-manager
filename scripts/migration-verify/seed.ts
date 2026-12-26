@@ -29,6 +29,7 @@ import {
   UNIFY_PLAIN,
   UNIFY_REPLICA,
   LEGACY_RESTART_DEPLOY,
+  FINISHED_REMOVAL,
   NULL_INVARIANT_ROWS,
 } from './fixture';
 
@@ -63,6 +64,7 @@ export async function seed(pool: Pool): Promise<void> {
   await seedServiceKeyUnification(pool);
   await seedImageUpdateChecks(pool);
   await seedLegacyRestartDeploy(pool);
+  await seedRemovals(pool);
   await seedNullInvariantRows(pool);
 }
 
@@ -581,6 +583,18 @@ async function seedLegacyRestartDeploy(pool: Pool): Promise<void> {
     `INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action)
      VALUES ($1, $2, $3, 'compose-hash', 'env-hash', $4, 'ui', 'restart')`,
     [LEGACY_RESTART_DEPLOY.stack, DOCKER_HOST, LEGACY_RESTART_DEPLOY.commitSha, LEGACY_RESTART_DEPLOY.status]
+  );
+}
+
+/** Only a base before 057 leaves finished removals marked. */
+async function seedRemovals(pool: Pool): Promise<void> {
+  const record = await pool.query<{ missing: boolean }>(`SELECT to_regclass('stacks_repository') IS NULL AS missing`);
+  if (!record.rows[0]?.missing) return;
+  await pool.query(
+    `INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action, post_success)
+     VALUES ($1, $3, 'a', '', '', 'succeeded', 'ui', 'teardown', 'removeFromManifest'),
+            ($2, $3, 'a', '', '', 'in_progress', 'ui', 'teardown', 'removeFromManifest')`,
+    [FINISHED_REMOVAL.stack, FINISHED_REMOVAL.openStack, DOCKER_HOST]
   );
 }
 

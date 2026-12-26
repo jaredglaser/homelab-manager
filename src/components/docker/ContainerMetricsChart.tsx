@@ -20,62 +20,52 @@ interface MetricDef {
   extract: (d: ChartDataPoint) => number;
 }
 
-const METRIC_DEFS: MetricDef[] = [
-  {
+const METRIC_DEF_BY_KEY = {
+  cpu: {
     key: 'cpu',
     label: 'CPU',
     colorVar: '--chart-cpu',
     format: (v) => formatAsPercent(v / 100),
     extract: (d) => d.cpuPercent,
   },
-  {
+  memory: {
     key: 'memory',
     label: 'Memory',
     colorVar: '--chart-memory',
     format: (v) => formatAsPercent(v / 100),
     extract: (d) => d.memoryPercent,
   },
-  {
+  blockRead: {
     key: 'blockRead',
     label: 'Block Read',
     colorVar: '--chart-read',
     format: (v) => formatBytes(v, true),
     extract: (d) => d.blockIoReadBytesPerSec,
   },
-  {
+  blockWrite: {
     key: 'blockWrite',
     label: 'Block Write',
     colorVar: '--chart-write',
     format: (v) => formatBytes(v, true),
     extract: (d) => d.blockIoWriteBytesPerSec,
   },
-  {
+  networkRx: {
     key: 'networkRx',
     label: 'Net RX',
     colorVar: '--chart-read',
     format: (v) => formatBitsSIUnits(v * 8, true),
     extract: (d) => d.networkRxBytesPerSec,
   },
-  {
+  networkTx: {
     key: 'networkTx',
     label: 'Net TX',
     colorVar: '--chart-write',
     format: (v) => formatBitsSIUnits(v * 8, true),
     extract: (d) => d.networkTxBytesPerSec,
   },
-];
+} satisfies { [K in MetricKey]: MetricDef & { key: K } };
 
-// Compile-time check: every MetricKey must have a MetricDef entry.
-// satisfies (not `as`) means tsc errors if a MetricKey is absent from METRIC_DEFS.
-const _exhaustiveMetricDefs = {
-  cpu: true,
-  memory: true,
-  blockRead: true,
-  blockWrite: true,
-  networkRx: true,
-  networkTx: true,
-} satisfies Record<MetricKey, true>;
-void _exhaustiveMetricDefs;
+const METRIC_DEFS: MetricDef[] = Object.values(METRIC_DEF_BY_KEY);
 
 interface ContainerMetricsChartProps {
   dataPoints: ChartDataPoint[];
@@ -171,10 +161,8 @@ function buildOption(
         show: true,
         color: chrome.textMuted,
         fontSize: 11,
-        formatter: (value: number) => {
-          const d = new Date(value);
-          return `${d.getMinutes().toString().padStart(2, '0')}:${d.getSeconds().toString().padStart(2, '0')}`;
-        },
+        hideOverlap: true,
+        formatter: (value: number) => new Date(value).toLocaleTimeString([], timeFormatOpts),
       },
       splitLine: { show: false },
     },

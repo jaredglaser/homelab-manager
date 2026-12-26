@@ -6,7 +6,7 @@ export default function LoginPage({ prompt }: Props) {
   const loginHref = prompt ? `/api/auth/login?prompt=${encodeURIComponent(prompt)}` : '/api/auth/login';
 
   return (
-    <div className="flex items-center justify-center min-h-screen">
+    <div className="flex items-center justify-center min-h-dvh">
       <div className="flex flex-col items-center gap-6 p-8 rounded-xl bg-card shadow-lg w-full max-w-sm">
         <h1 className="text-2xl font-semibold text-foreground">
           Homelab Manager

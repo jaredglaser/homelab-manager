@@ -3,7 +3,7 @@ import type { Checks } from './checks';
 import { addedAfterBase, governedRollups, POLICY_PROCS, unreadableCatalogRows } from './rollup-ban';
 import type { BaseColumns, DatabaseSetting, GovernedRollup, PolicyJob, PolicyProc } from './rollup-ban';
 import { HOST_PROBE_FAILURE_CODES, MAX_FAILURE_DETAIL_LENGTH } from '@/lib/errors/host-failure-copy';
-import { HostRepository } from '@/lib/database/repositories/host-repository';
+import { HostRepository, type RunsLiveSince } from '@/lib/database/repositories/host-repository';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
 import { ZFS_NODE_STATES } from '@/lib/zfs/node-state';
@@ -44,6 +44,7 @@ import {
   sparseHourNaiveAverage,
   sparseHourRawAverage,
   BACKFILL_SENTINEL,
+  FINISHED_REMOVAL,
   LEGACY_RESTART_DEPLOY,
   NULL_INVARIANT_ROWS,
   UNIFY_COMPOSE,
@@ -174,9 +175,9 @@ async function assertManagedHostAgentUpdate(pool: Pool, checks: Checks): Promise
     const startedAt = new Date('2026-11-27T10:00:00.123Z');
     const endedAt = new Date('2026-11-27T10:00:40.456Z');
     const longAgo = new Date('2026-11-27T09:00:00Z');
-    checks.equal('an agent update claims a host with none running', await repo.claimAgentUpdate(id, startedAt, longAgo), true);
-    checks.equal('a second agent update is refused while the first runs', await repo.claimAgentUpdate(id, endedAt, longAgo), false);
-    await repo.settleAgentUpdate(id, endedAt, { state: 'interrupted' }, endedAt);
+    checks.equal('an agent update claims a host with none running', await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo)), true);
+    checks.equal('a second agent update is refused while the first runs', await repo.claimAgentUpdate(id, endedAt, liveSince(longAgo)), false);
+    await repo.settleAgentUpdate(id, endedAt, { state: 'errored' }, endedAt);
     checks.equal('a settle for another start time leaves the running update alone', (await repo.findById(id))?.agentUpdate?.state, 'running');
     await repo.settleAgentUpdate(id, startedAt, { state: 'done', result: { healthy: true, outcome: 'updated', version: '2.0.0' } }, endedAt);
     const settled = (await repo.findById(id))?.agentUpdate;
@@ -185,18 +186,108 @@ async function assertManagedHostAgentUpdate(pool: Pool, checks: Checks): Promise
       JSON.stringify(settled),
       JSON.stringify({ state: 'done', at: endedAt, result: { healthy: true, outcome: 'updated', version: '2.0.0' } })
     );
-    await repo.claimAgentUpdate(id, startedAt, longAgo);
-    checks.equal('a running update that started before the given bound is taken over', await repo.claimAgentUpdate(id, endedAt, endedAt), true);
+    await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
+    checks.equal('a running update that started before the given bound is taken over', await repo.claimAgentUpdate(id, endedAt, liveSince(endedAt)), true);
     await repo.settleAgentUpdate(id, endedAt, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message: 'x'.repeat(2000) } }, endedAt);
     checks.equal(
       'a stored refusal message is cut to the failure detail limit',
       Number(((await client.query(`SELECT char_length(agent_update_result->>'message') AS n FROM managed_hosts WHERE id = ${id}`)).rows[0] as { n: number }).n),
       MAX_FAILURE_DETAIL_LENGTH
     );
-    await repo.claimAgentUpdate(id, startedAt, longAgo);
+    await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
+    await repo.settleAgentUpdate(id, startedAt, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message: HOSTILE_MESSAGE } }, endedAt);
+    checks.equal('a refusal message with a NUL and a split surrogate pair is stored', (await repo.findById(id))?.agentUpdate?.state, 'done');
+    await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
+    await repo.settleAgentUpdate(id, startedAt, { state: 'done', result: { healthy: true, outcome: 'updated', version: '1\0\ud83d' } }, endedAt);
+    checks.equal('an agent version with a NUL and half a surrogate pair is stored', (await repo.findById(id))?.agentUpdate?.state, 'done');
+    await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo));
     checks.equal('recovery leaves an update that started after the process alone', (await repo.interruptAgentUpdates(new Date('2026-11-27T09:00:00Z'), endedAt)).length, 0);
     checks.equal('recovery marks an update that started before the process', JSON.stringify(await repo.interruptAgentUpdates(endedAt, endedAt)), JSON.stringify([id]));
     checks.equal('a recovered agent update reads as interrupted', (await repo.findById(id))?.agentUpdate?.state, 'interrupted');
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
+const liveSince = (at: Date): RunsLiveSince => ({ agentUpdate: at, tlsEnrollment: at });
+
+/** jsonb refuses a NUL and half a surrogate pair. */
+const HOSTILE_MESSAGE = `\0${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 2)}\u{1F600}`;
+
+async function assertManagedHostTlsEnrollment(pool: Pool, checks: Checks): Promise<void> {
+  const client = await pool.connect();
+  const accepts = async (state: string | null, result: string | null, at: string | null): Promise<boolean> => {
+    await client.query('SAVEPOINT enrollment_attempt');
+    try {
+      await client.query(
+        `UPDATE managed_hosts SET tls_enrollment_state = $2, tls_enrollment_result = $3::jsonb, tls_enrollment_at = $4 WHERE name = $1`,
+        ['tls-enrollment-host', state, result, at]
+      );
+      return true;
+    } catch (err) {
+      if ((err as { code?: string }).code !== FAILURE_CHECK_VIOLATION) throw err;
+      return false;
+    } finally {
+      await client.query('ROLLBACK TO SAVEPOINT enrollment_attempt');
+    }
+  };
+  const NOW = '2026-12-16T10:00:00Z';
+  const ENROLLED = { ok: true as const, agentUrl: 'https://localhost:9090', enrolledOverPlainHttp: false, firstVerification: true };
+  const RESULT = JSON.stringify(ENROLLED);
+
+  try {
+    await client.query('BEGIN');
+    await client.query(`INSERT INTO managed_hosts (name, agent_url) VALUES ('tls-enrollment-host', 'http://localhost:9090')`);
+    checks.equal('managed_hosts accepts a row with no certificate enrollment', await accepts(null, null, null), true);
+    checks.equal('managed_hosts accepts a running certificate enrollment', await accepts('running', null, NOW), true);
+    checks.equal('managed_hosts accepts an interrupted certificate enrollment', await accepts('interrupted', null, NOW), true);
+    checks.equal('managed_hosts accepts an errored certificate enrollment', await accepts('errored', null, NOW), true);
+    checks.equal('managed_hosts accepts a finished certificate enrollment with its result', await accepts('done', RESULT, NOW), true);
+    checks.equal('managed_hosts rejects a finished certificate enrollment with no result', await accepts('done', null, NOW), false);
+    checks.equal('managed_hosts rejects a running certificate enrollment carrying a result', await accepts('running', RESULT, NOW), false);
+    checks.equal('managed_hosts rejects a certificate enrollment with no time', await accepts('running', null, null), false);
+    checks.equal('managed_hosts rejects a certificate enrollment state outside the set', await accepts('paused', null, NOW), false);
+
+    const repo = new HostRepository({ query: (sql: string, params?: unknown[]) => client.query(sql, params) } as unknown as Pool);
+    const id = Number(((await client.query(`SELECT id FROM managed_hosts WHERE name = 'tls-enrollment-host'`)).rows[0] as { id: number }).id);
+    const startedAt = new Date('2026-12-16T10:00:00.123Z');
+    const endedAt = new Date('2026-12-16T10:00:40.456Z');
+    const longAgo = new Date('2026-12-16T09:00:00Z');
+    checks.equal('a certificate enrollment claims a host with none running', await repo.claimTlsEnrollment(id, startedAt, liveSince(longAgo)), true);
+    checks.equal('a second certificate enrollment is refused while the first runs', await repo.claimTlsEnrollment(id, endedAt, liveSince(longAgo)), false);
+    checks.equal('an agent update is refused on a host whose certificate is being enrolled', await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo)), false);
+    checks.equal('a refused agent update writes nothing', (await repo.findById(id))?.agentUpdate, null);
+    await repo.settleTlsEnrollment(id, endedAt, { state: 'errored' }, endedAt);
+    checks.equal('a settle for another start time leaves the running enrollment alone', (await repo.findById(id))?.tlsEnrollment?.state, 'running');
+    await repo.settleTlsEnrollment(id, startedAt, { state: 'done', result: ENROLLED }, endedAt);
+    checks.equal(
+      'a settled certificate enrollment reads back with its result and end time',
+      JSON.stringify((await repo.findById(id))?.tlsEnrollment),
+      JSON.stringify({ state: 'done', at: endedAt, result: ENROLLED })
+    );
+    checks.equal('an agent update claims the host once the enrollment ended', await repo.claimAgentUpdate(id, startedAt, liveSince(longAgo)), true);
+    checks.equal('a certificate enrollment is refused while an agent update runs', await repo.claimTlsEnrollment(id, endedAt, liveSince(longAgo)), false);
+    checks.equal('a refused enrollment leaves the last result alone', (await repo.findById(id))?.tlsEnrollment?.state, 'done');
+    checks.equal('an agent update older than its own bound does not block an enrollment', await repo.claimTlsEnrollment(id, startedAt, { agentUpdate: endedAt, tlsEnrollment: longAgo }), true);
+    checks.equal('an enrollment older than its own bound does not block an agent update', await repo.claimAgentUpdate(id, endedAt, { agentUpdate: endedAt, tlsEnrollment: endedAt }), true);
+    await repo.settleAgentUpdate(id, endedAt, { state: 'errored' }, endedAt);
+    await repo.settleTlsEnrollment(id, startedAt, { state: 'errored' }, endedAt);
+    await repo.claimTlsEnrollment(id, startedAt, liveSince(longAgo));
+    checks.equal('a running enrollment that started before the given bound is taken over', await repo.claimTlsEnrollment(id, endedAt, liveSince(endedAt)), true);
+    await repo.settleTlsEnrollment(id, endedAt, { state: 'done', result: { ok: false, code: 'unexpected_agent_response', message: 'x'.repeat(2000) } }, endedAt);
+    checks.equal(
+      'a stored enrollment failure message is cut to the failure detail limit',
+      Number(((await client.query(`SELECT char_length(tls_enrollment_result->>'message') AS n FROM managed_hosts WHERE id = ${id}`)).rows[0] as { n: number }).n),
+      MAX_FAILURE_DETAIL_LENGTH
+    );
+    await repo.claimTlsEnrollment(id, startedAt, liveSince(longAgo));
+    await repo.settleTlsEnrollment(id, startedAt, { state: 'done', result: { ok: false, code: 'internal_error', message: HOSTILE_MESSAGE } }, endedAt);
+    checks.equal('an enrollment failure message with a NUL and a split surrogate pair is stored', (await repo.findById(id))?.tlsEnrollment?.state, 'done');
+    await repo.claimTlsEnrollment(id, startedAt, liveSince(longAgo));
+    checks.equal('recovery leaves an enrollment that started after the process alone', (await repo.interruptTlsEnrollments(new Date('2026-12-16T09:00:00Z'), endedAt)).length, 0);
+    checks.equal('recovery marks an enrollment that started before the process', JSON.stringify(await repo.interruptTlsEnrollments(endedAt, endedAt)), JSON.stringify([id]));
+    checks.equal('a recovered certificate enrollment reads as interrupted', (await repo.findById(id))?.tlsEnrollment?.state, 'interrupted');
   } finally {
     await client.query('ROLLBACK').catch(() => undefined);
     client.release();
@@ -490,6 +581,7 @@ export async function assertSchema(pool: Pool, checks: Checks): Promise<void> {
 
   await assertManagedHostFailureCheck(pool, checks);
   await assertManagedHostAgentUpdate(pool, checks);
+  await assertManagedHostTlsEnrollment(pool, checks);
 
   const zfsHost = await selectRow<{ is_nullable: string }>(
     pool,
@@ -721,9 +813,7 @@ export async function fillAddedSourceColumns(pool: Pool, checks: Checks, base: B
   }
 }
 
-export interface RowCountSnapshot {
-  [label: string]: number;
-}
+export type RowCountSnapshot = Record<string, number>;
 
 export async function captureRowCounts(pool: Pool): Promise<RowCountSnapshot> {
   const snapshot: RowCountSnapshot = {};
@@ -768,6 +858,8 @@ export async function captureRowCounts(pool: Pool): Promise<RowCountSnapshot> {
     LEGACY_RESTART_DEPLOY.stack,
   ]);
   if (legacyRestarts > 0) snapshot[LEGACY_RESTART_DEPLOY.countLabel] = legacyRestarts;
+  const removals = await count(pool, 'SELECT count(*) FROM deploy_history WHERE stack = $1', [FINISHED_REMOVAL.stack]);
+  if (removals > 0) snapshot[FINISHED_REMOVAL.countLabel] = removals;
   return snapshot;
 }
 
@@ -1831,6 +1923,39 @@ export async function assertLegacyRestartDeploy(pool: Pool, checks: Checks): Pro
     typeof history === 'string' ? history : history.map(r => r.action).join(','),
     'deploy'
   );
+}
+
+export async function assertFinishedRemovalCleared(pool: Pool, checks: Checks): Promise<void> {
+  const open = await pool.query<{ stack: string }>('SELECT stack FROM deploy_history WHERE post_success IS NOT NULL');
+  checks.equal('only the unfinished removal stays marked', open.rows.map(r => r.stack).join(','), FINISHED_REMOVAL.openStack);
+}
+
+export async function assertDeployedSince(pool: Pool, checks: Checks): Promise<void> {
+  const record = (stack: string, action: string, status: string, postSuccess: string | null = null) =>
+    pool.query(
+      `INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action, post_success)
+       VALUES ($1, $2, 'a', '', '', $4, 'ui', $3, $5)`,
+      [stack, DOCKER_HOST, action, status, postSuccess]
+    );
+  const later: [stack: string, action: string, status: string][] = [
+    ['ci-since-deploy', 'deploy', 'succeeded'],
+    ['ci-since-failed', 'deploy', 'failed'],
+    ['ci-since-teardown', 'teardown', 'succeeded'],
+  ];
+  try {
+    for (const [stack, action, status] of later) {
+      await record(stack, 'deploy', 'succeeded');
+      await record(stack, 'teardown', 'succeeded', 'removeFromManifest');
+      await record(stack, action, status);
+    }
+    const removals = await new DeployRepository(pool).findSucceededPostSuccessDeploys('removeFromManifest');
+    const since = new Map(removals.map(removal => [removal.stack, removal.deployedSince]));
+    checks.equal('a deploy after a removal counts as deployed since', since.get('ci-since-deploy'), true);
+    checks.equal('a deploy before a removal or a failed one after it does not', since.get('ci-since-failed'), false);
+    checks.equal('a second teardown after a removal does not', since.get('ci-since-teardown'), false);
+  } finally {
+    await pool.query(`DELETE FROM deploy_history WHERE stack LIKE 'ci-since-%'`);
+  }
 }
 
 export async function assertNullInvariantRepair(pool: Pool, checks: Checks): Promise<void> {

@@ -4,7 +4,7 @@ import { MuxConnection, type MuxStatus, type MuxTopicHandlers, type MuxSubscribe
 import { MAX_SUB_BATCH, type MuxTopicFrame } from '@/lib/mux/protocol';
 
 const mockToastError = mock((_message: string) => {});
-mockModule<typeof import('sonner')>('sonner', (real) => ({ ...real, toast: { ...real.toast, error: mockToastError } }));
+mockModule<typeof import('sonner')>('sonner', (real) => ({ ...real, toast: Object.assign(mock(), real.toast, { error: mockToastError }) }));
 
 class FakeSocket {
   readyState = 0;
@@ -102,6 +102,20 @@ describe('MuxConnection', () => {
     expect(sockets[0].sent).toEqual([
       { type: 'sub', ref: 0, topics: ['inventory'] },
       { type: 'sub', ref: 1, topics: ['logs:s/abc'] },
+    ]);
+  });
+
+  it('resubscribes a topic on the wire once however many handlers it has', () => {
+    connection.subscribe('inventory', makeHandlers());
+    connection.subscribe('inventory', makeHandlers());
+    sockets[0].fireOpen();
+
+    connection.resubscribe('inventory');
+    connection.resubscribe('settings');
+
+    expect(sockets[0].sent).toEqual([
+      { type: 'sub', ref: 0, topics: ['inventory'] },
+      { type: 'sub', ref: 1, topics: ['inventory'] },
     ]);
   });
 

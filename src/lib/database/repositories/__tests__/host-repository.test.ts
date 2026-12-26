@@ -38,7 +38,17 @@ const sampleRow = {
   agent_update_state: null,
   agent_update_result: null,
   agent_update_at: null,
+  tls_enrollment_state: null,
+  tls_enrollment_result: null,
+  tls_enrollment_at: null,
 };
+
+const UNUSUAL_TEXT: [name: string, message: string, stored: string][] = [
+  ['a NUL', 'a\0b', 'ab'],
+  ['half a surrogate pair', 'a\ud83d b', 'a b'],
+  ['a pair the cut would split', `${'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)}\u{1F600}`, 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH - 1)],
+  ['a whole pair', 'a \u{1F600}', 'a \u{1F600}'],
+];
 
 describe('HostRepository', () => {
   let repo: HostRepository;
@@ -486,7 +496,7 @@ describe('HostRepository', () => {
       try {
         mock.pushResult([
           { ...sampleRow, id: 1, agent_update_state: 'paused', agent_update_at: STARTED },
-          { ...sampleRow, id: 2, agent_update_state: 'done', agent_update_at: ENDED, agent_update_result: { healthy: false, code: 'from_a_newer_build', message: '' } },
+          { ...sampleRow, id: 2, agent_update_state: 'done', agent_update_at: ENDED, agent_update_result: { healthy: false, message: '' } },
         ]);
         const hosts = await repo.findAll();
         expect(hosts.map((h) => [h.name, h.agentUpdate])).toEqual([['homeserver', null], ['homeserver', null]]);
@@ -496,18 +506,19 @@ describe('HostRepository', () => {
     });
 
     it('claims a host only while no live update is running on it, and announces the claim on the inventory channel', async () => {
-      const runningBefore = new Date('2026-11-27T09:50:00Z');
+      const liveSince = { agentUpdate: new Date('2026-11-27T09:50:00Z'), tlsEnrollment: new Date('2026-11-27T09:45:00Z') };
       mock.pushResult([{ id: 1 }]);
-      expect(await repo.claimAgentUpdate(1, STARTED, runningBefore)).toBe(true);
+      expect(await repo.claimAgentUpdate(1, STARTED, liveSince)).toBe(true);
       expect(mock.queries[0].sql).toContain("(agent_update_state IS DISTINCT FROM 'running' OR agent_update_at < $3)");
-      expect(mock.queries[0].params).toEqual([1, STARTED, runningBefore]);
+      expect(mock.queries[0].sql).toContain("(tls_enrollment_state IS DISTINCT FROM 'running' OR tls_enrollment_at < $4)");
+      expect(mock.queries[0].params).toEqual([1, STARTED, liveSince.agentUpdate, liveSince.tlsEnrollment]);
       expect(notifies()).toHaveLength(1);
       expect(notifies()[0].params).toEqual(['agent_inventory_change', JSON.stringify({ hostIds: [1] })]);
     });
 
     it('reports a refused claim without announcing anything', async () => {
       mock.pushResult([]);
-      expect(await repo.claimAgentUpdate(1, STARTED, STARTED)).toBe(false);
+      expect(await repo.claimAgentUpdate(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED })).toBe(false);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -527,6 +538,18 @@ describe('HostRepository', () => {
       expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
     });
 
+    it.each(UNUSUAL_TEXT)('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'done', result: { healthy: false, code: 'agent_reported_error', message } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });
+    });
+
+    it('stores an agent version with a NUL or half a surrogate pair as text jsonb accepts', async () => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'done', result: { healthy: true, outcome: 'updated', version: '1\0.2\ud83d' } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ version: '1.2' });
+    });
+
     it('stores an errored update with no result', async () => {
       mock.pushResult([{ id: 1 }]);
       await repo.settleAgentUpdate(1, STARTED, { state: 'errored' }, ENDED);
@@ -535,7 +558,7 @@ describe('HostRepository', () => {
 
     it('does not announce a settle that matched no running update', async () => {
       mock.pushResult([]);
-      await repo.settleAgentUpdate(1, STARTED, { state: 'interrupted' }, ENDED);
+      await repo.settleAgentUpdate(1, STARTED, { state: 'errored' }, ENDED);
       expect(notifies()).toHaveLength(0);
     });
 
@@ -553,6 +576,132 @@ describe('HostRepository', () => {
       await repo.updateAgentInfo(1, { version: '0.2.0', imageDigest: 'sha256:' + 'c'.repeat(64), outOfDate: true });
       await repo.updateLastSweptAt(1, ENDED);
       for (const query of mock.queries) expect(query.sql).not.toContain('agent_update_');
+    });
+  });
+
+  describe('certificate enrollment state', () => {
+    const STARTED = new Date('2026-12-16T10:00:00Z');
+    const ENDED = new Date('2026-12-16T10:00:40Z');
+    const ENROLLED = { ok: true as const, agentUrl: 'https://192.168.1.10:9090', enrolledOverPlainHttp: false, firstVerification: false };
+
+    function notifies() {
+      return mock.queries.filter((q) => q.sql.includes('pg_notify'));
+    }
+
+    it('reads a running, a finished, an errored and an interrupted enrollment from the row', async () => {
+      mock.pushResult([
+        { ...sampleRow, id: 1, tls_enrollment_state: 'running', tls_enrollment_at: STARTED },
+        { ...sampleRow, id: 2, tls_enrollment_state: 'done', tls_enrollment_at: ENDED, tls_enrollment_result: ENROLLED },
+        {
+          ...sampleRow,
+          id: 3,
+          tls_enrollment_state: 'done',
+          tls_enrollment_at: ENDED,
+          tls_enrollment_result: { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' },
+        },
+        { ...sampleRow, id: 4, tls_enrollment_state: 'errored', tls_enrollment_at: ENDED },
+        { ...sampleRow, id: 5, tls_enrollment_state: 'interrupted', tls_enrollment_at: ENDED },
+        { ...sampleRow, id: 6 },
+      ]);
+
+      const hosts = await repo.findAll();
+
+      expect(hosts.map((h) => h.tlsEnrollment)).toEqual([
+        { state: 'running', at: STARTED },
+        { state: 'done', at: ENDED, result: ENROLLED },
+        { state: 'done', at: ENDED, result: { ok: false, code: 'plaintext_confirmation_required', message: 'plain http' } },
+        { state: 'errored', at: ENDED },
+        { state: 'interrupted', at: ENDED },
+        null,
+      ]);
+    });
+
+    it('reads a state or result this build does not know as no enrollment, so the rest of the row still loads', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        mock.pushResult([
+          { ...sampleRow, id: 1, tls_enrollment_state: 'paused', tls_enrollment_at: STARTED },
+          { ...sampleRow, id: 2, tls_enrollment_state: 'done', tls_enrollment_at: ENDED, tls_enrollment_result: { ok: false, code: 'from_a_newer_build', message: '' } },
+          { ...sampleRow, id: 3, tls_enrollment_state: 'done', tls_enrollment_at: ENDED, tls_enrollment_result: null },
+        ]);
+        const hosts = await repo.findAll();
+        expect(hosts.map((h) => [h.id, h.tlsEnrollment])).toEqual([[1, null], [2, null], [3, null]]);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it('claims a host only while no live enrollment is running on it, and announces the claim on the inventory channel', async () => {
+      const liveSince = { agentUpdate: new Date('2026-12-16T09:50:00Z'), tlsEnrollment: new Date('2026-12-16T09:45:00Z') };
+      mock.pushResult([{ id: 1 }]);
+      expect(await repo.claimTlsEnrollment(1, STARTED, liveSince)).toBe(true);
+      expect(mock.queries[0].sql).toContain("(tls_enrollment_state IS DISTINCT FROM 'running' OR tls_enrollment_at < $3)");
+      expect(mock.queries[0].sql).toContain("(agent_update_state IS DISTINCT FROM 'running' OR agent_update_at < $4)");
+      expect(mock.queries[0].params).toEqual([1, STARTED, liveSince.tlsEnrollment, liveSince.agentUpdate]);
+      expect(notifies()).toHaveLength(1);
+      expect(notifies()[0].params).toEqual(['agent_inventory_change', JSON.stringify({ hostIds: [1] })]);
+    });
+
+    it('reports a refused claim without announcing anything', async () => {
+      mock.pushResult([]);
+      expect(await repo.claimTlsEnrollment(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED })).toBe(false);
+      expect(notifies()).toHaveLength(0);
+    });
+
+    it('settles only the enrollment that started at the given time and stores its result', async () => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'done', result: ENROLLED }, ENDED);
+      expect(mock.queries[0].sql).toContain("tls_enrollment_state = 'running' AND tls_enrollment_at = $2");
+      expect(mock.queries[0].params).toEqual([1, STARTED, 'done', JSON.stringify(ENROLLED), ENDED]);
+      expect(notifies()).toHaveLength(1);
+    });
+
+    it('cuts a stored failure message to the failure detail limit, since every viewer receives it', async () => {
+      mock.pushResult([{ id: 1 }]);
+      const result = { ok: false as const, code: 'unexpected_agent_response' as const, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH + 300) };
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'done', result }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toEqual({ ...result, message: 'x'.repeat(MAX_FAILURE_DETAIL_LENGTH) });
+    });
+
+    it.each(UNUSUAL_TEXT)('stores a message with %s as text jsonb accepts', async (_name, message, stored) => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'done', result: { ok: false, code: 'internal_error', message } }, ENDED);
+      expect(JSON.parse(mock.queries[0].params[3] as string)).toMatchObject({ message: stored });
+    });
+
+    it('stores an errored enrollment with no result', async () => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'errored' }, ENDED);
+      expect(mock.queries[0].params).toEqual([1, STARTED, 'errored', null, ENDED]);
+    });
+
+    it('does not announce a settle that matched no running enrollment', async () => {
+      mock.pushResult([]);
+      await repo.settleTlsEnrollment(1, STARTED, { state: 'errored' }, ENDED);
+      expect(notifies()).toHaveLength(0);
+    });
+
+    it('marks as interrupted only the enrollments that started before the given time', async () => {
+      mock.pushResult([{ id: 2 }, { id: 5 }]);
+      expect(await repo.interruptTlsEnrollments(STARTED, ENDED)).toEqual([2, 5]);
+      expect(mock.queries[0].sql).toContain("SET tls_enrollment_state = 'interrupted'");
+      expect(mock.queries[0].sql).toContain("WHERE tls_enrollment_state = 'running' AND tls_enrollment_at < $1");
+      expect(mock.queries[0].params).toEqual([STARTED, ENDED]);
+      expect(notifies()[0].params).toEqual(['agent_inventory_change', JSON.stringify({ hostIds: [2, 5] })]);
+    });
+
+    it('announces nothing when recovery finds no enrollment to interrupt', async () => {
+      mock.pushResult([]);
+      expect(await repo.interruptTlsEnrollments(STARTED, ENDED)).toEqual([]);
+      expect(notifies()).toHaveLength(0);
+    });
+
+    it('leaves the stored update alone when it claims, and both runs alone when health is written', async () => {
+      mock.pushResult([{ id: 1 }]);
+      await repo.claimTlsEnrollment(1, STARTED, { agentUpdate: STARTED, tlsEnrollment: STARTED });
+      expect(mock.queries[0].sql.split('WHERE')[0]).not.toContain('agent_update_');
+      await repo.updateHealth(1, { status: 'healthy', failure: null }, 'http://192.168.1.10:9090');
+      for (const query of mock.queries.slice(1)) expect(query.sql).not.toMatch(/tls_enrollment_|agent_update_/);
     });
   });
 

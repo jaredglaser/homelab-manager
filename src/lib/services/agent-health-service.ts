@@ -1,5 +1,9 @@
-import type { AgentHealthCheckResponse, AgentInfoResponse } from '@homelab-manager/agent/types';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, toPlainHttpUrl } from '@/lib/clients/agent-http';
+import {
+  zAgentHealthCheckResponse,
+  zAgentHealthCheckResponseFromAnyAgent,
+  type AgentInfoResponse,
+} from '@homelab-manager/agent/types';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, isTlsHandshakeError, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
   version?: string;
@@ -14,7 +18,7 @@ export interface AgentInfoDetail {
 /**
  * Why a health check failed. `offline` means nothing answered at the network level. `unreachable`
  * means something answered but is not a healthy agent. `awaiting-enrollment` means the agent
- * answered on plain HTTP because it holds no certificate, so no https pin can match it.
+ * answered on plain HTTP because it holds no certificate, whether or not the manager still has a pin for it.
  * `agent-unhealthy` means the agent answered /health and reported itself unhealthy (it cannot reach Docker).
  * `certificate-rejected` means TLS verification refused the agent's certificate (pin mismatch, expired, or a name the URL uses that it does not cover).
  */
@@ -27,7 +31,13 @@ export type AgentHealthFailureReason =
 
 export type AgentHealthResult =
   | ({ healthy: true } & AgentInfoDetail)
-  | { healthy: false; reason?: AgentHealthFailureReason; error: string };
+  | {
+      healthy: false;
+      reason?: AgentHealthFailureReason;
+      /** The manager holds no pinned certificate for the https URL, so nothing was sent to it. */
+      pinMissing?: true;
+      error: string;
+    };
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
 
@@ -146,13 +156,13 @@ export async function checkAgentHealth(
 
     // Validate the body shape to confirm this is an agent response, not an
     // unrelated HTTP server that happens to return 200.
-    let body: AgentHealthCheckResponse;
+    let body: unknown;
     try {
-      body = (await response.json()) as AgentHealthCheckResponse;
+      body = await response.json();
     } catch {
       return { healthy: false, reason: 'unreachable', error: `Agent returned non-JSON response (status ${response.status})` };
     }
-    if (body?.status !== 'healthy') {
+    if (zAgentHealthCheckResponse.safeParse(body).data?.status !== 'healthy') {
       return { healthy: false, reason: 'unreachable', error: 'Agent /health response missing expected status field' };
     }
 
@@ -170,7 +180,7 @@ export async function checkAgentHealth(
       };
     }
 
-    if (isMissingPinError(err)) {
+    if (isMissingPinError(err) || isTlsHandshakeError(err)) {
       const restricted = await probePlainHttpAgent(agentUrl, timeoutMs, fetchFn);
       if (restricted) {
         return {
@@ -193,6 +203,7 @@ export async function checkAgentHealth(
     return {
       healthy: false,
       reason: 'offline',
+      ...(isMissingPinError(err) ? { pinMissing: true as const } : {}),
       error: err instanceof Error ? err.message : String(err),
     };
   }
@@ -202,7 +213,7 @@ async function reportsItselfUnhealthy(response: Response): Promise<boolean> {
   const text = await readBoundedText(response, MAX_UNHEALTHY_BODY_BYTES);
   if (text === null) return false;
   try {
-    return (JSON.parse(text) as AgentHealthCheckResponse | null)?.status === 'unhealthy';
+    return zAgentHealthCheckResponse.safeParse(JSON.parse(text)).data?.status === 'unhealthy';
   } catch {
     return false;
   }
@@ -237,7 +248,6 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   return new TextDecoder().decode(bytes);
 }
 
-/** A plain-HTTP /health body carrying a status field identifies the agent, whether it reports healthy or not. */
 async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: typeof fetch): Promise<boolean> {
   let plainHttpUrl: string;
   try {
@@ -252,8 +262,7 @@ async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn:
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const body = (await response.json().catch(() => null)) as { status?: unknown } | null;
-    return typeof body?.status === 'string';
+    return zAgentHealthCheckResponseFromAnyAgent.safeParse(await response.json()).success;
   } catch {
     return false;
   }

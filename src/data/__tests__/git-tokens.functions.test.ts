@@ -70,7 +70,6 @@ const mockDeleteByIdAndUser = mock(async (_id: number, _userId: number) => true)
 
 mockModule<typeof import('@/lib/database/repositories/git-token-repository')>('@/lib/database/repositories/git-token-repository', (real) => ({ ...real, 
   GitTokenRepository: class MockGitTokenRepository {
-    constructor() {}
     create = mockCreate;
     findAll = mockFindAll;
     findByUserId = mockFindByUserId;

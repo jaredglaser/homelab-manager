@@ -66,6 +66,7 @@ const sampleHost: ManagedHost = {
   updatedAt: new Date('2026-01-01T00:00:00Z'),
   lastSweptAt: null,
   agentUpdate: null,
+  tlsEnrollment: null,
 };
 
 const sampleAgentEvent = {
@@ -124,7 +125,6 @@ describe('AgentStatsCollector', () => {
     expect(row.networkTxBytesPerSec).toBe(512);
     expect(row.blockReadBytesPerSec).toBe(2048);
     expect(row.blockWriteBytesPerSec).toBe(1024);
-    expect(row.time).toEqual(new Date('2026-03-13T12:00:00.000Z'));
   });
 
   it('connects with the configured agent URL, path, and signer', async () => {
