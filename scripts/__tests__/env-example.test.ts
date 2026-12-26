@@ -6,21 +6,16 @@ import ts from 'typescript';
 const root = join(import.meta.dir, '..', '..');
 const example = readFileSync(join(root, '.env.example'), 'utf-8');
 
-const INTERNAL: Record<string, string> = {
-  AGENT_SOURCE_HASH: 'stamped into the agent image by CI',
-  AGENT_VERSION: 'stamped into the agent image by CI',
+const namesIn = (path: string, pattern: RegExp) => [...readFileSync(join(root, path), 'utf-8').matchAll(pattern)].map(([, name]) => name);
+
+const setByOurCode = new Set([
+  ...namesIn('agent/Dockerfile', /^ENV ([A-Z0-9_]+)=\$\{\1\}$/gm),
+  ...namesIn('agent/src/lib/self-update.ts', /`(HLM_UPDATE_[A-Z0-9_]+)=\$\{/g),
+]);
+
+const internalList: Record<string, string> = {
   AUTH_ENABLED: 'removed, read only so startup can refuse it',
-  BASE_URL: 'set by Vite',
-  DEV: 'set by Vite',
-  DEV_AGENT_PUBKEY_FILE: 'set by the local dev compose file for the dev seeder',
-  DEV_HOST_NAME: 'set by the local dev compose file for the dev seeder',
-  HLM_UPDATE_AGENT_PORT: 'set by the agent for its own update helper',
-  HLM_UPDATE_CONTAINER: 'set by the agent for its own update helper',
-  HLM_UPDATE_TARGET_IMAGE: 'set by the agent for its own update helper',
   TMPDIR: 'set by the operating system',
-  VITE_AGENT_IMAGE_TAG: 'a build argument CI passes to the web image',
-  VITE_DEMO_MODE: 'set by the demo and Playwright build scripts',
-  VITE_ENABLE_MSW: 'set by the demo and Playwright build scripts',
 };
 
 interface EnvRead {
@@ -30,7 +25,8 @@ interface EnvRead {
 
 function envReads(path: string, text: string): EnvRead[] {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const isEnv = (node?: ts.Node) => node !== undefined && /(?:^|\.)env$/.test(node.getText(source));
+  // Vite replaces import.meta.env when it builds the app, so no setting on a running install reaches it.
+  const isEnv = (node?: ts.Node) => node !== undefined && /(?:^|(?<!^import\.meta)\.)env$/.test(node.getText(source));
   const reads: EnvRead[] = [];
   const add = (key: ts.Node) => {
     if ((ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && /^[A-Z][A-Z0-9_]*$/.test(key.text)) reads.push({ name: key.text, path });
@@ -49,7 +45,7 @@ function envReads(path: string, text: string): EnvRead[] {
 
 function missingLines(reads: EnvRead[], envExample: string): string[] {
   return reads
-    .filter(({ name }) => !(name in INTERNAL) && !new RegExp(`^(?:# ?)?${name}=`, 'm').test(envExample))
+    .filter(({ name }) => !setByOurCode.has(name) && !(name in internalList) && !new RegExp(`^(?:# ?)?${name}=`, 'm').test(envExample))
     .map(
       ({ name, path }) =>
         `${name} is read in ${path} but has no line in .env.example. Add a commented line with its default there, or, if no operator ever sets it, add it to the internal list in this test with the reason.`,
@@ -67,14 +63,16 @@ describe('.env.example', () => {
     "process.env['SOME_NAME']",
     'Bun.env.SOME_NAME',
     'Bun.env["SOME_NAME"]',
-    'import.meta.env.SOME_NAME',
-    "import.meta.env['SOME_NAME']",
     'function load(env = process.env) { return env.SOME_NAME; }',
     "function load(env = process.env) { return env['SOME_NAME']; }",
     'deps.env.SOME_NAME',
     'const { SOME_NAME: value } = process.env;',
   ])('the scan finds the name in %s', (code) => {
     expect(envReads('a.ts', code)).toEqual([{ name: 'SOME_NAME', path: 'a.ts' }]);
+  });
+
+  test.each(['import.meta.env.SOME_NAME', "import.meta.env['SOME_NAME']"])('the scan skips %s, which is fixed at build time', (code) => {
+    expect(envReads('a.ts', code)).toEqual([]);
   });
 
   test('a constant in brackets is not taken for the name of a variable', () => {
@@ -90,13 +88,13 @@ describe('.env.example', () => {
     expect(missingLines(reads, 'NEW_NAME="1"\n')).toEqual([]);
   });
 
-  test('every variable production code reads has a line or is internal', () => {
+  test('every variable production code reads has a line, is set by our own code, or is on the internal list', () => {
     expect(missingLines(productionReads, example)).toEqual([]);
   });
 
-  test('every internal name is still read', () => {
+  test('every name on the internal list is still read', () => {
     const names = new Set(productionReads.map(({ name }) => name));
-    expect(Object.keys(INTERNAL).filter((name) => !names.has(name))).toEqual([]);
+    expect(Object.keys(internalList).filter((name) => !names.has(name))).toEqual([]);
   });
 
   test('the master key rotation pattern has a commented line', () => {
