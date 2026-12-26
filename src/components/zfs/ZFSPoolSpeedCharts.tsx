@@ -56,16 +56,12 @@ export default function ZFSPoolSpeedCharts({ rows, heldPools = NO_POOLS }: ZFSPo
     return result;
   }, [rows, heldPools]);
 
-  if (pools.length === 0) {
-    return null;
-  }
-
   return (
-    <div className="mt-6 rounded-sm p-4 bg-card border border-border">
-      <p className="text-base mb-3">
+    <div className="rounded-sm bg-card border border-border">
+      <p className="in-data-[slot=resizable-panel]:sticky top-0 z-10 h-13 rounded-sm bg-card px-4 pt-4 text-base">
         Pool I/O Speed
       </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="px-4 pb-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {pools.map((pool) => (
           <ZFSPoolSpeedChart
             key={pool.poolName}
