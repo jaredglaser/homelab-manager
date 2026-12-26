@@ -1,6 +1,6 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { roleReasonOf, seedSession } from '@/lib/test/session';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement, ReactNode } from 'react';
 import type { StackContainer } from '@/types/stacks';
@@ -359,6 +359,7 @@ describe('StackContainersPanel', () => {
     expect(screen.getByRole('heading', { name: 'Recreate plex?' })).toBeDefined();
     expect(screen.getByText(/recreates all containers in this stack from the current images/i)).toBeDefined();
     expect(screen.getByText(/removes any containers with the same name even if they belong to other compose projects/i)).toBeDefined();
+    expect(within(screen.getByRole('alertdialog')).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Recreate now']);
     expect(mockOnRecreate).not.toHaveBeenCalled();
   });
 

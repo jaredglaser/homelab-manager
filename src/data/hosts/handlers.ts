@@ -274,7 +274,7 @@ export async function handleRotateHostKeypair(
 
 /**
  * Create (or reuse) the pending host record and its Ed25519 keypair, and return
- * the public JWK. Called when the Add Host wizard enters the Compose File step,
+ * the public JWK. Called when the Add Host wizard enters the Compose file step,
  * so the generated .env (referenced by the compose) carries the real
  * AGENT_TRUSTED_PUBKEY and the agent boots already trusting the manager.
  * Provisioning is a separate step (handleRotateHostTls) that runs once the

@@ -20,7 +20,7 @@ const CHALLENGE_TIMEOUT_MS = 10_000;
 /** Docker restart waits out the default 10s stop timeout. 30s leaves slack for the start and the response. */
 const RESTART_TIMEOUT_MS = 30_000;
 
-/** Same cadence as handleUpdateAgent's post-update poll, plus a 30s tail: ~61.5s total. */
+/** Same cadence as handleUpdateAgent's post-update poll, plus two 30s waits: 91.5s total. */
 const TLS_HEALTH_CHECK_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 16000, 30000, 30000] as const;
 
 export interface TlsProvisionResult {

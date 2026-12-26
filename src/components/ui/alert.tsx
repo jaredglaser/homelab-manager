@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils/cn';
  * color schemes without per-scheme overrides.
  */
 const alertVariants = cva(
-  'relative w-full rounded-lg px-4 py-3 text-sm grid has-[>svg]:grid-cols-[calc(var(--spacing)*5)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-5 [&>svg]:translate-y-0.5',
+  'relative w-full rounded-lg px-4 py-3 text-sm wrap-anywhere grid has-[>svg]:grid-cols-[calc(var(--spacing)*5)_1fr] grid-cols-[0_1fr] has-[>svg]:gap-x-3 gap-y-0.5 items-start [&>svg]:size-5 [&>svg]:translate-y-0.5',
   {
     variants: {
       variant: {

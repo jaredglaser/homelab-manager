@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'bun:test';
 import { TLS_FAILURE_CODES } from '@homelab-manager/agent/types';
 import { tlsFailureGuidance, tlsFailureMessage } from '../tls-failure-copy';
@@ -138,11 +139,17 @@ describe('tlsFailureMessage', () => {
   });
 
   it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
-    expect(tlsFailureGuidance('pin_missing').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    expect(tlsFailureGuidance('cert_unverifiable').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    // An unreachable agent may be one that already enrolled and now serves HTTPS only.
-    expect(tlsFailureGuidance('agent_unreachable').docAnchor).toBe('agent-tls-recovery-the-manager-lost-it');
-    expect(tlsFailureGuidance('poll_timeout').docAnchor).toBeUndefined();
+    expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docAnchor)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
+  });
+
+  it('links to headings that exist in the self-hosting guide', () => {
+    const guide = readFileSync(new URL('../../../../self-hosting/README.md', import.meta.url), 'utf8');
+    const headings = [...guide.matchAll(/^#+ (.+)$/gm)].map(([, heading]) =>
+      heading.toLowerCase().replaceAll(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-'));
+    for (const code of TLS_FAILURE_CODES) {
+      const { docAnchor } = tlsFailureGuidance(code);
+      if (docAnchor) expect(headings).toContain(docAnchor);
+    }
   });
 
   it('appends the detail only where it carries the diagnosis', () => {

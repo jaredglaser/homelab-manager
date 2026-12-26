@@ -1,15 +1,7 @@
 import { useState } from 'react';
 import { useFormContext } from 'react-hook-form';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-  DialogBody,
-  DialogFooter,
-} from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Trash2 } from 'lucide-react';
@@ -35,17 +27,12 @@ interface VariableRowProps {
 export default function VariableRow({ stackName, varName, isReferenced, revealed, onDeleted }: Readonly<VariableRowProps>) {
   const { register } = useFormContext<StackFormValues>();
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteVariable({ data: { stackName, variableName: varName } }),
     onSuccess: () => {
       setDeleteOpen(false);
-      setDeleteError(null);
       onDeleted();
-    },
-    onError: () => {
-      setDeleteError('Failed to delete variable.');
     },
   });
 
@@ -72,7 +59,7 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
                     variant="ghost"
                     size="icon-sm"
                     className="text-foreground"
-                    onClick={() => { setDeleteError(null); setDeleteOpen(true); }}
+                    onClick={() => { deleteMutation.reset(); setDeleteOpen(true); }}
                     aria-label="Delete variable"
                     disabled={isReferenced || deleteMutation.isPending}
                   />
@@ -86,31 +73,16 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
         </div>
       </div>
 
-      <Dialog open={deleteOpen} busy={deleteMutation.isPending} onOpenChange={(isOpen) => { if (!isOpen) setDeleteOpen(false); }}>
-        <DialogContent className="w-auto min-w-75">
-          <DialogTitle>Delete variable</DialogTitle>
-          <DialogBody>
-            <DialogDescription className="px-0">
-              Delete variable <strong>{varName}</strong>? This cannot be undone.
-            </DialogDescription>
-            {deleteError && (
-              <Alert variant="error" className="text-xs mt-2">
-                <AlertDescription>{deleteError}</AlertDescription>
-              </Alert>
-            )}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>Cancel</Button>
-            <Button
-              variant="ghost"
-              className="text-destructive"
-              onClick={() => deleteMutation.mutate()}
-            >
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete variable"
+        description={<>Delete variable <strong>{varName}</strong>? This cannot be undone.</>}
+        error={deleteMutation.isError ? 'Failed to delete variable.' : null}
+        confirmLabel="Delete"
+        busy={deleteMutation.isPending}
+        onConfirm={() => deleteMutation.mutate()}
+        onClose={() => setDeleteOpen(false)}
+      />
     </>
   );
 }

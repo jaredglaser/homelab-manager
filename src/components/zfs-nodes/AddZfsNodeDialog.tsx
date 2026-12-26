@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
+import { useModalBusy } from '@/components/ui/modal-busy'
 import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Stepper } from '@/components/ui/stepper'
 import { CodeBlock } from '@/components/shared/CodeBlock'
 import { CommandText } from '@/components/shared/CommandText'
 import {
@@ -53,10 +55,14 @@ function isFormField(field: string): field is keyof ZfsNodeFormValues {
   return Object.hasOwn(ZFS_NODE_FIELD_LABELS, field)
 }
 
+const ADD_ZFS_NODE_STEPS = ['Node', 'Setup script', 'Connect'] as const
+const STEP_INDEX = { form: 0, script: 1, verify: 2 } as const satisfies Record<Step['kind'], number>
+
+type ScriptStep = { kind: 'script'; node: ZfsNodeSummary; setupScript: string }
 type Step =
   | { kind: 'form' }
-  | { kind: 'script'; node: ZfsNodeSummary; setupScript: string }
-  | { kind: 'verify'; node: ZfsNodeSummary }
+  | ScriptStep
+  | { kind: 'verify'; node: ZfsNodeSummary; script?: ScriptStep }
 
 interface AddZfsNodeDialogProps {
   open: boolean
@@ -164,19 +170,21 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
     await create.mutateAsync(values).catch(() => undefined)
   }
 
-  function goVerify(node: ZfsNodeSummary) {
-    setStep({ kind: 'verify', node })
-    scanKey.mutate(node.id)
+  function goVerify(script: ScriptStep) {
+    setStep({ kind: 'verify', node: script.node, script })
+    scanKey.mutate(script.node.id)
   }
 
-  const title = step.kind === 'verify' && resumeNode ? `Confirm ${resumeNode.name}'s host key` : 'Add ZFS node'
+  const script = step.kind === 'verify' ? step.script : undefined
+  const confirmingKeyOf = step.kind === 'verify' && !script ? step.node.name : null
 
   return (
     <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent className={step.kind === 'script' ? SETUP_SCRIPT_DIALOG_WIDTH : 'max-w-2xl'}>
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle>{confirmingKeyOf === null ? 'Add ZFS node' : `Confirm ${confirmingKeyOf}'s host key`}</DialogTitle>
+        {confirmingKeyOf === null && <Stepper steps={ADD_ZFS_NODE_STEPS} activeStep={STEP_INDEX[step.kind]} className="px-6 pb-4" />}
         {step.kind === 'form' && (
-          <form noValidate onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>
+          <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void form.handleSubmit(submitForm)(event) }}>
             <DialogBody className="flex flex-col gap-3 pt-1">
               <DialogDescription className="px-0">
                 The app reads the node's pools over SSH with a key of its own, through a user that cannot change them.
@@ -203,8 +211,11 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
               {formError && <p role="alert" className="text-xs text-destructive">{formError}</p>}
             </DialogBody>
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-              <Button type="submit">{create.isPending ? <Spinner className="size-4" /> : 'Next'}</Button>
+              <Button type="button" variant="neutral" onClick={onClose}>Close</Button>
+              <Button type="submit">
+                {create.isPending && <Spinner className="size-4" />}
+                Next
+              </Button>
             </DialogFooter>
           </form>
         )}
@@ -215,8 +226,8 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
               <SetupScript name={step.node.name} script={step.setupScript} />
             </DialogBody>
             <DialogFooter>
-              <Button variant="ghost" onClick={onClose}>Close</Button>
-              <Button onClick={() => goVerify(step.node)}>I ran it, connect</Button>
+              <Button variant="neutral" onClick={onClose}>Close</Button>
+              <Button onClick={() => goVerify(step)}>I ran it, connect</Button>
             </DialogFooter>
           </>
         )}
@@ -227,10 +238,10 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
             scan={scan}
             verify={verify}
             callError={callError}
-            scanning={scanKey.isPending}
             confirming={confirmKey.isPending}
             onScan={() => scanKey.mutate(step.node.id)}
             onConfirm={(fingerprint) => confirmKey.mutate({ id: step.node.id, fingerprint })}
+            onBack={script && (() => setStep(script))}
             onClose={onClose}
           />
         )}
@@ -244,53 +255,56 @@ interface VerifyStepProps {
   scan: ScanZfsNodeResult | null
   verify: VerifyZfsNodeResult | null
   callError: string | null
-  scanning: boolean
   confirming: boolean
   onScan: () => void
   onConfirm: (fingerprint: string) => void
+  onBack?: () => void
   onClose: () => void
 }
 
-function VerifyStep({ node, scan, verify, callError, scanning, confirming, onScan, onConfirm, onClose }: VerifyStepProps) {
+function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfirm, onBack, onClose }: VerifyStepProps) {
   let body: React.ReactNode = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Connecting to {node.name}…</div>
-  let primary: React.ReactNode = null
+  const busy = useModalBusy()
+  const [retried, setRetried] = useState(false)
+  const connect = (label: string) => <Button onClick={() => { setRetried(true); onScan() }}>{label}</Button>
+  let primary = connect(retried ? 'Try again' : 'Connect')
 
   if (callError) {
     body = <p role="alert" className="text-sm text-destructive">{callError}</p>
-    primary = <Button onClick={onScan}>Try again</Button>
+    primary = connect('Try again')
   } else if (verify?.ok) {
     body = <p role="status" className="text-sm text-success" data-testid="zfs-node-connected">{connectedMessage(node.name, verify.pools)}</p>
     primary = <Button onClick={onClose}>Done</Button>
   } else if (verify && !verify.ok) {
     body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, verify.failure)} /></AlertDescription></Alert>
-    primary = <Button onClick={onScan}>Try again</Button>
+    primary = connect('Try again')
   } else if (scan && !scan.ok) {
     body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, scan.failure)} /></AlertDescription></Alert>
-    primary = <Button onClick={onScan}>Try again</Button>
-  } else if (scan?.ok && confirming) {
-    body = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Reading pools on {node.name}…</div>
-  } else if (scan?.ok && scan.confirmed) {
-    body = <p className="text-sm">The host key matches the one confirmed before.</p>
-    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Connect</Button>
+    primary = connect('Try again')
   } else if (scan?.ok) {
-    body = (
-      <div className="flex flex-col gap-2 text-sm" data-testid="zfs-host-key-confirm">
-        <p>{hostKeyConfirmPrompt(node.name)}</p>
-        <p className="rounded border border-border bg-level1 px-3 py-2 font-mono wrap-anywhere" data-testid="zfs-host-key-fingerprint">{scan.fingerprint}</p>
-        <p className="break-words"><CommandText text={hostKeyWhereToFind(node.name)} /></p>
-      </div>
-    )
-    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>Confirm</Button>
-  } else if (!scanning) {
-    primary = <Button onClick={onScan}>Connect</Button>
+    primary = <Button onClick={() => onConfirm(scan.fingerprint)}>{scan.confirmed ? 'Connect' : 'Confirm'}</Button>
+    if (confirming) {
+      body = <div className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner className="size-4" />Reading pools on {node.name}…</div>
+    } else if (scan.confirmed) {
+      body = <p className="text-sm">The host key matches the one confirmed before.</p>
+    } else {
+      body = (
+        <div className="flex flex-col gap-2 text-sm" data-testid="zfs-host-key-confirm">
+          <p>{hostKeyConfirmPrompt(node.name)}</p>
+          <p className="rounded border border-border bg-level1 px-3 py-2 font-mono wrap-anywhere" data-testid="zfs-host-key-fingerprint">{scan.fingerprint}</p>
+          <p className="break-words"><CommandText text={hostKeyWhereToFind(node.name)} /></p>
+        </div>
+      )
+    }
   }
 
   return (
     <>
-      <DialogBody className="pt-1 flex flex-col gap-3">{body}</DialogBody>
+      <DialogBody className="pt-1 flex flex-col gap-3 wrap-anywhere">{body}</DialogBody>
       <DialogFooter>
-        {!verify?.ok && <Button variant="ghost" onClick={onClose}>Cancel</Button>}
-        {primary}
+        {onBack && !verify?.ok && <Button variant="neutral" className="mr-auto" onClick={onBack}>Back</Button>}
+        {!verify?.ok && <Button variant="neutral" onClick={onClose}>Close</Button>}
+        <Fragment key={busy ? 'busy' : 'idle'}>{primary}</Fragment>
       </DialogFooter>
     </>
   )

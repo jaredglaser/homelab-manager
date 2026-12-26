@@ -43,6 +43,8 @@ interface TlsFailureCopy {
   includeDetail: boolean;
 }
 
+const TLS_RECOVERY_ANCHOR = 'agent-tls-recovery-the-manager-lost-its-pinned-certificate';
+
 export const REMOVE_CERTIFICATE_STEPS = 'If the agent is running, remove its certificate files on the agent host, restart it';
 
 // One copy for the four ways openssl or the filesystem can fail: the operator's next step is the same.
@@ -111,21 +113,21 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
     fix: thenRetry(REMOVE_CERTIFICATE_STEPS),
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: true,
     includeDetail: false,
   },
   cert_unverifiable: {
     headline: 'The agent is serving a certificate the manager cannot verify for this host.',
     fix: thenRetry('The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it'),
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: true,
     includeDetail: false,
   },
   agent_unreachable: {
     headline: 'The agent could not be reached.',
     fix: checkAddress((address) => `Check that its container is running and that ${address} is right`, 'Check that its container is running'),
-    docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+    docAnchor: TLS_RECOVERY_ANCHOR,
     retryUseless: false,
     includeDetail: false,
   },

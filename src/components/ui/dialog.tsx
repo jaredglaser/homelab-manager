@@ -3,16 +3,13 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
 import { cn } from '@/lib/utils/cn';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
-type DialogProps = ComponentProps<typeof DialogPrimitive.Root> &
-  ModalBusyProps & {
-    yieldToOtherModals?: boolean;
-  };
+type DialogProps = ComponentProps<typeof DialogPrimitive.Root> & ModalBusyProps;
 
-function Dialog({ busy, yieldToOtherModals = false, onOpenChange, ...props }: Readonly<DialogProps>) {
-  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange, yields: yieldToOtherModals });
+function Dialog({ busy, onOpenChange, ...props }: Readonly<DialogProps>) {
+  const root = useModalRoot({ kind: 'Dialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange });
   return (
     <ModalRootProvider value={root.value}>
-      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} open={yieldToOtherModals ? root.value.open : props.open} />
+      <DialogPrimitive.Root data-slot="dialog" onOpenChange={root.onOpenChange} {...props} />
     </ModalRootProvider>
   );
 }
@@ -57,7 +54,7 @@ function DialogTitle({ className, ...props }: ComponentProps<typeof DialogPrimit
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('px-6 py-4 text-xl font-medium', className)}
+      className={cn('px-6 py-4 text-xl font-medium wrap-anywhere', className)}
       {...props}
     />
   );
@@ -84,7 +81,7 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
 }
 
 const DIALOG_FOOTER_CLASS =
-  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow';
+  'flex flex-wrap items-center justify-end gap-2 p-2 max-sm:[&>:last-child]:grow max-sm:[&>:has([data-slot=spinner])]:px-1';
 
 function DialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
@@ -105,4 +102,5 @@ export {
   DialogDescription,
   DialogBody,
   DialogFooter,
+  DIALOG_FOOTER_CLASS,
 };

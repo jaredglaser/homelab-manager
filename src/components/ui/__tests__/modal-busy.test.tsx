@@ -450,11 +450,11 @@ describe('one modal at a time', () => {
 
   function Yielding({ title, open = true }: Readonly<{ title: string; open?: boolean }>) {
     return (
-      <Dialog busy={false} open={open} yieldToOtherModals>
-        <DialogContent>
-          <DialogTitle>{title}</DialogTitle>
-        </DialogContent>
-      </Dialog>
+      <AlertDialog busy={false} open={open} yieldToOtherModals>
+        <AlertDialogContent>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+        </AlertDialogContent>
+      </AlertDialog>
     );
   }
 

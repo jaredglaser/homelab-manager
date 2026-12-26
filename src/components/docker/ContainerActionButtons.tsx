@@ -66,7 +66,7 @@ export default function ContainerActionButtons({
         aria-label="Start container"
       >
         {pendingAction === 'start' ? (
-          <Spinner className="size-3.5 text-current" />
+          <Spinner className="size-3.5" />
         ) : (
           <Play size={14} />
         )}
@@ -82,7 +82,7 @@ export default function ContainerActionButtons({
         aria-label="Stop container"
       >
         {pendingAction === 'stop' ? (
-          <Spinner className="size-3.5 text-current" />
+          <Spinner className="size-3.5" />
         ) : (
           <Square size={14} />
         )}
@@ -98,7 +98,7 @@ export default function ContainerActionButtons({
         aria-label="Restart container"
       >
         {pendingAction === 'restart' ? (
-          <Spinner className="size-3.5 text-current" />
+          <Spinner className="size-3.5" />
         ) : (
           <RotateCcw size={14} />
         )}
