@@ -4,7 +4,8 @@ import type { ImageChangelog, ImageUpdateSummary } from '@/types/image-updates';
 import { checkImageUpdateWithMeta, declaredVersionFields, RELEASE_REPO_LABEL, resolveReleaseRepo } from './registry-client';
 import { fetchGitHubReleases } from './github-releases';
 import { groupStackContainersByImage } from './snapshot-groups';
-import { DEFAULT_REFRESH_INTERVAL_MS, loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
+import { DEFAULT_REFRESH_INTERVAL_MS } from '@/lib/config/env';
+import { loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
 const CHANGELOG_CACHE_TTL_MS = 60 * 60_000;

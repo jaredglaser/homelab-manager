@@ -1,5 +1,6 @@
 import type Dockerode from 'dockerode';
 import { routeErrorBody } from '../lib/error-body';
+import { agentEnv } from '../env';
 
 type DockerodeError = { statusCode?: number; message?: string };
 
@@ -42,7 +43,7 @@ export function handleContainerStop(docker: Dockerode, containerId: string, _req
 
 export function handleContainerRestart(docker: Dockerode, containerId: string, _request: Request): Promise<Response> {
   // Restarting our own container kills this process mid-response, so answer before the swap.
-  if (containerId === (process.env.AGENT_CONTAINER_NAME ?? 'hlm-agent')) {
+  if (containerId === agentEnv.AGENT_CONTAINER_NAME) {
     void controlContainer(docker, containerId, 'restart').catch((err) => {
       console.error(`Self-restart of container '${containerId}' failed:`, err);
     });

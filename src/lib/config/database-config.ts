@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only';
 import { z } from 'zod';
 import type { DatabaseConfig } from '../clients/database-client';
+import { serverEnv } from '@/lib/config/env';
 
 const DatabaseConfigSchema = z.object({
   host: z.string(),
@@ -14,18 +15,6 @@ const DatabaseConfigSchema = z.object({
 });
 
 /**
- * Parse a boolean env var, accepting "true"/"false"/"1"/"0" (case-insensitive).
- * Returns the provided default when the value is undefined, empty, or unrecognised.
- */
-function parseBoolEnv(value: string | undefined, defaultValue: boolean): boolean {
-  if (value === undefined) return defaultValue;
-  const normalized = value.trim().toLowerCase();
-  if (normalized === 'true' || normalized === '1') return true;
-  if (normalized === 'false' || normalized === '0') return false;
-  return defaultValue;
-}
-
-/**
  * Load database configuration from environment variables
  * Validates all required fields and provides sensible defaults
  *
@@ -34,14 +23,14 @@ function parseBoolEnv(value: string | undefined, defaultValue: boolean): boolean
  */
 export function loadDatabaseConfig(): DatabaseConfig {
   const config = {
-    host: process.env.POSTGRES_HOST || 'localhost',
-    port: parseInt(process.env.POSTGRES_PORT || '5432', 10),
-    database: process.env.POSTGRES_DB || 'homelab',
-    user: process.env.POSTGRES_USER || 'homelab',
-    password: process.env.POSTGRES_PASSWORD || '',
-    ssl: process.env.POSTGRES_SSL === 'true',
-    sslRejectUnauthorized: parseBoolEnv(process.env.POSTGRES_SSL_REJECT_UNAUTHORIZED, true),
-    max: parseInt(process.env.POSTGRES_POOL_SIZE || '10', 10),
+    host: serverEnv.POSTGRES_HOST,
+    port: serverEnv.POSTGRES_PORT,
+    database: serverEnv.POSTGRES_DB,
+    user: serverEnv.POSTGRES_USER,
+    password: serverEnv.POSTGRES_PASSWORD,
+    ssl: serverEnv.POSTGRES_SSL,
+    sslRejectUnauthorized: serverEnv.POSTGRES_SSL_REJECT_UNAUTHORIZED,
+    max: serverEnv.POSTGRES_POOL_SIZE,
   };
 
   return DatabaseConfigSchema.parse(config);

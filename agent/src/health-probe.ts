@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { agentEnv } from './env';
 import { isFileReadable, resolveTlsStartup } from './lib/tls-enroll';
 
 export interface HealthProbeDeps {
-  env: Record<string, string | undefined>;
+  env: Pick<typeof agentEnv, 'AGENT_PORT' | 'TLS_CERT_PATH' | 'TLS_KEY_PATH'>;
   isReadable: (path: string) => boolean;
   readFile: (path: string) => string;
   fetch: typeof fetch;
@@ -13,7 +14,7 @@ export interface HealthProbeDeps {
 export const PROBE_TIMEOUT_MS = 4000;
 
 const defaultDeps: HealthProbeDeps = {
-  env: process.env,
+  env: agentEnv,
   isReadable: isFileReadable,
   readFile: (path) => readFileSync(path, 'utf8'),
   fetch,
@@ -21,7 +22,7 @@ const defaultDeps: HealthProbeDeps = {
 };
 
 export async function probeAgentHealth(deps: HealthProbeDeps = defaultDeps): Promise<boolean> {
-  const port = deps.env.AGENT_PORT || '9090';
+  const port = deps.env.AGENT_PORT;
   const decision = resolveTlsStartup(deps.env.TLS_CERT_PATH, deps.env.TLS_KEY_PATH, deps.isReadable);
   if (decision.mode === 'fatal') return false;
   const signal = deps.timeoutSignal(PROBE_TIMEOUT_MS);

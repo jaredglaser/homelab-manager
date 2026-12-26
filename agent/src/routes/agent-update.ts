@@ -2,6 +2,7 @@ import type Dockerode from 'dockerode';
 import { resolveRunningAgentReference } from '../lib/agent-image';
 import { spawnUpdateHelper } from '../lib/self-update';
 import { routeErrorBody } from '../lib/error-body';
+import { agentEnv } from '../env';
 
 // Full anchored Docker ref grammar: optional registry host with optional port,
 // lowercase path segments, then at-sha256 with exactly 64 hex.
@@ -73,7 +74,7 @@ export async function handleAgentUpdate(
       containerName,
       targetImage: body.targetImage,
       agentPort,
-      dockerHost: process.env.DOCKER_HOST,
+      dockerHost: agentEnv.DOCKER_HOST,
     });
   } catch (error) {
     // A failed spawn left no helper behind, so a retry must not wait out the window.

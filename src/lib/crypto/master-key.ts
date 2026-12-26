@@ -1,5 +1,7 @@
 import '@tanstack/react-start/server-only';
 import { readFileSync } from 'node:fs';
+import { wholeEnv } from '@homelab-manager/agent/lib/env';
+import { serverEnv } from '@/lib/config/env';
 
 export type Kid = string;
 
@@ -82,7 +84,7 @@ function collectKeyEntries(): Array<{ kid: Kid; raw: string }> {
   }
 
   // Multi-key pattern: MASTER_KEY_<KID> / MASTER_KEY_FILE_<KID>
-  for (const [name, value] of Object.entries(process.env)) {
+  for (const [name, value] of Object.entries(wholeEnv())) {
     if (!value) continue;
     // Skip the legacy bare names handled above.
     if (name === 'MASTER_KEY' || name === 'MASTER_KEY_FILE') continue;
@@ -114,11 +116,11 @@ function collectKeyEntries(): Array<{ kid: Kid; raw: string }> {
 
 /** Read the legacy MASTER_KEY / MASTER_KEY_FILE env vars. Returns null if neither is set. */
 function readLegacyKey(): string | null {
-  const filePath = process.env.MASTER_KEY_FILE;
+  const filePath = serverEnv.MASTER_KEY_FILE;
   if (filePath && filePath.length > 0) {
     return readFileSync(filePath, 'utf-8').trim();
   }
-  const fromEnv = process.env.MASTER_KEY;
+  const fromEnv = serverEnv.MASTER_KEY;
   if (fromEnv && fromEnv.trim().length > 0) {
     return fromEnv.trim();
   }

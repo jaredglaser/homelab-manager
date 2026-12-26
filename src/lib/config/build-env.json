@@ -1,0 +1,7 @@
+{
+  "BASE_URL": "Vite",
+  "DEV": "Vite",
+  "VITE_AGENT_IMAGE_TAG": "a build argument CI passes to the web image, which the worker also reads at runtime",
+  "VITE_DEMO_MODE": "the demo build scripts",
+  "VITE_ENABLE_MSW": "the Playwright build scripts"
+}

@@ -17,6 +17,8 @@ import {
 } from '../lib/compose-run';
 import { createSseStream } from '../lib/sse-stream';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
+import { agentEnv } from '../env';
+import { wholeEnv } from '../lib/env';
 import type {
   AgentStackResponse,
   AgentStackComposeResponse,
@@ -231,7 +233,7 @@ async function runComposeControl(
   const cmd = ['docker', 'compose', '-f', composePath, ...cmdArgs];
   if (parsed.scope === 'service') cmd.push(parsed.service);
 
-  const spec: ProcessSpec = { cmd, cwd: stackDir, env: { ...process.env, COMPOSE_PROJECT_NAME: parsed.stack } };
+  const spec: ProcessSpec = { cmd, cwd: stackDir, env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack } };
   return await respondToRun(
     request,
     registry,
@@ -373,7 +375,7 @@ async function prepareForceRecreate(
   // so that `docker rm -f` targets the actual running container name rather
   // than the literal placeholder string.
   let resolvedContent = composeContent;
-  const tmpDir = process.env.TMPDIR ?? '/tmp';
+  const tmpDir = agentEnv.TMPDIR;
   const tmpFile = `${tmpDir}/compose-${Date.now()}.yml`;
   try {
     await Bun.write(tmpFile, composeContent);
@@ -446,7 +448,7 @@ export async function handleStackDeploy(
   }
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const composeEnv = { ...process.env, COMPOSE_PROJECT_NAME: parsed.stack };
+  const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
 
   const flow: ComposeFlow = async (io) => {
     if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, composeEnv);
@@ -492,7 +494,7 @@ export async function handleStackUpdate(
   }
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const composeEnv = { ...process.env, COMPOSE_PROJECT_NAME: parsed.stack };
+  const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
 
   const flow: ComposeFlow = async (io) => {
     // --ignore-buildable keeps stacks with build: sections or locally-built images working
@@ -577,7 +579,7 @@ export async function handleStackTeardown(
   const spec: ProcessSpec = {
     cmd: ['docker', 'compose', '-f', composePath, 'down'],
     cwd: stackDir,
-    env: { ...process.env, COMPOSE_PROJECT_NAME: body.stack },
+    env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: body.stack },
   };
   return await respondToRun(
     request,
@@ -664,7 +666,7 @@ async function collectStackStatus(
   const result = await runBuffered(spawn, {
     cmd: ['docker', 'compose', '-f', composePath, 'ps', '--format', 'json'],
     cwd: join(stacksDir, stackName),
-    env: { ...process.env, COMPOSE_PROJECT_NAME: stackName },
+    env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: stackName },
   }, effectiveMs);
 
   if (result.timedOut) {

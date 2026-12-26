@@ -1,5 +1,6 @@
 import Dockerode from 'dockerode';
 import { accessSync, constants, statSync } from 'node:fs';
+import { agentEnv } from './env';
 import { authenticateRequest } from './middleware';
 import { handleHealth, handleInfo } from './routes/health';
 import { handleStatsStream } from './routes/stats';
@@ -15,28 +16,24 @@ import { createFetchHandler, type ExecWebSocketData } from './lib/request-handle
 import { certificateFingerprint } from './lib/cert-fingerprint';
 import { scheduleSelfRestart } from './lib/self-restart';
 
-const portEnv = process.env.AGENT_PORT;
-let PORT = 9090;
-if (portEnv !== undefined && portEnv !== '') {
-  PORT = Number(portEnv);
-  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
-    console.error(`Invalid AGENT_PORT: '${portEnv}'. Must be an integer between 1 and 65535.`);
-    process.exit(1);
-  }
+const PORT = Number(agentEnv.AGENT_PORT);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+  console.error(`Invalid AGENT_PORT: '${agentEnv.AGENT_PORT}'. Must be an integer between 1 and 65535.`);
+  process.exit(1);
 }
-const STACKS_DIR = process.env.STACKS_DIR || '/opt/homelab-manager/stacks';
-const AGENT_CONTAINER_NAME = process.env.AGENT_CONTAINER_NAME ?? 'hlm-agent';
-const AGENT_TRUSTED_PUBKEY_FILE = process.env.AGENT_TRUSTED_PUBKEY_FILE;
-const AGENT_TRUSTED_PUBKEY_ENV = process.env.AGENT_TRUSTED_PUBKEY;
+const STACKS_DIR = agentEnv.STACKS_DIR;
+const AGENT_CONTAINER_NAME = agentEnv.AGENT_CONTAINER_NAME;
+const AGENT_TRUSTED_PUBKEY_FILE = agentEnv.AGENT_TRUSTED_PUBKEY_FILE;
+const AGENT_TRUSTED_PUBKEY_ENV = agentEnv.AGENT_TRUSTED_PUBKEY;
 // Managed host name; manager JWTs carry it as aud, so a token minted for
 // another host is rejected even if the keypair was reused.
-const configuredHostName = process.env.AGENT_HOST_NAME?.trim();
+const configuredHostName = agentEnv.AGENT_HOST_NAME;
 if (!configuredHostName) {
   console.error('AGENT_HOST_NAME environment variable is required');
   process.exit(1);
 }
 const AGENT_HOST_NAME: string = configuredHostName;
-const DOCKER_HOST = process.env.DOCKER_HOST;
+const DOCKER_HOST = agentEnv.DOCKER_HOST;
 
 let trustedPubkeyJson: string;
 if (AGENT_TRUSTED_PUBKEY_FILE) {
@@ -83,8 +80,8 @@ try {
   process.exit(1);
 }
 
-const TLS_CERT_PATH = process.env.TLS_CERT_PATH;
-const TLS_KEY_PATH = process.env.TLS_KEY_PATH;
+const TLS_CERT_PATH = agentEnv.TLS_CERT_PATH;
+const TLS_KEY_PATH = agentEnv.TLS_KEY_PATH;
 // Neither path means this agent serves plain HTTP by configuration and never reads a certificate.
 const tlsConfigured = Boolean(TLS_CERT_PATH && TLS_KEY_PATH);
 
@@ -130,7 +127,7 @@ if (DOCKER_HOST) {
   });
 }
 
-const resolveAgentImage = createAgentImageResolver(docker, AGENT_CONTAINER_NAME, process.env.AGENT_IMAGE);
+const resolveAgentImage = createAgentImageResolver(docker, AGENT_CONTAINER_NAME, agentEnv.AGENT_IMAGE);
 
 if (!docker) {
   console.error('Docker is not configured. Set DOCKER_HOST to the Docker socket proxy the agent reads. ZFS is no longer read through the agent: add the machine as a ZFS node on the Hosts page.');

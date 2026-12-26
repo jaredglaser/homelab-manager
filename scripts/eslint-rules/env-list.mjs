@@ -1,0 +1,61 @@
+const LISTS = 'src/lib/config/env.ts (web and worker) or agent/src/env.ts (agent)';
+
+const nameOf = (node, computed) => {
+  if (!computed && node.type === 'Identifier') return node.name;
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return node.quasis[0].value.cooked;
+  return null;
+};
+
+const unwrap = (node) => {
+  let current = node;
+  while (['TSNonNullExpression', 'TSAsExpression', 'TSSatisfiesExpression', 'ChainExpression'].includes(current?.type)) current = current.expression;
+  return current;
+};
+
+const isRuntime = (node) => {
+  const object = unwrap(node);
+  if (object?.type === 'Identifier') return object.name === 'process' || object.name === 'Bun';
+  return object?.type === 'MemberExpression' && ['process', 'Bun'].includes(nameOf(object.property, object.computed));
+};
+
+const isImportMeta = (node) => unwrap(node)?.type === 'MetaProperty';
+
+export const envListRule = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Environment variables are read through the lists in src/lib/config/env.ts and agent/src/env.ts.' },
+    schema: [{ type: 'object', properties: { buildVariables: { type: 'array', items: { type: 'string' } } }, required: ['buildVariables'], additionalProperties: false }],
+    messages: {
+      direct: `Read environment variables through serverEnv or agentEnv, so each has one default, one parser and a line in .env.example. Add a new one to ${LISTS} (AGENTS.md#env-list).`,
+      build: 'import.meta.env is only for the build variables in src/lib/config/build-env.json, written as import.meta.env.NAME so Vite can replace it. Read any other variable through serverEnv or agentEnv (AGENTS.md#env-list).',
+    },
+  },
+  create(context) {
+    const buildVariables = new Set(context.options[0].buildVariables);
+    return {
+      MemberExpression(node) {
+        if (nameOf(node.property, node.computed) !== 'env') return;
+        if (isRuntime(node.object)) context.report({ node, messageId: 'direct' });
+        if (!isImportMeta(node.object)) return;
+        const { parent } = node;
+        const isListed = parent.type === 'MemberExpression' && parent.object === node && !parent.computed && buildVariables.has(parent.property.name);
+        if (!isListed) context.report({ node, messageId: 'build' });
+      },
+      VariableDeclarator(node) {
+        if (node.id.type !== 'ObjectPattern' || !node.init) return;
+        const takesEnv = node.id.properties.some((property) => property.type === 'RestElement' || nameOf(property.key, property.computed) === 'env');
+        if (!takesEnv) return;
+        if (isRuntime(node.init)) context.report({ node, messageId: 'direct' });
+        if (isImportMeta(node.init)) context.report({ node, messageId: 'build' });
+      },
+      ImportDeclaration(node) {
+        if (!['process', 'node:process', 'bun'].includes(node.source.value)) return;
+        const takesEnv = node.specifiers.some((specifier) =>
+          specifier.type === 'ImportSpecifier' ? nameOf(specifier.imported, false) === 'env' : node.source.value !== 'bun' && specifier.local.name !== 'process',
+        );
+        if (takesEnv) context.report({ node, messageId: 'direct' });
+      },
+    };
+  },
+};

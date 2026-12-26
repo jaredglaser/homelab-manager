@@ -333,5 +333,5 @@ test('only the stacks repository module finds the folder, creates it or commits 
     if (/__tests__|src\/lib\/test\//.test(file)) continue;
     if (seam.test(await Bun.file(file).text())) users.push(file);
   }
-  expect(users.sort()).toEqual(['src/lib/config/git-config.ts', 'src/lib/git/repo.ts', 'src/lib/git/stacks-repository.ts']);
+  expect(users.sort()).toEqual(['src/lib/config/env.ts', 'src/lib/config/git-config.ts', 'src/lib/git/repo.ts', 'src/lib/git/stacks-repository.ts']);
 });
