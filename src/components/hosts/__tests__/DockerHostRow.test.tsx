@@ -29,6 +29,7 @@ const makeAgent = (overrides?: Partial<AgentInventoryEntry>): AgentInventoryEntr
   agentOutOfDate: false,
   failure: null,
   update: null,
+  enrollment: null,
   checkedAt: '2026-09-25T23:00:00.000Z',
   ...overrides,
 })
@@ -49,6 +50,7 @@ const makeStoredHost = (overrides?: Partial<ManagedHost>): ManagedHost => ({
   updatedAt: new Date('2026-09-25T00:00:00Z'),
   lastSweptAt: new Date('2026-09-25T23:00:00Z'),
   agentUpdate: null,
+  tlsEnrollment: null,
   ...overrides,
 })
 
@@ -59,8 +61,9 @@ function makeProps(overrides?: Partial<DockerHostRowProps>): DockerHostRowProps 
     isUpdating: false,
     isChecking: false,
     isRemoving: false,
-    isRotatingTls: false,
+    isEnrolling: false,
     feedback: undefined,
+    failuresInDialog: false,
     needsZfsNode: false,
     onUpdate: mock(() => undefined),
     onHealthCheck: mock(() => undefined),
@@ -273,6 +276,31 @@ describe('DockerHostRow', () => {
     expect(screen.getByTestId('agent-zfs-moved-homeserver').textContent).toBe(AGENT_ZFS_MOVED_MESSAGE)
   })
 
+  it.each([
+    ['success', 'text-success'],
+    ['error', 'text-destructive'],
+    ['warning', 'text-warning'],
+    ['info', 'text-muted-foreground'],
+  ] as const)('colours a %s line under the row with %s', (severity, colour) => {
+    render(<DockerHostRow {...makeProps({ feedback: { severity, message: 'A line about this host.' } })} />)
+    expect(screen.getByRole('status').className.split(' ')).toContain(colour)
+  })
+
+  it.each([
+    ['info', true],
+    ['success', true],
+    ['warning', true],
+    ['error', false],
+  ] as const)('with a line of severity %s, shows the health text: %p', (severity, shown) => {
+    render(<DockerHostRow {...makeProps({
+      agent: makeAgent({ status: 'offline', failure: { code: 'offline', message: 'probe detail 4711' } }),
+      feedback: { severity, message: 'the line' },
+    })} />)
+    expect(screen.queryAllByText(/^The host did not answer the health check\./)).toHaveLength(shown ? 1 : 0)
+    expect(screen.queryAllByText('probe detail 4711')).toHaveLength(shown ? 1 : 0)
+    expect(screen.getByRole('status').textContent).toBe('the line')
+  })
+
   it('shows the update feedback under the row', () => {
     render(<DockerHostRow {...makeProps({ feedback: { severity: 'success', message: 'Update confirmed, agent now on v0.3.0' } })} />)
     expect(screen.getByRole('status').textContent).toBe('Update confirmed, agent now on v0.3.0')
@@ -311,17 +339,35 @@ describe('DockerHostRow', () => {
     it.each([
       ['a health check', { isChecking: true }],
       ['a removal', { isRemoving: true }],
-      ['a TLS rotation', { isRotatingTls: true }],
+      ['a certificate enrollment', { isEnrolling: true }],
     ])('disables every action while %s is running', (_label, overrides) => {
       render(<DockerHostRow {...makeProps(overrides)} />)
       for (const name of ACTION_NAMES) expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(true)
     })
 
-    it('disables only Update agent while an agent update runs', () => {
+    it('disables Update agent and Rotate TLS, and nothing else, while an agent update runs', () => {
       render(<DockerHostRow {...makeProps({ isUpdating: true })} />)
       for (const name of ACTION_NAMES) {
-        expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(name === 'Update agent on homeserver')
+        expect(screen.getByRole('button', { name }).hasAttribute('disabled')).toBe(
+          name === 'Update agent on homeserver' || name === 'Rotate TLS on homeserver',
+        )
       }
+    })
+
+    it.each([
+      ['an agent update', { isUpdating: true }],
+      ['a certificate enrollment', { isEnrolling: true }],
+    ])('disables Finish setup on a half-set-up host while %s runs', (_label, overrides) => {
+      render(<DockerHostRow {...makeProps({ agent: makeAgent({ pending: true, status: 'unknown' }), ...overrides })} />)
+      expect(screen.getByRole('button', { name: 'Finish setup of homeserver' }).hasAttribute('disabled')).toBe(true)
+    })
+
+    it('shows a spinner in place of the Rotate TLS icon while a certificate is enrolled', () => {
+      const view = render(<DockerHostRow {...makeProps()} />)
+      const rotate = () => screen.getByRole('button', { name: 'Rotate TLS on homeserver' })
+      expect(rotate().querySelector('[data-slot="spinner"]')).toBeNull()
+      view.rerender(<DockerHostRow {...makeProps({ isEnrolling: true })} />)
+      expect(rotate().querySelector('[data-slot="spinner"]')).not.toBeNull()
     })
 
     it('offers Finish setup only on a host that was never verified, and hides Rotate TLS there', async () => {

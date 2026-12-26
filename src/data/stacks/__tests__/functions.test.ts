@@ -1,4 +1,9 @@
 import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
+import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
 import type { AuthUser } from '@/lib/auth/types';
 import { withStartContext, runRoleMiddlewareOnClientPath } from '@/lib/test/start-context';
@@ -28,6 +33,7 @@ async function withUser<T>(user: AuthUser, run: () => Promise<T>): Promise<T> {
 }
 
 runRoleMiddlewareOnClientPath();
+mockStacksRepositoryRecord();
 
 mockModule<typeof import('@/middleware/auth-middleware')>('@/middleware/auth-middleware', (real) => ({ ...real, 
   authMiddleware: {
@@ -532,6 +538,24 @@ describe('stacks.functions module', () => {
       await expect(
         withStartContext(() => triggerDeploy({ data: { stack: 'nginx', host: 'server1', action: 'deploy' } }))
       ).rejects.toThrow('Agent unreachable');
+    });
+
+    it('updateStackSettings is refused while the stacks repository is missing, and creates nothing', async () => {
+      const reposDir = mkdtempSync(join(getTestTmpDir(), 'stack-settings-'));
+      process.env.GIT_REPOS_DIR = reposDir;
+      recordedRepository.id = 'an-id-no-folder-has';
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const { updateStackSettings } = await import('../functions');
+
+      const refusal = await withStartContext(() => updateStackSettings({ data: { stackName: 'nginx', host: 'server1', autoDeploy: true } }))
+        .catch((err: unknown) => err);
+
+      expect(refusal).toMatchObject({ code: 'stacks_repository_missing', message: STACKS_ACTION_REFUSED_MESSAGE });
+      expect(readdirSync(reposDir)).toEqual([]);
+      errorSpy.mockRestore();
+      resetRecordedRepository();
+      delete process.env.GIT_REPOS_DIR;
+      rmSync(reposDir, { recursive: true });
     });
 
     it('saveComposeFile propagates service errors', async () => {

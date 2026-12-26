@@ -26,6 +26,7 @@ describe('toHostListItem', () => {
     updatedAt: new Date('2026-01-02T00:00:00Z'),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
   };
 
   test('maps DB row to HostListItem', () => {

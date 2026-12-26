@@ -20,6 +20,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
         agentOutOfDate: false,
         failure: null,
         update: null,
+        enrollment: null,
         checkedAt: '2026-03-01T00:00:00.000Z',
         ...overrides,
       },
@@ -29,7 +30,7 @@ function snapshot(overrides: Record<string, unknown> = {}) {
 }
 
 describe('agent inventory wire schema', () => {
-  it('carries a running, finished and interrupted update, and rejects one this build cannot show', () => {
+  it('carries a running, finished and interrupted update, keeps the snapshot when a newer server names an unknown failure, and rejects an unknown state', () => {
     const at = '2026-11-27T10:00:00.000Z';
     const accepted = [
       { state: 'running', at },
@@ -38,6 +39,7 @@ describe('agent inventory wire schema', () => {
       { state: 'done', at, result: { healthy: true, outcome: 'already_current' } },
       { state: 'done', at, result: { healthy: false, code: 'update_in_progress', message: '' } },
       { state: 'done', at, result: { healthy: false, code: 'agent_did_not_restart', message: 'detail' } },
+      { state: 'done', at, result: { healthy: false, code: 'from_a_newer_build', message: '' } },
     ];
     for (const update of accepted) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ update })).success, JSON.stringify(update)).toBe(true);
@@ -45,11 +47,37 @@ describe('agent inventory wire schema', () => {
     const rejected = [
       { state: 'paused', at },
       { state: 'done', at },
-      { state: 'done', at, result: { healthy: false, code: 'from_a_newer_build', message: '' } },
+      { state: 'done', at, result: { healthy: false, message: '' } },
     ];
     for (const update of rejected) {
       expect(zAgentInventorySnapshotWire.safeParse(snapshot({ update })).success, JSON.stringify(update)).toBe(false);
     }
+  });
+
+  it('carries a running, finished, errored and interrupted enrollment, and rejects one this build cannot show', () => {
+    const at = '2026-12-16T10:00:00.000Z';
+    const accepted = [
+      { state: 'running', at },
+      { state: 'interrupted', at },
+      { state: 'errored', at },
+      { state: 'done', at, result: { ok: true, agentUrl: 'https://192.168.1.10:9090', enrolledOverPlainHttp: true, firstVerification: false } },
+      { state: 'done', at, result: { ok: false, code: 'plaintext_confirmation_required', message: '' } },
+    ];
+    for (const enrollment of accepted) {
+      expect(zAgentInventorySnapshotWire.safeParse(snapshot({ enrollment })).success, JSON.stringify(enrollment)).toBe(true);
+    }
+    const rejected = [
+      { state: 'paused', at },
+      { state: 'done', at },
+      { state: 'done', at, result: { ok: true, agentUrl: 'https://192.168.1.10:9090' } },
+      { state: 'done', at, result: { ok: false, code: 'from_a_newer_build', message: '' } },
+    ];
+    for (const enrollment of rejected) {
+      expect(zAgentInventorySnapshotWire.safeParse(snapshot({ enrollment })).success, JSON.stringify(enrollment)).toBe(false);
+    }
+    const entryWithoutEnrollment: Partial<ReturnType<typeof snapshot>['entries'][number]> = { ...snapshot().entries[0] };
+    delete entryWithoutEnrollment.enrollment;
+    expect(zAgentInventorySnapshotWire.safeParse({ entries: [entryWithoutEnrollment], sweptAt: null }).success).toBe(false);
   });
 
   it('accepts every status the inventory can report', () => {

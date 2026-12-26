@@ -120,6 +120,18 @@ async function createDeployRepository() {
   return new DeployRepository(dbClient.getPool());
 }
 
+async function serveStacksRepository(serve: (repoPath: string) => Promise<Response>): Promise<Response> {
+  const { openStacksRepository } = await import('@/lib/git/stacks-repository');
+  const { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } = await import('@/lib/errors/server-fn-error-copy');
+  try {
+    return await serve(await openStacksRepository());
+  } catch (err) {
+    if (!isStacksRepositoryMissing(err)) throw err;
+    // The production server sends an unset type as application/octet-stream, and git prints only text/plain.
+    return new Response(STACKS_REPOSITORY_MISSING_MESSAGE, { status: 503, headers: { 'Content-Type': 'text/plain' } });
+  }
+}
+
 export const Route = createFileRoute('/api/git/$')({
   server: {
     handlers: {
@@ -127,12 +139,11 @@ export const Route = createFileRoute('/api/git/$')({
         const authResult = await authenticateRequest(request);
         if (authResult instanceof Response) return authResult;
 
-        const { loadGitConfig } = await import('@/lib/config/git-config');
+        const { STACKS_REPO_NAME } = await import('@/lib/config/git-config');
         const { parseGitPath, isGitInfoRefsRequest } = await import(
           '@/lib/git/git-http'
         );
         const { handleInfoRefs } = await import('@/lib/git/git-server');
-        const { ensureRepoInitialized } = await import('@/lib/git/init-repo');
 
         const url = new URL(request.url);
         const pathInfo = parseGitPath(url.pathname);
@@ -145,27 +156,23 @@ export const Route = createFileRoute('/api/git/$')({
           return new Response('Method Not Allowed', { status: 405 });
         }
 
-        const config = loadGitConfig();
-        if (pathInfo.repo !== config.repoName) {
+        if (pathInfo.repo !== STACKS_REPO_NAME) {
           return new Response('Not Found', { status: 404 });
         }
-        const repoPath = config.repoPath;
-
-        await ensureRepoInitialized();
 
         const service = url.searchParams.get('service');
         if (!service) {
           return new Response('Service parameter required', { status: 400 });
         }
 
-        return handleInfoRefs(repoPath, service);
+        return await serveStacksRepository((repoPath) => handleInfoRefs(repoPath, service));
       },
 
       POST: async ({ request }) => {
         const authResult = await authenticateRequest(request);
         if (authResult instanceof Response) return authResult;
 
-        const { loadGitConfig } = await import('@/lib/config/git-config');
+        const { STACKS_REPO_NAME } = await import('@/lib/config/git-config');
         const {
           parseGitPath,
           isGitUploadPackRequest,
@@ -175,7 +182,6 @@ export const Route = createFileRoute('/api/git/$')({
           handleUploadPack,
           handleReceivePack,
         } = await import('@/lib/git/git-server');
-        const { ensureRepoInitialized } = await import('@/lib/git/init-repo');
 
         const url = new URL(request.url);
         const pathInfo = parseGitPath(url.pathname);
@@ -184,16 +190,12 @@ export const Route = createFileRoute('/api/git/$')({
           return new Response('Not Found', { status: 404 });
         }
 
-        const config = loadGitConfig();
-        if (pathInfo.repo !== config.repoName) {
+        if (pathInfo.repo !== STACKS_REPO_NAME) {
           return new Response('Not Found', { status: 404 });
         }
-        const repoPath = config.repoPath;
-
-        await ensureRepoInitialized();
 
         if (isGitUploadPackRequest('POST', pathInfo.action)) {
-          return handleUploadPack(repoPath, request.body);
+          return await serveStacksRepository((repoPath) => handleUploadPack(repoPath, request.body));
         }
 
         if (isGitReceivePackRequest('POST', pathInfo.action)) {
@@ -203,22 +205,23 @@ export const Route = createFileRoute('/api/git/$')({
 
           const deployRepo = await createDeployRepository();
 
-          // HEAD before/after are captured inside the repo lock by
-          // handleReceivePack so a concurrent push can't skew the diff range.
-          const { response, oldHead, newHead } = await handleReceivePack(repoPath, request.body);
+          return await serveStacksRepository(async (repoPath) => {
+            // HEAD before/after are captured inside the repo lock by
+            // handleReceivePack so a concurrent push can't skew the diff range.
+            const { response, oldHead, newHead } = await handleReceivePack(request.body);
 
-          // Post-receive: diff and trigger deploys (non-blocking)
-          if (oldHead && newHead && oldHead !== newHead) {
-            processPostReceive(repoPath, oldHead, newHead, { deployRepo }).catch((err) => {
-              console.error(
-                `[GitServer] Post-receive failed for ${oldHead}..${newHead}:`,
-                err instanceof Error ? err.message : err,
-                err instanceof Error ? err.stack : '',
-              );
-            });
-          }
+            if (oldHead && newHead && oldHead !== newHead) {
+              processPostReceive(repoPath, oldHead, newHead, { deployRepo }).catch((err) => {
+                console.error(
+                  `[GitServer] Post-receive failed for ${oldHead}..${newHead}:`,
+                  err instanceof Error ? err.message : err,
+                  err instanceof Error ? err.stack : '',
+                );
+              });
+            }
 
-          return response;
+            return response;
+          });
         }
 
         return new Response('Not Found', { status: 404 });

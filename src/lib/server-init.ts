@@ -19,8 +19,8 @@ async function startDeployRecovery(): Promise<void> {
   const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
   const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
   const { createStackRepoWriter } = await import('@/lib/deploy/stack-repo-writer');
-  const { loadGitConfig } = await import('@/lib/config/git-config');
-  const { readFileFromRepo } = await import('@/lib/git/repo');
+  const { FileNotFoundError, readFileFromRepo } = await import('@/lib/git/repo');
+  const { openStacksRepository } = await import('@/lib/git/stacks-repository');
   const { parseManifest } = await import('@/lib/git/manifest');
   const { MANIFEST } = await import('@/lib/stacks/stack-repo-layout');
 
@@ -30,11 +30,11 @@ async function startDeployRecovery(): Promise<void> {
   const manifestReader = {
     async listStackNames(): Promise<Set<string>> {
       try {
-        const { repoPath } = loadGitConfig();
-        const content = await readFileFromRepo(repoPath, MANIFEST);
+        const content = await readFileFromRepo(await openStacksRepository(), MANIFEST);
         return new Set(Object.keys(parseManifest(content).stacks));
-      } catch {
-        // No repo, no manifest, nothing to orphan-sweep against.
+      } catch (err) {
+        // Any other failure must stop the sweep: an empty answer marks interrupted removals as done.
+        if (!(err instanceof FileNotFoundError)) throw err;
         return new Set();
       }
     },
@@ -46,14 +46,20 @@ async function startDeployRecovery(): Promise<void> {
   });
 }
 
-async function startAgentUpdateRecovery(): Promise<void> {
+async function startHostRunRecovery(): Promise<void> {
   const { databaseConnectionManager: dbm } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
-  const { recoverInterruptedAgentUpdates } = await import('@/data/hosts/handlers');
+  const { recoverInterruptedAgentUpdates, recoverInterruptedTlsEnrollments } = await import('@/data/hosts/handlers');
 
   const dbClient = await dbm.getClient(loadDatabaseConfig());
-  await recoverInterruptedAgentUpdates(new HostRepository(dbClient.getPool()), new Date(performance.timeOrigin));
+  const repo = new HostRepository(dbClient.getPool());
+  const processStartedAt = new Date(performance.timeOrigin);
+  const logFailure = (what: string) => (err: unknown) => console.error(`[Server] ${what} recovery failed:`, err);
+  await Promise.all([
+    recoverInterruptedAgentUpdates(repo, processStartedAt).catch(logFailure('Agent update')),
+    recoverInterruptedTlsEnrollments(repo, processStartedAt).catch(logFailure('Certificate enrollment')),
+  ]);
 }
 
 async function startGitTokenHashBackfill(): Promise<void> {
@@ -161,8 +167,8 @@ export function initServer(): void {
     console.error('[Server] Deploy recovery / watchdog startup failed:', err);
   });
 
-  startAgentUpdateRecovery().catch((err) => {
-    console.error('[Server] Agent update recovery failed:', err);
+  startHostRunRecovery().catch((err) => {
+    console.error('[Server] Host run recovery could not start:', err);
   });
 
   startGitTokenHashBackfill().catch((err) => {

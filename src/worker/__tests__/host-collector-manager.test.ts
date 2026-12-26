@@ -41,6 +41,7 @@ function makeHost(name: string, overrides?: Partial<ManagedHost>): ManagedHost {
     updatedAt: new Date(),
     lastSweptAt: null,
     agentUpdate: null,
+    tlsEnrollment: null,
     ...overrides,
   };
 }
@@ -216,7 +217,7 @@ describe('HostCollectorManager', () => {
 
   it('recreates a host when its pinned certificate changes', async () => {
     const { factory, calls, created } = makeFactory();
-    let hosts = [makeHost('a')];
+    let hosts = [makeHost('a', { agentUrl: 'https://a:9090' })];
     let cert: string | null = 'CERT-A';
     const manager = new HostCollectorManager(
       makeWorkerConfig(),
@@ -244,7 +245,7 @@ describe('HostCollectorManager', () => {
 
   it('keeps collectors when the pinned certificate is unchanged', async () => {
     const { factory, calls } = makeFactory();
-    let hosts = [makeHost('a')];
+    let hosts = [makeHost('a', { agentUrl: 'https://a:9090' })];
     const manager = new HostCollectorManager(
       makeWorkerConfig(),
       controller.signal,
@@ -255,10 +256,30 @@ describe('HostCollectorManager', () => {
     );
 
     await manager.reconcile();
-    hosts = [makeHost('a', { status: 'unhealthy' })];
+    hosts = [makeHost('a', { agentUrl: 'https://a:9090', status: 'unhealthy' })];
     await manager.reconcile();
 
     expect(calls).toHaveLength(1);
+
+    await manager[Symbol.asyncDispose]();
+  });
+
+  it('starts and keeps the collectors of a plain HTTP host while certificates cannot be read', async () => {
+    const { factory, calls, created } = makeFactory();
+    const manager = new HostCollectorManager(
+      makeWorkerConfig(),
+      controller.signal,
+      () => Promise.resolve([makeHost('a'), makeHost('b', { agentUrl: 'https://b:9090' })]),
+      okSigner,
+      () => Promise.reject(new Error('connection terminated')),
+      factory,
+    );
+
+    await manager.reconcile();
+    await manager.reconcile();
+
+    expect(calls.map(({ hostName, caCertPem }) => [hostName, caCertPem])).toEqual([['a', null]]);
+    expect(created[0].stopped).toBe(false);
 
     await manager[Symbol.asyncDispose]();
   });
