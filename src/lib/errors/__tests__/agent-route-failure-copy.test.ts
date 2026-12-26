@@ -167,7 +167,8 @@ describe('agentRouteFailureCopy', () => {
   });
 
   it('gives a code from a newer server the general text', () => {
-    expect(updateFailureMessage('from_a_newer_build' as HostFailureCode, 'raw detail')).toBe(AGENT_UPDATE_ERRORED_MESSAGE);
+    expect(updateFailureMessage('from_a_newer_build', 'raw detail')).toBe(AGENT_UPDATE_ERRORED_MESSAGE);
+    expect(shownUpdateDetail('from_a_newer_build', 'raw detail')).toBe('');
   });
 
   it('stores the detail of an agent refusal only when its text shows it', () => {
