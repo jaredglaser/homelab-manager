@@ -21,7 +21,7 @@ function StateIndicator({ state }: { state: ContainerState }) {
   if (state === 'running') {
     return (
       <span
-        className="inline-block w-2 h-2 rounded-full bg-(--indicator-active)"
+        className="inline-block w-2 h-2 rounded-full bg-indicator-active"
         aria-label="running"
       />
     );

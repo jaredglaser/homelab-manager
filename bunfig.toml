@@ -1,3 +1,6 @@
+[install]
+exact = true
+
 [test]
 preload = ["./src/lib/test/test-timeout.ts", "./src/lib/test/happydom.ts", "./src/lib/test/testing-library.ts", "./src/lib/test/network-guard.ts"]
 coverageSkipTestFiles = true
