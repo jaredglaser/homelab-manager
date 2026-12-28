@@ -2,7 +2,7 @@ import type { OidcTokens, Role, RoleMappingConfig } from '@/lib/auth/types';
 import type { UserRow } from '@/lib/database/repositories/user-repository';
 import { buildSessionCookie } from '@/lib/auth/session-cookie';
 import { SignInFailure } from '@/lib/auth/sign-in-failure';
-import { forLog, noMatchingGroupLog, signInFailedResponse } from '@/lib/auth/sign-in-log';
+import { groupsFromClaim, loggedOAuthError, noMatchingGroupLog, signInFailedResponse } from '@/lib/auth/sign-in-log';
 import { z } from 'zod';
 
 export interface CallbackOidcClient {
@@ -93,9 +93,7 @@ export async function handleCallback(
     throw new SignInFailure('unexpected', 'ID token missing required "email" claim');
   }
 
-  const idTokenGroups = Array.isArray(idTokenClaims.groups)
-    ? idTokenClaims.groups.filter((group): group is string => typeof group === 'string')
-    : [];
+  const idTokenGroups = groupsFromClaim('ID token', idTokenClaims.groups);
   const allGroups = [...new Set([...userinfoGroups, ...idTokenGroups])];
 
   const role = deps.mapGroupsToRole(allGroups, deps.roleMapping);
@@ -165,7 +163,7 @@ export async function callbackGetHandler({
       throw new SignInFailure(
         'unexpected',
         providerError
-          ? `The callback link held no sign-in, only the error ${forLog(providerError)}`
+          ? `The callback link held no sign-in, only ${loggedOAuthError(providerError)}`
           : 'Missing code or state',
       );
     }
@@ -181,17 +179,18 @@ export async function callbackGetHandler({
 
     const clientSecret = await getOidcClientSecret();
 
+    const dbConfig = loadDatabaseConfig();
+    const dbClient = await databaseConnectionManager.getClient(dbConfig);
+    const userRepo = new UserRepository(dbClient.getPool());
+    const sessionManager = await buildSessionManager();
+
+    // Its deadline starts here, so a slow database is not reported as a provider that does not answer.
     const oidc = new OidcClient({
       issuerUrl: config.issuerUrl,
       clientId: config.clientId,
       clientSecret,
       redirectUri: config.redirectUri,
     });
-
-    const dbConfig = loadDatabaseConfig();
-    const dbClient = await databaseConnectionManager.getClient(dbConfig);
-    const userRepo = new UserRepository(dbClient.getPool());
-    const sessionManager = await buildSessionManager();
 
     const cookieHeader = request.headers.get('cookie') ?? '';
     const ipAddress =

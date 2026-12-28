@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
 import { SignInFailure } from '@/lib/auth/sign-in-failure';
-import { forLog } from '@/lib/auth/sign-in-log';
+import { errorCode, groupsFromClaim, loggedOAuthError } from '@/lib/auth/sign-in-log';
 import type { OidcTokens } from '@/lib/auth/types';
 import { isCertificateRejectionError } from '@/lib/clients/agent-http';
 
@@ -26,15 +26,10 @@ const tokenResponseSchema = z.object({
 });
 
 const userinfoResponseSchema = z
-  .object({
-    groups: z.array(z.string()).catch([]),
-  })
-  .catch({ groups: [] });
+  .object({ groups: z.unknown() })
+  .catch({ groups: undefined });
 
-const tokenErrorSchema = z.object({
-  error: z.string(),
-  error_description: z.string().optional().catch(undefined),
-});
+const tokenErrorSchema = z.object({ error: z.string() });
 
 // What a reverse proxy answers when the provider behind it is down.
 const GATEWAY_ERROR_STATUSES = new Set([502, 503, 504]);
@@ -42,15 +37,13 @@ const GATEWAY_ERROR_STATUSES = new Set([502, 503, 504]);
 // RFC 6749 section 5.2. invalid_grant is left out: it is about this one sign-in, not about the client's settings.
 const CLIENT_REFUSED_ERRORS = new Set(['invalid_client', 'unauthorized_client']);
 
-const REQUEST_TIMEOUT_MS = 10_000;
+// One deadline for all requests of a sign-in: the production server closes a GET after 10 seconds of silence, and the browser then shows its own error.
+const SIGN_IN_DEADLINE_MS = 7_000;
 
 function fetchFailureDetail(err: unknown): string {
-  if (!(err instanceof Error)) return String(err);
-  if (err.name === 'AbortError' || err.name === 'TimeoutError') return 'no answer in time';
-  // Node's fetch, which serves the dev server, hides the cause behind "fetch failed".
-  const source = err.cause instanceof Error ? err.cause : err;
-  const code = (source as { code?: unknown }).code;
-  return typeof code === 'string' ? `${source.message} (${code})` : source.message;
+  if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) return 'no answer in time';
+  // Node's fetch, which serves the dev server, puts the code on the cause.
+  return errorCode(err) ?? (err instanceof Error ? errorCode(err.cause) : undefined) ?? 'no connection';
 }
 
 export interface OidcConfig {
@@ -78,30 +71,30 @@ export class OidcClient {
   constructor(
     private readonly config: OidcConfig,
     fetchFn: typeof fetch = globalThis.fetch,
+    private readonly deadline: AbortSignal = AbortSignal.timeout(SIGN_IN_DEADLINE_MS),
   ) {
     this.fetchFn = fetchFn;
   }
 
+  /** Reads the whole answer, so a provider that stops halfway counts as not reached instead of as a bad answer. */
   private async request(what: string, input: string, init?: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let response: Response;
+    let body: ArrayBuffer;
     try {
-      response = await this.fetchFn(input, { ...init, signal: init?.signal ?? controller.signal });
+      response = await this.fetchFn(input, { ...init, signal: this.deadline });
+      body = await response.arrayBuffer();
     } catch (err) {
       const untrusted =
         isCertificateRejectionError(err) || (err instanceof Error && isCertificateRejectionError(err.cause));
       throw new SignInFailure(
         untrusted ? 'certificate_untrusted' : 'provider_unreachable',
-        forLog(`${what} failed: ${fetchFailureDetail(err)}`),
+        `${what} failed: ${fetchFailureDetail(err)}`,
       );
-    } finally {
-      clearTimeout(timeoutId);
     }
     if (GATEWAY_ERROR_STATUSES.has(response.status)) {
       throw new SignInFailure('provider_unreachable', `${what} failed (HTTP ${response.status})`);
     }
-    return response;
+    return new Response(body.byteLength > 0 ? body : null, { status: response.status });
   }
 
   async discoverEndpoints(): Promise<OidcEndpoints> {
@@ -189,13 +182,10 @@ export class OidcClient {
     if (!response.ok) {
       const refusal = tokenErrorSchema.safeParse(await response.json().catch(() => null)).data;
       const refused = response.status === 401 || (refusal !== undefined && CLIENT_REFUSED_ERRORS.has(refusal.error));
-      const answer = refusal ? `: ${[refusal.error, refusal.error_description].filter(Boolean).join(', ')}` : '';
+      const answer = refusal ? `: ${loggedOAuthError(refusal.error)}` : '';
       throw new SignInFailure(
         refused ? 'client_refused' : 'unexpected',
-        forLog(`OIDC token exchange failed (HTTP ${response.status})${answer}`, [
-          [code, 'code'],
-          [codeVerifier, 'code verifier'],
-        ]),
+        `OIDC token exchange failed (HTTP ${response.status})${answer}`,
       );
     }
 
@@ -225,7 +215,7 @@ export class OidcClient {
     const body: unknown = await response.json().catch(() => {
       throw new SignInFailure('unexpected', 'Userinfo response is not JSON');
     });
-    return userinfoResponseSchema.parse(body).groups;
+    return groupsFromClaim('userinfo', userinfoResponseSchema.parse(body).groups);
   }
 
   /**

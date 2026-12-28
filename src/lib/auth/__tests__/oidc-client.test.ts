@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'bun:test';
+import { describe, it, expect, spyOn } from 'bun:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { OidcClient } from '@/lib/auth/oidc-client';
 import type { OidcConfig } from '@/lib/auth/oidc-client';
@@ -115,29 +115,22 @@ describe('OidcClient', () => {
       expect((await failureOf(new OidcClient(config, fetchFn).verifyIdToken(idToken))).reason).toBe('provider_unreachable');
     });
 
-    it('hides what this sign-in sent when the provider quotes it', async () => {
-      const quoting = makeDiscoveryFetch({
-        'https://auth.example.com/token': () =>
-          makeResponse({ error: 'invalid_grant', error_description: 'jane@site.test sent CODE999 and VERIFIER123' }, 400),
-      });
-      const refused = await failureOf(new OidcClient(config, quoting).exchangeCode('CODE999', 'VERIFIER123'));
-      expect(refused.message).toBe(
-        'OIDC token exchange failed (HTTP 400): invalid_grant, [e-mail address] sent [code] and [code verifier]',
+    it("logs a network error's code and never its text, which can quote the address", async () => {
+      const failure = await failureOf(
+        new OidcClient(config, rejectWith('ENOTFOUND', 'getaddrinfo ENOTFOUND auth.example.com')).discoverEndpoints(),
       );
+      expect(failure.message).toBe('OIDC discovery failed: ENOTFOUND');
     });
 
-    it('hides the address of the provider when a request fails', async () => {
-      const originalIssuer = process.env.OIDC_ISSUER_URL;
-      process.env.OIDC_ISSUER_URL = config.issuerUrl;
-      try {
-        const unresolved = await failureOf(
-          new OidcClient(config, rejectWith('ENOTFOUND', 'getaddrinfo ENOTFOUND auth.example.com')).discoverEndpoints(),
-        );
-        expect(unresolved.message).toBe('OIDC discovery failed: getaddrinfo ENOTFOUND [OIDC_ISSUER_URL] (ENOTFOUND)');
-      } finally {
-        if (originalIssuer === undefined) delete process.env.OIDC_ISSUER_URL;
-        else process.env.OIDC_ISSUER_URL = originalIssuer;
-      }
+    it.each([
+      ['invalid_grant', 'invalid_grant'],
+      ['jane@site.test', 'an error code that is not in the standard'],
+    ])("logs a standard error code and never the provider's text: %s", async (error, shown) => {
+      const quoting = makeDiscoveryFetch({
+        'https://auth.example.com/token': () => makeResponse({ error, error_description: 'jane@site.test my-secret' }, 400),
+      });
+      const failure = await failureOf(new OidcClient(config, quoting).exchangeCode('code', 'verifier'));
+      expect(failure.message).toBe(`OIDC token exchange failed (HTTP 400): ${shown}`);
     });
 
     it('never puts a token answer or signed userinfo it cannot read into the error', async () => {
@@ -157,35 +150,54 @@ describe('OidcClient', () => {
     });
   });
 
-  describe('fetchWithTimeout (timeout callback)', () => {
-    const origSetTimeout = globalThis.setTimeout;
+  describe('deadline', () => {
+    const TOKEN_URL = 'https://auth.example.com/token';
 
-    afterEach(() => {
-      globalThis.setTimeout = origSetTimeout;
+    function abortedBy(signal: AbortSignal | null | undefined, onListen: () => void): Promise<never> {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')));
+        onListen();
+      });
+    }
+
+    it.each(['no headers', 'headers but no body'])('gives up on a provider that sends %s', async (silence) => {
+      const deadline = new AbortController();
+      const waiting = Promise.withResolvers<null>();
+      const silent = (init?: RequestInit) => abortedBy(init?.signal, () => waiting.resolve(null));
+      const fetchFn = asFetch((input, init) => {
+        if (input !== TOKEN_URL) return Promise.resolve(makeResponse(DISCOVERY_BODY));
+        if (silence === 'no headers') return silent(init);
+        const response = makeResponse('');
+        response.arrayBuffer = () => silent(init);
+        return Promise.resolve(response);
+      });
+      const failure = failureOf(new OidcClient(config, fetchFn, deadline.signal).exchangeCode('code', 'verifier'));
+      await waiting.promise;
+      deadline.abort();
+
+      const { reason, message } = await failure;
+      expect(reason).toBe('provider_unreachable');
+      expect(message).toBe('OIDC token exchange failed: no answer in time');
     });
 
-    it('aborts the request when the timeout fires', async () => {
-      let capturedCallback: (() => void) | null = null;
-      // Capture the timeout callback without scheduling it
-      globalThis.setTimeout = ((fn: () => void) =>
-        ((capturedCallback = fn), 0)) as typeof globalThis.setTimeout;
-
-      // A fetch that rejects only when the AbortSignal fires
-      const hangingFetch = asFetch((_input, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          (init?.signal as AbortSignal | undefined)?.addEventListener('abort', () => {
-            reject(new DOMException('The operation was aborted.', 'AbortError'));
-          });
-        }),
-      );
-
-      const client = new OidcClient(config, hangingFetch);
-      const promise = client.discoverEndpoints();
-
-      // Fire the captured timeout callback — calls controller.abort()
-      capturedCallback!();
-
-      expect((await failureOf(promise)).reason).toBe('provider_unreachable');
+    it('is shared by all requests of a sign-in and ends before the server closes a silent request', async () => {
+      const timeout = spyOn(AbortSignal, 'timeout');
+      try {
+        const signals: unknown[] = [];
+        const fetchFn = asFetch((input, init) => {
+          signals.push(init?.signal);
+          return Promise.resolve(
+            makeResponse(input === TOKEN_URL ? { access_token: 'at', id_token: 'it' } : DISCOVERY_BODY),
+          );
+        });
+        await new OidcClient(config, fetchFn).exchangeCode('code', 'verifier');
+        expect(timeout).toHaveBeenCalledTimes(1);
+        expect(timeout.mock.calls[0][0]).toBeLessThan(9_000);
+        expect(signals).toHaveLength(2);
+        expect(signals[0]).toBe(signals[1]);
+      } finally {
+        timeout.mockRestore();
+      }
     });
   });
 

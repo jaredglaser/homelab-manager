@@ -1,58 +1,33 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { forLog, noMatchingGroupLog, signInFailedResponse } from '@/lib/auth/sign-in-log';
+import { describe, it, expect, spyOn } from 'bun:test';
+import { noMatchingGroupLog, signInFailedResponse } from '@/lib/auth/sign-in-log';
 
-const originalEnv = { ...process.env };
-
-beforeEach(() => {
-  process.env.OIDC_ISSUER_URL = 'https://id.example.com';
-  process.env.OIDC_CLIENT_ID = 'dashboard';
-  process.env.OIDC_CLIENT_SECRET = ' s3cr+t/x= ';
-  process.env.OIDC_REDIRECT_URI = 'https://dashboard.example.com/api/auth/callback';
-  process.env.POSTGRES_USER = 'pguser';
-});
-
-afterEach(() => {
-  process.env = { ...originalEnv };
-});
-
-describe('forLog', () => {
-  it('names a setting instead of its value, raw or encoded', () => {
-    expect(forLog('a s3cr+t/x= b s3cr%2Bt%2Fx%3D c s3cr%2bt%2fx%3d d')).toBe(
-      'a [OIDC_CLIENT_SECRET] b [OIDC_CLIENT_SECRET] c [OIDC_CLIENT_SECRET] d',
-    );
-    expect(forLog('https://dashboard.example.com/api/auth/callback for dashboard at id.example.com')).toBe(
-      '[OIDC_REDIRECT_URI] for [OIDC_CLIENT_ID] at [OIDC_ISSUER_URL]',
-    );
-  });
-
-  it('hides the given secrets and e-mail addresses', () => {
-    expect(forLog('user jane@site.test (jane%40site.test) code CODE999', [['CODE999', 'code']])).toBe(
-      'user [e-mail address] ([e-mail address]) code [code]',
-    );
-  });
-
-  it('keeps the text on one line, without invisible characters, and cuts it', () => {
-    expect(forLog('a\r\nb\u2028c\u001b[31md\u202ee')).toBe('a b c [31md e');
-    expect(forLog('z'.repeat(400))).toBe(`${'z'.repeat(300)}...`);
-  });
-});
+function loggedFor(err: unknown): string {
+  const logged = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    signInFailedResponse('auth/callback', err);
+    return String(logged.mock.calls[0][0]);
+  } finally {
+    logged.mockRestore();
+  }
+}
 
 describe('signInFailedResponse', () => {
-  it('logs an unexpected error with its code and place, without the values it quotes', () => {
-    const logged = spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      signInFailedResponse(
-        'auth/callback',
-        Object.assign(new Error('password authentication failed for user "pguser"\nForged line'), { code: '28P01' }),
-      );
-      const [first, second] = String(logged.mock.calls[0][0]).split('\n');
-      expect(first).toBe(
-        '[auth/callback] Sign-in failed: Error (28P01): password authentication failed for user "[POSTGRES_*]" Forged line',
-      );
-      expect(second).toContain('at ');
-    } finally {
-      logged.mockRestore();
-    }
+  it("logs our own check's message and where it failed", () => {
+    const [first, second] = loggedFor(new Error('OIDC_CLIENT_SECRET must be set')).split('\n');
+    expect(first).toBe('[auth/callback] Sign-in failed: Error: OIDC_CLIENT_SECRET must be set');
+    expect(second).toContain('at ');
+  });
+
+  it("logs a library's error by name and code, never by its text, not even through the stack", () => {
+    const err = Object.assign(new Error('password authentication failed for user "pguser"\n    at pguser'), {
+      name: 'DatabaseError',
+      code: '28P01',
+    });
+    const log = loggedFor(err);
+    expect(log.split('\n')[0]).toBe('[auth/callback] Sign-in failed: DatabaseError (28P01)');
+    expect(log).not.toContain('pguser');
+    expect(loggedFor(new TypeError('cannot read jane@site.test'))).not.toContain('jane');
+    expect(loggedFor('jane@site.test')).not.toContain('jane');
   });
 });
 

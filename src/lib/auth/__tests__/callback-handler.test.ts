@@ -172,6 +172,21 @@ describe('handleCallback', () => {
       ]]);
     });
 
+    it('says in the log that a groups claim is not a list, and gives no access for it', async () => {
+      const deps = makeDeps({
+        mapGroupsToRole,
+        oidcClient: makeOidcClient({
+          getUserGroups: mock(async () => []),
+          verifyIdToken: mock(async () => makeIdTokenClaims({ groups: 'homelab-admins' })),
+        }),
+      });
+      const response = await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null);
+      expect(response.headers.get('Location')).toBe('/denied');
+      expect(warn.mock.calls[0]).toEqual([
+        '[auth/callback] The groups claim in the ID token is not a list, so it was ignored.',
+      ]);
+    });
+
     it('does not call sessionManager when role is null', async () => {
       const deps = makeDeps({ mapGroupsToRole: mock(() => null) });
       await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null);
@@ -440,13 +455,16 @@ describe('callbackGetHandler', () => {
     expect(response.headers.get('Location')).toBe('/login?error=unexpected');
   });
 
-  it("logs the provider's own error on one line", async () => {
+  it.each([
+    ['access_denied', 'access_denied'],
+    ['access_denied%0AForged%20line', 'an error code that is not in the standard'],
+  ])('logs only a standard error code from the link: %s', async (error, shown) => {
     const response = await callbackGetHandler({
-      request: makeRouteRequest('http://localhost/api/auth/callback?state=xyz&error=access_denied%0AForged%20line'),
+      request: makeRouteRequest(`http://localhost/api/auth/callback?state=xyz&error=${error}&error_description=jane@site.test`),
     });
     expect(response.headers.get('Location')).toBe('/login?error=unexpected');
     expect(logged.mock.calls).toEqual([
-      ['[auth/callback] Sign-in failed: The callback link held no sign-in, only the error access_denied Forged line'],
+      [`[auth/callback] Sign-in failed: The callback link held no sign-in, only ${shown}`],
     ]);
   });
 
@@ -558,7 +576,7 @@ describe('callbackGetHandler', () => {
       expect(response.headers.get('Location')).toBe('/login?error=unexpected');
       expect(createSession).not.toHaveBeenCalled();
       const log = logged.mock.calls.flat().map((arg) => Bun.inspect(arg)).join('\n');
-      expect(log).toContain('claim value');
+      expect(log).toContain('JWTClaimValidationFailed (ERR_JWT_CLAIM_VALIDATION_FAILED, claim iss)');
       expect(log).not.toContain('alice@example.com');
     });
   });
