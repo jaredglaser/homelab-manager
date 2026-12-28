@@ -591,7 +591,7 @@ New versions are cut automatically: release-please keeps a standing release PR f
 **Dashboard says "You don't have access to this application"**
 - The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
 
-**Pages load behind a reverse proxy, but show no data**
+**Pages load behind a reverse proxy, but say "Live data does not reach this page"**
 - The proxy does not pass WebSockets through. See [Reverse Proxy](#reverse-proxy).
 
 **Dashboard shows no data**

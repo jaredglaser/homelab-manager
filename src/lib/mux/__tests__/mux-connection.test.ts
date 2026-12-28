@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, spyOn, mock } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
 import { MuxConnection, type MuxStatus, type MuxTopicHandlers, type MuxSubscribeError } from '@/lib/mux/mux-connection';
+import { LIVE_STATE_SETTLE_SECONDS } from '@/lib/mux/live-state';
 import { MAX_SUB_BATCH, type MuxTopicFrame } from '@/lib/mux/protocol';
 
 const mockToastError = mock((_message: string) => {});
@@ -27,6 +28,11 @@ class FakeSocket {
   fireOpen(): void {
     this.readyState = 1;
     this.onopen?.();
+  }
+
+  /** The server accepts a socket first and checks the session after, so only an answer proves it works. */
+  fireAnswer(): void {
+    this.fireMessage({ type: 'ack', ref: -1, ok: true });
   }
 
   fireMessage(frame: unknown): void {
@@ -165,6 +171,7 @@ describe('MuxConnection', () => {
   it('delivers the current status to new subscribers immediately', () => {
     connection.subscribe('inventory', makeHandlers());
     sockets[0].fireOpen();
+    sockets[0].fireAnswer();
 
     const late = makeHandlers();
     connection.subscribe('inventory', late);
@@ -245,6 +252,19 @@ describe('MuxConnection', () => {
       expect(sockets.length).toBe(7);
     });
 
+    it('keeps backing off while the server accepts the socket and closes it without an answer', () => {
+      const handler = makeHandlers();
+      connection.subscribe('inventory', handler);
+      for (let i = 0; i < 4; i++) {
+        sockets[i].fireOpen();
+        sockets[i].fireClose();
+        flushTimers();
+      }
+
+      expect(scheduledDelays).toEqual([1000, 2000, 4000, 8000]);
+      expect(handler.statuses.some((status) => status.connected)).toBe(false);
+    });
+
     it('clears the error and reports connected after recovery', () => {
       const handler = makeHandlers();
       connection.subscribe('inventory', handler);
@@ -252,6 +272,7 @@ describe('MuxConnection', () => {
       sockets[0].fireClose();
       flushTimers();
       sockets[1].fireOpen();
+      sockets[1].fireAnswer();
 
       expect(handler.statuses[handler.statuses.length - 1]).toEqual({ connected: true, error: null });
     });
@@ -279,6 +300,61 @@ describe('MuxConnection', () => {
 
       expect(sockets).toHaveLength(2);
       expect(scheduledDelays).toEqual([1000]);
+    });
+  });
+
+  describe('live state', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    const settled = (seconds = LIVE_STATE_SETTLE_SECONDS) => {
+      jest.advanceTimersByTime(seconds * 1000);
+      return connection.live.getSettled();
+    };
+
+    it('counts nothing while no topic is subscribed', () => {
+      expect(settled(60)).toBeNull();
+    });
+
+    it('is unreached when no socket ever got an answer, though the server accepted them', () => {
+      connection.subscribe('inventory', makeHandlers());
+      for (let second = 0; second < 5; second++) {
+        const socket = sockets[sockets.length - 1];
+        socket.fireOpen();
+        socket.fireClose();
+        jest.advanceTimersByTime(2000);
+      }
+      jest.advanceTimersByTime(500);
+      expect(sockets.length).toBeGreaterThan(2);
+      expect(connection.live.getSettled()).toBe('unreached');
+    });
+
+    it('is lost after an answered socket closes, and live again after the next answer', () => {
+      connection.subscribe('inventory', makeHandlers());
+      sockets[0].fireOpen();
+      sockets[0].fireAnswer();
+      expect(settled()).toBe('live');
+
+      sockets[0].fireClose();
+      expect(settled()).toBe('lost');
+
+      const socket = sockets[sockets.length - 1];
+      socket.fireOpen();
+      expect(connection.live.getSettled()).toBe('lost');
+      socket.fireAnswer();
+      expect(connection.live.getSettled()).toBeNull();
+      expect(settled()).toBe('live');
+    });
+
+    it('stops counting when the last topic goes, and remembers that it worked', () => {
+      const unsubscribe = connection.subscribe('inventory', makeHandlers());
+      sockets[0].fireOpen();
+      sockets[0].fireAnswer();
+      unsubscribe();
+      expect(settled(60)).toBeNull();
+
+      connection.subscribe('inventory', makeHandlers());
+      expect(settled()).toBe('lost');
     });
   });
 

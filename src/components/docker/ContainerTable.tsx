@@ -422,8 +422,8 @@ export default function ContainerTable({
     [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
-  // Loading / error states
-  if (error && !hasData) {
+  // Loading / error states. While the connection is down, LiveConnectionNotice speaks for every page.
+  if (error && !hasData && isConnected) {
     return (
       <div className="w-full">
         <div className="p-2">
@@ -435,7 +435,7 @@ export default function ContainerTable({
     );
   }
 
-  if (inventoryError && inventory.size === 0) {
+  if (inventoryError && inventory.size === 0 && isInventoryConnected) {
     return (
       <div className="w-full">
         <div className="p-2">

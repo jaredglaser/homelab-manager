@@ -29,7 +29,8 @@ mockModule<typeof ProxmoxFunctions>('@/data/proxmox/functions', (real) => ({
 }));
 
 const { Route } = await import('@/routes/proxmox');
-const { unreachableMessage, PROXMOX_LIVE_CONNECTION_LOST } = await import('@/components/proxmox/ProxmoxNotices');
+const { unreachableMessage } = await import('@/components/proxmox/ProxmoxNotices');
+const { LIVE_CONNECTION_LOST } = await import('@/components/shared/LiveConnectionNotice');
 const ProxmoxPage = Route.options.component!;
 
 function row(host: string, overrides: Partial<ProxmoxStatsRow>): ProxmoxStatsRow {
@@ -179,14 +180,23 @@ describe('Proxmox page, worker state', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows w6 when the live stream fails, with the detail in the console only', async () => {
+  it('says the live data was lost when only the Proxmox stream fails, with the detail in the console only', async () => {
     renderPage();
     await screen.findByText('web-vm');
 
     act(() => fakeMux.emit('stats:proxmox', 'error', { message: 'Stats polling failed, retrying', gone: false }));
-    expect(await screen.findByText(PROXMOX_LIVE_CONNECTION_LOST)).toBeTruthy();
+    expect(await screen.findByText(LIVE_CONNECTION_LOST)).toBeTruthy();
     expect(screen.queryByText(/stream unavailable/)).toBeNull();
     expect(errorSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('[proxmox] Live stream error'))).toBe(true);
+    expect(screen.getByText('web-vm')).toBeTruthy();
+  });
+
+  it('leaves a lost connection to the line at the top of the page, and keeps the data', async () => {
+    renderPage();
+    await screen.findByText('web-vm');
+
+    act(() => fakeMux.setStatus({ connected: false, error: new Error('Connection failed after multiple attempts') }));
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByText('web-vm')).toBeTruthy();
   });
 

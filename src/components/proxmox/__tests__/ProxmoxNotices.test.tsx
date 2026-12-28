@@ -11,7 +11,6 @@ mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (r
 
 const {
   PROXMOX_CERTIFICATE_REFUSED,
-  PROXMOX_LIVE_CONNECTION_LOST,
   PROXMOX_CLUSTERS_SECTION_ID,
   PROXMOX_NOT_SET_UP,
   PROXMOX_TOKEN_REJECTED,
@@ -50,7 +49,6 @@ describe('Proxmox notice copy', () => {
     expect(PROXMOX_CERTIFICATE_REFUSED).toBe(
       "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate.",
     );
-    expect(PROXMOX_LIVE_CONNECTION_LOST).toBe('Lost the live connection. Reconnecting…');
   });
 
   it('names the address and port, and the master key to check, in the key_unreadable notice', () => {

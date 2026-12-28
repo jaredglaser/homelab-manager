@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import { apiUrl } from '@/lib/utils/api-url';
+import { LiveStateTracker } from '@/lib/mux/live-state';
 import { MAX_SUB_BATCH, MAX_UNSUB_BATCH, type MuxAckFrame, type MuxServerFrame, type MuxTopicFrame } from '@/lib/mux/protocol';
 import { RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS } from '@/lib/mux/keepalive';
 
@@ -20,6 +21,7 @@ export interface MuxTopicHandlers {
 }
 
 export interface MuxStatus {
+  /** True once the server has answered on this socket. It accepts one before it checks the session, so an open socket proves nothing. */
   connected: boolean;
   error: Error | null;
 }
@@ -49,6 +51,7 @@ type TopicEntry = {
  * re-subscribed so the server re-sends per-topic initial state.
  */
 export class MuxConnection {
+  readonly live = new LiveStateTracker();
   private readonly topics = new Map<string, TopicEntry>();
   private readonly pendingSubs = new Map<number, string[]>();
   private readonly statusListeners = new Set<(status: MuxStatus) => void>();
@@ -143,14 +146,12 @@ export class MuxConnection {
 
   private connect(): void {
     if (this.disposed || this.socket !== null) return;
+    this.live.setDown();
     const socket = this.deps.createSocket(this.path);
     this.socket = socket;
 
     socket.onopen = () => {
       if (this.socket !== socket) return;
-      this.attempts = 0;
-      this.everConnected = true;
-      this.setStatus({ connected: true, error: null });
       this.pendingSubs.clear();
       if (this.topics.size > 0) {
         this.sendCommand('sub', [...this.topics.keys()]);
@@ -165,6 +166,12 @@ export class MuxConnection {
       } catch (err) {
         console.error('[mux-connection] Failed to parse frame:', err instanceof Error ? err.message : String(err));
         return;
+      }
+      if (!this.status.connected) {
+        this.attempts = 0;
+        this.everConnected = true;
+        this.setStatus({ connected: true, error: null });
+        this.live.setLive();
       }
       if (frame.type === 'event') {
         const entry = this.topics.get(frame.topic);
@@ -183,6 +190,7 @@ export class MuxConnection {
       if (this.socket !== socket) return;
       this.socket = null;
       this.setStatus({ connected: false, error: null });
+      this.live.setDown();
       this.scheduleReconnect();
     };
 
@@ -257,6 +265,7 @@ export class MuxConnection {
       this.setStatus({ connected: false, error: null });
     }
     this.everConnected = false;
+    this.live.setIdle();
   }
 
   /** Test-only: drop all topics and sockets and reset module state between tests. */
@@ -265,6 +274,7 @@ export class MuxConnection {
     this.teardownSocket();
     this.topics.clear();
     this.statusListeners.clear();
+    this.live.reset();
     this.disposed = false;
     this.status = { connected: false, error: null };
   }

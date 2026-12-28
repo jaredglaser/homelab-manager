@@ -163,6 +163,18 @@ describe('ContainerTable', () => {
     expect(screen.getByText(/Inventory stream failed/)).toBeDefined();
   });
 
+  it('leaves a lost connection to the line at the top of the page', () => {
+    renderTable({ error: new Error('Connection refused'), hasData: false, isConnected: false });
+    expect(screen.queryByText(/Connection refused/)).toBeNull();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it('shows no inventory error while the connection is down', () => {
+    renderTable({ inventoryError: new Error('Inventory stream failed'), inventory: new Map(), isInventoryConnected: false });
+    expect(screen.queryByText(/Inventory stream failed/)).toBeNull();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
   it('renders spinner when not connected and no data', () => {
     renderTable({ isConnected: false, hasData: false });
     expect(document.querySelector('[role="progressbar"]')).not.toBeNull();

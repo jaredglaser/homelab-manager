@@ -11,7 +11,6 @@ export const PROXMOX_TOKEN_REJECTED =
   'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.'
 export const PROXMOX_CERTIFICATE_REFUSED =
   "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate."
-export const PROXMOX_LIVE_CONNECTION_LOST = 'Lost the live connection. Reconnecting…'
 
 export function proxmoxKeyUnreadable(connection: Pick<ProxmoxCollectorStateView, 'host' | 'port'>): string {
   return `Homelab Manager can't read the saved token secret for ${connection.host}:${connection.port}, so collection stopped. Check that the worker has the master key the secret was saved with.`

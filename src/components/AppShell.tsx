@@ -8,6 +8,7 @@ import {
 } from '@/lib/constants/preload-queries'
 import Header from '@/components/header'
 import Toasts from '@/components/Toasts'
+import { LiveConnectionNotice } from '@/components/shared/LiveConnectionNotice'
 import { useSettingsSync } from '@/hooks/useSettingsSync'
 import { useDockerSettings } from '@/hooks/useSettings'
 import { useLightPaletteEffect } from '@/hooks/useLightPaletteEffect'
@@ -52,6 +53,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <div className="flex flex-col h-dvh overflow-hidden">
         <Header user={user} />
+        <LiveConnectionNotice />
         <div className="flex-1 flex flex-col min-h-0 [view-transition-name:page-content]">
           {children}
         </div>
