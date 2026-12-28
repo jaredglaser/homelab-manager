@@ -405,6 +405,9 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/migrations-base" "$MERGE_BASE"
           echo "root=$RUNNER_TEMP/migrations-base" >> "$GITHUB_OUTPUT"
 
+      - name: Migrations on main are unchanged
+        run: bun scripts/migration-verify/unchanged.ts
+
       - name: Fresh install
         run: bun scripts/migration-verify/run.ts fresh
 

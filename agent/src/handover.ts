@@ -1,10 +1,11 @@
 import Dockerode from 'dockerode';
+import { agentEnv } from './env';
 import { runAgentHandover } from './lib/self-update';
 
 // One-shot entrypoint of the ephemeral update helper container: it must outlive the agent container it stops, so it runs as its own container.
-const targetImage = process.env.HLM_UPDATE_TARGET_IMAGE;
-const containerName = process.env.HLM_UPDATE_CONTAINER ?? 'hlm-agent';
-const agentPort = Number(process.env.HLM_UPDATE_AGENT_PORT ?? 9090);
+const targetImage = agentEnv.HLM_UPDATE_TARGET_IMAGE;
+const containerName = agentEnv.HLM_UPDATE_CONTAINER;
+const agentPort = agentEnv.HLM_UPDATE_AGENT_PORT;
 
 if (!targetImage) {
   console.error('HLM_UPDATE_TARGET_IMAGE is required');
