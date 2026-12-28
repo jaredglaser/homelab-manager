@@ -34,7 +34,7 @@ const { useZfsSettings } = await import('@/hooks/useZfsSettings');
 const { useProxmoxSettings } = await import('@/hooks/useProxmoxSettings');
 const { useGeneralSettings } = await import('@/hooks/useGeneralSettings');
 const { useSettingsSync } = await import('@/hooks/useSettingsSync');
-const { BROWSER_LAYOUT_KEYS, browserLayoutStorageKey } = await import('../browserLayout');
+const { BROWSER_LAYOUT_KEYS, browserLayoutStorageKey, zfsChartsShareAtom } = await import('../browserLayout');
 const { createStore, Provider } = await import('jotai');
 
 function useEverySurface() {
@@ -277,6 +277,16 @@ describe('browser layout', () => {
     expect(result.current.docker.isContainerExpanded('a')).toBe(false);
     expect(result.current.docker.getContainerShell('0')).toBeUndefined();
     expect(result.current.zfs.isPoolExpanded('nas1/tank', 2)).toBe(true);
+  });
+
+  it('keeps the height of the ZFS charts across a reload', () => {
+    createStore().set(zfsChartsShareAtom, () => 30);
+    expect(createStore().get(zfsChartsShareAtom)).toBe(30);
+  });
+
+  it.each(['not-json', '"30"', '{"share":30}', '-1', '101'])('takes a stored ZFS charts height of %s as never set', (raw) => {
+    localStorage.setItem(browserLayoutStorageKey(BROWSER_LAYOUT_KEYS.zfsChartsShare), raw);
+    expect(createStore().get(zfsChartsShareAtom)).toBeNull();
   });
 
   it('still saves a global setting through updateSetting', () => {

@@ -25,6 +25,7 @@ import {
   type TestProxmoxConnectionResult,
 } from '@/data/proxmox/functions'
 import { isValidProxmoxToken, storedSecretStillApplies } from '@/data/proxmox/schemas'
+import { removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
 import { useToast } from '@/hooks/toastAtom'
 import { useGeneralSettings } from '@/hooks/useSettings'
 import { useMuxQuery } from '@/lib/mux/use-mux-channel'
@@ -47,7 +48,6 @@ import {
   PROXMOX_SECRET_REQUIRED,
   PROXMOX_TEST_FAILED,
   proxmoxAddressError,
-  proxmoxRemoveFailed,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
@@ -73,7 +73,8 @@ export interface ProxmoxConnectionsCardViewProps {
   onTest: (form: ProxmoxConnectionForm) => Promise<TestProxmoxConnectionResult>
   /** Resolves to an error message to show in the form, or null once saved. */
   onSave: (form: ProxmoxConnectionForm) => Promise<string | null>
-  onRemove: (connection: ProxmoxConnectionSummary) => Promise<void>
+  /** Resolves to an error message to show in the Remove dialog, or null once removed. */
+  onRemove: (connection: ProxmoxConnectionSummary) => Promise<string | null>
 }
 
 /** The worker's own state for a connection, which can differ from what Test connection saw from the web server. */
@@ -108,15 +109,23 @@ export function ProxmoxConnectionsCardView({
 }: Readonly<ProxmoxConnectionsCardViewProps>) {
   const [formTarget, setFormTarget] = useState<FormDialogTarget | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProxmoxConnectionSummary | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
   const stateById = new Map((states?.connections ?? []).map((s) => [s.connectionId, s]))
+
+  function closeRemoveDialog() {
+    setRemoveTarget(null)
+    setRemoveError(null)
+  }
 
   async function confirmRemove() {
     if (!removeTarget || removing) return
     setRemoving(true)
+    setRemoveError(null)
     try {
-      await onRemove(removeTarget)
-      setRemoveTarget(null)
+      const failure = await onRemove(removeTarget)
+      if (failure === null) closeRemoveDialog()
+      else setRemoveError(failure)
     } finally {
       setRemoving(false)
     }
@@ -196,10 +205,11 @@ export function ProxmoxConnectionsCardView({
         open={removeTarget !== null}
         title="Remove Proxmox cluster"
         description={proxmoxRemoveQuestion(removeTarget?.name ?? '')}
+        error={removeError}
         confirmLabel="Remove"
         busy={removing}
         onConfirm={() => { void confirmRemove() }}
-        onClose={() => setRemoveTarget(null)}
+        onClose={closeRemoveDialog}
       />
     </section>
   )
@@ -412,9 +422,9 @@ export function ProxmoxConnectionsCard() {
       onRemove={async (connection) => {
         try {
           await removeMutation.mutateAsync(connection.id)
+          return null
         } catch (err) {
-          console.error('[proxmox] Removing the connection failed:', err)
-          showToast(proxmoxRemoveFailed(connection.name), 'error')
+          return removalFailureMessage(err, connection.name)
         }
       }}
     />

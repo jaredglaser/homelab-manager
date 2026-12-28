@@ -42,7 +42,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
+      <div className="flex items-center justify-center min-h-dvh">
         <Spinner />
       </div>
     )
@@ -50,7 +50,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex flex-col h-screen overflow-hidden">
+      <div className="flex flex-col h-dvh overflow-hidden">
         <Header user={user} />
         <div className="flex-1 flex flex-col min-h-0 [view-transition-name:page-content]">
           {children}

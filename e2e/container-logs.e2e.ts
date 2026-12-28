@@ -59,6 +59,13 @@ async function expectNoRowBehind(rows: Locator, strip: Locator): Promise<void> {
   expect(last.y + last.height).toBeLessThanOrEqual(message.y);
 }
 
+/** Call it once the row count has changed: xterm draws the first line wrong while it resizes and corrects it before the paint. */
+async function firstPaintedLine(rows: Locator): Promise<string> {
+  return await rows.first().evaluate((row: HTMLElement) => new Promise<string>((resolve) => {
+    requestAnimationFrame(() => resolve(row.innerText));
+  }));
+}
+
 for (const width of [1280, 375]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 800 } });
@@ -95,17 +102,17 @@ for (const width of [1280, 375]) {
       await dialog.locator('.xterm-screen').hover();
       await page.mouse.wheel(0, -1000);
       await expect(rows.filter({ hasText: 'line 299' })).toHaveCount(0);
-      const top = await rows.first().innerText();
+      const top = await firstPaintedLine(rows);
 
       await send(page, 'error', { message: MESSAGE, gone: false });
       await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
-      expect(await rows.first().innerText()).toBe(top);
+      expect(await firstPaintedLine(rows)).toBe(top);
       await expectNoRowBehind(rows, strip);
 
       await send(page, 'data', { text: 'line 300', stream: 'stdout' });
       await expect(strip).toHaveCount(0);
       await expect.poll(() => rows.count()).toBe(fullHeight);
-      expect(await rows.first().innerText()).toBe(top);
+      expect(await firstPaintedLine(rows)).toBe(top);
     });
 
     test('shows a lost connection below the lines until the logs are back', async ({ page }) => {

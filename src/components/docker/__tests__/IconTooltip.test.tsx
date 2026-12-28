@@ -20,7 +20,7 @@ function renderTooltip() {
 }
 
 describe('IconTooltip', () => {
-  it('shows the label centered above the trigger on hover and hides it on leave', async () => {
+  it('shows the label on one line at the top center of the trigger on hover and hides it on leave', async () => {
     const user = setupUser();
     const trigger = renderTooltip();
     expect(screen.queryByRole('tooltip')).toBeNull();
@@ -31,6 +31,7 @@ describe('IconTooltip', () => {
     expect(tooltip.parentElement).toBe(document.body);
     expect(tooltip.style.left).toBe('112px');
     expect(tooltip.style.top).toBe('40px');
+    expect(tooltip.className).toContain('whitespace-nowrap');
 
     await user.unhover(trigger);
     expect(screen.queryByRole('tooltip')).toBeNull();

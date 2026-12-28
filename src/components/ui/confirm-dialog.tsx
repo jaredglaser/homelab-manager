@@ -37,9 +37,9 @@ function ConfirmDialog({
   onConfirm,
   onClose,
 }: Readonly<ConfirmDialogProps>) {
-  const [shown, setShown] = useState({ title, description, confirmLabel });
-  if (open && (shown.title !== title || shown.description !== description || shown.confirmLabel !== confirmLabel)) {
-    setShown({ title, description, confirmLabel });
+  const [shown, setShown] = useState({ title, description, error, confirmLabel });
+  if (open && (shown.title !== title || shown.description !== description || shown.error !== error || shown.confirmLabel !== confirmLabel)) {
+    setShown({ title, description, error, confirmLabel });
   }
 
   return (
@@ -47,9 +47,9 @@ function ConfirmDialog({
       <AlertDialogContent ref={ref}>
         <AlertDialogTitle>{shown.title}</AlertDialogTitle>
         <AlertDialogDescription>{shown.description}</AlertDialogDescription>
-        {error && (
+        {shown.error && (
           <Alert variant="error" className="mx-6 mb-5 w-auto">
-            <AlertDescription>{error}</AlertDescription>
+            <AlertDescription>{shown.error}</AlertDescription>
           </Alert>
         )}
         <AlertDialogFooter>

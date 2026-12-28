@@ -203,13 +203,20 @@ Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular hom
 
 These variables are set on each **agent** container (not on the dashboard or worker). The Add Docker host dialog (**Hosts → Add Docker host**) generates a ready-to-use compose stack for the agent, including a Docker socket proxy, so you normally never write this by hand. The variables below are for reference when customizing the generated stack.
 
+<!-- Generated from agent/src/env.ts. Change that file, then run: bun run env:example -->
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AGENT_HOST_NAME` | - | **Required.** Must equal the managed host's name as registered on the **Hosts** page, under **Docker hosts**. Manager-issued JWTs carry this name as the `aud` claim, so a token minted for one host is rejected by another (protects against a reused or copy-pasted keypair). The agent exits at startup if it is unset. |
-| `AGENT_TRUSTED_PUBKEY` or `AGENT_TRUSTED_PUBKEY_FILE` | - | Trusted Ed25519 public JWK the agent verifies request JWTs against. The generated .env carries this value and the compose references it via `${AGENT_TRUSTED_PUBKEY}`, so deploying the generated pair sets it for you. Set one of the two; if both are set, the `_FILE` variant wins. |
-| `AGENT_PORT` | `9090` | Port the agent listens on |
-| `DOCKER_HOST` | - | Docker endpoint (socket proxy recommended, e.g. `tcp://socket-proxy:2375`). Enables the Docker capability. |
-| `TLS_CERT_PATH` / `TLS_KEY_PATH` | - | Optional TLS for the agent's listener. Set both together. |
+| `AGENT_HOST_NAME` | - | **Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset. Example: `my-docker-host` |
+| `AGENT_TRUSTED_PUBKEY` | - | The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`. Example: `{"kty":"OKP",...}` |
+| `AGENT_TRUSTED_PUBKEY_FILE` | - | Path to a file that holds the public key. It wins when both are set. Example: `/run/secrets/agent-pubkey.json` |
+| `AGENT_PORT` | `9090` | Port the agent listens on. |
+| `DOCKER_HOST` | - | Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it. Example: `tcp://socket-proxy:2375` |
+| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
+| `TLS_KEY_PATH` | - | Where the agent reads the certificate's key. Set both paths or neither: with only one, the agent stops at startup. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/key.pem` |
+| `AGENT_IMAGE` | - | The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it. Example: `ghcr.io/jaredglaser/homelab-manager-agent:latest` |
+| `AGENT_CONTAINER_NAME` | `hlm-agent` | The agent's own container name, used when it updates itself. Change it only if you renamed the container. |
+| `STACKS_DIR` | `/opt/homelab-manager/stacks` | Where stack files live inside the agent container. To move them on the host, change `HLM_STACKS_DIR` in the generated .env instead. |
+<!-- End of the generated table -->
 
 ### Docker Monitoring
 
@@ -267,7 +274,7 @@ Two separate credentials are involved, neither of which is an env var:
 >
 > **Adding a host:** Use **Hosts → Add Docker host** in the dashboard. The dialog creates the host record and keypair when you enter the Compose file step. If you close it before verifying, the host stays in the list with **Finish setup**, which reopens it with the same files. The generated .env carries the real `AGENT_TRUSTED_PUBKEY`, which the compose references, so the agent boots already trusting the manager. The Verify step then provisions TLS for the agent and moves the connection to HTTPS.
 >
-> **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host and runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
+> **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host (default `/opt/homelab-manager/stacks`). It must be a path on the host, so that the files survive when the agent container is recreated. The agent runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
 >
 ### Rotating a host keypair
 
@@ -342,28 +349,42 @@ Three things constitute a full backup:
 
    `<project>` is your compose project name - the directory's name unless you passed `-p`. `docker compose ps` shows it as the container-name prefix. Move `git-repos.tgz` off-host too.
 
-3. **Your `.env`, especially `MASTER_KEY`.**
+3. **Your `.env`, especially `MASTER_KEY`,** and your `docker-compose.yml`.
 
 The master key is not stored in the database. A database backup without the key is incomplete: stack secrets, every managed host's agent keypair, and all git tokens are encrypted with it and cannot be recovered if it is lost. You would have to re-enter all stack secrets, re-enroll every managed host, and regenerate git tokens. Store the key somewhere safe and separate from the database backup.
 
 ### Restore
 
-The database and the stacks folder (`git-repos` volume) belong together, so restore both. If the database is lost without a backup, so are your hosts, git tokens and stack secrets. If you have only one, skip the other step. `<project>` is the app's directory name, unless you passed `-p`.
+| Backup file | Contains |
+|---|---|
+| `git-repos.tgz` | Your stacks: every compose file and its history |
+| `homelab.dump` | The database: hosts, git tokens, stack secrets, settings, stats and deploy history |
+| `.env` | Your configuration and the `MASTER_KEY` that decrypts the secrets in the database |
 
-1. If you restore the database, copy its `.env` back. Without its `MASTER_KEY`, stack secrets, agent keypairs and git tokens cannot be decrypted. Then stop the app:
+Copy the files you want to restore into the app's directory, next to `docker-compose.yml`, and run every command there. On a new machine, use the `docker-compose.yml` from your backup. Replace `<project>` with the name of that directory, or with the name you use with `-p`.
+
+| To restore | Follow steps |
+|---|---|
+| Everything, for example on a new machine | 1, 2, 3, 4, 5 |
+| Only the stacks | 2, 3, 5 |
+| Only the database | 1, 2, 4, 5 |
+
+1. **Put the `.env` back.** If the app still has an `.env` with the same `MASTER_KEY`, keep that one. With a different key the app cannot read the stack secrets, git tokens and agent keys in the database.
+
+2. **Stop the app.** On a new machine the first command also creates the empty volumes.
 
    ```bash
    docker compose create --no-recreate
    docker compose stop
    ```
 
-2. Restore the stacks folder, with `git-repos.tgz` in the current directory. This replaces the whole volume:
+3. **Restore the stacks.** This replaces all stacks with the ones in `git-repos.tgz`. Every change since that backup is lost. If the archive is not a stacks backup, the command stops and deletes nothing.
 
    ```bash
    docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz ./stacks.git/HEAD > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
    ```
 
-3. Restore the database, with `homelab.dump` there too. This replaces the whole database:
+4. **Restore the database.** This deletes the current database and loads `homelab.dump`. The first line checks that the dump can be read. If it fails, nothing is deleted. If a later line fails, fix the cause and run the whole block again.
 
    ```bash
    docker compose run --rm -T postgres pg_restore -f /dev/null < homelab.dump &&
@@ -375,23 +396,43 @@ The database and the stacks folder (`git-repos` volume) belong together, so rest
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_post_restore();"'
    ```
 
-4. Start the app and open Stacks:
+5. **Start the app** and open the Stacks page.
 
    ```bash
    docker compose up -d
    ```
 
-   If the page says the repository is not in its folder, follow [Start over](#start-over). Every commit in the folder is kept.
+   Your stacks are listed again. If the page says "The stacks repository is not in its folder" instead, the app does not recognize the restored repository as its own. Follow [Start over](#start-over) to use it anyway.
+
+If the database is lost and you have no backup of it, install the app as new, restore only the stacks, then add your hosts, git tokens and stack secrets again.
 
 ### Start over
 
-If you deleted or replaced the stacks repository, or restored it from a backup or a git clone, tell the app to use what is in the folder now. If you have a backup of the folder, [restore](#restore) it first. Your hosts and deploy history stay. Run the command below, then open Stacks. The app takes the repository in the folder, or creates an empty one if there is none.
+The app remembers which stacks repository is its own. If the folder holds a different one, or none, the Stacks page says "The stacks repository is not in its folder" and the app refuses to change any stack. The usual cause is storage that is not mounted. In that case mount it, restart the web container and press **Check again**.
 
-```bash
-docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
-```
+Start over only if the old repository is gone for good, or if you replaced or restored it. The app then forgets the old repository and uses what is in the folder now. Your hosts and deploy history stay.
 
-A git clone must be a bare one (`git clone --bare`), named `stacks.git` in the `git-repos` volume. Mount the folder above `stacks.git`, never `stacks.git` itself.
+1. Only if you want to use a git clone of your stacks: on the machine that has the clone, run
+
+   ```bash
+   git clone --bare <path-to-your-clone> stacks.git
+   ```
+
+   Copy the new `stacks.git` folder into the app's directory on the server and run this there, with `<project>` as in [Restore](#restore):
+
+   ```bash
+   docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'test -f /backup/stacks.git/HEAD && rm -rf /data/stacks.git && cp -r /backup/stacks.git /data/'
+   ```
+
+2. Make the app forget the old repository. The app must be running.
+
+   ```bash
+   docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
+   ```
+
+3. Open the Stacks page. The app uses the repository in the folder, or creates an empty one if there is none. Containers that still run from a deleted repository are listed as untracked stacks, and you can adopt them.
+
+If you mount your own folder instead of the volume, mount the folder that contains `stacks.git`, not `stacks.git` itself.
 
 ## Health Monitoring
 

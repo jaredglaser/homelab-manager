@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, setSystemTime } from 'bun:test';
 import { ProxmoxRateTracker, snapshotToRows } from '../proxmox-overview-converter';
 import type { ProxmoxClusterSnapshot, ProxmoxResource } from '@/types/proxmox';
 
@@ -282,13 +282,16 @@ describe('snapshotToRows', () => {
     expect(rows[0].entity_type).toBe('cluster');
   });
 
-  it('should set all times to the same timestamp', () => {
-    const snapshot = createMockSnapshot();
-    const rows = snapshotToRows(snapshot, 'host');
-
-    const times = rows.map(r => new Date(r.time).getTime());
-    const unique = new Set(times);
-    expect(unique.size).toBe(1);
+  it("should set all times to the worker's clock", () => {
+    const now = new Date('2026-03-13T12:00:00.000Z');
+    setSystemTime(now);
+    try {
+      const rows = snapshotToRows(createMockSnapshot(), 'test-host');
+      expect(rows.length).toBeGreaterThan(1);
+      expect(rows.map((row) => row.time)).toEqual(rows.map(() => now));
+    } finally {
+      setSystemTime();
+    }
   });
 });
 

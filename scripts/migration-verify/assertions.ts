@@ -1821,6 +1821,19 @@ export async function assertAgentTlsCertificates(pool: Pool, checks: Checks): Pr
   );
 }
 
+/** Removing a host deletes only its row, so this cascade is what deletes its private key. */
+export async function assertAgentKeypairs(pool: Pool, checks: Checks): Promise<void> {
+  const host = 'keypair-cascade-host';
+  await pool.query(`INSERT INTO managed_hosts (name, agent_url) VALUES ($1, 'http://localhost:9090')`, [host]);
+  await pool.query(`INSERT INTO agent_keypairs (host_name, private_jwk_jwe, public_jwk) VALUES ($1, 'jwe', '{}')`, [host]);
+  await pool.query('DELETE FROM managed_hosts WHERE name = $1', [host]);
+  checks.equal(
+    'deleting the host deletes its keypair row',
+    await count(pool, 'SELECT count(*) FROM agent_keypairs WHERE host_name = $1', [host]),
+    0
+  );
+}
+
 export async function assertReadInvariantConstraints(pool: Pool, checks: Checks): Promise<void> {
   for (const [table, column] of [['managed_hosts', 'status'], ['entity_metadata', 'value']]) {
     const info = await selectRow<{ is_nullable: string }>(

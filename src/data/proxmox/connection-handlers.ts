@@ -8,6 +8,7 @@ import {
   ProxmoxConnectionRepository,
   type ProxmoxConnectionInput,
 } from '@/lib/database/repositories/proxmox-connection-repository';
+import { tagUnsavedChange } from '@/lib/errors/tagged-server-error';
 import type { ProxmoxConnectionSummary } from '@/types/proxmox';
 import { storedSecretStillApplies, type SaveProxmoxConnectionInput, type TestProxmoxConnectionInput } from '@/data/proxmox/schemas';
 
@@ -112,5 +113,5 @@ export async function handleRemoveProxmoxConnection(
   deps: Pick<ProxmoxConnectionDeps, 'repo'>,
   data: { id: number },
 ): Promise<{ removed: boolean }> {
-  return { removed: (await deps.repo.remove(data.id)) !== null };
+  return { removed: (await tagUnsavedChange(`Proxmox cluster ${data.id}`, () => deps.repo.remove(data.id))) !== null };
 }
