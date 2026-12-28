@@ -263,10 +263,8 @@ export const updateStackSettings = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
   .validator(updateStackSettingsSchema)
   .handler(async ({ data }): Promise<{ commitSha: string }> => {
-    const { loadGitConfig } = await import('@/lib/config/git-config');
     const { updateManifest } = await import('@/lib/git/editor-operations');
-    const config = loadGitConfig();
-    return updateManifest(config.repoPath, {
+    return updateManifest({
       stackName: data.stackName,
       host: data.host,
       autoDeploy: data.autoDeploy,

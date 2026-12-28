@@ -5,6 +5,7 @@ import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
 import { extractVariableReferences } from '@/lib/deploy/secret-resolver';
+import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
 
@@ -36,8 +37,12 @@ interface PipelineDeps {
   runDetached?: (fn: () => Promise<void>) => void;
   /** Fires after a successful update dispatch so panel update state converges. Tests record the call. */
   onUpdateSuccess?: (stack: string, host: string, completedAt: number) => void;
-  /** Fires after a successful deploy or teardown so cached update summaries cannot outlive the container set. */
-  onDeploySuccess?: (stack: string, host: string) => void;
+}
+
+/** By now the containers are gone, so the refusal's own "nothing was changed" would be false. */
+function manifestDeleteFailure(err: unknown): string {
+  if (isStacksRepositoryMissing(err)) return STACKS_REPOSITORY_MISSING_MESSAGE;
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
@@ -53,7 +58,6 @@ export class DeployPipeline {
   private readonly stackRepoWriter: StackRepoWriter;
   private readonly runDetached: PipelineDeps['runDetached'];
   private readonly onUpdateSuccess: PipelineDeps['onUpdateSuccess'];
-  private readonly onDeploySuccess: PipelineDeps['onDeploySuccess'];
 
   constructor(deps: PipelineDeps) {
     this.deployRepo = deps.deployRepo;
@@ -64,7 +68,6 @@ export class DeployPipeline {
     this.stackRepoWriter = deps.stackRepoWriter;
     this.runDetached = deps.runDetached;
     this.onUpdateSuccess = deps.onUpdateSuccess;
-    this.onDeploySuccess = deps.onDeploySuccess;
   }
 
   /**
@@ -114,7 +117,7 @@ export class DeployPipeline {
         // This branch exists only for future-proofing if new action types are added.
         if (deployId !== undefined && request.postSuccess === 'removeFromManifest') {
           try {
-            await this.stackRepoWriter.removeStackFromManifest(request.stack);
+            await this.removeFromManifest(request.stack, deployId);
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
             console.error(
@@ -561,18 +564,11 @@ export class DeployPipeline {
         console.error(`[Pipeline] Failed to schedule the post-update check for "${request.stack}" on "${host.name}":`, err);
       }
     }
-    if (treatAsSuccess && (request.action === 'deploy' || request.action === 'teardown') && this.onDeploySuccess !== undefined) {
-      try {
-        this.onDeploySuccess(request.stack, host.name);
-      } catch (err) {
-        console.error(`[Pipeline] Failed to invalidate cached update state for "${request.stack}" on "${host.name}":`, err);
-      }
-    }
     if (treatAsSuccess && request.postSuccess === 'removeFromManifest') {
       try {
-        await this.stackRepoWriter.removeStackFromManifest(request.stack);
+        await this.removeFromManifest(request.stack, deployId);
       } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
+        const errMsg = manifestDeleteFailure(err);
         console.error(
           `[Pipeline] postSuccess manifest delete failed for "${request.stack}":`,
           err,
@@ -617,6 +613,15 @@ export class DeployPipeline {
     await this.drainQueue(request.stack, host.name);
 
     return { status: finalStatus, logs, deployId };
+  }
+
+  private async removeFromManifest(stack: string, deployId: number): Promise<void> {
+    await this.stackRepoWriter.removeStackFromManifest(stack);
+    try {
+      await this.deployRepo.clearPostSuccess(deployId);
+    } catch (err) {
+      console.error(`[Pipeline] Failed to mark the removal of "${stack}" as done (deploy ${deployId}):`, err);
+    }
   }
 }
 

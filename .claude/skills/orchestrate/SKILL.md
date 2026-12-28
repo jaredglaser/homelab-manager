@@ -143,7 +143,7 @@ The maintainer reviews the evidence, not a summary of it.
 | AC3 | Cancel still discards the edit | e2e: evidence page, AC3 screenshot | pass |
 ```
 
-- **Screenshots, traces, and long output go in the records repo,** under `evidence/pr-<N>/<short head SHA>/`, with a `README.md` that has one heading per criterion and shows its screenshots and trimmed output. The box does not survive the session, so the records repo is the durable copy. The Proof column links to the criterion's heading there. The link opens only for people with access to the records repo.
+- **Screenshots, traces, and long output go in the records repo,** under `evidence/pr-<N>/<short head SHA>/`, with a `README.md` that has one heading per criterion and shows its screenshots and trimmed output. The box does not survive the session, so the records repo is the durable copy. The Proof column links to the criterion's heading there. The link opens only for people with access to the records repo. Before you commit the folder, run the picture check from the records repo's `README.md`. It lists every picture the page does not show, and must print nothing.
 - `fail` and `not run` rows are never dropped. A `fail` row means the PR is not ready. A `not run` row does not, when it states its reason and what would close it. Both lead that PR's entry in the wrap-up.
 - **A PR with no table, or a table at a different SHA than the head, is not approval-ready.** The PR Body Lint check fails a stale table.
 

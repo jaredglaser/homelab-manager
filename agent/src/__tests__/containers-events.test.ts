@@ -509,9 +509,9 @@ describe('handleContainerEvents: error resilience', () => {
     ac.abort();
   });
 
-  test('handles listContainers failure gracefully', async () => {
+  test('sends init once a list succeeds after a failed first one', async () => {
     const docker = {
-      listContainers: mock(() => Promise.reject(new Error('Docker unavailable'))),
+      listContainers: mock(() => Promise.resolve([])).mockImplementationOnce(() => Promise.reject(new Error('Docker unavailable'))),
       getEvents: mock(() => Promise.resolve(new EventEmitter())),
     };
 
@@ -521,6 +521,7 @@ describe('handleContainerEvents: error resilience', () => {
 
     expect(response.status).toBe(200);
     await readUntil(response, (s) => s.includes('"op":"init"'));
+    expect(docker.listContainers).toHaveBeenCalledTimes(2);
     ac.abort();
   });
 });

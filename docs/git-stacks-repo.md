@@ -4,7 +4,7 @@ homelab-manager stores Docker Compose stack definitions in an in-app bare git re
 
 ## How It Works
 
-- The repo is initialized lazily on the first request to the git HTTP endpoint
+- The repo is created on the first visit to Stacks or the first git request
 - Location: `$GIT_REPOS_DIR/stacks.git` (default `/data/repos/stacks.git`)
 - Contains a `manifest.yaml` (lists stacks and deploy settings) and per-stack `<stack-name>/docker-compose.yml` files
 - Pushes to the repo trigger the deploy pipeline (post-receive hook diffs commits, identifies changed stacks, builds deploy requests)

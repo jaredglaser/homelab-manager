@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { StackSummary } from '@/types/stacks'
 import type { MenuRouteKey } from '@/components/header/nav-config'
@@ -129,9 +130,13 @@ describe('StacksMenuContent', () => {
     expect(screen.getByText('Loading…')).not.toBeNull()
   })
 
-  it('shows error state', async () => {
-    mockListStacks.mockImplementation(() => Promise.reject(new Error('fail')))
-    const { findByText } = render(<StacksMenuContent />, { wrapper: createWrapper() })
+  it('shows at once that the server refused the list', async () => {
+    mockListStacks.mockImplementation(() => Promise.reject(new TaggedServerError('stacks_repository_missing', 'refused')))
+    const { findByText } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StacksMenuContent />
+      </QueryClientProvider>,
+    )
     expect(await findByText('Failed to load stacks')).not.toBeNull()
   })
 

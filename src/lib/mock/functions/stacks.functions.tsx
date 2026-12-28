@@ -543,7 +543,7 @@ const MOCK_SOURCE_REPOS: Record<string, string> = {
   'pihole/pihole:2025.08.0': 'pi-hole/pi-hole',
 };
 
-const mockPriorVerdicts = new Map<string, boolean | null>();
+const mockCheckedImages = new Set<string>();
 
 function buildUpdateSummary(image: string): ImageUpdateSummary {
   const currentTag = tagOfImage(image);
@@ -552,7 +552,7 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   // pihole's calendar tag has no version label in the mock, so the demo
   // exercises the Version-unknown badge; the second check flips its verdict
   // so the stale-verdict confirm flow is reachable.
-  const flipped = image === 'pihole/pihole:2025.08.0' && mockPriorVerdicts.has(image);
+  const flipped = image === 'pihole/pihole:2025.08.0' && mockCheckedImages.has(image);
   if (parsed === null || constraint === null) {
     // nginx:latest simulates a moved registry digest. Other floating tags stay
     // inconclusive (locally built, no digest in inventory).
@@ -608,7 +608,7 @@ export async function getImageUpdateInfo(opts: {
 }): Promise<ImageUpdateSummary[]> {
   const images = [...new Set(imagesFromCompose(opts.data.stack))];
   const summaries = images.map(buildUpdateSummary);
-  for (const summary of summaries) mockPriorVerdicts.set(summary.image, summary.updateAvailable);
+  for (const summary of summaries) mockCheckedImages.add(summary.image);
   return summaries;
 }
 
@@ -618,16 +618,11 @@ export async function checkImageUpdates(opts: {
   const all = [...new Set(imagesFromCompose(opts.data.stack))];
   const target = opts.data.image === undefined ? all : all.filter((image) => image === opts.data.image);
   const summaries = target.map(buildUpdateSummary);
-  const changedImages = summaries
-    .filter((summary) => mockPriorVerdicts.get(summary.image) !== summary.updateAvailable)
-    .map((summary) => summary.image);
-  for (const summary of summaries) mockPriorVerdicts.set(summary.image, summary.updateAvailable);
+  for (const summary of summaries) mockCheckedImages.add(summary.image);
   return {
     summaries,
     checked: summaries.length,
-    changed: changedImages.length,
     failed: 0,
-    changedImages,
   };
 }
 

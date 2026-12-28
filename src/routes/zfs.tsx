@@ -47,17 +47,20 @@ function ZFSPageContent() {
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
       <PageStatusBar left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />} />
-      <ZFSPoolsTable
-        latestByEntity={shown.latestByEntity}
-        oldHosts={shown.oldHosts}
-        hasData={stream.hasData}
-        isConnected={stream.isConnected}
-        error={stream.error}
-        isStale={stream.isStale}
-        nodeNotices={nodeNotices}
-      />
+      {/* Narrow or short screens size the table to its rows, or the charts squeeze it to nothing. */}
+      <div className="flex flex-col flex-1 min-h-0 max-lg:flex-none [@media(max-height:699px)]:flex-none">
+        <ZFSPoolsTable
+          latestByEntity={shown.latestByEntity}
+          oldHosts={shown.oldHosts}
+          hasData={stream.hasData}
+          isConnected={stream.isConnected}
+          error={stream.error}
+          isStale={stream.isStale}
+          nodeNotices={nodeNotices}
+        />
+      </div>
       <ZFSPoolSpeedCharts rows={live.rows} heldPools={shown.heldPools} />
     </div>
   )

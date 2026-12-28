@@ -1,6 +1,8 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { StackDriftItem, StackDriftResolutionResult } from '@/types/stacks';
 
 const mockShowToast = mock();
@@ -27,8 +29,7 @@ const ghostItem: StackDriftItem = {
   latestDeployStatus: 'succeeded',
 };
 
-function renderActions(item: StackDriftItem = ghostItem) {
-  const queryClient = new QueryClient();
+function renderActions(item: StackDriftItem = ghostItem, queryClient = new QueryClient()) {
   return render(
     <QueryClientProvider client={queryClient}>
       <StackDriftActions item={item} />
@@ -75,6 +76,21 @@ describe('StackDriftActions', () => {
     await triggerResolution();
 
     expect(mockShowToast).not.toHaveBeenCalledWith('Deploy of server1/donetick succeeded', 'success');
+  });
+
+  it.each([
+    ['keeps the page', new TaggedServerError('stacks_repository_missing', STACKS_ACTION_REFUSED_MESSAGE), 0],
+    ['reloads the lists', new Error('teardown failed'), 2],
+  ])('%s after a failed resolution and shows its message', async (_label, failure, reloads) => {
+    mockResolveDrift.mockImplementationOnce(() => Promise.reject(failure));
+    const queryClient = new QueryClient();
+    const invalidate = spyOn(queryClient, 'invalidateQueries');
+
+    renderActions(ghostItem, queryClient);
+    await triggerResolution();
+
+    expect(mockShowToast.mock.calls).toEqual([[failure.message, 'error']]);
+    expect(invalidate).toHaveBeenCalledTimes(reloads);
   });
 
   it('toasts the deploy outcome when the mutation wins the gate', async () => {

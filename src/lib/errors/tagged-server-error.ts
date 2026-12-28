@@ -1,6 +1,6 @@
 import { createSerializationAdapter } from '@tanstack/react-router';
 
-export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending';
+export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'stacks_repository_missing';
 
 /** A server refusal the browser words itself: its message is only the copy a direct caller reads. */
 export class TaggedServerError extends Error {
@@ -22,3 +22,8 @@ export const taggedServerErrorAdapter = createSerializationAdapter({
   toSerializable: (err) => ({ code: err.code, field: err.field, message: err.message }),
   fromSerializable: ({ code, field, message }) => new TaggedServerError(code, message, field),
 });
+
+/** Retries a failed load three times, unless the server refused it. A refusal does not change on its own. */
+export function retryUnlessRefused(failures: number, err: Error): boolean {
+  return !(err instanceof TaggedServerError) && failures < 3;
+}

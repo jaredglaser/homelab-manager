@@ -81,8 +81,8 @@ function compareKeys(a: string, b: string): number {
 }
 
 /**
- * Build the commitFiles plan that removes a stack from the manifest and deletes
- * its files. Returns a {@link CommitCallback}, ready to pass to `commitFiles`.
+ * Build the commit plan that removes a stack from the manifest and deletes
+ * its files. Returns a {@link CommitCallback}, ready to pass to `commitToStacksRepository`.
  *
  * Idempotent: if the stack is already absent from the manifest, only lingering
  * files (if any) are swept, so callers can retry or race safely. This is what

@@ -11,6 +11,7 @@ import {
 } from '@/lib/stacks/stack-drift-service';
 import { deployToastGate, formatDriftResolutionOutcome } from '@/lib/stacks/deploy-outcome-toast';
 import { resolveDrift } from '@/data/stacks/functions';
+import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { useToast } from '@/hooks/toastAtom';
 
@@ -48,8 +49,10 @@ export default function StackDriftActions({ item }: Readonly<StackDriftActionsPr
     onError: (err) => {
       setPendingResolution(null);
       // A resolution can fail after the host was already changed.
-      queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
+      if (!isStacksRepositoryMissing(err)) {
+        queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY });
+        queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
+      }
       showToast(err instanceof Error ? err.message : String(err), 'error');
     },
   });

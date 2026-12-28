@@ -140,23 +140,7 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test('caches summaries for the stack+host key', async () => {
-    mockSnapshot([containerRow({ image: 'redis:7', composeProject: 'cached' })]);
-    const { restore, fetchMock } = withFetch(() =>
-      Promise.resolve(jsonResponse({ results: [{ name: '7' }, { name: '7.1' }], next: null })),
-    );
-    try {
-      const { getImageUpdateSummaries } = await import('../image-update-service');
-      const first = await getImageUpdateSummaries('cached', 'host1');
-      const second = await getImageUpdateSummaries('cached', 'host1');
-      expect(second).toEqual(first);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    } finally {
-      restore();
-    }
-  });
-
-  test('registry failures stay uncached so the next call retries', async () => {
+  test('the next call retries after a registry failure', async () => {
     mockSnapshot([containerRow({ image: 'app:1.0', composeProject: 'uncached' })]);
     let calls = 0;
     const { restore } = withFetch(() => {
@@ -231,27 +215,17 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test('clearImageUpdateSummaryCache forces the next read back to the source', async () => {
-    checkRepoState.rows = [persistedRow({ checkedAt: new Date('2020-01-01T00:00:00Z') })];
-    mockSnapshot([containerRow({ image: 'redis:7', composeProject: 'cache-clear' })]);
-    let call = 0;
-    const { restore } = withFetch(() => {
-      call++;
-      return Promise.resolve(jsonResponse({ results: [{ name: '7' }, { name: '7.4.2' }], next: null }));
-    });
+  test('a row that a check wrote after the last read is served by the next read', async () => {
+    checkRepoState.rows = [persistedRow({ checkedAt: new Date(), latestMatchingTag: '7.4.1' })];
+    mockSnapshot([containerRow({ image: 'redis:7', composeProject: 'rechecked' })]);
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({ results: [], next: null })));
     try {
-      const service = await import('../image-update-service');
-      const first = await service.getImageUpdateSummaries('cache-clear', 'host1');
-      expect(first[0].latestMatchingTag).toBe('7.4.2');
-      expect(call).toBe(1);
-      checkRepoState.rows = [persistedRow({ checkedAt: new Date(), latestMatchingTag: '7.5.0', updateAvailable: true })];
-      const second = await service.getImageUpdateSummaries('cache-clear', 'host1');
-      expect(second).toEqual(first);
-      expect(call).toBe(1);
-      service.clearImageUpdateSummaryCache();
-      const third = await service.getImageUpdateSummaries('cache-clear', 'host1');
-      expect(third[0].latestMatchingTag).toBe('7.5.0');
-      expect(call).toBe(1);
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [before] = await getImageUpdateSummaries('rechecked', 'host1');
+      checkRepoState.rows = [persistedRow({ checkedAt: new Date(), latestMatchingTag: '7.5.0' })];
+      const [after] = await getImageUpdateSummaries('rechecked', 'host1');
+      expect([before.latestMatchingTag, after.latestMatchingTag]).toEqual(['7.4.1', '7.5.0']);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();
     }

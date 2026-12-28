@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { join } from 'node:path';
 
+export const STACKS_REPO_NAME = 'stacks';
+
 const GitConfigSchema = z.object({
   reposDir: z.string().trim().min(1),
   repoName: z.string().trim().min(1),
@@ -16,8 +18,7 @@ export type GitConfig = z.infer<typeof GitConfigSchema>;
  */
 export function loadGitConfig(): GitConfig {
   const reposDir = process.env.GIT_REPOS_DIR || '/data/repos';
-  const repoName = 'stacks';
-  const repoPath = join(reposDir, `${repoName}.git`);
+  const repoPath = join(reposDir, `${STACKS_REPO_NAME}.git`);
 
-  return GitConfigSchema.parse({ reposDir, repoName, repoPath });
+  return GitConfigSchema.parse({ reposDir, repoName: STACKS_REPO_NAME, repoPath });
 }

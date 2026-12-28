@@ -4,7 +4,10 @@ import {
   DASHBOARD_UNREACHABLE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
   HOST_REMOVE_FAILED_MESSAGE,
+  STACK_DELETE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
+  STACKS_ACTION_REFUSED_MESSAGE,
+  STACKS_REPOSITORY_MISSING_MESSAGE,
   UNNAMED_VALUE_REJECTED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
@@ -27,6 +30,10 @@ describe('serverFnErrorMessage', () => {
 
   afterEach(() => {
     errorSpy.mockRestore();
+  });
+
+  it('pins the copy for a delete that did not start', () => {
+    expect(STACK_DELETE_FAILED_MESSAGE).toBe('The stack could not be deleted. Try again.');
   });
 
   it('pins the unreachable copy', () => {
@@ -110,6 +117,24 @@ describe('serverFailureCopy', () => {
 
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
+  });
+});
+
+describe('missing stacks repository', () => {
+  it('pins the words for an action and for a git client', () => {
+    expect(STACKS_ACTION_REFUSED_MESSAGE).toBe(
+      'The stacks repository is not in its folder, so nothing was changed. Check that its storage is mounted, restart the web container, then try again.',
+    );
+    expect(STACKS_REPOSITORY_MISSING_MESSAGE).toBe(
+      'The stacks repository is not in its folder. Check that its storage is mounted, then restart the web container.',
+    );
+  });
+
+  it('gives a form the action wording without a field', () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const refusal = new TaggedServerError('stacks_repository_missing', 'server wording');
+    expect(serverFailureCopy(refusal, { labels: {}, fallback: FALLBACK })).toEqual({ message: STACKS_ACTION_REFUSED_MESSAGE, field: null });
+    errorSpy.mockRestore();
   });
 });
 

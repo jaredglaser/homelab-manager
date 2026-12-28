@@ -1,5 +1,6 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 
+import type { ServerFailureCode } from '@/lib/errors/tagged-server-error';
 import { registeredServerFnNames } from '@/lib/mock/handlers/server-functions';
 
 /**
@@ -44,7 +45,7 @@ export async function overrideServerFn(
 export async function rejectServerFn(
   page: Page,
   functionName: string,
-  rejection: { code: 'invalid_input' | 'name_taken'; field: string | null; message: string },
+  rejection: { code: ServerFailureCode; field: string | null; message: string },
 ): Promise<void> {
   if (!registeredServerFnNames.includes(functionName)) {
     throw new Error(`rejectServerFn: "${functionName}" is not a mocked server function.`);
