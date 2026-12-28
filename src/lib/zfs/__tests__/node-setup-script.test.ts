@@ -615,7 +615,7 @@ Match all
             log: 'loginctl terminate-user hlm\nuserdel hlm\nsystemctl reload ssh\n',
           });
           const kept = ['etc/ssh/sshd_config.d', 'var', 'var/lib'];
-          expect(filesUnder(root)).toEqual([...before.filter((path) => path !== 'usr/local/libexec'), ...kept].sort((a, b) => a.localeCompare(b)));
+          expect(filesUnder(root)).toEqual([...before, ...kept].sort((a, b) => a.localeCompare(b)));
           expect(runRemoval(stubDir).stdout).toBe(first.stdout);
         } finally {
           rmSync(root, { recursive: true, force: true });
@@ -631,7 +631,9 @@ Match all
             userdel: 'echo "userdel $*" >> "$LOG"\n[ "$(grep -c userdel "$LOG")" -ge 7 ] || { echo "user hlm is currently used by process 1" >&2; exit 8; }\n/bin/rm "$PASSWD"',
           }));
           expect(result.stderr).toBe('');
-          expect(result.log.split('\n').filter((line) => line.startsWith('pkill'))).toEqual(['TERM', 'TERM', 'TERM', 'TERM', 'KILL', 'KILL'].map((signal) => `pkill -${signal} -u hlm`));
+const pkills = result.log.split('\n').filter((line) => line.startsWith('pkill'));
+          expect(pkills).toHaveLength(6);
+          for (const line of pkills) expect(line).toMatch(/^pkill --ns \d+ --nslist pid,mnt -u hlm -f \S/);
           expect(result.log).not.toContain('key still there');
           expect(existsSync(join(root, 'passwd'))).toBe(false);
         } finally {
@@ -644,7 +646,7 @@ Match all
         try {
           const result = runRemoval(removalStubs('stubs-removal-stuck', { userdel: 'echo "userdel: user hlm is currently used by process 1" >&2\nexit 8' }));
           expect(result.stdout).toBe(`${STILL_OPEN}\n`);
-          expect(result.stderr).toBe('userdel: user hlm is currently used by process 1\nThe user hlm was not deleted. If its process is still running, a pool may be hanging. Check zpool status, then paste this again.\n');
+          expect(result.stderr).toBe('userdel: user hlm is currently used by process 1\nA process still uses hlm, so the user was not deleted. It may be a read of a pool that hangs, so check zpool status. Once the process has ended, paste this again.\n');
           expect(existsSync(join(root, KEY_LINE))).toBe(false);
           expect(existsSync(join(root, 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf'))).toBe(true);
         } finally {
@@ -653,14 +655,65 @@ Match all
       });
 
       test.each([
-        ['a user named hlm the setup script did not create', 'hlm:x:1000:1000::/var/lib/hlm:/bin/bash', {}, 'The user hlm was not created by the setup script, so nothing was removed.\n'],
+        ['a user named hlm the setup script did not create', 'hlm:x:1000:1000::/var/lib/hlm:/bin/bash', {}, `The user hlm does not have the shell the setup script gives it, so nothing was removed.\nIf hlm belongs to something else, leave it. If its shell was changed after the setup, run:\n    usermod --shell ${ZFS_DISPATCH_PATH} hlm\nThen paste this again.\n`],
         ['a shell that is not root', OURS, { id: 'echo 1000' }, 'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on Ubuntu), then paste it again.\n'],
       ])('change nothing for %s', (_label, passwd, overrides, stderr) => {
         setUpNode(passwd);
         try {
           const before = filesUnder(root);
-          expect(runRemoval(removalStubs('stubs-removal-refused', overrides))).toEqual({ stdout: `${STILL_OPEN}\n`, stderr, log: '' });
+          expect(runRemoval(removalStubs('stubs-removal-refused', overrides))).toEqual({ stdout: `${STILL_OPEN}\n`, stderr: stderr.replace('/usr/local', `${root}/usr/local`), log: '' });
           expect(filesUnder(root)).toEqual(before);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('stop at once with the reason when userdel fails for another reason than a running process', () => {
+        setUpNode();
+        try {
+          const result = runRemoval(removalStubs('stubs-removal-locked', { userdel: 'echo "userdel $*" >> "$LOG"\necho "userdel: cannot lock /etc/passwd; try again later." >&2\nexit 1' }));
+          expect(result).toEqual({
+            stdout: `${STILL_OPEN}\n`,
+            stderr: 'userdel: cannot lock /etc/passwd; try again later.\nThe user hlm was not deleted, for the reason above. Fix it, then paste this again.\n',
+            log: 'loginctl terminate-user hlm\nuserdel hlm\n',
+          });
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('end only the app\'s own processes: its sshd session and its reads', () => {
+        const pattern = new RegExp(/^ +'(\^sshd.*)' \\$/m.exec(removal)![1]);
+        const ours = ['sshd: hlm@notty', 'sshd-session: hlm@notty', `/bin/sh ${ZFS_DISPATCH_PATH} -c ${ZFS_DISPATCH_PATH}`];
+        const others = ['postgres', 'postgres: writer process', 'redis-server *:6379', 'sshd: bob@pts/0', 'sshd: hlmadmin@pts/0', `vi ${ZFS_DISPATCH_PATH}`];
+        expect([...ours, ...others].filter((command) => pattern.test(command))).toEqual(ours);
+      });
+
+      test('leave files the setup script did not write, and name their folder', () => {
+        setUpNode();
+        try {
+          writeFileSync(join(root, 'var/lib/hlm/data'), 'mine');
+          writeFileSync(join(root, KEY_LINE), 'ssh-ed25519 AAAA someone\n');
+          writeFileSync(join(root, 'usr/local/libexec/homelab-manager/zfs-read'), 'mine');
+          const result = runRemoval(removalStubs('stubs-removal-foreign-files'));
+          expect(result.stdout).toBe(`The app's access was removed from this node.\n${STILL_OPEN}\n`);
+          expect(result.stderr).toBe(['/usr/local/libexec/homelab-manager', '/var/lib/hlm'].map((path) => `${root}${path} was left, because it is in use or holds files the setup script did not create.\n`).join(''));
+          for (const path of ['var/lib/hlm/data', KEY_LINE, 'usr/local/libexec/homelab-manager/zfs-read']) expect({ path, kept: existsSync(join(root, path)) }).toEqual({ path, kept: true });
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test.each([
+        ['its settings have an error', { sshd: 'echo "zz.conf: line 1: Bad configuration option: Bogus" >&2\nexit 255' }, 'zz.conf: line 1: Bad configuration option: Bogus\n', false],
+        ['the reload fails', { systemctl: 'case "$*" in *is-active*) exit 0 ;; esac\necho "systemctl $*" >> "$LOG"\necho "Job for ssh.service failed." >&2\nexit 1' }, 'Job for ssh.service failed.\n', true],
+      ])('say that sshd was not reloaded when %s', (_label, overrides, reason, reloadTried) => {
+        setUpNode();
+        try {
+          const result = runRemoval(removalStubs('stubs-removal-reload', overrides));
+          expect(result.stdout).toBe(`${STILL_OPEN}\n`);
+          expect(result.stderr).toBe(`${reason}The hlm user and its files were removed, but sshd was not reloaded, for the reason above. Fix it, then reload sshd.\n`);
+          expect(result.log.includes('systemctl reload')).toBe(reloadTried);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }

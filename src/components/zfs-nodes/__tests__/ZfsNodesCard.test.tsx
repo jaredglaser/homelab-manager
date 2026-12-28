@@ -594,6 +594,24 @@ describe('ZfsNodesCard', () => {
     expect(calls.find((call) => call.fn === 'removeZfsNode')?.data).toEqual({ id: 1 })
   })
 
+  it('keeps the removal commands on screen after the node is gone, until Close', async () => {
+    nodes = [makeNode()]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Remove pve1'))
+    nodes = []
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText("pve1 was removed. To remove the app's access from the node as well, run these commands there as root:")).toBeDefined()
+    await screen.findByText('No ZFS nodes yet. Add one to read its pools over SSH.')
+    expect(screen.getByTestId('zfs-removal-commands').textContent).toBe(buildRemovalCommands())
+    expect(within(screen.getByRole('alertdialog')).queryByRole('button', { name: 'Cancel' })).toBeNull()
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    await user.click(close)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(calls.filter((call) => call.fn === 'removeZfsNode')).toHaveLength(1)
+  })
+
   it('lets a viewer read the nodes but not add, confirm or remove them', async () => {
     seedSession('viewer')
     nodes = [makeNode({ state: 'host_key_changed' })]
@@ -663,7 +681,7 @@ describe('ZfsNodesCard', () => {
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(CHECK_FAILED, 'error'))
   })
 
-  it('keeps the remove dialog open with the failure, clears it for another node, and closes once a try works', async () => {
+  it('keeps the remove dialog open with the failure, clears it for another node, and asks anew after a try worked', async () => {
     failing.add('removeZfsNode')
     nodes = [makeNode(), makeNode({ id: 2, name: 'pve2' })]
     await renderCard()
@@ -682,7 +700,10 @@ describe('ZfsNodesCard', () => {
     await within(screen.getByRole('alertdialog')).findByRole('alert')
     failing.clear()
     await remove()
+    await user.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await user.click(screen.getByLabelText('Remove pve1'))
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeDefined()
     expect(showToast).not.toHaveBeenCalled()
   })
 

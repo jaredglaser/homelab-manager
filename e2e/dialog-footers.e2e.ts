@@ -104,14 +104,14 @@ test('a confirm shows its error between a long text and its buttons', async ({ p
   await expectMainButtonFillsItsLine(dialog);
 });
 
-const BUSY_CONFIRMS: Record<string, { path: string; trigger: string; stalls: string; press: string; scrollsByKeyboard?: boolean }> = {
+const BUSY_CONFIRMS: Record<string, { path: string; trigger: string; stalls: string; press: string; keepsCommands?: boolean }> = {
   'Remove host': { path: '/hosts', trigger: 'Remove homeserver', stalls: 'removeHost', press: 'Remove' },
-  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', scrollsByKeyboard: true },
+  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', keepsCommands: true },
   'Remove Proxmox cluster': { path: '/hosts', trigger: 'Remove homelab', stalls: 'removeProxmoxConnection', press: 'Remove' },
   'Delete variable': { path: '/stacks/plex', trigger: 'Delete variable', stalls: 'deleteVariable', press: 'Delete' },
 };
 
-for (const [name, { path, trigger, stalls, press, scrollsByKeyboard }] of Object.entries(BUSY_CONFIRMS)) {
+for (const [name, { path, trigger, stalls, press, keepsCommands }] of Object.entries(BUSY_CONFIRMS)) {
   test(`${name}: the keyboard stays in the dialog while it is busy, a failure shows in it, and a second try works`, async ({ page }) => {
     await overrideServerFn(page, 'getStackVariableValues', { OLD_TOKEN: 'x' });
     await page.goto(path);
@@ -133,7 +133,7 @@ for (const [name, { path, trigger, stalls, press, scrollsByKeyboard }] of Object
     await expect(confirm).toBeDisabled();
     for (const key of ['Tab', 'Shift+Tab', 'Escape']) {
       await page.keyboard.press(key);
-      if (scrollsByKeyboard) await tabToConfirm();
+      if (keepsCommands) await tabToConfirm();
       await expect(confirm).toBeFocused();
     }
     await page.keyboard.down('Enter');
@@ -157,6 +157,14 @@ for (const [name, { path, trigger, stalls, press, scrollsByKeyboard }] of Object
     await expect(dialog.getByRole('alert')).toHaveCount(0);
     await expect(confirm).toBeFocused();
     await succeed({ success: true, removed: true });
+    if (keepsCommands) {
+      const close = dialog.getByRole('button', { name: 'Close' });
+      await expect(close).toBeFocused();
+      await expect(dialog.getByTestId('zfs-removal-commands')).toBeVisible();
+      await expectMainButtonFillsItsLine(dialog);
+      await page.keyboard.up('Enter');
+      await page.keyboard.press('Enter');
+    }
     await expect(dialog).toBeHidden();
   });
 }

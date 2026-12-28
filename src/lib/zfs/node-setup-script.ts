@@ -38,6 +38,9 @@ export const DEFAULT_DISPATCHER_PATHS: DispatcherPaths = {
   timeout: ['/usr/bin/timeout', '/bin/timeout'],
 };
 
+/** First comment of the dispatcher and the sshd settings, which the removal commands look for. */
+const INSTALLED_MARK = 'Installed by homelab-manager.';
+
 const SAFE_PATH = /^\/[A-Za-z0-9._/-]+$/;
 
 function pathList(paths: readonly string[]): string {
@@ -50,7 +53,7 @@ function pathList(paths: readonly string[]): string {
 /** It never echoes the command back, so a crafted command cannot write escapes to the caller's terminal. */
 export function buildDispatcherScript(paths: DispatcherPaths = DEFAULT_DISPATCHER_PATHS, limits: DispatcherLimits = DEFAULT_DISPATCHER_LIMITS): string {
   return `#!/bin/sh
-# Installed by homelab-manager. Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user
+# ${INSTALLED_MARK} Runs two read-only ZFS commands for the ${ZFS_NODE_USER} user
 # and refuses the rest.
 run_read() {
   for limit in ${pathList(paths.timeout)}; do
@@ -120,7 +123,7 @@ export const ZFS_SSHD_DROP_IN = '/etc/ssh/sshd_config.d/homelab-manager-hlm.conf
 const HOST_KEY = '/etc/ssh/ssh_host_ed25519_key.pub';
 
 export function buildSshdDropIn(): string {
-  return `# Installed by homelab-manager. Applies to the ${ZFS_NODE_USER} user only.
+  return `# ${INSTALLED_MARK} Applies to the ${ZFS_NODE_USER} user only.
 Match User ${ZFS_NODE_USER}
     AuthorizedKeysFile ${ZFS_NODE_HOME}/.ssh/authorized_keys
     ForceCommand ${ZFS_DISPATCH_PATH}
@@ -293,17 +296,20 @@ export function buildSetupScript(input: SetupScriptInput): string {
 }
 
 export const REMOVAL_COMMANDS_HEREDOC = 'HLM_REMOVE';
-/** How many times, a second apart, userdel is tried while the user's processes end. */
-const USERDEL_TRIES = 15;
+/** Longer than the dispatcher lets a read run, so only a read that cannot be killed is still there at the end. */
+const USERDEL_TRIES = DEFAULT_DISPATCHER_LIMITS.timeoutSeconds + DEFAULT_DISPATCHER_LIMITS.killAfterSeconds + 2;
+/** userdel's exit status for a user that a process still uses. */
+const USERDEL_BUSY = 8;
 
 /**
- * Removes exactly what the setup script installs, and can be run again after it stopped partway.
+ * Removes only what the setup script installs, and can be run again after it stopped partway.
  * The key goes first, so the app cannot open a new connection while userdel waits for the old one's processes.
+ * A container's processes can carry hlm's user number, so pkill also asks for this node's namespaces and the names of the app's own processes.
  */
 export function buildRemovalCommands(): string {
   const user = ZFS_NODE_USER;
+  const home = ZFS_NODE_HOME;
   const dispatchDir = ZFS_DISPATCH_PATH.slice(0, ZFS_DISPATCH_PATH.lastIndexOf('/'));
-  const libexecDir = dispatchDir.slice(0, dispatchDir.lastIndexOf('/'));
   return `sh <<'${REMOVAL_COMMANDS_HEREDOC}'
 {
 # homelab-manager: removes what the setup script installed. Run as root.
@@ -317,34 +323,65 @@ fail() {
 ${quotedInPieces('  fail ', NOT_ROOT_MESSAGE)}
 case "$(getent passwd ${user})" in
   ''|*:${ZFS_DISPATCH_PATH}) ;;
-  *) fail 'The user ${user} was not created by the setup script, so nothing was removed.' ;;
+  *) fail 'The user ${user} does not have the shell the setup script gives it, so nothing was removed.
+If ${user} belongs to something else, leave it. If its shell was changed after the setup, run:
+    usermod --shell ${ZFS_DISPATCH_PATH} ${user}
+Then paste this again.' ;;
 esac
 
-# Without the key, the app cannot connect again.
-rm -rf ${ZFS_NODE_HOME}
+# Deletes a file, and one a stopped setup left beside it, only if it holds the setup script's text.
+remove_ours() {
+  for file in "$1" "$1.new"; do
+    if grep -qsF "$2" "$file"; then rm -f "$file"; fi
+  done
+}
 
-# End its open connection, then delete the user.
-loginctl terminate-user ${user} 2>/dev/null || true
+# The key goes first, so the app cannot connect again.
+remove_ours ${home}/.ssh/authorized_keys \\
+  'command="${ZFS_DISPATCH_PATH}"'
+
+# End the app's open connection, then delete the user. Processes in containers are left alone.
+if getent passwd ${user} >/dev/null; then
+  loginctl terminate-user ${user} 2>/dev/null || true
+fi
 tries=0
-while getent passwd ${user} >/dev/null && ! why=$(userdel ${user} 2>&1); do
+while getent passwd ${user} >/dev/null; do
+  code=0
+  why=$(userdel ${user} 2>&1) || code=$?
+  [ "$code" -ne 0 ] || break
+  if [ "$code" -ne ${USERDEL_BUSY} ]; then
+    echo "$why" >&2
+    fail 'The user ${user} was not deleted, for the reason above. Fix it, then paste this again.'
+  fi
   tries=$((tries + 1))
   if [ "$tries" -ge ${USERDEL_TRIES} ]; then
     echo "$why" >&2
-${quotedInPieces('    fail ', `The user ${user} was not deleted. If its process is still running, a pool may be hanging. Check zpool status, then paste this again.`)}
+${quotedInPieces('    fail ', `A process still uses ${user}, so the user was not deleted. It may be a read of a pool that hangs, so check zpool status. Once the process has ended, paste this again.`)}
   fi
-  signal=TERM
-  [ "$tries" -lt 5 ] || signal=KILL
-  pkill "-$signal" -u ${user} || true
+  pkill --ns $$ --nslist pid,mnt -u ${user} -f \\
+    '^sshd(-session)?: ${user}@|^/bin/sh ${ZFS_DISPATCH_PATH} ' \\
+    2>/dev/null || true
   sleep 1
 done
 
-rm -f ${ZFS_SSHD_DROP_IN} \\
-  ${ZFS_SSHD_DROP_IN}.new
-rm -f ${ZFS_DISPATCH_PATH} ${ZFS_DISPATCH_PATH}.new
-rmdir ${dispatchDir} ${libexecDir} 2>/dev/null || true
-${RELOAD_SSHD}
-  echo 'Reload sshd to drop the ${user} settings.' >&2
-fi
+remove_ours ${ZFS_SSHD_DROP_IN} '${INSTALLED_MARK}'
+remove_ours ${ZFS_DISPATCH_PATH} '${INSTALLED_MARK}'
+rmdir ${dispatchDir} ${home}/.ssh ${home} 2>/dev/null || true
+for path in ${dispatchDir} ${home}; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    echo "$path was left, because it is in use or holds files the setup script did not create." >&2
+  fi
+done
+
+reload_sshd() {
+  if ! command -v sshd >/dev/null; then return 0; fi
+  sshd -t || return 1
+  ${RELOAD_SSHD.replaceAll('\n', '\n  ')}
+    echo 'Reload sshd to drop the ${user} settings.' >&2
+  fi
+}
+reload_sshd ||
+${quotedInPieces('  fail ', `The ${user} user and its files were removed, but sshd was not reloaded, for the reason above. Fix it, then reload sshd.`)}
 
 echo "The app's access was removed from this node."
 } </dev/null

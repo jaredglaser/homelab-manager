@@ -21,6 +21,8 @@ interface ConfirmDialogProps {
   confirmLabel: string;
   cancelLabel?: string;
   busy: boolean;
+  /** The action ended and its result stays on screen: the confirm button turns into Close, in place, so it keeps the focus. */
+  done?: boolean;
   yieldToOtherModals?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -36,13 +38,14 @@ function ConfirmDialog({
   confirmLabel,
   cancelLabel = 'Cancel',
   busy,
+  done = false,
   yieldToOtherModals,
   onConfirm,
   onClose,
 }: Readonly<ConfirmDialogProps>) {
-  const [shown, setShown] = useState({ title, description, children, error, confirmLabel });
-  if (open && (shown.title !== title || shown.description !== description || shown.children !== children || shown.error !== error || shown.confirmLabel !== confirmLabel)) {
-    setShown({ title, description, children, error, confirmLabel });
+  const [shown, setShown] = useState({ title, description, children, error, confirmLabel, done });
+  if (open && (shown.title !== title || shown.description !== description || shown.children !== children || shown.error !== error || shown.confirmLabel !== confirmLabel || shown.done !== done)) {
+    setShown({ title, description, children, error, confirmLabel, done });
   }
 
   return (
@@ -51,7 +54,7 @@ function ConfirmDialog({
         <AlertDialogTitle>{shown.title}</AlertDialogTitle>
         {shown.children ? (
           <div className="min-h-0 overflow-y-auto">
-            <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+            <AlertDialogDescription aria-live="polite">{shown.description}</AlertDialogDescription>
             <div className="px-6 pb-5">{shown.children}</div>
           </div>
         ) : (
@@ -63,15 +66,19 @@ function ConfirmDialog({
           </Alert>
         )}
         <AlertDialogFooter>
-          <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>
+          {!shown.done && <Button variant="neutral" onClick={onClose}>{cancelLabel}</Button>}
           <Button
-            variant="destructive"
+            variant={shown.done ? 'neutral' : 'destructive'}
             focusableWhenDisabled
-            onClick={() => { if (open) onConfirm(); }}
+            onClick={() => {
+              if (!open) return;
+              if (shown.done) onClose();
+              else onConfirm();
+            }}
             onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
           >
             {busy && <Spinner className="size-4" />}
-            {shown.confirmLabel}
+            {shown.done ? 'Close' : shown.confirmLabel}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

@@ -51,6 +51,10 @@ export function removeZfsNodeMessage(name: string): string {
   return `Remove ${name}? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:`
 }
 
+export function zfsNodeRemovedMessage(name: string): string {
+  return `${name} was removed. To remove the app's access from the node as well, run these commands there as root:`
+}
+
 /** A failure reads as the row's notice would, so it can stand in its place and still name the time of the last data. */
 function checkResultText(node: ZfsNodeSummary, result: VerifyZfsNodeResult, formatNotice: (node: ZfsNodeSummary) => string | null): string | null {
   if (result.ok) return connectedMessage(node.name, result.pools)
@@ -152,15 +156,16 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
   )
 }
 
-function RemoveNodeDialog({ node, error, removing, onConfirm, onClose }: { node: ZfsNodeSummary | null; error: string | null; removing: boolean; onConfirm: () => void; onClose: () => void }) {
+function RemoveNodeDialog({ node, error, removing, removed, onConfirm, onClose }: { node: ZfsNodeSummary | null; error: string | null; removing: boolean; removed: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
     <ConfirmDialog
       open={node !== null}
       title="Remove ZFS node"
-      description={node ? removeZfsNodeMessage(node.name) : ''}
+      description={node ? (removed ? zfsNodeRemovedMessage : removeZfsNodeMessage)(node.name) : ''}
       error={error}
       confirmLabel="Remove"
       busy={removing}
+      done={removed}
       onConfirm={onConfirm}
       onClose={onClose}
     >
@@ -179,6 +184,7 @@ export default function ZfsNodesCard() {
   const [confirming, setConfirming] = useState<ZfsNodeSummary | null>(null)
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
   const [removing, setRemoving] = useState<ZfsNodeSummary | null>(null)
+  const [removed, setRemoved] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Record<number, CheckFeedback>>({})
   const staleFeedback = Object.keys(feedback).map(Number).filter((id) => outlived(feedback[id], nodes.find((node) => node.id === id)))
@@ -207,7 +213,7 @@ export default function ZfsNodesCard() {
   const remove = useMutation({
     mutationFn: (node: ZfsNodeSummary) => removeZfsNode({ data: { id: node.id } }),
     onSuccess: () => {
-      setRemoving(null)
+      setRemoved(true)
       refresh()
     },
     onMutate: () => setRemoveError(null),
@@ -263,9 +269,11 @@ export default function ZfsNodesCard() {
         node={removing}
         error={removeError}
         removing={remove.isPending}
+        removed={removed}
         onConfirm={() => removing && remove.mutate(removing)}
         onClose={() => {
           setRemoving(null)
+          setRemoved(false)
           setRemoveError(null)
         }}
       />
