@@ -81,7 +81,7 @@ export default function StackSettingsDialog({
           </div>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>Cancel</Button>
+          <Button variant="neutral" onClick={onClose}>Cancel</Button>
           <Button onClick={handleSave} disabled={!host}>
             {isLoading ? <Spinner className="size-4" /> : 'Save'}
           </Button>

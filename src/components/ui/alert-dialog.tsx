@@ -1,6 +1,7 @@
 import type { ComponentProps } from 'react';
 import { AlertDialog as AlertDialogPrimitive } from '@base-ui/react/alert-dialog';
 import { cn } from '@/lib/utils/cn';
+import { DIALOG_FOOTER_CLASS } from '@/components/ui/dialog';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
 /*
@@ -10,13 +11,16 @@ import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModa
  * Mirrors dialog.tsx styling.
  */
 
-type AlertDialogProps = ComponentProps<typeof AlertDialogPrimitive.Root> & ModalBusyProps;
+type AlertDialogProps = ComponentProps<typeof AlertDialogPrimitive.Root> &
+  ModalBusyProps & {
+    yieldToOtherModals?: boolean;
+  };
 
-function AlertDialog({ busy, onOpenChange, ...props }: Readonly<AlertDialogProps>) {
-  const root = useModalRoot({ kind: 'AlertDialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange });
+function AlertDialog({ busy, yieldToOtherModals = false, onOpenChange, ...props }: Readonly<AlertDialogProps>) {
+  const root = useModalRoot({ kind: 'AlertDialog', busy, open: props.open, defaultOpen: props.defaultOpen, onOpenChange, yields: yieldToOtherModals });
   return (
     <ModalRootProvider value={root.value}>
-      <AlertDialogPrimitive.Root data-slot="alert-dialog" onOpenChange={root.onOpenChange} {...props} />
+      <AlertDialogPrimitive.Root data-slot="alert-dialog" onOpenChange={root.onOpenChange} {...props} open={yieldToOtherModals ? root.value.open : props.open} />
     </ModalRootProvider>
   );
 }
@@ -57,7 +61,7 @@ function AlertDialogTitle({ className, ...props }: ComponentProps<typeof AlertDi
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn('px-6 py-4 text-xl font-medium', className)}
+      className={cn('px-6 py-4 text-xl font-medium wrap-anywhere', className)}
       {...props}
     />
   );
@@ -67,7 +71,7 @@ function AlertDialogDescription({ className, ...props }: ComponentProps<typeof A
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn('text-muted-foreground px-6 pb-2 text-sm', className)}
+      className={cn('text-muted-foreground min-h-0 overflow-y-auto px-6 pb-5 text-sm wrap-anywhere', className)}
       {...props}
     />
   );
@@ -77,7 +81,7 @@ function AlertDialogFooter({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="alert-dialog-footer"
-      className={cn('flex items-center justify-end gap-2 p-2', className)}
+      className={cn(DIALOG_FOOTER_CLASS, className)}
       {...props}
     />
   );

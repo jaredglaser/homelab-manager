@@ -164,7 +164,7 @@ export default function CreateStackDialog({
             </Field>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" className="shrink-0 text-foreground" onClick={handleClose}>
+            <Button variant="neutral" className="shrink-0" onClick={handleClose}>
               Cancel
             </Button>
             <Button type="submit" className="shrink-0" disabled={hosts.length === 0}>

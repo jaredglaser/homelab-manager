@@ -24,7 +24,7 @@ import { createGitTokenSchema } from '@/data/git-tokens.schemas'
 import { serverFailureCopy, type ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner';
 import CopyButton from '@/components/settings/CopyButton'
-import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 
 function RoleMappingPanel() {
   const { data: roleMapping } = useQuery({
@@ -449,9 +449,9 @@ export function GitTokensSection() {
         isGenerating={generateMutation.isPending}
         newToken={newToken}
       />
-      <UnsavedChangesDialog
+      <ConfirmDialog
         open={pendingRevoke !== null}
-        onCancel={() => setPendingRevoke(null)}
+        onClose={() => setPendingRevoke(null)}
         onConfirm={() => {
           if (pendingRevoke) revokeMutation.mutate(pendingRevoke.id)
           setPendingRevoke(null)
@@ -459,7 +459,7 @@ export function GitTokensSection() {
         title="Revoke token"
         description={`Revoke "${pendingRevoke?.label ?? ''}"? Applications using it will lose access. This cannot be undone.`}
         confirmLabel="Revoke"
-        cancelLabel="Cancel"
+        busy={false}
       />
     </div>
   )

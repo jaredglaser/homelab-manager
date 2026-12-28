@@ -10,7 +10,7 @@ export default function HostNameStep() {
     <div className="flex flex-col gap-3" data-testid="step-host-name">
       <Field
         id="wizard-host-name"
-        label="Host Name"
+        label="Host name"
         error={errors.name?.message}
         hint={<>Used as the agent's <code>AGENT_HOST_NAME</code>, so it goes into the files in the next steps.</>}
       >
