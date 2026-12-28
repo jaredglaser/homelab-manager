@@ -22,7 +22,7 @@ Authentication uses per-user git tokens. Generate one in **Settings → Auth Man
 ### Clone
 
 ```bash
-git clone http://localhost:3000/api/git/stacks stacks
+git clone http://localhost:3000/api/git/stacks ~/stacks
 ```
 
 When prompted for credentials, use any username and your git token as the password. Or configure the token in the URL:
@@ -51,16 +51,19 @@ services:
 EOF
 ```
 
-3. Register the stack in the manifest:
+3. Open `manifest.yaml` in an editor and add the stack under `stacks:`. A new repository holds only `stacks: {}`, so remove the `{}` first. With one stack already there, the file then looks like this:
 
-```bash
-cat > manifest.yaml << 'EOF'
+```yaml
 stacks:
-  my-app:
-    host: localhost
+  existing-app:            # already there, leave it as it is
+    host: homeserver
+    autoDeploy: true
+  my-app:                  # new, the name of the directory
+    host: homeserver       # the host's name on the Hosts page
     autoDeploy: false
-EOF
 ```
+
+Keep every stack that is already listed. A stack that is missing from this file disappears from the app, while its containers keep running.
 
 4. Commit and push:
 
@@ -70,16 +73,30 @@ git commit -m "Add my-app stack"
 git push
 ```
 
-The push triggers the post-receive hook, which dispatches to the deploy pipeline. If `autoDeploy: true`, the pipeline resolves secrets and sends the compose file to the agent on the specified host. If `autoDeploy: false`, the stack appears on the stacks page as "pending" and can be deployed manually from the UI. Pipeline errors do not block the push; check server logs for deploy failures.
+The push starts a deploy for each listed stack with a change in its own directory:
+
+- With `autoDeploy: true`, the app sends the compose file to the host right away.
+- With `autoDeploy: false`, the deploy waits for you. Open the stack in the app, go to **Deploys** and press **Approve**.
+
+`git push` succeeds even when a deploy fails, and does not show the failure. Look for the result in the stack's **Deploys** tab.
 
 ### Manifest Format
 
 ```yaml
 stacks:
   <stack-name>:
-    host: <managed-host-name>    # Must match a host added via the UI
-    autoDeploy: true|false       # Auto-deploy on push, or require manual deploy
+    host: <host-name>            # The name of a Docker host on the Hosts page
+    autoDeploy: true|false       # Deploy on push, or wait for approval (default: false)
 ```
+
+The file accepts no other keys.
+
+### Changing the Host or `autoDeploy`
+
+A push that changes only `manifest.yaml` does not deploy anything.
+
+- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting.
+- **`host`:** after the push, open the stack and press **Deploy** to start it on the new host. The containers on the old host keep running, so press **Teardown** before you change the host. If you already changed it, the old copy is listed on the Stacks page as **Untracked**, with **Tear down on host**. Volumes are not moved to the new host.
 
 ## Environment Variables
 
@@ -108,7 +125,14 @@ Check that you're passing a valid git token generated in **Settings → Auth Man
 Ensure the web server is running and reachable.
 
 **Push succeeds but stack doesn't appear**
-Check that the stack is listed in `manifest.yaml` and the `host` value matches a managed host name.
+Check that the stack is listed in `manifest.yaml` under `stacks:`, and that you pushed to the `main` branch.
+
+**Stacks page says "Failed to load stacks" after a push**
+`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again.
 
 **Push succeeds but stack doesn't deploy**
-Pipeline errors are caught and logged without blocking the push. Check the server logs for deploy failures (secret resolution, agent connectivity, etc.).
+Check these in order:
+
+1. The push changed a file in the stack's directory. A change to `manifest.yaml` alone does not deploy.
+2. The stack's **Deploys** tab. A deploy with **Pending approval** waits for **Approve**, and a failed one shows its log.
+3. The `host` value is the name of a Docker host on the Hosts page. With an unknown name the push leaves no entry in **Deploys**, only an error in the web server's log.
