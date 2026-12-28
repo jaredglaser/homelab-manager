@@ -24,15 +24,16 @@ async function makeSigner() {
   return { trusted, token };
 }
 
-const noUpgrade = { upgrade: () => false };
+const noUpgrade = { upgrade: () => false, timeout: () => undefined };
 
 interface SendInit {
+  method?: string;
   headers?: Record<string, string>;
 }
 
 // The root test run installs Happy-DOM, whose Request drops the forbidden `upgrade` header, so the handler gets a plain shape.
-function requestTo(path: string, headers: HeadersInit): Request {
-  return { url: `http://agent.test${path}`, method: 'GET', headers: new Headers(headers) } as Request;
+function requestTo(path: string, headers: HeadersInit, method = 'GET'): Request {
+  return { url: `http://agent.test${path}`, method, headers: new Headers(headers) } as Request;
 }
 
 async function harness(overrides: Partial<AgentFetchDeps> = {}) {
@@ -53,7 +54,7 @@ async function harness(overrides: Partial<AgentFetchDeps> = {}) {
     ...overrides,
   });
   const send = (path: string, init: SendInit = {}, server: Parameters<typeof handler>[1] = noUpgrade) =>
-    handler(requestTo(path, { Authorization: `Bearer ${token}`, ...init.headers }), server);
+    handler(requestTo(path, { Authorization: `Bearer ${token}`, ...init.headers }, init.method), server);
   return { handler, send };
 }
 
@@ -98,7 +99,7 @@ describe('agent identity header', () => {
   it('is on the upgrade response of a successful exec WebSocket upgrade', async () => {
     const { send } = await harness();
     const upgrade = mock(() => true);
-    const response = await send('/exec/abc?shell=sh&cols=100&rows=30', { headers: { upgrade: 'websocket' } }, { upgrade });
+    const response = await send('/exec/abc?shell=sh&cols=100&rows=30', { headers: { upgrade: 'websocket' } }, { ...noUpgrade, upgrade });
     expect(response).toBeUndefined();
     expect(upgrade).toHaveBeenCalledWith(expect.anything(), {
       data: { containerId: 'abc', shell: 'sh', cols: 100, rows: 30 },
@@ -136,5 +137,49 @@ describe('agent identity header', () => {
       if (previous === undefined) delete process.env.AGENT_VERSION;
       else process.env.AGENT_VERSION = previous;
     }
+  });
+});
+
+describe('idle limit', () => {
+  const outcomes: { name: string; status: number; answer: () => Promise<Response> }[] = [
+    { name: 'answers', status: 200, answer: () => Promise.resolve(Response.json({ ok: true })) },
+    { name: 'throws', status: 500, answer: () => Promise.reject(new Error('route exploded')) },
+  ];
+
+  it.each(outcomes)('is lifted while the route of an action works, and is back once it $name', async ({ status, answer }) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const calls: string[] = [];
+    const route = Promise.withResolvers<undefined>();
+    const { send } = await harness({
+      matchRoute: async () => {
+        calls.push('route started');
+        await route.promise;
+        calls.push('route ended');
+        return await answer();
+      },
+    });
+    const timeout = mock((_request: Request, seconds: number) => { calls.push(`limit ${seconds}`); });
+    const pending = send('/stacks/deploy', { method: 'POST' }, { ...noUpgrade, timeout });
+    route.resolve(undefined);
+    const response = await pending;
+    errorSpy.mockRestore();
+    expect(response.status).toBe(status);
+    expect(calls).toEqual(['limit 0', 'route started', 'route ended', 'limit 10']);
+  });
+
+  const kept: { name: string; path: string; init?: SendInit; overrides?: Partial<AgentFetchDeps> }[] = [
+    { name: 'a read', path: '/json' },
+    { name: 'an action without a valid token', path: '/stacks/deploy', init: { method: 'POST', headers: { Authorization: 'Bearer garbage' } } },
+    { name: 'an enrollment request, which needs no token', path: '/tls/enroll', init: { method: 'POST' } },
+    { name: 'an action refused over plain HTTP', path: '/stacks/deploy', init: { method: 'POST' }, overrides: { restrictedPlainHttp: true } },
+  ];
+
+  it.each(kept)('stays on $name', async ({ path, init, overrides }) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const timeout = mock(() => undefined);
+    const { send } = await harness(overrides);
+    await send(path, init, { ...noUpgrade, timeout });
+    errorSpy.mockRestore();
+    expect(timeout).not.toHaveBeenCalled();
   });
 });
