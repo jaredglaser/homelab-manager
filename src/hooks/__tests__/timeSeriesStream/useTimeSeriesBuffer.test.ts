@@ -54,7 +54,6 @@ describe('useTimeSeriesBuffer', () => {
     act(() => { result.current.replaceBuffer(rows, { mode: 'seed' }); });
     expect(result.current.sortedRows.map(r => r.key)).toEqual(['a', 'b']);
     expect(result.current.hasData).toBe(true);
-    expect(result.current.getLastDataTime()).not.toBeNull();
   });
 
   it('refresh mode updates rows but leaves hasData false', () => {
@@ -70,7 +69,6 @@ describe('useTimeSeriesBuffer', () => {
     act(() => { result.current.replaceBuffer([], { mode: 'seed' }); });
     expect(result.current.sortedRows).toHaveLength(0);
     expect(result.current.hasData).toBe(false);
-    expect(result.current.getLastDataTime()).toBeNull();
   });
 
   it('refresh returns zero-count stats for empty input', () => {

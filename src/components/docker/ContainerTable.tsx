@@ -29,7 +29,7 @@ import ContainerSubTable from '@/components/docker/ContainerSubTable';
 
 export const DOCKER_ENTITY_ICONS_QUERY_KEY = ['docker-entity-icons'] as const;
 
-export type DockerEntityIconsMap = Record<string, { iconSlug: string | null; serviceKeyEntity: string }>;
+export type DockerEntityIconsMap = Partial<Record<string, { iconSlug: string | null; serviceKeyEntity: string }>>;
 
 const METRIC_GROUPS: MetricGroup[] = [
   { label: 'CPU/Mem', columnIds: ['cpu', 'memory'] },
@@ -73,6 +73,8 @@ interface ContainerTableProps {
   isConnected: boolean;
   error: Error | null;
   isStale: boolean;
+  /** `host/containerId` keys that stopped reporting. Their last rows stay in `rows` for the charts. */
+  staleEntities: ReadonlySet<string>;
   entityIcons: DockerEntityIconsMap;
   onIconChange: (serviceKeyEntity: string, iconSlug: string | null) => Promise<void>;
 }
@@ -95,6 +97,7 @@ export default function ContainerTable({
   isConnected,
   error,
   isStale,
+  staleEntities,
   entityIcons,
   onIconChange,
 }: Readonly<ContainerTableProps>) {
@@ -115,9 +118,9 @@ export default function ContainerTable({
 
     for (const row of latestByEntity.values()) {
       const entityId = `${row.host}/${row.container_id}`;
+      if (staleEntities.has(entityId)) continue;
       const name = row.container_name || shortContainerId(row.container_id);
-      const meta = entityIcons?.[entityId];
-      const stat = rowToDockerStats(row, meta?.iconSlug ?? null, meta?.serviceKeyEntity ?? `${row.host}/${name}`);
+      const stat = rowToDockerStats(row, entityIcons[entityId]?.serviceKeyEntity ?? `${row.host}/${name}`);
 
       const prevStat = prev.get(entityId);
       const reuse = prevStat?.timestamp.getTime() === stat.timestamp.getTime();
@@ -126,7 +129,7 @@ export default function ContainerTable({
 
     prevStatsRef.current = next;
     return next;
-  }, [latestByEntity, entityIcons]);
+  }, [latestByEntity, staleEntities, entityIcons]);
 
   const prevChartDataRef = useRef<Map<string, DockerStatsRow[]>>(new Map());
 
@@ -185,14 +188,14 @@ export default function ContainerTable({
             ? prev
             : { chartData, ...buildContainerChartData(chartData) };
         nextArtifacts.set(c.id, artifacts);
-        return { ...c, ...artifacts };
+        return { ...c, ...artifacts, iconSlug: entityIcons[c.id]?.iconSlug };
       });
       return { ...hostRow, children: enrichedChildren };
     });
 
     chartArtifactsRef.current = nextArtifacts;
     return data;
-  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId]);
+  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId, entityIcons]);
 
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};
