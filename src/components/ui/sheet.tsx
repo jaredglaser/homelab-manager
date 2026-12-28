@@ -56,7 +56,7 @@ function SheetContent({ className, children, side, ref, ...props }: SheetContent
       {/* min-h-dvh is needed for Safari on iOS since it mispaints a fixed backdrop as the URL bar retracts */}
       <DialogPrimitive.Backdrop
         data-slot="sheet-backdrop"
-        className="fixed inset-0 z-50 min-h-dvh bg-black/50 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 supports-[-webkit-touch-callout:none]:absolute"
+        className="fixed inset-0 z-50 min-h-dvh bg-scrim/50 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0 supports-[-webkit-touch-callout:none]:absolute"
       />
       <DialogPrimitive.Popup
         ref={popupRef}

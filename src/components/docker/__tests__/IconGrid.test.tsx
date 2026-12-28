@@ -92,8 +92,8 @@ describe('IconGrid', () => {
     );
     const selected = screen.getByAltText('nginx').closest('button');
     const other = screen.getByAltText('redis').closest('button');
-    expect(selected!.className).toContain('bg-blue-500/20');
-    expect(other!.className).not.toContain('bg-blue-500/20');
+    expect(selected!.className).toContain('bg-primary/20');
+    expect(other!.className).not.toContain('bg-primary/20');
   });
 
   it('image onLoad transitions the cell to the loaded state', () => {
