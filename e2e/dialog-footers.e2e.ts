@@ -104,14 +104,14 @@ test('a confirm shows its error between a long text and its buttons', async ({ p
   await expectMainButtonFillsItsLine(dialog);
 });
 
-const BUSY_CONFIRMS = {
+const BUSY_CONFIRMS: Record<string, { path: string; trigger: string; stalls: string; press: string; scrollsByKeyboard?: boolean }> = {
   'Remove host': { path: '/hosts', trigger: 'Remove homeserver', stalls: 'removeHost', press: 'Remove' },
-  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove' },
+  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', scrollsByKeyboard: true },
   'Remove Proxmox cluster': { path: '/hosts', trigger: 'Remove homelab', stalls: 'removeProxmoxConnection', press: 'Remove' },
   'Delete variable': { path: '/stacks/plex', trigger: 'Delete variable', stalls: 'deleteVariable', press: 'Delete' },
 };
 
-for (const [name, { path, trigger, stalls, press }] of Object.entries(BUSY_CONFIRMS)) {
+for (const [name, { path, trigger, stalls, press, scrollsByKeyboard }] of Object.entries(BUSY_CONFIRMS)) {
   test(`${name}: the keyboard stays in the dialog while it is busy, a failure shows in it, and a second try works`, async ({ page }) => {
     await overrideServerFn(page, 'getStackVariableValues', { OLD_TOKEN: 'x' });
     await page.goto(path);
@@ -133,6 +133,7 @@ for (const [name, { path, trigger, stalls, press }] of Object.entries(BUSY_CONFI
     await expect(confirm).toBeDisabled();
     for (const key of ['Tab', 'Shift+Tab', 'Escape']) {
       await page.keyboard.press(key);
+      if (scrollsByKeyboard) await tabToConfirm();
       await expect(confirm).toBeFocused();
     }
     await page.keyboard.down('Enter');

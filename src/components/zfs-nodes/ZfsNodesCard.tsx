@@ -6,11 +6,13 @@ import { ZFS_NODES_QUERY_KEY, useZfsNodeNoticeFormatter, useZfsNodes } from '@/h
 import { useToast } from '@/hooks/toastAtom'
 import { removalFailureMessage, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import { connectedMessage, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state'
+import { buildRemovalCommands } from '@/lib/zfs/node-setup-script'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 import { CommandText } from '@/components/shared/CommandText'
 import { AddZfsNodeDialog, SETUP_SCRIPT_DIALOG_CLASS, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
@@ -43,8 +45,10 @@ function outlived(entry: CheckFeedback, node: ZfsNodeSummary | undefined): boole
   return entry.seen !== null && (node.state !== entry.seen.state || node.lastSuccessAt !== entry.seen.lastSuccessAt)
 }
 
+const REMOVAL_COMMANDS = buildRemovalCommands()
+
 export function removeZfsNodeMessage(name: string): string {
-  return `Remove ${name}? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run \`userdel hlm\` there.`
+  return `Remove ${name}? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:`
 }
 
 function NodeRow({
@@ -145,13 +149,15 @@ function RemoveNodeDialog({ node, error, removing, onConfirm, onClose }: { node:
     <ConfirmDialog
       open={node !== null}
       title="Remove ZFS node"
-      description={node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}
+      description={node ? removeZfsNodeMessage(node.name) : ''}
       error={error}
       confirmLabel="Remove"
       busy={removing}
       onConfirm={onConfirm}
       onClose={onClose}
-    />
+    >
+      <CodeBlock title="Removal commands" copyLabel="removal commands" text={REMOVAL_COMMANDS} testId="zfs-removal-commands" />
+    </ConfirmDialog>
   )
 }
 
@@ -160,7 +166,7 @@ export default function ZfsNodesCard() {
   const { showToast } = useToast()
   const { data, isLoading, isError } = useZfsNodes()
   const nodes = data ?? []
-  const formatNotice = useZfsNodeNoticeFormatter()
+  const formatNotice = useZfsNodeNoticeFormatter('hosts-row')
   const [adding, setAdding] = useState(false)
   const [confirming, setConfirming] = useState<ZfsNodeSummary | null>(null)
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
@@ -177,7 +183,7 @@ export default function ZfsNodesCard() {
   const check = useMutation({
     mutationFn: (node: ZfsNodeSummary) => verifyZfsNode({ data: { id: node.id } }),
     onSuccess: (result, node) => {
-      const entry: CheckFeedback = { text: result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure), seen: null }
+      const entry: CheckFeedback = { text: result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure, 'hosts-row'), seen: null }
       setFeedback((prev) => ({ ...prev, [node.id]: entry }))
       void queryClient.refetchQueries({ queryKey: ZFS_NODES_QUERY_KEY }).then(() => {
         const listed = queryClient.getQueryData<ZfsNodeSummary[]>(ZFS_NODES_QUERY_KEY)?.find((candidate) => candidate.id === node.id)

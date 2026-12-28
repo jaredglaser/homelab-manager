@@ -5,8 +5,9 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { withSlowFade } from '@/lib/test/slow-fade'
 import { setupUser } from '@/lib/test/user-event'
-import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
+import type { ZfsNodeSummary, ZfsNoticePlace } from '@/lib/zfs/node-state'
 import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice } from '@/lib/zfs/node-state'
+import { buildRemovalCommands } from '@/lib/zfs/node-setup-script'
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
 import { zfsNodeFormSchema, type ZfsNodeFormValues } from '@/data/zfs/schemas'
@@ -21,8 +22,8 @@ const NODE_REMOVED = 'This node was removed. Close this window and add it again.
 const UNREACHABLE = noticeText({ name: 'pve1', port: 22, state: 'unreachable', lastSuccessAt: null })
 const CHECK_FAILED = "Couldn't check the node. Reload the page and try again."
 
-function noticeText(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>): string {
-  const notice = zfsNodeNotice(node, (ms) => formatNoticeTime(ms, DEFAULT_SETTINGS.general.use12HourTime))
+function noticeText(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>, place: ZfsNoticePlace = 'hosts-row'): string {
+  const notice = zfsNodeNotice(node, (ms) => formatNoticeTime(ms, DEFAULT_SETTINGS.general.use12HourTime), place)
   return (notice ?? '').replaceAll('`', '')
 }
 
@@ -257,7 +258,7 @@ describe('ZfsNodesCard', () => {
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
     await user.click(await screen.findByText('Confirm'))
-    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }))
+    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }, 'dialog'))
   })
 
   it('goes Back from a failed connect to the same setup script, and offers no Back on a node opened from its row', async () => {
@@ -576,9 +577,12 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Remove pve1'))
     expect(screen.getByRole('alertdialog', { name: 'Remove ZFS node' })).toBeDefined()
-    const description = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.")
-    expect(within(description).getByText('userdel hlm').tagName).toBe('CODE')
-    expect(within(description).getByLabelText('Copy userdel hlm')).toBeDefined()
+    expect(screen.getByText("Remove pve1? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:")).toBeDefined()
+    expect(screen.getByTestId('zfs-removal-commands').textContent).toBe(buildRemovalCommands())
+    const writeText = mock(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, writable: true, configurable: true })
+    await user.click(screen.getByRole('button', { name: 'Copy removal commands' }))
+    expect(writeText).toHaveBeenCalledWith(buildRemovalCommands())
     await user.click(screen.getByText('Remove'))
     await waitFor(() => expect(calls.some((call) => call.fn === 'removeZfsNode')).toBe(true))
     expect(calls.find((call) => call.fn === 'removeZfsNode')?.data).toEqual({ id: 1 })

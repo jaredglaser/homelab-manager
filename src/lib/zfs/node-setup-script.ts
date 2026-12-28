@@ -142,6 +142,15 @@ export const SETUP_SCRIPT_MAX_LINE = 100;
 const NOT_ROOT_MESSAGE =
   'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on Ubuntu), then paste it again.';
 
+/** A root shell from a plain su keeps the user's PATH, which has no sbin. */
+const SBIN_ON_PATH = 'PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"\nexport PATH';
+
+const RELOAD_SSHD = `if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
+  systemctl reload ssh
+elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
+  systemctl reload sshd
+else`;
+
 /** One single-quoted sh word written as pieces sh joins back (`'a'\` then `'b'`), so no line passes the limit. */
 function quotedInPieces(prefix: string, text: string, suffix = ''): string {
   if (text.includes("'")) throw new Error('Text for a single-quoted word cannot hold a quote');
@@ -195,8 +204,7 @@ function buildSetupBody(input: SetupScriptInput): string {
 set -eu
 # A root shell from a plain su keeps the user's PATH, which has no sbin,
 # so sshd, useradd and usermod would not be found.
-PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
-export PATH
+${SBIN_ON_PATH}
 # Every file starts private to root and gets its final mode after it is written,
 # so no other user can open it in between.
 umask 077
@@ -257,11 +265,7 @@ fi
 if ! sshd -T -C user=${user},host=localhost,addr=127.0.0.1 | grep -qx 'permittty no'; then
 ${quotedInPieces('  echo ', `sshd does not read /etc/ssh/sshd_config.d, so the ${user} settings do not apply. The key line still limits the key to the two reads.`, ' >&2')}
 fi
-if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
-  systemctl reload ssh
-elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
-  systemctl reload sshd
-else
+${RELOAD_SSHD}
   echo 'Reload sshd to apply the ${user} settings.' >&2
 fi
 
@@ -286,4 +290,64 @@ export const SETUP_SCRIPT_HEREDOC = 'HLM_SETUP';
  */
 export function buildSetupScript(input: SetupScriptInput): string {
   return `sh <<'${SETUP_SCRIPT_HEREDOC}'\n{\n${buildSetupBody(input)}} </dev/null\n${SETUP_SCRIPT_HEREDOC}\n`;
+}
+
+export const REMOVAL_COMMANDS_HEREDOC = 'HLM_REMOVE';
+/** How many times, a second apart, userdel is tried while the user's processes end. */
+const USERDEL_TRIES = 15;
+
+/**
+ * Removes exactly what the setup script installs, and can be run again after it stopped partway.
+ * The key goes first, so the app cannot open a new connection while userdel waits for the old one's processes.
+ */
+export function buildRemovalCommands(): string {
+  const user = ZFS_NODE_USER;
+  const dispatchDir = ZFS_DISPATCH_PATH.slice(0, ZFS_DISPATCH_PATH.lastIndexOf('/'));
+  const libexecDir = dispatchDir.slice(0, dispatchDir.lastIndexOf('/'));
+  return `sh <<'${REMOVAL_COMMANDS_HEREDOC}'
+{
+# homelab-manager: removes what the setup script installed. Run as root.
+set -eu
+${SBIN_ON_PATH}
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+[ "$(id -u)" -eq 0 ] ||
+${quotedInPieces('  fail ', NOT_ROOT_MESSAGE)}
+case "$(getent passwd ${user})" in
+  ''|*:${ZFS_DISPATCH_PATH}) ;;
+  *) fail 'The user ${user} was not created by the setup script, so nothing was removed.' ;;
+esac
+
+# Without the key, the app cannot connect again.
+rm -rf ${ZFS_NODE_HOME}
+
+# End its open connection, then delete the user.
+loginctl terminate-user ${user} 2>/dev/null || true
+tries=0
+while getent passwd ${user} >/dev/null && ! why=$(userdel ${user} 2>&1); do
+  tries=$((tries + 1))
+  if [ "$tries" -ge ${USERDEL_TRIES} ]; then
+    echo "$why" >&2
+${quotedInPieces('    fail ', `The user ${user} was not deleted. If its process is still running, a pool may be hanging. Check zpool status, then paste this again.`)}
+  fi
+  signal=TERM
+  [ "$tries" -lt 5 ] || signal=KILL
+  pkill "-$signal" -u ${user} || true
+  sleep 1
+done
+
+rm -f ${ZFS_SSHD_DROP_IN} \\
+  ${ZFS_SSHD_DROP_IN}.new
+rm -f ${ZFS_DISPATCH_PATH} ${ZFS_DISPATCH_PATH}.new
+rmdir ${dispatchDir} ${libexecDir} 2>/dev/null || true
+${RELOAD_SSHD}
+  echo 'Reload sshd to drop the ${user} settings.' >&2
+fi
+
+echo "The app's access was removed from this node."
+} </dev/null
+${REMOVAL_COMMANDS_HEREDOC}
+`;
 }

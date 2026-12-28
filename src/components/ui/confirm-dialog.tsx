@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: ReactNode;
+  /** Shown under the description and scrolls with it. */
+  children?: ReactNode;
   error?: string | null;
   confirmLabel: string;
   cancelLabel?: string;
@@ -29,6 +31,7 @@ function ConfirmDialog({
   open,
   title,
   description,
+  children,
   error,
   confirmLabel,
   cancelLabel = 'Cancel',
@@ -37,16 +40,23 @@ function ConfirmDialog({
   onConfirm,
   onClose,
 }: Readonly<ConfirmDialogProps>) {
-  const [shown, setShown] = useState({ title, description, error, confirmLabel });
-  if (open && (shown.title !== title || shown.description !== description || shown.error !== error || shown.confirmLabel !== confirmLabel)) {
-    setShown({ title, description, error, confirmLabel });
+  const [shown, setShown] = useState({ title, description, children, error, confirmLabel });
+  if (open && (shown.title !== title || shown.description !== description || shown.children !== children || shown.error !== error || shown.confirmLabel !== confirmLabel)) {
+    setShown({ title, description, children, error, confirmLabel });
   }
 
   return (
     <AlertDialog open={open} busy={busy} yieldToOtherModals={yieldToOtherModals} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <AlertDialogContent ref={ref}>
         <AlertDialogTitle>{shown.title}</AlertDialogTitle>
-        <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+        {shown.children ? (
+          <div className="min-h-0 overflow-y-auto">
+            <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+            <div className="px-6 pb-5">{shown.children}</div>
+          </div>
+        ) : (
+          <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+        )}
         {shown.error && (
           <Alert variant="error" className="mx-6 mb-5 w-auto">
             <AlertDescription>{shown.error}</AlertDescription>

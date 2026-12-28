@@ -14,6 +14,7 @@ import {
   ZFS_STATUS_COMMAND,
   buildAuthorizedKeysLine,
   buildDispatcherScript,
+  buildRemovalCommands,
   buildSetupScript,
   buildPathGuard,
   buildSshdDropIn,
@@ -558,6 +559,117 @@ Match all
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
+    });
+
+    describe('removal commands', () => {
+      const KEY_LINE = 'var/lib/hlm/.ssh/authorized_keys';
+      const OURS = `hlm:x:999:65534::/var/lib/hlm:${ZFS_DISPATCH_PATH}`;
+      const removal = buildRemovalCommands();
+
+      /** The passwd entry is a file in the scratch root, which the userdel stub deletes. */
+      function removalStubs(name: string, overrides: Record<string, string> = {}) {
+        const bodies: Record<string, string> = {
+          ...STUBS,
+          getent: 'cat "$PASSWD" 2>/dev/null || exit 2',
+          loginctl: 'echo "loginctl $*" >> "$LOG"',
+          pkill: 'echo "pkill $*" >> "$LOG"',
+          sleep: 'exit 0',
+          systemctl: 'case "$*" in *is-active*) exit 0 ;; esac\necho "systemctl $*" >> "$LOG"',
+          userdel: 'echo "userdel $*" >> "$LOG"\n/bin/rm "$PASSWD"',
+          ...overrides,
+        };
+        const stubDir = join(dir, name);
+        mkdirSync(stubDir, { recursive: true });
+        for (const [stub, body] of Object.entries(bodies)) writeStub(stubDir, stub, body);
+        return stubDir;
+      }
+
+      function runRemoval(stubDir: string) {
+        const result = Bun.spawnSync(['/bin/sh', '-c', `${scratchScript(removal)}echo '${STILL_OPEN}'\n`], {
+          env: { PATH: `${stubDir}:/usr/bin:/bin`, LOG: log, PASSWD: join(root, 'passwd') },
+        });
+        return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), log: existsSync(log) ? readFileSync(log, 'utf-8') : '' };
+      }
+
+      function filesUnder(path: string): string[] {
+        return [...new Bun.Glob('**/*').scanSync({ cwd: path, dot: true, onlyFiles: false })].filter((file) => !['log', 'passwd'].includes(file)).sort((a, b) => a.localeCompare(b));
+      }
+
+      function setUpNode(passwd = OURS) {
+        freshRoot();
+        const before = filesUnder(root);
+        expect(runPasted(pasted).code).toBe(0);
+        rmSync(log);
+        writeFileSync(join(root, 'passwd'), `${passwd.replace('/usr/local', `${root}/usr/local`)}\n`);
+        return before;
+      }
+
+      test('delete every file the setup script wrote and the user, reload sshd, and can be pasted again', () => {
+        const before = setUpNode();
+        try {
+          const stubDir = removalStubs('stubs-removal');
+          const first = runRemoval(stubDir);
+          expect(first).toEqual({
+            stdout: `The app's access was removed from this node.\n${STILL_OPEN}\n`,
+            stderr: '',
+            log: 'loginctl terminate-user hlm\nuserdel hlm\nsystemctl reload ssh\n',
+          });
+          const kept = ['etc/ssh/sshd_config.d', 'var', 'var/lib'];
+          expect(filesUnder(root)).toEqual([...before.filter((path) => path !== 'usr/local/libexec'), ...kept].sort((a, b) => a.localeCompare(b)));
+          expect(runRemoval(stubDir).stdout).toBe(first.stdout);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('take the key away first, then end the open connection until userdel works', () => {
+        setUpNode();
+        try {
+          const key = join(root, KEY_LINE);
+          const result = runRemoval(removalStubs('stubs-removal-busy', {
+            loginctl: `[ -e ${key} ] && echo "key still there" >> "$LOG"\nexit 1`,
+            userdel: 'echo "userdel $*" >> "$LOG"\n[ "$(grep -c userdel "$LOG")" -ge 7 ] || { echo "user hlm is currently used by process 1" >&2; exit 8; }\n/bin/rm "$PASSWD"',
+          }));
+          expect(result.stderr).toBe('');
+          expect(result.log.split('\n').filter((line) => line.startsWith('pkill'))).toEqual(['TERM', 'TERM', 'TERM', 'TERM', 'KILL', 'KILL'].map((signal) => `pkill -${signal} -u hlm`));
+          expect(result.log).not.toContain('key still there');
+          expect(existsSync(join(root, 'passwd'))).toBe(false);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('stop with a reason when a process of hlm cannot be ended, with the key already gone', () => {
+        setUpNode();
+        try {
+          const result = runRemoval(removalStubs('stubs-removal-stuck', { userdel: 'echo "userdel: user hlm is currently used by process 1" >&2\nexit 8' }));
+          expect(result.stdout).toBe(`${STILL_OPEN}\n`);
+          expect(result.stderr).toBe('userdel: user hlm is currently used by process 1\nThe user hlm was not deleted. If its process is still running, a pool may be hanging. Check zpool status, then paste this again.\n');
+          expect(existsSync(join(root, KEY_LINE))).toBe(false);
+          expect(existsSync(join(root, 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf'))).toBe(true);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test.each([
+        ['a user named hlm the setup script did not create', 'hlm:x:1000:1000::/var/lib/hlm:/bin/bash', {}, 'The user hlm was not created by the setup script, so nothing was removed.\n'],
+        ['a shell that is not root', OURS, { id: 'echo 1000' }, 'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on Ubuntu), then paste it again.\n'],
+      ])('change nothing for %s', (_label, passwd, overrides, stderr) => {
+        setUpNode(passwd);
+        try {
+          const before = filesUnder(root);
+          expect(runRemoval(removalStubs('stubs-removal-refused', overrides))).toEqual({ stdout: `${STILL_OPEN}\n`, stderr, log: '' });
+          expect(filesUnder(root)).toEqual(before);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('fit the line limit and stand word for word in the self-hosting guide', () => {
+        expect(removal.split('\n').filter((line) => line.length > SETUP_SCRIPT_MAX_LINE)).toEqual([]);
+        expect(readFileSync(join(import.meta.dir, '../../../../self-hosting/README.md'), 'utf-8')).toContain(`\`\`\`sh\n${removal}\`\`\`\n`);
+      });
     });
 
     test('writes the longest name and worker address in pieces that fit a line, and the node gets the one key line', () => {
