@@ -1,6 +1,20 @@
 import type { ZFSStatsRow } from '@/types/zfs';
 import { generateActivityMetrics } from '@/lib/mock/patterns';
-import { ZFS_ENTITIES } from '@/lib/mock/entities';
+import { ZFS_ENTITIES, type ZFSEntityDef } from '@/lib/mock/entities';
+
+/** Test hook an e2e script sets: this many copies of the `rust` pool replace the demo's pools. */
+interface MockZfsOverrides {
+  __mockZfsPoolCount?: number;
+}
+
+function mockEntities(): readonly ZFSEntityDef[] {
+  const count = (globalThis as MockZfsOverrides).__mockZfsPoolCount;
+  if (count === undefined) return ZFS_ENTITIES;
+  const template = ZFS_ENTITIES.filter((e) => e.pool === 'rust');
+  return Array.from({ length: count }, (_, i) => `tank${i + 1}`).flatMap((pool) =>
+    template.map((e) => ({ ...e, pool, entity: e.entity.replace('rust', pool) })),
+  );
+}
 
 /**
  * Generate a single ZFS stats snapshot for a given timestamp.
@@ -13,7 +27,7 @@ import { ZFS_ENTITIES } from '@/lib/mock/entities';
 export function generateZFSSnapshot(time: Date): ZFSStatsRow[] {
   const timeMs = time.getTime();
 
-  return ZFS_ENTITIES.map((e) => {
+  return mockEntities().map((e) => {
     // Pool-level key drives the shared activity state - all disks/vdevs in a pool
     // transition together. Per-entity key provides independent noise variation.
     const activityKey = `${e.host}/${e.pool}`;
