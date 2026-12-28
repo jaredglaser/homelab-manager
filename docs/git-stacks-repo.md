@@ -17,7 +17,7 @@ The repo is accessible via Git HTTP smart protocol at:
 http://localhost:3000/api/git/stacks
 ```
 
-Authentication uses per-user git tokens. Generate one in **Settings → Auth Management → Generate Git Token** (available to admins and operators). The token is stored encrypted (JWE, master keyring) in the `git_tokens` table and shown once at creation. Pushes require the token's owner to have the `admin` or `operator` role. Admins see and can revoke every user's token. Operators see and revoke only their own.
+Authentication uses per-user git tokens. Generate one in **Settings → Auth Management → Generate Token** (available to admins and operators). Tokens belong to a signed-in user, so git access does not work with `AUTH_DISABLED=true`. The token is stored encrypted (JWE, master keyring) in the `git_tokens` table and shown once at creation. Pushes require the token's owner to have the `admin` or `operator` role. Admins see and can revoke every user's token. Operators see and revoke only their own.
 
 ### Clone
 
