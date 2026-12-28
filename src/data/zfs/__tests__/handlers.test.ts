@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { NewZfsNode, ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
 import { ZfsNodeNameTakenError } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure, ZfsNodeSummary } from '@/lib/zfs/node-state';
@@ -245,5 +245,13 @@ describe('ZFS node handlers', () => {
     const id = await addNode(d);
     expect(await handleRemoveZfsNode(d, { id })).toEqual({ removed: true });
     expect(await handleRemoveZfsNode(d, { id })).toEqual({ removed: false });
+  });
+
+  test('tells the browser a removal was not saved when the database fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const d = deps();
+    d.repo.remove = () => Promise.reject(new Error('connect ECONNREFUSED'));
+    expect(await handleRemoveZfsNode(d, { id: 1 }).catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
+    errorSpy.mockRestore();
   });
 });

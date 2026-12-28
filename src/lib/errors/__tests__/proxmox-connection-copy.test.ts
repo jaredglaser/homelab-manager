@@ -20,7 +20,6 @@ import {
   PROXMOX_TOKEN_REJECTED_TEST,
   proxmoxAddressError,
   proxmoxAddressTaken,
-  proxmoxRemoveFailed,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
@@ -66,7 +65,6 @@ describe('Proxmox connection copy', () => {
     expect(PROXMOX_INVALID_TOKEN).toBe('Use only letters, digits and symbols, with no spaces.')
     expect(PROXMOX_SAVE_FAILED).toBe("Couldn't save the Proxmox connection. Try again.")
     expect(PROXMOX_TEST_FAILED).toBe("Couldn't run the test. Try again.")
-    expect(proxmoxRemoveFailed('homelab')).toBe("Couldn't remove homelab. Try again.")
   })
 
   it('pins the copy added for one cluster, the secret rule, the token ID format and IPv6', () => {

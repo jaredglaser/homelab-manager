@@ -10,7 +10,7 @@ import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereT
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
 import { zfsNodeFormSchema, type ZfsNodeFormValues } from '@/data/zfs/schemas'
-import { valueRejectedMessage } from '@/lib/errors/server-fn-error-copy'
+import { removalFailureMessage, valueRejectedMessage } from '@/lib/errors/server-fn-error-copy'
 import type { CreateZfsNodeResult, ScanZfsNodeResult, VerifyZfsNodeResult } from '@/data/zfs/handlers'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
 
@@ -644,17 +644,36 @@ describe('ZfsNodesCard', () => {
     expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(NODE_REMOVED)
   })
 
-  it.each([
-    ['verifyZfsNode', 'Check pve1 again', CHECK_FAILED],
-    ['removeZfsNode', 'Remove pve1', "Couldn't remove the node. Reload the page and try again."],
-  ] as const)('toasts a failed %s call', async (fn, label, message) => {
-    failing.add(fn)
+  it('toasts a failed check', async () => {
+    failing.add('verifyZfsNode')
     nodes = [makeNode()]
     await renderCard()
     const user = setupUser()
-    await user.click(await screen.findByLabelText(label))
-    if (fn === 'removeZfsNode') await user.click(screen.getByText('Remove'))
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith(message, 'error'))
+    await user.click(await screen.findByLabelText('Check pve1 again'))
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(CHECK_FAILED, 'error'))
+  })
+
+  it('keeps the remove dialog open with the failure, clears it for another node, and closes once a try works', async () => {
+    failing.add('removeZfsNode')
+    nodes = [makeNode(), makeNode({ id: 2, name: 'pve2' })]
+    await renderCard()
+    const user = setupUser()
+    const remove = async () => await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+    await user.click(await screen.findByLabelText('Remove pve1'))
+    await remove()
+    expect((await within(screen.getByRole('alertdialog')).findByRole('alert')).textContent).toBe(removalFailureMessage(new Error('failed'), 'pve1'))
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await user.click(screen.getByLabelText('Remove pve2'))
+    expect(within(screen.getByRole('alertdialog')).queryByRole('alert')).toBeNull()
+
+    await remove()
+    await within(screen.getByRole('alertdialog')).findByRole('alert')
+    failing.clear()
+    await remove()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(showToast).not.toHaveBeenCalled()
   })
 
   it('says the setup script could not be loaded', async () => {
