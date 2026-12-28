@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
+import { withSlowFade } from '@/lib/test/slow-fade'
 import { setupUser } from '@/lib/test/user-event'
 import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
 import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice } from '@/lib/zfs/node-state'
@@ -33,6 +34,7 @@ function formMessage(field: keyof ZfsNodeFormValues, value: string): string {
 }
 
 const dialogContent = () => document.querySelector<HTMLElement>('[data-slot="dialog-content"]')!
+const currentStep = () => document.querySelector('[aria-current="step"] [data-slot="stepper-label"]')?.textContent
 
 function expectHostKeyLayout(confirm: HTMLElement, name: string) {
   const parts = [...confirm.children].map((child) => child.textContent)
@@ -154,18 +156,25 @@ describe('ZfsNodesCard', () => {
     await renderCard()
     const user = setupUser()
     await user.click(await screen.findByText('Add ZFS node'))
+    const labels = Array.from(document.querySelectorAll('[data-slot="stepper-label"]'), (label) => label.textContent)
+    expect(labels).toEqual(['Node', 'Setup script', 'Connect'])
+    expect(currentStep()).toBe('Node')
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDefined()
     await user.type(screen.getByLabelText('Name'), 'pve1')
     await user.type(screen.getByLabelText('Address'), '192.168.1.10')
     await user.type(screen.getByLabelText('Worker address (optional)'), '192.168.1.5')
     await user.click(screen.getByText('Next'))
 
     expect((await screen.findByTestId('zfs-setup-intro')).textContent).toBe(setupScriptIntro('pve1'))
+    expect(currentStep()).toBe('Setup script')
     expect(screen.getByTestId('zfs-setup-script').textContent).toBe('#!/bin/sh\necho setup\n')
     expect(dialogContent().className).toContain('w-fit')
     expect(calls.find((call) => call.fn === 'createZfsNode')?.data).toEqual({ name: 'pve1', address: '192.168.1.10', port: 22, allowedFrom: '192.168.1.5' })
 
     await user.click(screen.getByText('I ran it, connect'))
     expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
+    expect(currentStep()).toBe('Connect')
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDefined()
     expect(dialogContent().className).toContain('max-w-2xl')
     expect(dialogContent().className).not.toContain('w-fit')
     await user.click(screen.getByText('Confirm'))
@@ -251,6 +260,55 @@ describe('ZfsNodesCard', () => {
     expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }))
   })
 
+  it('goes Back from a failed connect to the same setup script, and offers no Back on a node opened from its row', async () => {
+    scanResult = { ok: false, failure: 'no_ed25519_key' }
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve2')
+    await user.type(screen.getByLabelText('Address'), 'pve2.lan')
+    await user.click(screen.getByText('Next'))
+    const script = (await screen.findByTestId('zfs-setup-script')).textContent
+    await user.click(screen.getByText('I ran it, connect'))
+    await screen.findByTestId('zfs-node-verify-failure')
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    expect((await screen.findByTestId('zfs-setup-script')).textContent).toBe(script)
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    await screen.findByTestId('zfs-node-verify-failure')
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+  })
+
+  it('keeps Back, Close and Connect in the row, disabled, while it connects', async () => {
+    hanging.add('scanZfsNodeHostKey')
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    await user.click(await screen.findByText('I ran it, connect'))
+    await waitFor(() => {
+      for (const name of ['Back', 'Close', 'Connect']) expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled).toBe(true)
+    })
+  })
+
+  it.each([
+    ['Try again', 'scanZfsNodeHostKey'],
+    ['Confirm', 'confirmZfsNodeHostKey'],
+  ])('keeps %s in the row, disabled, while its call runs', async (label, fn) => {
+    if (label === 'Try again') scanResult = { ok: false, failure: 'unreachable' }
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: label })
+    hanging.add(fn)
+    await user.click(button)
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: label }).disabled).toBe(true))
+  })
+
   it('shows the command in a connect-step failure as code the user can copy', async () => {
     scanResult = { ok: false, failure: 'no_ed25519_key' }
     await renderCard()
@@ -284,6 +342,26 @@ describe('ZfsNodesCard', () => {
     await user.click(await screen.findByLabelText('Confirm host key of pve1'))
     expectHostKeyLayout(await screen.findByTestId('zfs-host-key-confirm'), 'pve1')
     expect(dialogContent().className).toContain('max-w-2xl')
+    expect(document.querySelector('[data-slot="stepper"]')).toBeNull()
+  })
+
+  it('keeps its title and shows no stepper while the Confirm key dialog fades out', async () => {
+    nodes = [makeNode({ state: 'pending', hostKeyFingerprint: null, lastSuccessAt: null })]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Confirm host key of pve1'))
+    await screen.findByTestId('zfs-host-key-confirm')
+    const popup = dialogContent()
+    const title = () => popup.querySelector('[data-slot="dialog-title"]')?.textContent
+    expect(title()).toBe("Confirm pve1's host key")
+    await withSlowFade(async (fadedOut) => {
+      await user.click(screen.getByRole('button', { name: 'Close' }))
+      await waitFor(() => expect(popup.hasAttribute('data-closed')).toBe(true))
+      expect(title()).toBe("Confirm pve1's host key")
+      expect(popup.querySelector('[data-slot="stepper"]')).toBeNull()
+      fadedOut()
+      await waitFor(() => expect(document.contains(popup)).toBe(false))
+    })
   })
 
   it('copies exactly the setup script the box shows', async () => {
@@ -351,7 +429,6 @@ describe('ZfsNodesCard', () => {
     await user.click(await screen.findByText('Confirm'))
     await screen.findByTestId('zfs-node-connected')
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Done' }))
     await waitFor(() => expect(screen.queryByTestId('zfs-node-connected')).toBeNull())
 
@@ -360,7 +437,7 @@ describe('ZfsNodesCard', () => {
     expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('')
   })
 
-  it('opens without the last refusal after a taken name and Cancel', async () => {
+  it('opens without the last refusal after a taken name and Close', async () => {
     createResult = { ok: false, code: 'name_taken' }
     await renderCard()
     const user = setupUser()
@@ -369,7 +446,7 @@ describe('ZfsNodesCard', () => {
     await user.type(screen.getByLabelText('Address'), 'pve1.lan')
     await user.click(screen.getByText('Next'))
     await screen.findByText(NAME_TAKEN)
-    await user.click(screen.getByText('Cancel'))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByLabelText('Name')).toBeNull())
 
     await user.click(screen.getByText('Add ZFS node'))
@@ -498,6 +575,7 @@ describe('ZfsNodesCard', () => {
     await renderCard()
     const user = setupUser()
     await user.click(await screen.findByLabelText('Remove pve1'))
+    expect(screen.getByRole('alertdialog', { name: 'Remove ZFS node' })).toBeDefined()
     const description = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.")
     expect(within(description).getByText('userdel hlm').tagName).toBe('CODE')
     expect(within(description).getByLabelText('Copy userdel hlm')).toBeDefined()

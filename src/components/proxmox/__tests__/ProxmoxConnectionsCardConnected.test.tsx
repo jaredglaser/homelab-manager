@@ -113,7 +113,7 @@ describe('ProxmoxConnectionsCard', () => {
       renderCard()
       const user = setupUser()
       await user.click(await screen.findByRole('button', { name: 'Remove homelab' }))
-      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }))
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
 
       await waitFor(() => expect(showToast).toHaveBeenCalledWith("Couldn't remove homelab. Try again.", 'error'))
     } finally {

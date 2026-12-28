@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test'
 import { seedSession } from '@/lib/test/session'
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
@@ -51,8 +51,10 @@ function deferred<T>() {
   return { promise, settle: (value: T) => act(async () => { resolve(value); await promise }) }
 }
 
+const currentStep = () => document.querySelector('[aria-current="step"] [data-slot="stepper-label"]')?.textContent
+
 async function enterHostName(user: TestUser, value = 'dev-machine') {
-  await user.type(screen.getByLabelText('Host Name'), value)
+  await user.type(screen.getByLabelText('Host name'), value)
 }
 
 beforeEach(() => {
@@ -66,9 +68,9 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
-    it('shows the Host Name field on the Host step', () => {
+    it('shows the Host name field on the Host step', () => {
       render(<AddHostWizard {...makeProps()} />)
-      expect(screen.getByLabelText('Host Name')).toBeDefined()
+      expect(screen.getByLabelText('Host name')).toBeDefined()
     })
 
     it('offers no capability checkboxes, and points ZFS to the Hosts page', () => {
@@ -83,13 +85,11 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(false)
     })
 
-    it('shows stepper with correct steps', () => {
+    it('shows the four steps in the stepper, with Host as the current one', () => {
       render(<AddHostWizard {...makeProps()} />)
-      expect(screen.getByText('Host')).toBeDefined()
-      expect(screen.getByText('Compose File')).toBeDefined()
-      expect(screen.getByText('Configuration')).toBeDefined()
-      expect(screen.getByText('Verify Connection')).toBeDefined()
-      expect(screen.queryByText('ZFS Setup')).toBeNull()
+      const labels = Array.from(document.querySelectorAll('[data-slot="stepper-label"]'), (label) => label.textContent)
+      expect(labels).toEqual(['Host', 'Compose file', 'Configuration', 'Verify connection'])
+      expect(currentStep()).toBe('Host')
     })
   })
 
@@ -104,18 +104,21 @@ describe('AddHostWizard', () => {
       await enterHostName(user)
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-compose')).toBeDefined()
+      expect(currentStep()).toBe('Compose file')
       expect(actions()).toEqual(['Back', 'Close', 'Next'])
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-env')).toBeDefined()
+      expect(currentStep()).toBe('Configuration')
       expect(actions()).toEqual(['Back', 'Close', 'Next'])
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByTestId('step-verify')).toBeDefined()
-      expect(actions()).toEqual(['Back', 'Close', 'Verify Connection'])
+      expect(currentStep()).toBe('Verify connection')
+      expect(actions()).toEqual(['Back', 'Close', 'Verify connection'])
       view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
-      expect(actions()).toEqual(['Close', 'Verifying…'])
+      expect(actions()).toEqual(['Back', 'Close', 'Verifying…'])
     })
 
-    it('advances from Host to Compose File when Next is clicked', async () => {
+    it('advances from Host to Compose file when Next is clicked', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -123,7 +126,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-compose')).toBeDefined()
     })
 
-    it('advances from Host to Compose File when Next is activated from the keyboard', async () => {
+    it('advances from Host to Compose file when Next is activated from the keyboard', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -131,7 +134,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-compose')).toBeDefined()
     })
 
-    it('creates the pending host when entering the Compose File step', async () => {
+    it('creates the pending host when entering the Compose file step', async () => {
       const user = setupUser()
       const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
@@ -166,7 +169,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-host-name')).toBeDefined()
     })
 
-    it('advances to Configuration from Compose File', async () => {
+    it('advances to Configuration from Compose file', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -177,7 +180,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-env')).toBeDefined()
     })
 
-    it('advances to Verify Connection from Configuration', async () => {
+    it('advances to Verify connection from Configuration', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -188,7 +191,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByTestId('step-verify')).toBeDefined()
     })
 
-    it('does not show Next button on Verify Connection step', async () => {
+    it('does not show Next button on Verify connection step', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
@@ -199,7 +202,7 @@ describe('AddHostWizard', () => {
     })
   })
 
-  describe('Verify Connection step', () => {
+  describe('Verify connection step', () => {
     async function navigateToVerify(user: TestUser, name = 'dev-machine') {
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user, name)
@@ -217,23 +220,23 @@ describe('AddHostWizard', () => {
       expect(port.value).toBe('9090')
     })
 
-    it('Verify Connection is on with the host empty, and pressing it asks for the host', async () => {
+    it('Verify connection is on with the host empty, and pressing it asks for the host', async () => {
       const user = setupUser()
       await navigateToVerify(user)
-      const btn = screen.getByRole('button', { name: 'Verify Connection' })
+      const btn = screen.getByRole('button', { name: 'Verify connection' })
       expect(btn.hasAttribute('disabled')).toBe(false)
       await user.click(btn)
       expect((await screen.findByRole('alert')).textContent).toBe('Enter the host name or IP address of the agent.')
       expect(document.activeElement).toBe(screen.getByLabelText('Agent host or IP'))
     })
 
-    it.each(['99999', 'abc'])('asks for a valid port when Verify Connection is pressed with %p', async (port) => {
+    it.each(['99999', 'abc'])('asks for a valid port when Verify connection is pressed with %p', async (port) => {
       const user = setupUser()
       await navigateToVerify(user)
       await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
       await user.clear(screen.getByLabelText('Agent port'))
       await user.type(screen.getByLabelText('Agent port'), port)
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await user.click(screen.getByRole('button', { name: 'Verify connection' }))
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a port from 1 to 65535.')
     })
 
@@ -248,7 +251,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Next' }).hasAttribute('disabled')).toBe(true)
     })
 
-    it('composes a plain-HTTP URL from the host and port when Verify Connection is clicked', async () => {
+    it('composes a plain-HTTP URL from the host and port when Verify connection is clicked', async () => {
       const user = setupUser()
       const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
@@ -259,12 +262,12 @@ describe('AddHostWizard', () => {
       await user.type(screen.getByLabelText('Agent host or IP'), '  192.168.1.10  ')
       await user.clear(screen.getByLabelText('Agent port'))
       await user.type(screen.getByLabelText('Agent port'), '9191')
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await user.click(screen.getByRole('button', { name: 'Verify connection' }))
       expect(onVerify).toHaveBeenCalledTimes(1)
       expect(onVerify).toHaveBeenCalledWith(1, 'http://192.168.1.10:9191')
     })
 
-    it('calls onVerify when Verify Connection is activated from the keyboard', async () => {
+    it('calls onVerify when Verify connection is activated from the keyboard', async () => {
       const user = setupUser()
       const onVerify = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ onVerify })} />)
@@ -273,7 +276,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
-      await activateWithKey(user, screen.getByRole('button', { name: 'Verify Connection' }), ' ')
+      await activateWithKey(user, screen.getByRole('button', { name: 'Verify connection' }), ' ')
       expect(onVerify).toHaveBeenCalledWith(1, 'http://192.168.1.10:9090')
     })
 
@@ -287,8 +290,8 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       // A doubled [[ is user-event keyboard escaping for a literal bracket.
       await user.type(screen.getByLabelText('Agent host or IP'), '[[2001:db8::1]')
-      expect(screen.getByRole('button', { name: 'Verify Connection' }).hasAttribute('disabled')).toBe(false)
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      expect(screen.getByRole('button', { name: 'Verify connection' }).hasAttribute('disabled')).toBe(false)
+      await user.click(screen.getByRole('button', { name: 'Verify connection' }))
       expect(onVerify).toHaveBeenCalledWith(1, 'http://[2001:db8::1]:9090')
     })
 
@@ -301,7 +304,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.type(screen.getByLabelText('Agent host or IP'), '2001:db8::1')
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await user.click(screen.getByRole('button', { name: 'Verify connection' }))
       expect(onVerify).not.toHaveBeenCalled()
     })
 
@@ -315,7 +318,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       // A scheme typed into the host field is rejected as an invalid hostname.
       await user.type(screen.getByLabelText('Agent host or IP'), 'https://192.168.1.10')
-      await user.click(screen.getByRole('button', { name: 'Verify Connection' }))
+      await user.click(screen.getByRole('button', { name: 'Verify connection' }))
       expect(onVerify).not.toHaveBeenCalled()
     })
 
@@ -335,7 +338,7 @@ describe('AddHostWizard', () => {
       expect(onVerify).not.toHaveBeenCalled()
     })
 
-    it('shows a Verifying loading state, one Close, no Back and the line that the run carries on while provisioning', async () => {
+    it('shows a Verifying loading state, one Close, Back disabled and the line that the run carries on while provisioning', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
       await enterHostName(user)
@@ -343,9 +346,9 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByRole('button', { name: 'Verifying…' }).hasAttribute('disabled')).toBe(true)
-      expect(screen.queryByRole('button', { name: 'Verify Connection' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Verify connection' })).toBeNull()
       expect(screen.getAllByRole('button', { name: 'Close' }).length).toBe(1)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
       expect(VERIFY_KEEPS_RUNNING_MESSAGE).toBe(
         "Verification keeps running if you close this. The result shows on this host's row under Docker hosts.",
       )
@@ -382,7 +385,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
-      expect(screen.queryByRole('button', { name: 'Verify Connection' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Verify connection' })).toBeNull()
       expect(screen.getByText(/TLS provisioning failed/)).toBeDefined()
     })
 
@@ -391,7 +394,7 @@ describe('AddHostWizard', () => {
       await navigateToVerify(user)
       expect(screen.getByTestId('step-verify')).toBeDefined()
       expect(screen.queryByRole('button', { name: 'Re-run provisioning' })).toBeNull()
-      expect(screen.getByRole('button', { name: 'Verify Connection' })).toBeDefined()
+      expect(screen.getByRole('button', { name: 'Verify connection' })).toBeDefined()
     })
   })
 
@@ -492,7 +495,7 @@ describe('AddHostWizard', () => {
             provisionError: {
               message: 'No pinned certificate for this host.',
               retryUseless: true,
-              docAnchor: 'agent-tls-recovery-the-manager-lost-it',
+              docAnchor: 'some-section',
             },
           })}
         />,
@@ -503,7 +506,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('No pinned certificate for this host.')).toBeDefined()
       expect(screen.getByRole('link', { name: 'TLS recovery steps' }).getAttribute('href')).toBe(
-        'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#agent-tls-recovery-the-manager-lost-it',
+        'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#some-section',
       )
     })
 
@@ -530,7 +533,7 @@ describe('AddHostWizard', () => {
       expect(onClose).toHaveBeenCalledTimes(1)
     })
 
-    it('stays enabled while a verification runs, and Back is hidden', async () => {
+    it('stays enabled while a verification runs, and Back is disabled', async () => {
       const user = setupUser()
       const onClose = mock(() => undefined)
       const view = render(<AddHostWizard {...makeProps({ onClose })} />)
@@ -539,14 +542,14 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       await user.click(screen.getByRole('button', { name: 'Next' }))
       view.rerender(<AddHostWizard {...makeProps({ onClose, isProvisioning: true })} />)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
       await user.click(screen.getByRole('button', { name: 'Close' }))
       expect(onClose).toHaveBeenCalledTimes(1)
     })
   })
 
   describe('finishing a half-set-up host', () => {
-    it('opens on the Compose File step with that host\'s files, and creates nothing', async () => {
+    it('opens on the Compose file step with that host\'s files, and creates nothing', async () => {
       const user = setupUser()
       const onCreateHost = mock(() => Promise.resolve(null))
       render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine', onCreateHost })} />)
@@ -569,13 +572,13 @@ describe('AddHostWizard', () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ resumeName: 'dev-machine' })} />)
       await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
+      expect(screen.getByLabelText<HTMLInputElement>('Host name').value).toBe('dev-machine')
     })
   })
 
   describe('input validation', () => {
     const nextButton = () => screen.getByRole('button', { name: 'Next' })
-    const verifyButton = () => screen.getByRole('button', { name: 'Verify Connection' })
+    const verifyButton = () => screen.getByRole('button', { name: 'Verify connection' })
 
     async function advanceToVerify(user: TestUser) {
       await user.click(nextButton())
@@ -594,7 +597,7 @@ describe('AddHostWizard', () => {
       expect(screen.queryByRole('alert')).toBeNull()
       await user.click(nextButton())
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
-      expect(document.activeElement).toBe(screen.getByLabelText('Host Name'))
+      expect(document.activeElement).toBe(screen.getByLabelText('Host name'))
       expect(screen.getByTestId('step-host-name')).toBeDefined()
       expect(onCreateHost).not.toHaveBeenCalled()
     })
@@ -603,10 +606,10 @@ describe('AddHostWizard', () => {
       const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await user.type(screen.getByLabelText('Host Name'), '   {Enter}')
+      await user.type(screen.getByLabelText('Host name'), '   {Enter}')
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
       expect(onCreateHost).not.toHaveBeenCalled()
-      await user.type(screen.getByLabelText('Host Name'), 'dev-box{Enter}')
+      await user.type(screen.getByLabelText('Host name'), 'dev-box{Enter}')
       await waitFor(() => expect(onCreateHost).toHaveBeenCalledWith('dev-box', { docker: true }))
     })
 
@@ -615,7 +618,7 @@ describe('AddHostWizard', () => {
       render(<AddHostWizard {...makeProps()} />)
       await user.click(nextButton())
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
-      const input = screen.getByLabelText('Host Name')
+      const input = screen.getByLabelText('Host name')
       await user.type(input, 'dev-box')
       await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
       expect(document.activeElement).toBe(input)
@@ -625,11 +628,11 @@ describe('AddHostWizard', () => {
       const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await user.type(screen.getByLabelText('Host Name'), value)
+      await user.type(screen.getByLabelText('Host name'), value)
       expect(screen.queryByRole('alert')).toBeNull()
       await user.tab()
       expect((await screen.findByRole('alert')).textContent).toBe(HOST_NAME_CHARACTERS_MESSAGE)
-      expect(screen.getByLabelText('Host Name').getAttribute('aria-invalid')).toBe('true')
+      expect(screen.getByLabelText('Host name').getAttribute('aria-invalid')).toBe('true')
       await user.click(nextButton())
       expect(onCreateHost).not.toHaveBeenCalled()
       expect(screen.getByTestId('step-host-name')).toBeDefined()
@@ -638,7 +641,7 @@ describe('AddHostWizard', () => {
     it('updates the message live once the field has been left', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
-      const input = screen.getByLabelText('Host Name')
+      const input = screen.getByLabelText('Host name')
       await user.type(input, 'my host')
       await user.tab()
       await screen.findByText(HOST_NAME_CHARACTERS_MESSAGE)
@@ -652,7 +655,7 @@ describe('AddHostWizard', () => {
     it('rejects a host name longer than the server allows', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
-      await user.click(screen.getByLabelText('Host Name'))
+      await user.click(screen.getByLabelText('Host name'))
       await user.paste('x'.repeat(101))
       await user.tab()
       expect((await screen.findByRole('alert')).textContent).toBe('Use 100 characters or fewer.')
@@ -662,7 +665,7 @@ describe('AddHostWizard', () => {
       const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      const input = screen.getByLabelText('Host Name')
+      const input = screen.getByLabelText('Host name')
       expect(document.activeElement).not.toBe(input)
       fireEvent.change(input, { target: { value: 'my host' } })
       expect(screen.queryByRole('alert')).toBeNull()
@@ -678,7 +681,7 @@ describe('AddHostWizard', () => {
       const onCreateHost = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onCreateHost })} />)
-      await user.type(screen.getByLabelText('Host Name'), '  dev-box  ')
+      await user.type(screen.getByLabelText('Host name'), '  dev-box  ')
       await user.tab()
       expect(screen.queryByRole('alert')).toBeNull()
       await user.click(nextButton())
@@ -695,7 +698,7 @@ describe('AddHostWizard', () => {
       expect(screen.queryByTestId('step-host-name')).toBeNull()
       await create.settle(TAKEN)
       expect((await screen.findByRole('alert')).textContent).toBe('A host with this name already exists. Choose another name.')
-      const input = screen.getByLabelText<HTMLInputElement>('Host Name')
+      const input = screen.getByLabelText<HTMLInputElement>('Host name')
       expect(screen.getByTestId('step-host-name')).toBeDefined()
       expect(input.value).toBe('dev-box')
       expect(input.getAttribute('aria-invalid')).toBe('true')
@@ -752,7 +755,7 @@ describe('AddHostWizard', () => {
       expect(onCreateHost).toHaveBeenCalledTimes(1)
     })
 
-    it('sends one verify when Verify Connection is pressed twice and Enter is hit before the first settles', async () => {
+    it('sends one verify when Verify connection is pressed twice and Enter is hit before the first settles', async () => {
       const verify = deferred<ServerFailureCopy | null>()
       const onVerify = mock(() => verify.promise)
       const user = setupUser()
@@ -787,7 +790,7 @@ describe('AddHostWizard', () => {
     it('asks for a host name when the field is left empty', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
-      await user.click(screen.getByLabelText('Host Name'))
+      await user.click(screen.getByLabelText('Host name'))
       await user.tab()
       expect((await screen.findByRole('alert')).textContent).toBe('Enter a name for this host.')
     })
@@ -808,7 +811,7 @@ describe('AddHostWizard', () => {
       expect(onVerify).not.toHaveBeenCalled()
     })
 
-    it('shows both agent messages from Verify Connection and clears them as they are fixed', async () => {
+    it('shows both agent messages from Verify connection and clears them as they are fixed', async () => {
       const onVerify = mock(() => Promise.resolve(null))
       const user = setupUser()
       render(<AddHostWizard {...makeProps({ onVerify })} />)
@@ -856,7 +859,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByLabelText<HTMLInputElement>('Agent host or IP').value).toBe('http://nas')
       expect(screen.getByLabelText<HTMLInputElement>('Agent port').value).toBe('91')
       for (let i = 0; i < 3; i++) await user.click(screen.getByRole('button', { name: 'Back' }))
-      expect(screen.getByLabelText<HTMLInputElement>('Host Name').value).toBe('dev-machine')
+      expect(screen.getByLabelText<HTMLInputElement>('Host name').value).toBe('dev-machine')
     })
 
     it('keeps Next disabled on the Compose step until the keypair exists, even when nothing is in flight', async () => {
@@ -868,14 +871,14 @@ describe('AddHostWizard', () => {
       expect(nextButton().hasAttribute('disabled')).toBe(true)
     })
 
-    it('hides Back while provisioning', async () => {
+    it('disables Back while provisioning', async () => {
       const user = setupUser()
       const view = render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)
       await advanceToVerify(user)
       expect(screen.getByRole('button', { name: 'Back' })).toBeDefined()
       view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Back' }).hasAttribute('disabled')).toBe(true)
     })
 
     async function verifyWith(host: string, port = '9090') {
@@ -914,7 +917,7 @@ describe('AddHostWizard', () => {
       expect(onVerify).toHaveBeenCalledWith(1, `http://${host}:9090`)
     })
 
-    it('keeps Verify Connection disabled and calls nothing once the pending host is gone', async () => {
+    it('keeps Verify connection disabled and calls nothing once the pending host is gone', async () => {
       const user = setupUser()
       const onVerify = mock(() => Promise.resolve(null))
       const view = render(<AddHostWizard {...makeProps({ onVerify })} />)
@@ -952,6 +955,28 @@ describe('AddHostWizard', () => {
         await advanceToVerify(user)
         return view
       }
+
+      it('scrolls each new failure into view, and not one already shown when a run ends', async () => {
+        const user = setupUser()
+        const scrollIntoView = spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => Promise.resolve() as unknown as undefined)
+        try {
+          const view = await openFailedVerify(user, mock(() => Promise.resolve(null)))
+          expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]])
+          expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('alert'))
+
+          await user.type(screen.getByLabelText('Agent host or IP'), '192.168.1.10')
+          expect(scrollIntoView).toHaveBeenCalledTimes(1)
+          view.rerender(<AddHostWizard {...makeProps({ isProvisioning: true })} />)
+          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
+          expect(scrollIntoView).toHaveBeenCalledTimes(2)
+
+          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure, isProvisioning: true })} />)
+          view.rerender(<AddHostWizard {...makeProps({ provisionError: failure })} />)
+          expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        } finally {
+          scrollIntoView.mockRestore()
+        }
+      })
 
       it('calls onVerify with the composed URL when clicked', async () => {
         const user = setupUser()
@@ -1036,7 +1061,7 @@ describe('AddHostWizard', () => {
   })
 
   describe('compose/env error fallbacks', () => {
-    it('shows docker-compose.yml in the Compose File step', async () => {
+    it('shows docker-compose.yml in the Compose file step', async () => {
       const user = setupUser()
       render(<AddHostWizard {...makeProps()} />)
       await enterHostName(user)

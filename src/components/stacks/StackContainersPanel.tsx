@@ -15,7 +15,7 @@ import { dedupeWildcardPorts, formatMountSource, formatPortMapping } from '@/com
 import ContainerLogViewer from '@/components/docker/ContainerLogViewer';
 import ContainerTerminal from '@/components/docker/ContainerTerminal';
 import ShellSelect from '@/components/docker/ShellSelect';
-import UnsavedChangesDialog from '@/components/stacks/UnsavedChangesDialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import ImageUpdateDialog from '@/components/stacks/ImageUpdateDialog';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
 
@@ -115,7 +115,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           onClick={() => trigger('start', { scope: 'stack' })}
           aria-label="Start"
         >
-          {activeKey === 'stack:start' ? <Spinner className="size-3 text-current" /> : <Play size={13} />}
+          {activeKey === 'stack:start' ? <Spinner className="size-3" /> : <Play size={13} />}
           Start
         </Button>
         <Button
@@ -126,7 +126,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           onClick={() => trigger('stop', { scope: 'stack' })}
           aria-label="Stop"
         >
-          {activeKey === 'stack:stop' ? <Spinner className="size-3 text-current" /> : <Square size={13} />}
+          {activeKey === 'stack:stop' ? <Spinner className="size-3" /> : <Square size={13} />}
           Stop
         </Button>
         <Button
@@ -137,7 +137,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           onClick={() => trigger('restart', { scope: 'stack' })}
           aria-label="Restart"
         >
-          {activeKey === 'stack:restart' ? <Spinner className="size-3 text-current" /> : <RotateCcw size={13} />}
+          {activeKey === 'stack:restart' ? <Spinner className="size-3" /> : <RotateCcw size={13} />}
           Restart
         </Button>
         <Button
@@ -148,7 +148,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           onClick={() => setRecreateConfirmOpen(true)}
           aria-label="Recreate"
         >
-          {isDeploying ? <Spinner className="size-3 text-current" /> : <RotateCw size={13} />}
+          {isDeploying ? <Spinner className="size-3" /> : <RotateCw size={13} />}
           Recreate
         </Button>
         <Button
@@ -159,7 +159,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
           onClick={() => checkMutation.mutate()}
           aria-label="Check for updates"
         >
-          {checkMutation.isPending ? <Spinner className="size-3 text-current" /> : <RefreshCw size={13} />}
+          {checkMutation.isPending ? <Spinner className="size-3" /> : <RefreshCw size={13} />}
           Check for updates
         </Button>
       </div>
@@ -234,17 +234,17 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
         />
       )}
 
-      <UnsavedChangesDialog
+      <ConfirmDialog
         open={recreateConfirmOpen}
         onConfirm={() => {
           setRecreateConfirmOpen(false);
           onRecreate();
         }}
-        onCancel={() => setRecreateConfirmOpen(false)}
+        onClose={() => setRecreateConfirmOpen(false)}
         title={`Recreate ${stackName}?`}
         description="Recreates all containers in this stack from the current images, even if their configuration is unchanged, and removes any containers with the same name even if they belong to other compose projects."
         confirmLabel="Recreate now"
-        cancelLabel="Cancel"
+        busy={false}
       />
     </div>
   );

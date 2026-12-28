@@ -91,5 +91,5 @@ test('an admin can open Edit host', async ({ page }) => {
   const edit = page.getByRole('button', { name: 'Edit homeserver', exact: true });
   await expect(edit).not.toHaveAttribute('aria-disabled', 'true');
   await edit.click();
-  await expect(page.getByRole('dialog', { name: 'Edit Host' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Edit host' })).toBeVisible();
 });
