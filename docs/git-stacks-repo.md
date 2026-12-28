@@ -63,7 +63,7 @@ stacks:
     autoDeploy: false
 ```
 
-Keep every stack that is already listed. A stack that is missing from this file disappears from the app, while its containers keep running. If you remove the last stack, write `stacks: {}` again.
+Keep every stack that is already listed. A stack that is missing from this file is no longer one of your stacks in the app, but its containers keep running. The Stacks page then shows it as **Untracked**. If you remove the last stack, write `stacks: {}` again.
 
 4. Commit and push:
 
@@ -95,8 +95,17 @@ The file accepts no other keys.
 
 A push that changes only `manifest.yaml` does not deploy anything.
 
-- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting, and later pushes for that stack wait behind it. **Approve** starts the waiting deploy. The newest push follows after it, and with `autoDeploy: false` it needs its own **Approve**.
-- **`host`:** after the push, open the stack and press **Deploy** to start it on the new host. The containers on the old host keep running, so press **Teardown** before you change the host. If you already changed it, use **Tear down on host** next to the old copy, which the Stacks page lists as **Untracked**. The old copy stays in that list after either teardown, because its compose file stays on the old host. Volumes are not moved to the new host.
+A new `autoDeploy` value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting, and later pushes for that stack wait behind it. **Approve** starts the waiting deploy. The newest push follows after it, and with `autoDeploy: false` it needs its own **Approve**.
+
+To move a stack to another host:
+
+1. In the stack's **Deploys** tab, approve or reject a deploy that is waiting. After the move the app no longer shows it.
+2. Press **Teardown**. Otherwise the containers on the old host keep running.
+3. Change `host` in `manifest.yaml` and push.
+4. Reload the stack's page and check that the new host is shown next to the stack's name. A page that was open during the push still deploys to the old host.
+5. Press **Deploy**.
+
+Volumes are not moved. The Stacks page lists the old copy as **Untracked**, also after a teardown, because its compose file stays on the old host. If you skipped step 2, press **Tear down on host** there. That saves the old compose file as a commit in this repo, so run `git pull` before your next push.
 
 ## Environment Variables
 
@@ -128,11 +137,11 @@ Ensure the web server is running and reachable.
 Check that the stack is listed in `manifest.yaml` under `stacks:`, and that you pushed to the `main` branch.
 
 **Stacks page says "Failed to load stacks" after a push**
-`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, a `stacks:` with nothing under it, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again. That push does not deploy the stacks from the broken push, so open each of them and press **Deploy**.
+`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, a `stacks:` with nothing under it, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again. That push does not deploy the stacks from the broken push, so reload the page, open each of them and press **Deploy**.
 
 **Push succeeds but stack doesn't deploy**
 Check these in order:
 
 1. The push changed a file in the stack's directory. A change to `manifest.yaml` alone does not deploy.
 2. The stack's **Deploys** tab. A deploy with **Pending approval** waits for **Approve**, and a failed one shows its log.
-3. The `host` value is the name of a Docker host on the Hosts page. With an unknown name the push leaves no entry in **Deploys**, but the Stacks page says "Host is not managed or is not Docker-capable" under **Stack Drift**. Correct the name, push, then open the stack and press **Deploy**.
+3. The `host` value is the name of a Docker host on the Hosts page. With an unknown name the push leaves no entry in **Deploys**, but after a reload the Stacks page says "Host is not managed or is not Docker-capable" under **Stack Drift**. Correct the name, push, reload the stack's page and press **Deploy**.
