@@ -11,6 +11,12 @@ describe('CommandText', () => {
     expect(screen.getByLabelText('Copy zpool status')).toBeDefined()
   })
 
+  it('leaves out the copy buttons where the text only names something', () => {
+    const { container } = render(<CommandText text="Check `OIDC_ISSUER_URL`." copyable={false} />)
+    expect(container.querySelector('code')?.textContent).toBe('OIDC_ISSUER_URL')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('renders as one element, so a grid parent such as an alert keeps the sentence in one line of text', () => {
     const { container } = render(<p><CommandText text="Check `zpool status` on the node." /></p>)
     expect(container.querySelector('p')?.childNodes).toHaveLength(1)

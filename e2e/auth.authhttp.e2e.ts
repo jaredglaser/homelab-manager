@@ -24,4 +24,7 @@ test('a user in no mapped group is sent to /denied without a session', async ({ 
   expect(await findSetCookie(callback, 'session')).toBeUndefined();
   expect(await sessionCountForEmail(emailOf('denied'))).toBe(0);
   await expect(page.getByText("You don't have access to this application")).toBeVisible();
+
+  await page.getByRole('link', { name: 'Sign in with another account' }).click();
+  await expect(page.getByRole('button', { name: 'Use a different account' })).toBeVisible();
 });

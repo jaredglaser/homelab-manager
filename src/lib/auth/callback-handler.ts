@@ -1,6 +1,13 @@
 import type { OidcTokens, Role, RoleMappingConfig } from '@/lib/auth/types';
 import type { UserRow } from '@/lib/database/repositories/user-repository';
 import { buildSessionCookie } from '@/lib/auth/session-cookie';
+import {
+  cleanForLog,
+  noMatchingGroupLog,
+  SignInFailure,
+  signInFailedResponse,
+} from '@/lib/auth/sign-in-failure';
+import { z } from 'zod';
 
 export interface CallbackOidcClient {
   exchangeCode(code: string, codeVerifier: string): Promise<OidcTokens>;
@@ -41,6 +48,9 @@ export interface CallbackHandlerDeps {
 export const CLEAR_STATE_COOKIE =
   'oidc_state=; HttpOnly; SameSite=Lax; Path=/api/auth; Max-Age=0';
 
+const stateCookieSchema = z.object({ state: z.string(), nonce: z.string(), codeVerifier: z.string().min(1) });
+
+/** Throws when the sign-in fails, and only then: nobody gets a session unless this returns the redirect to the app. */
 export async function handleCallback(
   deps: CallbackHandlerDeps,
   code: string,
@@ -51,23 +61,18 @@ export async function handleCallback(
 ): Promise<Response> {
   const stateMatch = /(?:^|;\s*)oidc_state=([^;]*)/.exec(cookieHeader);
   if (!stateMatch) {
-    return new Response('Missing state cookie', { status: 400 });
+    throw new SignInFailure('sign_in_expired', 'Missing state cookie');
   }
 
-  let storedState: { state: string; nonce: string; codeVerifier: string };
+  let storedState: z.infer<typeof stateCookieSchema>;
   try {
-    storedState = JSON.parse(decodeURIComponent(stateMatch[1]));
+    storedState = stateCookieSchema.parse(JSON.parse(decodeURIComponent(stateMatch[1])));
   } catch {
-    return new Response('Invalid state cookie', { status: 400 });
+    throw new SignInFailure('sign_in_expired', 'Invalid state cookie');
   }
 
   if (state !== storedState.state) {
-    return new Response('State mismatch', { status: 400 });
-  }
-
-  // PKCE: the token exchange must replay the verifier the login handler stored
-  if (typeof storedState.codeVerifier !== 'string' || !storedState.codeVerifier) {
-    return new Response('State cookie missing code verifier', { status: 400 });
+    throw new SignInFailure('sign_in_expired', 'State mismatch');
   }
 
   const tokens = await deps.oidcClient.exchangeCode(code, storedState.codeVerifier);
@@ -77,35 +82,31 @@ export async function handleCallback(
 
   // Signature verification (issuer, audience, alg pinned to the discovery document)
   // must happen before the nonce check, otherwise the nonce binds to a forgeable payload.
-  let idTokenClaims: Record<string, unknown>;
-  try {
-    idTokenClaims = await deps.oidcClient.verifyIdToken(tokens.idToken);
-  } catch (err) {
-    console.error('[auth/callback] ID token verification failed:', err);
-    return new Response('ID token verification failed', { status: 401 });
-  }
+  const idTokenClaims = await deps.oidcClient.verifyIdToken(tokens.idToken);
 
   if (idTokenClaims.nonce !== storedState.nonce) {
-    return new Response('Nonce mismatch', { status: 400 });
+    throw new SignInFailure('unexpected', 'Nonce mismatch');
   }
 
   const subject = idTokenClaims.sub;
   if (typeof subject !== 'string' || !subject) {
-    return new Response('ID token missing required "sub" claim', { status: 400 });
+    throw new SignInFailure('unexpected', 'ID token missing required "sub" claim');
   }
   const email = idTokenClaims.email;
   if (typeof email !== 'string' || !email) {
-    return new Response('ID token missing required "email" claim', { status: 400 });
+    throw new SignInFailure('unexpected', 'ID token missing required "email" claim');
   }
 
   const idTokenGroups = Array.isArray(idTokenClaims.groups)
-    ? (idTokenClaims.groups as string[])
+    ? idTokenClaims.groups.filter((group): group is string => typeof group === 'string')
     : [];
   const allGroups = [...new Set([...userinfoGroups, ...idTokenGroups])];
 
   const role = deps.mapGroupsToRole(allGroups, deps.roleMapping);
 
   if (!role) {
+    const { admin, operator, viewer } = deps.roleMapping;
+    console.warn(noMatchingGroupLog(allGroups, [admin, operator, viewer]));
     return new Response(null, {
       status: 302,
       headers: {
@@ -164,7 +165,13 @@ export async function callbackGetHandler({
     const state = url.searchParams.get('state');
 
     if (!code || !state) {
-      return new Response('Missing code or state', { status: 400 });
+      const providerError = url.searchParams.get('error');
+      throw new SignInFailure(
+        'unexpected',
+        providerError
+          ? `The sign-in provider answered with the error ${cleanForLog(providerError, 100)}`
+          : 'Missing code or state',
+      );
     }
 
     const config = loadAuthConfig();
@@ -197,7 +204,7 @@ export async function callbackGetHandler({
 
     const isSecure = config.redirectUri.startsWith('https://');
 
-    return handleCallback(
+    return await handleCallback(
       {
         oidcClient: oidc,
         mapGroupsToRole,
@@ -214,10 +221,6 @@ export async function callbackGetHandler({
       userAgent,
     );
   } catch (err) {
-    console.error('[auth/callback] Unhandled error during callback:', err);
-    return new Response(null, {
-      status: 302,
-      headers: { Location: '/login?error=callback_failed' },
-    });
+    return signInFailedResponse('auth/callback', err);
   }
 }

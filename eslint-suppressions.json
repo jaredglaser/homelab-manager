@@ -1487,7 +1487,7 @@
   },
   "src/lib/auth/__tests__/oidc-client.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 15
+      "count": 14
     },
     "@typescript-eslint/no-base-to-string": {
       "count": 8
@@ -1518,14 +1518,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    }
-  },
-  "src/lib/auth/callback-handler.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
     }
   },
   "src/lib/auth/logout-handler.ts": {

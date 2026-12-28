@@ -1,4 +1,5 @@
-import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { describe, it, expect, mock, afterEach, beforeEach, spyOn } from 'bun:test';
+import { errors as joseErrors } from 'jose';
 import {
   handleCallback,
   CLEAR_STATE_COOKIE,
@@ -6,6 +7,9 @@ import {
 } from '@/lib/auth/callback-handler';
 import type { CallbackHandlerDeps } from '@/lib/auth/callback-handler';
 import { buildSessionCookie } from '@/lib/auth/session-cookie';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
+import type { SignInFailureReason } from '@/lib/auth/sign-in-failure';
+import { mapGroupsToRole } from '@/lib/auth/role-mapper';
 import type { OidcTokens, Role } from '@/lib/auth/types';
 import type { UserRow } from '@/lib/database/repositories/user-repository';
 
@@ -89,199 +93,91 @@ function validCookieHeader(): string {
 }
 
 describe('handleCallback', () => {
-  describe('request validation', () => {
-    it('returns 400 when state cookie is missing', async () => {
-      const deps = makeDeps();
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        '',
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('Missing state cookie');
+  describe('refused sign-ins', () => {
+    const withClaims = (overrides: Record<string, unknown>) =>
+      makeOidcClient({ verifyIdToken: mock(async () => makeIdTokenClaims(overrides)) });
+    const cookieWithoutVerifier = `oidc_state=${encodeURIComponent(JSON.stringify({ state: validState, nonce: validNonce }))}`;
+
+    const cases: {
+      name: string;
+      reason: SignInFailureReason;
+      state?: string;
+      cookie?: string;
+      oidcClient?: CallbackHandlerDeps['oidcClient'];
+    }[] = [
+      { name: 'the state cookie has expired', reason: 'sign_in_expired', cookie: '' },
+      { name: 'the state cookie is not valid JSON', reason: 'sign_in_expired', cookie: 'oidc_state=%7Bnot-valid-json%7D' },
+      { name: 'the state cookie holds JSON of another shape', reason: 'sign_in_expired', cookie: 'oidc_state=null' },
+      { name: 'the state cookie lacks a PKCE code verifier', reason: 'sign_in_expired', cookie: cookieWithoutVerifier },
+      { name: 'the state is forged or from an earlier tab', reason: 'sign_in_expired', state: 'different-state' },
+      { name: 'the nonce differs', reason: 'unexpected', oidcClient: withClaims({ nonce: 'wrong-nonce' }) },
+      { name: 'the nonce is missing', reason: 'unexpected', oidcClient: withClaims({ nonce: undefined }) },
+      { name: 'the sub claim is missing', reason: 'unexpected', oidcClient: withClaims({ sub: undefined }) },
+      { name: 'the sub claim is empty', reason: 'unexpected', oidcClient: withClaims({ sub: '' }) },
+      { name: 'the email claim is missing', reason: 'unexpected', oidcClient: withClaims({ email: undefined }) },
+      { name: 'the email claim is empty', reason: 'unexpected', oidcClient: withClaims({ email: '' }) },
+    ];
+
+    it.each(cases)('signs nobody in when $name', async ({ reason, state, cookie, oidcClient }) => {
+      const deps = makeDeps(oidcClient && { oidcClient });
+
+      const failure = await handleCallback(
+        deps, 'auth-code', state ?? validState, cookie ?? validCookieHeader(), null, null,
+      ).catch((err: unknown) => err);
+
+      expect(failure).toBeInstanceOf(SignInFailure);
+      expect((failure as SignInFailure).reason).toBe(reason);
+      expect(deps.userRepo.upsertFromOidc).not.toHaveBeenCalled();
+      expect(deps.sessionManager.createSession).not.toHaveBeenCalled();
+      if (reason === 'sign_in_expired') expect(deps.oidcClient.exchangeCode).not.toHaveBeenCalled();
     });
 
-    it('returns 400 when state cookie is not valid JSON', async () => {
-      const deps = makeDeps();
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        'oidc_state=%7Bnot-valid-json%7D',
-        null,
-        null,
+    it('signs nobody in when the ID token is not verified', async () => {
+      const refusal = new Error('signature verification failed');
+      const deps = makeDeps({ oidcClient: makeOidcClient({ verifyIdToken: mock(() => Promise.reject(refusal)) }) });
+
+      const failure = await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null).catch(
+        (err: unknown) => err,
       );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('Invalid state cookie');
+      expect(failure).toBe(refusal);
+      expect(deps.userRepo.upsertFromOidc).not.toHaveBeenCalled();
+      expect(deps.sessionManager.createSession).not.toHaveBeenCalled();
     });
 
-    it('returns 400 when state parameter does not match cookie', async () => {
-      const deps = makeDeps();
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        'different-state',
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('State mismatch');
-    });
-
-    it('extracts state cookie correctly when multiple cookies are present', async () => {
-      const deps = makeDeps();
-      const cookieHeader = `other=value; oidc_state=${encodedStateParam(validState, validNonce)}; another=abc`;
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        cookieHeader,
-        null,
-        null,
-      );
-      // Valid state — should not be a 400
-      expect(response.status).not.toBe(400);
-    });
-
-    it('returns 400 when state cookie lacks a PKCE code verifier', async () => {
-      const deps = makeDeps();
-      const cookieHeader = `oidc_state=${encodeURIComponent(JSON.stringify({ state: validState, nonce: validNonce }))}`;
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        cookieHeader,
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('State cookie missing code verifier');
-      expect(deps.oidcClient.exchangeCode).not.toHaveBeenCalled();
-    });
-
-    it('returns 401 when ID token signature verification fails', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => {
-            throw new Error('signature verification failed');
-          }),
-        }),
-      });
-      const originalConsoleError = console.error;
-      console.error = () => {};
-      try {
-        const response = await handleCallback(
-          deps,
-          'auth-code',
-          validState,
-          validCookieHeader(),
-          null,
-          null,
-        );
-        expect(response.status).toBe(401);
-        expect(await response.text()).toBe('ID token verification failed');
-        expect(deps.sessionManager.createSession).not.toHaveBeenCalled();
-      } finally {
-        console.error = originalConsoleError;
-      }
-    });
-
-    it('returns 400 when id_token nonce does not match stored nonce', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => makeIdTokenClaims({ nonce: 'wrong-nonce' })),
-        }),
-      });
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('Nonce mismatch');
-    });
-
-    it('returns 400 when id_token is missing sub claim', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => makeIdTokenClaims({ sub: undefined })),
-        }),
-      });
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('ID token missing required "sub" claim');
-    });
-
-    it('returns 400 when id_token has empty sub claim', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => makeIdTokenClaims({ sub: '' })),
-        }),
-      });
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('ID token missing required "sub" claim');
-    });
-
-    it('returns 400 when id_token is missing email claim', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => makeIdTokenClaims({ email: undefined })),
-        }),
-      });
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('ID token missing required "email" claim');
-    });
-
-    it('returns 400 when id_token has empty email claim', async () => {
-      const deps = makeDeps({
-        oidcClient: makeOidcClient({
-          verifyIdToken: mock(async () => makeIdTokenClaims({ email: '' })),
-        }),
-      });
-      const response = await handleCallback(
-        deps,
-        'auth-code',
-        validState,
-        validCookieHeader(),
-        null,
-        null,
-      );
-      expect(response.status).toBe(400);
-      expect(await response.text()).toBe('ID token missing required "email" claim');
+    it('finds the state cookie among other cookies', async () => {
+      const cookieHeader = `other=value; ${validCookieHeader()}; another=abc`;
+      const response = await handleCallback(makeDeps(), 'auth-code', validState, cookieHeader, null, null);
+      expect(response.headers.get('Location')).toBe('/');
     });
   });
 
   describe('role mapping', () => {
+    let warn: ReturnType<typeof spyOn<Console, 'warn'>>;
+    beforeEach(() => {
+      warn = spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => warn.mockRestore());
+
+    it('logs the groups that arrived and the expected ones, without the e-mail address or a token', async () => {
+      const deps = makeDeps({
+        mapGroupsToRole,
+        oidcClient: makeOidcClient({
+          getUserGroups: mock(async () => ['homelab_admins']),
+          verifyIdToken: mock(async () => makeIdTokenClaims({ groups: ['homelab_admins', { not: 'a name' }] })),
+        }),
+      });
+      await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null);
+      expect(warn.mock.calls).toEqual([[
+        'Sign-in refused: no matching group. Received: homelab_admins. Expected one of: homelab-admins, homelab-operators, homelab-viewers.',
+      ]]);
+    });
+
+    it('does not call sessionManager when role is null', async () => {
+      const deps = makeDeps({ mapGroupsToRole: mock(() => null) });
+      await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null);
+      expect(deps.sessionManager.createSession).not.toHaveBeenCalled();
+    });
+
     it('redirects to /denied when no role maps to user groups', async () => {
       const deps = makeDeps({
         mapGroupsToRole: mock(() => null),
@@ -330,12 +226,6 @@ describe('handleCallback', () => {
       );
       expect(response.status).toBe(302);
       expect(response.headers.get('Location')).toBe('/');
-    });
-
-    it('does not call sessionManager when role is null', async () => {
-      const deps = makeDeps({ mapGroupsToRole: mock(() => null) });
-      await handleCallback(deps, 'auth-code', validState, validCookieHeader(), null, null);
-      expect(deps.sessionManager.createSession).not.toHaveBeenCalled();
     });
 
     it('calls sessionManager.createSession on successful auth', async () => {
@@ -522,8 +412,18 @@ function makeRouteRequest(url: string): Request {
 
 describe('callbackGetHandler', () => {
   const originalEnv = { ...process.env };
+  let logged: ReturnType<typeof spyOn<Console, 'error'>>;
+
+  beforeEach(() => {
+    logged = spyOn(console, 'error').mockImplementation(() => {});
+    delete process.env.AUTH_DISABLED;
+    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
+    process.env.OIDC_CLIENT_ID = 'homelab-manager';
+    process.env.OIDC_REDIRECT_URI = 'https://homelab.example.com/api/auth/callback';
+  });
 
   afterEach(() => {
+    logged.mockRestore();
     process.env = { ...originalEnv };
   });
 
@@ -534,111 +434,132 @@ describe('callbackGetHandler', () => {
     expect(response.headers.get('Location')).toBe('/');
   });
 
-  it('returns 400 when code is missing from query params', async () => {
-    delete process.env.AUTH_DISABLED;
-    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
-    process.env.OIDC_CLIENT_ID = 'homelab-manager';
-    process.env.OIDC_REDIRECT_URI = 'http://localhost:3000/api/auth/callback';
-    const response = await callbackGetHandler({ request: makeRouteRequest('http://localhost/api/auth/callback?state=xyz') });
-    expect(response.status).toBe(400);
+  it.each(['state=xyz', 'code=abc'])('returns to the sign-in page when the answer holds only %s', async (query) => {
+    const response = await callbackGetHandler({ request: makeRouteRequest(`http://localhost/api/auth/callback?${query}`) });
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('/login?error=unexpected');
   });
 
-  it('returns 400 when state is missing from query params', async () => {
-    delete process.env.AUTH_DISABLED;
-    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
-    process.env.OIDC_CLIENT_ID = 'homelab-manager';
-    process.env.OIDC_REDIRECT_URI = 'http://localhost:3000/api/auth/callback';
-    const response = await callbackGetHandler({ request: makeRouteRequest('http://localhost/api/auth/callback?code=abc') });
-    expect(response.status).toBe(400);
+  it("logs the provider's own error on one line", async () => {
+    const response = await callbackGetHandler({
+      request: makeRouteRequest('http://localhost/api/auth/callback?state=xyz&error=access_denied%0AForged%20line'),
+    });
+    expect(response.headers.get('Location')).toBe('/login?error=unexpected');
+    expect(logged.mock.calls).toEqual([
+      ['[auth/callback] Sign-in failed: The sign-in provider answered with the error access_denied Forged line'],
+    ]);
   });
 
-  it('redirects to /login?error=callback_failed when an unhandled error occurs', async () => {
-    // Auth required (AUTH_DISABLED unset), code+state present, but OIDC vars missing -> loadAuthConfig throws -> caught
-    delete process.env.AUTH_DISABLED;
+  it('returns to the sign-in page when the OIDC settings do not load', async () => {
     delete process.env.OIDC_ISSUER_URL;
-    delete process.env.OIDC_CLIENT_ID;
-    delete process.env.OIDC_REDIRECT_URI;
-    const originalConsoleError = console.error;
-    console.error = () => {};
-    try {
-      const response = await callbackGetHandler({ request: makeRouteRequest('http://localhost/api/auth/callback?code=abc&state=xyz') });
-      expect(response.status).toBe(302);
-      expect(response.headers.get('Location')).toBe('/login?error=callback_failed');
-    } finally {
-      console.error = originalConsoleError;
-    }
-  });
-});
-
-describe('callbackGetHandler with OIDC configured', () => {
-  const originalEnv = { ...process.env };
-
-  afterEach(() => {
-    process.env = { ...originalEnv };
+    const response = await callbackGetHandler({ request: makeRouteRequest('http://localhost/api/auth/callback?code=abc&state=xyz') });
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location')).toBe('/login?error=unexpected');
   });
 
-  it('signs the user in through the configured OIDC client, user store and session manager', async () => {
-    delete process.env.AUTH_DISABLED;
-    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
-    process.env.OIDC_CLIENT_ID = 'homelab-manager';
-    process.env.OIDC_REDIRECT_URI = 'https://homelab.example.com/api/auth/callback';
-
+  describe('with an answer from the provider', () => {
     const oidcConfigs: unknown[] = [];
-    const oidc = makeOidcClient({ getUserGroups: mock(() => Promise.resolve(['homelab-operators'])) });
-    const pool = { tag: 'pool' };
     const repoPools: unknown[] = [];
+    const pool = { tag: 'pool' };
+    let oidc: CallbackHandlerDeps['oidcClient'];
     const upsertFromOidc = mock(() => Promise.resolve(makeUser({ id: 7, role: 'operator' })));
     const createSession = mock(() => Promise.resolve('raw-session-token-xyz'));
 
-    void mock.module('@/lib/auth/oidc-client', () => ({
-      OidcClient: function OidcClient(config: unknown) {
-        oidcConfigs.push(config);
-        return oidc;
-      },
-    }));
-    void mock.module('@/lib/auth/oidc-secrets', () => ({ getOidcClientSecret: () => Promise.resolve('secret-from-store') }));
-    void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
-    }));
-    void mock.module('@/lib/database/repositories/user-repository', () => ({
-      UserRepository: function UserRepository(p: unknown) {
-        repoPools.push(p);
-        return { upsertFromOidc };
-      },
-    }));
-    void mock.module('@/lib/auth/session-manager', () => ({ buildSessionManager: () => Promise.resolve({ createSession }) }));
-
-    const headers: Record<string, string> = {
-      cookie: validCookieHeader(),
-      'x-forwarded-for': '203.0.113.7, 10.0.0.1',
-      'user-agent': 'test-agent',
-    };
-    // Happy-DOM's Request and Headers drop the `cookie` header, so the handler gets a request object of its own.
-    const request = {
-      url: `https://homelab.example.com/api/auth/callback?code=auth-code&state=${validState}`,
-      headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
-    } as unknown as Request;
-    const response = await callbackGetHandler({ request });
-
-    expect(response.status).toBe(302);
-    expect(response.headers.get('Location')).toBe('/');
-    expect(oidcConfigs).toEqual([
-      {
-        issuerUrl: 'https://pocketid.example.com',
-        clientId: 'homelab-manager',
-        clientSecret: 'secret-from-store',
-        redirectUri: 'https://homelab.example.com/api/auth/callback',
-      },
-    ]);
-    expect(oidc.exchangeCode).toHaveBeenCalledWith('auth-code', validCodeVerifier);
-    expect(repoPools).toEqual([pool]);
-    expect(upsertFromOidc).toHaveBeenCalledWith({
-      oidcSubject: 'sub-123',
-      email: 'alice@example.com',
-      name: 'Alice',
-      role: 'operator',
-      groups: ['homelab-operators'],
+    beforeEach(() => {
+      oidcConfigs.length = 0;
+      repoPools.length = 0;
+      upsertFromOidc.mockClear();
+      createSession.mockClear();
+      void mock.module('@/lib/auth/oidc-client', () => ({
+        OidcClient: function OidcClient(config: unknown) {
+          oidcConfigs.push(config);
+          return oidc;
+        },
+      }));
+      void mock.module('@/lib/auth/oidc-secrets', () => ({ getOidcClientSecret: () => Promise.resolve('secret-from-store') }));
+      void mock.module('@/lib/clients/database-client', () => ({
+        databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+      }));
+      void mock.module('@/lib/database/repositories/user-repository', () => ({
+        UserRepository: function UserRepository(p: unknown) {
+          repoPools.push(p);
+          return { upsertFromOidc };
+        },
+      }));
+      void mock.module('@/lib/auth/session-manager', () => ({ buildSessionManager: () => Promise.resolve({ createSession }) }));
     });
-    expect(createSession).toHaveBeenCalledWith(7, makeTokens().idToken, '203.0.113.7', 'test-agent');
+
+    function answer(state = validState): Promise<Response> {
+      const headers: Record<string, string> = {
+        cookie: validCookieHeader(),
+        'x-forwarded-for': '203.0.113.7, 10.0.0.1',
+        'user-agent': 'test-agent',
+      };
+      // Happy-DOM's Request and Headers drop the `cookie` header, so the handler gets a request object of its own.
+      return callbackGetHandler({
+        request: {
+          url: `https://homelab.example.com/api/auth/callback?code=auth-code&state=${state}`,
+          headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+        } as unknown as Request,
+      });
+    }
+
+    it('signs the user in through the configured OIDC client, user store and session manager', async () => {
+      oidc = makeOidcClient({ getUserGroups: mock(() => Promise.resolve(['homelab-operators'])) });
+      const response = await answer();
+
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe('/');
+      expect(oidcConfigs).toEqual([
+        {
+          issuerUrl: 'https://pocketid.example.com',
+          clientId: 'homelab-manager',
+          clientSecret: 'secret-from-store',
+          redirectUri: 'https://homelab.example.com/api/auth/callback',
+        },
+      ]);
+      expect(oidc.exchangeCode).toHaveBeenCalledWith('auth-code', validCodeVerifier);
+      expect(repoPools).toEqual([pool]);
+      expect(upsertFromOidc).toHaveBeenCalledWith({
+        oidcSubject: 'sub-123',
+        email: 'alice@example.com',
+        name: 'Alice',
+        role: 'operator',
+        groups: ['homelab-operators'],
+      });
+      expect(createSession).toHaveBeenCalledWith(7, makeTokens().idToken, '203.0.113.7', 'test-agent');
+    });
+
+    it('returns to the sign-in page with the reason when the provider refuses the client', async () => {
+      oidc = makeOidcClient({
+        exchangeCode: mock(() => Promise.reject(new SignInFailure('client_refused', 'refused'))),
+      });
+      const response = await answer();
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe('/login?error=client_refused');
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('returns to the sign-in page when the sign-in was started again in another tab', async () => {
+      oidc = makeOidcClient();
+      const response = await answer('state-of-the-first-tab');
+      expect(response.status).toBe(302);
+      expect(response.headers.get('Location')).toBe('/login?error=sign_in_expired');
+      expect(createSession).not.toHaveBeenCalled();
+    });
+
+    it('logs why an ID token was refused, without its claims', async () => {
+      oidc = makeOidcClient({
+        verifyIdToken: mock(() =>
+          Promise.reject(new joseErrors.JWTClaimValidationFailed('unexpected "iss" claim value', makeIdTokenClaims(), 'iss')),
+        ),
+      });
+      const response = await answer();
+      expect(response.headers.get('Location')).toBe('/login?error=unexpected');
+      expect(createSession).not.toHaveBeenCalled();
+      const log = logged.mock.calls.flat().map((arg) => Bun.inspect(arg)).join('\n');
+      expect(log).toContain('claim value');
+      expect(log).not.toContain('alice@example.com');
+    });
   });
 });
