@@ -323,7 +323,7 @@ Test connection runs from the web server. The worker connects on its own, and th
 
 Removing a cluster stops its collection within a few seconds. The stats already collected are kept, and retention drops them on its usual schedule.
 
-> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data. A token with **Privilege Separation** has no access until you give the role to the token itself: **Datacenter > Permissions > Add > API Token Permission**, with path `/`.
+> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data. A token with **Privilege Separation** has no access until you give the role to the token itself: **Datacenter > Permissions > Add > API Token Permission**, with path `/`. The token's user needs the role on `/` too, unless it is `root@pam`.
 
 > **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster on the Hosts page, under Proxmox clusters, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
 
