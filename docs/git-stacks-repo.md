@@ -37,7 +37,7 @@ git clone http://x:<your-git-token>@localhost:3000/api/git/stacks ~/stacks
 
 ### Adding a Stack
 
-1. Clone the repo (see above). In a clone you already have, run `git pull` first: changes made in the app are commits in this repo too, and without them your push is rejected
+1. Clone the repo (see above). In a clone you already have, run `git pull` first: changes made in the app are commits in this repo too, and without them your push is rejected. If you have already committed, run `git pull --rebase` instead
 2. Create a directory for your stack and add a compose file:
 
 ```bash
@@ -107,7 +107,7 @@ To move a stack to another host:
 4. Reload the stack's page and check that the new host is shown next to the stack's name. A page that was open during the push still deploys to the old host.
 5. Press **Deploy**.
 
-Volumes are not moved. The Stacks page lists the old copy as **Untracked**, also after a teardown, because its compose file stays on the old host. If you skipped step 2, press **Tear down on host** there. That saves the old compose file as a commit in this repo, so run `git pull` before your next push.
+Volumes are not moved. The Stacks page lists the old copy as **Untracked**, also after a teardown, because its compose file stays on the old host. If you skipped step 2, press **Tear down on host** there. That saves the old compose file as a commit in this repo, so run `git pull` before your next push. The old copy stays listed as **Untracked** after that too, although nothing runs there any more.
 
 ## Environment Variables
 
