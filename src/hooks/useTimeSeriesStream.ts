@@ -124,6 +124,7 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
       return; // caller will retry on the next interval / visibility event
     }
     const rows = channelRef.current.revive ? channelRef.current.revive(raw) : raw as TRow[];
+    setPreloadError(null);
     const now = Date.now();
     lastRefreshRef.current = now;
     if (rows.length === 0) return;
@@ -245,10 +246,9 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
   });
 
   useEffect(() => {
-    if (!hasData) return;
     const id = setInterval(markStale, STALE_CHECK_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [hasData, markStale]);
+  }, [markStale]);
 
   useLayoutEffect(clearStale, [sortedRows, clearStale]);
 

@@ -78,6 +78,32 @@ describe('LiveStateTracker', () => {
     expect(tracker.getSettled()).toBe('lost');
   });
 
+  it('takes back a working connection after a sleep, before the first tick, until a frame came after it', () => {
+    tracker.setLive();
+    seconds(10);
+    expect(tracker.getSettled()).toBe('live');
+
+    setSystemTime(new Date(Date.now() + 41_000));
+    expect(tracker.getSettled()).toBeNull();
+    seconds(15);
+    expect(tracker.getSettled()).toBeNull();
+    tracker.setLive();
+    seconds(1);
+    expect(tracker.getSettled()).toBe('live');
+  });
+
+  it('reports silence only when no frame came for 25 seconds', () => {
+    const onSilent = mock(() => {});
+    tracker = new LiveStateTracker(onSilent);
+    tracker.setLive();
+    seconds(24);
+    tracker.setLive();
+    seconds(24);
+    expect(onSilent).not.toHaveBeenCalled();
+    seconds(1);
+    expect(onSilent).toHaveBeenCalledTimes(1);
+  });
+
   it('tells listeners only about changes, until they unsubscribe', () => {
     const listener = mock(() => {});
     const unsubscribe = tracker.subscribe(listener);

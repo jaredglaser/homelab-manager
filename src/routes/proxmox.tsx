@@ -9,11 +9,11 @@ import ProxmoxHostView from '@/components/proxmox/ProxmoxHostView'
 import { IntervalToggle } from '@/components/proxmox/ProxmoxIntervalToggle'
 import { UpdateIndicator } from '@/components/proxmox/ProxmoxUpdateIndicator'
 import {
+  PROXMOX_NUMBERS_UNREADABLE,
   ProxmoxNoticeList,
   proxmoxDataExpected,
   proxmoxStateNotices,
 } from '@/components/proxmox/ProxmoxNotices'
-import { LIVE_CONNECTION_LOST } from '@/components/shared/LiveConnectionNotice'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
 import { PROXMOX_PRELOAD_KEY, PRELOAD_STALE_TIME, preloadProxmoxStats } from '@/lib/constants/preload-queries'
 import { buildProxmoxOverview, proxmoxEntityKey } from '@/lib/utils/proxmox-overview-builder'
@@ -129,7 +129,8 @@ function ProxmoxContent({ onOverviewChange }: Readonly<ProxmoxContentProps>) {
     if (overview !== null) dataOnScreen = true
     else if (preloadStatus === 'error' || (preloadStatus === 'success' && initialData.length === 0)) dataOnScreen = false
     const fromState = proxmoxStateNotices(collectorState, use12HourTime, dataOnScreen)
-    return onlyThisStreamFailed ? [{ key: 'live-connection', text: LIVE_CONNECTION_LOST }, ...fromState] : fromState
+    const isSetUp = collectorState?.connections.length !== 0
+    return onlyThisStreamFailed && isSetUp ? [{ key: 'numbers', text: PROXMOX_NUMBERS_UNREADABLE }, ...fromState] : fromState
   }, [collectorState, use12HourTime, overview, preloadStatus, initialData, onlyThisStreamFailed])
 
   return (

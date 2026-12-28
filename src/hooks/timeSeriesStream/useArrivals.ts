@@ -11,7 +11,7 @@ interface Arrival {
 interface UseArrivalsResult<TRow> {
   /** Entities with no new row for `STALE_THRESHOLD_MS`. Keeps its reference until the membership changes. */
   staleEntities: ReadonlySet<string>;
-  /** True when no entity had a new row for `STALE_THRESHOLD_MS`. */
+  /** True when no entity had a new row for `STALE_THRESHOLD_MS`. Without any row, the time since the page opened counts. */
   isStale: boolean;
   recordLive: (rows: TRow[]) => void;
   recordHistory: (rows: TRow[]) => void;
@@ -31,6 +31,7 @@ const NONE: ReadonlySet<string> = new Set();
 export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRow>>): UseArrivalsResult<TRow> {
   const arrivalsRef = useRef<Map<string, Arrival>>(new Map());
   const lastArrivalRef = useRef(0);
+  const [openedAt] = useState(() => Date.now());
   const [staleEntities, setStaleEntities] = useState<ReadonlySet<string>>(NONE);
   const [isStale, setIsStale] = useState(false);
 
@@ -62,10 +63,10 @@ export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRo
   }, [record]);
 
   const markStale = useCallback(() => {
-    if (lastArrivalRef.current > 0 && isOld(lastArrivalRef.current)) setIsStale(true);
+    if (isOld(lastArrivalRef.current || openedAt)) setIsStale(true);
     const old = [...arrivalsRef.current].filter(([, { arrivedAt }]) => isOld(arrivedAt)).map(([id]) => id);
     setStaleEntities((prev) => (old.every((id) => prev.has(id)) ? prev : new Set([...prev, ...old])));
-  }, []);
+  }, [openedAt]);
 
   const clearStale = useCallback(() => {
     if (!isOld(lastArrivalRef.current)) setIsStale(false);

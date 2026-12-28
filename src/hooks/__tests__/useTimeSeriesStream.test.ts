@@ -627,6 +627,19 @@ describe('useTimeSeriesStream periodic refresh', () => {
     expect(preloadFn.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('forgets a failed preload once a refresh works, also when that brings no rows', async () => {
+    const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+    let works = false;
+    const preloadFn = () => works ? Promise.resolve<TestRow[]>([]) : Promise.reject(new Error('Failed to fetch'));
+    const { result } = renderHook(() => useTimeSeriesStream({ channel: testChannel, preloadFn, ...defaultOpts }));
+    await waitFor(() => { expect(result.current.error?.message).toBe('Failed to fetch'); });
+
+    works = true;
+    act(() => { fakeMux.setStatus({ connected: true, error: null }); });
+    await waitFor(() => { expect(result.current.error).toBeNull(); });
+    consoleError.mockRestore();
+  });
+
   it('doRefresh silently ignores errors', async () => {
     let callCount = 0;
     const preloadFn = mock(() => {
@@ -780,6 +793,16 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
     const result = renderStream(seed, () => seed);
     await run(7, ['b']);
     expect([...result.current.staleEntities]).toEqual(['a']);
+  });
+
+  it('turns stale 30 seconds after the page opened when no row ever came', async () => {
+    const result = renderStream([]);
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+    await run(12, []);
+    expect(result.current.isStale).toBe(true);
+    await run(2, ['a']);
+    expect(result.current.isStale).toBe(false);
   });
 
   it('marks nothing when the browser clock runs a minute ahead of the row times', async () => {

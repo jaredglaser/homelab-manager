@@ -14,6 +14,7 @@ import { generateZFSSnapshot } from '@/lib/mock/generators/zfs';
 import { generateProxmoxSnapshot } from '@/lib/mock/generators/proxmox';
 import { DOCKER_ENTITIES, PROXMOX_HOST } from '@/lib/mock/entities';
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
+import { PING_INTERVAL_MS } from '@/lib/mux/keepalive';
 import { parseStatsTopic, type StatsTopicSource } from '@/lib/mux/protocol';
 import { readOverride } from '@/lib/mock/handlers/server-functions';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
@@ -122,6 +123,7 @@ export function createConnectionHandler({ client }: { client: MuxMockClient }): 
     close: () => client.close?.(),
   };
   const topicCleanups = new Map<string, () => void>();
+  const pingTimer = setInterval(() => client.send(JSON.stringify({ type: 'ping' })), PING_INTERVAL_MS);
   const stopTopic = (topic: string) => {
     const cleanup = topicCleanups.get(topic);
     if (cleanup !== undefined) {
@@ -230,6 +232,7 @@ export function createConnectionHandler({ client }: { client: MuxMockClient }): 
   });
 
   client.addEventListener('close', () => {
+    clearInterval(pingTimer);
     for (const topic of [...topicCleanups.keys()]) stopTopic(topic);
   });
 }

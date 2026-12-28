@@ -1,6 +1,7 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, jest, mock, beforeEach } from 'bun:test';
+import { muxConnection } from '@/lib/mux/mux-connection';
 import { seedSession } from '@/lib/test/session';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import type { DockerStatsRow } from '@/types/docker';
 import { mockModule } from '@/lib/test/mock-module';
@@ -173,6 +174,22 @@ describe('ContainerTable', () => {
     renderTable({ inventoryError: new Error('Inventory stream failed'), inventory: new Map(), isInventoryConnected: false });
     expect(screen.queryByText(/Inventory stream failed/)).toBeNull();
     expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it.each([
+    ['running', 1],
+    ['exited', 0],
+  ] as const)('with only a %s container, shows %d warnings that no new data arrives', (state, count) => {
+    jest.useFakeTimers();
+    try {
+      muxConnection.live.setLive();
+      renderTable({ isStale: true, inventory: new Map([['host1/c1', makeInventory('host1', 'c1', 'app', state)]]) });
+      act(() => { jest.advanceTimersByTime(10_000); });
+      expect(screen.queryAllByText(/No new data is arriving/)).toHaveLength(count);
+    } finally {
+      act(() => { muxConnection.live.reset(); });
+      jest.useRealTimers();
+    }
   });
 
   it('renders spinner when not connected and no data', () => {

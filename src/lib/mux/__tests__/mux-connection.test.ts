@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, jest, spyOn, mock } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
 import { MuxConnection, type MuxStatus, type MuxTopicHandlers, type MuxSubscribeError } from '@/lib/mux/mux-connection';
+import { STALE_THRESHOLD_MS } from '@/hooks/timeSeriesStream/useArrivals';
+import { PING_INTERVAL_MS, SILENCE_LIMIT_MS } from '@/lib/mux/keepalive';
 import { LIVE_STATE_SETTLE_SECONDS } from '@/lib/mux/live-state';
 import { MAX_SUB_BATCH, type MuxTopicFrame } from '@/lib/mux/protocol';
 
@@ -12,7 +14,7 @@ class FakeSocket {
   sent: unknown[] = [];
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(readonly url: string) {}
@@ -39,9 +41,9 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify(frame) });
   }
 
-  fireClose(): void {
+  fireClose(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.({ code });
   }
 }
 
@@ -303,6 +305,25 @@ describe('MuxConnection', () => {
     });
   });
 
+  it('reports only a connection refused for its session', () => {
+    const refused = mock(() => {});
+    const unsubscribe = connection.subscribeSessionRefused(refused);
+    connection.subscribe('inventory', makeHandlers());
+    sockets[0].fireOpen();
+    sockets[0].fireClose(1011);
+    expect(refused).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new Event('online'));
+    sockets[1].fireOpen();
+    sockets[1].fireClose(1008);
+    expect(refused).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    window.dispatchEvent(new Event('online'));
+    sockets[2].fireClose(1008);
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
   describe('live state', () => {
     beforeEach(() => { jest.useFakeTimers(); });
     afterEach(() => { jest.useRealTimers(); });
@@ -344,6 +365,35 @@ describe('MuxConnection', () => {
       socket.fireAnswer();
       expect(connection.live.getSettled()).toBeNull();
       expect(settled()).toBe('live');
+    });
+
+    it('drops a socket that went silent without closing, says so, and tries again', () => {
+      const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+      const handler = makeHandlers();
+      connection.subscribe('inventory', handler);
+      sockets[0].fireOpen();
+      sockets[0].fireAnswer();
+      jest.advanceTimersByTime(SILENCE_LIMIT_MS);
+
+      expect(sockets[0].readyState).toBe(3);
+      expect(handler.statuses.at(-1)?.connected).toBe(false);
+      expect(settled()).toBe('lost');
+      expect(sockets.length).toBeGreaterThan(1);
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      consoleError.mockRestore();
+    });
+
+    it('gives up on an attempt that hangs, so a server that comes back is found', () => {
+      const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+      connection.subscribe('inventory', makeHandlers());
+      jest.advanceTimersByTime(SILENCE_LIMIT_MS + 1000);
+      expect(sockets).toHaveLength(2);
+      consoleError.mockRestore();
+    });
+
+    it('finds a silent server before the numbers count as old', () => {
+      expect(SILENCE_LIMIT_MS).toBeGreaterThan(2 * PING_INTERVAL_MS);
+      expect(SILENCE_LIMIT_MS).toBeLessThan(STALE_THRESHOLD_MS);
     });
 
     it('stops counting when the last topic goes, and remembers that it worked', () => {

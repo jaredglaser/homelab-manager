@@ -94,13 +94,13 @@ test.describe('worker state messages', () => {
     await expect(page.getByText('ubuntu-server')).toBeVisible();
   });
 
-  test('says the live data was lost when only the Proxmox stream fails', async ({ page }) => {
+  test('says that new numbers cannot be read when only the Proxmox stream fails', async ({ page }) => {
     await page.addInitScript(() => {
       (window as unknown as { __mockMuxTopicErrors: string[] }).__mockMuxTopicErrors = ['stats:proxmox'];
     });
     await page.goto('/proxmox');
 
-    const message = 'The live connection was lost, so what you see may be old. Trying to reconnect.';
-    await expect(page.getByRole('alert').filter({ hasText: 'live connection' })).toHaveText(message);
+    const message = 'The server cannot read new Proxmox numbers right now, so what you see may be old. Check the server log.';
+    await expect(page.getByRole('alert').filter({ hasText: 'Proxmox numbers' })).toHaveText(message);
   });
 });

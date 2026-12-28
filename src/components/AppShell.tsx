@@ -14,10 +14,12 @@ import { useDockerSettings } from '@/hooks/useSettings'
 import { useLightPaletteEffect } from '@/hooks/useLightPaletteEffect'
 import { queryClient } from '@/lib/query-client'
 import { useAuth } from '@/hooks/useAuth'
+import { useSessionCheckOnRefusal } from '@/hooks/useSessionCheckOnRefusal'
 import { Spinner } from '@/components/ui/spinner';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { loading, user, authEnabled } = useAuth()
+  useSessionCheckOnRefusal()
   useSettingsSync()
   useLightPaletteEffect()
   const { docker } = useDockerSettings()

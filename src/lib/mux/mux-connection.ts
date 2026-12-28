@@ -2,9 +2,9 @@ import { toast } from 'sonner';
 import { apiUrl } from '@/lib/utils/api-url';
 import { LiveStateTracker } from '@/lib/mux/live-state';
 import { MAX_SUB_BATCH, MAX_UNSUB_BATCH, type MuxAckFrame, type MuxServerFrame, type MuxTopicFrame } from '@/lib/mux/protocol';
-import { RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS } from '@/lib/mux/keepalive';
+import { RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS, WS_CLOSE_UNAUTHORIZED } from '@/lib/mux/keepalive';
 
-// Crossing this surfaces an error while retries continue forever.
+// Crossing this puts an error on the status, for the console. Pages leave a lost connection to LiveConnectionNotice.
 const ERROR_AFTER_ATTEMPTS = 5;
 
 export interface MuxSubscribeError {
@@ -51,10 +51,11 @@ type TopicEntry = {
  * re-subscribed so the server re-sends per-topic initial state.
  */
 export class MuxConnection {
-  readonly live = new LiveStateTracker();
+  readonly live = new LiveStateTracker(() => { this.dropSilentSocket(); });
   private readonly topics = new Map<string, TopicEntry>();
   private readonly pendingSubs = new Map<number, string[]>();
   private readonly statusListeners = new Set<(status: MuxStatus) => void>();
+  private readonly sessionRefusedListeners = new Set<() => void>();
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private attempts = 0;
@@ -112,6 +113,13 @@ export class MuxConnection {
     };
   }
 
+  subscribeSessionRefused(listener: () => void): () => void {
+    this.sessionRefusedListeners.add(listener);
+    return () => {
+      this.sessionRefusedListeners.delete(listener);
+    };
+  }
+
   private setStatus(next: MuxStatus): void {
     this.status = next;
     for (const listener of this.statusListeners) listener(next);
@@ -146,7 +154,7 @@ export class MuxConnection {
 
   private connect(): void {
     if (this.disposed || this.socket !== null) return;
-    this.live.setDown();
+    this.live.setConnecting();
     const socket = this.deps.createSocket(this.path);
     this.socket = socket;
 
@@ -171,8 +179,8 @@ export class MuxConnection {
         this.attempts = 0;
         this.everConnected = true;
         this.setStatus({ connected: true, error: null });
-        this.live.setLive();
       }
+      this.live.setLive();
       if (frame.type === 'event') {
         const entry = this.topics.get(frame.topic);
         if (!entry) return;
@@ -186,17 +194,44 @@ export class MuxConnection {
       }
     };
 
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.socket !== socket) return;
-      this.socket = null;
-      this.setStatus({ connected: false, error: null });
-      this.live.setDown();
-      this.scheduleReconnect();
+      this.handleClosed();
+      if (event.code === WS_CLOSE_UNAUTHORIZED) {
+        for (const listener of this.sessionRefusedListeners) listener();
+      }
     };
 
     socket.onerror = () => {
       // onclose always follows onerror; backoff is scheduled there.
     };
+  }
+
+  private handleClosed(): void {
+    this.socket = null;
+    this.setStatus({ connected: false, error: null });
+    this.live.setDown();
+    this.scheduleReconnect();
+  }
+
+  private dropSilentSocket(): void {
+    if (this.socket === null) return;
+    console.error('[mux-connection] The server sent nothing for too long, reconnecting');
+    // Its own close event can take minutes when nobody answers, so it is not waited for.
+    this.releaseSocket(this.socket);
+    this.handleClosed();
+  }
+
+  private releaseSocket(socket: WebSocket): void {
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    try {
+      socket.close();
+    } catch {
+      // already closed
+    }
   }
 
   private scheduleReconnect(): void {
@@ -251,15 +286,7 @@ export class MuxConnection {
     if (this.socket) {
       const socket = this.socket;
       this.socket = null;
-      socket.onopen = null;
-      socket.onmessage = null;
-      socket.onclose = null;
-      socket.onerror = null;
-      try {
-        socket.close();
-      } catch {
-        // already closed
-      }
+      this.releaseSocket(socket);
     }
     if (this.everConnected) {
       this.setStatus({ connected: false, error: null });
@@ -274,6 +301,7 @@ export class MuxConnection {
     this.teardownSocket();
     this.topics.clear();
     this.statusListeners.clear();
+    this.sessionRefusedListeners.clear();
     this.live.reset();
     this.disposed = false;
     this.status = { connected: false, error: null };

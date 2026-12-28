@@ -422,6 +422,9 @@ export default function ContainerTable({
     [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
+  // Only a running container has numbers, so without one their absence is no news.
+  const expectsData = Array.from(inventory.values()).some((container) => container.state === 'running');
+
   // Loading / error states. While the connection is down, LiveConnectionNotice speaks for every page.
   if (error && !hasData && isConnected) {
     return (
@@ -462,7 +465,7 @@ export default function ContainerTable({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
-      <StaleDataAlert isStale={isStale} />
+      <StaleDataAlert isStale={isStale && expectsData} />
       <DataTable
         data={tableData}
         columns={columns}
