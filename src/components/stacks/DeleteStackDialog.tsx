@@ -76,7 +76,7 @@ export default function DeleteStackDialog({
           </RadioGroup>
         </DialogBody>
         <DialogFooter>
-          <Button variant="ghost" className="text-foreground" onClick={handleClose}>
+          <Button variant="neutral" onClick={handleClose}>
             Cancel
           </Button>
           <Button

@@ -43,7 +43,7 @@ export default function StackActionBar({
   return (
     <div className="flex items-center gap-2">
       <Button requires="write" size="sm" disabled={blocked} onClick={onDeploy}>
-        {isDeploying ? <Spinner className="size-3.5 text-inherit" /> : <Play size={14} />}
+        {isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />}
         Deploy
       </Button>
 
