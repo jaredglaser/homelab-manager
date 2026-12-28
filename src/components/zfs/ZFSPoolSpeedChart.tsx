@@ -182,7 +182,7 @@ export default function ZFSPoolSpeedChart({
   const onChartReady = useEChartTimeScroll(chartRef, WINDOW_MS, wrapperRef);
 
   return (
-    <div className="rounded-sm p-4 bg-chart-bg">
+    <div data-slot="zfs-pool-chart" className="rounded-sm p-4 bg-chart-bg">
       <p className="text-sm font-medium mb-2">
         {poolName}
       </p>
