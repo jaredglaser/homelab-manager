@@ -3,6 +3,7 @@ import type { DockerStatsRow } from '@/types/docker';
 import { formatAsPercent, formatBytes, formatBitsSIUnits } from '@/formatters/metrics';
 import HistoricalMetricChart from '@/components/docker/HistoricalMetricChart';
 import type { MetricType } from '@/components/docker/MetricCheckboxes';
+import { cn } from '@/lib/utils/cn';
 
 interface HistoricalChartsGridProps {
   data: DockerStatsRow[];
@@ -57,20 +58,6 @@ const METRIC_CONFIGS: Record<MetricType, MetricConfig> = {
   },
 };
 
-/**
- * Selects a Tailwind CSS grid-column class string based on the number of items to display.
- *
- * @param count - The number of metric charts to layout
- * @returns `'grid-cols-1'` when `count` is 1; `'grid-cols-1 xl:grid-cols-2'` when `count` is 2 or greater
- */
-function getGridClass(count: number): string {
-  switch (count) {
-    case 1: return 'grid-cols-1';
-    case 2: return 'grid-cols-1 xl:grid-cols-2';
-    default: return 'grid-cols-1 xl:grid-cols-2';
-  }
-}
-
 export default memo(function HistoricalChartsGrid({
   data,
   selectedMetrics,
@@ -92,7 +79,7 @@ export default memo(function HistoricalChartsGrid({
   const metrics = Array.from(selectedMetrics);
 
   return (
-    <div className={`grid ${getGridClass(metrics.length)} gap-3`}>
+    <div className={cn('grid grid-cols-1 gap-3', metrics.length !== 1 && 'xl:grid-cols-2')}>
       {metrics.map((metric) => {
         const config = METRIC_CONFIGS[metric];
         const dataPoints = chartDataByMetric[metric] ?? [];

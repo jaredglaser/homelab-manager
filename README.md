@@ -51,19 +51,7 @@ Homelab Manager is a **one-stop-shop dashboard** for monitoring and managing Doc
 
 ## Quick Start
 
-The fastest path is the pre-built Docker images. Download the compose file and a `.env`, then bring it up:
-
-```bash
-mkdir homelab-manager && cd homelab-manager
-curl -O https://raw.githubusercontent.com/jaredglaser/homelab-manager/main/self-hosting/docker-compose.yml
-# Create a .env with POSTGRES_*, MASTER_KEY, and an auth choice
-# (OIDC or AUTH_DISABLED=true; see the self-hosting guide)
-docker compose up -d
-```
-
-Open http://localhost:3000.
-
-Full instructions: [Self-Hosting Guide](self-hosting/README.md). For local development setup (source checkout, HMR, sample data), see the [Development Guide](docs/development.md).
+The fastest path is the pre-built Docker images: download the compose file, create a `.env` and run `docker compose up -d`. Follow the [Quick Start in the self-hosting guide](self-hosting/README.md#quick-start). For local development setup (source checkout, HMR, sample data), see the [Development Guide](docs/development.md).
 
 ## Releases
 

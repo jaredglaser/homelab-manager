@@ -9,9 +9,10 @@ import { PULSE_DURATION_MS, LATE_THRESHOLD_MS } from '@/lib/constants/ui-timing'
  * All DOM mutations are performed directly via refs to avoid re-renders per tick.
  *
  * @param lastUpdatedMs - Unix timestamp (ms) of the most recent data update.
+ * @param isStale - When true, a newer timestamp comes from old history and does not pulse.
  * @returns Refs to attach to the indicator wrapper, ping, and dot elements.
  */
-export function usePulseIndicator(lastUpdatedMs: number): {
+export function usePulseIndicator(lastUpdatedMs: number, isStale: boolean): {
   indicatorRef: React.RefObject<HTMLDivElement | null>;
   pingRef: React.RefObject<HTMLDivElement | null>;
   dotRef: React.RefObject<HTMLDivElement | null>;
@@ -22,36 +23,39 @@ export function usePulseIndicator(lastUpdatedMs: number): {
   const dotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (lastUpdatedMs > 0 && lastUpdatedMs !== lastUpdatedMsRef.current) {
+    if (lastUpdatedMs <= 0) return undefined;
+
+    const ping = pingRef.current;
+    const dot = dotRef.current;
+    let cancelled = false;
+
+    // A history refresh rounds the newest row's time down, so an earlier time is not an update.
+    if (lastUpdatedMs > lastUpdatedMsRef.current) {
       lastUpdatedMsRef.current = lastUpdatedMs;
 
       const indicator = indicatorRef.current;
       if (indicator) indicator.title = `Last updated: ${new Date(lastUpdatedMs).toLocaleTimeString()}`;
 
-      const ping = pingRef.current;
-      const dot = dotRef.current;
-      if (ping) { ping.classList.add('opacity-100', 'animate-ping'); ping.classList.remove('opacity-0'); }
-      if (ping && dot) {
+      if (ping && !isStale) { ping.classList.add('opacity-100', 'animate-ping'); ping.classList.remove('opacity-0'); }
+      if (ping && dot && !isStale) {
         ping.style.backgroundColor = 'var(--indicator-active)';
         dot.style.backgroundColor = 'var(--indicator-active)';
       }
-
-      let cancelled = false;
-      const pulseTimer = setTimeout(() => {
-        if (!cancelled && ping) { ping.classList.remove('opacity-100', 'animate-ping'); ping.classList.add('opacity-0'); }
-      }, PULSE_DURATION_MS);
-      const lateTimer = setTimeout(() => {
-        if (!cancelled && ping) ping.style.backgroundColor = 'var(--indicator-late)';
-        if (!cancelled && dot) dot.style.backgroundColor = 'var(--indicator-late)';
-      }, LATE_THRESHOLD_MS);
-      return () => {
-        cancelled = true;
-        clearTimeout(pulseTimer);
-        clearTimeout(lateTimer);
-      };
     }
-    return undefined;
-  }, [lastUpdatedMs]);
+
+    const pulseTimer = setTimeout(() => {
+      if (!cancelled && ping) { ping.classList.remove('opacity-100', 'animate-ping'); ping.classList.add('opacity-0'); }
+    }, PULSE_DURATION_MS);
+    const lateTimer = setTimeout(() => {
+      if (!cancelled && ping) ping.style.backgroundColor = 'var(--indicator-late)';
+      if (!cancelled && dot) dot.style.backgroundColor = 'var(--indicator-late)';
+    }, LATE_THRESHOLD_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(pulseTimer);
+      clearTimeout(lateTimer);
+    };
+  }, [lastUpdatedMs, isStale]);
 
   return { indicatorRef, pingRef, dotRef };
 }

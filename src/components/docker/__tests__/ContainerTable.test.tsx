@@ -66,7 +66,7 @@ mock.module('@/components/docker/ContainerActionButtons', () => ({
 }));
 
 mockModule<typeof import('@/lib/utils/icon-resolver')>('@/lib/utils/icon-resolver', (real) => ({ ...real, 
-  getIconUrl: () => '/icon.png',
+  getIconUrl: (slug: string | null) => (slug ? `/${slug}.png` : '/icon.png'),
   FALLBACK_ICON_URL: '/fallback.png',
   AVAILABLE_ICONS: [],
   extractImageBaseName: (image: string) => image,
@@ -143,6 +143,7 @@ const defaultProps = {
   isConnected: true,
   error: null,
   isStale: false,
+  staleEntities: new Set<string>(),
   entityIcons: {} as Record<string, { iconSlug: string | null; serviceKeyEntity: string }>,
   onIconChange: async () => {},
 };
@@ -239,6 +240,36 @@ describe('ContainerTable', () => {
     const { container } = renderTable({ inventory, latestByEntity: new Map() });
     const staleRows = container.querySelectorAll('[data-row-variant="stale"]');
     expect(staleRows.length).toBeGreaterThan(0);
+  });
+
+  it('shows a host that stopped reporting as old while its last rows are still in the window', () => {
+    const row = (host: string) => makeStatsRow(host, 'c1', Date.now());
+    const { container } = renderTable({
+      inventory: new Map([
+        ['host1/c1', makeInventory('host1', 'c1', 'quiet-app')],
+        ['host2/c1', makeInventory('host2', 'c1', 'live-app')],
+      ]),
+      latestByEntity: new Map([['host1/c1', row('host1')], ['host2/c1', row('host2')]]),
+      rows: [row('host1'), row('host2')],
+      staleEntities: new Set(['host1/c1']),
+    });
+    const variant = (host: string) => container.querySelector(`[data-host-id="${host}"]`)?.getAttribute('data-row-variant');
+    expect(variant('host1')).toBe('stale');
+    expect(variant('host2')).toBe('host');
+  });
+
+  it('keeps the icon the user picked and turns the dot late on a container that stopped reporting', () => {
+    const row = makeStatsRow('host1', 'c1', Date.now());
+    const { container } = renderTable({
+      inventory: new Map([['host1/c1', makeInventory('host1', 'c1', 'quiet-app')]]),
+      latestByEntity: new Map([['host1/c1', row]]),
+      rows: [row],
+      staleEntities: new Set(['host1/c1']),
+      entityIcons: { 'host1/c1': { iconSlug: 'picked', serviceKeyEntity: 'host1/quiet-app' } },
+    });
+    expect(container.querySelector('img[src="/picked.png"]')).not.toBeNull();
+    const dot = container.querySelector<HTMLElement>('[title^="Last updated"]')?.lastElementChild as HTMLElement;
+    expect(dot.style.backgroundColor).toBe('var(--indicator-late)');
   });
 
   it('stopped container row receives stopped variant', () => {

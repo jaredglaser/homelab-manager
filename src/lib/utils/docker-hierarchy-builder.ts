@@ -34,7 +34,6 @@ export function shortContainerId(containerId: string): string {
  * Converts a Docker stats row into a DockerStatsFromDB object tailored for UI consumption.
  *
  * @param row - The source wide-format Docker stats row.
- * @param icon - Optional icon identifier to attach to the resulting entity.
  * @param serviceKeyEntity - Optional stable service key to use; when omitted `host/container_name` is used
  *   (matching the worker's `computeServiceKey` fallback) so recreated containers naturally deduplicate.
  * @returns A DockerStatsFromDB object with:
@@ -48,7 +47,6 @@ export function shortContainerId(containerId: string): string {
  */
 export function rowToDockerStats(
   row: DockerStatsRow,
-  icon: string | null = null,
   serviceKeyEntity: string | null = null,
 ): DockerStatsFromDB {
   const entityId = `${row.host}/${row.container_id}`;
@@ -58,7 +56,6 @@ export function rowToDockerStats(
     serviceKeyEntity: serviceKeyEntity ?? `${row.host}/${name}`,
     name,
     image: row.image || '',
-    icon,
     stale: false,
     timestamp: new Date(row.time),
     rates: {

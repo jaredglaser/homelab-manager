@@ -29,7 +29,7 @@ import ContainerSubTable from '@/components/docker/ContainerSubTable';
 
 export const DOCKER_ENTITY_ICONS_QUERY_KEY = ['docker-entity-icons'] as const;
 
-export type DockerEntityIconsMap = Record<string, { iconSlug: string | null; serviceKeyEntity: string }>;
+export type DockerEntityIconsMap = Partial<Record<string, { iconSlug: string | null; serviceKeyEntity: string }>>;
 
 const METRIC_GROUPS: MetricGroup[] = [
   { label: 'CPU/Mem', columnIds: ['cpu', 'memory'] },
@@ -42,6 +42,21 @@ const EMPTY_CHART_DATA: DockerStatsRow[] = [];
 
 /** Sparkline accumulator key source: only container rows have a per-entity series. */
 const sparklineEntityId = (row: DockerTableRow) => (row.type === 'container' ? row.id : undefined);
+
+const rowClassName = (row: DockerTableRow) => {
+  if (row.type === 'host') {
+    // scroll-mt clears the DataTable's sticky column header (~37px) when scrollIntoView is called
+    return row.isStale ? 'bg-[var(--row-stale-tint)]! scroll-mt-10' : 'bg-level1! scroll-mt-10';
+  }
+  if (row.isStale) {
+    return 'bg-[var(--row-stale-tint)]! opacity-70!';
+  }
+  const { state } = row.inventory;
+  if (state !== 'running' && state !== 'restarting') {
+    return 'opacity-60!';
+  }
+  return '';
+};
 
 /** Per-entity chart derivations cached by chartData array identity */
 type ChartArtifacts = { chartData: DockerStatsRow[] } & ReturnType<typeof buildContainerChartData>;
@@ -58,6 +73,8 @@ interface ContainerTableProps {
   isConnected: boolean;
   error: Error | null;
   isStale: boolean;
+  /** `host/containerId` keys that stopped reporting. Their last rows stay in `rows` for the charts. */
+  staleEntities: ReadonlySet<string>;
   entityIcons: DockerEntityIconsMap;
   onIconChange: (serviceKeyEntity: string, iconSlug: string | null) => Promise<void>;
 }
@@ -80,6 +97,7 @@ export default function ContainerTable({
   isConnected,
   error,
   isStale,
+  staleEntities,
   entityIcons,
   onIconChange,
 }: Readonly<ContainerTableProps>) {
@@ -100,9 +118,9 @@ export default function ContainerTable({
 
     for (const row of latestByEntity.values()) {
       const entityId = `${row.host}/${row.container_id}`;
+      if (staleEntities.has(entityId)) continue;
       const name = row.container_name || shortContainerId(row.container_id);
-      const meta = entityIcons?.[entityId];
-      const stat = rowToDockerStats(row, meta?.iconSlug ?? null, meta?.serviceKeyEntity ?? `${row.host}/${name}`);
+      const stat = rowToDockerStats(row, entityIcons[entityId]?.serviceKeyEntity ?? `${row.host}/${name}`);
 
       const prevStat = prev.get(entityId);
       const reuse = prevStat?.timestamp.getTime() === stat.timestamp.getTime();
@@ -111,7 +129,7 @@ export default function ContainerTable({
 
     prevStatsRef.current = next;
     return next;
-  }, [latestByEntity, entityIcons]);
+  }, [latestByEntity, staleEntities, entityIcons]);
 
   const prevChartDataRef = useRef<Map<string, DockerStatsRow[]>>(new Map());
 
@@ -170,14 +188,14 @@ export default function ContainerTable({
             ? prev
             : { chartData, ...buildContainerChartData(chartData) };
         nextArtifacts.set(c.id, artifacts);
-        return { ...c, ...artifacts };
+        return { ...c, ...artifacts, iconSlug: entityIcons[c.id]?.iconSlug };
       });
       return { ...hostRow, children: enrichedChildren };
     });
 
     chartArtifactsRef.current = nextArtifacts;
     return data;
-  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId]);
+  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId, entityIcons]);
 
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};
@@ -373,22 +391,6 @@ export default function ContainerTable({
     [entityIcons, onIconChange],
   );
 
-  const rowClassName = useCallback((row: DockerTableRow) => {
-    if (row.type === 'host') {
-      const base = row.isStale ? 'bg-[var(--row-stale-tint)]!' : 'bg-level1!';
-      // scroll-mt clears the DataTable's sticky column header (~37px) when scrollIntoView is called
-      return `${base} scroll-mt-10`;
-    }
-    if (row.isStale) {
-      return 'bg-[var(--row-stale-tint)]! opacity-70!';
-    }
-    const { state } = row.inventory;
-    if (state !== 'running' && state !== 'restarting') {
-      return 'opacity-60!';
-    }
-    return '';
-  }, []);
-
   const rowAttributes = useCallback((row: DockerTableRow): Record<`data-${string}`, string> => {
     if (row.type === 'host') {
       return { 'data-row-variant': row.isStale ? 'stale' : 'host', 'data-host-id': row.hostName };
@@ -417,7 +419,7 @@ export default function ContainerTable({
         />
       );
     },
-    [columns, renderContainerDetail, rowClassName, rowAttributes, isContainerExpanded, toggleContainerExpanded],
+    [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
   // Loading / error states

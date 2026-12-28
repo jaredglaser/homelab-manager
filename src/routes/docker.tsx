@@ -116,6 +116,7 @@ function DockerContainersPage() {
         isConnected={stream.isConnected}
         error={stream.error}
         isStale={stream.isStale}
+        staleEntities={stream.staleEntities}
         entityIcons={entityIcons ?? {}}
         onIconChange={handleIconChange}
       />

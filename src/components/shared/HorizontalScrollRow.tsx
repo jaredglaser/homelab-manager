@@ -11,11 +11,14 @@ interface HorizontalScrollRowProps {
   scrollClassName?: string;
 }
 
+const DEFAULT_INNER_CLASS = 'flex flex-nowrap gap-1';
+const DEFAULT_SCROLL_CLASS = 'flex flex-nowrap px-2 py-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden';
+
 export default memo(function HorizontalScrollRow({
   children,
   bgVar,
-  innerClassName = 'flex flex-nowrap gap-1',
-  scrollClassName = 'flex flex-nowrap px-2 py-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+  innerClassName = DEFAULT_INNER_CLASS,
+  scrollClassName = DEFAULT_SCROLL_CLASS,
 }: HorizontalScrollRowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);

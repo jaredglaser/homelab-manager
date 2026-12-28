@@ -41,11 +41,11 @@ export const MetricCell = memo(function MetricCell({
 
   // Reserve minimum space to prevent layout shift on typical values,
   // but allow growth for larger numbers (e.g., 5+ digit ops/s)
-  const valueWidth = hasDecimals ? 'min-w-[6ch]' : 'min-w-[4ch]';
+  const valueWidthClass = hasDecimals ? 'min-w-[6ch]' : 'min-w-[4ch]';
 
   const displayUnit = useAbbreviatedUnits ? abbreviateUnit(unit) : unit;
   // Abbreviated units are narrower, adjust width accordingly
-  const unitWidth = useAbbreviatedUnits ? 'w-10' : 'w-14';
+  const unitWidthClass = useAbbreviatedUnits ? 'w-10' : 'w-14';
 
   // Render sparkline: prefer data+color props (memo-friendly), fall back to ReactNode
   // Check length to avoid creating sparklines for host/aggregate rows with empty arrays
@@ -68,11 +68,11 @@ export const MetricCell = memo(function MetricCell({
     <div className="flex items-center gap-2">
       {sparklineElement || sparklinePlaceholder}
 
-      <span className={`${valueWidth} shrink-0 text-right tabular-nums transition-opacity duration-200 ${staleClass}`}>
+      <span className={`${valueWidthClass} shrink-0 text-right tabular-nums transition-opacity duration-200 ${staleClass}`}>
         {value}
       </span>
 
-      <span className={`${unitWidth} min-w-0 text-left text-xs font-mono text-muted-foreground transition-opacity duration-200 ${staleClass}`}>
+      <span className={`${unitWidthClass} min-w-0 text-left text-xs font-mono text-muted-foreground transition-opacity duration-200 ${staleClass}`}>
         {displayUnit}
       </span>
     </div>

@@ -37,7 +37,6 @@ describe('rowToDockerStats', () => {
     expect(result.id).toBe('host1/abc123def456');
     expect(result.name).toBe('nginx');
     expect(result.image).toBe('nginx:latest');
-    expect(result.icon).toBeNull();
     expect(result.stale).toBe(false);
     expect(result.rates.cpuPercent).toBe(25.5);
     expect(result.rates.memoryPercent).toBe(50);
@@ -52,16 +51,9 @@ describe('rowToDockerStats', () => {
     expect(result.name).toBe('abc123def456'.substring(0, 12));
   });
 
-  it('should use provided icon', () => {
-    const row = createMockRow();
-    const result = rowToDockerStats(row, 'nginx.svg');
-
-    expect(result.icon).toBe('nginx.svg');
-  });
-
   it('should set serviceKeyEntity to provided value', () => {
     const row = createMockRow();
-    const result = rowToDockerStats(row, null, 'host1/media-stack/plex');
+    const result = rowToDockerStats(row, 'host1/media-stack/plex');
 
     expect(result.serviceKeyEntity).toBe('host1/media-stack/plex');
   });
@@ -152,7 +144,6 @@ function makeStats(
     serviceKeyEntity: `${host}/${name}`,
     name,
     image: 'nginx:latest',
-    icon: null,
     stale: false,
     timestamp: baseDate,
     rates: {
