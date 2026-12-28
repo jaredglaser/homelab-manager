@@ -255,6 +255,15 @@ describe('handleRemoveHost', () => {
     await expect(attempt).rejects.toMatchObject({ code: 'host_not_found' });
   });
 
+  it.each(['findById', 'delete'] as const)('tells the browser the change was not saved when the database fails in %s, and logs the cause', async (method) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    const cause = new Error('connect ECONNREFUSED');
+    const attempt = handleRemoveHost(removeDeps({ [method]: mock(() => Promise.reject(cause)) }), { hostId: 1 });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
+    expect(errorSpy.mock.calls.flat()).toContain(cause);
+    errorSpy.mockRestore();
+  });
+
   it('rejects an expectStatus removal when the host is no longer pending and deletes nothing', async () => {
     const deps = removeDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
     const attempt = handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' });

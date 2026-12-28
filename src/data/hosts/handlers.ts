@@ -5,7 +5,7 @@ import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
 import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
-import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { TaggedServerError, tagUnsavedChange } from '@/lib/errors/tagged-server-error';
 import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
@@ -152,7 +152,7 @@ export async function handleRemoveHost(
   deps: HostHandlerDeps & { keypairs: Pick<KeypairsDep, 'deleteForHost'> },
   data: { hostId: number; expectStatus?: 'pending' },
 ): Promise<{ success: boolean }> {
-  const host = await deps.repo.findById(data.hostId);
+  const host = await tagUnsavedChange(() => deps.repo.findById(data.hostId));
   if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
 
   // The row just read is the arbiter: a wizard-driven removal must not delete a
@@ -167,7 +167,7 @@ export async function handleRemoveHost(
     console.error(`[removeHost] Failed to delete agent keypair for ${host.name}:`, err instanceof Error ? err.message : err);
   }
 
-  await deps.repo.delete(data.hostId);
+  await tagUnsavedChange(() => deps.repo.delete(data.hostId));
   return { success: true };
 }
 

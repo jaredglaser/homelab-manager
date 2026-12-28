@@ -3,6 +3,7 @@ import { ZfsNodeNameTakenError, zfsNodeSshTarget } from '@/lib/database/reposito
 import type { ZfsNodeFailure, ZfsNodeSummary } from '@/lib/zfs/node-state';
 import { buildSetupScript } from '@/lib/zfs/node-setup-script';
 import { scanHostKey, verifyNode } from '@/lib/zfs/node-probe';
+import { tagUnsavedChange } from '@/lib/errors/tagged-server-error';
 import type { ZfsSshTransport, ZfsTimer } from '@/lib/zfs/ssh-transport';
 
 export interface ZfsNodeRepo {
@@ -115,5 +116,5 @@ export async function handleVerifyZfsNode(deps: ZfsNodeHandlerDeps, data: { id: 
 }
 
 export async function handleRemoveZfsNode(deps: Pick<ZfsNodeHandlerDeps, 'repo'>, data: { id: number }): Promise<{ removed: boolean }> {
-  return { removed: (await deps.repo.remove(data.id)) !== null };
+  return { removed: (await tagUnsavedChange(() => deps.repo.remove(data.id))) !== null };
 }

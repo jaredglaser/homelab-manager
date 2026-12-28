@@ -503,6 +503,13 @@ describe('removeProxmoxConnection', () => {
     expect(await remove({ id: 1 })).toEqual({ removed: false });
     expect(db.notifies).toHaveLength(2);
   });
+
+  it('tells the browser the change was not saved when the database fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    db.pool.query = () => Promise.reject(new Error('connect ECONNREFUSED'));
+    expect(await remove({ id: 1 }).catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
+    errorSpy.mockRestore();
+  });
 });
 
 it('the fake keyring round-trips', async () => {
