@@ -8,7 +8,7 @@ interface EnvReader<T> {
 
 export interface EnvFileEntry {
   section: string;
-  /** `{default}` is replaced with the default the code uses. */
+  /** At most two lines: more goes in self-hosting/README.md or docs/. */
   comment?: string;
   /** Value on the line in .env.example, when it is not the default. */
   example?: string;
@@ -19,10 +19,13 @@ export interface EnvFileEntry {
 /** Set by a person, so it has a line in .env.example. */
 export type Setting<T> = EnvReader<T> & EnvFileEntry & { setBy: 'operator' | 'developer' };
 
-/** Set by the image build, the agent's updater or the operating system, or removed. It has no line in .env.example. */
+/** Set by a person on the agent container, so it has a row in self-hosting/README.md. */
+export type AgentSetting<T> = EnvReader<T> & { setBy: 'operator'; section?: undefined; description: string; example?: string };
+
+/** Set by the image build, the agent's updater or the operating system, or removed. It is not documented for users. */
 export type InternalVariable<T> = EnvReader<T> & { setBy: 'image' | 'updater' | 'system' | 'nobody' };
 
-export type EnvSpec = Setting<unknown> | InternalVariable<unknown>;
+export type EnvSpec = Setting<unknown> | AgentSetting<unknown> | InternalVariable<unknown>;
 export type EnvValues<S extends Record<string, EnvSpec>> = { readonly [K in keyof S]: ReturnType<S[K]['parse']> };
 
 export const optional = { parse: (raw: string | undefined) => raw };

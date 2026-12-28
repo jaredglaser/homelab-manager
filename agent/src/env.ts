@@ -1,52 +1,64 @@
 import { optional, readEnv, text, textOrEmpty, type EnvSpec } from './lib/env';
 
-const operator = { setBy: 'operator', section: 'agent' } as const;
+const operator = { setBy: 'operator' } as const;
 
+/** Every variable the agent reads. The table under Agent Environment in self-hosting/README.md is generated from this: run `bun run env:example` in the repo root. */
 export const agentEnvSpecs = {
   AGENT_HOST_NAME: {
     ...operator,
     parse: (raw: string | undefined) => raw?.trim(),
     example: 'my-docker-host',
-    comment: "Required. Must equal the host's name on the Hosts page. Tokens from the manager carry it, so a token for one host is refused by another.",
+    description:
+      "**Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset.",
   },
   AGENT_TRUSTED_PUBKEY: {
     ...operator,
     ...optional,
     example: '{"kty":"OKP",...}',
-    comment: "The manager's public key the agent trusts, inline or as a path to a file. Set one of the two. The Add Docker host dialog fills it in.",
+    description: "The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`.",
   },
-  AGENT_TRUSTED_PUBKEY_FILE: { ...operator, ...optional, example: '/run/secrets/agent-pubkey.json' },
-  AGENT_PORT: { ...operator, default: '9090', parse: text, comment: 'Port the agent listens on. Defaults to {default}.' },
+  AGENT_TRUSTED_PUBKEY_FILE: {
+    ...operator,
+    ...optional,
+    example: '/run/secrets/agent-pubkey.json',
+    description: 'Path to a file that holds the public key. It wins when both are set.',
+  },
+  AGENT_PORT: { ...operator, default: '9090', parse: text, description: 'Port the agent listens on.' },
   DOCKER_HOST: {
     ...operator,
     ...optional,
     example: 'tcp://socket-proxy:2375',
-    comment: 'Docker endpoint the agent reads. Use the socket proxy from the agent compose file. The agent will not start without it.',
+    description: 'Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it.',
   },
   TLS_CERT_PATH: {
     ...operator,
     ...optional,
     example: '/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem',
-    comment: 'Where the agent reads its certificate and key. The generated compose file sets both. Keep them as they are, because the manager writes the certificate there.',
+    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there.',
   },
-  TLS_KEY_PATH: { ...operator, ...optional, example: '/opt/homelab-manager/stacks/hlm-agent-tls/key.pem' },
+  TLS_KEY_PATH: {
+    ...operator,
+    ...optional,
+    example: '/opt/homelab-manager/stacks/hlm-agent-tls/key.pem',
+    description: "Where the agent reads the certificate's key. Set both paths or neither: with only one, the agent stops at startup.",
+  },
   AGENT_IMAGE: {
     ...operator,
     ...optional,
-    example: 'ghcr.io/jaredglaser/homelab-manager-agent:0.4',
-    comment: 'The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it.',
+    example: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
+    description: 'The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it.',
   },
   AGENT_CONTAINER_NAME: {
     ...operator,
     default: 'hlm-agent',
     parse: textOrEmpty,
-    comment: "The agent's own container name, used when it updates itself. Defaults to {default}. Change it only if you renamed the container.",
+    description: "The agent's own container name, used when it updates itself. Change it only if you renamed the container.",
   },
   STACKS_DIR: {
     ...operator,
     default: '/opt/homelab-manager/stacks',
     parse: text,
-    comment: 'Where stack files live inside the agent container. Defaults to {default}. To move them on the host, change HLM_STACKS_DIR instead.',
+    description: 'Where stack files live inside the agent container. To move them on the host, change `HLM_STACKS_DIR` in the generated .env instead.',
   },
 
   AGENT_VERSION: { setBy: 'image', ...optional },

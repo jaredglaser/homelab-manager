@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agentEnvSpecs } from '@homelab-manager/agent/env';
 import type { EnvFileEntry, EnvSpec } from '@homelab-manager/agent/lib/env';
@@ -12,49 +12,19 @@ interface Section {
 
 const SECTIONS: Record<string, Section> = {
   file: {
-    heading: `See docs/development.md for full setup instructions.
-Generated from src/lib/config/env.ts and agent/src/env.ts. Change those, then run: bun run env:example`,
+    heading: `Longer explanations: self-hosting/README.md and docs/development.md.
+Generated from src/lib/config/env.ts. Change that file, then run: bun run env:example`,
   },
   postgres: { heading: 'PostgreSQL' },
   web: { heading: 'Web Server' },
   worker: { heading: 'Background Worker' },
-  dockerMonitoring: {
-    heading: `Docker monitoring: add hosts on the Hosts page, under Docker hosts, in the web UI
-(deploy the agent container on each host, then register the agent URL + token).
-
-Agent-side env (set in each agent container, not here): AGENT_HOST_NAME is
-required and must equal the managed host's name. Manager-issued JWTs carry it
-as the \`aud\` claim, so a token minted for one host is rejected by another.
-The agent exits at startup if it is unset.
-The agent's generated compose mounts the stacks dir from HLM_STACKS_DIR
-(default /opt/homelab-manager/stacks); it must stay a host path so deployed
-stack files survive agent container recreation.
-
-Without a readable certificate the agent serves plain HTTP with a warning so
-the manager can enroll one. In that state it serves only /health, /auth/verify,
-/tls/challenge and /tls/enroll, and other endpoints return 403 until TLS is
-enrolled. The enrollment handshake carries a signature over a single-use nonce
-rather than a bearer token, so the plaintext window exposes no reusable
-credential.
-`,
-  },
-  agent: {
-    heading: 'Agent settings. Set these in each agent container, not here. The Add Docker host dialog writes the ones you need into the compose and .env files it gives you.',
-    spaced: true,
-  },
-  proxmox: {
-    heading: `Proxmox VE: add the cluster on the Hosts page, under Proxmox clusters. The token secret is
-stored encrypted with MASTER_KEY, so there is nothing to set here.`,
-  },
   stacks: { heading: 'Docker Stack Management', spaced: true },
-  masterKey: {},
-  devSeed: {},
-  composeProfiles: {},
-  pocketId: {},
-  auth: {},
+  masterKey: { heading: 'Master Key' },
+  auth: { heading: 'Login' },
   oidc: { heading: 'OIDC Provider (required unless AUTH_DISABLED=true)' },
   session: { heading: 'Session' },
   roles: { heading: 'Role Mapping (OIDC group name -> role)' },
+  development: { heading: 'Development only. You do not need anything below this line to run homelab-manager.', spaced: true },
 };
 
 type FileEntry = EnvFileEntry & { default?: string };
@@ -66,15 +36,15 @@ function entryLines(name: string, entry: FileEntry): string[] {
   if (value === undefined) throw new Error(`${name} has neither an example nor a default to show in .env.example.`);
   const quote = entry.unquoted ? '' : value.includes('"') ? "'" : '"';
   return [
-    ...(entry.comment ? comment(entry.comment.replaceAll('{default}', entry.default ?? '')) : []),
+    ...(entry.comment ? comment(entry.comment) : []),
     `${entry.active ? '' : '# '}${name}=${quote}${value}${quote}`,
   ];
 }
 
 export function renderEnvExample(): string {
-  const specs: Array<[string, EnvSpec]> = [...Object.entries(serverEnvSpecs), ...Object.entries(agentEnvSpecs)];
+  const specs: Array<[string, EnvSpec]> = Object.entries(serverEnvSpecs);
   const entries: Array<[string, FileEntry]> = [
-    ...specs.flatMap(([name, spec]): Array<[string, FileEntry]> => ('section' in spec ? [[name, spec]] : [])),
+    ...specs.flatMap(([name, spec]): Array<[string, FileEntry]> => ('section' in spec && spec.section !== undefined ? [[name, spec]] : [])),
     ...Object.entries(otherEnvFileEntries),
   ];
   const lost = entries.find(([, { section }]) => !(section in SECTIONS));
@@ -89,4 +59,30 @@ export function renderEnvExample(): string {
   return `${blocks.join('\n\n')}\n`;
 }
 
-if (import.meta.main) writeFileSync(join(import.meta.dir, '..', '.env.example'), renderEnvExample());
+const TABLE_START = '<!-- Generated from agent/src/env.ts. Change that file, then run: bun run env:example -->';
+const TABLE_END = '<!-- End of the generated table -->';
+
+function agentTable(): string {
+  const specs: Array<[string, EnvSpec]> = Object.entries(agentEnvSpecs);
+  const rows = specs.flatMap(([name, spec]) => {
+    if (!('description' in spec)) return [];
+    const example = spec.example ? ` Example: \`${spec.example}\`` : '';
+    return [`| \`${name}\` | ${spec.default ? `\`${spec.default}\`` : '-'} | ${spec.description}${example} |`];
+  });
+  return ['| Variable | Default | Description |', '|----------|---------|-------------|', ...rows].join('\n');
+}
+
+export function withAgentTable(readme: string): string {
+  const start = readme.indexOf(TABLE_START);
+  const end = readme.indexOf(TABLE_END);
+  if (start === -1 || end < start) throw new Error('self-hosting/README.md has lost the comments around the agent settings table.');
+  return `${readme.slice(0, start)}${TABLE_START}\n${agentTable()}\n${readme.slice(end)}`;
+}
+
+export const ENV_EXAMPLE = join(import.meta.dir, '..', '.env.example');
+export const SELF_HOSTING_GUIDE = join(import.meta.dir, '..', 'self-hosting', 'README.md');
+
+if (import.meta.main) {
+  writeFileSync(ENV_EXAMPLE, renderEnvExample());
+  writeFileSync(SELF_HOSTING_GUIDE, withAgentTable(readFileSync(SELF_HOSTING_GUIDE, 'utf-8')));
+}

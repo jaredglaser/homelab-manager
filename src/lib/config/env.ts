@@ -59,7 +59,7 @@ function extraRegistries(raw = ''): string[] {
   });
 }
 
-/** Every variable the web server and the worker read. .env.example is generated from this and agent/src/env.ts, in this order: run `bun run env:example`. */
+/** Every variable the web server and the worker read. `.env.example` is generated from this, in this order: run `bun run env:example`. */
 export const serverEnvSpecs = {
   POSTGRES_HOST: { ...operator, section: 'postgres', default: 'localhost', parse: text },
   POSTGRES_PORT: { ...operator, section: 'postgres', default: '5432', parse: leadingInteger },
@@ -72,9 +72,8 @@ export const serverEnvSpecs = {
     section: 'postgres',
     default: 'true',
     parse: booleanOrDefault,
-    comment: `Verify the PostgreSQL server's TLS certificate when POSTGRES_SSL is enabled.
-Defaults to "{default}". Set to "false" ONLY for self-signed certificates: this
-disables chain validation and exposes the connection to MITM attacks.`,
+    comment: `Check the server's certificate when POSTGRES_SSL is on. Set to "false" ONLY for a self-signed certificate:
+that turns the check off, so someone on the network can pose as the database (MITM).`,
   },
   POSTGRES_POOL_SIZE: { ...operator, section: 'postgres', default: '10', parse: leadingInteger },
 
@@ -85,18 +84,17 @@ disables chain validation and exposes the connection to MITM attacks.`,
     section: 'worker',
     ...optional,
     example: 'hlm-agent',
-    comment: 'Hostname the worker uses for an agent whose URL is localhost, such as hlm-agent when the agent runs on the same Docker host. Without it, localhost means the worker container itself.',
+    comment: `Name the worker uses in place of localhost in an agent's URL. Set it when that agent runs on the same
+Docker host, because localhost there means the worker's own container.`,
   },
   WORKER_ALLOW_INSECURE_AGENTS: {
     ...developer,
-    section: 'dockerMonitoring',
+    section: 'development',
     default: 'false',
     parse: isExactlyTrue,
     example: 'true',
     unquoted: true,
-    comment: `WORKER_ALLOW_INSECURE_AGENTS (worker-side, dev only): let the worker collect
-from agents whose URL is plain http://. Production agents flip to https
-after TLS provisioning; the worker skips http:// hosts without this.`,
+    comment: 'Let the worker collect from agents over plain http://. Without it, the worker skips them.',
   },
 
   GIT_REPOS_DIR: { ...operator, section: 'stacks', default: '/data/repos', parse: text, example: './data/repos' },
@@ -105,30 +103,22 @@ after TLS provisioning; the worker skips http:// hosts without this.`,
     section: 'stacks',
     parse: extraRegistries,
     example: 'nas.lan:5000,registry.home.arpa',
-    comment: `Registry update checks for stack images only query registries on a built-in
-allowlist (docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io, lscr.io).
-To check images hosted on another registry, add its hostname here. Entries
-must be HTTPS-reachable because the registry token flow requires it. A
-malformed entry does not fail startup: image update checks refuse to run
-and every check reports the error until the variable is fixed.`,
+    comment: `Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io.
+Each must answer over HTTPS. A malformed entry stops every check until you fix it.`,
   },
   IMAGE_UPDATE_REFRESH_INTERVAL_MS: {
     ...operatorCommented,
     section: 'stacks',
     default: String(DEFAULT_REFRESH_INTERVAL_MS),
     parse: refreshIntervalMs,
-    comment: `How often the scheduled image update refresher re-checks every stack image
-against its registry (milliseconds). Defaults to {default} (12 hours). The
-schedule is wall-clock anchored (tracked via checked_at in the DB), so server
-restarts do not reset it. A malformed value fails the refresher at startup;
-panel reads then fall back to the default interval.`,
+    comment: 'How often to check every stack image for updates, in milliseconds. 43200000 is 12 hours.',
   },
   DEPLOY_WATCHDOG_INTERVAL_MS: {
     ...operatorCommented,
     section: 'stacks',
     default: '120000',
     parse: positiveIntegerOrDefault,
-    comment: 'Deploy watchdog: fails deploys stuck in "in_progress" past the threshold.',
+    comment: 'How often to look for stuck deploys, in milliseconds, and after how many minutes to mark one as failed.',
   },
   // Above the agent's 15 minute update budget (10 minute pull and 5 minute up), so an image update still pulling is not failed.
   DEPLOY_WATCHDOG_TIMEOUT_MINUTES: { ...operatorCommented, section: 'stacks', default: '20', parse: positiveIntegerOrDefault },
@@ -138,35 +128,32 @@ panel reads then fall back to the default interval.`,
     section: 'masterKey',
     ...optional,
     example: '',
-    comment: `Master encryption key for stack secrets and per-agent keypairs.
-Generate with: openssl rand -base64 32
-Either MASTER_KEY (inline base64) or MASTER_KEY_FILE (path to a file with base64) must be set.`,
+    comment: `Encrypts stored secrets and keys. Generate with: openssl rand -base64 32
+Set this, or MASTER_KEY_FILE with the path to a file that holds it. If you lose the key, the stored secrets are lost.`,
   },
   MASTER_KEY_FILE: { ...operatorCommented, section: 'masterKey', ...optional, example: '/var/lib/homelab-manager/master.key' },
 
   HOMELAB_DEV_SEED: {
     ...developer,
     active: true,
-    section: 'devSeed',
+    section: 'development',
     default: 'false',
     parse: isExactlyTrue,
-    comment: `Local-dev-only seeder: provisions a "localhost" managed host and dev keypair on first run.
-Agent reads the public JWK from data/dev-agent-pubkey.json (volume-mounted by docker-compose.local.yml).
-Enabled by docker-compose.local.yml; leave disabled here to avoid accidental provisioning.`,
+    comment: 'Adds a "localhost" Docker host and its keypair on first run. docker-compose.local.yml turns it on, so leave it off here.',
   },
   DEV_HOST_NAME: {
     ...developer,
-    section: 'devSeed',
+    section: 'development',
     default: 'localhost',
     parse: text,
-    comment: "Name the seeder gives the host. Defaults to {default}. It must equal the agent's AGENT_HOST_NAME, which docker-compose.local.yml sets to localhost.",
+    comment: 'Name of that host. It must equal AGENT_HOST_NAME in docker-compose.local.yml.',
   },
   DEV_AGENT_PUBKEY_FILE: {
     ...developer,
-    section: 'devSeed',
+    section: 'development',
     default: './data/dev-agent-pubkey.json',
     parse: text,
-    comment: "Where the seeder writes the agent's public key. Defaults to {default}. The local agent reads that file, so if you change this, change AGENT_TRUSTED_PUBKEY_FILE and its mount in docker-compose.local.yml to match.",
+    comment: "Where the agent's public key is written. If you change it, change the agent's key path in docker-compose.local.yml too.",
   },
 
   AUTH_DISABLED: {
@@ -174,11 +161,8 @@ Enabled by docker-compose.local.yml; leave disabled here to avoid accidental pro
     section: 'auth',
     ...optional,
     example: 'true',
-    comment: `Auth: required by default. AUTH_DISABLED=true (also accepts 1/yes/on) is the
-explicit opt-out for trusted networks. Unrecognized values and the removed
-legacy AUTH_ENABLED variable fail startup instead of silently opening the app.
-This dev template ships with auth disabled so bun dev works before the Pocket ID
-seeder has run. Remove this line in production and configure OIDC below.`,
+    comment: `Turns login off, so that bun dev works right after setup. Use it only on a network you trust.
+In production, remove this line and set the OIDC values below.`,
   },
   AUTH_ENABLED: { setBy: 'nobody', ...optional },
   OIDC_ISSUER_URL: { ...operatorCommented, section: 'oidc', ...optional, example: 'https://pocketid.example.com' },
@@ -201,25 +185,21 @@ export const otherEnvFileEntries: Record<string, EnvFileEntry> = {
   MASTER_KEY_v2: {
     section: 'masterKey',
     example: '',
-    comment: 'To rotate the master key, add the new key as MASTER_KEY_v2 (or MASTER_KEY_FILE_v2) and keep the old one. See Master Key Rotation in self-hosting/README.md.',
+    comment: 'To rotate the key, add the new one as MASTER_KEY_v2 (or MASTER_KEY_FILE_v2) and keep the old one.\nSteps: Master Key Rotation in self-hosting/README.md.',
   },
   COMPOSE_PROFILES: {
-    section: 'composeProfiles',
+    section: 'development',
     active: true,
     unquoted: true,
     example: 'management,oidc',
-    comment: `Start management profile services (agent, socket-proxy) and Pocket ID for local OIDC dev.
-Remove "oidc" if you don't need the local Pocket ID instance.`,
+    comment: 'Also start the local agent (management) and Pocket ID (oidc). Remove "oidc" if you do not need local login.',
   },
   POCKET_ID_API_KEY: {
-    section: 'pocketId',
+    section: 'development',
     active: true,
     unquoted: true,
     example: 'dev-static-api-key-32chars!!!!!',
-    comment: `Pocket ID local dev OIDC provider (oidc profile only).
-The seeder uses STATIC_API_KEY to provision groups, users, and an OIDC client, then writes
-.env.development.local (auto-loaded by bun dev) and data/dev-oidc-logins.txt (one-time login URLs).
-These values are dev-only; rotate them in any non-local environment.`,
+    comment: 'Keys for the local Pocket ID, see docs/dev-oidc.md. Use new ones anywhere but on your own machine.',
   },
-  POCKET_ID_ENCRYPTION_KEY: { section: 'pocketId', active: true, unquoted: true, example: 'dev-only-encrypt-key-32chars!!!!' },
+  POCKET_ID_ENCRYPTION_KEY: { section: 'development', active: true, unquoted: true, example: 'dev-only-encrypt-key-32chars!!!!' },
 };
