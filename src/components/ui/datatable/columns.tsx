@@ -151,7 +151,7 @@ export function progressColumn<TRow extends RowData>(opts: {
     cell: ({ row }: CellContext<DataTableFeatures, TRow, unknown>) => {
       const value = opts.getValue(row.original);
       const label = opts.getLabel(row.original);
-      const color =
+      const barClasses =
         value > 90
           ? { track: 'bg-destructive/30', bar: 'bg-destructive' }
           : value > 70
@@ -163,8 +163,8 @@ export function progressColumn<TRow extends RowData>(opts: {
           <div className="flex-1 min-w-0">
             <Progress
               value={Math.min(100, Math.max(0, value))}
-              className={cn('h-1', color.track)}
-              indicatorClassName={color.bar}
+              className={cn('h-1', barClasses.track)}
+              indicatorClassName={barClasses.bar}
             />
           </div>
           <span className="shrink-0 min-w-[5ch] text-right text-xs tabular-nums text-muted-foreground">

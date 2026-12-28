@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @source not "../CLAUDE.md";
+@source not "../scripts";
 
 /* shadcn components style dark mode with the `dark:` variant; the app signals
    color scheme via the data-color-scheme attribute, set before first paint by
@@ -52,7 +53,9 @@ body {
   --destructive: #f44336;
   --destructive-foreground: #fff;
   --success: #66bb6a;
+  --success-foreground: #fff;
   --warning: #ffa726;
+  --warning-foreground: #fff;
   --info: #29b6f6;
   --tooltip: #616161;
   --tooltip-foreground: #fff;
@@ -63,6 +66,7 @@ body {
   --level2: #2c2c2c;
   --level3: #333333;
   --chart-bg: #1a1a1a;
+  --scrim: #000;
 }
 
 [data-color-scheme="light"] {
@@ -101,6 +105,8 @@ body {
 }
 
 @theme inline {
+  /* Only the app's tokens: lint fails a class the theme does not define, such as text-white or bg-green-500. */
+  --color-*: initial;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -118,7 +124,9 @@ body {
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
   --color-info: var(--info);
   --color-tooltip: var(--tooltip);
   --color-tooltip-foreground: var(--tooltip-foreground);
@@ -129,10 +137,14 @@ body {
   --color-level2: var(--level2);
   --color-level3: var(--level3);
   --color-chart-bg: var(--chart-bg);
+  --color-indicator-active: var(--indicator-active);
+  --color-indicator-late: var(--indicator-late);
+  --color-scrim: var(--scrim);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --shadow-header: 0 8px 32px rgba(0, 0, 0, 0.1);
 }
 
 /*
@@ -196,28 +208,14 @@ body {
    instead so it stays pinned to the visible right edge.
    xterm.css is dynamically imported at runtime; !important guarantees the
    rule wins regardless of injection order. */
-.xterm-log-viewer .scrollbar.vertical {
-  display: none !important;
-}
-
-/* Expands a control's hit area to the 44px WCAG target-size minimum without
-   changing its painted size. The overlay is centered on the control, so a
-   32px icon button gains 6px of slop on every side. */
-.tap-target {
-  position: relative;
-}
-.tap-target::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-  width: max(100%, 44px);
-  height: max(100%, 44px);
+@utility xterm-log-viewer {
+  & .scrollbar.vertical {
+    display: none !important;
+  }
 }
 
 /* Themed scrollbar for drawer panels: tints the foreground token for theme adaptation */
-.themed-scrollbar {
+@utility themed-scrollbar {
   &::-webkit-scrollbar {
     width: 14px;
   }
@@ -280,14 +278,18 @@ body {
   70% { opacity: 0.4; }
   100% { transform: translateX(100%); opacity: 0; }
 }
-.sparkline-shimmer {
+@utility sparkline-shimmer {
   animation: sparkline-shimmer 1.5s ease-in-out infinite;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0.3;
+  }
 }
 
 /* Pulse dot for SparklineCanvas. Position is set imperatively by its draw. The
    per-sample flash is a WAAPI animation restarted from drawNow, easing back to
    the base opacity below. -9999px hides the dot before the first draw. */
-.sparkline-dot {
+@utility sparkline-dot {
   position: absolute;
   top: 0;
   left: -9999px;
@@ -301,10 +303,6 @@ body {
 
 /* Respect reduced motion preference */
 @media (prefers-reduced-motion: reduce) {
-  .sparkline-shimmer {
-    animation: none;
-    opacity: 0.3;
-  }
   ::view-transition-old(page-content),
   ::view-transition-new(page-content) {
     animation: none;

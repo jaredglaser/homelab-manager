@@ -8,7 +8,7 @@
 | **Virtualization** | [TanStack Virtual](https://tanstack.com/virtual) | Virtualized rendering for DataTables over 150 rows |
 | **Runtime** | [Bun](https://bun.sh) | Package manager, test runner, and JavaScript runtime |
 | **Build** | [Vite](https://vite.dev) | Dev server and production bundler |
-| **UI** | [Base UI](https://base-ui.com) + [TailwindCSS](https://tailwindcss.com) v4 | shadcn-style components on `@base-ui/react` (vendored in `src/components/ui/`) and utility-first styling |
+| **UI** | [Base UI](https://base-ui.com) + [TailwindCSS](https://tailwindcss.com) v4 | shadcn-style components on `@base-ui/react` (vendored in [`src/components/ui/`](../src/components/ui/)) and utility-first styling |
 | **Tables** | [TanStack Table](https://tanstack.com/table) | Headless table engine behind the shared DataTable (CSS Grid rows) |
 | **Forms** | [react-hook-form](https://react-hook-form.com) + [zod](https://zod.dev) | Form state, with input checked against the same schemas the server uses |
 | **Toasts** | [sonner](https://sonner.emilkowal.ski) | Toast notifications |
