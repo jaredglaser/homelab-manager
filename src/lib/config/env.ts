@@ -192,7 +192,7 @@ export const otherEnvFileEntries: Record<string, EnvFileEntry> = {
     active: true,
     unquoted: true,
     example: 'management,oidc',
-    comment: 'Also start the local agent (management) and Pocket ID (oidc). Remove "oidc" if you do not need local login.',
+    comment: 'Extra services a direct docker compose call starts: the local agent (management) and Pocket ID (oidc).\nThe dev:local scripts always start both.',
   },
   POCKET_ID_API_KEY: {
     section: 'development',
