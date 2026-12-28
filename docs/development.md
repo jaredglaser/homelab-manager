@@ -3,11 +3,19 @@
 ## Prerequisites
 
 - [Git](https://git-scm.com)
-- [Bun](https://bun.sh) (package manager and runtime), in the version that `.bun-version` pins. From the project root: `curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"`
+- [Bun](https://bun.sh) (package manager and runtime), in the version that `.bun-version` pins. Its installer needs `curl` and `unzip`
 - [Node.js](https://nodejs.org) 22.12 or newer. `bun dev` runs Vite, which runs on Node. Without Node, every page answers with a 500 error
 - [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) v2+
 - *(Optional)* A host running ZFS for pool monitoring (read over SSH, see the self-hosting guide)
 - *(Optional)* A Proxmox VE cluster with an API token for monitoring
+
+Clone the repository and install the pinned Bun. Run every command in this guide from the project root unless it says otherwise:
+
+```bash
+git clone https://github.com/jaredglaser/homelab-manager.git
+cd homelab-manager
+curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"
+```
 
 ## Environment Setup
 
@@ -97,7 +105,9 @@ This starts:
 - **Worker**: background stats collector (generates a dev Ed25519 keypair for `localhost` on first run via `HOMELAB_DEV_SEED=true`)
 - **Socket proxy**: safe Docker API access
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
-- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md)). It turns login on, so the first page you see is the login page. The login links are in `data/dev-oidc-logins.txt`
+- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md)). It turns login on
+
+To sign in, open the `dev-admin` link from `data/dev-oidc-logins.txt`. Pocket ID offers to set up a passkey: press **Skip for now**. Then open http://localhost:3000 and press **Sign in**. Each link works once, and `bun run dev:local:seed` writes new ones.
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
@@ -119,7 +129,7 @@ docker restart hlm-agent homelab-worker-local
 
 This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in `docker-compose.local.yml` to match.
 
-Cloning requires a per-user git token. Log in as `dev-admin` using a one-time URL from `data/dev-oidc-logins.txt` (see [docs/dev-oidc.md](dev-oidc.md)), then generate a token under **Settings → Auth Management → Generate Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
+Cloning requires a per-user git token. While signed in as `dev-admin`, generate a token under **Settings → Auth Management → Generate Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
 
 ```bash
 git clone http://localhost:3000/api/git/stacks ~/stacks
@@ -170,7 +180,7 @@ git commit -m "Add sample containers stack"
 git push
 ```
 
-The stack should now appear on the **Stacks** tab. To actually start the sample containers, deploy the stack from the UI or run the compose file directly:
+The stack should now appear on the **Stacks** tab. Because `autoDeploy` is `false`, the push waits for your approval. To start the sample containers, open the stack, go to **Deploys** and press **Approve**, or run the compose file directly:
 
 ```bash
 docker compose -f ~/stacks/samples/docker-compose.yml up -d
@@ -178,7 +188,7 @@ docker compose -f ~/stacks/samples/docker-compose.yml up -d
 
 ### Step 4: Verify Everything Works
 
-1. Open the `dev-admin` link from `data/dev-oidc-logins.txt`, then open http://localhost:3000 and sign in
+1. Open http://localhost:3000
 2. The **Docker** page should show running containers with live CPU/memory stats
 3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
 4. The **Stacks** page should list the `samples` stack

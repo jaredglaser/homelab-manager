@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -38,6 +38,8 @@ afterEach(() => {
   rmSync(checkout, { recursive: true, force: true });
 });
 
+const envFile = () => join(checkout, '.env.development.local');
+
 async function seed() {
   const logFile = join(checkout, 'seed.log');
   const child = Bun.spawn(['sh', SCRIPT], {
@@ -47,7 +49,7 @@ async function seed() {
       POCKET_ID_URL: `http://127.0.0.1:${(pocketId.address() as AddressInfo).port}`,
       POCKET_ID_API_KEY: 'key',
       APP_CALLBACK_URL: 'http://localhost:3000/api/auth/callback',
-      OUTPUT_ENV_FILE: join(checkout, '.env.development.local'),
+      OUTPUT_ENV_FILE: envFile(),
       OUTPUT_LOGINS_FILE: join(checkout, 'data', 'dev-oidc-logins.txt'),
     },
     stderr: Bun.file(logFile),
@@ -56,13 +58,15 @@ async function seed() {
 }
 
 const savedSecret = () =>
-  /^OIDC_CLIENT_SECRET=(.*)$/m.exec(readFileSync(join(checkout, '.env.development.local'), 'utf8'))?.[1];
+  /^OIDC_CLIENT_SECRET=(.*)$/m.exec(readFileSync(envFile(), 'utf8'))?.[1];
 
 // The script runs in a Linux container, and stat takes other options on macOS.
 describe.skipIf(process.platform !== 'linux')('seed-pocketid.sh', () => {
-  test('keeps the client secret when it runs again', async () => {
+  test('leaves the env file untouched when it runs again', async () => {
     expect((await seed()).exitCode).toBe(0);
+    utimesSync(envFile(), 1000, 1000);
     expect((await seed()).exitCode).toBe(0);
+    expect(statSync(envFile()).mtimeMs).toBe(1_000_000);
     expect(savedSecret()).toBe('secret-1');
     expect(secretsCreated).toBe(1);
     expect(readFileSync(join(checkout, 'data', 'dev-oidc-logins.txt'), 'utf8')).toContain('/lc/login-token');
