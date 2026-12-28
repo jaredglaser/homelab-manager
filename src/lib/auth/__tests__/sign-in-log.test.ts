@@ -19,7 +19,7 @@ describe('signInFailedResponse', () => {
   });
 
   it("logs a library's error by name and code, never by its text, not even through the stack", () => {
-    const err = Object.assign(new Error('password authentication failed for user "pguser"\n    at pguser'), {
+    const err = Object.assign(new Error('password authentication failed for user "pguser"\n    at pguser (secret:1:2)'), {
       name: 'DatabaseError',
       code: '28P01',
     });

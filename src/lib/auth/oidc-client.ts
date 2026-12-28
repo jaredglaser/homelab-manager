@@ -218,6 +218,18 @@ export class OidcClient {
     return groupsFromClaim('userinfo', userinfoResponseSchema.parse(body).groups);
   }
 
+  // jose reports a bad status and a body that is not JSON with the same generic code.
+  private async downloadSigningKeys(url: string, init: RequestInit): Promise<Response> {
+    const response = await this.request('OIDC signing key download', url, init);
+    if (response.status !== 200) {
+      throw new SignInFailure('unexpected', `OIDC signing key download failed (HTTP ${response.status})`);
+    }
+    await response.clone().json().catch(() => {
+      throw new SignInFailure('unexpected', 'OIDC signing key download failed: the answer is not JSON');
+    });
+    return response;
+  }
+
   /**
    * Verifies the ID token signature against the provider's JWKS and returns its claims.
    * Pins issuer, audience (client_id), and the signing algorithms advertised in the
@@ -226,8 +238,11 @@ export class OidcClient {
    */
   async verifyIdToken(idToken: string): Promise<Record<string, unknown>> {
     const endpoints = await this.discoverEndpoints();
+    if (!URL.canParse(endpoints.jwksUri)) {
+      throw new SignInFailure('unexpected', 'OIDC signing key download failed: jwks_uri is not a URL');
+    }
     this.jwks ??= createRemoteJWKSet(new URL(endpoints.jwksUri), {
-      [customFetch]: (url: string, init: RequestInit) => this.request('OIDC signing key download', url, init),
+      [customFetch]: (url: string, init: RequestInit) => this.downloadSigningKeys(url, init),
     });
     const { payload } = await jwtVerify(idToken, this.jwks, {
       issuer: endpoints.issuer,

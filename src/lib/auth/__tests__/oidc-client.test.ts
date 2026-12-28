@@ -636,6 +636,20 @@ describe('OidcClient', () => {
       await expect(client.verifyIdToken(unsigned)).rejects.toThrow();
     });
 
+    it.each([
+      ['a bad status', JWKS_URL, () => makeResponse('jane@site.test', 404), 'failed (HTTP 404)'],
+      ['an answer that is not JSON', JWKS_URL, () => makeResponse('jane@site.test'), 'failed: the answer is not JSON'],
+      ['an address that is not a URL', 'jane@site.test', () => makeResponse({}), 'failed: jwks_uri is not a URL'],
+    ])('names the signing key download in the log text for %s', async (_case, jwksUri, answer, detail) => {
+      const { privateKey } = await generateKeyPair('ES256');
+      const discovery = { ...DISCOVERY_BODY, jwks_uri: jwksUri, id_token_signing_alg_values_supported: ['ES256'] };
+      const answers = [() => makeResponse(discovery), answer];
+      const client = new OidcClient(config, asFetch(async () => answers.shift()!()));
+      const failure = await failureOf(client.verifyIdToken(await signIdToken(privateKey, { sub: 'user-123' })));
+      expect(failure.message).toBe(`OIDC signing key download ${detail}`);
+      expect(failure.reason).toBe('unexpected');
+    });
+
     it('caches the remote JWK set across verifications', async () => {
       const { client, privateKey, jwksFetchCount } = await makeSigningSetup(['ES256']);
       const first = await signIdToken(privateKey, { sub: 'user-1' });

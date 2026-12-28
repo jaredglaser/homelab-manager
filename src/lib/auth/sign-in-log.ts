@@ -41,7 +41,7 @@ function unexpectedErrorDetail(err: unknown): string {
   const claim = (err as { claim?: unknown }).claim;
   const facts = [code, typeof claim === 'string' && `claim ${claim}`].filter(Boolean).join(', ');
   const summary = err.constructor === Error && code === undefined ? `Error: ${err.message}` : `${err.name}${facts && ` (${facts})`}`;
-  const frames = (err.stack ?? '').split('\n').filter((line) => /^\s+at .+:\d+:\d+\)?$/.test(line));
+  const frames = (err.stack ?? '').replace(err.message, '').split('\n').filter((line) => /^\s+at .+:\d+:\d+\)?$/.test(line));
   return [summary, ...frames].join('\n');
 }
 
