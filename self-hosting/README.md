@@ -623,7 +623,7 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 The generated compose file has a placeholder where the agent's key belongs.
 
-1. Press **Verify connection** once in the dialog and let it fail. Close the dialog and reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
+1. Press **Verify connection** once and let it fail, then reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
 2. Copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, put it in place of `<AGENT_TRUSTED_PUBKEY ...>`, inside single quotes, and run `docker compose up -d`.
 3. Let the agent write its files: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
 4. Press **Rotate TLS** on the host's row.
