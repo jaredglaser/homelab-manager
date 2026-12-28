@@ -5,7 +5,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { useFormContext } from 'react-hook-form';
 import type * as ComposeLoader from '@/components/stacks/ComposeEditorLoader';
 import type * as StackFunctions from '@/data/stacks/functions';
-import type * as ImageUpdateAlerts from '@/hooks/useImageUpdateAlerts';
+import type * as ImageUpdateRefetch from '@/hooks/useImageUpdateRefetch';
 import type * as StackStatus from '@/hooks/useStackStatus';
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -66,7 +66,7 @@ mockModule<typeof StackStatus>('@/hooks/useStackStatus', (real) => ({
   ...real,
   useStackStatus: () => ({ statusMap: new Map(), deployVersion: 0 }),
 }));
-mockModule<typeof ImageUpdateAlerts>('@/hooks/useImageUpdateAlerts', (real) => ({ ...real, useImageUpdateAlerts: () => {} }));
+mockModule<typeof ImageUpdateRefetch>('@/hooks/useImageUpdateRefetch', (real) => ({ ...real, useImageUpdateRefetch: () => {} }));
 mockModule<typeof ComposeLoader>('@/components/stacks/ComposeEditorLoader', (real) => ({
   ...real,
   default: ComposeInput,

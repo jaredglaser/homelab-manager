@@ -45,12 +45,6 @@ function manifestDeleteFailure(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** By now the containers are gone, so the refusal's own "nothing was changed" would be false. */
-function manifestDeleteFailure(err: unknown): string {
-  if (isStacksRepositoryMissing(err)) return STACKS_REPOSITORY_MISSING_MESSAGE;
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * Trigger-agnostic deploy pipeline.
  * Validates -> detects changes -> resolves secrets -> dispatches to agent -> records result.
