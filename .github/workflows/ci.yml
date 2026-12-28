@@ -546,6 +546,7 @@ jobs:
           # agent line: the minor line pre-1.0 (a 0.x minor may break the protocol), the major line after.
           build-args: |
             VITE_AGENT_IMAGE_TAG=${{ steps.agent-channel.outputs.tag }}
+            VITE_GUIDE_REF=${{ github.ref_name }}
           tags: ${{ steps.meta-web.outputs.tags }}
           labels: ${{ steps.meta-web.outputs.labels }}
           cache-from: type=gha
