@@ -353,6 +353,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 667 
   });
 }
 
+test('keeps the removal commands when Remove is double clicked slowly', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Remove pve1' }).click();
+  const dialog = page.getByRole('alertdialog', { name: 'Remove ZFS node' });
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).dblclick({ delay: 200 });
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toBeVisible();
+  await expect(dialog.getByTestId('zfs-removal-commands')).toBeVisible();
+  await expect(dialog).not.toHaveAttribute('data-closed');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
+});
+
 function tankHistory(host: string) {
   const now = Date.now();
   return Array.from({ length: 30 }, (_, index) => ({

@@ -563,6 +563,7 @@ Match all
 
     describe('removal commands', () => {
       const KEY_LINE = 'var/lib/hlm/.ssh/authorized_keys';
+      const DROP_IN = 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf';
       const OURS = `hlm:x:999:65534::/var/lib/hlm:${ZFS_DISPATCH_PATH}`;
       const removal = buildRemovalCommands();
 
@@ -622,7 +623,7 @@ Match all
         }
       });
 
-      test('take the key away first, then end the open connection until userdel works', () => {
+      test('take the key away first, then try userdel until the open connection has ended, killing nothing by user number', () => {
         setUpNode();
         try {
           const key = join(root, KEY_LINE);
@@ -631,9 +632,8 @@ Match all
             userdel: 'echo "userdel $*" >> "$LOG"\n[ "$(grep -c userdel "$LOG")" -ge 7 ] || { echo "user hlm is currently used by process 1" >&2; exit 8; }\n/bin/rm "$PASSWD"',
           }));
           expect(result.stderr).toBe('');
-const pkills = result.log.split('\n').filter((line) => line.startsWith('pkill'));
-          expect(pkills).toHaveLength(6);
-          for (const line of pkills) expect(line).toMatch(/^pkill --ns \d+ --nslist pid,mnt -u hlm -f \S/);
+          expect(result.log.match(/^userdel hlm$/gm)).toHaveLength(7);
+          expect(result.log).not.toMatch(/kill/);
           expect(result.log).not.toContain('key still there');
           expect(existsSync(join(root, 'passwd'))).toBe(false);
         } finally {
@@ -648,7 +648,7 @@ const pkills = result.log.split('\n').filter((line) => line.startsWith('pkill'))
           expect(result.stdout).toBe(`${STILL_OPEN}\n`);
           expect(result.stderr).toBe('userdel: user hlm is currently used by process 1\nA process still uses hlm, so the user was not deleted. It may be a read of a pool that hangs, so check zpool status. Once the process has ended, paste this again.\n');
           expect(existsSync(join(root, KEY_LINE))).toBe(false);
-          expect(existsSync(join(root, 'etc/ssh/sshd_config.d/homelab-manager-hlm.conf'))).toBe(true);
+          expect(existsSync(join(root, DROP_IN))).toBe(true);
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
@@ -682,23 +682,17 @@ const pkills = result.log.split('\n').filter((line) => line.startsWith('pkill'))
         }
       });
 
-      test('end only the app\'s own processes: its sshd session and its reads', () => {
-        const pattern = new RegExp(/^ +'(\^sshd.*)' \\$/m.exec(removal)![1]);
-        const ours = ['sshd: hlm@notty', 'sshd-session: hlm@notty', `/bin/sh ${ZFS_DISPATCH_PATH} -c ${ZFS_DISPATCH_PATH}`];
-        const others = ['postgres', 'postgres: writer process', 'redis-server *:6379', 'sshd: bob@pts/0', 'sshd: hlmadmin@pts/0', `vi ${ZFS_DISPATCH_PATH}`];
-        expect([...ours, ...others].filter((command) => pattern.test(command))).toEqual(ours);
-      });
-
-      test('leave files the setup script did not write, and name their folder', () => {
+      test('leave files the setup script did not write, and name what is left', () => {
         setUpNode();
         try {
           writeFileSync(join(root, 'var/lib/hlm/data'), 'mine');
           writeFileSync(join(root, KEY_LINE), 'ssh-ed25519 AAAA someone\n');
           writeFileSync(join(root, 'usr/local/libexec/homelab-manager/zfs-read'), 'mine');
+          writeFileSync(join(root, DROP_IN), 'Match User hlm\n');
           const result = runRemoval(removalStubs('stubs-removal-foreign-files'));
           expect(result.stdout).toBe(`The app's access was removed from this node.\n${STILL_OPEN}\n`);
-          expect(result.stderr).toBe(['/usr/local/libexec/homelab-manager', '/var/lib/hlm'].map((path) => `${root}${path} was left, because it is in use or holds files the setup script did not create.\n`).join(''));
-          for (const path of ['var/lib/hlm/data', KEY_LINE, 'usr/local/libexec/homelab-manager/zfs-read']) expect({ path, kept: existsSync(join(root, path)) }).toEqual({ path, kept: true });
+          expect(result.stderr).toBe(['/usr/local/libexec/homelab-manager', '/var/lib/hlm', `/${DROP_IN}`].map((path) => `${root}${path} was left, because it is in use or its content is not from the setup script.\n`).join(''));
+          for (const path of ['var/lib/hlm/data', KEY_LINE, DROP_IN, 'usr/local/libexec/homelab-manager/zfs-read']) expect({ path, kept: existsSync(join(root, path)) }).toEqual({ path, kept: true });
         } finally {
           rmSync(root, { recursive: true, force: true });
         }
@@ -714,6 +708,17 @@ const pkills = result.log.split('\n').filter((line) => line.startsWith('pkill'))
           expect(result.stdout).toBe(`${STILL_OPEN}\n`);
           expect(result.stderr).toBe(`${reason}The hlm user and its files were removed, but sshd was not reloaded, for the reason above. Fix it, then reload sshd.\n`);
           expect(result.log.includes('systemctl reload')).toBe(reloadTried);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      });
+
+      test('neither test nor reload an sshd that does not run, so its missing /run/sshd is no error', () => {
+        setUpNode();
+        try {
+          const result = runRemoval(removalStubs('stubs-removal-sshd-off', { systemctl: 'exit 3', sshd: 'echo "Missing privilege separation directory: /run/sshd" >&2\nexit 255' }));
+          expect(result.stdout).toBe(`The app's access was removed from this node.\n${STILL_OPEN}\n`);
+          expect(result.stderr).toBe('If sshd is running, reload it to drop the hlm settings.\n');
         } finally {
           rmSync(root, { recursive: true, force: true });
         }

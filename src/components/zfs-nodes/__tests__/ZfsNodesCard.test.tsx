@@ -425,6 +425,22 @@ describe('ZfsNodesCard', () => {
     expect(screen.queryByTestId('zfs-node-notice-pve1')).toBeNull()
   })
 
+  it('shows the result of a second Check in place of the first', async () => {
+    nodes = [makeNode({ state: 'unreachable' })]
+    await renderCard()
+    const user = setupUser()
+    const statusText = () => within(screen.getByTestId('zfs-node-row-pve1')).getByRole('status').textContent
+    await screen.findByText('Unreachable')
+    for (const failure of ['unreachable', 'key_refused'] as const) {
+      verifyResult = { ok: false, failure, fingerprint: null }
+      await user.click(screen.getByLabelText('Check pve1 again'))
+      await waitFor(() => expect(statusText()).toBe(noticeText(makeNode({ state: failure }))))
+    }
+    verifyResult = { ok: true, pools: ['tank'] }
+    await user.click(screen.getByLabelText('Check pve1 again'))
+    await waitFor(() => expect(statusText()).toBe(connectedMessage('pve1', ['tank'])))
+  })
+
   it('opens empty again after a node was added, and ends the connect step with Done alone', async () => {
     await renderCard()
     const user = setupUser()

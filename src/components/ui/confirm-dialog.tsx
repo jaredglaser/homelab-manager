@@ -70,10 +70,11 @@ function ConfirmDialog({
           <Button
             variant={shown.done ? 'neutral' : 'destructive'}
             focusableWhenDisabled
-            onClick={() => {
+            onClick={(event) => {
               if (!open) return;
-              if (shown.done) onClose();
-              else onConfirm();
+              if (!shown.done) onConfirm();
+              // The second click of a double click on the confirm button lands here and would hide the result.
+              else if (event.detail <= 1) onClose();
             }}
             onKeyDown={(event) => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}
           >

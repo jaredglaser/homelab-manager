@@ -348,7 +348,7 @@ remove_ours() {
 remove_ours /var/lib/hlm/.ssh/authorized_keys \
   'command="/usr/local/libexec/homelab-manager/zfs-read"'
 
-# End the app's open connection, then delete the user. Processes in containers are left alone.
+# End the app's login session, then delete the user. No other process is ended.
 if getent passwd hlm >/dev/null; then
   loginctl terminate-user hlm 2>/dev/null || true
 fi
@@ -367,31 +367,28 @@ while getent passwd hlm >/dev/null; do
     fail 'A process still uses hlm, so the user was not deleted. It may be a read of a pool that'\
 ' hangs, so check zpool status. Once the process has ended, paste this again.'
   fi
-  pkill --ns $$ --nslist pid,mnt -u hlm -f \
-    '^sshd(-session)?: hlm@|^/bin/sh /usr/local/libexec/homelab-manager/zfs-read ' \
-    2>/dev/null || true
   sleep 1
 done
 
 remove_ours /etc/ssh/sshd_config.d/homelab-manager-hlm.conf 'Installed by homelab-manager.'
 remove_ours /usr/local/libexec/homelab-manager/zfs-read 'Installed by homelab-manager.'
 rmdir /usr/local/libexec/homelab-manager /var/lib/hlm/.ssh /var/lib/hlm 2>/dev/null || true
-for path in /usr/local/libexec/homelab-manager /var/lib/hlm; do
+for path in /usr/local/libexec/homelab-manager /var/lib/hlm \
+  /etc/ssh/sshd_config.d/homelab-manager-hlm.conf; do
   if [ -e "$path" ] || [ -L "$path" ]; then
-    echo "$path was left, because it is in use or holds files the setup script did not create." >&2
+    echo "$path was left, because it is in use or its content is not from the setup script." >&2
   fi
 done
 
+# A stopped sshd reads its settings when it starts, so only a running one is reloaded.
 reload_sshd() {
-  if ! command -v sshd >/dev/null; then return 0; fi
-  sshd -t || return 1
-  if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
-    systemctl reload ssh
-  elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
-    systemctl reload sshd
-  else
-    echo 'Reload sshd to drop the hlm settings.' >&2
-  fi
+  for unit in ssh sshd; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      sshd -t && systemctl reload "$unit"
+      return
+    fi
+  done
+  echo 'If sshd is running, reload it to drop the hlm settings.' >&2
 }
 reload_sshd ||
   fail 'The hlm user and its files were removed, but sshd was not reloaded, for the reason above.'\
@@ -402,7 +399,7 @@ echo "The app's access was removed from this node."
 HLM_REMOVE
 ```
 
-They delete the key, end the app's open connection, and remove the `hlm` user, the dispatcher and the sshd settings file, then reload sshd. Other SSH connections and processes in containers are left alone. They change nothing if the `hlm` user is not the one the setup script created, and they leave files that the script did not create, naming the folder. `/usr/local/libexec` stays too, even when it is empty. If a step cannot be done safely, they stop and say what to do.
+They delete the key, end the app's open connection, and remove the `hlm` user, the dispatcher and the sshd settings file, then reload sshd. Other SSH connections and processes in containers are left alone. They change nothing if the `hlm` user is not the one the setup script created, and they leave and name what the script did not write. `/usr/local/libexec` stays too, even when it is empty. If a step cannot be done safely, they stop and say what to do.
 
 ### Proxmox VE Monitoring
 

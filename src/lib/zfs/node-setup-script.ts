@@ -148,12 +148,6 @@ const NOT_ROOT_MESSAGE =
 /** A root shell from a plain su keeps the user's PATH, which has no sbin. */
 const SBIN_ON_PATH = 'PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"\nexport PATH';
 
-const RELOAD_SSHD = `if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
-  systemctl reload ssh
-elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
-  systemctl reload sshd
-else`;
-
 /** One single-quoted sh word written as pieces sh joins back (`'a'\` then `'b'`), so no line passes the limit. */
 function quotedInPieces(prefix: string, text: string, suffix = ''): string {
   if (text.includes("'")) throw new Error('Text for a single-quoted word cannot hold a quote');
@@ -268,7 +262,11 @@ fi
 if ! sshd -T -C user=${user},host=localhost,addr=127.0.0.1 | grep -qx 'permittty no'; then
 ${quotedInPieces('  echo ', `sshd does not read /etc/ssh/sshd_config.d, so the ${user} settings do not apply. The key line still limits the key to the two reads.`, ' >&2')}
 fi
-${RELOAD_SSHD}
+if command -v systemctl >/dev/null && systemctl is-active --quiet ssh 2>/dev/null; then
+  systemctl reload ssh
+elif command -v systemctl >/dev/null && systemctl is-active --quiet sshd 2>/dev/null; then
+  systemctl reload sshd
+else
   echo 'Reload sshd to apply the ${user} settings.' >&2
 fi
 
@@ -304,7 +302,7 @@ const USERDEL_BUSY = 8;
 /**
  * Removes only what the setup script installs, and can be run again after it stopped partway.
  * The key goes first, so the app cannot open a new connection while userdel waits for the old one's processes.
- * A container's processes can carry hlm's user number, so pkill also asks for this node's namespaces and the names of the app's own processes.
+ * Only loginctl ends processes: a container's processes can carry hlm's user number, so none is picked by it.
  */
 export function buildRemovalCommands(): string {
   const user = ZFS_NODE_USER;
@@ -340,7 +338,7 @@ remove_ours() {
 remove_ours ${home}/.ssh/authorized_keys \\
   'command="${ZFS_DISPATCH_PATH}"'
 
-# End the app's open connection, then delete the user. Processes in containers are left alone.
+# End the app's login session, then delete the user. No other process is ended.
 if getent passwd ${user} >/dev/null; then
   loginctl terminate-user ${user} 2>/dev/null || true
 fi
@@ -358,27 +356,28 @@ while getent passwd ${user} >/dev/null; do
     echo "$why" >&2
 ${quotedInPieces('    fail ', `A process still uses ${user}, so the user was not deleted. It may be a read of a pool that hangs, so check zpool status. Once the process has ended, paste this again.`)}
   fi
-  pkill --ns $$ --nslist pid,mnt -u ${user} -f \\
-    '^sshd(-session)?: ${user}@|^/bin/sh ${ZFS_DISPATCH_PATH} ' \\
-    2>/dev/null || true
   sleep 1
 done
 
 remove_ours ${ZFS_SSHD_DROP_IN} '${INSTALLED_MARK}'
 remove_ours ${ZFS_DISPATCH_PATH} '${INSTALLED_MARK}'
 rmdir ${dispatchDir} ${home}/.ssh ${home} 2>/dev/null || true
-for path in ${dispatchDir} ${home}; do
+for path in ${dispatchDir} ${home} \\
+  ${ZFS_SSHD_DROP_IN}; do
   if [ -e "$path" ] || [ -L "$path" ]; then
-    echo "$path was left, because it is in use or holds files the setup script did not create." >&2
+    echo "$path was left, because it is in use or its content is not from the setup script." >&2
   fi
 done
 
+# A stopped sshd reads its settings when it starts, so only a running one is reloaded.
 reload_sshd() {
-  if ! command -v sshd >/dev/null; then return 0; fi
-  sshd -t || return 1
-  ${RELOAD_SSHD.replaceAll('\n', '\n  ')}
-    echo 'Reload sshd to drop the ${user} settings.' >&2
-  fi
+  for unit in ssh sshd; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      sshd -t && systemctl reload "$unit"
+      return
+    fi
+  done
+  echo 'If sshd is running, reload it to drop the ${user} settings.' >&2
 }
 reload_sshd ||
 ${quotedInPieces('  fail ', `The ${user} user and its files were removed, but sshd was not reloaded, for the reason above. Fix it, then reload sshd.`)}
