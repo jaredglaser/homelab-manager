@@ -25,7 +25,6 @@ export interface DockerStatsFromDB {
   serviceKeyEntity: string;
   name: string;
   image: string;
-  icon: string | null;
   stale: boolean;
   timestamp: Date;
   rates: {

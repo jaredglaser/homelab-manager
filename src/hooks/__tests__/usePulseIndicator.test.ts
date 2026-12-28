@@ -13,7 +13,7 @@ function makeDiv(): HTMLDivElement {
 describe('usePulseIndicator', () => {
   describe('return value', () => {
     it('returns three refs that are initially null', () => {
-      const { result } = renderHook(() => usePulseIndicator(0));
+      const { result } = renderHook(() => usePulseIndicator(0, false));
       expect(result.current.indicatorRef).toBeDefined();
       expect(result.current.pingRef).toBeDefined();
       expect(result.current.dotRef).toBeDefined();
@@ -25,7 +25,7 @@ describe('usePulseIndicator', () => {
 
   describe('when lastUpdatedMs is 0 on mount', () => {
     it('does not mutate DOM elements attached to refs', () => {
-      const { result } = renderHook(() => usePulseIndicator(0));
+      const { result } = renderHook(() => usePulseIndicator(0, false));
 
       const indicator = makeDiv();
       const ping = makeDiv();
@@ -84,7 +84,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('triggers animation classes and styles on a new non-zero timestamp', () => {
-      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 
@@ -115,7 +115,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('does not re-trigger animation when re-rendered with same timestamp', () => {
-      const { result, rerender } = renderHook(({ val }) => usePulseIndicator(val), {
+      const { result, rerender } = renderHook(({ val }) => usePulseIndicator(val, false), {
         initialProps: { val: 0 },
       });
 
@@ -144,7 +144,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('reverts ping classes after PULSE_DURATION_MS timer fires', () => {
-      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 
@@ -173,7 +173,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('changes backgroundColor to var(--indicator-late) after LATE_THRESHOLD_MS timer fires', () => {
-      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { result, rerender } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 
@@ -203,7 +203,7 @@ describe('usePulseIndicator', () => {
     it('turns late when no update follows the value it mounted with', () => {
       const dot = makeDiv();
       renderHook(() => {
-        const refs = usePulseIndicator(1700000002000);
+        const refs = usePulseIndicator(1700000002000, false);
         refs.dotRef.current = dot;
       });
 
@@ -217,7 +217,7 @@ describe('usePulseIndicator', () => {
     it('does not pulse when a history refresh replaces the newest row with an earlier one', () => {
       const ping = makeDiv();
       const { rerender } = renderHook(({ ts }) => {
-        const refs = usePulseIndicator(ts);
+        const refs = usePulseIndicator(ts, false);
         refs.pingRef.current = ping;
       }, { initialProps: { ts: 1700000002345 } });
 
@@ -226,8 +226,23 @@ describe('usePulseIndicator', () => {
       expect(ping.classList.contains('animate-ping')).toBe(false);
     });
 
+    it('does not pulse when a refresh brings a newer row to a stale container', () => {
+      const ping = makeDiv();
+      const dot = makeDiv();
+      const { rerender } = renderHook(({ ts }) => {
+        const refs = usePulseIndicator(ts, true);
+        refs.pingRef.current = ping;
+        refs.dotRef.current = dot;
+      }, { initialProps: { ts: 1700000002000 } });
+
+      act(() => { rerender({ ts: 1700000003000 }); });
+
+      expect(ping.classList.contains('animate-ping')).toBe(false);
+      expect(dot.style.backgroundColor).toBe('');
+    });
+
     it('schedules both pulse and late timers on a new timestamp', () => {
-      const { rerender } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { rerender } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 
@@ -241,7 +256,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('cancels both timers on unmount and prevents DOM mutations', () => {
-      const { result, rerender, unmount } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { result, rerender, unmount } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 
@@ -272,7 +287,7 @@ describe('usePulseIndicator', () => {
     });
 
     it('does not mutate DOM when cancelled flag is set before timers fire', () => {
-      const { result, rerender, unmount } = renderHook(({ ts }) => usePulseIndicator(ts), {
+      const { result, rerender, unmount } = renderHook(({ ts }) => usePulseIndicator(ts, false), {
         initialProps: { ts: 0 },
       });
 

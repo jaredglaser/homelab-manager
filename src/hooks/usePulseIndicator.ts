@@ -9,9 +9,10 @@ import { PULSE_DURATION_MS, LATE_THRESHOLD_MS } from '@/lib/constants/ui-timing'
  * All DOM mutations are performed directly via refs to avoid re-renders per tick.
  *
  * @param lastUpdatedMs - Unix timestamp (ms) of the most recent data update.
+ * @param isStale - When true, a newer timestamp comes from old history and does not pulse.
  * @returns Refs to attach to the indicator wrapper, ping, and dot elements.
  */
-export function usePulseIndicator(lastUpdatedMs: number): {
+export function usePulseIndicator(lastUpdatedMs: number, isStale: boolean): {
   indicatorRef: React.RefObject<HTMLDivElement | null>;
   pingRef: React.RefObject<HTMLDivElement | null>;
   dotRef: React.RefObject<HTMLDivElement | null>;
@@ -35,8 +36,8 @@ export function usePulseIndicator(lastUpdatedMs: number): {
       const indicator = indicatorRef.current;
       if (indicator) indicator.title = `Last updated: ${new Date(lastUpdatedMs).toLocaleTimeString()}`;
 
-      if (ping) { ping.classList.add('opacity-100', 'animate-ping'); ping.classList.remove('opacity-0'); }
-      if (ping && dot) {
+      if (ping && !isStale) { ping.classList.add('opacity-100', 'animate-ping'); ping.classList.remove('opacity-0'); }
+      if (ping && dot && !isStale) {
         ping.style.backgroundColor = 'var(--indicator-active)';
         dot.style.backgroundColor = 'var(--indicator-active)';
       }
@@ -54,7 +55,7 @@ export function usePulseIndicator(lastUpdatedMs: number): {
       clearTimeout(pulseTimer);
       clearTimeout(lateTimer);
     };
-  }, [lastUpdatedMs]);
+  }, [lastUpdatedMs, isStale]);
 
   return { indicatorRef, pingRef, dotRef };
 }

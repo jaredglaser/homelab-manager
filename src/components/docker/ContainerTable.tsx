@@ -105,8 +105,7 @@ export default function ContainerTable({
       const entityId = `${row.host}/${row.container_id}`;
       if (staleEntities.has(entityId)) continue;
       const name = row.container_name || shortContainerId(row.container_id);
-      const meta = entityIcons?.[entityId];
-      const stat = rowToDockerStats(row, meta?.iconSlug ?? null, meta?.serviceKeyEntity ?? `${row.host}/${name}`);
+      const stat = rowToDockerStats(row, entityIcons[entityId]?.serviceKeyEntity ?? `${row.host}/${name}`);
 
       const prevStat = prev.get(entityId);
       const reuse = prevStat?.timestamp.getTime() === stat.timestamp.getTime();

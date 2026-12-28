@@ -734,6 +734,18 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
     expect(result.current.isStale).toBe(true);
   });
 
+  it('stays stale through a refresh with old rows when the browser clock runs a minute behind the row times', async () => {
+    const seed = [rowNow('a', -60_000)];
+    const result = renderStream(seed, () => seed.map((r) => ({ ...r, key: 'bucket', time: r.time - 345 })));
+    await run(39, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+
+    // Past the refresh at 40s, before the next staleness check at 45s.
+    await run(2, []);
+    expect(result.current.rows.map((r) => r.key)).toContain('bucket');
+    expect([...result.current.staleEntities]).toEqual(['a']);
+  });
+
   it('marks an entity whose history was already old when the page opened', async () => {
     const seed = [rowNow('a', 50_000), rowNow('b')];
     const result = renderStream(seed, () => seed);

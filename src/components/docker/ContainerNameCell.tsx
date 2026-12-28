@@ -26,7 +26,7 @@ function ContainerNameCell({
   const lastChartRow = row.chartData?.at(-1);
   const lastUpdated = lastChartRow ? new Date(lastChartRow.time) : undefined;
   const lastUpdatedMs = lastUpdated?.getTime() ?? 0;
-  const { indicatorRef, pingRef, dotRef } = usePulseIndicator(lastUpdatedMs);
+  const { indicatorRef, pingRef, dotRef } = usePulseIndicator(lastUpdatedMs, isStale);
   const indicatorColor = isStale ? 'var(--indicator-late)' : 'var(--indicator-active)';
 
   return (

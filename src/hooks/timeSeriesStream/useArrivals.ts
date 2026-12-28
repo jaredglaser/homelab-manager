@@ -14,7 +14,6 @@ interface UseArrivalsResult<TRow> {
   /** True when no entity had a new row for `STALE_THRESHOLD_MS`. */
   isStale: boolean;
   recordLive: (rows: TRow[]) => void;
-  /** For rows that replace the buffer: also forgets each entity whose rows the replacement drops. */
   recordHistory: (rows: TRow[]) => void;
   checkStale: () => void;
 }
@@ -61,19 +60,12 @@ export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRo
     record(rows, () => now);
   }, [record]);
 
-  // History can be old when it is read, so its own time decides. A browser clock that runs ahead
-  // makes it look too old only until the first live row, which comes before the next checkStale.
+  // History can be old when it is read, so its own time decides. With a browser clock more than
+  // STALE_THRESHOLD_MS ahead, a reporting entity looks stale if checkStale runs before its first live row.
   const recordHistory = useCallback((rows: TRow[]) => {
     const now = Date.now();
     record(rows, (rowTime) => Math.min(now, rowTime));
-
-    const { entity, time } = accessorsRef.current;
-    const kept = new Set(rows.map(entity));
-    const newest = rows.reduce((max, row) => Math.max(max, time(row)), 0);
-    for (const [id, { rowTime }] of arrivalsRef.current) {
-      if (!kept.has(id) && rowTime <= newest) arrivalsRef.current.delete(id);
-    }
-  }, [record, accessorsRef]);
+  }, [record]);
 
   const checkStale = useCallback(() => {
     const now = Date.now();
