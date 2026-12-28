@@ -15,17 +15,19 @@ import { Spinner } from '@/components/ui/spinner'
 interface RemoveDialogProps {
   open: boolean
   hostName: string
+  error: string | null
   isRemoving: boolean
   onConfirm: () => void
   onClose: () => void
 }
 
-export function RemoveDialog({ open, hostName, isRemoving, onConfirm, onClose }: RemoveDialogProps) {
+export function RemoveDialog({ open, hostName, error, isRemoving, onConfirm, onClose }: RemoveDialogProps) {
   return (
     <ConfirmDialog
       open={open}
       title="Remove host"
       description={<>Remove <strong>{hostName}</strong>? This will also delete all deploy history for this host. The agent stack on that host will need to be stopped manually.</>}
+      error={error}
       confirmLabel="Remove"
       busy={isRemoving}
       onConfirm={onConfirm}

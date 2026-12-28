@@ -170,13 +170,28 @@ export class ProxmoxConnectionRepository {
 
   /** Removes the connection and its recorded state. Its stats rows stay. */
   async remove(id: number): Promise<ProxmoxConnectionSummary | null> {
-    const result = await this.pool.query<ConnectionRow>(
-      'DELETE FROM proxmox_connections WHERE id = $1 RETURNING id, name, address, port, token_id, allow_self_signed',
-      [id],
-    );
-    const row = result.rows.at(0);
+    const client = await this.pool.connect();
+    // A dropped connection rejects the running query and also emits 'error', which is an uncaught exception without a listener.
+    const ignoreDrop = () => undefined;
+    client.on('error', ignoreDrop);
+    let row: ConnectionRow | undefined;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<ConnectionRow>(
+        'DELETE FROM proxmox_connections WHERE id = $1 RETURNING id, name, address, port, token_id, allow_self_signed',
+        [id],
+      );
+      row = result.rows.at(0);
+      await client.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.off('error', ignoreDrop);
+      client.release();
+    }
     if (!row) return null;
-    await this.pool.query('DELETE FROM proxmox_collector_state WHERE connection_id = $1', [String(id)]);
     await this.notifyChange(id);
     return toSummary(row);
   }

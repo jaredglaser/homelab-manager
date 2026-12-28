@@ -22,8 +22,6 @@ export const STACKS_ACTION_REFUSED_MESSAGE =
 export const STACKS_REPOSITORY_MISSING_MESSAGE =
   'The stacks repository is not in its folder. Check that its storage is mounted, then restart the web container.';
 
-export const HOST_REMOVE_FAILED_MESSAGE = 'The host could not be removed. Try again.';
-
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
 export function stalePendingHostRemovalFailedMessage(name: string): string {
@@ -39,6 +37,16 @@ export function serverFnErrorMessage(err: unknown, fallback: string): string {
   console.error(err);
   // Server throws arrive as a plain Error, so a TypeError here means the request failed in the browser.
   return err instanceof TypeError ? DASHBOARD_UNREACHABLE_MESSAGE : fallback;
+}
+
+/** User copy for a failed removal of a host, ZFS node or Proxmox cluster, shown in its Remove dialog. */
+export function removalFailureMessage(err: unknown, name: string): string {
+  return serverFnErrorMessage(
+    err,
+    err instanceof TaggedServerError && err.code === 'change_not_saved'
+      ? `${name} could not be removed, because the dashboard could not save the change. Check the server logs, then try again.`
+      : `${name} could not be removed. Reload the page, then try again. If it fails again, check the server logs.`,
+  );
 }
 
 export function isHostGone(err: unknown): boolean {
