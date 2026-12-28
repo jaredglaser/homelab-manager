@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { agentEnvSpecs } from '../env';
+import { readEnv } from '../lib/env';
 import { PROBE_TIMEOUT_MS, probeAgentHealth, type HealthProbeDeps } from '../health-probe';
 import { isFileReadable } from '../lib/tls-enroll';
 
@@ -37,7 +39,7 @@ const nativeFetch = ((input: string, init?: RequestInit) => Bun.fetch(input, { .
 
 function deps(env: Record<string, string | undefined>): HealthProbeDeps {
   return {
-    env,
+    env: readEnv(agentEnvSpecs, () => env),
     isReadable: isFileReadable,
     readFile: (path) => readFileSync(path, 'utf8'),
     fetch: nativeFetch,

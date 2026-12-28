@@ -102,7 +102,7 @@ describe('ContainerModal', () => {
     renderModal({ initialTab: 'history' });
     // history-page is visible; log-viewer is always mounted but CSS-hidden
     expect(screen.getByTestId('history-page')).toBeDefined();
-    expect(screen.getByTestId('log-viewer').closest('.hidden')).toBeDefined();
+    expect(screen.getByTestId('log-viewer').closest('.hidden')).not.toBeNull();
   });
 
   it('shows the history tab content when History tab is clicked', () => {

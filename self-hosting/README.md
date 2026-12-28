@@ -203,13 +203,20 @@ Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular hom
 
 These variables are set on each **agent** container (not on the dashboard or worker). The Add Docker host dialog (**Hosts → Add Docker host**) generates a ready-to-use compose stack for the agent, including a Docker socket proxy, so you normally never write this by hand. The variables below are for reference when customizing the generated stack.
 
+<!-- Generated from agent/src/env.ts. Change that file, then run: bun run env:example -->
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AGENT_HOST_NAME` | - | **Required.** Must equal the managed host's name as registered on the **Hosts** page, under **Docker hosts**. Manager-issued JWTs carry this name as the `aud` claim, so a token minted for one host is rejected by another (protects against a reused or copy-pasted keypair). The agent exits at startup if it is unset. |
-| `AGENT_TRUSTED_PUBKEY` or `AGENT_TRUSTED_PUBKEY_FILE` | - | Trusted Ed25519 public JWK the agent verifies request JWTs against. The generated .env carries this value and the compose references it via `${AGENT_TRUSTED_PUBKEY}`, so deploying the generated pair sets it for you. Set one of the two; if both are set, the `_FILE` variant wins. |
-| `AGENT_PORT` | `9090` | Port the agent listens on |
-| `DOCKER_HOST` | - | Docker endpoint (socket proxy recommended, e.g. `tcp://socket-proxy:2375`). Enables the Docker capability. |
-| `TLS_CERT_PATH` / `TLS_KEY_PATH` | - | Optional TLS for the agent's listener. Set both together. |
+| `AGENT_HOST_NAME` | - | **Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset. Example: `my-docker-host` |
+| `AGENT_TRUSTED_PUBKEY` | - | The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`. Example: `{"kty":"OKP",...}` |
+| `AGENT_TRUSTED_PUBKEY_FILE` | - | Path to a file that holds the public key. It wins when both are set. Example: `/run/secrets/agent-pubkey.json` |
+| `AGENT_PORT` | `9090` | Port the agent listens on. |
+| `DOCKER_HOST` | - | Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it. Example: `tcp://socket-proxy:2375` |
+| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
+| `TLS_KEY_PATH` | - | Where the agent reads the certificate's key. Set both paths or neither: with only one, the agent stops at startup. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/key.pem` |
+| `AGENT_IMAGE` | - | The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it. Example: `ghcr.io/jaredglaser/homelab-manager-agent:latest` |
+| `AGENT_CONTAINER_NAME` | `hlm-agent` | The agent's own container name, used when it updates itself. Change it only if you renamed the container. |
+| `STACKS_DIR` | `/opt/homelab-manager/stacks` | Where stack files live inside the agent container. To move them on the host, change `HLM_STACKS_DIR` in the generated .env instead. |
+<!-- End of the generated table -->
 
 ### Docker Monitoring
 
@@ -267,7 +274,7 @@ Two separate credentials are involved, neither of which is an env var:
 >
 > **Adding a host:** Use **Hosts → Add Docker host** in the dashboard. The dialog creates the host record and keypair when you enter the Compose file step. If you close it before verifying, the host stays in the list with **Finish setup**, which reopens it with the same files. The generated .env carries the real `AGENT_TRUSTED_PUBKEY`, which the compose references, so the agent boots already trusting the manager. The Verify step then provisions TLS for the agent and moves the connection to HTTPS.
 >
-> **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host and runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
+> **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host (default `/opt/homelab-manager/stacks`). It must be a path on the host, so that the files survive when the agent container is recreated. The agent runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
 >
 ### Rotating a host keypair
 

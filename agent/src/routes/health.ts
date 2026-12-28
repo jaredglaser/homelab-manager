@@ -1,6 +1,7 @@
 import type Dockerode from 'dockerode';
 import type { AgentImageInfo } from '../lib/agent-image';
 import type { AgentHealthCheckResponse } from '../types';
+import { agentEnv } from '../env';
 // CI stamps AGENT_VERSION from the release tag at image build time. Local dev
 // falls back to the short commit hash, matching what non-tag CI images report.
 let gitRevision: string | undefined;
@@ -16,7 +17,7 @@ function readGitRevision(): string | undefined {
 }
 
 const resolveAgentVersion = (): string => {
-  if (process.env.AGENT_VERSION) return process.env.AGENT_VERSION;
+  if (agentEnv.AGENT_VERSION) return agentEnv.AGENT_VERSION;
   // HEAD cannot move under a running process, so spawn git once rather than per /info request.
   gitRevision ??= readGitRevision();
   return gitRevision ?? 'dev';
@@ -98,7 +99,7 @@ export async function handleInfo(
       agentImage: agentImage?.image ?? null,
       agentImageTag: agentImage?.tag ?? null,
       agentImageDigest: agentImageDigest ?? null,
-      agentSourceHash: process.env.AGENT_SOURCE_HASH || null,
+      agentSourceHash: agentEnv.AGENT_SOURCE_HASH || null,
       capabilities: {
         docker: dockerCapability,
       },
