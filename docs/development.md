@@ -111,7 +111,7 @@ docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_
 docker restart hlm-agent homelab-worker-local
 ```
 
-This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them.
+This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in `docker-compose.local.yml` to match.
 
 Cloning requires a per-user git token. Log in as `dev-admin` using a one-time URL from `data/dev-oidc-logins.txt` (see [docs/dev-oidc.md](dev-oidc.md)), then generate a token under **Settings → Auth Management → Generate Git Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
 
