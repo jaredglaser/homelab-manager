@@ -4,7 +4,7 @@ import { HardDrive, KeyRound, Plus, RefreshCw, ScrollText, Trash2 } from 'lucide
 import { getZfsNodeSetupScript, removeZfsNode, verifyZfsNode } from '@/data/zfs/functions'
 import { ZFS_NODES_QUERY_KEY, useZfsNodeNoticeFormatter, useZfsNodes } from '@/hooks/useZfsNodes'
 import { useToast } from '@/hooks/toastAtom'
-import { serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
+import { removalFailureMessage, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
 import { connectedMessage, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -28,7 +28,6 @@ const STATE_BADGE: Record<ZfsNodeState, { label: string; variant: 'success' | 'd
   openzfs_too_old: { label: 'OpenZFS too old', variant: 'destructive' },
 }
 
-export const ZFS_NODE_REMOVE_FAILED_MESSAGE = "Couldn't remove the node. Reload the page and try again."
 export const ZFS_NODE_SCRIPT_FAILED_MESSAGE = "Couldn't load the setup script. Reload the page and try again."
 export const ZFS_NODES_LOAD_FAILED_MESSAGE = 'The ZFS node list could not be fetched. Check the server logs and reload the page.'
 export const ZFS_NODES_REFRESH_FAILED_MESSAGE = "Couldn't refresh the ZFS node list, so it may be out of date. It refreshes again once the server answers."
@@ -141,12 +140,13 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
   )
 }
 
-function RemoveNodeDialog({ node, removing, onConfirm, onClose }: { node: ZfsNodeSummary | null; removing: boolean; onConfirm: () => void; onClose: () => void }) {
+function RemoveNodeDialog({ node, error, removing, onConfirm, onClose }: { node: ZfsNodeSummary | null; error: string | null; removing: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
     <ConfirmDialog
       open={node !== null}
       title="Remove ZFS node"
       description={node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}
+      error={error}
       confirmLabel="Remove"
       busy={removing}
       onConfirm={onConfirm}
@@ -165,6 +165,7 @@ export default function ZfsNodesCard() {
   const [confirming, setConfirming] = useState<ZfsNodeSummary | null>(null)
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
   const [removing, setRemoving] = useState<ZfsNodeSummary | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Record<number, CheckFeedback>>({})
   const staleFeedback = Object.keys(feedback).map(Number).filter((id) => outlived(feedback[id], nodes.find((node) => node.id === id)))
   if (data && staleFeedback.length > 0) {
@@ -195,10 +196,8 @@ export default function ZfsNodesCard() {
       setRemoving(null)
       refresh()
     },
-    onError: (err) => {
-      setRemoving(null)
-      showToast(serverFnErrorMessage(err, ZFS_NODE_REMOVE_FAILED_MESSAGE), 'error')
-    },
+    onMutate: () => setRemoveError(null),
+    onError: (err, node) => setRemoveError(removalFailureMessage(err, node.name)),
   })
 
   return (
@@ -245,9 +244,13 @@ export default function ZfsNodesCard() {
       <SetupScriptDialog node={scriptFor} onClose={() => setScriptFor(null)} />
       <RemoveNodeDialog
         node={removing}
+        error={removeError}
         removing={remove.isPending}
         onConfirm={() => removing && remove.mutate(removing)}
-        onClose={() => setRemoving(null)}
+        onClose={() => {
+          setRemoving(null)
+          setRemoveError(null)
+        }}
       />
     </section>
   )

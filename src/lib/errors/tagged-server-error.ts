@@ -1,6 +1,6 @@
 import { createSerializationAdapter } from '@tanstack/react-router';
 
-export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'stacks_repository_missing';
+export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'change_not_saved' | 'stacks_repository_missing';
 
 /** A server refusal the browser words itself: its message is only the copy a direct caller reads. */
 export class TaggedServerError extends Error {
@@ -12,6 +12,16 @@ export class TaggedServerError extends Error {
     this.name = 'TaggedServerError';
     this.code = code;
     this.field = field;
+  }
+}
+
+/** Runs a removal's database work, so the browser can tell a change the database refused from any other failure. */
+export async function tagUnsavedChange<T>(removed: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    console.error(`Removing ${removed} could not be saved to the database:`, err);
+    throw new TaggedServerError('change_not_saved', 'The change could not be saved.');
   }
 }
 
