@@ -5,7 +5,7 @@
 - Creates three user groups: `homelab-admins`, `homelab-operators`, `homelab-viewers`
 - Creates three dev users: `dev-admin`, `dev-operator`, `dev-viewer`
 - Registers an OIDC client (`homelab-manager-dev`) with the correct callback and logout URLs
-- Creates a client secret, unless `.env.development.local` already holds one
+- Creates a client secret, unless `.env.development.local` already holds one that Pocket ID knows
 - Writes two output files (see below), owned by the owner of the checkout
 
 You can run it again at any time, also after a run that failed halfway.

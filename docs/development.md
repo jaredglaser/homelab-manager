@@ -5,7 +5,7 @@
 - [Git](https://git-scm.com)
 - [Bun](https://bun.sh) (package manager and runtime), in the version that `.bun-version` pins. Its installer needs `curl` and `unzip`
 - [Node.js](https://nodejs.org) 22.12 or newer. `bun dev` runs Vite, which runs on Node. Without Node, every page answers with a 500 error
-- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) v2+
+- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) 2.24 or newer
 - *(Optional)* A host running ZFS for pool monitoring (read over SSH, see the self-hosting guide)
 - *(Optional)* A Proxmox VE cluster with an API token for monitoring
 
