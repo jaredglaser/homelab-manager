@@ -15,8 +15,12 @@ interface UseArrivalsResult<TRow> {
   isStale: boolean;
   recordLive: (rows: TRow[]) => void;
   recordHistory: (rows: TRow[]) => void;
-  checkStale: () => void;
+  markStale: () => void;
+  /** Call once new rows are on screen: clearing when they arrive would show the old values as current until the next flush. */
+  clearStale: () => void;
 }
+
+const isOld = (arrivedAt: number) => Date.now() - arrivedAt > STALE_THRESHOLD_MS;
 
 const NONE: ReadonlySet<string> = new Set();
 
@@ -26,15 +30,13 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRow>>): UseArrivalsResult<TRow> {
   const arrivalsRef = useRef<Map<string, Arrival>>(new Map());
-  const lastArrivalRef = useRef<number | null>(null);
+  const lastArrivalRef = useRef(0);
   const [staleEntities, setStaleEntities] = useState<ReadonlySet<string>>(NONE);
   const [isStale, setIsStale] = useState(false);
 
   const record = useCallback((rows: TRow[], arrivedAtOf: (rowTime: number) => number) => {
     const { entity, time } = accessorsRef.current;
     const arrivals = arrivalsRef.current;
-    const now = Date.now();
-    const arrived = new Set<string>();
 
     for (const row of rows) {
       const id = entity(row);
@@ -43,16 +45,8 @@ export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRo
       if (known && rowTime <= known.rowTime) continue;
       const arrivedAt = Math.max(known?.arrivedAt ?? 0, arrivedAtOf(rowTime));
       arrivals.set(id, { rowTime, arrivedAt });
-      lastArrivalRef.current = Math.max(lastArrivalRef.current ?? 0, arrivedAt);
-      if (now - arrivedAt <= STALE_THRESHOLD_MS) arrived.add(id);
+      lastArrivalRef.current = Math.max(lastArrivalRef.current, arrivedAt);
     }
-
-    if (arrived.size === 0) return;
-    setIsStale(false);
-    setStaleEntities((prev) => {
-      const next = new Set([...prev].filter((id) => !arrived.has(id)));
-      return next.size === prev.size ? prev : next;
-    });
   }, [accessorsRef]);
 
   const recordLive = useCallback((rows: TRow[]) => {
@@ -60,24 +54,26 @@ export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRo
     record(rows, () => now);
   }, [record]);
 
-  // History can be old when it is read, so its own time decides. With a browser clock more than
-  // STALE_THRESHOLD_MS ahead, a reporting entity looks stale if checkStale runs before its first live row.
+  // History can be old when it is read, so its own time decides. A long window or a browser clock that
+  // runs ahead makes it look old for a reporting entity too, so only a live row keeps that one from markStale.
   const recordHistory = useCallback((rows: TRow[]) => {
     const now = Date.now();
     record(rows, (rowTime) => Math.min(now, rowTime));
   }, [record]);
 
-  const checkStale = useCallback(() => {
-    const now = Date.now();
-    const last = lastArrivalRef.current;
-    setIsStale(last !== null && now - last > STALE_THRESHOLD_MS);
-
-    const next = new Set<string>();
-    for (const [id, { arrivedAt }] of arrivalsRef.current) {
-      if (now - arrivedAt > STALE_THRESHOLD_MS) next.add(id);
-    }
-    setStaleEntities((prev) => (next.size === prev.size && [...next].every((id) => prev.has(id)) ? prev : next));
+  const markStale = useCallback(() => {
+    if (lastArrivalRef.current > 0 && isOld(lastArrivalRef.current)) setIsStale(true);
+    const old = [...arrivalsRef.current].filter(([, { arrivedAt }]) => isOld(arrivedAt)).map(([id]) => id);
+    setStaleEntities((prev) => (old.every((id) => prev.has(id)) ? prev : new Set([...prev, ...old])));
   }, []);
 
-  return { staleEntities, isStale, recordLive, recordHistory, checkStale };
+  const clearStale = useCallback(() => {
+    if (!isOld(lastArrivalRef.current)) setIsStale(false);
+    setStaleEntities((prev) => {
+      const next = new Set([...prev].filter((id) => isOld(arrivalsRef.current.get(id)?.arrivedAt ?? 0)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, []);
+
+  return { staleEntities, isStale, recordLive, recordHistory, markStale, clearStale };
 }

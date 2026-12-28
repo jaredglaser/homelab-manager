@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import type { z } from 'zod';
 import { useMuxChannel, type MuxChannel } from '@/lib/mux/use-mux-channel';
 import { useTimeSeriesBuffer } from './timeSeriesStream/useTimeSeriesBuffer';
@@ -107,7 +107,7 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
   });
 
   const [preloadError, setPreloadError] = useState<Error | null>(null);
-  const { staleEntities, isStale, recordLive, recordHistory, checkStale } = useArrivals<TRow>(accessorsRef);
+  const { staleEntities, isStale, recordLive, recordHistory, markStale, clearStale } = useArrivals<TRow>(accessorsRef);
   const [dropCount, setDropCount] = useState(0);
   const [droppedEvents, setDroppedEvents] = useState<DroppedEvent[]>([]);
   const preloadedRef = useRef(false);
@@ -246,9 +246,11 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
 
   useEffect(() => {
     if (!hasData) return;
-    const id = setInterval(checkStale, STALE_CHECK_INTERVAL_MS);
+    const id = setInterval(markStale, STALE_CHECK_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [hasData, checkStale]);
+  }, [hasData, markStale]);
+
+  useLayoutEffect(clearStale, [sortedRows, clearStale]);
 
   return { rows: sortedRows, latestByEntity, isConnected, error, hasData, isStale, staleEntities, dropCount, droppedEvents };
 }

@@ -679,7 +679,7 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
     return { key: `${entity}-${time}`, time, entity };
   };
 
-  function renderStream(initialData: TestRow[], history: () => TestRow[] = () => []) {
+  function renderStream(initialData: TestRow[], history: () => TestRow[] = () => [], updateIntervalMs = 1000) {
     const preloadFn = () => Promise.resolve(history());
     return renderHook(() =>
       useTimeSeriesStream({
@@ -689,6 +689,7 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
         ...defaultOpts,
         windowSeconds: 70,
         refreshIntervalMs: 60_000,
+        updateIntervalMs,
       })
     ).result;
   }
@@ -719,6 +720,34 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
 
     await run(1, ['a', 'b']);
     expect([...result.current.staleEntities]).toEqual([]);
+  });
+
+  it('clears a returning entity only when its new rows are shown', async () => {
+    const seed = [rowNow('a')];
+    const result = renderStream(seed, () => [], 20_000);
+    await run(1, ['a']);
+    await run(40, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+
+    // The clock starts 20s past a minute, so the buffer flushes at 40s and next at 60s.
+    const shown = result.current.rows;
+    await run(18, ['a']);
+    expect(result.current.rows).toBe(shown);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+
+    await run(1, ['a']);
+    expect(result.current.rows.length).toBeGreaterThan(shown.length);
+    expect([...result.current.staleEntities]).toEqual([]);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it('keeps a reporting entity normal when the buffer flushes less often than every 30s', async () => {
+    const result = renderStream([rowNow('a')], () => [], 60_000);
+    for (let i = 0; i < 70; i++) {
+      await run(1, ['a']);
+      expect([...result.current.staleEntities]).toEqual([]);
+    }
   });
 
   it('stays stale through the periodic refresh when that only brings old rows', async () => {
