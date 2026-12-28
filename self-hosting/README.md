@@ -30,6 +30,8 @@ curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.3.0/se
 ```
 <!-- x-release-please-end -->
 
+If the version in this command is not on the [releases page](https://github.com/jaredglaser/homelab-manager/releases) yet, its images are still being published. Wait until it is there.
+
 **2. Create a `.env` file**
 
 Copy the base template below into a `.env` file in the same directory and fill in your values:
@@ -417,7 +419,7 @@ Three things constitute a full backup:
 
    Run it like the database dump, and move `git-repos.tgz` off-host too. The app creates the repository the first time you open the Stacks page.
 
-3. **Your `.env`, especially `MASTER_KEY`,** and your `docker-compose.yml`.
+3. **Your `.env`, especially `MASTER_KEY`,** your `docker-compose.yml`, and if you have them: `docker-compose.override.yml` and the files your compose files mount, such as `oidc-ca.crt` or the file behind `MASTER_KEY_FILE`.
 
 The master key is not stored in the database. A database backup without the key is incomplete: stack secrets, every managed host's agent keypair, and all git tokens are encrypted with it and cannot be recovered if it is lost. You would have to re-enter all stack secrets, re-enroll every managed host, and regenerate git tokens. Store the key somewhere safe and separate from the database backup.
 
@@ -429,7 +431,7 @@ The master key is not stored in the database. A database backup without the key 
 | `homelab.dump` | The database: hosts, git tokens, stack secrets, settings, stats and deploy history |
 | `.env` | Your configuration and the `MASTER_KEY` that decrypts the secrets in the database |
 
-Copy the files you want to restore into the app's directory, next to `docker-compose.yml`, and run every command there. On a new machine, use the `docker-compose.yml` from your backup. Replace `<project>` with the name of that directory, or with the name you use with `-p`.
+Copy the files you want to restore into the app's directory, next to `docker-compose.yml`, and run every command there. On a new machine, also put back `docker-compose.yml` and the other files from item 3 of the backup. Replace `<project>` with the name of that directory, or with the name you use with `-p`.
 
 | To restore | Follow steps |
 |---|---|
@@ -557,13 +559,15 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
-First keep your compose file, because the download replaces it:
+First check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update.
+
+Keep your compose file, because the download replaces it:
 
 ```bash
-cp docker-compose.yml docker-compose.old.yml
+cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
 ```
 
-Then download the new version's compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If you set `HLM_IMAGE_TAG`, use the file of that tag, see [Image tags](#image-tags). Repeat the changes you made to the old file, such as a `MASTER_KEY_v2` line. Then pull the images and recreate the containers:
+Then download the new version's compose file with the command from that step. If you set `HLM_IMAGE_TAG`, use the file of that tag, see [Image tags](#image-tags). Repeat the changes you made to the old file, such as a `MASTER_KEY_v2` line. Then pull the images and recreate the containers:
 
 ```bash
 docker compose pull
