@@ -16,12 +16,11 @@ export class TaggedServerError extends Error {
 }
 
 /** Runs a removal's database work, so the browser can tell a change the database refused from any other failure. */
-export async function tagUnsavedChange<T>(work: () => Promise<T>): Promise<T> {
+export async function tagUnsavedChange<T>(removed: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
-    if (err instanceof TaggedServerError) throw err;
-    console.error('A removal could not be saved to the database:', err);
+    console.error(`Removing ${removed} could not be saved to the database:`, err);
     throw new TaggedServerError('change_not_saved', 'The change could not be saved.');
   }
 }

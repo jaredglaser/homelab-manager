@@ -116,5 +116,5 @@ export async function handleVerifyZfsNode(deps: ZfsNodeHandlerDeps, data: { id: 
 }
 
 export async function handleRemoveZfsNode(deps: Pick<ZfsNodeHandlerDeps, 'repo'>, data: { id: number }): Promise<{ removed: boolean }> {
-  return { removed: (await tagUnsavedChange(() => deps.repo.remove(data.id))) !== null };
+  return { removed: (await tagUnsavedChange(`ZFS node ${data.id}`, () => deps.repo.remove(data.id))) !== null };
 }

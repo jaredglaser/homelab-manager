@@ -85,7 +85,6 @@ function makeKeypairsMock(): KeypairsDep {
     createForHost: mock(async (_name: string) => ({
       publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'mock-x' } as import('jose').JWK,
     })),
-    deleteForHost: mock(async () => undefined),
     // Default: no keypair enrolled yet, so the create path is exercised.
     getPublicJwkForHost: mock(async (_name: string) => null),
     getOrCreateForHost: mock(() => Promise.resolve(MOCK_JWK)),
@@ -225,31 +224,15 @@ describe('createCheckHealth', () => {
 });
 
 describe('handleRemoveHost', () => {
-  function removeDeps(repo?: Partial<HostRepo>) {
-    return {
-      ...baseDeps(repo),
-      keypairs: makeKeypairsMock(),
-    };
-  }
-
-  it('deletes keypair and record', async () => {
-    const deps = removeDeps();
-    const result = await handleRemoveHost(deps, { hostId: 1 });
-    expect(result.success).toBe(true);
-    expect(deps.keypairs.deleteForHost).toHaveBeenCalledWith('test-host');
-    expect(deps.repo.delete).toHaveBeenCalledWith(1);
-  });
-
-  it('still deletes record when keypair deletion fails', async () => {
-    const deps = removeDeps();
-    deps.keypairs.deleteForHost = mock(() => Promise.reject(new Error('keypair store unreachable')));
+  it('deletes the record', async () => {
+    const deps = baseDeps();
     const result = await handleRemoveHost(deps, { hostId: 1 });
     expect(result.success).toBe(true);
     expect(deps.repo.delete).toHaveBeenCalledWith(1);
   });
 
   it('throws when host not found', async () => {
-    const deps = removeDeps({ findById: mock(() => Promise.resolve(null)) });
+    const deps = baseDeps({ findById: mock(() => Promise.resolve(null)) });
     const attempt = handleRemoveHost(deps, { hostId: 999 });
     await expect(attempt).rejects.toThrow('not found');
     await expect(attempt).rejects.toMatchObject({ code: 'host_not_found' });
@@ -258,26 +241,24 @@ describe('handleRemoveHost', () => {
   it.each(['findById', 'delete'] as const)('tells the browser the change was not saved when the database fails in %s, and logs the cause', async (method) => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     const cause = new Error('connect ECONNREFUSED');
-    const attempt = handleRemoveHost(removeDeps({ [method]: mock(() => Promise.reject(cause)) }), { hostId: 1 });
+    const attempt = handleRemoveHost(baseDeps({ [method]: mock(() => Promise.reject(cause)) }), { hostId: 1 });
     expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
     expect(errorSpy.mock.calls.flat()).toContain(cause);
     errorSpy.mockRestore();
   });
 
   it('rejects an expectStatus removal when the host is no longer pending and deletes nothing', async () => {
-    const deps = removeDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
+    const deps = baseDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
     const attempt = handleRemoveHost(deps, { hostId: 1, expectStatus: 'pending' });
     await expect(attempt).rejects.toThrow('Host test-host is no longer pending');
     await expect(attempt).rejects.toMatchObject({ code: 'host_not_pending' });
-    expect(deps.keypairs.deleteForHost).not.toHaveBeenCalled();
     expect(deps.repo.delete).not.toHaveBeenCalled();
   });
 
   it('still deletes a healthy host when no expectStatus is requested', async () => {
-    const deps = removeDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
+    const deps = baseDeps({ findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) });
     const result = await handleRemoveHost(deps, { hostId: 1 });
     expect(result.success).toBe(true);
-    expect(deps.keypairs.deleteForHost).toHaveBeenCalledWith('test-host');
     expect(deps.repo.delete).toHaveBeenCalledWith(1);
   });
 

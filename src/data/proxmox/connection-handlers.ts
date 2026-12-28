@@ -113,5 +113,5 @@ export async function handleRemoveProxmoxConnection(
   deps: Pick<ProxmoxConnectionDeps, 'repo'>,
   data: { id: number },
 ): Promise<{ removed: boolean }> {
-  return { removed: (await tagUnsavedChange(() => deps.repo.remove(data.id))) !== null };
+  return { removed: (await tagUnsavedChange(`Proxmox cluster ${data.id}`, () => deps.repo.remove(data.id))) !== null };
 }

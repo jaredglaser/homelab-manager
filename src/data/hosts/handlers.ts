@@ -21,7 +21,6 @@ export type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agen
 
 export interface KeypairsDep {
   createForHost: (hostName: string) => Promise<{ publicJwk: JWK }>;
-  deleteForHost: (hostName: string) => Promise<void>;
   getPublicJwkForHost: (hostName: string) => Promise<JWK | null>;
   getOrCreateForHost: (hostName: string) => Promise<JWK>;
 }
@@ -149,10 +148,10 @@ export async function handleCheckHostHealth(
 }
 
 export async function handleRemoveHost(
-  deps: HostHandlerDeps & { keypairs: Pick<KeypairsDep, 'deleteForHost'> },
+  deps: HostHandlerDeps,
   data: { hostId: number; expectStatus?: 'pending' },
 ): Promise<{ success: boolean }> {
-  const host = await tagUnsavedChange(() => deps.repo.findById(data.hostId));
+  const host = await tagUnsavedChange(`Docker host ${data.hostId}`, () => deps.repo.findById(data.hostId));
   if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
 
   // The row just read is the arbiter: a wizard-driven removal must not delete a
@@ -161,13 +160,7 @@ export async function handleRemoveHost(
     throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
 
-  try {
-    await deps.keypairs.deleteForHost(host.name);
-  } catch (err) {
-    console.error(`[removeHost] Failed to delete agent keypair for ${host.name}:`, err instanceof Error ? err.message : err);
-  }
-
-  await tagUnsavedChange(() => deps.repo.delete(data.hostId));
+  await tagUnsavedChange(`Docker host ${host.name}`, () => deps.repo.delete(data.hostId));
   return { success: true };
 }
 
