@@ -314,7 +314,7 @@ describe('tls-enroll', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
-    }, 20000);
+    });
 
     it('caps the SAN list at 32 entries', async () => {
       const { spawnFn, calls } = fakeSpawn([]);

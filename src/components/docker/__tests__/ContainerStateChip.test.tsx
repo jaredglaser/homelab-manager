@@ -11,7 +11,7 @@ describe('ContainerStateChip', () => {
   it('renders running state with active-indicator dot', () => {
     renderChip('running');
     const dot = screen.getByLabelText('running');
-    expect(dot.className).toContain('bg-(--indicator-active)');
+    expect(dot.className).toContain('bg-indicator-active');
   });
 
   it('renders restarting state with pulsing warning dot', () => {
@@ -48,7 +48,7 @@ describe('ContainerStateChip', () => {
     renderChip('created');
     const dot = screen.getByLabelText('created');
     expect(dot.className).toContain('border');
-    expect(dot.className).not.toContain('bg-green-500');
+    expect(dot.className).not.toContain('bg-indicator-active');
   });
 
   it('renders removing state with outlined dot', () => {
