@@ -51,26 +51,32 @@ function imageWithoutTag(image: string): string {
   return colon > slash ? image.slice(0, colon) : image;
 }
 
+const TONE_CLASS = {
+  warning: 'text-warning bg-warning/10',
+  success: 'text-success bg-success/10',
+  muted: 'text-muted-foreground bg-level1',
+};
+
 function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSummary | null; currentTag: string | null; image: string }) {
   let label: string;
-  let className: string;
+  let tone: keyof typeof TONE_CLASS;
   if (summary?.error) {
     label = 'Check failed';
-    className = 'text-warning bg-warning/10';
+    tone = 'warning';
   } else if (summary?.updateAvailable === true) {
     // Floating tags have no matching version to name. The update is a re-pull.
     label = summary.latestMatchingTag ? `Update available: ${summary.latestMatchingTag}` : 'Update available';
-    className = 'text-success bg-success/10';
+    tone = 'success';
   } else if (summary === null || summary.updateAvailable === null) {
     // A digest ref has no tag at all. A tagless ref (nginx) is Docker's
     // implicit latest, not a digest pin.
     label = currentTag === null
       ? (image.includes('@') ? 'Digest pin' : 'Floating tag (implicit latest)')
       : constraintFromTag(currentTag) === null ? `Floating tag (${currentTag})` : 'No version info';
-    className = 'text-muted-foreground bg-level1';
+    tone = 'muted';
   } else {
     label = 'Up to date';
-    className = 'text-muted-foreground bg-level1';
+    tone = 'muted';
   }
   return (
     <>
@@ -95,7 +101,7 @@ function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSumma
           </Tooltip>
         </TooltipProvider>
       )}
-      <span className={`text-xs font-normal rounded px-1.5 py-0.5 shrink-0 ${className}`}>
+      <span className={`text-xs font-normal rounded px-1.5 py-0.5 shrink-0 ${TONE_CLASS[tone]}`}>
         {label}
       </span>
     </>
