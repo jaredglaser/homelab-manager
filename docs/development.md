@@ -17,6 +17,8 @@ cd homelab-manager
 curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"
 ```
 
+Then open a new terminal, so that it finds `bun`, and go back to the project root.
+
 ## Environment Setup
 
 A `.env` file is required. To protect it from being lost during `git clean` or worktree operations, store the real file outside the repo at `~/.config/homelab-manager/.env` and link it into the project root:
@@ -107,7 +109,7 @@ This starts:
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
 - **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md)). It turns login on
 
-To sign in, open the `dev-admin` link from `data/dev-oidc-logins.txt`. Pocket ID offers to set up a passkey: press **Skip for now**. Then open http://localhost:3000 and press **Sign in**. Each link works once, and `bun run dev:local:seed` writes new ones.
+To sign in, open the `dev-admin` link from `data/dev-oidc-logins.txt`. Pocket ID offers to set up a passkey: press **Skip for now** and confirm. Then open http://localhost:3000, press **Sign in**, and allow Pocket ID to share your data with the app. Each link works once, and `bun run dev:local:seed` writes new ones.
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
@@ -189,7 +191,7 @@ docker compose -f ~/stacks/samples/docker-compose.yml up -d
 ### Step 4: Verify Everything Works
 
 1. Open http://localhost:3000
-2. The **Docker** page should show running containers with live CPU/memory stats
+2. The **Docker** page should show running containers with live CPU/memory stats. New containers can stay amber for up to a minute, because the agent looks for them once a minute
 3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
 4. The **Stacks** page should list the `samples` stack
 
