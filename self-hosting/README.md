@@ -12,7 +12,7 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 
 <!-- x-release-please-start-version -->
 > [!IMPORTANT]
-> The guide on `main` also covers changes that are not released yet. To install the latest release, do step 1 of the Quick Start below, then continue with step 2 in [the guide of that release](https://github.com/jaredglaser/homelab-manager/blob/v0.3.0/self-hosting/README.md).
+> The guide on `main` also covers changes that are not released yet. To install the latest release, do step 1 of the Quick Start below, then continue with step 2 in [the guide of that release](https://github.com/jaredglaser/homelab-manager/blob/v0.3.0/self-hosting/README.md). If something there does not work, look it up here: [Setting up Pocket ID](#setting-up-pocket-id), [Reverse Proxy](#reverse-proxy) and [Troubleshooting](#troubleshooting) have fixes for that release too.
 <!-- x-release-please-end -->
 
 ## Prerequisites
@@ -26,7 +26,7 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 
 <!-- x-release-please-start-version -->
 ```bash
-curl -O https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.3.0/self-hosting/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.3.0/self-hosting/docker-compose.yml
 ```
 <!-- x-release-please-end -->
 
@@ -404,7 +404,7 @@ Three things constitute a full backup:
 1. **The database.** Either snapshot the `pgdata` volume while the stack is stopped (restoring a snapshot is stop-stack, restore volume, start-stack - the simplest full-restore path), or take a live dump:
 
    ```bash
-   docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > homelab.dump
+   docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > homelab.dump.tmp && mv homelab.dump.tmp homelab.dump
    ```
 
    Run this with the stack up and from the stack's directory - it writes `homelab.dump` to the current directory, so move it off-host along with your `.env`. The stderr warning about circular foreign-key constraints on TimescaleDB internals is expected and harmless. To run this from cron, prefix the command with `cd /path/to/stack &&` - `docker compose` resolves the project from the working directory.
@@ -412,7 +412,7 @@ Three things constitute a full backup:
 2. **The git repos volume** (`git-repos`), which holds your stack definitions:
 
    ```bash
-   docker compose exec -T web sh -c 'test -f /data/repos/stacks.git/HEAD || { echo "No stacks repository found, nothing to back up." >&2; exit 1; }; tar czf - -C /data/repos .' > git-repos.tgz
+   docker compose exec -T web sh -c 'test -f /data/repos/stacks.git/HEAD || { echo "No stacks repository found, nothing to back up." >&2; exit 1; }; tar czf - -C /data/repos .' > git-repos.tgz.tmp && mv git-repos.tgz.tmp git-repos.tgz
    ```
 
    Run it like the database dump, and move `git-repos.tgz` off-host too. The app creates the repository the first time you open the Stacks page.
@@ -557,7 +557,13 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
-Download the latest release's compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start), and repeat any changes you made to the old file. Then pull the images and recreate the containers:
+First keep your compose file, because the download replaces it:
+
+```bash
+cp docker-compose.yml docker-compose.old.yml
+```
+
+Then download the new version's compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If you set `HLM_IMAGE_TAG`, use the file of that tag, see [Image tags](#image-tags). Repeat the changes you made to the old file, such as a `MASTER_KEY_v2` line. Then pull the images and recreate the containers:
 
 ```bash
 docker compose pull
@@ -614,8 +620,13 @@ New versions are cut automatically: release-please keeps a standing release PR f
 - Re-enroll the host via the wizard if the keypair is missing (e.g., after a fresh database).
 
 **On v0.3.0, the agent keeps restarting after Add Host**
-- The generated compose file has a placeholder where the agent's key belongs. In the dashboard, reload **Settings** and copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, replace the `<AGENT_TRUSTED_PUBKEY ...>` text with it, inside single quotes, and run `docker compose up -d`.
-- Then let the agent write its files, and press **Verify connection**: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
+
+The generated compose file has a placeholder where the agent's key belongs.
+
+1. Press **Verify connection** once in the dialog and let it fail. Close the dialog and reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
+2. Copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, put it in place of `<AGENT_TRUSTED_PUBKEY ...>`, inside single quotes, and run `docker compose up -d`.
+3. Let the agent write its files: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
+4. Press **Rotate TLS** on the host's row.
 
 ### Agent TLS recovery: the manager lost its pinned certificate
 
