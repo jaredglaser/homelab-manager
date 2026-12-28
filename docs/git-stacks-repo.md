@@ -35,7 +35,7 @@ git clone http://x:<your-git-token>@localhost:3000/api/git/stacks ~/stacks
 
 ### Adding a Stack
 
-1. Clone the repo (see above)
+1. Clone the repo (see above). In a clone you already have, run `git pull` first: changes made in the app are commits in this repo too, and without them your push is rejected
 2. Create a directory for your stack and add a compose file:
 
 ```bash
@@ -63,7 +63,7 @@ stacks:
     autoDeploy: false
 ```
 
-Keep every stack that is already listed. A stack that is missing from this file disappears from the app, while its containers keep running.
+Keep every stack that is already listed. A stack that is missing from this file disappears from the app, while its containers keep running. If you remove the last stack, write `stacks: {}` again.
 
 4. Commit and push:
 
@@ -95,8 +95,8 @@ The file accepts no other keys.
 
 A push that changes only `manifest.yaml` does not deploy anything.
 
-- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting.
-- **`host`:** after the push, open the stack and press **Deploy** to start it on the new host. The containers on the old host keep running, so press **Teardown** before you change the host. If you already changed it, the old copy is listed on the Stacks page as **Untracked**, with **Tear down on host**. Volumes are not moved to the new host.
+- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting, and later pushes for that stack wait behind it. **Approve** starts the waiting deploy first, then the newest push.
+- **`host`:** after the push, open the stack and press **Deploy** to start it on the new host. The containers on the old host keep running, so press **Teardown** before you change the host. If you already changed it, use **Tear down on host** next to the old copy, which the Stacks page lists as **Untracked**. The old copy stays in that list after either teardown, because its compose file stays on the old host. Volumes are not moved to the new host.
 
 ## Environment Variables
 
@@ -128,11 +128,11 @@ Ensure the web server is running and reachable.
 Check that the stack is listed in `manifest.yaml` under `stacks:`, and that you pushed to the `main` branch.
 
 **Stacks page says "Failed to load stacks" after a push**
-`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again.
+`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, a `stacks:` with nothing under it, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again. That push does not deploy the stacks from the refused one, so open each of them and press **Deploy**.
 
 **Push succeeds but stack doesn't deploy**
 Check these in order:
 
 1. The push changed a file in the stack's directory. A change to `manifest.yaml` alone does not deploy.
 2. The stack's **Deploys** tab. A deploy with **Pending approval** waits for **Approve**, and a failed one shows its log.
-3. The `host` value is the name of a Docker host on the Hosts page. With an unknown name the push leaves no entry in **Deploys**, only an error in the web server's log.
+3. The `host` value is the name of a Docker host on the Hosts page. With an unknown name the push leaves no entry in **Deploys**, but the Stacks page says "Host is not managed or is not Docker-capable" under **Stack Drift**. Correct the name, push, then open the stack and press **Deploy**.
