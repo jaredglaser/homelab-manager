@@ -95,7 +95,7 @@ The file accepts no other keys.
 
 A push that changes only `manifest.yaml` does not deploy anything.
 
-- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting, and later pushes for that stack wait behind it. **Approve** starts the waiting deploy first, then the newest push.
+- **`autoDeploy`:** the new value applies from the next push that changes a file in the stack's directory. A deploy that is already waiting for approval keeps waiting, and later pushes for that stack wait behind it. **Approve** starts the waiting deploy. The newest push follows after it, and with `autoDeploy: false` it needs its own **Approve**.
 - **`host`:** after the push, open the stack and press **Deploy** to start it on the new host. The containers on the old host keep running, so press **Teardown** before you change the host. If you already changed it, use **Tear down on host** next to the old copy, which the Stacks page lists as **Untracked**. The old copy stays in that list after either teardown, because its compose file stays on the old host. Volumes are not moved to the new host.
 
 ## Environment Variables
