@@ -12,6 +12,10 @@
 
 set -eu
 
+# The container runs as root so that it can write to the checkout, which would leave these files owned by root.
+WORKSPACE_DIR=$(dirname "${OUTPUT_ENV_FILE}")
+OWNER=$(stat -c '%u:%g' "${WORKSPACE_DIR}")
+
 API="${POCKET_ID_URL}/api"
 AUTH_HEADER="X-API-Key: ${POCKET_ID_API_KEY}"
 
@@ -20,6 +24,10 @@ log() { printf '[seed-pocketid] %s\n' "$1" >&2; }
 # No jq dependency; uses only sh builtins + sed + grep.
 get_field() {
   printf '%s' "$1" | grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -1 | sed 's/.*"[^"]*"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/'
+}
+
+hand_to_owner() {
+  chown "${OWNER}" "$@" || log "  WARNING: could not make ${OWNER} the owner of $*"
 }
 
 get_first_id() {
@@ -32,7 +40,7 @@ ensure_group() {
   name="$1"
   friendly="$2"
 
-  resp=$(curl -sf -H "${AUTH_HEADER}" "${API}/user-groups?search=${name}")
+  resp=$(curl -sSf -H "${AUTH_HEADER}" "${API}/user-groups?search=${name}")
   id=$(get_first_id "$resp")
 
   # Verify the returned record matches exactly; substring search can return a wrong group.
@@ -42,7 +50,7 @@ ensure_group() {
 
   if [ -z "$id" ]; then
     log "  creating group '${name}'"
-    resp=$(curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+    resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
       -X POST "${API}/user-groups" \
       -d "{\"name\":\"${name}\",\"friendlyName\":\"${friendly}\"}")
     id=$(get_field "$resp" "id")
@@ -69,7 +77,7 @@ ensure_user() {
   is_admin="$3"
   group_id="$4"
 
-  resp=$(curl -sf -H "${AUTH_HEADER}" "${API}/users?search=${username}")
+  resp=$(curl -sSf -H "${AUTH_HEADER}" "${API}/users?search=${username}")
   id=$(get_first_id "$resp")
 
   # Verify the returned record matches exactly; substring search can return a wrong user.
@@ -79,7 +87,7 @@ ensure_user() {
 
   if [ -z "$id" ]; then
     log "  creating user '${username}'"
-    resp=$(curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+    resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
       -X POST "${API}/users" \
       -d "{\"username\":\"${username}\",\"firstName\":\"${first_name}\",\"lastName\":\"Dev\",\"email\":\"${username}@example.com\",\"isAdmin\":${is_admin},\"userGroupIds\":[\"${group_id}\"]}")
     id=$(get_field "$resp" "id")
@@ -101,8 +109,9 @@ USER_VIEWER_ID=$(ensure_user "dev-viewer" "Dev Viewer" "false" "${GROUP_VIEWERS}
 log "Step 3: ensuring OIDC client..."
 
 CLIENT_ID="homelab-manager-dev"
+CLIENT_SECRET=""
 
-resp=$(curl -sf -H "${AUTH_HEADER}" "${API}/oidc/clients")
+resp=$(curl -sSf -H "${AUTH_HEADER}" "${API}/oidc/clients")
 existing_id=$(printf '%s' "$resp" | grep -o "\"id\"[[:space:]]*:[[:space:]]*\"${CLIENT_ID}\"" | head -1)
 
 # Derive the logout redirect URI from the callback URL origin
@@ -111,40 +120,59 @@ APP_LOGOUT_URL="${APP_ORIGIN}/login"
 
 if [ -z "$existing_id" ]; then
   log "  creating OIDC client '${CLIENT_ID}'"
-  curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+  curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
     -X POST "${API}/oidc/clients" \
     -d "{\"id\":\"${CLIENT_ID}\",\"name\":\"Homelab Manager (dev)\",\"callbackURLs\":[\"${APP_CALLBACK_URL}\"],\"logoutCallbackURLs\":[\"${APP_LOGOUT_URL}\"],\"isPublic\":false}" \
     > /dev/null
-  log "  rotating OIDC client secret..."
-  secret_resp=$(curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+else
+  log "  OIDC client '${CLIENT_ID}' already exists"
+  curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+    -X PUT "${API}/oidc/clients/${CLIENT_ID}" \
+    -d "{\"name\":\"Homelab Manager (dev)\",\"callbackURLs\":[\"${APP_CALLBACK_URL}\"],\"logoutCallbackURLs\":[\"${APP_LOGOUT_URL}\"],\"isPublic\":false}" \
+    > /dev/null
+  if [ -f "${OUTPUT_ENV_FILE}" ]; then
+    CLIENT_SECRET=$(sed -n 's/^OIDC_CLIENT_SECRET=//p' "${OUTPUT_ENV_FILE}")
+  fi
+fi
+
+# Pocket ID shows a secret only when it creates one, so a run that never saved it needs a new one.
+if [ -z "$CLIENT_SECRET" ]; then
+  log "  creating a client secret"
+  secret_resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
     -X POST "${API}/oidc/clients/${CLIENT_ID}/secrets" \
     -d '{}')
   CLIENT_SECRET=$(get_field "$secret_resp" "secret")
   if [ -z "$CLIENT_SECRET" ]; then
-    log "  ERROR: failed to rotate client secret: ${secret_resp}"
+    log "  ERROR: failed to create a client secret: ${secret_resp}"
     exit 1
-  fi
-  log "  client secret rotated"
-else
-  log "  OIDC client '${CLIENT_ID}' already exists, skipping secret rotation"
-  curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
-    -X PUT "${API}/oidc/clients/${CLIENT_ID}" \
-    -d "{\"name\":\"Homelab Manager (dev)\",\"callbackURLs\":[\"${APP_CALLBACK_URL}\"],\"logoutCallbackURLs\":[\"${APP_LOGOUT_URL}\"],\"isPublic\":false}" \
-    > /dev/null
-  # Read the existing secret from the env file so the output file stays consistent.
-  if [ -f "${OUTPUT_ENV_FILE}" ]; then
-    CLIENT_SECRET=$(grep '^OIDC_CLIENT_SECRET=' "${OUTPUT_ENV_FILE}" | sed 's/^OIDC_CLIENT_SECRET=//')
-  fi
-  if [ -z "$CLIENT_SECRET" ]; then
-    log "  WARNING: could not read existing client secret from ${OUTPUT_ENV_FILE}; token exchange may fail until a new client is created"
   fi
 fi
 
-log "Step 4: generating one-time login tokens..."
+log "Step 4: writing ${OUTPUT_ENV_FILE}..."
+
+# Rewrite internal container URL to the host-accessible URL for the browser.
+# The seeder runs inside Docker but the browser (on the host) calls localhost:1411.
+ISSUER_URL_EXTERNAL=$(printf '%s' "${POCKET_ID_URL}" | sed 's|http://pocket-id:|http://localhost:|')
+
+cat > "${OUTPUT_ENV_FILE}" <<EOF
+# Auto-generated by pocket-id-seeder. Do not edit manually; run dev:local:seed to regenerate.
+# Overrides the AUTH_DISABLED=true dev default in .env so OIDC login is exercised locally.
+AUTH_DISABLED=false
+OIDC_ISSUER_URL=${ISSUER_URL_EXTERNAL}
+OIDC_CLIENT_ID=${CLIENT_ID}
+OIDC_CLIENT_SECRET=${CLIENT_SECRET}
+OIDC_REDIRECT_URI=${APP_CALLBACK_URL}
+OIDC_ROLE_ADMIN=homelab-admins
+OIDC_ROLE_OPERATOR=homelab-operators
+OIDC_ROLE_VIEWER=homelab-viewers
+EOF
+hand_to_owner "${OUTPUT_ENV_FILE}"
+
+log "Step 5: generating one-time login tokens..."
 
 get_one_time_token() {
   user_id="$1"
-  resp=$(curl -sf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
+  resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
     -X POST "${API}/users/${user_id}/one-time-access-token" \
     -d '{"ttl":"720h"}')
   token=$(get_field "$resp" "token")
@@ -159,31 +187,15 @@ TOKEN_ADMIN=$(get_one_time_token "${USER_ADMIN_ID}")
 TOKEN_OPERATOR=$(get_one_time_token "${USER_OPERATOR_ID}")
 TOKEN_VIEWER=$(get_one_time_token "${USER_VIEWER_ID}")
 
-log "Step 5: writing output files..."
+log "Step 6: writing ${OUTPUT_LOGINS_FILE}..."
 
-# Rewrite internal container URL to the host-accessible URL for the browser.
-# The seeder runs inside Docker but the browser (on the host) calls localhost:1411.
-ISSUER_URL_EXTERNAL=$(printf '%s' "${POCKET_ID_URL}" | sed 's|http://pocket-id:|http://localhost:|')
-
-cat > "${OUTPUT_ENV_FILE}" <<EOF
-# Auto-generated by pocket-id-seeder. Do not edit manually; re-run dev:local:up to regenerate.
-# Overrides the AUTH_DISABLED=true dev default in .env so OIDC login is exercised locally.
-AUTH_DISABLED=false
-OIDC_ISSUER_URL=${ISSUER_URL_EXTERNAL}
-OIDC_CLIENT_ID=${CLIENT_ID}
-OIDC_CLIENT_SECRET=${CLIENT_SECRET}
-OIDC_REDIRECT_URI=${APP_CALLBACK_URL}
-OIDC_ROLE_ADMIN=homelab-admins
-OIDC_ROLE_OPERATOR=homelab-operators
-OIDC_ROLE_VIEWER=homelab-viewers
-EOF
-
-mkdir -p "$(dirname "${OUTPUT_LOGINS_FILE}")"
+LOGINS_DIR=$(dirname "${OUTPUT_LOGINS_FILE}")
+mkdir -p "${LOGINS_DIR}"
 cat > "${OUTPUT_LOGINS_FILE}" <<EOF
-# Auto-generated by pocket-id-seeder. Re-run dev:local:up or dev:local:restart to regenerate tokens.
+# Auto-generated by pocket-id-seeder. Run dev:local:seed to regenerate tokens.
 # Each URL is a one-time login link (valid 720h). Opening it in a browser logs you in as that role.
 
-admin (role: admin):
+dev-admin (role: admin):
   ${ISSUER_URL_EXTERNAL}/lc/${TOKEN_ADMIN}
 
 dev-operator (role: operator):
@@ -193,6 +205,8 @@ dev-viewer (role: viewer):
   ${ISSUER_URL_EXTERNAL}/lc/${TOKEN_VIEWER}
 EOF
 
-log "Wrote ${OUTPUT_ENV_FILE}"
-log "Wrote ${OUTPUT_LOGINS_FILE}"
+# Docker creates this folder as root when it mounts it, and bun dev keeps the stacks repository in it.
+hand_to_owner "${LOGINS_DIR}" "${OUTPUT_LOGINS_FILE}"
+
+log "Login links are in data/dev-oidc-logins.txt"
 log "Done. Start the dev server with: bun dev"

@@ -1,12 +1,14 @@
 # Local OIDC Development
 
-`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance (port 1411) alongside the standard postgres and worker containers. After Pocket ID is healthy, the `pocket-id-seeder` container runs `scripts/dev/seed-pocketid.sh`, which:
+`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance (port 1411) alongside the standard postgres and worker containers. It then runs `scripts/dev/seed-pocketid.sh` in the `pocket-id-seeder` container (`bun run dev:local:seed`), which:
 
 - Creates three user groups: `homelab-admins`, `homelab-operators`, `homelab-viewers`
 - Creates three dev users: `dev-admin`, `dev-operator`, `dev-viewer`
 - Registers an OIDC client (`homelab-manager-dev`) with the correct callback and logout URLs
-- Rotates the client secret
-- Writes two output files (see below)
+- Creates a client secret, unless `.env.development.local` already holds one
+- Writes two output files (see below), owned by the owner of the checkout
+
+You can run it again at any time, also after a run that failed halfway.
 
 ## Output files
 
@@ -42,10 +44,10 @@ Role mapping is controlled by `OIDC_ROLE_ADMIN`, `OIDC_ROLE_OPERATOR`, and `OIDC
 Login tokens expire or get consumed. To generate new ones:
 
 ```bash
-bun run dev:local:restart
+bun run dev:local:seed
 ```
 
-This recreates the seeder container, which runs the seed script again and overwrites `data/dev-oidc-logins.txt` with fresh tokens.
+This runs the seed script again and overwrites `data/dev-oidc-logins.txt` with fresh tokens.
 
 ## Cleaning up
 
@@ -62,6 +64,7 @@ This stops all containers and deletes all volumes, including the Pocket ID data 
 The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, invoke docker compose directly with only the management profile:
 
 ```bash
+mkdir -p data   # otherwise Docker creates it as root, and on Linux bun dev cannot write to it
 docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local.yml --profile management up -d --build
 ```
 

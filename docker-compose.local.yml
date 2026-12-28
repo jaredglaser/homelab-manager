@@ -181,6 +181,8 @@ services:
   pocket-id-seeder:
     image: curlimages/curl:latest
     container_name: hlm-pocket-id-seeder
+    # The image's own user cannot write to the checkout on Linux.
+    user: "0:0"
     entrypoint: ["/bin/sh"]
     command: ["/scripts/seed-pocketid.sh"]
     volumes:

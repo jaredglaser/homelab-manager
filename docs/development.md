@@ -2,7 +2,9 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) (package manager and runtime)
+- [Git](https://git-scm.com)
+- [Bun](https://bun.sh) (package manager and runtime), in the version that `.bun-version` pins. From the project root: `curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"`
+- [Node.js](https://nodejs.org) 22.12 or newer. `bun dev` runs Vite, which runs on Node. Without Node, every page answers with a 500 error
 - [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) v2+
 - *(Optional)* A host running ZFS for pool monitoring (read over SSH, see the self-hosting guide)
 - *(Optional)* A Proxmox VE cluster with an API token for monitoring
@@ -14,9 +16,10 @@ A `.env` file is required. To protect it from being lost during `git clean` or w
 ```bash
 mkdir -p ~/.config/homelab-manager
 cp .env.example ~/.config/homelab-manager/.env
-ln ~/.config/homelab-manager/.env .env   # hardlink (same filesystem only)
-# or: ln -s ~/.config/homelab-manager/.env .env
+ln -s ~/.config/homelab-manager/.env .env
 ```
+
+If you can't create a symbolic link, use a hard link (`ln` without `-s`). It breaks when a tool replaces the file instead of writing to it, as `sed -i` and some editors do. `bun dev` then keeps reading the old copy, so link it again after such an edit.
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
@@ -87,12 +90,14 @@ bun run dev:local:up
 bun dev
 ```
 
+`dev:local:up` ends with the output of the Pocket ID seeder. If the seeder fails, the command fails too. Fix what it reports, then run `bun run dev:local:seed`.
+
 This starts:
 - **PostgreSQL**: database
 - **Worker**: background stats collector (generates a dev Ed25519 keypair for `localhost` on first run via `HOMELAB_DEV_SEED=true`)
 - **Socket proxy**: safe Docker API access
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
-- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md))
+- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md)). It turns login on, so the first page you see is the login page. The login links are in `data/dev-oidc-logins.txt`
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
@@ -107,13 +112,14 @@ Development-only. Self-hosters follow the procedure in [self-hosting/README.md](
 Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page, or the SQL below) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
 
 ```bash
+rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
 docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
 docker restart hlm-agent homelab-worker-local
 ```
 
 This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in `docker-compose.local.yml` to match.
 
-Cloning requires a per-user git token. Log in as `dev-admin` using a one-time URL from `data/dev-oidc-logins.txt` (see [docs/dev-oidc.md](dev-oidc.md)), then generate a token under **Settings → Auth Management → Generate Git Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
+Cloning requires a per-user git token. Log in as `dev-admin` using a one-time URL from `data/dev-oidc-logins.txt` (see [docs/dev-oidc.md](dev-oidc.md)), then generate a token under **Settings → Auth Management → Generate Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
 
 ```bash
 git clone http://localhost:3000/api/git/stacks ~/stacks
@@ -147,15 +153,18 @@ services:
 EOF
 ```
 
-Update the manifest and push:
+Open `manifest.yaml` and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Keep every stack that is already listed: one that is missing from this file disappears from the app.
 
-```bash
-cat > manifest.yaml << 'EOF'
+```yaml
 stacks:
   samples:
     host: localhost
     autoDeploy: false
-EOF
+```
+
+Then push:
+
+```bash
 git add -A
 git commit -m "Add sample containers stack"
 git push
@@ -169,7 +178,7 @@ docker compose -f ~/stacks/samples/docker-compose.yml up -d
 
 ### Step 4: Verify Everything Works
 
-1. Open http://localhost:3000
+1. Open the `dev-admin` link from `data/dev-oidc-logins.txt`, then open http://localhost:3000 and sign in
 2. The **Docker** page should show running containers with live CPU/memory stats
 3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
 4. The **Stacks** page should list the `samples` stack
@@ -184,6 +193,7 @@ bun run dev:local:logs:worker
 
 ```bash
 bun run dev:local:up           # Start all services
+bun run dev:local:seed         # New login links for the dev users, without restarting anything
 bun run dev:local:down         # Stop all services
 bun run dev:local:restart      # Recreate containers (picks up .env changes)
 bun run dev:local:rebuild      # Rebuild images (layer cache, pulls base image updates) and restart
