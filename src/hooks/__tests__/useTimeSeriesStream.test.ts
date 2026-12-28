@@ -795,6 +795,27 @@ describe('useTimeSeriesStream entities that stop reporting', () => {
     expect([...result.current.staleEntities]).toEqual(['a']);
   });
 
+  it('counts the 30 seconds from the first host, and again from the next one after that was removed', async () => {
+    const { result, rerender } = renderHook(({ expectsRows }: { expectsRows: boolean }) =>
+      useTimeSeriesStream({ channel: testChannel, preloadFn: () => Promise.resolve([]), ...defaultOpts, windowSeconds: 70, expectsRows }),
+    { initialProps: { expectsRows: false } });
+    await run(60, []);
+    expect(result.current.isStale).toBe(false);
+
+    rerender({ expectsRows: true });
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+    await run(8, []);
+    expect(result.current.isStale).toBe(true);
+    await run(2, ['a']);
+
+    rerender({ expectsRows: false });
+    await run(60, []);
+    rerender({ expectsRows: true });
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+  });
+
   it('turns stale 30 seconds after the page opened when no row ever came', async () => {
     const result = renderStream([]);
     await run(28, []);

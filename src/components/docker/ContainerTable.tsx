@@ -3,6 +3,7 @@ import type { ColumnDef, ExpandedState } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import { Spinner } from '@/components/ui/spinner';
 import { useDockerSettings, useGeneralSettings } from '@/hooks/useSettings';
+import { hasRunningContainer } from '@/hooks/useDockerInventory';
 import { StaleDataAlert } from '@/components/ui/datatable/StaleDataAlert';
 import { DataTable, type MetricGroup } from '@/components/ui/datatable/DataTable';
 import { metricColumn, nameColumn } from '@/components/ui/datatable/columns';
@@ -422,9 +423,6 @@ export default function ContainerTable({
     [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
-  // Only a running container has numbers, so without one their absence is no news.
-  const expectsData = Array.from(inventory.values()).some((container) => container.state === 'running');
-
   // Loading / error states. While the connection is down, LiveConnectionNotice speaks for every page.
   if (error && !hasData && isConnected) {
     return (
@@ -465,7 +463,7 @@ export default function ContainerTable({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
-      <StaleDataAlert isStale={isStale && expectsData} />
+      <StaleDataAlert isStale={isStale && hasRunningContainer(inventory)} />
       <DataTable
         data={tableData}
         columns={columns}

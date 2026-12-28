@@ -32,6 +32,8 @@ function ZFSPageContent() {
     staleTime: PRELOAD_STALE_TIME,
   })
 
+  const { data: nodes } = useZfsNodes()
+
   const stream = useTimeSeriesStream({
     channel: zfsStatsChannel,
     preloadFn,
@@ -41,9 +43,9 @@ function ZFSPageContent() {
     windowSeconds: 90,
     updateIntervalMs: general.updateIntervalMs,
     initialData,
+    expectsRows: (nodes ?? []).some((node) => node.state !== 'pending'),
   })
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
-  const { data: nodes } = useZfsNodes()
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
