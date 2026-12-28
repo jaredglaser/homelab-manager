@@ -13,11 +13,11 @@ function ContainerNameCell({
   row: DockerContainerTableRow;
   expanded: boolean;
 }>) {
-  const { inventory, stats } = row;
+  const { inventory, iconSlug, isStale } = row;
 
   const [iconError, setIconError] = useState(false);
 
-  const iconUrl = getIconUrl(stats?.icon ?? null, inventory.image);
+  const iconUrl = getIconUrl(iconSlug ?? null, inventory.image);
 
   useEffect(() => {
     setIconError(false);
@@ -26,7 +26,8 @@ function ContainerNameCell({
   const lastChartRow = row.chartData?.at(-1);
   const lastUpdated = lastChartRow ? new Date(lastChartRow.time) : undefined;
   const lastUpdatedMs = lastUpdated?.getTime() ?? 0;
-  const { indicatorRef, pingRef, dotRef } = usePulseIndicator(lastUpdatedMs);
+  const { indicatorRef, pingRef, dotRef } = usePulseIndicator(lastUpdatedMs, isStale);
+  const indicatorColor = isStale ? 'var(--indicator-late)' : 'var(--indicator-active)';
 
   return (
     <>
@@ -48,12 +49,12 @@ function ContainerNameCell({
             <div
               ref={pingRef}
               className="absolute inset-0 rounded-full transition-opacity duration-200 opacity-0"
-              style={{ backgroundColor: 'var(--indicator-active)' }}
+              style={{ backgroundColor: indicatorColor }}
             />
             <div
               ref={dotRef}
               className="absolute inset-0 rounded-full transition-colors duration-300"
-              style={{ backgroundColor: 'var(--indicator-active)' }}
+              style={{ backgroundColor: indicatorColor }}
             />
           </div>
         )}

@@ -31,7 +31,6 @@ interface UseTimeSeriesBufferResult<TRow> {
   hasData: boolean;
   enqueue: (incoming: TRow[]) => void;
   replaceBuffer: (rows: TRow[], opts: ReplaceBufferOptions) => ReplaceBufferStats;
-  getLastDataTime: () => number | null;
   resetFirstFlush: () => void;
 }
 
@@ -52,7 +51,6 @@ export function useTimeSeriesBuffer<TRow, A extends BufferAccessors<TRow>>({
   const dedupRef = useRef<Set<PropertyKey>>(new Set());
   const pendingRef = useRef<TRow[]>([]);
   const [hasData, setHasData] = useState(false);
-  const lastDataTimeRef = useRef<number | null>(null);
 
   // Flush pending rows into the sorted array.
   // O(k log k + log n) per flush vs O(n log n) with full re-sort:
@@ -90,7 +88,6 @@ export function useTimeSeriesBuffer<TRow, A extends BufferAccessors<TRow>>({
     sortedRef.current = next;
     setSortedRows(next);
     setHasData(true);
-    lastDataTimeRef.current = now;
   }, [windowSeconds, accessorsRef]);
 
   const flushRef = useRef(flush);
@@ -137,7 +134,6 @@ export function useTimeSeriesBuffer<TRow, A extends BufferAccessors<TRow>>({
       sortedRef.current = merged;
       setSortedRows(merged);
       if (opts.mode === 'seed') setHasData(true);
-      lastDataTimeRef.current = Date.now();
       return { bucketed: sorted.length, liveTail: liveTailLen, total: merged.length };
     },
     [accessorsRef],
@@ -148,7 +144,5 @@ export function useTimeSeriesBuffer<TRow, A extends BufferAccessors<TRow>>({
     return () => clearInterval(id);
   }, [updateIntervalMs]);
 
-  const getLastDataTime = useCallback(() => lastDataTimeRef.current, []);
-
-  return { sortedRows, hasData, enqueue, replaceBuffer, getLastDataTime, resetFirstFlush };
+  return { sortedRows, hasData, enqueue, replaceBuffer, resetFirstFlush };
 }
