@@ -1,6 +1,7 @@
 import type { Server } from 'bun';
 import type { Duplex } from 'node:stream';
 import { AGENT_IDENTITY_HEADER, AGENT_PROTOCOL_VERSION } from '../types';
+import { AUTH_BYPASS_PATHS } from '../middleware';
 import { HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT, isAllowedOverPlainHttp, tlsErrorBody } from './tls-enroll';
 
 export interface ExecWebSocketData {
@@ -29,7 +30,7 @@ export function createFetchHandler(deps: AgentFetchDeps) {
     return response;
   };
 
-  return async function fetch(request: Request, server: Pick<Server<ExecWebSocketData>, 'upgrade'>): Promise<Response> {
+  return async function fetch(request: Request, server: Pick<Server<ExecWebSocketData>, 'upgrade' | 'timeout'>): Promise<Response> {
     try {
       const url = new URL(request.url);
 
@@ -65,6 +66,9 @@ export function createFetchHandler(deps: AgentFetchDeps) {
           return stamp(new Response('WebSocket upgrade failed', { status: 426 }));
         }
       }
+
+      // Without this, Bun cuts a request over TLS after 10 silent seconds, while Docker is still working on it.
+      if (request.method === 'POST' && !AUTH_BYPASS_PATHS.has(url.pathname)) server.timeout(request, 0);
 
       return stamp((await deps.matchRoute(request, url)) ?? new Response('Not Found', { status: 404 }));
     } catch (error) {
