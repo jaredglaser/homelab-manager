@@ -318,6 +318,20 @@ test('tells the user what to press after the setup script when a node refused th
   await expect(page.getByRole('button', { name: 'Check pve again' })).toBeVisible();
 });
 
+for (const [label, lastSuccessAt] of [['with last data', undefined], ['with no data yet', null]] as const) {
+  test(`shows one line after a Check that finds the same failure, ${label}`, async ({ page }) => {
+    const refused = node('key_refused', lastSuccessAt);
+    await overrideServerFn(page, 'listZfsNodes', [refused]);
+    await overrideServerFn(page, 'verifyZfsNode', { ok: false, failure: 'key_refused', fingerprint: null });
+    await page.goto('/hosts');
+    const row = page.getByTestId('zfs-node-row-pve1');
+    await expect(row.getByText("refused the app's key")).toHaveCount(1);
+    await page.getByRole('button', { name: 'Check pve1 again' }).click();
+    await expect(row.getByRole('status')).toHaveText(noticeFor(refused, 'hosts-row'));
+    await expect(row.getByText("refused the app's key")).toHaveCount(1);
+  });
+}
+
 for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 667 }, { width: 320, height: 568 }]) {
   test(`says what removing a node does and gives the commands for the node at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);

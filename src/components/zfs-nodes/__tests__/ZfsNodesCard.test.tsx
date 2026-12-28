@@ -409,14 +409,20 @@ describe('ZfsNodesCard', () => {
     }
   })
 
-  it('checks a node again and shows the result on its row', async () => {
-    nodes = [makeNode({ state: 'unreachable' })]
-    verifyResult = { ok: false, failure: 'unreachable', fingerprint: null }
+  it.each([
+    ['the same failure, with last data', 'unreachable', lastData],
+    ['the same failure, with no data yet', 'unreachable', null],
+    ['a new failure, with last data', 'key_refused', lastData],
+  ] as const)('shows a failed Check as the one line of the row: %s', async (_label, failure, lastSuccessAt) => {
+    nodes = [makeNode({ state: 'unreachable', lastSuccessAt })]
+    verifyResult = { ok: false, failure, fingerprint: null }
     await renderCard()
     const user = setupUser()
-    await user.click(await screen.findByLabelText('Check pve1 again'))
+    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe(noticeText(nodes[0]))
+    await user.click(screen.getByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(row).findByRole('status')).textContent).toBe(noticeText(makeNode({ state: failure, lastSuccessAt })))
+    expect(screen.queryByTestId('zfs-node-notice-pve1')).toBeNull()
   })
 
   it('opens empty again after a node was added, and ends the connect step with Done alone', async () => {
@@ -464,14 +470,14 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(row).findByRole('status')).textContent).toBe(noticeText(makeNode({ state: 'unreachable' })))
 
     const rowText = () => screen.getByTestId('zfs-node-row-pve1').textContent
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
 
     await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
     await poll()
-    expect(statusLine()?.textContent).toBe(UNREACHABLE)
+    expect(statusLine()?.textContent).toBe(noticeText(makeNode({ state: 'unreachable' })))
 
     nodes = [makeNode({ state: 'ok' })]
     await poll()
@@ -528,7 +534,7 @@ describe('ZfsNodesCard', () => {
     hanging.add('listZfsNodes')
     const user = setupUser()
     await user.click(check)
-    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(noticeText(nodes[0]))
     await waitFor(() => expect((screen.getByLabelText('Check pve1 again') as HTMLButtonElement).disabled).toBe(false))
     expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2)
   })
