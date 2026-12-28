@@ -44,7 +44,7 @@ describe('links to the guide', () => {
   })
 
   it('are all built by guideUrl', () => {
-    const own = sources.filter(({ text }) => text.includes(REPOSITORY_URL)).map(({ path }) => path)
+    const own = sources.filter(({ text }) => text.includes(REPOSITORY_URL) || text.includes('/blob/')).map(({ path }) => path)
     expect(own).toEqual(['src/lib/guide-url.ts'])
   })
 })
