@@ -147,14 +147,15 @@ else
   fi
   # Another checkout can have wiped the shared Pocket ID since, which leaves an old secret here.
   client=$(curl -sSf -H "${AUTH_HEADER}" "${API}/oidc/clients/${CLIENT_ID}")
-  prefix=$(printf '%.4s' "${CLIENT_SECRET}")
-  case "${client}" in
-    *"\"prefix\":\"${prefix}\""*) ;;
-    *'"prefix":"'*)
-      log "  Pocket ID does not know the saved client secret"
-      CLIENT_SECRET=""
-      ;;
-  esac
+  prefixes=$(printf '%s' "${client}" | grep -o '"prefix":"[^"]\{1,\}"' | cut -d'"' -f4)
+  known=""
+  for prefix in ${prefixes}; do
+    case "${CLIENT_SECRET}" in "${prefix}"*) known=yes ;; esac
+  done
+  if [ -n "${CLIENT_SECRET}" ] && [ -n "${prefixes}" ] && [ -z "${known}" ]; then
+    log "  Pocket ID does not know the saved client secret"
+    CLIENT_SECRET=""
+  fi
 fi
 
 # Pocket ID shows a secret only when it creates one, so a run that never saved it needs a new one.

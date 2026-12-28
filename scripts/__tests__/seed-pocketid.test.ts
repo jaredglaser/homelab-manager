@@ -27,8 +27,8 @@ beforeEach(async () => {
     if (route === 'POST /api/oidc/clients') clientExists = true;
     if (route === 'GET /api/oidc/clients/homelab-manager-dev') body = { credentials: { secrets: knownSecrets } };
     if (route.endsWith('/secrets')) {
-      const secret = `${++secretsCreated}-secret`;
-      knownSecrets.push({ prefix: secret.slice(0, 4) });
+      const secret = `pid_cs_${++secretsCreated}-secret`;
+      knownSecrets.push({ prefix: secret.slice(0, 11) });
       body = { id: 'some-id', secret };
     }
     if (route.endsWith('/one-time-access-token')) {
@@ -74,7 +74,7 @@ describe.skipIf(process.platform !== 'linux')('seed-pocketid.sh', () => {
     utimesSync(envFile(), 1000, 1000);
     expect((await seed()).exitCode).toBe(0);
     expect(statSync(envFile()).mtimeMs).toBe(1_000_000);
-    expect(savedSecret()).toBe('1-secret');
+    expect(savedSecret()).toBe('pid_cs_1-secret');
     expect(secretsCreated).toBe(1);
     expect(readFileSync(join(checkout, 'data', 'dev-oidc-logins.txt'), 'utf8')).toContain('/lc/login-token');
   });
@@ -82,14 +82,14 @@ describe.skipIf(process.platform !== 'linux')('seed-pocketid.sh', () => {
   test('creates a new secret when the client exists but its secret was never saved', async () => {
     clientExists = true;
     expect((await seed()).exitCode).toBe(0);
-    expect(savedSecret()).toBe('1-secret');
+    expect(savedSecret()).toBe('pid_cs_1-secret');
   });
 
   test('replaces a saved secret that Pocket ID no longer knows', async () => {
     expect((await seed()).exitCode).toBe(0);
-    knownSecrets = [{ prefix: 'else' }];
+    knownSecrets = [{ prefix: 'pid_cs_else' }];
     expect((await seed()).exitCode).toBe(0);
-    expect(savedSecret()).toBe('2-secret');
+    expect(savedSecret()).toBe('pid_cs_2-secret');
   });
 
   test('reports a refused request, and the next run completes', async () => {
@@ -99,6 +99,6 @@ describe.skipIf(process.platform !== 'linux')('seed-pocketid.sh', () => {
     expect(failed.log).toContain('500');
     tokensFail = false;
     expect((await seed()).exitCode).toBe(0);
-    expect(savedSecret()).toBe('1-secret');
+    expect(savedSecret()).toBe('pid_cs_1-secret');
   });
 });
