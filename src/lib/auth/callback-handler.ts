@@ -1,12 +1,8 @@
 import type { OidcTokens, Role, RoleMappingConfig } from '@/lib/auth/types';
 import type { UserRow } from '@/lib/database/repositories/user-repository';
 import { buildSessionCookie } from '@/lib/auth/session-cookie';
-import {
-  cleanForLog,
-  noMatchingGroupLog,
-  SignInFailure,
-  signInFailedResponse,
-} from '@/lib/auth/sign-in-failure';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
+import { forLog, noMatchingGroupLog, signInFailedResponse } from '@/lib/auth/sign-in-log';
 import { z } from 'zod';
 
 export interface CallbackOidcClient {
@@ -169,7 +165,7 @@ export async function callbackGetHandler({
       throw new SignInFailure(
         'unexpected',
         providerError
-          ? `The sign-in provider answered with the error ${cleanForLog(providerError, 100)}`
+          ? `The callback link held no sign-in, only the error ${forLog(providerError)}`
           : 'Missing code or state',
       );
     }

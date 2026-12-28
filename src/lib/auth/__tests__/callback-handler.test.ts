@@ -446,7 +446,7 @@ describe('callbackGetHandler', () => {
     });
     expect(response.headers.get('Location')).toBe('/login?error=unexpected');
     expect(logged.mock.calls).toEqual([
-      ['[auth/callback] Sign-in failed: The sign-in provider answered with the error access_denied Forged line'],
+      ['[auth/callback] Sign-in failed: The callback link held no sign-in, only the error access_denied Forged line'],
     ]);
   });
 

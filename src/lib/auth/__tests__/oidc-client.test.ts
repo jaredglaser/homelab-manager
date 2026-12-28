@@ -115,23 +115,29 @@ describe('OidcClient', () => {
       expect((await failureOf(new OidcClient(config, fetchFn).verifyIdToken(idToken))).reason).toBe('provider_unreachable');
     });
 
-    it('names a setting in the log instead of its value', async () => {
+    it('hides what this sign-in sent when the provider quotes it', async () => {
       const quoting = makeDiscoveryFetch({
         'https://auth.example.com/token': () =>
-          makeResponse(
-            { error: 'invalid_client', error_description: `my-client, my-secret,\n${config.redirectUri}` },
-            401,
-          ),
+          makeResponse({ error: 'invalid_grant', error_description: 'jane@site.test sent CODE999 and VERIFIER123' }, 400),
       });
-      const refused = await failureOf(new OidcClient(config, quoting).exchangeCode('code', 'verifier'));
+      const refused = await failureOf(new OidcClient(config, quoting).exchangeCode('CODE999', 'VERIFIER123'));
       expect(refused.message).toBe(
-        'OIDC token exchange failed (HTTP 401): invalid_client, [OIDC_CLIENT_ID], [OIDC_CLIENT_SECRET], [OIDC_REDIRECT_URI]',
+        'OIDC token exchange failed (HTTP 400): invalid_grant, [e-mail address] sent [code] and [code verifier]',
       );
+    });
 
-      const unresolved = await failureOf(
-        new OidcClient(config, rejectWith('ENOTFOUND', 'getaddrinfo ENOTFOUND auth.example.com')).discoverEndpoints(),
-      );
-      expect(unresolved.message).toBe('OIDC discovery failed: getaddrinfo ENOTFOUND [OIDC_ISSUER_URL] (ENOTFOUND)');
+    it('hides the address of the provider when a request fails', async () => {
+      const originalIssuer = process.env.OIDC_ISSUER_URL;
+      process.env.OIDC_ISSUER_URL = config.issuerUrl;
+      try {
+        const unresolved = await failureOf(
+          new OidcClient(config, rejectWith('ENOTFOUND', 'getaddrinfo ENOTFOUND auth.example.com')).discoverEndpoints(),
+        );
+        expect(unresolved.message).toBe('OIDC discovery failed: getaddrinfo ENOTFOUND [OIDC_ISSUER_URL] (ENOTFOUND)');
+      } finally {
+        if (originalIssuer === undefined) delete process.env.OIDC_ISSUER_URL;
+        else process.env.OIDC_ISSUER_URL = originalIssuer;
+      }
     });
 
     it('never puts a token answer or signed userinfo it cannot read into the error', async () => {

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { signInFailedResponse } from '@/lib/auth/sign-in-failure';
+import { signInFailedResponse } from '@/lib/auth/sign-in-log';
 
 /**
  * Builds the oidc_state cookie value for the login flow.

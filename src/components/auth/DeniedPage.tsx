@@ -1,6 +1,6 @@
 import { NO_ACCESS_COPY } from '@/lib/errors/sign-in-failure-copy';
 
-// Pocket ID lets the user switch accounts only for select_account. A provider that does not know it still asks again for login.
+// Pocket ID switches accounts only for select_account. login is for a provider that ignores select_account.
 const ANOTHER_ACCOUNT_HREF = '/api/auth/login?prompt=login%20select_account';
 
 export default function DeniedPage() {

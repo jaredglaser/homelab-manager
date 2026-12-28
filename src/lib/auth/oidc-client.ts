@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
-import { cleanForLog, SignInFailure } from '@/lib/auth/sign-in-failure';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
+import { forLog } from '@/lib/auth/sign-in-log';
 import type { OidcTokens } from '@/lib/auth/types';
 import { isCertificateRejectionError } from '@/lib/clients/agent-http';
 
@@ -81,20 +82,6 @@ export class OidcClient {
     this.fetchFn = fetchFn;
   }
 
-  /** The log must not hold the value of a setting, and both a provider's answer and a fetch error can quote one. */
-  private forLog(text: string): string {
-    const { clientSecret, redirectUri, issuerUrl, clientId } = this.config;
-    const settings: [string | undefined, string][] = [
-      [clientSecret, 'OIDC_CLIENT_SECRET'],
-      [redirectUri, 'OIDC_REDIRECT_URI'],
-      [issuerUrl, 'OIDC_ISSUER_URL'],
-      [URL.parse(issuerUrl)?.hostname, 'OIDC_ISSUER_URL'],
-      [clientId, 'OIDC_CLIENT_ID'],
-    ];
-    const hidden = settings.reduce((acc, [value, name]) => (value ? acc.replaceAll(value, `[${name}]`) : acc), text);
-    return cleanForLog(hidden, 300);
-  }
-
   private async request(what: string, input: string, init?: RequestInit): Promise<Response> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -106,7 +93,7 @@ export class OidcClient {
         isCertificateRejectionError(err) || (err instanceof Error && isCertificateRejectionError(err.cause));
       throw new SignInFailure(
         untrusted ? 'certificate_untrusted' : 'provider_unreachable',
-        this.forLog(`${what} failed: ${fetchFailureDetail(err)}`),
+        forLog(`${what} failed: ${fetchFailureDetail(err)}`),
       );
     } finally {
       clearTimeout(timeoutId);
@@ -205,7 +192,10 @@ export class OidcClient {
       const answer = refusal ? `: ${[refusal.error, refusal.error_description].filter(Boolean).join(', ')}` : '';
       throw new SignInFailure(
         refused ? 'client_refused' : 'unexpected',
-        this.forLog(`OIDC token exchange failed (HTTP ${response.status})${answer}`),
+        forLog(`OIDC token exchange failed (HTTP ${response.status})${answer}`, [
+          [code, 'code'],
+          [codeVerifier, 'code verifier'],
+        ]),
       );
     }
 
