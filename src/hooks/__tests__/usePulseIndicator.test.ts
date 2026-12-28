@@ -200,6 +200,32 @@ describe('usePulseIndicator', () => {
       expect(dot.style.backgroundColor).toBe('var(--indicator-late)');
     });
 
+    it('turns late when no update follows the value it mounted with', () => {
+      const dot = makeDiv();
+      renderHook(() => {
+        const refs = usePulseIndicator(1700000002000);
+        refs.dotRef.current = dot;
+      });
+
+      for (const timer of timerCallbacks.values()) {
+        if (timer.delay === LATE_THRESHOLD_MS) timer.fn();
+      }
+
+      expect(dot.style.backgroundColor).toBe('var(--indicator-late)');
+    });
+
+    it('does not pulse when a history refresh replaces the newest row with an earlier one', () => {
+      const ping = makeDiv();
+      const { rerender } = renderHook(({ ts }) => {
+        const refs = usePulseIndicator(ts);
+        refs.pingRef.current = ping;
+      }, { initialProps: { ts: 1700000002345 } });
+
+      act(() => { rerender({ ts: 1700000002000 }); });
+
+      expect(ping.classList.contains('animate-ping')).toBe(false);
+    });
+
     it('schedules both pulse and late timers on a new timestamp', () => {
       const { rerender } = renderHook(({ ts }) => usePulseIndicator(ts), {
         initialProps: { ts: 0 },

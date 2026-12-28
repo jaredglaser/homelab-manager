@@ -589,7 +589,7 @@
   },
   "src/components/docker/ContainerTable.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 7
+      "count": 1
     },
     "react-hooks/refs": {
       "count": 8

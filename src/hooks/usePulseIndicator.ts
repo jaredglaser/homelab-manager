@@ -22,35 +22,38 @@ export function usePulseIndicator(lastUpdatedMs: number): {
   const dotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (lastUpdatedMs > 0 && lastUpdatedMs !== lastUpdatedMsRef.current) {
+    if (lastUpdatedMs <= 0) return undefined;
+
+    const ping = pingRef.current;
+    const dot = dotRef.current;
+    let cancelled = false;
+
+    // A history refresh rounds the newest row's time down, so an earlier time is not an update.
+    if (lastUpdatedMs > lastUpdatedMsRef.current) {
       lastUpdatedMsRef.current = lastUpdatedMs;
 
       const indicator = indicatorRef.current;
       if (indicator) indicator.title = `Last updated: ${new Date(lastUpdatedMs).toLocaleTimeString()}`;
 
-      const ping = pingRef.current;
-      const dot = dotRef.current;
       if (ping) { ping.classList.add('opacity-100', 'animate-ping'); ping.classList.remove('opacity-0'); }
       if (ping && dot) {
         ping.style.backgroundColor = 'var(--indicator-active)';
         dot.style.backgroundColor = 'var(--indicator-active)';
       }
-
-      let cancelled = false;
-      const pulseTimer = setTimeout(() => {
-        if (!cancelled && ping) { ping.classList.remove('opacity-100', 'animate-ping'); ping.classList.add('opacity-0'); }
-      }, PULSE_DURATION_MS);
-      const lateTimer = setTimeout(() => {
-        if (!cancelled && ping) ping.style.backgroundColor = 'var(--indicator-late)';
-        if (!cancelled && dot) dot.style.backgroundColor = 'var(--indicator-late)';
-      }, LATE_THRESHOLD_MS);
-      return () => {
-        cancelled = true;
-        clearTimeout(pulseTimer);
-        clearTimeout(lateTimer);
-      };
     }
-    return undefined;
+
+    const pulseTimer = setTimeout(() => {
+      if (!cancelled && ping) { ping.classList.remove('opacity-100', 'animate-ping'); ping.classList.add('opacity-0'); }
+    }, PULSE_DURATION_MS);
+    const lateTimer = setTimeout(() => {
+      if (!cancelled && ping) ping.style.backgroundColor = 'var(--indicator-late)';
+      if (!cancelled && dot) dot.style.backgroundColor = 'var(--indicator-late)';
+    }, LATE_THRESHOLD_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(pulseTimer);
+      clearTimeout(lateTimer);
+    };
   }, [lastUpdatedMs]);
 
   return { indicatorRef, pingRef, dotRef };

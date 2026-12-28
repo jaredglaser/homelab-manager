@@ -4,9 +4,9 @@ import { useMuxChannel, type MuxChannel } from '@/lib/mux/use-mux-channel';
 import { useTimeSeriesBuffer } from './timeSeriesStream/useTimeSeriesBuffer';
 import { useVisibilityRefresh } from './timeSeriesStream/useVisibilityRefresh';
 import { useLatestByEntity } from './timeSeriesStream/useLatestByEntity';
+import { useArrivals } from './timeSeriesStream/useArrivals';
 import type { RowAccessors } from './timeSeriesStream/types';
 
-const STALE_THRESHOLD_MS = 30000;
 const STALE_CHECK_INTERVAL_MS = 5000;
 const PRELOAD_TIMEOUT_MS = 8000;
 export const VISIBILITY_REFRESH_COOLDOWN_MS = 5000;
@@ -43,6 +43,8 @@ interface UseTimeSeriesStreamResult<TRow> {
   error: Error | null;
   hasData: boolean;
   isStale: boolean;
+  /** Entities that got no new row for ~30s while their old rows may still be in `rows`. */
+  staleEntities: ReadonlySet<string>;
   /** Cumulative count of live rows the server shed under backpressure. */
   dropCount: number;
   /** Gap markers for shed frames, oldest first. Each records the topic, how many rows were lost, and when the gap was observed. */
@@ -72,7 +74,8 @@ interface UseTimeSeriesStreamResult<TRow> {
  *   - `isConnected`: WebSocket state
  *   - `error`: composed in preference order (channel error, i.e. serviceError, then preloadError)
  *   - `hasData`: true after the first seed or WebSocket flush
- *   - `isStale`: true when no data has arrived for ~30s
+ *   - `isStale`: true when no new row has arrived for ~30s (re-read history does not count)
+ *   - `staleEntities`: the same per entity
  *   - `dropCount`: cumulative count of rows shed by the server under backpressure
  *   - `droppedEvents`: gap markers (topic, count, observed-at) for those shed frames
  */
@@ -97,14 +100,14 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
   const channelRef = useRef(channel);
   channelRef.current = channel;
 
-  const { sortedRows, hasData, enqueue, replaceBuffer, getLastDataTime, resetFirstFlush } = useTimeSeriesBuffer<TRow, RowAccessors<TRow>>({
+  const { sortedRows, hasData, enqueue, replaceBuffer, resetFirstFlush } = useTimeSeriesBuffer<TRow, RowAccessors<TRow>>({
     accessorsRef,
     windowSeconds,
     updateIntervalMs,
   });
 
   const [preloadError, setPreloadError] = useState<Error | null>(null);
-  const [isStale, setIsStale] = useState(false);
+  const { staleEntities, isStale, recordLive, recordHistory, checkStale } = useArrivals<TRow>(accessorsRef);
   const [dropCount, setDropCount] = useState(0);
   const [droppedEvents, setDroppedEvents] = useState<DroppedEvent[]>([]);
   const preloadedRef = useRef(false);
@@ -124,7 +127,7 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
     const now = Date.now();
     lastRefreshRef.current = now;
     if (rows.length === 0) return;
-    setIsStale(false);
+    recordHistory(rows);
     const stats = replaceBuffer(rows, { mode: 'refresh', preserveLiveTail: true });
 
     if (debug) {
@@ -147,6 +150,7 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
 
     const seedRows = (rows: TRow[]) => {
       if (rows.length === 0) return;
+      recordHistory(rows);
       replaceBuffer(rows, { mode: 'seed' });
       lastRefreshRef.current = Date.now();
     };
@@ -185,15 +189,16 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
         console.error('[useTimeSeriesStream] Failed to preload:', err);
         setPreloadError(err instanceof Error ? err : new Error(String(err)));
       });
-  }, [preloadFn, debug, replaceBuffer]);
+  }, [preloadFn, debug, replaceBuffer, recordHistory]);
 
   const preloadErrorRef = useRef<Error | null>(null);
   preloadErrorRef.current = preloadError;
 
   const handleData = useCallback((incoming: TRow[]) => {
     if (preloadErrorRef.current !== null) setPreloadError(null);
+    recordLive(incoming);
     enqueue(incoming);
-  }, [enqueue]);
+  }, [enqueue, recordLive]);
 
   const handleDropped = useCallback((count: number) => {
     setDropCount((prev) => prev + count);
@@ -241,13 +246,9 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
 
   useEffect(() => {
     if (!hasData) return;
-    const id = setInterval(() => {
-      const t = getLastDataTime();
-      const stale = t !== null && Date.now() - t > STALE_THRESHOLD_MS;
-      setIsStale(prev => prev === stale ? prev : stale);
-    }, STALE_CHECK_INTERVAL_MS);
+    const id = setInterval(checkStale, STALE_CHECK_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [hasData, getLastDataTime]);
+  }, [hasData, checkStale]);
 
-  return { rows: sortedRows, latestByEntity, isConnected, error, hasData, isStale, dropCount, droppedEvents };
+  return { rows: sortedRows, latestByEntity, isConnected, error, hasData, isStale, staleEntities, dropCount, droppedEvents };
 }

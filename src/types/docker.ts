@@ -86,6 +86,8 @@ export interface DockerContainerTableRow extends DockerTableRowBase {
   stats?: DockerStatsFromDB;
   /** True when state === 'running' but no recent stats are available */
   isStale: boolean;
+  /** The icon the user picked, also while there are no stats. */
+  iconSlug?: string | null;
   chartData?: DockerStatsRow[];
   sparklineData?: import('@/hooks/useContainerChartData').SparklineData;
   dataPoints?: import('@/hooks/useContainerChartData').ChartDataPoint[];

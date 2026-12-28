@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { z } from 'zod';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
-import { mockSetInterval } from '@/lib/test/mock-timers';
+import { mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 
 const fakeMux = new FakeMuxConnection();
 mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection', (real) => ({
@@ -655,6 +655,99 @@ describe('useTimeSeriesStream periodic refresh', () => {
     await act(async () => { refreshTick.fn(); });
     expect(callCount).toBeGreaterThanOrEqual(2);
     expect(result.current.rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe('useTimeSeriesStream entities that stop reporting', () => {
+  let intervals: TimerMock;
+  let restoreNow: () => void;
+  let now: number;
+
+  beforeEach(() => {
+    now = 1_700_000_000_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    restoreNow = () => { nowSpy.mockRestore(); };
+    intervals = mockSetInterval();
+  });
+  afterEach(() => {
+    intervals.restore();
+    restoreNow();
+  });
+
+  const rowNow = (entity: string, ageMs = 0): TestRow => {
+    const time = Date.now() - ageMs;
+    return { key: `${entity}-${time}`, time, entity };
+  };
+
+  function renderStream(initialData: TestRow[], history: () => TestRow[] = () => []) {
+    const preloadFn = () => Promise.resolve(history());
+    return renderHook(() =>
+      useTimeSeriesStream({
+        channel: testChannel,
+        preloadFn,
+        initialData,
+        ...defaultOpts,
+        windowSeconds: 70,
+        refreshIntervalMs: 60_000,
+      })
+    ).result;
+  }
+
+  /** Moves the clock in 1s steps, with one live frame per step for the entities still reporting. */
+  async function run(seconds: number, reporting: string[], clockAheadMs = 0) {
+    for (let i = 0; i < seconds; i++) {
+      await act(async () => {
+        now += 1000;
+        if (reporting.length > 0) fakeMux.emit(TOPIC, 'data', reporting.map((e) => rowNow(e, clockAheadMs)));
+        for (const timer of intervals.pending) {
+          if (now % timer.delayMs === 0) void timer.fn();
+        }
+      });
+    }
+  }
+
+  it('marks only the entity that went quiet, and clears it with its next row', async () => {
+    const result = renderStream([rowNow('a'), rowNow('b')]);
+    await run(5, ['a', 'b']);
+    await run(25, ['b']);
+    expect([...result.current.staleEntities]).toEqual([]);
+
+    await run(12, ['b']);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(false);
+    expect(result.current.rows.some((r) => r.entity === 'a')).toBe(true);
+
+    await run(1, ['a', 'b']);
+    expect([...result.current.staleEntities]).toEqual([]);
+  });
+
+  it('stays stale through the periodic refresh when that only brings old rows', async () => {
+    const seed = [rowNow('a')];
+    const result = renderStream(seed, () => seed.map((r) => ({ ...r, key: 'bucket', time: r.time - 345 })));
+    await run(42, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+
+    await run(20, []);
+    expect(result.current.rows.map((r) => r.key)).toContain('bucket');
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+  });
+
+  it('marks an entity whose history was already old when the page opened', async () => {
+    const seed = [rowNow('a', 50_000), rowNow('b')];
+    const result = renderStream(seed, () => seed);
+    await run(7, ['b']);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+  });
+
+  it('marks nothing when the browser clock runs a minute ahead of the row times', async () => {
+    const seed = [rowNow('a', 60_000)];
+    const result = renderStream(seed, () => seed);
+    for (let i = 0; i < 45; i++) {
+      await run(1, ['a'], 60_000);
+      expect([...result.current.staleEntities]).toEqual([]);
+    }
   });
 });
 
