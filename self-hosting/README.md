@@ -124,7 +124,7 @@ Two more images run on **monitored hosts** (not in this compose file). The Add H
 
 Tag examples show the current stable minor. The GHCR package pages are authoritative if they lag.
 
-Set `HLM_IMAGE_TAG` in your `.env` to move the whole stack at once. Each version has its own compose file, so download the matching one too: in the command from step 1 of the Quick Start, replace the version with `main` or with the release, such as `v0.2.4`.
+Set `HLM_IMAGE_TAG` in your `.env` to move the whole stack at once. Each version has its own compose file, so download the matching one too: in the command from step 1 of the Quick Start, replace the version with `main` or with the release, such as `v0.2.4`. For a tag such as `0.3`, use the newest `v0.3.x` on the [releases page](https://github.com/jaredglaser/homelab-manager/releases).
 
 ```env
 HLM_IMAGE_TAG=main
@@ -414,10 +414,10 @@ Three things constitute a full backup:
 2. **The git repos volume** (`git-repos`), which holds your stack definitions:
 
    ```bash
-   docker compose exec -T web sh -c 'test -f /data/repos/stacks.git/HEAD || { echo "No stacks repository found, nothing to back up." >&2; exit 1; }; tar czf - -C /data/repos .' > git-repos.tgz.tmp && mv git-repos.tgz.tmp git-repos.tgz
+   docker compose run --rm --no-deps -T web sh -c 'test -f /data/repos/stacks.git/HEAD || { echo "No stacks repository found, nothing to back up." >&2; exit 1; }; tar czf - -C /data/repos .' > git-repos.tgz.tmp && mv git-repos.tgz.tmp git-repos.tgz
    ```
 
-   Run it like the database dump, and move `git-repos.tgz` off-host too. The app creates the repository the first time you open the Stacks page.
+   Run it from the stack's directory too, and move `git-repos.tgz` off-host. The app creates the repository the first time you open the Stacks page.
 
 3. **Your `.env`, especially `MASTER_KEY`,** your `docker-compose.yml`, and if you have them: `docker-compose.override.yml` and the files your compose files mount, such as `oidc-ca.crt` or the file behind `MASTER_KEY_FILE`.
 
@@ -559,7 +559,9 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
-First check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update.
+[Back up](#backup-and-restore) first. The new version changes the database when it starts, and there is no way back to the old version without a backup.
+
+Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update.
 
 Keep your compose file, because the download replaces it:
 
@@ -574,7 +576,7 @@ docker compose pull
 docker compose up -d
 ```
 
-The worker applies any pending database migrations when it starts, so it must come up as part of every update. There is no downgrade path: back up before updating (see [Backup and Restore](#backup-and-restore)).
+The worker applies any pending database migrations when it starts, so it must come up as part of every update.
 
 New versions are cut automatically: release-please keeps a standing release PR from the merged PR titles and merging it tags `vX.Y.Z`, publishes these images, and opens a GitHub Release with generated notes. See the [GitHub Releases page](https://github.com/jaredglaser/homelab-manager/releases) or [CHANGELOG.md](../CHANGELOG.md) for what changed in each version.
 
