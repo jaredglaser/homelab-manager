@@ -35,6 +35,7 @@ describe('RemoveDialog', () => {
   const defaultProps = {
     open: true,
     hostName: 'server1',
+    error: null,
     isRemoving: false,
     onConfirm: mock(() => undefined),
     onClose: mock(() => undefined),
