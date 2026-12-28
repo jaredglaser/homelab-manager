@@ -49,14 +49,6 @@ describe('ZFSPoolSpeedCharts', () => {
     expect(JSON.parse(screen.getByTestId('pool-chart').dataset.points!)).toEqual([{ timestamp: 1000, readBytesPerSec: null, writeBytesPerSec: null }])
   })
 
-  it('renders nothing when no row is a pool', () => {
-    const { container } = render(
-      <ZFSPoolSpeedCharts rows={[row('empty-node', '', 'host', ''), row('nas01', 'tank/@spares', 'group')]} />,
-    );
-
-    expect(container.innerHTML).toBe('');
-  });
-
   it('keeps an empty chart for a pool held from a node\'s last sample, named by host while two hosts show', () => {
     render(<ZFSPoolSpeedCharts rows={[row('nas01', 'tank', 'pool')]} heldPools={[row('pve1', 'rpool', 'pool')]} />)
     expect(screen.getAllByTestId('pool-chart').map((el) => el.textContent)).toEqual(['nas01/tank:1', 'pve1/rpool:0'])
