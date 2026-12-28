@@ -5,6 +5,7 @@ import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
 import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 import { ENROLLMENT_RUNNING_MESSAGE, enrollmentRowFeedback, tlsRotatedMessage } from '@/lib/hosts/enrollment-feedback';
 import { test, expect, overrideServerFn } from './fixtures';
+import { alertPosition } from './form-messages';
 
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
 
@@ -84,7 +85,7 @@ test('closing Add Docker host after the compose step leaves the form empty for t
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Add Docker host' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
-  await dialog.getByLabel('Host Name').fill('dev-box');
+  await dialog.getByLabel('Host name').fill('dev-box');
   await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
 
@@ -92,7 +93,7 @@ test('closing Add Docker host after the compose step leaves the form empty for t
   await expect(dialog).toBeHidden();
 
   await page.getByRole('button', { name: 'Add Docker host' }).click();
-  await expect(dialog.getByLabel('Host Name')).toHaveValue('');
+  await expect(dialog.getByLabel('Host name')).toHaveValue('');
 });
 
 test('a half-set-up host shows as Awaiting enrollment, and Finish setup opens its compose file with its key', async ({ page }) => {
@@ -161,7 +162,7 @@ test('the Add Docker host dialog shows a failed verification with one way to ret
   await dialog.getByRole('button', { name: 'Next' }).click();
   await dialog.getByRole('button', { name: 'Next' }).click();
   await dialog.getByLabel('Agent host or IP').fill('192.168.1.12');
-  await dialog.getByRole('button', { name: 'Verify Connection' }).click();
+  await dialog.getByRole('button', { name: 'Verify connection' }).click();
   await expect(dialog.getByRole('button', { name: 'Verifying…' })).toBeVisible();
   const failed = { state: 'done', at: '2026-12-16T10:00:20.000Z', result: { ok: false, code: 'agent_unreachable', message: 'ECONNREFUSED' } } as const;
   await page.evaluate((entries) => {
@@ -225,3 +226,38 @@ for (const hash of ['managed-hosts', 'proxmox']) {
     await expect(page.locator(`#${hash}`)).toHaveCount(0);
   });
 }
+
+async function openRotationWarning(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await overrideServerFn(page, 'getHostPublicJwk', {
+    publicJwk: { kty: 'OKP', crv: 'Ed25519', x: 'k'.repeat(43) },
+    fingerprint: Array(32).fill('AB').join(':'),
+  });
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Agent keypair of homeserver' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByTestId('host-fingerprint-display')).toBeAttached();
+  await dialog.getByRole('button', { name: 'Rotate keypair' }).click();
+  await expect(dialog.getByRole('button', { name: 'Confirm rotation' })).toBeVisible();
+  return dialog.locator('[data-slot="dialog-body"]');
+}
+
+for (const { width, height, scrolled } of [
+  { width: 1280, height: 900, scrolled: false },
+  { width: 667, height: 375, scrolled: true },
+  { width: 320, height: 568, scrolled: true },
+]) {
+  test(`the keypair rotation warning is whole in view at ${width}x${height}`, async ({ page }) => {
+    expect(await alertPosition(await openRotationWarning(page, width, height))).toEqual({ scrolled, cutOff: 0, sideways: 0 });
+  });
+}
+
+test('a keypair rotation warning taller than its space shows its start', async ({ page }) => {
+  const body = await openRotationWarning(page, 320, 360);
+  const { taller, startAt } = await body.evaluate((el) => {
+    const shown = el.getBoundingClientRect();
+    const alert = el.querySelector('[data-slot="alert"]')!.getBoundingClientRect();
+    return { taller: alert.height > shown.height, startAt: Math.round(alert.top - shown.top) };
+  });
+  expect({ taller, startAt }).toEqual({ taller: true, startAt: 0 });
+});

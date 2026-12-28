@@ -80,7 +80,7 @@ test('asks before removing a cluster, in the accepted words', async ({ page }) =
   const section = await openProxmoxClusters(page);
 
   await section.getByRole('button', { name: 'Remove homelab' }).click();
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('alertdialog', { name: 'Remove Proxmox cluster' });
   await expect(dialog.getByText('Remove homelab? Its history stays, but no new stats are collected.', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Remove' }).click();
   await expect(dialog).toBeHidden();

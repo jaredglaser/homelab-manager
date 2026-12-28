@@ -28,7 +28,7 @@ import {
   type VerifyStepValues,
 } from '@/components/hosts/add-host-form'
 
-const WIZARD_STEPS = ['Host', 'Compose File', 'Configuration', 'Verify Connection'] as const
+const WIZARD_STEPS = ['Host', 'Compose file', 'Configuration', 'Verify connection'] as const
 
 export interface PendingHostState {
   id: number
@@ -38,7 +38,7 @@ export interface PendingHostState {
 }
 
 interface AddHostWizardProps {
-  /** Name of a half-set-up host to finish. The wizard then opens on Compose File, and the caller loads that host's keypair. */
+  /** Name of a half-set-up host to finish. The wizard then opens on Compose file, and the caller loads that host's keypair. */
   resumeName?: string
   isCreating: boolean
   isProvisioning: boolean
@@ -53,7 +53,7 @@ interface AddHostWizardProps {
 
 function verifyLabel(isProvisioning: boolean, error: TlsFailureGuidance | null): string {
   if (isProvisioning) return 'Verifying…'
-  return error ? 'Re-run provisioning' : 'Verify Connection'
+  return error ? 'Re-run provisioning' : 'Verify connection'
 }
 
 function StepForm<T extends FieldValues>({ form, onSubmit, children }: Readonly<{
@@ -129,7 +129,7 @@ export default function AddHostWizard({
   async function advance(next: AddHostFormValues) {
     setValues(next)
     setActiveStep(activeStep + 1)
-    if (WIZARD_STEPS[activeStep + 1] !== 'Compose File') return
+    if (WIZARD_STEPS[activeStep + 1] !== 'Compose file') return
     setCreateRefusal(null)
     const refusal = await onCreateHost(next.name, { docker: true })
     if (!refusal) return
@@ -155,12 +155,12 @@ export default function AddHostWizard({
           <div className="min-h-[200px]">{body}</div>
         </DialogBody>
         <DialogFooter>
-          {activeStep > 0 && !isProvisioning && (
-            <Button variant="ghost" className="mr-auto text-foreground" onClick={() => setActiveStep(activeStep - 1)}>
+          {activeStep > 0 && (
+            <Button variant="neutral" className="mr-auto" disabled={isProvisioning} onClick={() => setActiveStep(activeStep - 1)}>
               Back
             </Button>
           )}
-          <Button variant="ghost" className="text-foreground" onClick={onClose}>
+          <Button variant="neutral" onClick={onClose}>
             Close
           </Button>
           {primary}
@@ -189,12 +189,12 @@ export default function AddHostWizard({
         {layout(<HostNameStep />, nextButton('submit', hostNameForm.formState.isSubmitting))}
       </StepForm>
     )
-  } else if (currentStepName === 'Verify Connection') {
+  } else if (currentStepName === 'Verify connection') {
     step = (
       <StepForm form={verifyForm} onSubmit={handleVerify}>
         {layout(
           <VerifyConnectionStep isProvisioning={isProvisioning} error={provisionError} />,
-          <Button requires="admin" type="submit" disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}>
+          <Button requires="admin" type="submit" className="max-sm:basis-full" disabled={!pendingHost || isProvisioning || verifyForm.formState.isSubmitting}>
             {isProvisioning && <Spinner className="size-4" />}
             {verifyLabel(isProvisioning, provisionError)}
           </Button>,
@@ -206,7 +206,7 @@ export default function AddHostWizard({
       <div className="flex min-h-0 flex-1 flex-col">
         {layout(
           <>
-            {currentStepName === 'Compose File' && (
+            {currentStepName === 'Compose file' && (
               <div className="flex flex-col gap-2">
                 {createRefusal && (
                   <Alert variant="error">
@@ -230,7 +230,7 @@ export default function AddHostWizard({
               <ConfigurationStep envFile={envFile ?? ''} />
             )}
           </>,
-          nextButton(() => setActiveStep(activeStep + 1), currentStepName === 'Compose File' && !pendingHost),
+          nextButton(() => setActiveStep(activeStep + 1), currentStepName === 'Compose file' && !pendingHost),
         )}
       </div>
     )
