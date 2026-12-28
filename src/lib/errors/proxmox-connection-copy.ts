@@ -50,10 +50,6 @@ export function proxmoxRemoveQuestion(name: string): string {
   return `Remove ${name}? Its history stays, but no new stats are collected.`;
 }
 
-export function proxmoxRemoveFailed(name: string): string {
-  return `Couldn't remove ${name}. Try again.`;
-}
-
 export function proxmoxAddressTaken(address: string): string {
   return `A Proxmox connection to ${address} already exists.`;
 }

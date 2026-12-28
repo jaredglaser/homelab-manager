@@ -84,8 +84,4 @@ export class AgentKeypairsRepository {
     if (result.rows.length === 0) return null;
     return result.rows[0].public_jwk;
   }
-
-  async deleteForHost(hostName: string): Promise<void> {
-    await this.pool.query('DELETE FROM agent_keypairs WHERE host_name = $1', [hostName]);
-  }
 }

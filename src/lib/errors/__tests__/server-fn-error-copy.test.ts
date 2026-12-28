@@ -3,7 +3,6 @@ import {
   COMPOSE_SAVE_FAILED_MESSAGE,
   DASHBOARD_UNREACHABLE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
-  HOST_REMOVE_FAILED_MESSAGE,
   STACK_DELETE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
   STACKS_ACTION_REFUSED_MESSAGE,
@@ -11,6 +10,7 @@ import {
   UNNAMED_VALUE_REJECTED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
+  removalFailureMessage,
   serverFailureCopy,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
@@ -139,8 +139,16 @@ describe('missing stacks repository', () => {
 });
 
 describe('host removal refusals', () => {
-  it('pins the removal failure copy', () => {
-    expect(HOST_REMOVE_FAILED_MESSAGE).toBe('The host could not be removed. Try again.');
+  it('blames the save only when the server says the change was not saved', () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(removalFailureMessage(new TaggedServerError('change_not_saved', 'reworded'), 'ghost')).toBe(
+      'ghost could not be removed, because the dashboard could not save the change. Check the server logs, then try again.',
+    );
+    const unexplained = 'ghost could not be removed. Reload the page, then try again. If it fails again, check the server logs.';
+    expect(removalFailureMessage(new Error('Unauthorized'), 'ghost')).toBe(unexplained);
+    expect(removalFailureMessage(new TaggedServerError('invalid_input', 'reworded', 'hostId'), 'ghost')).toBe(unexplained);
+    expect(removalFailureMessage(new TypeError('Failed to fetch'), 'ghost')).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
+    errorSpy.mockRestore();
   });
 
   it('reads a gone host from the code, whatever the message says', () => {

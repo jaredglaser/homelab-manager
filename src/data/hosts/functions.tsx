@@ -73,7 +73,6 @@ function makeKeypairsDep(
 ) {
   return {
     createForHost: (name: string) => keypairs.createForHost(name).then((r) => ({ publicJwk: r.publicJwk })),
-    deleteForHost: (name: string) => keypairs.deleteForHost(name),
     getPublicJwkForHost: (name: string) => keypairs.getPublicJwkForHost(name),
     getOrCreateForHost: (name: string) => keypairs.getOrCreateForHost(name),
   };
@@ -119,20 +118,7 @@ export const removeHost = createServerFn({ method: 'POST' })
   .middleware([authMiddleware, roleMiddleware('admin')])
   .validator(removeHostSchema)
   .handler(async ({ data }): Promise<{ success: boolean }> => {
-    const baseDeps = await loadDeps();
-    return handleRemoveHost({
-      ...baseDeps,
-      keypairs: {
-        deleteForHost: async (name) => {
-          try {
-            const keypairs = await loadKeypairsRepo();
-            await keypairs.deleteForHost(name);
-          } catch {
-            // best-effort: keypair cleanup is non-fatal for host removal
-          }
-        },
-      },
-    }, data);
+    return handleRemoveHost(await loadDeps(), data);
   });
 
 /**

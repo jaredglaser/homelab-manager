@@ -36,7 +36,7 @@ function renderCard(overrides: Partial<ProxmoxConnectionsCardViewProps> = {}) {
     states: { connections: [state()] },
     onTest: mock(() => Promise.resolve(reached)),
     onSave: mock(() => Promise.resolve(null)),
-    onRemove: mock(() => Promise.resolve()),
+    onRemove: mock(() => Promise.resolve(null)),
     ...overrides,
   }
   render(<ProxmoxConnectionsCardView {...props} />)
