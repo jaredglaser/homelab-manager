@@ -128,7 +128,7 @@ Ensure the web server is running and reachable.
 Check that the stack is listed in `manifest.yaml` under `stacks:`, and that you pushed to the `main` branch.
 
 **Stacks page says "Failed to load stacks" after a push**
-`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, a `stacks:` with nothing under it, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again. That push does not deploy the stacks from the refused one, so open each of them and press **Deploy**.
+`manifest.yaml` is probably not valid. Common causes are a leftover `{}` after `stacks:`, a second `stacks:` line, a `stacks:` with nothing under it, or a misspelled key. Nothing deploys until it is fixed. Correct the file and push again. That push does not deploy the stacks from the broken push, so open each of them and press **Deploy**.
 
 **Push succeeds but stack doesn't deploy**
 Check these in order:
