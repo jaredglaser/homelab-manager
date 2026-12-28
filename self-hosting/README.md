@@ -10,6 +10,11 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 >
 > For remote access, use a VPN tunnel back to your home network rather than port-forwarding. [Tailscale](https://tailscale.com) and [WireGuard](https://www.wireguard.com) are both solid options: install the client on your phone or laptop, connect to your homelab's VPN, and access the dashboard at its local IP as if you were home.
 
+<!-- x-release-please-start-version -->
+> [!IMPORTANT]
+> The guide on `main` also covers changes that are not released yet. To install the latest release, do step 1 of the Quick Start below, then continue with step 2 in [the guide of that release](https://github.com/jaredglaser/homelab-manager/blob/v0.3.0/self-hosting/README.md). If something there does not work, look it up here: [Setting up Pocket ID](#setting-up-pocket-id), [Reverse Proxy](#reverse-proxy) and [Troubleshooting](#troubleshooting) have fixes for that release too.
+<!-- x-release-please-end -->
+
 ## Prerequisites
 
 - [Docker](https://docs.docker.com/get-docker/) 24+
@@ -19,9 +24,13 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 
 **1. Download the compose file**
 
+<!-- x-release-please-start-version -->
 ```bash
-curl -O https://raw.githubusercontent.com/jaredglaser/homelab-manager/main/self-hosting/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.3.0/self-hosting/docker-compose.yml
 ```
+<!-- x-release-please-end -->
+
+If the version in this command is not on the [releases page](https://github.com/jaredglaser/homelab-manager/releases) yet, its images are still being published. Wait until it is there.
 
 **2. Create a `.env` file**
 
@@ -31,7 +40,7 @@ Copy the base template below into a `.env` file in the same directory and fill i
 # PostgreSQL
 POSTGRES_DB=homelab
 POSTGRES_USER=homelab
-POSTGRES_PASSWORD=changeme   # change this
+POSTGRES_PASSWORD=changeme   # change this before the first start, later it has no effect on the database
 
 # Master encryption key for stack secrets and per-agent keypairs
 # Generate with: openssl rand -base64 32
@@ -59,7 +68,7 @@ The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-
 AUTH_DISABLED=true
 ```
 
-With auth disabled, anyone who can reach the port can view your infrastructure and change settings. Only use this on an isolated network you trust (see the warning above).
+With auth disabled, anyone who can reach the port can view your infrastructure and change settings. Only use this on an isolated network you trust (see the warning above). Pushing to the built-in git repository does not work without login, because git tokens belong to a signed-in user.
 
 **4. Start**
 
@@ -115,7 +124,7 @@ Two more images run on **monitored hosts** (not in this compose file). The Add H
 
 Tag examples show the current stable minor. The GHCR package pages are authoritative if they lag.
 
-Set `HLM_IMAGE_TAG` in your `.env` to move the whole stack at once:
+Set `HLM_IMAGE_TAG` in your `.env` to move the whole stack at once. Each version has its own compose file, so download the matching one too: in the command from step 1 of the Quick Start, replace the version with `main` or with the release, such as `v0.2.4`. For a tag such as `0.3`, use the newest `v0.3.x` on the [releases page](https://github.com/jaredglaser/homelab-manager/releases).
 
 ```env
 HLM_IMAGE_TAG=main
@@ -125,7 +134,7 @@ Mixing tags across images is not tested, and one mismatch in particular breaks t
 
 The `web` image knows which release it was built from, so the Add Host wizard on a `v0.N.x` dashboard generates an agent stack pinned to `ghcr.io/jaredglaser/homelab-manager-agent:0.N` - the same minor line as the dashboard. The agent takes patches but never crosses into the next minor, where the agent protocol is allowed to change. A `main` dashboard pins new agents to `main`. Hosts you enrolled before a tag change keep whatever tag their own `.env` pins.
 
-Each agent reports the image it is running, so the **Hosts** page, under **Docker hosts**, shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set both variables in its `.env` on that host to that tag:
+Each agent reports the image it is running, so the **Hosts** page, under **Docker hosts**, shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set `AGENT_IMAGE` in the `.env` on that host to that tag:
 
 ```env
 AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as your dashboard
@@ -180,22 +189,79 @@ Roles come from the provider's `groups` claim (the app requests the `openid prof
 
 Step-by-step for a working login with [Pocket ID](https://github.com/pocket-id/pocket-id). The same shape applies to other providers.
 
-1. **Create the role groups.** In the Pocket ID admin UI, create user groups matching your role mapping (by default `homelab-admins`, `homelab-operators`, `homelab-viewers`; only the ones you need). Assign your user to the right group, e.g. `homelab-admins` for the admin role.
+1. **Create the role groups.** In the Pocket ID admin UI, create user groups matching your role mapping (by default `homelab-admins`, `homelab-operators`, `homelab-viewers`; only the ones you need). Assign your user to the right group, e.g. `homelab-admins` for the admin role. Check each group's **Name**: Pocket ID fills it in from the friendly name with underscores (`homelab_admins`), and the dashboard needs `homelab-admins`.
 2. **Create an OIDC client** for the dashboard. Set its callback URL to your dashboard's callback: `http(s)://<dashboard-host>/api/auth/callback`. This exact value also goes into `OIDC_REDIRECT_URI`. A common mistake is pointing `OIDC_REDIRECT_URI` at the provider (e.g. an `/authorize` URL); it must point at the dashboard.
 3. **Allow your group on the client.** Pocket ID can restrict which user groups may use a client (new clients are restricted by default on recent versions). If your user's group is not allowed on the client, Pocket ID blocks the login with "You're not allowed to access this service." before the dashboard is ever involved. This client-access setting is separate from the role-mapping groups in step 1, even if you use the same group for both.
 4. **Copy the client ID and secret** into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 5. Set `OIDC_ISSUER_URL` to your Pocket ID base URL (e.g. `https://id.example.com`), then `docker compose up -d` and log in.
 
-If login succeeds at the provider but the dashboard shows "You don't have access to this application", the OIDC handshake worked and the role mapping failed: your user's groups matched none of the `OIDC_ROLE_*` values. Fix the group membership in Pocket ID and log in again.
+If login succeeds at the provider but the dashboard shows "You don't have access to this application", the OIDC handshake worked and the role mapping failed: your user's groups matched none of the `OIDC_ROLE_*` values. Fix the group's **Name** or membership in Pocket ID and log in again.
+
+#### Provider with a private certificate
+
+If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the login fails and the web log says `unable to get local issuer certificate`. Give the web container the CA's root certificate:
+
+1. Save the root certificate as `oidc-ca.crt` next to `docker-compose.yml`. Caddy keeps its own at `/data/caddy/pki/authorities/local/root.crt` in its container.
+2. Create `docker-compose.override.yml` in the same directory. Compose reads it on its own:
+
+   ```yaml
+   services:
+     web:
+       environment:
+         NODE_EXTRA_CA_CERTS: /etc/ssl/oidc-ca.crt
+       volumes:
+         - ./oidc-ca.crt:/etc/ssl/oidc-ca.crt:ro
+   ```
+
+3. Run `docker compose up -d`.
 
 ### Reverse Proxy
 
 Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Four dashboard-specific requirements:
 
 - **Serve over HTTPS if you can.** The session cookie is only marked `Secure` when `OIDC_REDIRECT_URI` starts with `https://`, so an https reverse proxy plus an https redirect URI keeps the session cookie off plaintext connections.
-- **Do not buffer the WebSocket.** All real-time updates stream over one long-lived WebSocket at `/api/mux`. Disable response buffering for it (nginx: `proxy_buffering off;`) and raise the read/idle timeout well above its 60s default, or the dashboard will appear frozen or lose live updates.
-- **Pass the Host header through.** Over plain HTTP, the dashboard refuses calls whose Host differs from the browser's address, unless that address is the one in `OIDC_REDIRECT_URI` (nginx: `proxy_set_header Host $http_host;`). Caddy, Traefik and Nginx Proxy Manager already do this.
-- **Forward client IPs.** The dashboard records `X-Forwarded-For` on login sessions for auditing, so pass it through.
+- **Pass WebSockets through.** All live data uses one long-lived WebSocket at `/api/mux`. If the proxy does not upgrade it, pages load but show no data.
+- **Pass the Host header through.** Over plain HTTP, the dashboard refuses calls whose Host differs from the browser's address, unless that address is the one in `OIDC_REDIRECT_URI`.
+- **Forward client IPs.** The dashboard records `X-Forwarded-For` on login sessions for auditing.
+
+Caddy, Traefik and Nginx Proxy Manager pass the Host header by default. In Nginx Proxy Manager, turn on **Websockets Support** for the host.
+
+A complete nginx example, for `/etc/nginx/conf.d/homelab-manager.conf`. Replace the name, the certificate paths and the dashboard's address:
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name homelab.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name homelab.example.com;
+
+    ssl_certificate     /etc/nginx/certs/homelab.crt;
+    ssl_certificate_key /etc/nginx/certs/homelab.key;
+
+    # The largest git push the dashboard accepts
+    client_max_body_size 50m;
+
+    location / {
+        proxy_pass http://<your-server-ip>:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
 
 **Keep the dashboard on your LAN.** A reverse proxy does not change the security posture described in the warning above. Do not route this dashboard through a public-facing proxy.
 
@@ -257,7 +323,7 @@ Test connection runs from the web server. The worker connects on its own, and th
 
 Removing a cluster stops its collection within a few seconds. The stats already collected are kept, and retention drops them on its usual schedule.
 
-> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data.
+> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data. A token with **Privilege Separation** has no access until you give the role to the token itself: **Datacenter > Permissions > Add > API Token Permission**, with path `/`. The token's user needs the role on `/` too, unless it is `root@pam`.
 
 > **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster on the Hosts page, under Proxmox clusters, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
 
@@ -268,14 +334,19 @@ Stack management lets you deploy and manage Docker Compose stacks on your hosts 
 Two separate credentials are involved, neither of which is an env var:
 
 - **Dashboard-to-agent:** each deploy request carries a short-lived JWT signed by a per-host Ed25519 keypair stored encrypted in the database; no token file is distributed to hosts.
-- **Git pushes:** authenticated with per-user git tokens. Generate one in **Settings → Auth Management → Generate Git Token** (admins and operators, with the token shown once). Use it as the password on `git push`. Pushes require the `admin` or `operator` role. Operators manage only their own tokens, and admins see every user's tokens.
+- **Git pushes:** authenticated with per-user git tokens. Generate one in **Settings → Auth Management → Generate Token** (admins and operators, with the token shown once). Use it as the password on `git push`. Pushes require the `admin` or `operator` role. Operators manage only their own tokens, and admins see every user's tokens.
 
 > **How it works:** Each managed Docker host runs a lightweight agent container that the dashboard communicates with for deploy operations. When you enroll a host, the dashboard generates an Ed25519 keypair, encrypts the private key with `MASTER_KEY`, and gives you the public JWK in the wizard-generated .env, which you deploy alongside the agent's compose file. Each deploy request carries a short-lived signed JWT, and the agent verifies it against the trusted public key.
 >
 > **Adding a host:** Use **Hosts → Add Docker host** in the dashboard. The dialog creates the host record and keypair when you enter the Compose file step. If you close it before verifying, the host stays in the list with **Finish setup**, which reopens it with the same files. The generated .env carries the real `AGENT_TRUSTED_PUBKEY`, which the compose references, so the agent boots already trusting the manager. The Verify step then provisions TLS for the agent and moves the connection to HTTPS.
 >
 > **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host (default `/opt/homelab-manager/stacks`). It must be a path on the host, so that the files survive when the agent container is recreated. The agent runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
->
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS. Example: `nas.lan:5000,registry.home.arpa` |
+| `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates (12 hours) |
+
 ### Rotating a host keypair
 
 Use the key icon on the host's row under **Docker hosts** on the **Hosts** page, then **Rotate keypair** (the button arms on the first press, then press it again to confirm). The dialog shows the new public JWK. Copy it into the agent's `AGENT_TRUSTED_PUBKEY` (or `AGENT_TRUSTED_PUBKEY_FILE`) in that machine's `.env` and recreate the agent container. Until you do, every authenticated call to that agent fails with 401: the dashboard signs with the new key immediately, and the agent still trusts the old one. The dialog stays open with the new key until you close it.
@@ -306,7 +377,6 @@ The worker always runs and applies database migrations on startup; individual co
 | `WORKER_DOCKER_ENABLED` | `true` | Enable Docker stats collection. Default `true` in the compose file. The app itself treats unset as disabled. |
 | `WORKER_COLLECTION_INTERVAL_MS` | `1000` | Collection interval in milliseconds |
 | `WORKER_LOCALHOST_AGENT` | - | Docker-internal hostname to substitute for `localhost` agent URLs (e.g. `hlm-agent`). Set this when the worker and an agent container run on the same Docker host; without it, `localhost` agent URLs resolve to the worker container itself rather than the agent container. |
-| `WORKER_ALLOW_INSECURE_AGENTS` | `false` | Allow the worker to collect from agents whose stored URL is plain `http://`. The worker skips such hosts with a warning, because a plain-http agent URL means TLS provisioning has not completed (the URL is flipped to https once it succeeds). Set to `true` only in development, where agents intentionally serve plain HTTP without TLS; the local dev compose sets it for you. |
 
 ---
 
@@ -336,7 +406,7 @@ Three things constitute a full backup:
 1. **The database.** Either snapshot the `pgdata` volume while the stack is stopped (restoring a snapshot is stop-stack, restore volume, start-stack - the simplest full-restore path), or take a live dump:
 
    ```bash
-   docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > homelab.dump
+   docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > homelab.dump.tmp && mv homelab.dump.tmp homelab.dump
    ```
 
    Run this with the stack up and from the stack's directory - it writes `homelab.dump` to the current directory, so move it off-host along with your `.env`. The stderr warning about circular foreign-key constraints on TimescaleDB internals is expected and harmless. To run this from cron, prefix the command with `cd /path/to/stack &&` - `docker compose` resolves the project from the working directory.
@@ -344,12 +414,12 @@ Three things constitute a full backup:
 2. **The git repos volume** (`git-repos`), which holds your stack definitions:
 
    ```bash
-   docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar czf /backup/git-repos.tgz -C /data .'
+   docker compose run --rm --no-deps -T web sh -c 'test -f /data/repos/stacks.git/HEAD || { echo "No stacks repository found, nothing to back up." >&2; exit 1; }; tar czf - -C /data/repos .' > git-repos.tgz.tmp && mv git-repos.tgz.tmp git-repos.tgz
    ```
 
-   `<project>` is your compose project name - the directory's name unless you passed `-p`. `docker compose ps` shows it as the container-name prefix. Move `git-repos.tgz` off-host too.
+   Run it from the stack's directory too, and move `git-repos.tgz` off-host. The app creates the repository the first time you open the Stacks page.
 
-3. **Your `.env`, especially `MASTER_KEY`,** and your `docker-compose.yml`.
+3. **Your `.env`, especially `MASTER_KEY`,** your `docker-compose.yml`, and if you have them: `docker-compose.override.yml` and the files your compose files mount, such as `oidc-ca.crt` or the file behind `MASTER_KEY_FILE`.
 
 The master key is not stored in the database. A database backup without the key is incomplete: stack secrets, every managed host's agent keypair, and all git tokens are encrypted with it and cannot be recovered if it is lost. You would have to re-enter all stack secrets, re-enroll every managed host, and regenerate git tokens. Store the key somewhere safe and separate from the database backup.
 
@@ -361,7 +431,7 @@ The master key is not stored in the database. A database backup without the key 
 | `homelab.dump` | The database: hosts, git tokens, stack secrets, settings, stats and deploy history |
 | `.env` | Your configuration and the `MASTER_KEY` that decrypts the secrets in the database |
 
-Copy the files you want to restore into the app's directory, next to `docker-compose.yml`, and run every command there. On a new machine, use the `docker-compose.yml` from your backup. Replace `<project>` with the name of that directory, or with the name you use with `-p`.
+Copy the files you want to restore into the app's directory, next to `docker-compose.yml`, and run every command there. On a new machine, also put back `docker-compose.yml` and the other files from item 3 of the backup. Replace `<project>` with the name of that directory, or with the name you use with `-p`.
 
 | To restore | Follow steps |
 |---|---|
@@ -483,35 +553,46 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 # WORKER_DOCKER_ENABLED=true
 # WORKER_COLLECTION_INTERVAL_MS=1000
 # WORKER_LOCALHOST_AGENT=hlm-agent
-# Development only: allow collection from agents over plain http://
-# WORKER_ALLOW_INSECURE_AGENTS=true
 ```
 
 ---
 
 ## Updating
 
-Pull the latest images and recreate containers:
+[Back up](#backup-and-restore) first. The new version changes the database when it starts, and there is no way back to the old version without a backup.
+
+Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update. With `HLM_IMAGE_TAG=main`, skip this check.
+
+Keep your compose file, because the download replaces it:
+
+```bash
+cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
+```
+
+Then download the new version's compose file with the command from that step. If you set `HLM_IMAGE_TAG`, use the file of that tag, see [Image tags](#image-tags). Repeat the changes you made to the old file, such as a `MASTER_KEY_v2` line. Then pull the images and recreate the containers:
 
 ```bash
 docker compose pull
 docker compose up -d
 ```
 
-The worker applies any pending database migrations when it starts, so it must come up as part of every update. There is no downgrade path: back up before updating (see [Backup and Restore](#backup-and-restore)).
+The worker applies any pending database migrations when it starts, so it must come up as part of every update.
 
 New versions are cut automatically: release-please keeps a standing release PR from the merged PR titles and merging it tags `vX.Y.Z`, publishes these images, and opens a GitHub Release with generated notes. See the [GitHub Releases page](https://github.com/jaredglaser/homelab-manager/releases) or [CHANGELOG.md](../CHANGELOG.md) for what changed in each version.
 
 ## Troubleshooting
 
 **Login always fails with `error=login_failed` in the URL**
-- The web container cannot complete the OIDC flow. Check `docker compose logs web` for the reason: usually missing `OIDC_*` variables, an unreachable `OIDC_ISSUER_URL`, or a wrong `OIDC_CLIENT_SECRET` (the secret is only validated at login time, not startup).
+- The web container cannot complete the OIDC flow. Check `docker compose logs web` for the reason: usually missing `OIDC_*` variables, an unreachable `OIDC_ISSUER_URL`, or a wrong `OIDC_CLIENT_SECRET` (the secret is only validated at login time, not startup). For `unable to get local issuer certificate`, see [Provider with a private certificate](#provider-with-a-private-certificate).
 
 **Provider says "You're not allowed to access this service" (Pocket ID)**
 - Your user's group is not allowed on the OIDC client in Pocket ID. Grant the group access on the client itself (or unrestrict the client). See step 3 of the [Pocket ID walkthrough](#setting-up-pocket-id).
 
 **Dashboard says "You don't have access to this application"**
-- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
+- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
+
+**Pages load behind a reverse proxy, but show no data**
+- The proxy does not pass WebSockets through. See [Reverse Proxy](#reverse-proxy).
 
 **Dashboard shows no data**
 - Check the worker logs: `docker compose logs -f worker`
@@ -523,6 +604,13 @@ New versions are cut automatically: release-please keeps a standing release PR f
 **Stack fails with `required variable POSTGRES_... is missing a value`**
 - Your `.env` is missing or missing keys - Compose refuses to parse the stack instead of starting a broken database. Recreate `.env` from the template in Quick Start with your real values, then `docker compose up -d`. This applies to every `docker compose` command, not just `up`.
 - If `.env` is complete and a `postgres` container still comes up unhealthy, that is a different failure - see the next entry.
+
+**`password authentication failed for user`**
+- PostgreSQL keeps the password from its first start, so a new `POSTGRES_PASSWORD` in `.env` does not match it. Put the old one back, or give the database the new one with this command, then run `docker compose up -d`:
+
+  ```bash
+  docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\\password"'
+  ```
 
 **Database connection errors**
 - The web and worker services wait for the database to be healthy before starting, but if the DB is slow to initialize on first run, restart the failed service: `docker compose restart worker web`. This applies only once a valid `.env` exists - restarting cannot fix a database that never initialized (see the entry above).
@@ -536,6 +624,15 @@ New versions are cut automatically: release-please keeps a standing release PR f
 **Managed hosts aren't reachable / Stacks page shows no hosts**
 - Verify the agent is running on the target host: `curl http://<agent-ip>:9090/health`
 - Re-enroll the host via the wizard if the keypair is missing (e.g., after a fresh database).
+
+**On v0.3.0, the agent keeps restarting after Add Host**
+
+The generated compose file has a placeholder where the agent's key belongs.
+
+1. Enter `http://<agent-ip>:9090` as the Agent URL, not `https://`. Press **Verify connection** once and let it fail, then reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
+2. Copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, put it in place of `<AGENT_TRUSTED_PUBKEY ...>`, inside single quotes, and run `docker compose up -d`.
+3. Let the agent write its files: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
+4. Press **Rotate TLS** on the host's row. It can show an error although it worked, so reload the page and check the host's health before you try again. If you entered an `https://` address in step 1, first change it to `http://` with the pencil icon.
 
 ### Agent TLS recovery: the manager lost its pinned certificate
 
