@@ -56,6 +56,8 @@ class FakeDatabase {
     },
     connect: () => Promise.resolve({
       query: (sql: string, params: unknown[] = []) => this.pool.query(sql, params),
+      on: () => undefined,
+      off: () => undefined,
       release: () => { this.released++; },
     }),
   };

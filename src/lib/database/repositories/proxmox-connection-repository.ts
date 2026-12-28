@@ -171,6 +171,9 @@ export class ProxmoxConnectionRepository {
   /** Removes the connection and its recorded state. Its stats rows stay. */
   async remove(id: number): Promise<ProxmoxConnectionSummary | null> {
     const client = await this.pool.connect();
+    // A dropped connection rejects the running query and also emits 'error', which is an uncaught exception without a listener.
+    const ignoreDrop = () => undefined;
+    client.on('error', ignoreDrop);
     let row: ConnectionRow | undefined;
     try {
       await client.query('BEGIN');
@@ -185,6 +188,7 @@ export class ProxmoxConnectionRepository {
       await client.query('ROLLBACK').catch(() => undefined);
       throw err;
     } finally {
+      client.off('error', ignoreDrop);
       client.release();
     }
     if (!row) return null;
