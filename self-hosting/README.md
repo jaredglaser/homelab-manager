@@ -323,7 +323,7 @@ Test connection runs from the web server. The worker connects on its own, and th
 
 Removing a cluster stops its collection within a few seconds. The stats already collected are kept, and retention drops them on its usual schedule.
 
-> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data.
+> **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data. A token with **Privilege Separation** has no access until you give the role to the token itself: **Datacenter > Permissions > Add > API Token Permission**, with path `/`.
 
 > **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster on the Hosts page, under Proxmox clusters, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
 
@@ -561,7 +561,7 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 [Back up](#backup-and-restore) first. The new version changes the database when it starts, and there is no way back to the old version without a backup.
 
-Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update.
+Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update. With `HLM_IMAGE_TAG=main`, skip this check.
 
 Keep your compose file, because the download replaces it:
 
@@ -629,10 +629,10 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 The generated compose file has a placeholder where the agent's key belongs.
 
-1. Press **Verify connection** once and let it fail, then reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
+1. Enter `http://<agent-ip>:9090` as the Agent URL, not `https://`. Press **Verify connection** once and let it fail, then reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
 2. Copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, put it in place of `<AGENT_TRUSTED_PUBKEY ...>`, inside single quotes, and run `docker compose up -d`.
 3. Let the agent write its files: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
-4. Press **Rotate TLS** on the host's row.
+4. Press **Rotate TLS** on the host's row. It can show an error although it worked, so reload the page and check the host's health before you try again. If you entered an `https://` address in step 1, first change it to `http://` with the pencil icon.
 
 ### Agent TLS recovery: the manager lost its pinned certificate
 
