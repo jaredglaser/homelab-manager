@@ -1,7 +1,7 @@
 import { NO_ACCESS_COPY } from '@/lib/errors/sign-in-failure-copy';
 
-// Pocket ID switches accounts only for select_account. login is for a provider that ignores select_account.
-const ANOTHER_ACCOUNT_HREF = '/api/auth/login?prompt=login%20select_account';
+// No login here: Pocket ID then demands a passkey, also from someone who just signed in with a login code. Microsoft rejects two values.
+const ANOTHER_ACCOUNT_HREF = '/api/auth/login?prompt=select_account';
 
 export default function DeniedPage() {
   return (

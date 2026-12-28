@@ -13,6 +13,6 @@ describe('DeniedPage', () => {
   it('starts a sign-in that makes the provider ask for the account', () => {
     render(<DeniedPage />);
     const link = screen.getByRole('link', { name: 'Sign in with another account' });
-    expect(link.getAttribute('href')).toBe('/api/auth/login?prompt=login%20select_account');
+    expect(link.getAttribute('href')).toBe('/api/auth/login?prompt=select_account');
   });
 });
