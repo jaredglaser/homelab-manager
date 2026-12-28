@@ -19,7 +19,7 @@ http://localhost:3000/api/git/stacks
 
 **Git access needs sign-in.** With `AUTH_DISABLED=true` you can't create a git token, and every git request needs one. A token created before sign-in was turned off keeps working.
 
-Authentication uses per-user git tokens. Generate one in **Settings → Auth Management → Generate Token** (available to admins and operators). The token is stored encrypted (JWE, master keyring) in the `git_tokens` table and shown once at creation. Pushes require the token's owner to have the `admin` or `operator` role. Admins see and can revoke every user's token. Operators see and revoke only their own.
+Authentication uses per-user git tokens. Generate one in **Settings → Git Tokens → Generate Token** (available to admins and operators). The token is stored encrypted (JWE, master keyring) in the `git_tokens` table and shown once at creation. Pushes require the token's owner to have the `admin` or `operator` role. Admins see and can revoke every user's token. Operators see and revoke only their own.
 
 ### Clone
 
@@ -130,7 +130,7 @@ The repo URL is the same: `http://localhost:3000/api/git/stacks`.
 ## Troubleshooting
 
 **"Unauthorized" (401)**
-Check that you're passing a valid git token generated in **Settings → Auth Management**. With curl: `curl -H "Authorization: Bearer <your-git-token>" http://localhost:3000/api/git/stacks/info/refs?service=git-upload-pack`. A 401 also occurs when the token was revoked. A `403 Forbidden` (not a 401) means the token is valid but its owner no longer holds a required role. Since git clients do not re-prompt on 403, check the token's owner before assuming the token itself is bad.
+Check that you're passing a valid git token generated in **Settings → Git Tokens**. With curl: `curl -H "Authorization: Bearer <your-git-token>" http://localhost:3000/api/git/stacks/info/refs?service=git-upload-pack`. A 401 also occurs when the token was revoked. A `403 Forbidden` (not a 401) means the token is valid but its owner no longer holds a required role. Since git clients do not re-prompt on 403, check the token's owner before assuming the token itself is bad.
 
 **Clone hangs or times out**
 Ensure the web server is running and reachable.
