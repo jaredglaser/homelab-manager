@@ -20,6 +20,8 @@ export interface AgentFetchDeps {
   matchRoute: (request: Request, url: URL) => Promise<Response> | Response | null;
 }
 
+const BUN_DEFAULT_IDLE_SECONDS = 10;
+
 const EXEC_PATH = /^\/exec\/([a-zA-Z0-9][a-zA-Z0-9_.-]*)$/;
 
 export function createFetchHandler(deps: AgentFetchDeps) {
@@ -67,10 +69,15 @@ export function createFetchHandler(deps: AgentFetchDeps) {
         }
       }
 
-      // Without this, Bun cuts a request over TLS after 10 silent seconds, while Docker is still working on it.
-      if (request.method === 'POST' && !AUTH_BYPASS_PATHS.has(url.pathname)) server.timeout(request, 0);
-
-      return stamp((await deps.matchRoute(request, url)) ?? new Response('Not Found', { status: 404 }));
+      const isAction = request.method === 'POST' && !AUTH_BYPASS_PATHS.has(url.pathname);
+      // Without this, Bun can cut a request over TLS after 10 silent seconds, while Docker is still working on it.
+      if (isAction) server.timeout(request, 0);
+      try {
+        return stamp((await deps.matchRoute(request, url)) ?? new Response('Not Found', { status: 404 }));
+      } finally {
+        // The limit belongs to the connection, so one left lifted never closes after a manager that vanished.
+        if (isAction) server.timeout(request, BUN_DEFAULT_IDLE_SECONDS);
+      }
     } catch (error) {
       console.error('Unhandled error in request handler:', error);
       return stamp(Response.json(tlsErrorBody('internal_error', 'Internal server error'), { status: 500 }));

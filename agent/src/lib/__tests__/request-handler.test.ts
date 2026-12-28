@@ -141,17 +141,30 @@ describe('agent identity header', () => {
 });
 
 describe('idle limit', () => {
-  it('is lifted for an action before its route starts working', async () => {
+  const outcomes: { name: string; status: number; answer: () => Promise<Response> }[] = [
+    { name: 'answers', status: 200, answer: () => Promise.resolve(Response.json({ ok: true })) },
+    { name: 'throws', status: 500, answer: () => Promise.reject(new Error('route exploded')) },
+  ];
+
+  it.each(outcomes)('is lifted while the route of an action works, and is back once it $name', async ({ status, answer }) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     const calls: string[] = [];
+    const route = Promise.withResolvers<undefined>();
     const { send } = await harness({
-      matchRoute: () => {
-        calls.push('route');
-        return Response.json({ ok: true });
+      matchRoute: async () => {
+        calls.push('route started');
+        await route.promise;
+        calls.push('route ended');
+        return await answer();
       },
     });
-    const timeout = mock((_request: Request, seconds: number) => { calls.push(`timeout ${seconds}`); });
-    await send('/stacks/deploy', { method: 'POST' }, { ...noUpgrade, timeout });
-    expect(calls).toEqual(['timeout 0', 'route']);
+    const timeout = mock((_request: Request, seconds: number) => { calls.push(`limit ${seconds}`); });
+    const pending = send('/stacks/deploy', { method: 'POST' }, { ...noUpgrade, timeout });
+    route.resolve(undefined);
+    const response = await pending;
+    errorSpy.mockRestore();
+    expect(response.status).toBe(status);
+    expect(calls).toEqual(['limit 0', 'route started', 'route ended', 'limit 10']);
   });
 
   const kept: { name: string; path: string; init?: SendInit; overrides?: Partial<AgentFetchDeps> }[] = [
