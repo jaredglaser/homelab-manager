@@ -291,7 +291,7 @@ const RUST_AUX_ACTIVITY: ActivityProfile = {
 // "single disk" badge.
 //
 // State breakdown:
-//   idle - OS idle, no disk activity             (55%)
+//   idle - OS idle, only small log writes        (55%)
 //   low  - log flushes, inode updates            (30%)
 //   med  - apt/pacman update, service restart    (12%)
 //   high - OS install, large config write         (3%)
@@ -301,7 +301,7 @@ const SYSTEM_ACTIVITY: ActivityProfile = {
   noise: 0.20,
   transitionMs: 1_000,   // SSD: ~1 second ramp
   idleBlipScale: 0.30,   // OS idle is noisy: journald, cron, inode updates
-  idle: { readBytes: 0,          writeBytes: 0,         readOps: 0,   writeOps: 0   },
+  idle: { readBytes: 0,          writeBytes: 40_000,    readOps: 0,   writeOps: 3   },
   low:  { readBytes: 200_000,    writeBytes: 80_000,    readOps: 12,  writeOps: 5   },
   med:  { readBytes: 8_000_000,  writeBytes: 3_000_000, readOps: 180, writeOps: 80  },
   high: { readBytes: 40_000_000, writeBytes: 8_000_000, readOps: 380, writeOps: 150 },
