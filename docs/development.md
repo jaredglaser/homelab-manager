@@ -153,7 +153,7 @@ git commit -m "Add sample containers stack"
 git push
 ```
 
-The stack should now appear on the **Stacks** tab. Its containers don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, open the stack, go to **Deploys** and press **Approve**.
+The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, point at **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Before this first deploy, the **Stacks** page warns that the agent inventory looks wrong. That is normal, because the agent has no stacks yet.
 
 If you don't want to deploy the stack from the app, don't press **Approve**. Start the containers directly instead:
 
@@ -165,8 +165,7 @@ docker compose -f ~/stacks/samples/docker-compose.yml up -d
 
 1. Open http://localhost:3000
 2. The **Docker** page should show running containers with live CPU/memory stats. The row of a new container can have an amber background for up to a minute. It means that no recent stats have arrived yet, because the agent looks for new containers once a minute
-3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
-4. The **Stacks** page should list the `samples` stack
+3. The **Stacks** menu in the top navigation, between **Docker** and **ZFS**, should list the `samples` stack
 
 If stats aren't flowing, go back to the project root and check the worker logs:
 
