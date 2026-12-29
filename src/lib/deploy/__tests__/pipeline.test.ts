@@ -698,9 +698,24 @@ describe('DeployPipeline', () => {
           .toBe('BARE="b"\nLISTED="l"\nMAPPED="m"');
       });
 
-      it('leaves out a listed name whose stored value is empty, and keeps an empty ${NAME}', async () => {
-        const compose = 'services:\n  a:\n    environment:\n      - LISTED\n      - A=${USED}\n  b:\n    environment:\n      MAPPED:';
-        expect(await envContentFor(compose, { LISTED: '', MAPPED: '', USED: '' })).toBe('USED=""');
+      it.each([
+        ['listed without a value', 'services:\n  a:\n    environment:\n      - V'],
+        ['written as $V', 'image: $V'],
+        ['only inside the default of another', 'image: ${A:-${V-dflt}}'],
+        ['listed and written as $V', 'services:\n  a:\n    image: $V\n    environment:\n      - V'],
+      ])('leaves out an empty value of a name that is %s', async (_what, compose) => {
+        expect(await envContentFor(compose, { V: '' })).toBe('');
+      });
+
+      it('keeps an empty value of a name that is listed and also written as ${NAME}', async () => {
+        const compose = 'services:\n  a:\n    image: ${V?missing}\n    environment:\n      - V';
+        expect(await envContentFor(compose, { V: '' })).toBe('V=""');
+      });
+
+      it('passes on the stored value of $${NAME}, which a service with env_file: .env may read', async () => {
+        const compose = 'services:\n  a:\n    env_file: .env\n    command: echo $${V}';
+        expect(await envContentFor(compose, { V: 'v' })).toBe('V="v"');
+        expect(await envContentFor(compose, {})).toBe('');
       });
 
       it('puts env content of the request last, so that it wins over a stored value', async () => {

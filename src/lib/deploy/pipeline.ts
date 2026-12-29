@@ -4,7 +4,7 @@ import type { HostRepository, ManagedHost } from '@/lib/database/repositories/ho
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
-import { parseListedVariables, parseVariables } from '@/lib/stacks/parse-variables';
+import { parseBracedNames, parseVariables } from '@/lib/stacks/parse-variables';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
@@ -468,15 +468,15 @@ export class DeployPipeline {
   private async resolveEnv(request: DeployRequest): Promise<string> {
     if (request.action !== 'deploy' && request.action !== 'update') return '';
 
-    const variables = parseVariables(request.composeContent);
+    const braced = parseBracedNames(request.composeContent);
+    const variables = Array.from(new Set([...parseVariables(request.composeContent), ...braced]));
     if (variables.length === 0) return request.envContent;
 
     const secrets = await this.secretResolver.resolve(request.stack, variables);
-    // Opening the Secrets tab stores an empty value for every name, and a listed name must stay unset then.
-    for (const name of parseListedVariables(request.composeContent)) {
-      if (secrets[name] === '') delete secrets[name];
-    }
-    return buildEnvContent(request.envContent, secrets);
+    // The Secrets tab stores an empty value for every name it shows, so empty usually means that nobody set it.
+    // Writing it to .env would make Compose pass `- NAME` on as an empty variable instead of leaving it unset.
+    const written = Object.entries(secrets).filter(([name, value]) => value !== '' || braced.has(name));
+    return buildEnvContent(request.envContent, Object.fromEntries(written));
   }
 
   private async dispatch(
@@ -650,7 +650,7 @@ const ENV_ESCAPES: Record<string, string> = {
   '\0': '',
 };
 
-/** Compose's dotenv rules, not a shell's: a single-quoted value can hold neither ' nor a backslash at its end. */
+/** Double quotes, because Compose cannot read a single-quoted value that contains ' or ends in a backslash. */
 function quoteEnvValue(value: string): string {
   return `"${value.replaceAll(/[\\"$\n\r\0]/g, (char) => ENV_ESCAPES[char])}"`;
 }

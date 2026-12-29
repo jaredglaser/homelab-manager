@@ -25,14 +25,16 @@ interface VariableRowProps {
  * toggle; saving is the panel's single "Save changes" action. Only delete stays
  * per-row because whether a variable can be removed is per-variable.
  *
- * A browser removes line breaks from what a one-line input holds, so a value with
- * several lines, such as a private key, gets a textarea.
+ * A value with several lines, such as a private key, gets a textarea, because the
+ * browser removes line breaks from the text in a one-line input.
  */
 export default function VariableRow({ stackName, varName, isReferenced, revealed, onDeleted }: Readonly<VariableRowProps>) {
   const { register, setValue, control } = useFormContext<StackFormValues>();
   const value = useWatch({ control, name: secretFieldName(varName) }) as string | undefined;
   const [pastedLines, setPastedLines] = useState(false);
-  const multiline = pastedLines || (value?.includes('\n') ?? false);
+  const [multiline, setMultiline] = useState(false);
+  // Never set back to false: swapping the field while the user types would take the focus away.
+  if (!multiline && value?.includes('\n')) setMultiline(true);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const deleteMutation = useMutation({

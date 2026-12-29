@@ -236,6 +236,19 @@ describe('VariablesPanel', () => {
     expect(screen.getByRole('button', { name: /save changes/i }).hasAttribute('disabled')).toBe(true);
   });
 
+  it('keeps the tall field and its focus when a stored value with several lines is typed over', async () => {
+    const user = setupUser();
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'a\nb' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('a\nb'));
+    const area = screen.getByLabelText('KEY value');
+    await user.clear(area);
+    await user.type(area, 'hello');
+    expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('hello');
+    expect(screen.getByLabelText('KEY value')).toBe(area);
+    expect(document.activeElement).toBe(area);
+  });
+
   it('only writes the edited rows on Save changes', async () => {
     mockGetValues.mockImplementation(() => Promise.resolve({ A: 'v', B: 'v' }));
     await renderPanel();

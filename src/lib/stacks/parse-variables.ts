@@ -1,9 +1,12 @@
-import { CORE_SCHEMA, load, mergeTag } from 'js-yaml';
+import { CORE_SCHEMA, loadAll, mergeTag } from 'js-yaml';
 
-/** `$$` comes first because it is Compose's escaped dollar sign: `$${NAME}` and `$$NAME` name no variable. */
+/** `$$` is Compose's way to write a plain dollar sign. It has to match first, or `$${NAME}` and `$$NAME` would count as variables. */
 const REFERENCE_REGEX = /\$\$|\$(?:\{([A-Za-z_]\w*)(?=[}:?+-])|([A-Za-z_]\w*))/g;
+const BRACED_REGEX = /\$\{([A-Za-z_]\w*)(?:[:?+-][^}]*)?\}/g;
 const VARIABLE_NAME_REGEX = /^[A-Za-z_]\w*$/;
 const COMPOSE_SCHEMA = CORE_SCHEMA.withTags(mergeTag);
+/** Tags that Compose adds to YAML. They are removed before parsing, because the YAML parser refuses a tag it does not know. */
+const COMPOSE_TAG_REGEX = /!(?:reset|override)\b/g;
 
 function isMapping(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -15,29 +18,38 @@ function namesWithoutValue(environment: unknown): string[] {
   return Object.keys(environment).filter((name) => environment[name] === null);
 }
 
-/**
- * Names that a service lists under `environment` without a value (`- NAME` or `NAME:`).
- * Compose passes such a name on only when it is set, so an empty value differs from none.
- * Content that is not valid YAML has none.
- */
-export function parseListedVariables(content: string): Set<string> {
-  let compose: unknown;
+/** Names that a service lists under `environment` without a value: `- NAME` or `NAME:`. */
+function parseListedNames(content: string): string[] {
+  let documents: unknown[];
   try {
-    compose = load(content, { schema: COMPOSE_SCHEMA });
+    documents = loadAll(content.replaceAll(COMPOSE_TAG_REGEX, ''), { schema: COMPOSE_SCHEMA });
   } catch {
-    return new Set();
+    return [];
   }
-  const services = isMapping(compose) && isMapping(compose.services) ? Object.values(compose.services) : [];
-  const names = services.flatMap((service) => (isMapping(service) ? namesWithoutValue(service.environment) : []));
-  return new Set(names.filter((name) => VARIABLE_NAME_REGEX.test(name)));
+  return documents
+    .flatMap((compose) => (isMapping(compose) && isMapping(compose.services) ? Object.values(compose.services) : []))
+    .flatMap((service) => (isMapping(service) ? namesWithoutValue(service.environment) : []))
+    .filter((name) => VARIABLE_NAME_REGEX.test(name));
 }
 
-/** Every variable a compose file takes from outside, sorted: `$NAME`, `${NAME}` in all its forms, and names listed without a value. */
+/**
+ * The variables of a compose file, sorted: `$NAME`, `${NAME}` in all its forms, and names listed under a
+ * service's `environment` without a value. Names under `build.args`, `secrets` and `configs` are not found.
+ */
 export function parseVariables(content: string): string[] {
-  const names = parseListedVariables(content);
+  const names = new Set(parseListedNames(content));
   for (const [, braced, bare] of content.matchAll(REFERENCE_REGEX)) {
     const name = braced || bare;
     if (name) names.add(name);
   }
   return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Names written as `${NAME}` or `$${NAME}`. Compose does not replace the second form, but the container may
+ * still need the variable: a service with `env_file: .env` gets every name in that file. Stacks rely on both
+ * forms being written to `.env`, even with an empty value, so leaving one out changes a running container.
+ */
+export function parseBracedNames(content: string): Set<string> {
+  return new Set(Array.from(content.matchAll(BRACED_REGEX), ([, name]) => name));
 }

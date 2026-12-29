@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { parseVariables } from '../parse-variables';
+import { parseBracedNames, parseVariables } from '../parse-variables';
 
 describe('parseVariables', () => {
   it('detects simple variable references', () => {
@@ -76,6 +76,13 @@ describe('parseVariables', () => {
     expect(parseVariables('services:\n  a:\n    environment:\n      - my.name\n      - 1ST\n      - 5')).toEqual([]);
   });
 
+  it.each([
+    ['the tags of Compose', 'services:\n  a:\n    ports: !reset []\n    environment: !override\n      - LISTED'],
+    ['several YAML documents', 'services:\n  a:\n    image: x\n---\nservices:\n  a:\n    environment:\n      - LISTED'],
+  ])('finds a listed name in a file with %s', (_what, content) => {
+    expect(parseVariables(content)).toEqual(['LISTED']);
+  });
+
   it('still finds references in content that is not valid YAML', () => {
     expect(parseVariables('services:\n  a: [${BRACED}, $BARE\n b: }')).toEqual(['BARE', 'BRACED']);
   });
@@ -106,5 +113,11 @@ describe('parseVariables', () => {
   it('handles multiple variables on the same line', () => {
     const content = '${HOST}:${PORT}';
     expect(parseVariables(content)).toEqual(['HOST', 'PORT']);
+  });
+});
+
+describe('parseBracedNames', () => {
+  it('finds names in braces, escaped ones too, and no others', () => {
+    expect(parseBracedNames('${A} $${B} ${C:-${D-x}} $E $$F')).toEqual(new Set(['A', 'B', 'C']));
   });
 });
