@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'bun:test';
 import { generateZFSSnapshot, generateZFSHistory } from '../zfs';
 import { ZFS_ENTITIES } from '@/lib/mock/entities';
+import { formatBytesParts } from '@/formatters/metrics';
 
 describe('generateZFSSnapshot', () => {
   const time = new Date('2025-06-15T12:00:00Z');
@@ -67,6 +68,30 @@ it('never shows a special, dedup or log device busier than the pool it belongs t
       expect(row.read_bytes_per_sec! + row.write_bytes_per_sec!).toBeLessThanOrEqual(pool.read_bytes_per_sec! + pool.write_bytes_per_sec! + 50_000);
     }
   }
+});
+
+it('keeps the rounded totals of a host changing, also while its pools are idle', () => {
+  const start = Date.UTC(2026, 11, 29, 1);
+  const shown = (second: number) => {
+    const pools = generateZFSSnapshot(new Date(start + second * 1000)).filter((r) => r.entity_type === 'pool');
+    const total = (key: 'read_ops_per_sec' | 'write_ops_per_sec' | 'read_bytes_per_sec' | 'write_bytes_per_sec') =>
+      pools.reduce((sum, r) => sum + r[key]!, 0);
+    const speed = (bytes: number) => {
+      const { value, unit } = formatBytesParts(bytes, true, false);
+      return `${value} ${unit}`;
+    };
+    return `${total('read_ops_per_sec')} ${total('write_ops_per_sec')} ${speed(total('read_bytes_per_sec'))} ${speed(total('write_bytes_per_sec'))}`;
+  };
+  let previous = shown(0);
+  let unchanged = 0;
+  let longest = 0;
+  for (let second = 1; second < 3600; second++) {
+    const current = shown(second);
+    unchanged = current === previous ? unchanged + 1 : 0;
+    longest = Math.max(longest, unchanged);
+    previous = current;
+  }
+  expect(longest).toBeLessThanOrEqual(3);
 });
 
 describe('generateZFSHistory', () => {
