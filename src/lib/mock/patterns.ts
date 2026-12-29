@@ -272,7 +272,7 @@ export function generateActivityMetrics(
   }
 
   // Per-entity noise: small jitter within the stable state so disks don't look identical
-  const n = smoothNoise(timeMs, noiseKey, 'activity', 8_000);
+  const n = smoothNoise(timeMs, noiseKey, 'activity', 1_000);
   const noiseFactor = 1 + (n - 0.5) * 2 * noise;
 
   let readBytes  = Math.max(0, lerp(valA.readBytes,  valB.readBytes,  blend) * noiseFactor);
