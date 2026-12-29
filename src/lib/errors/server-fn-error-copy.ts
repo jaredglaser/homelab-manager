@@ -24,8 +24,8 @@ export const STACKS_REPOSITORY_MISSING_MESSAGE =
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
-export function stacksPathTakenMessage(path: string, expected: 'file' | 'folder'): string {
-  return `"${path}" in the stacks repository is not a ${expected}, so nothing was saved. Rename or remove it with git, then try again.`;
+export function stacksPathTakenMessage(path: string): string {
+  return `The stack can't be saved, because the stacks repository already has something else named "${path}". Rename or remove it with git, then try again.`;
 }
 
 export function stalePendingHostRemovalFailedMessage(name: string): string {

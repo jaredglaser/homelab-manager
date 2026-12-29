@@ -290,7 +290,7 @@ async function changeTree(
       entries.delete(path);
     } else {
       const existing = entries.get(path);
-      if (existing && !/^1[02]/.test(existing.mode)) throw pathTaken(prefix + path, 'file');
+      if (existing && !/^1[02]/.test(existing.mode)) throw pathTaken(prefix + path);
       // Text saved with a symbolic link's mode would become the link's target.
       const mode = existing?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : '100644';
       entries.set(path, { name: path, oid: blob, mode });
@@ -301,7 +301,7 @@ async function changeTree(
     const existing = entries.get(name);
     if (existing && existing.mode !== FOLDER_MODE) {
       if ([...folderChanges.values()].every((blob) => blob === null)) continue;
-      throw pathTaken(prefix + name, 'folder');
+      throw pathTaken(prefix + name);
     }
     const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${name}/`);
     if (folderOid) entries.set(name, { name, oid: folderOid, mode: FOLDER_MODE });
@@ -311,8 +311,8 @@ async function changeTree(
   return entries.size === 0 ? null : await writeRawTree(repoPath, [...entries.values()]);
 }
 
-function pathTaken(path: string, expected: 'file' | 'folder'): TaggedServerError {
-  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString(), expected));
+function pathTaken(path: string): TaggedServerError {
+  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString()));
 }
 
 export interface LogEntry {

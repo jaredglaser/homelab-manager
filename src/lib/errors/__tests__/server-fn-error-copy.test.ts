@@ -117,9 +117,9 @@ describe('serverFailureCopy', () => {
   });
 
   it('names what is in the way when a stack cannot be written, instead of the fallback', () => {
-    const refusal = new TaggedServerError('stacks_path_taken', stacksPathTakenMessage('plex', 'folder'));
+    const refusal = new TaggedServerError('stacks_path_taken', stacksPathTakenMessage('plex'));
     expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
-      message: '"plex" in the stacks repository is not a folder, so nothing was saved. Rename or remove it with git, then try again.',
+      message: 'The stack can\'t be saved, because the stacks repository already has something else named "plex". Rename or remove it with git, then try again.',
       field: null,
     });
   });

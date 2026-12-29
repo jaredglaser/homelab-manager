@@ -403,14 +403,14 @@ describe('commitFiles next to files it does not change', () => {
   });
 
   it.each([
-    ['vendor/docker-compose.yml', 'vendor', 'folder'],
-    ['other/link/a/b.txt', 'other/link', 'folder'],
-    ['other/vendor', 'other/vendor', 'file'],
-    ['other/deep', 'other/deep', 'file'],
-  ] as const)('refuses to write %s over something else, and names what is there', async (path, taken, expected) => {
+    ['vendor/docker-compose.yml', 'vendor'],
+    ['other/link/a/b.txt', 'other/link'],
+    ['other/vendor', 'other/vendor'],
+    ['other/deep', 'other/deep'],
+  ])('refuses to write %s over something else, and names what is there', async (path, taken) => {
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: stacksPathTakenMessage(taken, expected) });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: stacksPathTakenMessage(taken) });
     expect(headEntries(repoPath)).toEqual(before);
   });
 
