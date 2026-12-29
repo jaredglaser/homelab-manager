@@ -3,7 +3,7 @@ import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { STACKS_PATH_TAKEN_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
@@ -94,6 +94,7 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   const changes: TreeChanges = new Map();
   for (const path of filesToDelete ?? []) changes.set(toByteString(path), null);
   for (const { path, content } of files) {
+    if (path.split('/').some((name) => UNSAFE_NAME.test(name))) throw new Error(`Refusing to commit the unsafe path "${path}"`);
     changes.set(toByteString(path), await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
@@ -222,6 +223,9 @@ interface RawTreeEntry {
   oid: string;
 }
 
+/** Names that git refuses to check out, because they lead out of the folder or into .git on some system. */
+const UNSAFE_NAME = /^(?:[. ]*|\.git(?:[. ]*|:.*)|\.?git~[1-9])$|\\/i;
+
 const FOLDER_MODE = '40000';
 const EXECUTABLE_MODE = '100755';
 
@@ -239,7 +243,8 @@ async function readRawTree(repoPath: string, oid: string): Promise<RawTreeEntry[
     const nameEnd = bytes.indexOf(0, space);
     const next = nameEnd + 21;
     entries.push({
-      mode: bytes.toString('latin1', start, space),
+      // Some old tools write a folder's mode as 040000.
+      mode: bytes.toString('latin1', start, space).replace(/^0+/, ''),
       name: bytes.toString('latin1', space + 1, nameEnd),
       oid: bytes.toString('hex', nameEnd + 1, next),
     });
@@ -307,8 +312,7 @@ async function changeTree(
 }
 
 function pathTaken(path: string, expected: 'file' | 'folder'): TaggedServerError {
-  console.error(`[StacksRepository] nothing was committed: "${Buffer.from(path, 'latin1').toString()}" is not a ${expected}`);
-  return new TaggedServerError('stacks_path_taken', STACKS_PATH_TAKEN_MESSAGE);
+  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString(), expected));
 }
 
 export interface LogEntry {

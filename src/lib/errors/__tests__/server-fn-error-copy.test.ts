@@ -12,6 +12,7 @@ import {
   isHostRemovalNoOp,
   removalFailureMessage,
   serverFailureCopy,
+  stacksPathTakenMessage,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
 import { TaggedServerError, taggedServerErrorAdapter } from '@/lib/errors/tagged-server-error';
@@ -115,10 +116,10 @@ describe('serverFailureCopy', () => {
     expect(serverFailureCopy(new TypeError('Failed to fetch'), { labels, fallback: FALLBACK }).message).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
   });
 
-  it('says what is in the way when a stack cannot be written, instead of the fallback', () => {
-    const refusal = new TaggedServerError('stacks_path_taken', 'server wording');
+  it('names what is in the way when a stack cannot be written, instead of the fallback', () => {
+    const refusal = new TaggedServerError('stacks_path_taken', stacksPathTakenMessage('plex', 'folder'));
     expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
-      message: "Something else in the stacks repository has the name of this stack's folder or compose file, so nothing was saved. Rename or remove it with git, then try again.",
+      message: '"plex" in the stacks repository is not a folder, so nothing was saved. Rename or remove it with git, then try again.',
       field: null,
     });
   });

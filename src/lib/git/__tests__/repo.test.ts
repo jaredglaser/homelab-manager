@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
-import { STACKS_PATH_TAKEN_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
@@ -403,18 +403,43 @@ describe('commitFiles next to files it does not change', () => {
   });
 
   it.each([
-    ['vendor/docker-compose.yml', '"vendor" is not a folder'],
-    ['other/link/a/b.txt', '"other/link" is not a folder'],
-    ['other/vendor', '"other/vendor" is not a file'],
-    ['other/deep', '"other/deep" is not a file'],
-  ])('refuses to write %s over something else, and logs what is there', async (path, reason) => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    ['vendor/docker-compose.yml', 'vendor', 'folder'],
+    ['other/link/a/b.txt', 'other/link', 'folder'],
+    ['other/vendor', 'other/vendor', 'file'],
+    ['other/deep', 'other/deep', 'file'],
+  ] as const)('refuses to write %s over something else, and names what is there', async (path, taken, expected) => {
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: STACKS_PATH_TAKEN_MESSAGE });
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(reason));
-    errorSpy.mockRestore();
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: stacksPathTakenMessage(taken, expected) });
     expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it.each(['../a', 'plex/./a', 'plex//a', '.git/config', 'plex/.GIT', 'plex/git~1', 'plex\\a'])('refuses to write the unsafe path %s', async (path) => {
+    const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'unsafe', author }));
+
+    expect(await attempt.catch((err: unknown) => err)).toBeInstanceOf(Error);
+    expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it('saves into a folder whose mode an old tool wrote as 040000, next to a name it would not write itself', async () => {
+    const run = (args: string[], stdin?: Buffer) =>
+      Bun.spawnSync(['git', '--git-dir', repoPath, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdin }).stdout.toString().trim();
+    const plexTree = run(['rev-parse', 'HEAD:plex']);
+    const blob = run(['rev-parse', 'HEAD:run.sh']);
+    const tree = Buffer.concat([
+      Buffer.from('100644 a\\b\0'), Buffer.from(blob, 'hex'), Buffer.from('040000 plex\0'), Buffer.from(plexTree, 'hex'),
+    ]);
+    const treeOid = run(['hash-object', '-t', 'tree', '-w', '--stdin', '--literally'], tree);
+    run(['update-ref', 'refs/heads/main', run(['commit-tree', treeOid, '-m', 'old tool'])]);
+    const seeded = headEntries(repoPath);
+    expect(seeded.has('a\\b')).toBe(true);
+
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }], message: 'save', author }));
+
+    const after = headEntries(repoPath);
+    expect(after.get('plex/docker-compose.yml')).not.toBe(seeded.get('plex/docker-compose.yml'));
+    after.set('plex/docker-compose.yml', seeded.get('plex/docker-compose.yml')!);
+    expect(after).toEqual(seeded);
   });
 
   it('keeps names that are not valid UTF-8, next to a changed file and in the root', async () => {
