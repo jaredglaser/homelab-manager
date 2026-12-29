@@ -153,13 +153,7 @@ git commit -m "Add sample containers stack"
 git push
 ```
 
-The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, hover over **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Before this first deploy, the **Stacks** page warns that the agent inventory looks wrong. That is normal, because the agent has no stacks yet.
-
-If you don't want to deploy the stack from the app, don't press **Approve**. Start the containers directly instead:
-
-```bash
-docker compose -f ~/stacks/samples/docker-compose.yml up -d
-```
+The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, hover over **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Until this first deploy, the **Stacks** page shows the warning "Agent inventory looks wrong". You can ignore it.
 
 ### Step 4: Verify Everything Works
 
@@ -189,8 +183,6 @@ bun run dev:local:logs:agent   # Agent logs only
 bun run dev:local:logs:db      # Postgres logs only
 bun run dev:local:logs:pocketid # Pocket ID logs only
 ```
-
-If you started the sample containers without the app ([Step 3](#step-3-add-sample-containers-via-the-stacks-repo)), stop them with `docker compose -f ~/stacks/samples/docker-compose.yml down`.
 
 ### Rotating the Dev Agent Keypair
 
