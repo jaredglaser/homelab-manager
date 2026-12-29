@@ -32,6 +32,8 @@ Homelab Manager is a **one-stop-shop dashboard** for monitoring and managing Doc
 | [Project Structure](docs/project-structure.md) | Directory-level map of the packages and src/ subsystems |
 | [Tech Stack](docs/tech-stack.md) | All technologies and their roles |
 | [Self-Hosting Guide](self-hosting/README.md) | Deploy with pre-built Docker images |
+| [Sign-in with Pocket ID](self-hosting/sign-in.md) | Step by step from installing Pocket ID to the first sign-in, with pictures |
+| [HTTPS with Caddy](self-hosting/https-with-caddy.md) | Names and certificates for the dashboard and Pocket ID on a home network |
 
 ## Features
 

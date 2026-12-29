@@ -1,3 +1,5 @@
+// Remakes the pictures in self-hosting/sign-in.md: bun scripts/sign-in-guide/record.ts [folder]
+// Needs Docker, ffmpeg, certutil (libnss3-tools) and Playwright's Chromium, or another one in CHROMIUM_PATH.
 import { $ } from 'bun';
 import { chromium, type Locator, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -17,9 +19,11 @@ type Stack = keyof typeof DIRS;
 
 // The files a reader copies are the files that run here, so a mistake in the guide stops the recording.
 function guideFile(path: string): string {
-  const body = guides.join('\n').split(`<!-- file: ${path} -->\n`).at(1)?.split('\n```')[0].replace(/^```\w+\n/, '');
-  if (body === undefined) throw new Error(`The guides have no block for ${path}`);
-  return `${body}\n`;
+  // A block inside a list item is indented with it.
+  const match = new RegExp(`^( *)<!-- file: ${path.replaceAll('.', '\\.')} -->\\n *\`\`\`\\w+\\n([\\s\\S]*?)\\n *\`\`\``, 'm').exec(guides.join('\n'));
+  if (!match) throw new Error(`The guides have no block for ${path}`);
+  const [, indent, body] = match;
+  return `${body.split('\n').map((line) => line.slice(indent.length)).join('\n')}\n`;
 }
 
 function swap(text: string, from: string, to: string): string {
@@ -163,7 +167,7 @@ async function recordPocketId(page: Page, rec: Recorder): Promise<{ clientId: st
   await rec.fill(page.locator('#friendly-name'), 'homelab-admins');
   await rec.frame(1.5);
   await rec.fill(page.locator('#name'), 'homelab-admins');
-  await rec.still('2-group-name', { x: 632, y: 0, width: 568, height: 280 });
+  await rec.still('2-group-name', { x: 640, y: 10, width: 545, height: 280 });
   await rec.click(dialog.getByRole('button', { name: 'Add group' }), page.getByRole('tab', { name: /^Members/ }));
   await rec.click(page.getByRole('tab', { name: /^Members/ }), button('Add members'));
   await rec.click(button('Add members'), dialog.getByText('alex@example.com'));
@@ -183,7 +187,7 @@ async function recordPocketId(page: Page, rec: Recorder): Promise<{ clientId: st
   await rec.frame(3);
   const secret = (await page.getByTestId('created-client-secret').innerText()).trim();
   const clientId = new URL(page.url()).pathname.split('/').pop() ?? '';
-  await rec.still('3-client-values', { x: 268, y: 250, width: 912, height: 392 });
+  await rec.still('3-client-values', { x: 276, y: 250, width: 904, height: 392 });
   await rec.click(page.getByRole('tab', { name: /^Access/ }), button('Allow groups'));
   await rec.click(button('Allow groups'), dialog.getByText('homelab-admins').first());
   await rec.click(dialog.getByRole('checkbox'), dialog.getByRole('button', { name: 'Allow 1 group' }));
@@ -256,6 +260,7 @@ async function record() {
 }
 
 await mkdir(out, { recursive: true });
+await rm(join(out, 'failed.png'), { force: true });
 await cleanUp();
 try {
   await record();
