@@ -163,6 +163,20 @@ describe('useAuth shared session', () => {
     }
   });
 
+  it('finds the new session at once when the user comes back from signing in in another tab', async () => {
+    sessionResult = () => Promise.resolve(null);
+    render(<Probe id={1} />);
+    expect(await settled()).toStartWith('none');
+
+    sessionResult = () => Promise.resolve(viewer);
+    try {
+      refocusWindow();
+      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|true|false'));
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it('keeps the signed-in session and stays put when a focus refetch fails', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     sessionResult = () => Promise.resolve(admin);

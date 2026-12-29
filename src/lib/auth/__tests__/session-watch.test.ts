@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn, type Mock } from 'bun:test';
-import { RECHECK_INTERVAL_MS, SessionWatch } from '@/lib/auth/session-watch';
+import { RECHECK_INTERVAL_MS, SessionWatch, type EndCause } from '@/lib/auth/session-watch';
 import type { ActiveSession } from '@/lib/database/repositories/session-repository';
 import { ROLE_VALUES, type Role, type SessionRef } from '@/lib/auth/types';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -24,7 +24,7 @@ describe('SessionWatch', () => {
   function open(session: SessionRef, roles: readonly Role[] = ROLE_VALUES) {
     let markEnded = () => {};
     const ended = new Promise<void>((resolve) => { markEnded = resolve; });
-    const onEnd = mock(() => { markEnded(); });
+    const onEnd = mock<(cause: EndCause) => void>(() => { markEnded(); });
     const unwatch = watch.watch(session, roles, onEnd);
     return { onEnd, ended, unwatch };
   }
@@ -72,7 +72,7 @@ describe('SessionWatch', () => {
     await terminal.ended;
     await checkAll();
 
-    expect(tab.onEnd).toHaveBeenCalledTimes(1);
+    expect(tab.onEnd.mock.calls).toEqual([['session-ended']]);
     expect(terminal.onEnd).toHaveBeenCalledTimes(1);
     expect(otherBrowser.onEnd).not.toHaveBeenCalled();
   });
@@ -98,6 +98,7 @@ describe('SessionWatch', () => {
     listener.notify('session_change');
     await terminal.ended;
 
+    expect(terminal.onEnd.mock.calls).toEqual([['role-changed']]);
     expect(tab.onEnd).not.toHaveBeenCalled();
   });
 

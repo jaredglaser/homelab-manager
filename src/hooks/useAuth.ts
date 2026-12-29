@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type Query } from '@tanstack/react-query';
 import { getSession } from '@/data/auth.functions';
 import { queryClient } from '@/lib/query-client';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
@@ -41,7 +41,8 @@ export function useSession({ page = false }: { page?: boolean } = {}): SessionSt
       gcTime: Infinity,
       retry: false,
       refetchOnMount: page,
-      refetchOnWindowFocus: page,
+      // Someone who just signed in again in another tab can be back here within SESSION_STALE_MS, so a signed-out result is never too fresh to check again.
+      refetchOnWindowFocus: page && (({ state }: Query<AuthUser | null>) => (state.data === null ? 'always' : true)),
       refetchOnReconnect: false,
     },
     queryClient,

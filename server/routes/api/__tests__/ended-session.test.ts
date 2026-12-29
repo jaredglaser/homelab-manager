@@ -207,13 +207,14 @@ describe('the terminal of an ended session', () => {
     expect(agentSockets[0]?.send.mock.calls).toEqual([['ls']]);
   });
 
-  it('closes when the user is now a viewer', async () => {
+  it('closes with a reason the user can read when their role is now viewer', async () => {
     signIn('a');
     const { peer, close } = await upgradedPeer();
     await terminal.open(peer);
     active.set('a', { remainingMs: 3_600_000, role: 'viewer' });
     sessionsChanged();
     await waitForCondition(() => close.mock.calls.length > 0);
+    expect(close.mock.calls).toEqual([[1008, 'Your role was changed and no longer allows terminals. Ask an admin if you need one.']]);
     expect(agentSockets[0]?.close).toHaveBeenCalledTimes(1);
   });
 

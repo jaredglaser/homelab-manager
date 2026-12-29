@@ -11,6 +11,7 @@ declare module 'crossws' {
 }
 
 const TERMINAL_ROLES: Role[] = ['admin', 'operator'];
+const ROLE_CHANGED_CLOSE_REASON = 'Your role was changed and no longer allows terminals. Ask an admin if you need one.';
 
 interface OpenTerminal {
   /** Null while the host and its keys are looked up. A socket in this field may not be open yet. */
@@ -97,10 +98,13 @@ export default defineWebSocketHandler({
       if (terminals.get(peer.id) !== terminal) return;
       const { session } = peer.context;
       if (session) {
-        terminal.stopSessionWatch = sessionWatch.watch(session, TERMINAL_ROLES, () => {
+        terminal.stopSessionWatch = sessionWatch.watch(session, TERMINAL_ROLES, (cause) => {
           endTerminal(peer, 1000);
-          // useContainerTerminal shows "Session ended" for codes 1000 and 1001, and an error message for every other code.
-          try { peer.close(1000, 'Session ended'); } catch { /* already closed */ }
+          // useContainerTerminal shows "Session ended" and a Reconnect button for codes 1000 and 1001. For every other code it shows the reason, without a button.
+          try {
+            if (cause === 'role-changed') peer.close(1008, ROLE_CHANGED_CLOSE_REASON);
+            else peer.close(1000, 'Session ended');
+          } catch { /* already closed */ }
         });
       }
       const { databaseConnectionManager } = await import('../../../../src/lib/clients/database-client');

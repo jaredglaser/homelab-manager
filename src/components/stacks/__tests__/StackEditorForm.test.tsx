@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
-import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
+import { clearSession, findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stack
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
+import { queryClient } from '@/lib/query-client';
 
 // Router hooks are the only things StackEditorForm needs from the router; stub
 // them so we can drive the blocker state and observe navigation.
@@ -20,7 +21,7 @@ const navigateSpy = mock((_opts: unknown) => {});
 let capturedBlockerOpts: { shouldBlockFn: () => boolean; enableBeforeUnload?: () => boolean } | undefined;
 const proceedSpy = mock(() => {});
 const resetSpy = mock(() => {});
-let blockerReturn: { status: 'idle' | 'blocked'; proceed: () => void; reset: () => void } = {
+let blockerReturn: { status: 'idle' | 'blocked'; next?: { pathname: string }; proceed: () => void; reset: () => void } = {
   status: 'idle', proceed: proceedSpy, reset: resetSpy,
 };
 mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({ ...real, 
@@ -310,7 +311,7 @@ describe('StackEditorForm', () => {
   });
 
   it('shows the unsaved-changes dialog while blocked and wires the actions', async () => {
-    blockerReturn = { status: 'blocked', proceed: proceedSpy, reset: resetSpy };
+    blockerReturn = { status: 'blocked', next: { pathname: '/docker' }, proceed: proceedSpy, reset: resetSpy };
     await renderForm();
 
     const dialog = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
@@ -320,6 +321,22 @@ describe('StackEditorForm', () => {
     expect(proceedSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect(resetSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('says that the sign-in has ended when the page would go to sign-in, and stays once the user is signed in again', async () => {
+    clearSession();
+    queryClient.setQueryData(SESSION_QUERY_KEY, null);
+    blockerReturn = { status: 'blocked', next: { pathname: '/login' }, proceed: proceedSpy, reset: resetSpy };
+    await renderForm();
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Your sign-in has ended' });
+    expect(within(dialog).getByText('To keep your changes, sign in again in another tab, then come back here and save them.')).toBeDefined();
+    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing', 'Discard and sign in']);
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    act(() => { seedSession('admin'); });
+    await waitFor(() => expect(resetSpy).toHaveBeenCalled());
+    expect(proceedSpy).not.toHaveBeenCalled();
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {

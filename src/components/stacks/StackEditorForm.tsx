@@ -8,7 +8,7 @@ import { RoleGate } from '@/components/ui/role-gate'
 import { Settings2 } from 'lucide-react'
 import { useStackStatusContext } from '@/components/stacks/stacks-context'
 import { useToast } from '@/hooks/toastAtom'
-import { useCanWrite } from '@/hooks/useAuth'
+import { useCanWrite, useSession } from '@/hooks/useAuth'
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast'
 import {
   getDeployHistory,
@@ -147,6 +147,14 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   })
 
   const canWrite = useCanWrite()
+
+  const session = useSession()
+  const blockedByEndedSignIn = blocker.status === 'blocked' && blocker.next.pathname === '/login'
+  const signedInAgain = blockedByEndedSignIn && session.status === 'signed-in'
+  useEffect(() => {
+    // The user signed in again in another tab, so this page can stay and save.
+    if (signedInAgain) blocker.reset()
+  }, [signedInAgain, blocker])
 
   const { data: history, isLoading: historyLoading } = useQuery({
     queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName],
@@ -546,9 +554,11 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         />
         <ConfirmDialog
           open={blocker.status === 'blocked'}
-          title="Unsaved changes"
-          description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
-          confirmLabel="Discard changes"
+          title={blockedByEndedSignIn ? 'Your sign-in has ended' : 'Unsaved changes'}
+          description={blockedByEndedSignIn
+            ? 'To keep your changes, sign in again in another tab, then come back here and save them.'
+            : 'You have unsaved changes that will be lost if you leave. Save them first, or discard to continue.'}
+          confirmLabel={blockedByEndedSignIn ? 'Discard and sign in' : 'Discard changes'}
           cancelLabel="Keep editing"
           busy={false}
           onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}

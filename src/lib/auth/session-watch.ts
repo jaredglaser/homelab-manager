@@ -13,10 +13,13 @@ export interface SessionWatchDeps {
   loadActive: (sessionIds: string[]) => Promise<Map<string, ActiveSession>>;
 }
 
+/** `role-changed` means the session goes on, but its user no longer has one of the roles that this WebSocket needs. */
+export type EndCause = 'session-ended' | 'role-changed';
+
 interface WatchedConnection {
   sessionId: string;
   roles: readonly Role[];
-  onEnd: () => void;
+  onEnd: (cause: EndCause) => void;
   expiryTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
@@ -34,7 +37,7 @@ export class SessionWatch {
   constructor(private readonly deps: SessionWatchDeps) {}
 
   /** Calls `onEnd` once, when the session ends or its user's role is no longer one of `roles`. Call the returned function when the WebSocket closes. */
-  watch(session: SessionRef, roles: readonly Role[], onEnd: () => void): () => void {
+  watch(session: SessionRef, roles: readonly Role[], onEnd: (cause: EndCause) => void): () => void {
     const connection: WatchedConnection = { sessionId: session.id, roles, onEnd, expiryTimer: undefined };
     this.connections.add(connection);
     this.endAfter(connection, session.remainingMs);
@@ -82,8 +85,9 @@ export class SessionWatch {
     for (const connection of checked) {
       if (!this.connections.has(connection)) continue;
       const session = active.get(connection.sessionId);
-      if (session && connection.roles.includes(session.role)) this.endAfter(connection, session.remainingMs);
-      else this.end(connection);
+      if (!session) this.end(connection, 'session-ended');
+      else if (!connection.roles.includes(session.role)) this.end(connection, 'role-changed');
+      else this.endAfter(connection, session.remainingMs);
     }
   }
 
@@ -91,14 +95,14 @@ export class SessionWatch {
     clearTimeout(connection.expiryTimer);
     connection.expiryTimer = setTimeout(() => {
       if (remainingMs > MAX_TIMEOUT_MS) this.endAfter(connection, remainingMs - MAX_TIMEOUT_MS);
-      else this.end(connection);
+      else this.end(connection, 'session-ended');
     }, Math.min(Math.ceil(remainingMs), MAX_TIMEOUT_MS));
   }
 
-  private end(connection: WatchedConnection): void {
+  private end(connection: WatchedConnection, cause: EndCause): void {
     this.forget(connection);
     try {
-      connection.onEnd();
+      connection.onEnd(cause);
     } catch (err) {
       console.error('[SessionWatch] Could not close a connection of an ended session:', err);
     }
