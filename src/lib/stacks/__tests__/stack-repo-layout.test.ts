@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { join } from 'path';
+import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
 import {
@@ -98,6 +99,16 @@ describe('removeStackFromManifest', () => {
     const updatedManifest = await readFileFromRepo(repoPath, MANIFEST);
     expect(updatedManifest).not.toContain('plex:');
     expect(updatedManifest).toContain('traefik:');
+  });
+
+  it('leaves a submodule or link that has the name of the stack', async () => {
+    await seedRepo(repoPath, [{ path: MANIFEST, content: MANIFEST_WITH_PLEX }]);
+    seedForeignFiles(repoPath, ['']);
+    const before = headEntries(repoPath);
+
+    for (const name of ['vendor', 'link']) await commitFiles(repoPath, removeStackFromManifest(name));
+
+    expect(headEntries(repoPath)).toEqual(before);
   });
 
   it('is idempotent when the stack is already absent from the manifest', async () => {

@@ -115,6 +115,14 @@ describe('serverFailureCopy', () => {
     expect(serverFailureCopy(new TypeError('Failed to fetch'), { labels, fallback: FALLBACK }).message).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
   });
 
+  it('says what is in the way when a stack cannot be written, instead of the fallback', () => {
+    const refusal = new TaggedServerError('stacks_path_taken', 'server wording');
+    expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
+      message: "Something else in the stacks repository has the name of this stack's folder or compose file, so nothing was saved. Rename or remove it with git, then try again.",
+      field: null,
+    });
+  });
+
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
   });

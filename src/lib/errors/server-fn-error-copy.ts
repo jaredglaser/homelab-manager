@@ -19,6 +19,9 @@ export const COMPOSE_SAVE_FAILED_MESSAGE = 'The compose file could not be saved.
 export const STACKS_ACTION_REFUSED_MESSAGE =
   'The stacks repository is not in its folder, so nothing was changed. Check that its storage is mounted, restart the web container, then try again.';
 
+export const STACKS_PATH_TAKEN_MESSAGE =
+  "Something else in the stacks repository has the name of this stack's folder or compose file, so nothing was saved. Rename or remove it with git, then try again.";
+
 export const STACKS_REPOSITORY_MISSING_MESSAGE =
   'The stacks repository is not in its folder. Check that its storage is mounted, then restart the web container.';
 
@@ -79,6 +82,7 @@ export function serverFailureCopy(err: unknown, { labels, taken, fallback }: Ser
   if (!(err instanceof TaggedServerError)) return { message: serverFnErrorMessage(err, fallback), field: null };
   console.error(err);
   if (err.code === 'stacks_repository_missing') return { message: STACKS_ACTION_REFUSED_MESSAGE, field: null };
+  if (err.code === 'stacks_path_taken') return { message: STACKS_PATH_TAKEN_MESSAGE, field: null };
   if (err.code === 'name_taken' && taken) return { message: taken, field: err.field };
   if (err.code === 'invalid_input') {
     const label = err.field === null ? undefined : labels[err.field];

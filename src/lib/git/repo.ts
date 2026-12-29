@@ -3,6 +3,8 @@ import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { STACKS_PATH_TAKEN_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -90,13 +92,13 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   });
 
   const changes: TreeChanges = new Map();
-  for (const path of filesToDelete ?? []) changes.set(path, null);
+  for (const path of filesToDelete ?? []) changes.set(toByteString(path), null);
   for (const { path, content } of files) {
-    changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
+    changes.set(toByteString(path), await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const treeOid = (await changeTree(repoPath, parentCommit, changes))
-    ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  const parentTree = parentCommit ? (await git.readCommit({ fs, gitdir: repoPath, oid: parentCommit })).commit.tree : null;
+  const treeOid = (await changeTree(repoPath, parentTree, changes)) ?? (await writeRawTree(repoPath, []));
 
   const commitOid = await git.writeCommit({
     fs,
@@ -213,12 +215,54 @@ async function collectFilePaths(
   return paths;
 }
 
-/** The new blob for each path, or null to remove it. An empty path stands for the whole folder. */
+/** A name holds one character per byte, because git allows names that are not valid UTF-8 and decoding would change them. */
+interface RawTreeEntry {
+  name: string;
+  mode: string;
+  oid: string;
+}
+
+const FOLDER_MODE = '40000';
+const EXECUTABLE_MODE = '100755';
+
+function toByteString(path: string): string {
+  return Buffer.from(path, 'utf8').toString('latin1');
+}
+
+async function readRawTree(repoPath: string, oid: string): Promise<RawTreeEntry[]> {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- readTree decodes names as UTF-8, which changes a name that is not.
+  const { object } = await git.readObject({ fs, gitdir: repoPath, oid, format: 'content' });
+  const bytes = Buffer.from(object as Uint8Array);
+  const entries: RawTreeEntry[] = [];
+  for (let start = 0; start < bytes.length;) {
+    const space = bytes.indexOf(' ', start);
+    const nameEnd = bytes.indexOf(0, space);
+    const next = nameEnd + 21;
+    entries.push({
+      mode: bytes.toString('latin1', start, space),
+      name: bytes.toString('latin1', space + 1, nameEnd),
+      oid: bytes.toString('hex', nameEnd + 1, next),
+    });
+    start = next;
+  }
+  return entries;
+}
+
+async function writeRawTree(repoPath: string, entries: RawTreeEntry[]): Promise<string> {
+  // Git sorts a folder as if its name ended with a slash.
+  const sortKey = ({ name, mode }: RawTreeEntry) => (mode === FOLDER_MODE ? `${name}/` : name);
+  const sorted = [...entries].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1));
+  const object = Buffer.concat(sorted.flatMap(({ mode, name, oid }) => [Buffer.from(`${mode} ${name}\0`, 'latin1'), Buffer.from(oid, 'hex')]));
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- writeTree encodes names as UTF-8, which changes a name that is not.
+  return await git.writeObject({ fs, gitdir: repoPath, type: 'tree', object, format: 'content' });
+}
+
+/** The new blob for each path as a byte string, or null to remove it. An empty path stands for the whole folder. */
 type TreeChanges = Map<string, string | null>;
 
 /**
  * Writes a tree with the changes and returns its oid, or null when nothing is left in it.
- * Every other entry keeps its oid and mode, and folders without a change are not read.
+ * Every other entry keeps its name, oid and mode, and folders without a change are not read.
  */
 async function changeTree(
   repoPath: string,
@@ -226,8 +270,7 @@ async function changeTree(
   changes: TreeChanges,
   prefix = '',
 ): Promise<string | null> {
-  const { tree } = oid ? await git.readTree({ fs, gitdir: repoPath, oid }) : { tree: [] };
-  const entries = new Map(tree.map((entry) => [entry.path, entry]));
+  const entries = new Map((oid ? await readRawTree(repoPath, oid) : []).map((entry) => [entry.name, entry]));
   const folders = new Map<string, TreeChanges>();
 
   for (const [path, blob] of changes) {
@@ -242,30 +285,30 @@ async function changeTree(
       entries.delete(path);
     } else {
       const existing = entries.get(path);
-      if (existing && existing.type !== 'blob') throw new Error(wrongEntryTypeMessage(prefix + path, 'file'));
+      if (existing && !/^1[02]/.test(existing.mode)) throw pathTaken(prefix + path, 'file');
       // Text saved with a symbolic link's mode would become the link's target.
-      const mode = existing?.mode === '100755' ? '100755' : '100644';
-      entries.set(path, { path, oid: blob, mode, type: 'blob' });
+      const mode = existing?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : '100644';
+      entries.set(path, { name: path, oid: blob, mode });
     }
   }
 
-  for (const [path, folderChanges] of folders) {
-    const existing = entries.get(path);
-    if (existing && existing.type !== 'tree') {
+  for (const [name, folderChanges] of folders) {
+    const existing = entries.get(name);
+    if (existing && existing.mode !== FOLDER_MODE) {
       if ([...folderChanges.values()].every((blob) => blob === null)) continue;
-      throw new Error(wrongEntryTypeMessage(prefix + path, 'folder'));
+      throw pathTaken(prefix + name, 'folder');
     }
-    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${path}/`);
-    if (folderOid) entries.set(path, { path, oid: folderOid, mode: '040000', type: 'tree' });
-    else entries.delete(path);
+    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${name}/`);
+    if (folderOid) entries.set(name, { name, oid: folderOid, mode: FOLDER_MODE });
+    else entries.delete(name);
   }
 
-  if (entries.size === 0) return null;
-  return await git.writeTree({ fs, gitdir: repoPath, tree: [...entries.values()] });
+  return entries.size === 0 ? null : await writeRawTree(repoPath, [...entries.values()]);
 }
 
-function wrongEntryTypeMessage(path: string, expected: 'file' | 'folder'): string {
-  return `"${path}" in the stacks repository is not a ${expected}. Rename or remove it with git, then try again.`;
+function pathTaken(path: string, expected: 'file' | 'folder'): TaggedServerError {
+  console.error(`[StacksRepository] nothing was committed: "${Buffer.from(path, 'latin1').toString()}" is not a ${expected}`);
+  return new TaggedServerError('stacks_path_taken', STACKS_PATH_TAKEN_MESSAGE);
 }
 
 export interface LogEntry {

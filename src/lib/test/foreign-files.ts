@@ -20,10 +20,10 @@ function runGit(repoPath: string, args: string[], stdin?: Buffer): string {
     },
   });
   if (exitCode !== 0) throw new Error(`git ${args[0]} failed: ${stderr.toString()}`);
-  return stdout.toString();
+  return stdout.toString('latin1');
 }
 
-/** Commits with plain git, as a push would, what the app must not damage: into each folder ('' is the root), plus files with a given mode. */
+/** Commits with plain git, as a push would, what the app must not damage: into each folder ('' is the root), plus files with a given mode. A path holds one character per byte. */
 export function seedForeignFiles(repoPath: string, folders: string[], extraFiles: Record<string, string> = {}): void {
   const hash = (content: Buffer) => runGit(repoPath, ['hash-object', '-w', '--stdin'], content).trim();
   const foreign = FOREIGN_FILES.map(({ name, mode, content }) => ({ name, mode, oid: hash(content) }));
@@ -35,13 +35,13 @@ export function seedForeignFiles(repoPath: string, folders: string[], extraFiles
 
   const parent = runGit(repoPath, ['for-each-ref', '--format=%(objectname)', 'refs/heads/main']).trim();
   if (parent) runGit(repoPath, ['read-tree', parent]);
-  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join('')));
+  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join(''), 'latin1'));
   const tree = runGit(repoPath, ['write-tree']).trim();
   const commit = runGit(repoPath, ['commit-tree', tree, '-m', 'foreign files', ...(parent ? ['-p', parent] : [])]).trim();
   runGit(repoPath, ['update-ref', 'refs/heads/main', commit]);
 }
 
-/** Every file, link and submodule of HEAD as plain git reads it: path to "mode oid". */
+/** Every file, link and submodule of HEAD as plain git reads it: path, one character per byte, to "mode oid". */
 export function headEntries(repoPath: string): Map<string, string> {
   const entries = runGit(repoPath, ['ls-tree', '-r', '-z', 'HEAD']).split('\0').filter(Boolean);
   return new Map(entries.map((entry) => {

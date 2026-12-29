@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
+import { STACKS_PATH_TAKEN_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
@@ -402,15 +403,36 @@ describe('commitFiles next to files it does not change', () => {
   });
 
   it.each([
-    ['vendor/docker-compose.yml', '"vendor" in the stacks repository is not a folder. Rename or remove it with git, then try again.'],
-    ['other/link/a/b.txt', '"other/link" in the stacks repository is not a folder. Rename or remove it with git, then try again.'],
-    ['other/vendor', '"other/vendor" in the stacks repository is not a file. Rename or remove it with git, then try again.'],
-    ['other/deep', '"other/deep" in the stacks repository is not a file. Rename or remove it with git, then try again.'],
-  ])('refuses to write %s over something else', async (path, message) => {
+    ['vendor/docker-compose.yml', '"vendor" is not a folder'],
+    ['other/link/a/b.txt', '"other/link" is not a folder'],
+    ['other/vendor', '"other/vendor" is not a file'],
+    ['other/deep', '"other/deep" is not a file'],
+  ])('refuses to write %s over something else, and logs what is there', async (path, reason) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ message });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: STACKS_PATH_TAKEN_MESSAGE });
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(reason));
+    errorSpy.mockRestore();
     expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it('keeps names that are not valid UTF-8, next to a changed file and in the root', async () => {
+    seedForeignFiles(repoPath, [], {
+      '\xe8/b.txt': '100644', '\xe9/a.txt': '100644', 'plex/caf\xe8': '100644', 'plex/caf\xe9': '100755', 'plex.d/a': '100644', 'plex-a': '100644',
+    });
+    const seeded = headEntries(repoPath);
+    expect(seeded.size).toBe(before.size + 6);
+
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }, { path: 'plex/ü.txt', content: 'x' }], message: 'save', author }));
+
+    const after = headEntries(repoPath);
+    expect(after.get(Buffer.from('plex/ü.txt').toString('latin1'))).toStartWith('100644 ');
+    after.delete(Buffer.from('plex/ü.txt').toString('latin1'));
+    after.set('plex/docker-compose.yml', seeded.get('plex/docker-compose.yml')!);
+    expect(after).toEqual(seeded);
+    const fsck = Bun.spawnSync(['git', '--git-dir', repoPath, 'fsck', '--strict', '--no-dangling']);
+    expect(fsck.stderr.toString() + fsck.stdout.toString()).toBe('');
   });
 
   it('commits an empty tree when the last file is removed', async () => {
