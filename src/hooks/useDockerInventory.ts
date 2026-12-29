@@ -57,6 +57,11 @@ export function foldInventory(
 
 const EMPTY_INVENTORY = new Map<string, DockerInventorySnapshotContainer>();
 
+/** Only a running container has numbers, so without one their absence is no news. */
+export function hasRunningContainer(inventory: ReadonlyMap<string, DockerInventorySnapshotContainer>): boolean {
+  return Array.from(inventory.values()).some((container) => container.state === 'running');
+}
+
 export function useDockerInventory(): UseDockerInventoryResult {
   const { state, isConnected, error } = useMuxQuery(
     dockerInventoryChannel,
