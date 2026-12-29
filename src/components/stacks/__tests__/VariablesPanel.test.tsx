@@ -181,6 +181,61 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect((saveBtn as HTMLButtonElement).disabled).toBe(true));
   });
 
+  function pasteInto(field: HTMLElement, text: string) {
+    fireEvent.paste(field, { clipboardData: { getData: () => text } });
+  }
+
+  it('keeps the line breaks of a pasted value, in a field that stays masked until revealed', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'old' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('KEY value').value).toBe('old'));
+
+    const input = screen.getByLabelText<HTMLInputElement>('KEY value');
+    input.setSelectionRange(0, 3);
+    pasteInto(input, 'BEGIN\r\nabc\r\nEND\r\n');
+
+    const area = await waitFor(() => {
+      const field = screen.getByLabelText<HTMLTextAreaElement>('KEY value');
+      expect(field.tagName).toBe('TEXTAREA');
+      return field;
+    });
+    expect(area.value).toBe('BEGIN\nabc\nEND\n');
+    expect(area.className).toContain('text-security');
+    fireEvent.click(screen.getByLabelText('Reveal all values'));
+    expect(area.className).not.toContain('text-security');
+
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(mockSetSecret).toHaveBeenCalledWith({
+      data: { stackName: 'mystack', variableName: 'KEY', value: 'BEGIN\nabc\nEND\n' },
+    }));
+  });
+
+  it('inserts pasted lines at the cursor', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'ad' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('KEY value').value).toBe('ad'));
+    const input = screen.getByLabelText<HTMLInputElement>('KEY value');
+    input.setSelectionRange(1, 1);
+    pasteInto(input, 'b\nc');
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('ab\ncd'));
+  });
+
+  it('leaves a pasted single line to the browser, also with a line break at its end', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: '' }));
+    await renderPanel();
+    const input = await screen.findByLabelText('KEY value');
+    pasteInto(input, 'token\n');
+    expect(screen.getByLabelText('KEY value').tagName).toBe('INPUT');
+    expect(screen.getByRole('button', { name: /save changes/i }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows a stored value with several lines as it is, without marking it changed', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'a\nb' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('a\nb'));
+    expect(screen.getByRole('button', { name: /save changes/i }).hasAttribute('disabled')).toBe(true);
+  });
+
   it('only writes the edited rows on Save changes', async () => {
     mockGetValues.mockImplementation(() => Promise.resolve({ A: 'v', B: 'v' }));
     await renderPanel();

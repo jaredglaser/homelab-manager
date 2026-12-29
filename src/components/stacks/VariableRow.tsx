@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useFormContext } from 'react-hook-form';
+import { useState, type ClipboardEvent } from 'react';
+import { useFormContext, useWatch } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Trash2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { deleteVariable } from '@/data/stacks/functions';
+import { cn } from '@/lib/utils/cn';
 import { secretFieldName, type StackFormValues } from '@/components/stacks/stack-form';
 
 interface VariableRowProps {
@@ -23,9 +24,15 @@ interface VariableRowProps {
  * state survives tab switches. Masking is driven by the panel-wide `revealed`
  * toggle; saving is the panel's single "Save changes" action. Only delete stays
  * per-row because whether a variable can be removed is per-variable.
+ *
+ * A browser removes line breaks from what a one-line input holds, so a value with
+ * several lines, such as a private key, gets a textarea.
  */
 export default function VariableRow({ stackName, varName, isReferenced, revealed, onDeleted }: Readonly<VariableRowProps>) {
-  const { register } = useFormContext<StackFormValues>();
+  const { register, setValue, control } = useFormContext<StackFormValues>();
+  const value = useWatch({ control, name: secretFieldName(varName) }) as string | undefined;
+  const [pastedLines, setPastedLines] = useState(false);
+  const multiline = pastedLines || (value?.includes('\n') ?? false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const deleteMutation = useMutation({
@@ -36,6 +43,24 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
     },
   });
 
+  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData('text/plain').replaceAll('\r\n', '\n');
+    if (!pasted.trim().includes('\n')) return;
+    event.preventDefault();
+    const { value: current, selectionStart, selectionEnd } = event.currentTarget;
+    const start = selectionStart ?? current.length;
+    const next = current.slice(0, start) + pasted + current.slice(selectionEnd ?? start);
+    setValue(secretFieldName(varName), next, { shouldDirty: true });
+    setPastedLines(true);
+  }
+
+  const shared = {
+    autoComplete: 'off',
+    placeholder: 'No value set',
+    'aria-label': `${varName} value`,
+    ...register(secretFieldName(varName)),
+  };
+
   return (
     <>
       <div className="flex items-center gap-2">
@@ -43,14 +68,20 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
           {varName}
         </code>
         <div className="relative flex-1 min-w-0">
-          <Input
-            type={revealed ? 'text' : 'password'}
-            autoComplete="off"
-            placeholder="No value set"
-            className="h-9 pr-10 text-xs"
-            aria-label={`${varName} value`}
-            {...register(secretFieldName(varName))}
-          />
+          {multiline ? (
+            <Input
+              render={<textarea rows={4} autoFocus={pastedLines} spellCheck={false} />}
+              className={cn('block h-auto resize-y pr-10 font-mono text-xs', !revealed && '[-webkit-text-security:disc]')}
+              {...shared}
+            />
+          ) : (
+            <Input
+              type={revealed ? 'text' : 'password'}
+              className="h-9 pr-10 text-xs"
+              onPaste={handlePaste}
+              {...shared}
+            />
+          )}
           <div className="absolute inset-y-0 right-1 flex items-center">
             <Tooltip disabled={!isReferenced}>
               <TooltipTrigger
