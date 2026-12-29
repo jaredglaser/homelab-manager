@@ -29,11 +29,13 @@ Both names must lead to your server's address in your network, such as `192.168.
 - **With a domain you own**, add an `A` record for each name at your DNS provider. A private address is fine. At Cloudflare, set **Proxy status** to **DNS only**.
 - **Without one**, add the names in whatever answers name lookups at home: your router, Pi-hole or AdGuard Home.
 
-Check it on the server and on another device:
+Check it on the server. The command prints the address, or nothing if the name isn't known:
 
 ```bash
-nslookup id.example.com
+getent hosts id.example.com
 ```
+
+On a Windows or macOS device, use `nslookup id.example.com`.
 
 If your own domain gives no address at home but works elsewhere, your router blocks public names that lead to private addresses. Look for "DNS rebind protection" in its settings and add an exception for your domain.
 
@@ -145,21 +147,21 @@ Caddy signs its own certificates, and your devices only trust them once they kno
    docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
    ```
 
-2. Install `root.crt` on every device you want to sign in from:
+2. Copy `root.crt` from the server to every device you want to sign in from, for example with `scp` or a USB stick. The file is not secret. Then install it there:
 
    | Device | How |
    |---|---|
    | Windows | In a terminal opened as administrator: `certutil -addstore -f "ROOT" root.crt` |
    | macOS | `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain root.crt` |
    | Debian, Ubuntu | `sudo cp root.crt /usr/local/share/ca-certificates/caddy.crt && sudo update-ca-certificates` |
-   | Chrome on Linux | Also import it in **Settings → Privacy and security → Security → Manage certificates**, as an authority |
-   | Firefox | If it still warns, import it in **Settings → Privacy & Security → Certificates → View Certificates → Authorities** |
+   | Chrome on Linux | Also open **Settings → Privacy and security → Security → Manage certificates → Installed by you** and press **Import** next to **Trusted Certificates** |
+   | Firefox | If it still warns, open **Settings → Privacy and security → Connection and software security → Advanced settings → Certificates → Manage certificates → Authorities** and press **Import**. Tick **Trust this CA to identify websites**, which is off at first. |
    | iPhone, iPad | Open the file, install the profile in **Settings**, then turn it on under **General → About → Certificate Trust Settings** |
    | Android | Search the settings for "CA certificate" and install the file |
 
    Restart the browser afterwards. Your browser must open the names without a warning: clicking a warning away is not enough for passkeys. We haven't tried this on phones.
 
-3. The dashboard must trust the certificate too, because it talks to Pocket ID itself. Copy `root.crt` to the dashboard's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
+3. The dashboard must trust the certificate too, because it talks to Pocket ID itself. If you don't have the dashboard's folder yet, do steps 1 and 2 of the [Quick Start](README.md#quick-start) first. Copy `root.crt` to the dashboard's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
 
    <!-- file: homelab-manager/docker-compose.override.yml -->
    ```yaml

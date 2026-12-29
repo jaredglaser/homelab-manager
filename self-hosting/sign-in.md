@@ -4,7 +4,7 @@ The dashboard has no passwords of its own. You sign in through [Pocket ID](https
 
 This guide goes from nothing to your first sign-in, with Pocket ID 3. Plan about half an hour, most of it for HTTPS.
 
-Already have Pocket ID 3? Start at [step 3](#3-create-the-admin-group). On version 2, first follow [Pocket ID's upgrade guide](https://pocket-id.org/docs/setup/upgrade-to-v3).
+Already have Pocket ID 3? Read [Before you start](#before-you-start), then go to [step 3](#3-create-the-admin-group). On version 2, first follow [Pocket ID's upgrade guide](https://pocket-id.org/docs/setup/upgrade-to-v3).
 
 ## Before you start
 
@@ -68,7 +68,7 @@ Do this right away, because the first person to open Pocket ID becomes its admin
 
 ![Creating the admin account, skipping the features and adding a passkey](images/sign-in/1-create-account.gif)
 
-Add a second passkey on another device when you can. If you lose your only one, this command on the server prints a link that signs you in once:
+Add a second passkey on another device when you can. If you lose your only one, run this in Pocket ID's folder on the server. It prints a link that works once. Open it and press **Sign in**.
 
 ```bash
 docker compose exec pocket-id /app/pocket-id one-time-access-token <your-username>
@@ -76,7 +76,7 @@ docker compose exec pocket-id /app/pocket-id one-time-access-token <your-usernam
 
 ## 3. Create the admin group
 
-The dashboard reads from a group what you may do. Members of `homelab-admins` can do everything.
+What you may do in the dashboard depends on your group. Members of `homelab-admins` can do everything.
 
 1. Open **Groups** and press **Add group**.
 2. Enter `homelab-admins` as the friendly name.
@@ -144,20 +144,21 @@ From now on, always open the dashboard by its name and not by its IP address.
 
 ## Coming from `AUTH_DISABLED=true`
 
-Do all the steps, from [step 1](#1-start-pocket-id) to [step 6](#6-sign-in). Your hosts and stacks stay. Display settings, such as the 12-hour clock, start again from the defaults, because they now belong to your account.
+Do all the steps, from [step 1](#1-start-pocket-id) to [step 6](#6-sign-in). Your hosts and stacks stay. Display settings, such as the 12-hour clock, may go back to the defaults.
 
 To go back, put `AUTH_DISABLED=true` into `.env` and run `docker compose up -d`. The other lines can stay.
 
 ## If something goes wrong
 
-`docker compose logs web` in the dashboard's folder shows why a sign-in failed, and `docker compose logs pocket-id` in Pocket ID's folder shows the other side.
+Start with the message on the screen. If it doesn't help, look at `docker compose logs web` in the dashboard's folder and `docker compose logs pocket-id` in Pocket ID's folder. A group that is missing or has the wrong name may not appear in the dashboard's log.
 
 | What you see | What to do |
 |---|---|
 | The check in [step 5](#5-turn-sign-in-on-in-the-dashboard) prints `ENOTFOUND` | The container can't find Pocket ID's name. The server must get it from your DNS, a line in its hosts file is not enough. |
-| It prints `ECONNREFUSED` | The name leads to a machine where Caddy isn't running. |
+| It prints `ECONNREFUSED` or `ConnectionRefused` | The name leads to a machine where Caddy isn't running. |
 | It prints `HTTP 502` | Caddy runs, but Pocket ID doesn't answer on port `1411`. |
 | It prints `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` | The dashboard doesn't trust Caddy's root certificate. See step 3 of [Caddy's own certificates](https-with-caddy.md#caddys-own-certificates). |
 | "You're not allowed to access this service" in Pocket ID | Your group isn't allowed for the dashboard. See **Access** in [step 4](#4-add-the-dashboard-to-pocket-id). |
-| "You don't have access to this application" in the dashboard | The sign-in worked, but no group fits. Check the group's **Name** (`homelab-admins`, not `homelab_admins`) and that you are a member, see [step 3](#3-create-the-admin-group). Then sign in again. |
-| Pocket ID refuses the callback URL | `OIDC_REDIRECT_URI` and the callback URL in Pocket ID differ. Compare them letter by letter, `https://` included. |
+| "You don't have access to this application" in the dashboard | The sign-in worked, but no group fits. Check the group's **Name** (`homelab-admins`, not `homelab_admins`) and that you are a member, see [step 3](#3-create-the-admin-group). Then open the dashboard's address again. |
+| Sign-in fails after Pocket ID, and the dashboard's log says `invalid_client` | `OIDC_CLIENT_SECRET` is wrong. In Pocket ID, open the client from [step 4](#4-add-the-dashboard-to-pocket-id), then **Credentials**, press **Generate secret**, put the new one into `.env` and run `docker compose up -d`. |
+| Pocket ID says that the `redirect_uri` is not registered for this client | `OIDC_REDIRECT_URI` and the callback URL in Pocket ID differ. Compare them letter by letter, `https://` included. |
