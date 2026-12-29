@@ -6,7 +6,7 @@ import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import type { AuthUser } from '../../../src/lib/auth/types';
 import type { MuxDropPolicyConfig, MuxWriteQueue } from '../../../src/lib/mux/drop-policy';
-import { PING_INTERVAL_MS, RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS } from '../../../src/lib/mux/keepalive';
+import { PING_INTERVAL_MS, RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS, WS_CLOSE_UNAUTHORIZED } from '../../../src/lib/mux/keepalive';
 
 const LOGS_TOPIC_PREFIX = 'logs:';
 const STATS_TOPIC_PREFIX = 'stats:';
@@ -408,7 +408,7 @@ export function createMuxWsHandlers(deps: MuxWsDeps) {
         if (!user) {
           pendingMessages.delete(peer.id);
           openingPeers.delete(peer.id);
-          try { peer.close(1008, 'Unauthorized'); } catch { /* already closed */ }
+          try { peer.close(WS_CLOSE_UNAUTHORIZED, 'Unauthorized'); } catch { /* already closed */ }
           return;
         }
       } catch (err) {
