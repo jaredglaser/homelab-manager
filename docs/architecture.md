@@ -60,7 +60,8 @@ graph TD
 The frontend reads stats from the database, not directly from Docker/ZFS APIs. This enables:
 - **Shared polling** - `StatsPollService` runs 1 query/sec per source, broadcasting results to every subscribed WebSocket topic
 - **Direct DB queries** with seq-based cursors - no intermediate cache layer
-- **Stale data detection** at both global (30+ second warning) and per-entity levels (amber highlighting for individual hosts/containers)
+- **Stale data detection** at both global (30+ second warning on the Docker and ZFS pages) and per-entity levels (amber highlighting for individual hosts/containers)
+- **One line for the live connection**: `LiveConnectionNotice` in `AppShell` says on every page that the WebSocket has not worked for 10 seconds ([`src/lib/mux/live-state.ts`](../src/lib/mux/live-state.ts)). A page reports only a failure of its own topic, and the stale warning stays away until the connection has worked for 10 seconds
 
 ## Data Streaming Pipeline
 

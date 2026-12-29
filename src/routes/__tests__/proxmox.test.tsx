@@ -8,6 +8,7 @@ import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { seedSession } from '@/lib/test/session';
 import { queryClient } from '@/lib/query-client';
 import type { ProxmoxCollectorStateView, ProxmoxStatsRow } from '@/types/proxmox';
+import type * as Router from '@tanstack/react-router';
 import type * as ProxmoxFunctions from '@/data/proxmox/functions';
 
 const fakeMux = new FakeMuxConnection();
@@ -28,8 +29,13 @@ mockModule<typeof ProxmoxFunctions>('@/data/proxmox/functions', (real) => ({
   }) as unknown as typeof real.getHistoricalProxmoxStats,
 }));
 
+mockModule<typeof Router>('@tanstack/react-router', (real) => ({
+  ...real,
+  Link: ({ children }: { children: React.ReactNode }) => <a href="/hosts">{children}</a>,
+}));
+
 const { Route } = await import('@/routes/proxmox');
-const { unreachableMessage, PROXMOX_LIVE_CONNECTION_LOST } = await import('@/components/proxmox/ProxmoxNotices');
+const { PROXMOX_NOT_SET_UP, PROXMOX_NUMBERS_UNREADABLE, unreachableMessage } = await import('@/components/proxmox/ProxmoxNotices');
 const ProxmoxPage = Route.options.component!;
 
 function row(host: string, overrides: Partial<ProxmoxStatsRow>): ProxmoxStatsRow {
@@ -179,15 +185,46 @@ describe('Proxmox page, worker state', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('shows w6 when the live stream fails, with the detail in the console only', async () => {
+  it('says that new numbers cannot be read when only the Proxmox stream fails, with the detail in the console only', async () => {
     renderPage();
     await screen.findByText('web-vm');
 
     act(() => fakeMux.emit('stats:proxmox', 'error', { message: 'Stats polling failed, retrying', gone: false }));
-    expect(await screen.findByText(PROXMOX_LIVE_CONNECTION_LOST)).toBeTruthy();
+    expect(await screen.findByText(PROXMOX_NUMBERS_UNREADABLE)).toBeTruthy();
     expect(screen.queryByText(/stream unavailable/)).toBeNull();
     expect(errorSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes('[proxmox] Live stream error'))).toBe(true);
     expect(screen.getByText('web-vm')).toBeTruthy();
+  });
+
+  it('leaves a lost connection to the line at the top of the page, and keeps the data', async () => {
+    renderPage();
+    await screen.findByText('web-vm');
+
+    act(() => fakeMux.setStatus({ connected: false, error: new Error('Connection failed after multiple attempts') }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('web-vm')).toBeTruthy();
+  });
+
+  it('keeps loading while the connection is down, and stops when only the Proxmox stream fails', async () => {
+    historyRows = [];
+    renderPage();
+    await screen.findByText('Loading Proxmox cluster data...');
+
+    act(() => fakeMux.setStatus({ connected: false, error: new Error('Connection failed after multiple attempts') }));
+    expect(screen.getByText('Loading Proxmox cluster data...')).toBeTruthy();
+
+    act(() => fakeMux.setStatus({ connected: true, error: null }));
+    act(() => fakeMux.emit('stats:proxmox', 'error', {}));
+    expect(screen.queryByText('Loading Proxmox cluster data...')).toBeNull();
+    expect(screen.getByText(PROXMOX_NUMBERS_UNREADABLE)).toBeTruthy();
+  });
+
+  it('says only that Proxmox is not set up when its stream fails without a connection', async () => {
+    historyRows = [];
+    renderPage();
+    sendState([]);
+    act(() => fakeMux.emit('stats:proxmox', 'error', {}));
+    expect((await screen.findAllByRole('alert')).map((alert) => alert.textContent)).toEqual([PROXMOX_NOT_SET_UP]);
   });
 
   it('shows the worker state and never runs the web-side connection test', async () => {

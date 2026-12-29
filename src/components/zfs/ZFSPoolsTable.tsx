@@ -276,7 +276,8 @@ export default function ZFSPoolsTable({
     [columns, isPoolExpanded, togglePoolExpanded, isVdevExpanded, toggleVdevExpanded],
   );
 
-  if (error && !hasData) {
+  // While the connection is down, LiveConnectionNotice speaks for every page.
+  if (error && !hasData && isConnected) {
     return (
       <div className="w-full">
         <div className="p-2">
