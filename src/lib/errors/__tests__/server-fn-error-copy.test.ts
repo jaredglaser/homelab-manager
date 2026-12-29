@@ -12,6 +12,7 @@ import {
   isHostRemovalNoOp,
   removalFailureMessage,
   serverFailureCopy,
+  stacksNameUnsupportedMessage,
   stacksPathTakenMessage,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
@@ -117,7 +118,7 @@ describe('serverFailureCopy', () => {
   });
 
   it('names what is in the way when a stack cannot be written, instead of the fallback', () => {
-    const refusal = new TaggedServerError('stacks_path_taken', stacksPathTakenMessage('plex'));
+    const refusal = new TaggedServerError('stacks_path_refused', stacksPathTakenMessage('plex', 'stack'));
     expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
       message: 'The stack can\'t be saved, because the stacks repository already has something else named "plex". Rename or remove it with git, then try again.',
       field: null,
@@ -127,6 +128,12 @@ describe('serverFailureCopy', () => {
   it('says that the copy cannot be saved when the archive of a drifted stack is refused', () => {
     expect(stacksPathTakenMessage('.drift-recovery', 'copy')).toBe(
       'The copy can\'t be saved, because the stacks repository already has something else named ".drift-recovery". Rename or remove it with git, then try again.',
+    );
+  });
+
+  it('pins the words for a file name with a character that is not supported', () => {
+    expect(stacksNameUnsupportedMessage('plex/caf\uFFFD.txt', 'stack')).toBe(
+      'The stack can\'t be saved, because the name "plex/caf\uFFFD.txt" in the stacks repository has a character that isn\'t supported. Rename it with git, then try again.',
     );
   });
 

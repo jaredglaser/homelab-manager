@@ -3,7 +3,7 @@ import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
+import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type UnsavedSubject } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { DRIFT_RECOVERY_DIR } from '@/lib/stacks/stack-repo-layout';
 
@@ -98,13 +98,15 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
     }
   });
 
+  const unsaved = files.some(({ path }) => path.startsWith(`${DRIFT_RECOVERY_DIR}/`)) ? 'copy' : 'stack';
   const changes: TreeChanges = new Map();
   for (const path of filesToDelete ?? []) changes.set(path, null);
   for (const { path, content } of files) {
+    if (path.split('/').includes('')) throw new Error(`Cannot commit the file "${path}": a part of its path is empty`);
     changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const treeOid = (await changeTree(repoPath, parentCommit, changes)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  const treeOid = (await changeTree(repoPath, parentCommit, changes, unsaved)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
 
   const commitOid = await git.writeCommit({
     fs,
@@ -231,9 +233,22 @@ async function changeTree(
   repoPath: string,
   oid: string | null,
   changes: TreeChanges,
+  unsaved: UnsavedSubject,
   prefix = '',
 ): Promise<string | null> {
-  const { tree } = oid ? await git.readTree({ fs, gitdir: repoPath, oid }) : { tree: [] };
+  const { tree } = oid
+    ? await git.readTree({ fs, gitdir: repoPath, oid }).catch((err: unknown) => {
+      if (err instanceof Errors.UnsafeFilepathError && err.data.filepath.includes('\\')) {
+        throw refusedPath(stacksNameUnsupportedMessage(prefix + err.data.filepath, unsaved));
+      }
+      throw err;
+    })
+    : { tree: [] };
+  // isomorphic-git puts U+FFFD in place of bytes that are not valid UTF-8, as in names from old systems.
+  // Any change in this folder writes all its names again. That would rename such a file, or lose one when two names become the same.
+  const unsupported = tree.find((entry) => entry.path.includes('\uFFFD'));
+  if (unsupported) throw refusedPath(stacksNameUnsupportedMessage(prefix + unsupported.path, unsaved));
+
   const entries = new Map(tree.map((entry) => [entry.path, entry]));
   const folders = new Map<string, TreeChanges>();
 
@@ -250,7 +265,7 @@ async function changeTree(
       entries.delete(path);
     } else {
       const existing = entries.get(path);
-      if (existing && existing.type !== 'blob') throw pathTaken(prefix + path);
+      if (existing && existing.type !== 'blob') throw refusedPath(stacksPathTakenMessage(prefix + path, unsaved));
       // A symbolic link becomes a normal file here. If it stayed a link, git would take the saved text as the path it points to.
       const mode = existing?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : '100644';
       entries.set(path, { path, oid: blob, mode, type: 'blob' });
@@ -261,9 +276,9 @@ async function changeTree(
     const existing = entries.get(name);
     if (existing && existing.type !== 'tree') {
       if ([...folderChanges.values()].every((blob) => blob === null)) continue;
-      throw pathTaken(prefix + name);
+      throw refusedPath(stacksPathTakenMessage(prefix + name, unsaved));
     }
-    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${name}/`);
+    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, unsaved, `${prefix}${name}/`);
     if (folderOid) entries.set(name, { path: name, oid: folderOid, mode: '040000', type: 'tree' });
     else entries.delete(name);
   }
@@ -271,9 +286,8 @@ async function changeTree(
   return entries.size === 0 ? null : await git.writeTree({ fs, gitdir: repoPath, tree: [...entries.values()] });
 }
 
-function pathTaken(path: string): TaggedServerError {
-  const unsaved = path.split('/')[0] === DRIFT_RECOVERY_DIR ? 'copy' : 'stack';
-  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(path, unsaved));
+function refusedPath(message: string): TaggedServerError {
+  return new TaggedServerError('stacks_path_refused', message);
 }
 
 export interface LogEntry {

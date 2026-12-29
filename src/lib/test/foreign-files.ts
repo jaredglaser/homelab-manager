@@ -27,6 +27,7 @@ function runGit(repoPath: string, args: string[], stdin?: Buffer): string {
  * Adds a commit with files that are easy to damage when code reads every file as text and writes it back:
  * a picture, a text file with a byte order mark, an executable script, a link and a submodule.
  * Each folder in `folders` gets all of them, and '' is the root folder. `extraFiles` maps more paths to their git file mode.
+ * In `extraFiles`, write a name that is not valid UTF-8 with one character per byte, such as 'caf\xe9'.
  */
 export function seedForeignFiles(repoPath: string, folders: string[], extraFiles: Record<string, string> = {}): void {
   const hash = (content: Buffer) => runGit(repoPath, ['hash-object', '-w', '--stdin'], content).trim();
@@ -39,7 +40,7 @@ export function seedForeignFiles(repoPath: string, folders: string[], extraFiles
 
   const parent = runGit(repoPath, ['for-each-ref', '--format=%(objectname)', 'refs/heads/main']).trim();
   if (parent) runGit(repoPath, ['read-tree', parent]);
-  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join('')));
+  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join(''), 'latin1'));
   const tree = runGit(repoPath, ['write-tree']).trim();
   const commit = runGit(repoPath, ['commit-tree', tree, '-m', 'foreign files', ...(parent ? ['-p', parent] : [])]).trim();
   runGit(repoPath, ['update-ref', 'refs/heads/main', commit]);

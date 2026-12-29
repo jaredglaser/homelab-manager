@@ -24,8 +24,14 @@ export const STACKS_REPOSITORY_MISSING_MESSAGE =
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
-export function stacksPathTakenMessage(path: string, unsaved: 'stack' | 'copy' = 'stack'): string {
+export type UnsavedSubject = 'stack' | 'copy';
+
+export function stacksPathTakenMessage(path: string, unsaved: UnsavedSubject): string {
   return `The ${unsaved} can't be saved, because the stacks repository already has something else named "${path}". Rename or remove it with git, then try again.`;
+}
+
+export function stacksNameUnsupportedMessage(path: string, unsaved: UnsavedSubject): string {
+  return `The ${unsaved} can't be saved, because the name "${path}" in the stacks repository has a character that isn't supported. Rename it with git, then try again.`;
 }
 
 export function stalePendingHostRemovalFailedMessage(name: string): string {
@@ -83,8 +89,8 @@ export function serverFailureCopy(err: unknown, { labels, taken, fallback }: Ser
   if (!(err instanceof TaggedServerError)) return { message: serverFnErrorMessage(err, fallback), field: null };
   console.error(err);
   if (err.code === 'stacks_repository_missing') return { message: STACKS_ACTION_REFUSED_MESSAGE, field: null };
-  // The server's own text is safe to show here: stacksPathTakenMessage wrote it for the user, with the path in it.
-  if (err.code === 'stacks_path_taken') return { message: err.message, field: null };
+  // The server's own text is safe to show here: stacksPathTakenMessage or stacksNameUnsupportedMessage wrote it for the user.
+  if (err.code === 'stacks_path_refused') return { message: err.message, field: null };
   if (err.code === 'name_taken' && taken) return { message: taken, field: err.field };
   if (err.code === 'invalid_input') {
     const label = err.field === null ? undefined : labels[err.field];

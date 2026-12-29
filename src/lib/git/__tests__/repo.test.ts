@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
-import { stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
+import { stacksNameUnsupportedMessage, stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
@@ -405,8 +405,39 @@ describe('commitFiles next to files it does not change', () => {
   ])('refuses to write %s over something else, and names what is there', async (path, taken) => {
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: stacksPathTakenMessage(taken) });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksPathTakenMessage(taken, 'stack') });
     expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it.each(['', '/a', 'plex//a', 'plex/'])('refuses to write the path %j, which has an empty part', async (path) => {
+    const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'save', author }));
+
+    expect(await attempt.catch((err: unknown) => err)).toBeInstanceOf(Error);
+    expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it.each([
+    ['plex/caf\xe9.txt', 'plex/docker-compose.yml', 'plex/caf\uFFFD.txt', 'stack'],
+    ['plex/a\\b.txt', 'plex/docker-compose.yml', 'plex/a\\b.txt', 'stack'],
+    ['\xe9/a.txt', 'plex/docker-compose.yml', '\uFFFD', 'stack'],
+    ['\xe9/a.txt', '.drift-recovery/alpha/plex/copy.yml', '\uFFFD', 'copy'],
+  ] as const)('refuses to rewrite the folder that holds %j, a name with an unsupported character, to save %s', async (oldName, path, shown, unsaved) => {
+    seedForeignFiles(repoPath, [], { [oldName]: '100644' });
+    const seeded = await getLog(repoPath, 1);
+    const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'save', author }));
+
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksNameUnsupportedMessage(shown, unsaved) });
+    expect(await getLog(repoPath, 1)).toEqual(seeded);
+  });
+
+  it('saves when a name that is not valid UTF-8 is in a folder it does not rewrite, and keeps that folder', async () => {
+    seedForeignFiles(repoPath, [], { 'other/caf\xe8.txt': '100644', 'other/caf\xe9.txt': '100644' });
+    const otherFolder = () => Bun.spawnSync(['git', '--git-dir', repoPath, 'rev-parse', 'HEAD:other']).stdout.toString();
+    const seeded = otherFolder();
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }], message: 'save', author }));
+
+    expect(await readFileFromRepo(repoPath, 'plex/docker-compose.yml')).toBe('changed');
+    expect(otherFolder()).toBe(seeded);
   });
 
   it('commits an empty tree when the last file is removed', async () => {
