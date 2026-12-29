@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RowAccessors } from './types';
 
 export const STALE_THRESHOLD_MS = 30_000;
@@ -11,7 +11,7 @@ interface Arrival {
 interface UseArrivalsResult<TRow> {
   /** Entities with no new row for `STALE_THRESHOLD_MS`. Keeps its reference until the membership changes. */
   staleEntities: ReadonlySet<string>;
-  /** True when no entity had a new row for `STALE_THRESHOLD_MS`. */
+  /** True when no entity had a new row for `STALE_THRESHOLD_MS`. Without any row, the time since `expectsRows` turned true counts. */
   isStale: boolean;
   recordLive: (rows: TRow[]) => void;
   recordHistory: (rows: TRow[]) => void;
@@ -28,11 +28,23 @@ const NONE: ReadonlySet<string> = new Set();
  * Tracks when each entity last got a row newer than the ones it had, on the browser's clock,
  * so re-reading old history never counts as an arrival.
  */
-export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRow>>): UseArrivalsResult<TRow> {
+export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRow>>, expectsRows: boolean): UseArrivalsResult<TRow> {
   const arrivalsRef = useRef<Map<string, Arrival>>(new Map());
   const lastArrivalRef = useRef(0);
+  const expectedSinceRef = useRef(Infinity);
   const [staleEntities, setStaleEntities] = useState<ReadonlySet<string>>(NONE);
   const [isStale, setIsStale] = useState(false);
+
+  useEffect(() => {
+    if (!expectsRows) return;
+    expectedSinceRef.current = Date.now();
+    return () => {
+      // The next host must not be measured against the last row of one that was removed.
+      expectedSinceRef.current = Infinity;
+      lastArrivalRef.current = 0;
+      setIsStale(false);
+    };
+  }, [expectsRows]);
 
   const record = useCallback((rows: TRow[], arrivedAtOf: (rowTime: number) => number) => {
     const { entity, time } = accessorsRef.current;
@@ -62,7 +74,7 @@ export function useArrivals<TRow>(accessorsRef: React.RefObject<RowAccessors<TRo
   }, [record]);
 
   const markStale = useCallback(() => {
-    if (lastArrivalRef.current > 0 && isOld(lastArrivalRef.current)) setIsStale(true);
+    if (isOld(lastArrivalRef.current || expectedSinceRef.current)) setIsStale(true);
     const old = [...arrivalsRef.current].filter(([, { arrivedAt }]) => isOld(arrivedAt)).map(([id]) => id);
     setStaleEntities((prev) => (old.every((id) => prev.has(id)) ? prev : new Set([...prev, ...old])));
   }, []);
