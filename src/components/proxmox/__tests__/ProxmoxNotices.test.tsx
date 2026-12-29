@@ -11,9 +11,9 @@ mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (r
 
 const {
   PROXMOX_CERTIFICATE_REFUSED,
-  PROXMOX_LIVE_CONNECTION_LOST,
   PROXMOX_CLUSTERS_SECTION_ID,
   PROXMOX_NOT_SET_UP,
+  PROXMOX_NUMBERS_UNREADABLE,
   PROXMOX_TOKEN_REJECTED,
   ProxmoxNoticeList,
   formatClockTime,
@@ -44,13 +44,13 @@ describe('Proxmox notice copy', () => {
     expect(unreachableMessage(connection({}), false, true)).toBe(
       "Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42.",
     );
+    expect(PROXMOX_NUMBERS_UNREADABLE).toBe('The server cannot read new Proxmox numbers right now, so what you see may be old. Check the server log.');
     expect(PROXMOX_TOKEN_REJECTED).toBe(
       'Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.',
     );
     expect(PROXMOX_CERTIFICATE_REFUSED).toBe(
       "Proxmox's certificate isn't trusted. Allow self-signed certificates for this connection, or give Proxmox a trusted certificate.",
     );
-    expect(PROXMOX_LIVE_CONNECTION_LOST).toBe('Lost the live connection. Reconnecting…');
   });
 
   it('names the address and port, and the master key to check, in the key_unreadable notice', () => {
