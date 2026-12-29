@@ -42,7 +42,7 @@ If you can't create a symbolic link, use a hard link (`ln` without `-s`). Then a
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
-Most values in the copied file can stay as they are. Continue with the [Full Development Setup](#full-development-setup), or with [Manual (No Docker)](#manual-no-docker) if you don't want to use Docker. Each one says which values to set.
+Continue with the [Full Development Setup](#full-development-setup), or with [Manual (No Docker)](#manual-no-docker) if you don't want to use Docker. Each one says which values to set.
 
 ## Full Development Setup
 
@@ -62,7 +62,7 @@ Open `~/.config/homelab-manager/.env` and put the output between the quotes:
 MASTER_KEY="<output of the command>"
 ```
 
-Leave `COMPOSE_PROFILES` as it is. It has no effect on the `dev:local:*` scripts, because they pass `--profile management --profile oidc` explicitly. To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
+To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
 
 ### Step 2: Start the Dev Stack
 
@@ -85,7 +85,7 @@ The last part of `dev:local:up` is the seeder, a script that creates test users 
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
 - **Pocket ID and its seeder**: a local login server (OIDC provider) with test users and one-time login links, described in [Local OIDC Development](dev-oidc.md). They turn login on in the app
 
-The worker never connects to Docker directly. It gets the stats from the agent, and the agent reaches Docker through the socket proxy. You don't have to open a port for Docker.
+The worker never connects to Docker directly. It gets the stats from the agent, and the agent reaches Docker through the socket proxy.
 
 To sign in:
 
@@ -194,7 +194,7 @@ If you started the sample containers without the app ([Step 3](#step-3-add-sampl
 
 ### Rotating the Dev Agent Keypair
 
-You don't need this for the first setup. It is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
+This is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
 
 To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`, and the worker still uses the key it loaded at startup. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart both:
 
@@ -211,7 +211,7 @@ These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), 
 
 ### Image Update Checks
 
-You don't need this for the first setup. A stack is a Docker Compose file that the app manages. The app checks whether newer images exist for your stacks.
+A stack is a Docker Compose file that the app manages. The app checks whether newer images exist for your stacks.
 
 #### Extra registries for image update checks
 
