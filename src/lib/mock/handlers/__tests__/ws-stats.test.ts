@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'bun:test';
 
 import { mockSetInterval } from '@/lib/test/mock-timers';
 
+import { PING_INTERVAL_MS } from '@/lib/mux/keepalive';
 import {
   createConnectionHandler,
   statsTickFrame,
@@ -171,7 +172,7 @@ describe('mock mux stats topics', () => {
       const conn = connect();
       conn.command('sub', ['stats:docker']);
 
-      const feed = timers.scheduled.at(0);
+      const feed = timers.scheduled.find((timer) => timer.delayMs !== PING_INTERVAL_MS);
       if (feed === undefined) throw new Error('the stats feed scheduled no interval');
       // One frame per poll tick, like statsPollService.
       await timers.fire(feed);
@@ -180,7 +181,7 @@ describe('mock mux stats topics', () => {
 
       conn.command('unsub', ['stats:docker']);
       expect(feed.cleared).toBe(true);
-      expect(timers.pending).toHaveLength(0);
+      expect(timers.pending.map((timer) => timer.delayMs)).toEqual([PING_INTERVAL_MS]);
     } finally {
       timers.restore();
     }

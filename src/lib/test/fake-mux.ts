@@ -1,8 +1,10 @@
+import { LiveStateTracker } from '@/lib/mux/live-state';
 import type { MuxSubscribeError, MuxTopicHandlers, MuxStatus } from '@/lib/mux/mux-connection';
 import type { MuxEventFrame, MuxDroppedFrame, MuxEventKind } from '@/lib/mux/protocol';
 
 export class FakeMuxConnection {
   readonly subscriptions = new Map<string, Set<MuxTopicHandlers>>();
+  readonly live = new LiveStateTracker();
   readonly resubscribed: string[] = [];
   status: MuxStatus = { connected: false, error: null };
 
