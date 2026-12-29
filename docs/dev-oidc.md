@@ -1,14 +1,14 @@
 # Local OIDC Development
 
-`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance (port 1411) alongside the standard postgres and worker containers. It then runs [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh) in the `pocket-id-seeder` container (`bun run dev:local:seed`), which:
+`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance on port 1411, together with the other [development containers](development.md#step-2-start-the-dev-stack). Then it runs the seeder, the script [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh). You can also run only the seeder, with `bun run dev:local:seed`. The seeder:
 
 - Creates three user groups: `homelab-admins`, `homelab-operators`, `homelab-viewers`
 - Creates three dev users: `dev-admin`, `dev-operator`, `dev-viewer`
 - Registers an OIDC client (`homelab-manager-dev`) with the correct callback and logout URLs
-- Creates a client secret, unless `.env.development.local` already holds one that Pocket ID knows
-- Writes two output files (see below), owned by the owner of the checkout
+- Creates a client secret, the password that the app uses with Pocket ID. If `.env.development.local` already holds one that Pocket ID knows, the seeder keeps it
+- Writes two [output files](#output-files), which belong to the user who owns the project folder
 
-You can run it again at any time, also after a run that failed halfway.
+You can run the seeder again at any time, even after a run that failed.
 
 ## Output files
 
@@ -47,7 +47,7 @@ Login tokens expire or get consumed. To generate new ones:
 bun run dev:local:seed
 ```
 
-This runs the seed script again and overwrites `data/dev-oidc-logins.txt` with fresh tokens.
+This runs the seeder again and replaces the links in `data/dev-oidc-logins.txt`.
 
 ## Cleaning up
 
@@ -59,7 +59,7 @@ This stops all containers and deletes all volumes, including the Pocket ID data 
 
 ## Opting out
 
-> **Environment variables:** `POCKET_ID_API_KEY` and `POCKET_ID_ENCRYPTION_KEY` are consumed by [`docker-compose.local.yml`](../docker-compose.local.yml) from `~/.config/homelab-manager/.env`, which the standard [Environment Setup](development.md#environment-setup) already populates from [`.env.example`](../.env.example) (dev placeholders included). They only matter when Pocket ID actually runs. The opting-out flow below never starts it.
+> **Environment variables:** `POCKET_ID_API_KEY` and `POCKET_ID_ENCRYPTION_KEY` are consumed by [`docker-compose.local.yml`](../docker-compose.local.yml) from `~/.config/homelab-manager/.env`, which the standard [Environment Setup](development.md#environment-setup) already populates from [`.env.example`](../.env.example) (dev placeholders included). They only matter when Pocket ID runs, so you don't need them if you opt out.
 
 The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, invoke docker compose directly with only the management profile:
 
@@ -68,4 +68,4 @@ mkdir -p data   # otherwise Docker creates it as root, and on Linux bun dev cann
 docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local.yml --profile management up -d --build
 ```
 
-Keep `AUTH_DISABLED=true` in your `.env` (the dev template default) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.
+Keep `AUTH_DISABLED=true` in your `.env` (the default in [`.env.example`](../.env.example)) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.

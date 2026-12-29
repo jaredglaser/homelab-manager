@@ -3,21 +3,30 @@
 ## Prerequisites
 
 - [Git](https://git-scm.com)
-- [Bun](https://bun.sh) (package manager and runtime), in the version that `.bun-version` pins. Its installer needs `curl` and `unzip`
-- [Node.js](https://nodejs.org) 22.12 or newer. `bun dev` runs Vite, which runs on Node. Without Node, every page answers with a 500 error
+- [Bun](https://bun.sh) (package manager and runtime), in the version that [`.bun-version`](../.bun-version) names. Its installer needs `curl` and `unzip`
+- [Node.js](https://nodejs.org) 22.12 or newer. We recommend installing it with [nvm](https://github.com/nvm-sh/nvm), see [Clone the Repository and Install Bun and Node.js](#clone-the-repository-and-install-bun-and-nodejs). `bun dev` starts the development server Vite, which runs on Node. Without Node, every page answers with a 500 error
 - [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) 2.24 or newer
-- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see the self-hosting guide)
-- *(Optional)* A Proxmox VE cluster with an API token for monitoring
+- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see [ZFS Monitoring](../self-hosting/README.md#zfs-monitoring) in the self-hosting guide)
+- *(Optional)* A Proxmox VE cluster with an API token for monitoring (see [Proxmox VE Monitoring](../self-hosting/README.md#proxmox-ve-monitoring) in the self-hosting guide)
 
-Clone the repository and install the pinned Bun. Run every command in this guide from the project root unless it says otherwise:
+### Clone the Repository and Install Bun and Node.js
+
+Run every command in this guide from the project root, unless the guide says otherwise. First clone the repository, then install Bun and nvm:
 
 ```bash
 git clone https://github.com/jaredglaser/homelab-manager.git
 cd homelab-manager
 curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
 ```
 
-Then open a new terminal, so that it finds `bun`, and go back to the project root.
+The last command comes from the [nvm README](https://github.com/nvm-sh/nvm#install--update-script), which always shows the newest version. If you already have Node.js 22.12 or newer, you don't need nvm.
+
+Open a new terminal, so that it finds `bun` and `nvm`. Go back to the project root and install the current long-term support (LTS) version of Node.js:
+
+```bash
+nvm install --lts
+```
 
 ## Environment Setup
 
@@ -29,7 +38,7 @@ cp .env.example ~/.config/homelab-manager/.env
 ln -s ~/.config/homelab-manager/.env .env
 ```
 
-If you can't create a symbolic link, use a hard link (`ln` without `-s`). It breaks when a tool replaces the file instead of writing to it, as `sed -i` and some editors do. `bun dev` then keeps reading the old copy, so link it again after such an edit.
+If you can't create a symbolic link, use a hard link (`ln` without `-s`). Some editors, and `sed -i`, save a file by replacing it with a new one. That breaks a hard link, and `bun dev` keeps reading the old copy. After such an edit, link the file again with `ln -f ~/.config/homelab-manager/.env .env`.
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
@@ -68,11 +77,11 @@ MASTER_KEY="<generated>"
 # Local-dev-only seeder: provisions a "localhost" managed host and dev keypair on first run.
 HOMELAB_DEV_SEED="true"
 
-# Compose profiles for direct `docker compose` invocations only. The dev:local:*
-# scripts pass --profile management --profile oidc explicitly, which overrides
-# this variable, so it cannot be used to opt out of Pocket ID (see docs/dev-oidc.md).
+# Compose profiles for direct `docker compose` invocations only
 COMPOSE_PROFILES="management"
 ```
+
+`COMPOSE_PROFILES` has no effect on the `dev:local:*` scripts, because they pass `--profile management --profile oidc` explicitly. To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
 
 #### Extra registries for image update checks
 
@@ -100,20 +109,27 @@ bun run dev:local:up
 bun dev
 ```
 
-`dev:local:up` ends with the output of the Pocket ID seeder. If the seeder fails, the command fails too. Fix what it reports, then run `bun run dev:local:seed`.
+Wait until `dev:local:up` ends before you start `bun dev`. Its last part is the seeder, a script that creates test users in Pocket ID, the local login server. If the seeder fails, the whole command fails. Fix the problem it reports, then run only the seeder again with `bun run dev:local:seed`.
 
-This starts:
+`dev:local:up` starts:
 - **PostgreSQL**: database
 - **Worker**: background stats collector (generates a dev Ed25519 keypair for `localhost` on first run via `HOMELAB_DEV_SEED=true`)
 - **Socket proxy**: safe Docker API access
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
-- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md)). It turns login on
+- **Pocket ID and its seeder**: a local login server (OIDC provider) with test users and one-time login links, described in [Local OIDC Development](dev-oidc.md). They turn login on in the app
 
-To sign in, open the `dev-admin` link from `data/dev-oidc-logins.txt`. Pocket ID offers to set up a passkey: press **Skip for now** and confirm. Then open http://localhost:3000, press **Sign in**, and allow Pocket ID to share your data with the app. Each link works once, and `bun run dev:local:seed` writes new ones.
+To sign in:
+
+1. Open the file `data/dev-oidc-logins.txt` (see [Output files](dev-oidc.md#output-files)), and open the `dev-admin` link from it in your browser.
+2. Pocket ID offers to set up a passkey. Press **Skip for now** and confirm.
+3. Open http://localhost:3000 and press **Sign in**.
+4. Allow Pocket ID to share your data with the app.
+
+Each link works only once. To get new links, run `bun run dev:local:seed`.
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
-The stacks feature uses an in-app git repo to store Docker Compose files. Clone it and add some sample containers so the dashboard has data to display:
+The stacks feature uses an in-app git repo to store Docker Compose files. In this step you [clone it and add some sample containers](#clone-the-stacks-repo-and-add-a-stack), so the dashboard has data to display.
 
 **Docker monitoring:** The local compose file seeds a localhost agent (via `HOMELAB_DEV_SEED=true`, which generates a dev Ed25519 keypair and writes the public JWK to `data/dev-agent-pubkey.json` for the agent to read) that reaches Docker through a socket proxy on the internal `agent-internal` network. The worker subscribes to the agent's SSE streams; it does not connect to Docker directly. No host port is needed for the Docker socket.
 
@@ -121,7 +137,7 @@ The stacks feature uses an in-app git repo to store Docker Compose files. Clone 
 
 Development-only. Self-hosters follow the procedure in [self-hosting/README.md](../self-hosting/README.md#rotating-a-host-keypair) instead: they edit the agent's `AGENT_TRUSTED_PUBKEY` env var on the host machine, not a file inside this repo.
 
-Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page, or the SQL below) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
+Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
 
 ```bash
 rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
@@ -129,16 +145,20 @@ docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_
 docker restart hlm-agent homelab-worker-local
 ```
 
-This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in `docker-compose.local.yml` to match.
+This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in [`docker-compose.local.yml`](../docker-compose.local.yml) to match.
 
-Cloning requires a per-user git token. While signed in as `dev-admin`, generate a token under **Settings → Auth Management → Generate Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
+#### Clone the Stacks Repo and Add a Stack
+
+You need a Git token to clone the stacks repo. Sign in to the app as `dev-admin`, open **Settings**, find **Auth Management** and press **Generate Token**. Enter any label, press **Generate** and copy the token, because the app shows it only once.
+
+Then clone the repo with the following commands. When Git asks for a username, enter anything. When it asks for a password, paste the token. Don't put the token in the URL, because it would then be saved in your shell history and in `.git/config`.
 
 ```bash
 git clone http://localhost:3000/api/git/stacks ~/stacks
 cd ~/stacks
 ```
 
-Create a sample stack with lightweight containers:
+Stay in `~/stacks` and create a sample stack with lightweight containers:
 
 ```bash
 mkdir samples
@@ -165,7 +185,7 @@ services:
 EOF
 ```
 
-Open `manifest.yaml` and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Keep every stack that is already listed: one that is missing from this file disappears from the app.
+Open `manifest.yaml` (see [Manifest Format](git-stacks-repo.md#manifest-format)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. A stack that is not in this file disappears from the app.
 
 ```yaml
 stacks:
@@ -182,7 +202,9 @@ git commit -m "Add sample containers stack"
 git push
 ```
 
-The stack should now appear on the **Stacks** tab. Because `autoDeploy` is `false`, the push waits for your approval. To start the sample containers, open the stack, go to **Deploys** and press **Approve**, or run the compose file directly:
+The stack should now appear on the **Stacks** tab. Its containers don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, open the stack, go to **Deploys** and press **Approve**.
+
+You can also start the containers without the app:
 
 ```bash
 docker compose -f ~/stacks/samples/docker-compose.yml up -d
@@ -191,11 +213,11 @@ docker compose -f ~/stacks/samples/docker-compose.yml up -d
 ### Step 4: Verify Everything Works
 
 1. Open http://localhost:3000
-2. The **Docker** page should show running containers with live CPU/memory stats. New containers can stay amber for up to a minute, because the agent looks for them once a minute
+2. The **Docker** page should show running containers with live CPU/memory stats. The row of a new container can have an amber background for up to a minute. It means that no recent stats have arrived yet, because the agent looks for new containers once a minute
 3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
 4. The **Stacks** page should list the `samples` stack
 
-If stats aren't flowing, check the worker logs:
+If stats aren't flowing, go back to the project root and check the worker logs:
 
 ```bash
 bun run dev:local:logs:worker
@@ -205,7 +227,7 @@ bun run dev:local:logs:worker
 
 ```bash
 bun run dev:local:up           # Start all services
-bun run dev:local:seed         # New login links for the dev users, without restarting anything
+bun run dev:local:seed         # Write new login links for the test users, without a restart
 bun run dev:local:down         # Stop all services
 bun run dev:local:restart      # Recreate containers (picks up .env changes)
 bun run dev:local:rebuild      # Rebuild images (layer cache, pulls base image updates) and restart
@@ -218,7 +240,7 @@ bun run dev:local:logs:db      # Postgres logs only
 bun run dev:local:logs:pocketid # Pocket ID logs only
 ```
 
-If the sample containers were started standalone, stop them with `docker compose -f ~/stacks/samples/docker-compose.yml down`.
+If you started the sample containers without the app ([Step 3](#step-3-add-sample-containers-via-the-stacks-repo)), stop them with `docker compose -f ~/stacks/samples/docker-compose.yml down`.
 
 ---
 
@@ -308,9 +330,9 @@ bun run test:e2e:ui     # Playwright UI mode
 
 Two targets share the handlers in [`src/lib/mock`](../src/lib/mock/): `demo` (the `VITE_DEMO_MODE`
 build, smoke-tested) and `app` (the real non-demo build with `VITE_ENABLE_MSW`,
-deep flows). Specs live in `e2e/`; `*.demo.e2e.ts` run on `demo`, all other
+deep flows). Specs live in [`e2e/`](../e2e/); `*.demo.e2e.ts` run on `demo`, all other
 `*.e2e.ts` on `app`, and `*.mobile.e2e.ts` run on the dedicated `mobile`
-Playwright project (viewport-sized smoke checks that pin the shell chrome). The
+Playwright project in [`playwright.config.ts`](../playwright.config.ts) (viewport-sized smoke checks that pin the shell chrome). The
 `.e2e.ts` suffix is deliberate: `bun test` collects
 `*.spec.ts`, and Playwright's `test()` throws when bun's runner loads it. Tests
 reshape individual responses per scenario with `overrideServerFn` (see
@@ -329,7 +351,7 @@ Playwright's browser must be available; in a fresh checkout run
 
 ### End-to-End Auth (real server + Pocket ID)
 
-The MSW lane cannot emit a real HttpOnly Set-Cookie, so the session cookie
+The [MSW lane](#end-to-end-playwright--msw) cannot emit a real HttpOnly Set-Cookie, so the session cookie
 contract (name, attributes, Max-Age against `SESSION_TTL_HOURS`, the single-name
 read on https, logout deleting the server-side session row) is verified by a
 separate lane that builds the real Nitro app and runs it against a real Pocket ID
@@ -405,6 +427,7 @@ If the manager loses its pinned certificate record, enrollment over the existing
 https URL cannot succeed, because the manager cannot verify the agent it is
 enrolling with. The recovery steps are in the Self-Hosting Guide:
 [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
+
 ## Editor Setup (Zed)
 
 MCP servers are the one piece Zed configures at the user level (`~/.config/zed/settings.json`) rather than per project. To match the repo's Playwright MCP setup (`.mcp.json`, used by Claude Code. Note that the file is gitignored and not committed, so it may not exist in a fresh clone), add:
