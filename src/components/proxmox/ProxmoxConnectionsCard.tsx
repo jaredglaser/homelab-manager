@@ -269,6 +269,11 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
     clearResults()
     if (existing) void form.trigger('tokenSecret')
   }
+  const onSecretChange = () => {
+    clearResults()
+    // A request for the secret can show before the field was ever left, and until then typing does not check it again.
+    if (form.getFieldState('tokenSecret').invalid) void form.trigger('tokenSecret')
+  }
 
   async function runTest(values: ProxmoxConnectionFormOutput) {
     try {
@@ -337,7 +342,7 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
               hint={keepsStoredSecret ? PROXMOX_SECRET_KEPT_HINT : undefined}>
               {(control) => (
                 <Input {...control} type="password" disabled={busy !== null} autoComplete="new-password"
-                  {...form.register('tokenSecret', { onChange: clearResults })} />
+                  {...form.register('tokenSecret', { onChange: onSecretChange })} />
               )}
             </Field>
             <div className="flex justify-between items-center">

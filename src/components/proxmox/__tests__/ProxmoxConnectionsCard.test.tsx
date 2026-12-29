@@ -239,6 +239,19 @@ describe('ProxmoxConnectionsCardView', () => {
     expect(form.getByText(W2)).toBeDefined()
   })
 
+  it('takes the request for the secret back as soon as a new one is typed, before the field is left', async () => {
+    renderCard()
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.type(form.getByLabelText('Port'), '{Backspace}7')
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBe(PROXMOX_SECRET_REQUIRED))
+
+    await user.type(form.getByLabelText('Token secret'), 'n')
+
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBeNull())
+    expect(document.activeElement).toBe(form.getByLabelText('Token secret'))
+  })
+
   it.each(['Address', 'Port', TOKEN_ID, 'Token secret', 'Allow self-signed certificate'])('drops the test result once %s changes', async (label) => {
     renderCard()
     const user = setupUser()
