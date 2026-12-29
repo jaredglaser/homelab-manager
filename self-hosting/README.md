@@ -57,10 +57,10 @@ Authentication is on by default and must be configured before the dashboard is u
 OIDC_ISSUER_URL=https://id.example.com
 OIDC_CLIENT_ID=homelab-manager
 OIDC_CLIENT_SECRET=your-client-secret
-OIDC_REDIRECT_URI=http://<your-server-ip>:3000/api/auth/callback
+OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 ```
 
-The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. Follow the [Pocket ID setup walkthrough](#setting-up-pocket-id) below before your first login; skipping the group setup locks you out at a "denied" page.
+The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. [Set up sign-in with Pocket ID](sign-in.md) shows every step with pictures, including the names and HTTPS it needs. Do it before your first login; skipping the group setup locks you out at a "denied" page.
 
 **Path B: no login, trusted network only.** Explicitly opt out of authentication:
 
@@ -220,7 +220,7 @@ If your provider's certificate comes from your own CA, such as Caddy's `tls inte
 
 ### Reverse Proxy
 
-Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Four dashboard-specific requirements:
+Any reverse proxy works. We recommend [Caddy](https://caddyserver.com/docs/), and [HTTPS with Caddy](https-with-caddy.md) shows how to set it up. Four dashboard-specific requirements:
 
 - **Serve over HTTPS if you can.** The session cookie is only marked `Secure` when `OIDC_REDIRECT_URI` starts with `https://`, so an https reverse proxy plus an https redirect URI keeps the session cookie off plaintext connections.
 - **Pass WebSockets through.** All live data uses one long-lived WebSocket at `/api/mux`. If the proxy does not upgrade it, pages load but show no data.

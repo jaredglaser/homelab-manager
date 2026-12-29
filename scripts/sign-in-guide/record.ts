@@ -1,5 +1,8 @@
 // Remakes the pictures in self-hosting/sign-in.md: bun scripts/sign-in-guide/record.ts [folder]
+// Run it when the sign-in pages of the dashboard or of Pocket ID change, or the files printed in the guides.
+// It takes those files from the blocks below a `<!-- file: ... -->` line, so keep these lines in the guides.
 // Needs Docker, ffmpeg, certutil (libnss3-tools) and Playwright's Chromium, or another one in CHROMIUM_PATH.
+// HLM_IMAGE_TAG picks the dashboard's image (default main), RECORD_PORT the local port (default 18443).
 import { $ } from 'bun';
 import { chromium, type Locator, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -10,6 +13,8 @@ const root = join(import.meta.dir, '..', '..');
 const out = process.argv[2] ?? join(root, 'self-hosting/images/sign-in');
 const port = Number(process.env.RECORD_PORT ?? 18443);
 const NAME = 'sign-in-guide';
+// Outside the guide's folder, so that it can't be committed with the pictures.
+const FAILURE_PICTURE = join(tmpdir(), `${NAME}-failed.png`);
 const VIEW = { width: 1200, height: 760 };
 
 const guides = await Promise.all(['https-with-caddy.md', 'sign-in.md'].map((name) => Bun.file(join(root, 'self-hosting', name)).text()));
@@ -17,7 +22,7 @@ const work = await mkdtemp(join(tmpdir(), `${NAME}-`));
 const DIRS = { caddy: join(work, 'caddy'), 'pocket-id': join(work, 'pocket-id'), 'homelab-manager': join(work, 'homelab-manager') };
 type Stack = keyof typeof DIRS;
 
-// The files a reader copies are the files that run here, so a mistake in the guide stops the recording.
+// The recording runs the marked files as printed. The guides' commands and the Cloudflare files are not tested here.
 function guideFile(path: string): string {
   // A block inside a list item is indented with it.
   const match = new RegExp(`^( *)<!-- file: ${path.replaceAll('.', '\\.')} -->\\n *\`\`\`\\w+\\n([\\s\\S]*?)\\n *\`\`\``, 'm').exec(guides.join('\n'));
@@ -45,7 +50,7 @@ async function writeFiles() {
   await Bun.write(join(work, 'homelab-manager/docker-compose.yml'), Bun.file(join(root, 'self-hosting/docker-compose.yml')));
   await copy('homelab-manager/docker-compose.override.yml');
 
-  // Names that exist only in one Docker network and this browser, and a single published port, on loopback.
+  // Nothing here is reachable from other machines: the names work only inside this Docker network and this browser.
   const shared = `networks:\n  shared: { external: true, name: ${NAME} }\n`;
   await Bun.write(join(work, 'caddy/recording.yml'), `services:
   caddy:
@@ -107,7 +112,7 @@ class Recorder {
   async click(target: Locator, ready: Locator) {
     await target.scrollIntoViewIfNeeded();
     const box = await target.boundingBox();
-    if (!box) throw new Error('The next thing to click is not visible, see failed.png');
+    if (!box) throw new Error('The next thing to click is not visible');
     await this.page.evaluate(({ x, y, width, height }) => {
       const ring = document.createElement('div');
       ring.id = 'guide-ring';
@@ -250,7 +255,8 @@ async function record() {
       await context.clearCookies();
       await recordSignIn(page, rec);
     } catch (error) {
-      await page.screenshot({ path: join(out, 'failed.png') });
+      await page.screenshot({ path: FAILURE_PICTURE });
+      console.error(`The page at the moment of the error: ${FAILURE_PICTURE}`);
       throw error;
     }
   } finally {
@@ -260,7 +266,6 @@ async function record() {
 }
 
 await mkdir(out, { recursive: true });
-await rm(join(out, 'failed.png'), { force: true });
 await cleanUp();
 try {
   await record();

@@ -48,6 +48,8 @@ APP_URL=https://id.example.com
 ENCRYPTION_KEY=paste-a-new-key-here
 ```
 
+`TRUST_PROXY` lets Pocket ID see who is behind Caddy. If its log shows the same `ip=` for everyone, put that address there instead.
+
 `APP_URL` must be the final address. Passkeys belong to its name, so they stop working if you change it later.
 
 Start it:
@@ -68,7 +70,7 @@ Do this right away, because the first person to open Pocket ID becomes its admin
 
 ![Creating the admin account, skipping the features and adding a passkey](images/sign-in/1-create-account.gif)
 
-Add a second passkey on another device when you can. If you lose your only one, run this in Pocket ID's folder on the server. It prints a link that works once. Open it and press **Sign in**.
+Add a second passkey on another device when you can. If you lose your only one, run this in Pocket ID's folder on the server. It prints a link that works once, within an hour. Open it, press **Sign in**, and add a new passkey under **My account → Passkeys** within 10 minutes.
 
 ```bash
 docker compose exec pocket-id /app/pocket-id one-time-access-token <your-username>
@@ -139,6 +141,8 @@ It must print `ok`. If not, see [If something goes wrong](#if-something-goes-wro
 4. Pocket ID asks once whether Homelab Manager may use your account. Leave everything ticked, because the dashboard needs your groups, and press **Continue to Homelab Manager**.
 
 ![The first sign-in, from the dashboard to Pocket ID and back](images/sign-in/4-first-sign-in.gif)
+
+You are signed in when you see the menu. The page below it says "No data" until you [add your first host](README.md#docker-monitoring).
 
 From now on, always open the dashboard by its name and not by its IP address.
 

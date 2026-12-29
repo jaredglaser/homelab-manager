@@ -2,20 +2,20 @@
 
 [Caddy](https://caddyserver.com) is a small web server that gets and renews certificates on its own. In this guide it answers for two names, `https://id.example.com` for Pocket ID and `https://homelab.example.com` for the dashboard, and passes each request on to the right port on your server.
 
-You need HTTPS because passkeys, and so [sign-in with Pocket ID](sign-in.md), only work with it. If you already run a reverse proxy, add the two names there instead and see [what the dashboard needs from a proxy](README.md#reverse-proxy).
+You need HTTPS because passkeys only work with it, and [Pocket ID](sign-in.md) signs you in with passkeys. If you already run a reverse proxy, add the two names there instead and see [what the dashboard needs from a proxy](README.md#reverse-proxy).
 
 There are two ways to get certificates:
 
 | | Good for | What it takes |
 |---|---|---|
-| **[A domain you own](#a-domain-you-own)** | Most people, and everyone who signs in from a phone | A domain, usually about $10 a year. Every device trusts the certificates. |
-| **[Caddy's own certificates](#caddys-own-certificates)** | Trying it out, or a network without internet | Nothing to buy, but you install a certificate on every device you use. |
+| **A domain you own** | Most people, and everyone who signs in from a phone | A domain, usually about $10 a year. Every device trusts the certificates. |
+| **Caddy's own certificates** | Trying it out, or a network without internet | Nothing to buy, but you install a certificate on every device you use. |
 
-Both keep your server private: neither needs a port opened to the internet.
+Both keep your server private: neither needs a port opened to the internet. The first steps are the same for both, so start with [the names](#1-pick-the-names).
 
 ## 1. Pick the names
 
-Passkeys belong to a name, so Pocket ID needs one that stays the same. An IP address does not work.
+Passkeys belong to a name, so Pocket ID needs a name that never changes. An IP address does not work.
 
 - **With a domain you own**, use names below it, such as `id.example.com`.
 - **Without one**, use names ending in `.home.arpa`, such as `id.home.arpa`. That ending is reserved for home networks.
@@ -27,7 +27,7 @@ Replace `example.com` with yours everywhere in this guide.
 Both names must lead to your server's address in your network, such as `192.168.1.20`.
 
 - **With a domain you own**, add an `A` record for each name at your DNS provider. A private address is fine. At Cloudflare, set **Proxy status** to **DNS only**.
-- **Without one**, add the names in whatever answers name lookups at home: your router, Pi-hole or AdGuard Home.
+- **Without one**, add the names in whatever answers name lookups at home: your router, Pi-hole or AdGuard Home. If your router can't add names, you need one of the other two, or a domain.
 
 Check it on the server. The command prints the address, or nothing if the name isn't known:
 
@@ -37,7 +37,7 @@ getent hosts id.example.com
 
 On a Windows or macOS device, use `nslookup id.example.com`.
 
-If your own domain gives no address at home but works elsewhere, your router blocks public names that lead to private addresses. Look for "DNS rebind protection" in its settings and add an exception for your domain.
+If the command prints nothing for your own domain at home, but the name has an address on another network, such as mobile data, your router blocks public names that lead to private addresses. Look for "DNS rebind protection" in its settings and add an exception for your domain.
 
 ## 3. Start Caddy
 
@@ -92,7 +92,7 @@ Continue with [a domain you own](#a-domain-you-own) or [Caddy's own certificates
 
 This example uses Cloudflare. Caddy proves that the domain is yours by adding a DNS record for a moment, so nobody has to reach your server from outside. That needs a Caddy with the Cloudflare module built in, which Docker builds for you. For another provider, use its module from [Caddy's list](https://caddyserver.com/download).
 
-1. At Cloudflare, open **My Profile → API Tokens** and create a token with the permissions **Zone / Zone / Read** and **Zone / DNS / Edit** for your domain.
+1. At Cloudflare, [create an API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/): press your profile icon, then **Settings → API credentials → API tokens → Create token → Start from scratch → Start with a Zone policy**. Choose your domain and the permissions **Zone Read** and **DNS Write**. Copy the token right away, because it is shown only once.
 2. Save it in `caddy/.env`:
 
    ```env
@@ -129,6 +129,8 @@ This example uses Cloudflare. Caddy proves that the domain is yours by adding a 
    docker compose up -d --build
    docker compose logs -f caddy
    ```
+
+   `Ctrl-C` leaves the log without stopping anything.
 
 The names you use appear in public certificate lists. The address behind them is private, so they can't be opened from outside.
 
@@ -174,6 +176,8 @@ Caddy signs its own certificates, and your devices only trust them once they kno
    ```
 
 Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again.
+
+To update Caddy later, run `docker compose pull` and then `docker compose up -d`.
 
 Next: [set up sign-in](sign-in.md).
 
