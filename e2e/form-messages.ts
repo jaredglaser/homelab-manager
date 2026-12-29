@@ -34,6 +34,13 @@ export function alertPosition(body: Locator) {
   });
 }
 
+export async function pressNextToVerify(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByTestId('step-verify')).toBeVisible();
+  // The step replaces the focused Next, and the dialog focuses itself again a frame later. A fill before that is lost.
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+}
+
 export async function openVerifyStep(page: Page): Promise<Locator> {
   const devBox: AgentInventoryEntry = {
     id: 3,
@@ -63,7 +70,7 @@ export async function openVerifyStep(page: Page): Promise<Locator> {
   const dialog = page.getByRole('dialog', { name: 'Add Docker host' });
   await expect(dialog.getByText('docker-compose.yml').first()).toBeVisible();
   await dialog.getByRole('button', { name: 'Next' }).click();
-  await dialog.getByRole('button', { name: 'Next' }).click();
+  await pressNextToVerify(page);
   await dialog.getByLabel('Agent host or IP').fill('192.168.1.50');
   return dialog;
 }
@@ -92,7 +99,7 @@ export function registerFormMessageTests({ demo }: { demo: boolean }): void {
     await next.click();
     await expect(page.getByText('docker-compose.yml').first()).toBeVisible();
     await next.click();
-    await next.click();
+    await pressNextToVerify(page);
     await page.getByLabel('Agent port').fill('');
     await page.getByRole('button', { name: 'Verify connection' }).click();
     await expectMessages(page, ['Enter the host name or IP address of the agent.', 'Enter a port from 1 to 65535.']);

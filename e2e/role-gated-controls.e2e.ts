@@ -39,6 +39,9 @@ test('a viewer sees Check disabled, with the reason on hover and on keyboard foc
   await page.getByRole('button', { name: 'Edit homeserver', exact: true }).focus();
   await page.keyboard.press('Shift+Tab');
   await expect(check).toBeFocused();
+  // Edit shows the same reason, and its tooltip is still fading out when this one opens.
+  await expect(check).toHaveAttribute('data-popup-open');
+  await expect(reasonTooltip(page)).toHaveCount(1);
   await expect(reasonTooltip(page)).toBeVisible();
 
   const sent = nextServerFnRequest(page, 'checkHostHealth');
