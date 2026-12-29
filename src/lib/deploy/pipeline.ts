@@ -472,9 +472,9 @@ export class DeployPipeline {
     if (names.length === 0) return request.envContent;
 
     const secrets = await this.secretResolver.resolve(request.stack, names);
-    // An empty value usually means that nobody set it, because the Secrets tab stores one for every name it shows.
-    // For `- NAME`, an empty line in .env would give the container an empty variable instead of none, so it is left out.
-    // Names in braces keep the empty line, because without it `${NAME?message}` fails and `${NAME-x}` becomes x.
+    // The Secrets tab stores an empty value for every name it shows, so "not set" and "set to empty" look the same here.
+    // For a name in braces, empty is written to .env. Without that line `${NAME?message}` fails and `${NAME-x}` becomes x.
+    // Any other name is left out when empty. Otherwise `- NAME` would give the container an empty variable instead of none.
     const braced = parseBracedNames(request.composeContent);
     const written = Object.entries(secrets).filter(([name, value]) => value !== '' || braced.has(name));
     return buildEnvContent(request.envContent, Object.fromEntries(written));
@@ -651,8 +651,10 @@ const ENV_ESCAPES: Record<string, string> = {
 };
 
 /**
- * Single quotes where they work, because an app that reads a mounted `.env` with a dotenv package gets `p\$a` from
- * `"p\$a"`. Compose cannot read a single-quoted value that contains ' or ends in a backslash.
+ * Values are in single quotes where possible, because Compose is not always the only reader of the file. In double quotes
+ * a dollar sign needs a backslash. Compose removes that backslash again, but the dotenv packages that apps use keep it
+ * and return a wrong value. Double quotes are used only for a value that Compose cannot read in single quotes (with an
+ * apostrophe, or a backslash at its end) or that has line breaks, which are written as \n to keep one line per name.
  */
 function quoteEnvValue(value: string): string {
   const text = value.replaceAll('\0', '');
@@ -660,7 +662,7 @@ function quoteEnvValue(value: string): string {
   return `"${text.replaceAll(/[\\"$\n\r]/g, (char) => ENV_ESCAPES[char])}"`;
 }
 
-/** Compose takes the last line for a repeated name, so `existingEnv` comes last to win over a secret. */
+/** `existingEnv` is `.env` text that came with the deploy request. It goes last, because Compose uses the last line of a repeated name and the request is more specific than a stored value. */
 function buildEnvContent(existingEnv: string, secrets: Record<string, string>): string {
   const lines = Object.entries(secrets).map(([name, value]) => `${name}=${quoteEnvValue(value)}`);
   return [...lines, existingEnv].filter(Boolean).join('\n');

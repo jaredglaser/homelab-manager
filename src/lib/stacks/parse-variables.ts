@@ -33,8 +33,9 @@ function parseListedNames(content: string): string[] {
 }
 
 /**
- * The variables of a compose file, sorted: every `$NAME` and `${NAME}` in the text, and every name that a service
- * lists under `environment` without a value. A name listed that way under `build.args` is not found.
+ * The variables of a compose file, sorted. These are the names that Compose replaces with a value (`$NAME` and
+ * `${NAME}`, but not `$$NAME` or `$${NAME}`) and the names that a service lists under `environment` without a value.
+ * Known gap: Compose also fills in names listed without a value under `build.args`, and those are not found.
  */
 export function parseVariables(content: string): string[] {
   const names = new Set(parseListedNames(content));
@@ -47,17 +48,21 @@ export function parseVariables(content: string): string[] {
 
 /**
  * Names in braces: `${NAME}`, forms with a default such as `${NAME:-x}`, and `$${NAME}`, which Compose passes to
- * the container as text. A name inside the default of another, such as `B` in `${A:-${B}}`, is not included.
+ * the container as text. A name inside the default of another, such as `B` in `${A:-${B}}`, is not included on
+ * purpose: a deploy writes these names to `.env` even when empty, and an empty `B` would change `${A:-${B-x}}`.
  */
 export function parseBracedNames(content: string): Set<string> {
   return new Set(Array.from(content.matchAll(BRACED_REGEX), ([, name]) => name));
 }
 
 /**
- * Names whose stored values a deploy writes to the stack's `.env` file. These are the variables, and also names
- * used only as `$${NAME}`: a container with `env_file: .env` gets every name in that file and may read it itself.
- * Names in braces come first, in the order of the text. Another order would change the hash of the `.env` content, and
- * the next push would deploy a stack in which nothing changed.
+ * Names whose stored values a deploy looks up for the stack's `.env` file. These are the variables, and also names
+ * used only as `$${NAME}`. Compose leaves `$${NAME}` for a shell in the container to replace, and with
+ * `env_file: .env` that shell gets the value from this file.
+ *
+ * Keep this order: names in braces as they appear in the text, then the rest. The `.env` lines follow it, and a push
+ * skips the deploy when the hash of `.env` equals the hash saved with the last deploy. After a change of the order, the
+ * next push of a stack with several names would deploy it again although nothing changed.
  */
 export function parseEnvNames(content: string): string[] {
   return Array.from(new Set([...parseBracedNames(content), ...parseVariables(content)]));
