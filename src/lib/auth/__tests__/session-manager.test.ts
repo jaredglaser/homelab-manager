@@ -51,7 +51,7 @@ function makeDeps(overrides?: Partial<SessionManagerDeps>): SessionManagerDeps {
       create: mock(async () => {}),
       findById: mock(async () => null),
       findByUserId: mock(async () => []),
-      deleteById: mock(async () => {}),
+      deleteById: mock(async () => null),
       deleteByUserId: mock(async () => {}),
       deleteExpired: mock(async () => {}),
     } as unknown as SessionManagerDeps['sessionRepo'],
@@ -150,15 +150,15 @@ describe('SessionManager', () => {
   });
 
   describe('validateSession', () => {
-    it('hashes the raw token, looks up the session, and returns the user with the session id and end time', async () => {
+    it('hashes the raw token, looks up the session, and returns the user with the session id and time left', async () => {
       const user = makeUser({ id: 5, email: 'alice@example.com', role: 'admin' });
-      const session = { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') };
+      const session = { id: 'hashed-id', remainingMs: 3_600_000 };
       const deps = makeDeps({
         sessionRepo: {
           create: mock(async () => {}),
-          findById: mock(async () => ({ session: { ...session, encryptedOidc: 'secret' } as never, user })),
+          findById: mock(async () => ({ session: { id: session.id, encryptedOidc: 'secret' } as never, remainingMs: session.remainingMs, user })),
           findByUserId: mock(async () => []),
-          deleteById: mock(async () => {}),
+          deleteById: mock(async () => null),
           deleteByUserId: mock(async () => {}),
           deleteExpired: mock(async () => {}),
         } as unknown as SessionManagerDeps['sessionRepo'],
@@ -188,7 +188,7 @@ describe('SessionManager', () => {
           create: mock(async () => {}),
           findById: mock(async () => null),
           findByUserId: mock(async () => []),
-          deleteById: mock(async () => {}),
+          deleteById: mock(async () => null),
           deleteByUserId: mock(async () => {}),
           deleteExpired: mock(async () => {}),
         } as unknown as SessionManagerDeps['sessionRepo'],
@@ -213,89 +213,33 @@ describe('SessionManager', () => {
     });
   });
 
-  describe('getIdToken', () => {
-    function depsWithEncryptedOidc(encryptedOidc: string): SessionManagerDeps {
-      return makeDeps({
-        sessionRepo: {
-          create: mock(async () => {}),
-          findById: mock(async () => ({
-            session: { encryptedOidc } as never,
-            user: makeUser(),
-          })),
-          findByUserId: mock(async () => []),
-          deleteById: mock(async () => {}),
-          deleteByUserId: mock(async () => {}),
-          deleteExpired: mock(async () => {}),
-        } as unknown as SessionManagerDeps['sessionRepo'],
-      });
+  describe('signOut', () => {
+    function signOut(encryptedOidc: string | null) {
+      const deps = makeDeps();
+      deps.sessionRepo.deleteById = mock(async () => encryptedOidc);
+      return { deps, idToken: new SessionManager(deps).signOut('some-hashed-id') };
     }
 
-    it('decrypts and returns the idToken from a current-format payload', async () => {
-      const encryptedOidc = `jwe:mock:${JSON.stringify({ idToken: 'eyJ.test.token' })}`;
-      const manager = new SessionManager(depsWithEncryptedOidc(encryptedOidc));
-
-      const result = await manager.getIdToken('some-hashed-id');
-
-      expect(result).toBe('eyJ.test.token');
+    it('deletes the session and returns its idToken', async () => {
+      const { deps, idToken } = signOut(`jwe:mock:${JSON.stringify({ idToken: 'eyJ.test.token' })}`);
+      expect(await idToken).toBe('eyJ.test.token');
+      expect(deps.sessionRepo.deleteById).toHaveBeenCalledWith('some-hashed-id');
     });
 
     it('returns null when the payload has no idToken field', async () => {
-      const encryptedOidc = `jwe:mock:${JSON.stringify({ accessToken: 'access-abc' })}`;
-      const manager = new SessionManager(depsWithEncryptedOidc(encryptedOidc));
-
-      expect(await manager.getIdToken('some-hashed-id')).toBeNull();
+      const { idToken } = signOut(`jwe:mock:${JSON.stringify({ accessToken: 'access-abc' })}`);
+      expect(await idToken).toBeNull();
     });
 
-    it('returns null when session is not found', async () => {
-      const deps = makeDeps();
-      const manager = new SessionManager(deps);
-
-      expect(await manager.getIdToken('no-such-id')).toBeNull();
-    });
-
-    it('returns null when encryptedOidc is null', async () => {
-      const deps = makeDeps({
-        sessionRepo: {
-          create: mock(async () => {}),
-          findById: mock(async () => ({
-            session: { encryptedOidc: null } as never,
-            user: makeUser(),
-          })),
-          findByUserId: mock(async () => []),
-          deleteById: mock(async () => {}),
-          deleteByUserId: mock(async () => {}),
-          deleteExpired: mock(async () => {}),
-        } as unknown as SessionManagerDeps['sessionRepo'],
-      });
-      const manager = new SessionManager(deps);
-
-      expect(await manager.getIdToken('some-id')).toBeNull();
+    it('returns null when there was no session or it has no tokens', async () => {
+      expect(await signOut(null).idToken).toBeNull();
     });
 
     it('returns null when decryptValue throws', async () => {
-      const encryptedOidc = 'jwe:mock:some-payload';
-      const deps = makeDeps({
-        sessionRepo: {
-          create: mock(async () => {}),
-          findById: mock(async () => ({
-            session: { encryptedOidc } as never,
-            user: makeUser(),
-          })),
-          findByUserId: mock(async () => []),
-          deleteById: mock(async () => {}),
-          deleteByUserId: mock(async () => {}),
-          deleteExpired: mock(async () => {}),
-        } as unknown as SessionManagerDeps['sessionRepo'],
-      });
-      const manager = new SessionManager(deps);
-
       mockDecryptValue.mockImplementationOnce(async () => {
         throw new Error('decryption failed');
       });
-
-      const result = await manager.getIdToken('some-hashed-id');
-
-      expect(result).toBeNull();
+      expect(await signOut('jwe:mock:some-payload').idToken).toBeNull();
     });
   });
 

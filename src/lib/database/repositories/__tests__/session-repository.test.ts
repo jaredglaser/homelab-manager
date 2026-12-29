@@ -5,12 +5,14 @@ import type { AuthUser } from '@/lib/auth/types';
 
 function createMockPool(rows: Record<string, unknown>[] = []) {
   const queryResults: Record<string, unknown>[][] = [];
+  const query = async (_sql: string, _params?: unknown[]) => {
+    const result = queryResults.length > 0 ? queryResults.shift()! : rows;
+    return { rows: result };
+  };
   return {
     pool: {
-      query: async (_sql: string, _params?: unknown[]) => {
-        const result = queryResults.length > 0 ? queryResults.shift()! : rows;
-        return { rows: result };
-      },
+      query,
+      connect: async () => ({ query, on: () => undefined, off: () => undefined, release: () => undefined }),
     } as any,
     /** Push a result set that will be returned by the next query call */
     pushResult(r: Record<string, unknown>[]) {
@@ -45,6 +47,7 @@ const baseJoinRow = {
   user_agent: baseSessionRow.userAgent,
   expires_at: baseSessionRow.expiresAt,
   created_at: baseSessionRow.createdAt,
+  remaining_ms: 5000,
   u_id: baseAuthUser.id,
   email: baseAuthUser.email,
   name: baseAuthUser.name,
@@ -119,6 +122,7 @@ describe('SessionRepository', () => {
       expect(result!.session.userAgent).toBe('Mozilla/5.0');
       expect(result!.session.expiresAt).toEqual(new Date('2099-01-01T00:00:00Z'));
       expect(result!.session.createdAt).toEqual(new Date('2024-01-01T00:00:00Z'));
+      expect(result!.remainingMs).toBe(5000);
       expect(result!.user.id).toBe(1);
       expect(result!.user.email).toBe('alice@example.com');
       expect(result!.user.name).toBe('Alice');
@@ -141,11 +145,10 @@ describe('SessionRepository', () => {
   });
 
   describe('findActive', () => {
-    it('returns the end time and role of each session found, by id', async () => {
-      const expiresAt = new Date('2099-01-01T00:00:00Z');
-      mock.pushResult([{ id: 'a', expires_at: expiresAt, role: 'viewer' }]);
+    it('returns the time left and role of each session found, by id', async () => {
+      mock.pushResult([{ id: 'a', remaining_ms: 5000, role: 'viewer' }]);
 
-      expect(await repo.findActive(['a', 'b'])).toEqual(new Map([['a', { expiresAt, role: 'viewer' }]]));
+      expect(await repo.findActive(['a', 'b'])).toEqual(new Map([['a', { remainingMs: 5000, role: 'viewer' }]]));
     });
   });
 
@@ -189,9 +192,14 @@ describe('SessionRepository', () => {
   });
 
   describe('deleteById', () => {
-    it('removes a single session by id', async () => {
+    it('returns the encrypted tokens of the deleted session', async () => {
+      mock.pushResult([{ encrypted_oidc: 'encrypted-token-data' }]);
+      expect(await repo.deleteById('hashed-session-id')).toBe('encrypted-token-data');
+    });
+
+    it('returns null when there is no such session', async () => {
       mock.pushResult([]);
-      await expect(repo.deleteById('hashed-session-id')).resolves.toBeUndefined();
+      expect(await repo.deleteById('hashed-session-id')).toBeNull();
     });
   });
 

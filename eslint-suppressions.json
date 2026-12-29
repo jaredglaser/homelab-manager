@@ -1482,7 +1482,7 @@
       "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/auth/__tests__/oidc-client.test.ts": {
@@ -1530,7 +1530,7 @@
   },
   "src/lib/auth/logout-handler.ts": {
     "@typescript-eslint/return-await": {
-      "count": 6
+      "count": 4
     }
   },
   "src/lib/auth/oidc-secrets.ts": {
@@ -1855,7 +1855,7 @@
   },
   "src/lib/database/repositories/__tests__/session-repository.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 5
+      "count": 4
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 2

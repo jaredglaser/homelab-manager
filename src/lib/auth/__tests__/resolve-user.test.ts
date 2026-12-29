@@ -20,7 +20,7 @@ mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-mana
   SessionManager: function MockSessionManager() {},
 }));
 
-const session = { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') };
+const session = { id: 'hashed-id', remainingMs: 3_600_000 };
 
 function makeUser(overrides?: Partial<AuthUser>): AuthUser {
   return {

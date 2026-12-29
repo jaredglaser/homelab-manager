@@ -87,11 +87,11 @@ function makePeer(context: { session?: SessionRef | null } = {}) {
 }
 
 function signIn(id: string, role: ActiveSession['role'] = 'operator'): void {
-  const expiresAt = new Date(Date.now() + 3_600_000);
-  active.set(id, { expiresAt, role });
+  const remainingMs = 3_600_000;
+  active.set(id, { remainingMs, role });
   authenticate.mockImplementation(() => Promise.resolve({
     user: { id: 1, email: 'user@example.com', name: null, role },
-    session: { id, expiresAt },
+    session: { id, remainingMs },
   }));
 }
 
@@ -151,7 +151,7 @@ describe('live data and logs of an ended session', () => {
     const { close, started, subscribe } = await openMux();
     await subscribe('settings');
 
-    active.set('a', { expiresAt: new Date(Date.now() + 3_600_000), role: 'viewer' });
+    active.set('a', { remainingMs: 3_600_000, role: 'viewer' });
     active.delete('b');
     sessionsChanged();
     await waitForCondition(() => other.close.mock.calls.length > 0);
@@ -211,7 +211,7 @@ describe('the terminal of an ended session', () => {
     signIn('a');
     const { peer, close } = await upgradedPeer();
     await terminal.open(peer);
-    active.set('a', { expiresAt: new Date(Date.now() + 3_600_000), role: 'viewer' });
+    active.set('a', { remainingMs: 3_600_000, role: 'viewer' });
     sessionsChanged();
     await waitForCondition(() => close.mock.calls.length > 0);
     expect(agentSockets[0]?.close).toHaveBeenCalledTimes(1);

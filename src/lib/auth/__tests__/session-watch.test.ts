@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest, mock, spyOn, type Mock } from 'bun:test';
 import { RECHECK_INTERVAL_MS, SessionWatch } from '@/lib/auth/session-watch';
 import type { ActiveSession } from '@/lib/database/repositories/session-repository';
-import { ROLE_VALUES, type Role } from '@/lib/auth/types';
+import { ROLE_VALUES, type Role, type SessionRef } from '@/lib/auth/types';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 
 const HOUR_MS = 3_600_000;
@@ -16,13 +16,12 @@ describe('SessionWatch', () => {
   let logged: Mock<typeof console.error>;
   let watch: SessionWatch;
 
-  function signIn(id: string, ttlMs = 8 * HOUR_MS, role: Role = 'operator'): { id: string; expiresAt: Date } {
-    const expiresAt = new Date(Date.now() + ttlMs);
-    active.set(id, { expiresAt, role });
-    return { id, expiresAt };
+  function signIn(id: string, ttlMs = 8 * HOUR_MS, role: Role = 'operator'): SessionRef {
+    active.set(id, { remainingMs: ttlMs, role });
+    return { id, remainingMs: ttlMs };
   }
 
-  function open(session: { id: string; expiresAt: Date }, roles: readonly Role[] = ROLE_VALUES) {
+  function open(session: SessionRef, roles: readonly Role[] = ROLE_VALUES) {
     let markEnded = () => {};
     const ended = new Promise<void>((resolve) => { markEnded = resolve; });
     const onEnd = mock(() => { markEnded(); });
@@ -34,7 +33,7 @@ describe('SessionWatch', () => {
    * Resolves once every connection opened so far has been checked. Connections are checked in the order they were
    * opened, so this opens one more, for a session that is not in `active`, and waits until it is ended.
    */
-  const checkAll = () => open({ id: 'not-in-active', expiresAt: new Date(Date.now() + HOUR_MS) }).ended;
+  const checkAll = () => open({ id: 'not-in-active', remainingMs: HOUR_MS }).ended;
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -161,15 +160,24 @@ describe('SessionWatch', () => {
     const second = open(signIn('b'));
     await checkAll();
     active.delete('a');
-    const timers = jest.getTimerCount();
     jest.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
     await first.ended;
-    // Before: end time of `first`, end time of `second`, next check. Now `first` is gone, and the next check is set again only when the current one is done.
-    while (jest.getTimerCount() < timers - 1) await Promise.resolve();
 
     active.delete('b');
     jest.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
     await second.ended;
+  });
+
+  it('goes on checking when an earlier check never gets an answer', async () => {
+    connect.mockImplementation(() => Promise.reject(new Error('no connection left')));
+    const { ended } = open(signIn('a'));
+    await checkAll();
+    loadActive.mockImplementationOnce(() => new Promise(() => undefined));
+    jest.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
+
+    active.delete('a');
+    jest.advanceTimersByTime(RECHECK_INTERVAL_MS + 100);
+    await ended;
   });
 
   it('stops listening and checking after the last connection, and starts again with the next', async () => {

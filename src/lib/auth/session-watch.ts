@@ -9,7 +9,7 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export interface SessionWatchDeps {
   connect: () => Promise<ListenerConnection>;
-  /** Returns those of the given sessions that have not ended. */
+  /** Returns those of the given sessions that have not ended. It must settle within RECHECK_INTERVAL_MS, or checks pile up while the database hangs. */
   loadActive: (sessionIds: string[]) => Promise<Map<string, ActiveSession>>;
 }
 
@@ -37,7 +37,7 @@ export class SessionWatch {
   watch(session: SessionRef, roles: readonly Role[], onEnd: () => void): () => void {
     const connection: WatchedConnection = { sessionId: session.id, roles, onEnd, expiryTimer: undefined };
     this.connections.add(connection);
-    this.endAt(connection, session.expiresAt);
+    this.endAfter(connection, session.remainingMs);
     if (this.running === null) this.start();
     // Catches a session that ended after the caller authenticated the request and before this call.
     void this.checkAndLog();
@@ -61,17 +61,8 @@ export class SessionWatch {
       onListening: () => this.check(),
       signal: controller.signal,
     });
-    this.scheduleRecheck(controller.signal);
-  }
-
-  /** Starts the next wait only after a check has finished. With setInterval, each check of a database that hangs would hold one more pool connection. */
-  private scheduleRecheck(signal: AbortSignal): void {
-    const timer = setTimeout(() => {
-      void this.checkAndLog().then(() => {
-        if (!signal.aborted) this.scheduleRecheck(signal);
-      });
-    }, RECHECK_INTERVAL_MS);
-    signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+    const recheck = setInterval(() => void this.checkAndLog(), RECHECK_INTERVAL_MS);
+    controller.signal.addEventListener('abort', () => clearInterval(recheck), { once: true });
   }
 
   private async checkAndLog(): Promise<void> {
@@ -91,18 +82,17 @@ export class SessionWatch {
     for (const connection of checked) {
       if (!this.connections.has(connection)) continue;
       const session = active.get(connection.sessionId);
-      if (session && connection.roles.includes(session.role)) this.endAt(connection, session.expiresAt);
+      if (session && connection.roles.includes(session.role)) this.endAfter(connection, session.remainingMs);
       else this.end(connection);
     }
   }
 
-  private endAt(connection: WatchedConnection, expiresAt: Date): void {
+  private endAfter(connection: WatchedConnection, remainingMs: number): void {
     clearTimeout(connection.expiryTimer);
-    const remainingMs = expiresAt.getTime() - Date.now();
     connection.expiryTimer = setTimeout(() => {
-      if (remainingMs > MAX_TIMEOUT_MS) this.endAt(connection, expiresAt);
+      if (remainingMs > MAX_TIMEOUT_MS) this.endAfter(connection, remainingMs - MAX_TIMEOUT_MS);
       else this.end(connection);
-    }, Math.min(remainingMs, MAX_TIMEOUT_MS));
+    }, Math.min(Math.ceil(remainingMs), MAX_TIMEOUT_MS));
   }
 
   private end(connection: WatchedConnection): void {

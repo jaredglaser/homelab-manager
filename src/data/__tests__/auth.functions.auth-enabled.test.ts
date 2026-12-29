@@ -128,7 +128,7 @@ describe('sessionReadMiddleware (auth enabled)', () => {
     mockGetRequest.mockImplementation(() => ({
       headers: { get: (name: string) => (name === 'cookie' ? 'session=valid-token' : null) },
     }));
-    mockValidateSession.mockImplementation(async () => ({ user, session: { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') } }));
+    mockValidateSession.mockImplementation(async () => ({ user, session: { id: 'hashed-id', remainingMs: 3_600_000 } }));
 
     const { sessionReadMiddleware } = await import('@/data/auth.functions');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

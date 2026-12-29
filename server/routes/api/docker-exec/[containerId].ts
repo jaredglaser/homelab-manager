@@ -13,14 +13,14 @@ declare module 'crossws' {
 const TERMINAL_ROLES: Role[] = ['admin', 'operator'];
 
 interface OpenTerminal {
-  /** Null while the host and its keys are looked up. After that it can still be connecting. */
+  /** Null while the host and its keys are looked up. A socket in this field may not be open yet. */
   agentWs: WebSocket | null;
   stopSessionWatch: () => void;
 }
 
 const terminals = new Map<string, OpenTerminal>();
 
-/** Cleans up on the server's side. The caller closes the browser's WebSocket. The shell in the container keeps running on purpose, also after a revocation, so that a closed terminal never stops a running command. */
+/** Closes the connection to the agent, but not the browser's WebSocket, which every caller must close itself if it is still open. The shell in the container keeps running on purpose, also after an admin revoked the session, so that a closed terminal never stops a running command. */
 function endTerminal(peer: Peer, code: number): void {
   const terminal = terminals.get(peer.id);
   if (!terminal) return;
@@ -187,7 +187,7 @@ export default defineWebSocketHandler({
       };
 
       agentWs.onerror = (ev: Event) => {
-        // Closing a WebSocket that is still connecting fires an error event. When endTerminal() did that, the agent did not fail.
+        // endTerminal() may have closed this WebSocket while it was still connecting. That also fires an error event, but it is no agent failure to report.
         if (terminals.get(peer.id) !== terminal) return;
         // Without this log the operator sees nothing for upstream failures
         // (DNS, connection refused, expired JWT, TLS handshake, agent crash);
