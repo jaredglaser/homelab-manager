@@ -21,7 +21,7 @@ interface OpenTerminal {
 
 const terminals = new Map<string, OpenTerminal>();
 
-/** Closes the connection to the agent, but not the browser's WebSocket, which every caller must close itself if it is still open. The shell in the container keeps running on purpose, also after an admin revoked the session, so that a closed terminal never stops a running command. */
+/** Closes the connection to the agent, but not the browser's WebSocket, which every caller must close itself if it is still open. The shell in the container keeps running on purpose, also after an admin revoked the user's sign-in session, so that a closed terminal never stops a running command. */
 function endTerminal(peer: Peer, code: number): void {
   const terminal = terminals.get(peer.id);
   if (!terminal) return;

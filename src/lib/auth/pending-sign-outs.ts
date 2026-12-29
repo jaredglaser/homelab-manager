@@ -9,8 +9,8 @@ export interface PendingSignOutsDeps {
 
 /**
  * Deletes sessions whose deletion failed at sign-out, for example because the database was restarting. It tries until
- * it succeeds or the server stops. The user cannot sign out a second time, because the first sign-out already removed
- * their cookie.
+ * it succeeds. The user cannot sign out a second time, because the first sign-out already removed their cookie. The
+ * list is only in memory: if the web server restarts first, the session stays in the database until its end time.
  */
 export class PendingSignOuts {
   private readonly sessionIds = new Set<string>();

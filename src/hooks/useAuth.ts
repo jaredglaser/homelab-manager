@@ -41,7 +41,7 @@ export function useSession({ page = false }: { page?: boolean } = {}): SessionSt
       gcTime: Infinity,
       retry: false,
       refetchOnMount: page,
-      // Someone who just signed in again in another tab can be back here within SESSION_STALE_MS, so a signed-out result is never too fresh to check again.
+      // While signed out, every return to this tab checks the session again, even within SESSION_STALE_MS. The user may have just signed in again in another tab.
       refetchOnWindowFocus: page && (({ state }: Query<AuthUser | null>) => (state.data === null ? 'always' : true)),
       refetchOnReconnect: false,
     },

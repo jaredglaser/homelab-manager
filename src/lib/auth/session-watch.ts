@@ -13,7 +13,7 @@ export interface SessionWatchDeps {
   loadActive: (sessionIds: string[]) => Promise<Map<string, ActiveSession>>;
 }
 
-/** `role-changed` means the session goes on, but its user no longer has one of the roles that this WebSocket needs. */
+/** `role-changed` means the session goes on, but the user's new role is not one of the roles that may use this WebSocket. */
 export type EndCause = 'session-ended' | 'role-changed';
 
 interface WatchedConnection {

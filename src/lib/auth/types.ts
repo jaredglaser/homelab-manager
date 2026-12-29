@@ -11,7 +11,7 @@ export interface AuthUser {
 /** The session behind a signed-in request. */
 export interface SessionRef {
   id: string;
-  /** Time left when the session was read, as the database measured it. Its clock and the web server's can differ. */
+  /** Time left when the session was read. The database computes it, because the clocks of the database and the web server can differ. */
   remainingMs: number;
 }
 
