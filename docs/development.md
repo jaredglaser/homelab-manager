@@ -42,7 +42,7 @@ If you can't create a symbolic link, use a hard link (`ln` without `-s`). Then a
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
-Edit `~/.config/homelab-manager/.env` with your values.
+Most values in the copied file can stay as they are. Continue with the [Full Development Setup](#full-development-setup), or with [Manual (No Docker)](#manual-no-docker) if you don't want to use Docker. Each one says which values to set.
 
 ## Full Development Setup
 
@@ -50,52 +50,19 @@ This sets up everything: Docker monitoring, stack management, secrets, and sampl
 
 ### Step 1: Configure `.env`
 
-Edit your `.env` with these values:
+The values that you copied from [`.env.example`](../.env.example) already fit this setup, except `MASTER_KEY`, which is empty. The app encrypts stored secrets and keys with it. Create a key:
 
-```env
-# PostgreSQL
-POSTGRES_DB="homelab"
-POSTGRES_USER="homelab"
-POSTGRES_PASSWORD="changeme"
-POSTGRES_PORT="5432"
-POSTGRES_POOL_SIZE="10"
-
-# Worker: enable Docker collection
-WORKER_DOCKER_ENABLED="true"
-WORKER_COLLECTION_INTERVAL_MS="1000"
-
-# Web server
-WEB_PORT="3000"
-
-# Docker Stack Management / Git stacks repo
-GIT_REPOS_DIR="./data/repos"
-
-# Master encryption key for stack secrets and per-agent keypairs.
-# Generate with: openssl rand -base64 32
-MASTER_KEY="<generated>"
-
-# Local-dev-only seeder: provisions a "localhost" managed host and dev keypair on first run.
-HOMELAB_DEV_SEED="true"
-
-# Compose profiles for direct `docker compose` invocations only
-COMPOSE_PROFILES="management"
+```bash
+openssl rand -base64 32
 ```
 
-`COMPOSE_PROFILES` has no effect on the `dev:local:*` scripts, because they pass `--profile management --profile oidc` explicitly. To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
-
-#### Extra registries for image update checks
-
-Stack image update checks only query registries on a built-in allowlist: docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io, and lscr.io. To check images hosted on another registry, add its hostname to `IMAGE_UPDATE_EXTRA_REGISTRIES` in `.env` (comma-separated hostnames with an optional port):
+Open `~/.config/homelab-manager/.env` and put the output between the quotes:
 
 ```env
-IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"
+MASTER_KEY="<output of the command>"
 ```
 
-Entries must be HTTPS-reachable because the registry token flow requires it. A malformed entry does not fail startup: image update checks refuse to run and every check reports the error until the variable is fixed.
-
-#### Scheduled image update refresher
-
-A server-side refresher re-checks every stack image against its registry on a schedule and persists the result in `image_update_checks` (one row per host, stack, and image), so the stacks panel shows update state without waiting for a live registry call. The interval comes from `IMAGE_UPDATE_REFRESH_INTERVAL_MS` in `.env` (milliseconds, default `43200000` = 12 hours). The schedule is wall-clock anchored to the newest `checked_at`, so server restarts do not reset it, and a boot with stale rows runs one catch-up check; a boot whose startup fails retries with backoff instead of staying down. A malformed value makes the refresher fail at startup, and panel reads fall back to the default interval. When a check fails, the row keeps its last known good tags and only the error columns move.
+Leave `COMPOSE_PROFILES` as it is. It has no effect on the `dev:local:*` scripts, because they pass `--profile management --profile oidc` explicitly. To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
 
 ### Step 2: Start the Dev Stack
 
@@ -118,6 +85,8 @@ The last part of `dev:local:up` is the seeder, a script that creates test users 
 - **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
 - **Pocket ID and its seeder**: a local login server (OIDC provider) with test users and one-time login links, described in [Local OIDC Development](dev-oidc.md). They turn login on in the app
 
+The worker never connects to Docker directly. It gets the stats from the agent, and the agent reaches Docker through the socket proxy. You don't have to open a port for Docker.
+
 To sign in:
 
 1. Open the file `data/dev-oidc-logins.txt` (see [Output files](dev-oidc.md#output-files)), and open the `dev-admin` link from it in your browser.
@@ -129,25 +98,7 @@ Each link works only once. To get new links, run `bun run dev:local:seed`.
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
-The stacks feature uses an in-app git repo to store Docker Compose files. In this step you [clone it and add some sample containers](#clone-the-stacks-repo-and-add-a-stack), so the dashboard has data to display.
-
-**Docker monitoring:** The local compose file seeds a localhost agent (via `HOMELAB_DEV_SEED=true`, which generates a dev Ed25519 keypair and writes the public JWK to `data/dev-agent-pubkey.json` for the agent to read) that reaches Docker through a socket proxy on the internal `agent-internal` network. The worker subscribes to the agent's SSE streams; it does not connect to Docker directly. No host port is needed for the Docker socket.
-
-#### Rotating the Dev Agent Keypair
-
-Development-only. Self-hosters follow the procedure in [self-hosting/README.md](../self-hosting/README.md#rotating-a-host-keypair) instead: they edit the agent's `AGENT_TRUSTED_PUBKEY` env var on the host machine, not a file inside this repo.
-
-Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
-
-```bash
-rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
-docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
-docker restart hlm-agent homelab-worker-local
-```
-
-This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them. The host name must equal the agent's `AGENT_HOST_NAME`, and the agent reads the pubkey file through `AGENT_TRUSTED_PUBKEY_FILE` and its mount, so change those in [`docker-compose.local.yml`](../docker-compose.local.yml) to match.
-
-#### Clone the Stacks Repo and Add a Stack
+The stacks feature uses an in-app git repo to store Docker Compose files. In this step you clone it and add some sample containers, so the dashboard has data to display.
 
 You need a Git token to clone the stacks repo. Sign in to the app as `dev-admin`, open **Settings**, find **Auth Management** and press **Generate Token**. Enter any label, press **Generate** and copy the token, because the app shows it only once.
 
@@ -242,6 +193,47 @@ bun run dev:local:logs:pocketid # Pocket ID logs only
 
 If you started the sample containers without the app ([Step 3](#step-3-add-sample-containers-via-the-stacks-repo)), stop them with `docker compose -f ~/stacks/samples/docker-compose.yml down`.
 
+### Rotating the Dev Agent Keypair
+
+You don't need this for the first setup. It is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
+
+To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`, and the worker still uses the key it loaded at startup. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart both:
+
+```bash
+rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
+docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
+docker restart hlm-agent homelab-worker-local
+```
+
+These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), key file `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and `homelab` as Postgres user and database. If you changed one of them in `.env`, change the commands too. Two of them must also match [`docker-compose.local.yml`](../docker-compose.local.yml):
+
+- `DEV_HOST_NAME` must equal the agent's `AGENT_HOST_NAME`.
+- If you moved the key file, change the agent's `AGENT_TRUSTED_PUBKEY_FILE` and the volume that holds the file.
+
+### Image Update Checks
+
+You don't need this for the first setup. A stack is a Docker Compose file that the app manages. The app checks whether newer images exist for your stacks.
+
+#### Extra registries for image update checks
+
+The app only asks these registries: docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io. To check images from another registry, add its hostname to `IMAGE_UPDATE_EXTRA_REGISTRIES` in `.env`. Separate several hostnames with commas. A port is optional:
+
+```env
+IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"
+```
+
+Each registry must answer over HTTPS. If an entry is not a valid hostname, the app still starts, but no image update check runs. Every check shows the error until you fix the variable.
+
+#### Scheduled image update refresher
+
+The server checks every stack image on a schedule and stores the results in the `image_update_checks` table. The stacks panel reads the stored results, so it doesn't have to wait for a registry.
+
+- `IMAGE_UPDATE_REFRESH_INTERVAL_MS` in `.env` sets the time between checks in milliseconds. The default is `43200000` (12 hours).
+- A server restart does not reset the schedule. The next check runs one interval after the newest stored result. If a stored result is older than the interval, the server checks once at startup.
+- If the scheduled checks can't start, the server keeps trying, with a longer wait each time.
+- If the value is not valid, the scheduled checks don't run. The stacks panel still works and uses the default interval.
+- If a check fails, the last good result stays and the error is stored next to it.
+
 ---
 
 ## Git Stacks Repository
@@ -254,13 +246,22 @@ Stack compose files are stored in an in-app bare git repo served at `http://loca
 
 ### Manual (No Docker)
 
-Requires an external TimescaleDB instance:
+This runs the web app and the worker without Docker. You need your own PostgreSQL 16 server with the [TimescaleDB](https://github.com/timescale/timescaledb) extension. Do the [Environment Setup](#environment-setup) first. Then set these values in `.env`:
+
+- `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`: the address and login of your database. The database must exist, and the user must be allowed to create the extension in it.
+- `MASTER_KEY`: a new key, see [Step 1](#step-1-configure-env).
 
 ```bash
 bun run setup           # Installs homelab-manager and agent
-bun dev                 # Start dev server (port 3000)
-bun worker              # Start background worker (separate terminal)
+
+# Terminal 1: Start the worker first. It also creates the database tables
+bun worker
+
+# Terminal 2: Run the web app on port 3000
+bun dev
 ```
+
+Login is off, because `.env.example` sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page.
 
 ---
 
