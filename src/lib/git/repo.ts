@@ -63,56 +63,40 @@ export interface FileEntry {
 
 export interface CommitPlan {
   files: FileEntry[];
-  /** Paths to remove from the tree in this commit (e.g. deleting a stack directory). */
+  /** Files or folders to remove in this commit. With a trailing slash, only a folder is removed. */
   filesToDelete?: string[];
   message: string;
   author: { name: string; email: string };
 }
 
-/** Runs inside the repo lock with a HEAD snapshot, guaranteeing mutations derive from current state, not a stale pre-lock read. */
-export type CommitCallback = (
-  existingFiles: ReadonlyMap<string, string>,
-) => Promise<CommitPlan> | CommitPlan;
+/** Reads a file as HEAD has it, or returns undefined when HEAD has no such file. */
+type ReadHeadFile = (path: string) => Promise<string | undefined>;
 
-/**
- * Commit files to a bare repository. The callback receives a snapshot of
- * HEAD's tree and returns the commit plan. The caller holds the repo lock.
- *
- * Note: This reads the entire existing tree into memory to overlay new files.
- * This is acceptable for v1 since repos only contain small compose files and manifests.
- * For optimization later, compare blob OIDs instead of reading content to skip unchanged files.
- */
+/** Runs inside the repo lock and reads from HEAD, guaranteeing mutations derive from current state, not a stale pre-lock read. */
+export type CommitCallback = (readHeadFile: ReadHeadFile) => Promise<CommitPlan> | CommitPlan;
+
+/** Commit files to a bare repository. The caller holds the repo lock. */
 export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
-  const existingFiles = new Map<string, string>();
   const parentCommit = await resolveHead(repoPath);
 
-  if (parentCommit) {
-    const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: parentCommit });
-    const snapshot = await readTreeRecursive(repoPath, tree, '');
-    for (const [k, v] of snapshot) existingFiles.set(k, v);
-  }
-
-  const { files, filesToDelete, message, author } = await callback(existingFiles);
-
-  for (const file of files) {
-    existingFiles.set(file.path, file.content);
-  }
-
-  if (filesToDelete) {
-    for (const deletePath of filesToDelete) {
-      const normalized = deletePath.replace(/^\/+|\/+$/g, '');
-      if (!normalized) continue;
-      existingFiles.delete(normalized);
-      const dirPrefix = `${normalized}/`;
-      for (const key of Array.from(existingFiles.keys())) {
-        if (key.startsWith(dirPrefix)) {
-          existingFiles.delete(key);
-        }
-      }
+  const { files, filesToDelete, message, author } = await callback(async (path) => {
+    if (!parentCommit) return undefined;
+    try {
+      return await readFileFromRepo(repoPath, path, parentCommit);
+    } catch (err) {
+      if (err instanceof FileNotFoundError) return undefined;
+      throw err;
     }
+  });
+
+  const changes: TreeChanges = new Map();
+  for (const path of filesToDelete ?? []) changes.set(path, null);
+  for (const { path, content } of files) {
+    changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const treeOid = await buildTree(repoPath, existingFiles);
+  const treeOid = (await changeTree(repoPath, parentCommit, changes))
+    ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
 
   const commitOid = await git.writeCommit({
     fs,
@@ -207,31 +191,6 @@ export async function listFilesInRepo(
   return allFiles;
 }
 
-/** Recursively read all files from a tree into a Map<path, content>. */
-async function readTreeRecursive(
-  repoPath: string,
-  tree: TreeEntry[],
-  prefix: string,
-): Promise<Map<string, string>> {
-  const files = new Map<string, string>();
-
-  for (const entry of tree) {
-    const fullPath = prefix ? `${prefix}/${entry.path}` : entry.path;
-    if (entry.type === 'blob') {
-      const { blob } = await git.readBlob({ fs, gitdir: repoPath, oid: entry.oid });
-      files.set(fullPath, new TextDecoder().decode(blob));
-    } else if (entry.type === 'tree') {
-      const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-      const subFiles = await readTreeRecursive(repoPath, subtree.tree, fullPath);
-      for (const [k, v] of subFiles) {
-        files.set(k, v);
-      }
-    }
-  }
-
-  return files;
-}
-
 /** Recursively collect file paths from a tree. */
 async function collectFilePaths(
   repoPath: string,
@@ -254,60 +213,59 @@ async function collectFilePaths(
   return paths;
 }
 
-/** Build a git tree object from a flat map of file paths to contents. */
-async function buildTree(
+/** The new blob for each path, or null to remove it. An empty path stands for the whole folder. */
+type TreeChanges = Map<string, string | null>;
+
+/**
+ * Writes a tree with the changes and returns its oid, or null when nothing is left in it.
+ * Every other entry keeps its oid and mode, and folders without a change are not read.
+ */
+async function changeTree(
   repoPath: string,
-  files: Map<string, string>,
-): Promise<string> {
-  // Group files by top-level directory or filename
-  const entries = new Map<string, Map<string, string> | string>();
+  oid: string | null,
+  changes: TreeChanges,
+  prefix = '',
+): Promise<string | null> {
+  const { tree } = oid ? await git.readTree({ fs, gitdir: repoPath, oid }) : { tree: [] };
+  const entries = new Map(tree.map((entry) => [entry.path, entry]));
+  const folders = new Map<string, TreeChanges>();
 
-  for (const [filePath, content] of files) {
-    const parts = filePath.split('/');
-    if (parts.length === 1) {
-      entries.set(parts[0], content);
+  for (const [path, blob] of changes) {
+    const slash = path.indexOf('/');
+    if (slash !== -1) {
+      const folder = path.slice(0, slash);
+      const inFolder: TreeChanges = folders.get(folder) ?? new Map<string, string | null>();
+      folders.set(folder, inFolder.set(path.slice(slash + 1), blob));
+    } else if (path === '') {
+      entries.clear();
+    } else if (blob === null) {
+      entries.delete(path);
     } else {
-      const dir = parts[0];
-      const rest = parts.slice(1).join('/');
-      if (!entries.has(dir)) {
-        entries.set(dir, new Map());
-      }
-      (entries.get(dir) as Map<string, string>).set(rest, content);
+      const existing = entries.get(path);
+      if (existing && existing.type !== 'blob') throw new Error(wrongEntryTypeMessage(prefix + path, 'file'));
+      // Text saved with a symbolic link's mode would become the link's target.
+      const mode = existing?.mode === '100755' ? '100755' : '100644';
+      entries.set(path, { path, oid: blob, mode, type: 'blob' });
     }
   }
 
-  // Build tree entries
-  const treeEntries: { mode: string; path: string; oid: string }[] = [];
-
-  for (const [name, value] of entries) {
-    if (typeof value === 'string') {
-      // Write blob
-      const oid = await git.writeBlob({
-        fs,
-        gitdir: repoPath,
-        blob: new TextEncoder().encode(value),
-      });
-      treeEntries.push({ mode: '100644', path: name, oid });
-    } else {
-      // Recurse into subdirectory
-      const subtreeOid = await buildTree(repoPath, value);
-      treeEntries.push({ mode: '040000', path: name, oid: subtreeOid });
+  for (const [path, folderChanges] of folders) {
+    const existing = entries.get(path);
+    if (existing && existing.type !== 'tree') {
+      if ([...folderChanges.values()].every((blob) => blob === null)) continue;
+      throw new Error(wrongEntryTypeMessage(prefix + path, 'folder'));
     }
+    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${path}/`);
+    if (folderOid) entries.set(path, { path, oid: folderOid, mode: '040000', type: 'tree' });
+    else entries.delete(path);
   }
 
-  // Sort entries by name (git requirement)
-  treeEntries.sort((a, b) => a.path.localeCompare(b.path));
+  if (entries.size === 0) return null;
+  return await git.writeTree({ fs, gitdir: repoPath, tree: [...entries.values()] });
+}
 
-  return await git.writeTree({
-    fs,
-    gitdir: repoPath,
-    tree: treeEntries.map((e) => ({
-      mode: e.mode,
-      path: e.path,
-      oid: e.oid,
-      type: e.mode === '040000' ? ('tree' as const) : ('blob' as const),
-    })),
-  });
+function wrongEntryTypeMessage(path: string, expected: 'file' | 'folder'): string {
+  return `"${path}" in the stacks repository is not a ${expected}. Rename or remove it with git, then try again.`;
 }
 
 export interface LogEntry {

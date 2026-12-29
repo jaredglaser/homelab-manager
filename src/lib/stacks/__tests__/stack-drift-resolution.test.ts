@@ -8,7 +8,9 @@ import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
+import { updateManifest } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
+import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
@@ -33,6 +35,7 @@ mockStacksRepositoryRecord();
 mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/lib/database/repositories/deploy-repository', (real) => ({ ...real, 
   DeployRepository: class {
     getLatestDeployPerStack = () => Promise.resolve(latestDeploys);
+    hasActiveDeployForStack = () => Promise.resolve(false);
   },
 }));
 
@@ -164,6 +167,36 @@ describe('resolveStackDriftItem', () => {
   async function recoveryFiles(): Promise<string[]> {
     return (await listFilesInRepo(repoPath)).filter((path) => path.startsWith('.drift-recovery/'));
   }
+
+  describe('a commit leaves the files it does not change alone', () => {
+    const PLEX_COMPOSE = composePath('plex');
+    const GRAFANA_COMPOSE = composePath('grafana');
+
+    async function resolveGrafana(resolution: 'trust_agent' | 'remove'): Promise<void> {
+      inventory = [{ name: 'grafana', hasComposeFile: true, composeHash: await hashOf(AGENT_COMPOSE) }];
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+      await resolveStackDriftItem({ host: 'alpha', stack: 'grafana', kind: 'untracked', resolution });
+    }
+
+    test.each<[string, () => Promise<unknown>, (path: string) => boolean]>([
+      ['new stack', async () => await (await import('@/lib/stacks/stack-service')).createStackInRepo('grafana', 'alpha', false), (path) => [MANIFEST, GRAFANA_COMPOSE].includes(path)],
+      ['save', async () => await (await import('@/lib/stacks/stack-service')).saveStackComposeFile('plex', AGENT_COMPOSE), (path) => path === PLEX_COMPOSE],
+      ['settings', async () => await updateManifest({ stackName: 'plex', host: 'alpha', autoDeploy: true, author: { name: 'test', email: 'test@test.com' } }), (path) => path === MANIFEST],
+      ['delete', async () => await (await import('@/lib/stacks/stack-service')).deleteStackFromRepo('plex', false), (path) => path === MANIFEST || path.startsWith('plex/')],
+      ['Adopt into repo', () => resolveGrafana('trust_agent'), (path) => [MANIFEST, GRAFANA_COMPOSE].includes(path)],
+      ['archive before a drift is resolved', () => resolveGrafana('remove'), (path) => path.startsWith('.drift-recovery/alpha/grafana/')],
+    ])('%s', async (_name, commit, isExpectedChange) => {
+      seedForeignFiles(repoPath, ['', 'plex', 'plex/deep/er', 'other/deep', '.drift-recovery/alpha/old']);
+      const before = headEntries(repoPath);
+
+      await commit();
+
+      const after = headEntries(repoPath);
+      const changed = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
+      expect(changed.length).toBeGreaterThan(0);
+      expect(changed.filter((path) => !isExpectedChange(path))).toEqual([]);
+    });
+  });
 
   describe('ghost drift', () => {
     beforeEach(() => {

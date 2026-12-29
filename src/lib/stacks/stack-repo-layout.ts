@@ -1,6 +1,6 @@
 /**
  * Owns the stack git-repo layout: where a stack's compose file lives, what the
- * manifest is called, which files belong to a stack, how the manifest is
+ * manifest is called, which folder holds a stack's files, how the manifest is
  * serialized, and the single implementation of "remove a stack from the
  * manifest and delete its files". A layout change (renaming the compose file,
  * moving to nested dirs) should only ever require editing this file.
@@ -46,12 +46,6 @@ export function driftRecoveryPath(host: string, stackName: string, capturedAt: s
   return `${DRIFT_RECOVERY_DIR}/${safeHost}/${safeStackName}/${safeTimestamp}-docker-compose.yml`;
 }
 
-/** Filter a set of repo paths down to the ones that belong to a stack, for deletion. */
-export function stackFiles(existingPaths: Iterable<string>, stackName: string): string[] {
-  const prefix = stackDirPrefix(stackName);
-  return Array.from(existingPaths).filter((path) => path.startsWith(prefix));
-}
-
 /**
  * The one yaml.dump call for manifest serialization. Sorted keys keep the diff
  * of a single-stack change to a single line instead of reordering the whole file.
@@ -95,8 +89,8 @@ function compareKeys(a: string, b: string): number {
  * by the startup-recovery orphan sweep).
  */
 export function removeStackFromManifest(stackName: string): CommitCallback {
-  return (existingFiles) => {
-    const manifestContent = existingFiles.get(MANIFEST);
+  return async (readHeadFile) => {
+    const manifestContent = await readHeadFile(MANIFEST);
     if (manifestContent === undefined) {
       throw new Error(`${MANIFEST} not found in repo`);
     }
@@ -108,7 +102,7 @@ export function removeStackFromManifest(stackName: string): CommitCallback {
 
     return {
       files: [{ path: MANIFEST, content: serializeManifest(manifest) }],
-      filesToDelete: stackFiles(existingFiles.keys(), stackName),
+      filesToDelete: [stackDirPrefix(stackName)],
       message: `Remove stack: ${stackName}`,
       author: SYSTEM_AUTHOR,
     };

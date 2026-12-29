@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
+import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
   initBareRepo,
@@ -241,12 +242,12 @@ describe('commitFiles callback', () => {
     // then serialized their pre-built plans, clobbering each other's manifest entries
     // while the compose files survived as orphans.
     // With the callback-inside-lock pattern, the second caller sees the first's
-    // committed manifest via existingFiles and merges its entry on top.
+    // committed manifest via readHeadFile and merges its entry on top.
     const author = { name: 'test', email: 'test@test.com' };
 
     function addStackCallback(stackName: string, host: string) {
-      return (existingFiles: ReadonlyMap<string, string>) => {
-        const current = existingFiles.get('manifest.yaml') ?? 'stacks: {}\n';
+      return async (readHeadFile: (path: string) => Promise<string | undefined>) => {
+        const current = (await readHeadFile('manifest.yaml')) ?? 'stacks: {}\n';
         const parsed = (yaml.load(current) as { stacks?: Record<string, unknown> } | null) ?? { stacks: {} };
         parsed.stacks = { ...(parsed.stacks ?? {}), [stackName]: { host, autoDeploy: true } };
         const updated = yaml.dump(parsed, { indent: 2 });
@@ -280,7 +281,7 @@ describe('commitFiles callback', () => {
     expect(betaCompose).toContain('beta compose');
   });
 
-  it('passes a snapshot of existing HEAD files into the callback', async () => {
+  it('lets the callback read a file as HEAD has it', async () => {
     await commitFiles(repoPath, () => ({
       files: [{ path: 'seed.txt', content: 'initial' }],
       message: 'seed',
@@ -288,8 +289,8 @@ describe('commitFiles callback', () => {
     }));
 
     let observedInsideCallback: string | undefined;
-    await commitFiles(repoPath, (existingFiles) => {
-      observedInsideCallback = existingFiles.get('seed.txt');
+    await commitFiles(repoPath, async (readHeadFile) => {
+      observedInsideCallback = await readHeadFile('seed.txt');
       return {
         files: [{ path: 'seed.txt', content: 'updated' }],
         message: 'update',
@@ -300,17 +301,30 @@ describe('commitFiles callback', () => {
     expect(observedInsideCallback).toBe('initial');
   });
 
-  it('passes an empty map to the callback on the first commit', async () => {
-    let observedSize = -1;
-    await commitFiles(repoPath, (existingFiles) => {
-      observedSize = existingFiles.size;
-      return {
-        files: [{ path: 'first.txt', content: 'hi' }],
-        message: 'first',
-        author: { name: 'test', email: 'test@test.com' },
-      };
-    });
-    expect(observedSize).toBe(0);
+  it('reads undefined for a file that HEAD does not have, also before the first commit', async () => {
+    const observed: (string | undefined)[] = [];
+    for (const name of ['first.txt', 'second.txt']) {
+      await commitFiles(repoPath, async (readHeadFile) => {
+        observed.push(await readHeadFile(name));
+        return { files: [{ path: name, content: 'hi' }], message: name, author: { name: 'test', email: 'test@test.com' } };
+      });
+    }
+    expect(observed).toEqual([undefined, undefined]);
+    expect(await listFilesInRepo(repoPath)).toEqual(['first.txt', 'second.txt']);
+  });
+
+  it('fails when a file of HEAD cannot be read, instead of taking it as missing', async () => {
+    const author = { name: 'test', email: 'test@test.com' };
+    await commitFiles(repoPath, () => ({ files: [{ path: 'seed.txt', content: 'v1' }], message: 'seed', author }));
+    const seedOid = headEntries(repoPath).get('seed.txt')!.split(' ')[1];
+    rmSync(join(repoPath, 'objects', seedOid.slice(0, 2), seedOid.slice(2)));
+
+    const attempt = commitFiles(repoPath, async (readHeadFile) => ({
+      files: [{ path: 'copy.txt', content: (await readHeadFile('seed.txt')) ?? 'missing' }], message: 'copy', author,
+    }));
+
+    expect(await attempt.catch((err: unknown) => err)).toBeInstanceOf(Error);
+    expect(await getLog(repoPath, 10)).toHaveLength(1);
   });
 
   it('propagates errors thrown from the callback without writing a commit', async () => {
@@ -328,5 +342,83 @@ describe('commitFiles callback', () => {
 
     const log = await getLog(repoPath, 10);
     expect(log).toHaveLength(1);
+  });
+});
+
+describe('commitFiles next to files it does not change', () => {
+  const author = { name: 'test', email: 'test@test.com' };
+  let testDir: string;
+  let repoPath: string;
+  let before: Map<string, string>;
+
+  beforeEach(async () => {
+    testDir = mkdtempSync(join(getTestTmpDir(), 'git-foreign-'));
+    repoPath = join(testDir, 'test.git');
+    await initBareRepo(repoPath);
+    seedForeignFiles(repoPath, ['', 'plex', 'other', 'other/deep/er'], { 'plex/docker-compose.yml': '100755' });
+    before = headEntries(repoPath);
+  });
+
+  afterEach(() => {
+    rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it('keeps the content and mode of every other entry, at every depth', async () => {
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/new/file.txt', content: 'new' }], message: 'add', author }));
+
+    const after = headEntries(repoPath);
+    expect(after.get('plex/new/file.txt')).toStartWith('100644 ');
+    after.delete('plex/new/file.txt');
+    expect(after).toEqual(before);
+  });
+
+  it('keeps an executable file executable when it changes it', async () => {
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }], message: 'change', author }));
+
+    expect(headEntries(repoPath).get('plex/docker-compose.yml')).toStartWith('100755 ');
+    expect(await readFileFromRepo(repoPath, 'plex/docker-compose.yml')).toBe('changed');
+  });
+
+  it('saves text over a symbolic link as a normal file', async () => {
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/link', content: 'services: {}' }], message: 'change', author }));
+
+    expect(headEntries(repoPath).get('plex/link')).toStartWith('100644 ');
+    expect(await readFileFromRepo(repoPath, 'plex/link')).toBe('services: {}');
+  });
+
+  it('removes a folder with everything in it, and the parent folders that become empty', async () => {
+    await commitFiles(repoPath, () => ({ files: [{ path: 'a/b/c.txt', content: 'x' }], message: 'add', author }));
+    await commitFiles(repoPath, () => ({ files: [], filesToDelete: ['a/b/c.txt', 'plex/'], message: 'delete', author }));
+
+    expect(headEntries(repoPath)).toEqual(new Map([...before].filter(([path]) => !path.startsWith('plex/'))));
+    const root = Bun.spawnSync(['git', '--git-dir', repoPath, 'ls-tree', '--name-only', 'HEAD']).stdout.toString();
+    expect(root.trim().split('\n')).not.toContain('a');
+  });
+
+  it('leaves a submodule and a file alone when asked to remove a folder of that name', async () => {
+    await commitFiles(repoPath, () => ({ files: [], filesToDelete: ['vendor/', 'run.sh/'], message: 'delete', author }));
+
+    expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it.each([
+    ['vendor/docker-compose.yml', '"vendor" in the stacks repository is not a folder. Rename or remove it with git, then try again.'],
+    ['other/link/a/b.txt', '"other/link" in the stacks repository is not a folder. Rename or remove it with git, then try again.'],
+    ['other/vendor', '"other/vendor" in the stacks repository is not a file. Rename or remove it with git, then try again.'],
+    ['other/deep', '"other/deep" in the stacks repository is not a file. Rename or remove it with git, then try again.'],
+  ])('refuses to write %s over something else', async (path, message) => {
+    const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
+
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ message });
+    expect(headEntries(repoPath)).toEqual(before);
+  });
+
+  it('commits an empty tree when the last file is removed', async () => {
+    const emptied = join(testDir, 'emptied.git');
+    await initBareRepo(emptied);
+    await commitFiles(emptied, () => ({ files: [{ path: 'a/b.txt', content: 'x' }], message: 'add', author }));
+    await commitFiles(emptied, () => ({ files: [], filesToDelete: ['a/b.txt'], message: 'delete', author }));
+
+    expect(await listFilesInRepo(emptied)).toEqual([]);
   });
 });

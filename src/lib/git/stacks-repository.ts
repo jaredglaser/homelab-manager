@@ -38,10 +38,12 @@ export async function changeStacksRepository<T>(change: (repoPath: string, recor
 
 export async function commitToStacksRepository(callback: CommitCallback): Promise<string> {
   return await changeStacksRepository(async (repoPath, recordedId) => {
-    const commitSha = await commitFiles(repoPath, callback);
-    // isomorphic-git creates missing folders, so a commit into an empty mount point reports success.
-    await requireRepository(repoPath, recordedId);
-    return commitSha;
+    try {
+      return await commitFiles(repoPath, callback);
+    } finally {
+      // Storage that went away can also look like success, because isomorphic-git creates missing folders.
+      await requireRepository(repoPath, recordedId);
+    }
   });
 }
 
