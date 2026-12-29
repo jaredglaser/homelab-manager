@@ -153,7 +153,7 @@ git commit -m "Add sample containers stack"
 git push
 ```
 
-The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, point at **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Before this first deploy, the **Stacks** page warns that the agent inventory looks wrong. That is normal, because the agent has no stacks yet.
+The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, hover over **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Before this first deploy, the **Stacks** page warns that the agent inventory looks wrong. That is normal, because the agent has no stacks yet.
 
 If you don't want to deploy the stack from the app, don't press **Approve**. Start the containers directly instead:
 
