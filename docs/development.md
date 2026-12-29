@@ -82,7 +82,7 @@ The last part of `dev:local:up` is the seeder, a script that creates test users 
 - **PostgreSQL**: database
 - **Worker**: background stats collector (generates a dev Ed25519 keypair for `localhost` on first run via `HOMELAB_DEV_SEED=true`)
 - **Socket proxy**: safe Docker API access
-- **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
+- **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`). It uses plain HTTP on purpose, see [Agent TLS](architecture.md#agent-tls)
 - **Pocket ID and its seeder**: a local login server (OIDC provider) with test users and one-time login links, described in [Local OIDC Development](dev-oidc.md). They turn login on in the app
 
 The worker never connects to Docker directly. It gets the stats from the agent, and the agent reaches Docker through the socket proxy.
@@ -200,30 +200,6 @@ These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), 
 
 - `DEV_HOST_NAME` must equal the agent's `AGENT_HOST_NAME`.
 - If you moved the key file, change the agent's `AGENT_TRUSTED_PUBKEY_FILE` and the volume that holds the file.
-
-### Image Update Checks
-
-A stack is a Docker Compose file that the app manages. The app checks whether newer images exist for your stacks.
-
-#### Extra registries for image update checks
-
-The app only asks these registries: docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io. To check images from another registry, add its hostname to `IMAGE_UPDATE_EXTRA_REGISTRIES` in `.env`. Separate several hostnames with commas. A port is optional:
-
-```env
-IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"
-```
-
-Each registry must answer over HTTPS. If an entry is not a valid hostname, the app still starts, but no image update check runs. Every check shows the error until you fix the variable.
-
-#### Scheduled image update refresher
-
-The server checks every stack image on a schedule and stores the results in the `image_update_checks` table. The stacks panel reads the stored results, so it doesn't have to wait for a registry.
-
-- `IMAGE_UPDATE_REFRESH_INTERVAL_MS` in `.env` sets the time between checks in milliseconds. The default is `43200000` (12 hours).
-- A server restart does not reset the schedule. The next check runs one interval after the newest stored result. If a stored result is older than the interval, the server checks once at startup.
-- If the scheduled checks can't start, the server keeps trying, with a longer wait each time.
-- If the value is not valid, the scheduled checks don't run. The stacks panel still works and uses the default interval.
-- If a check fails, the last good result stays and the error is stored next to it.
 
 ---
 
@@ -385,40 +361,6 @@ bun run typecheck:all       # Both
 ```bash
 bun run build           # Production build (runs typecheck first)
 ```
-
-## TLS Setup (Agent Communication)
-
-The manager provisions a per-host self-signed certificate automatically. It asks
-for a single-use nonce (`GET /tls/challenge`), signs that nonce together with the
-host name and the SAN list using the host key, and posts the signature to
-`POST /tls/enroll`, where the agent verifies it against its trusted public key and
-generates the keypair itself. The manager pins the returned public certificate as
-the trust anchor for that host and rewrites the host's agent URL to https. The
-handshake carries no bearer token, because for a host with no certificate it runs
-over plain HTTP, where a token would be readable and replayable by any observer. The wizard-generated agent stack sets `TLS_CERT_PATH` and
-`TLS_KEY_PATH` to the certificate files under the stacks mount, and the agent
-serves HTTPS with them. Use Rotate TLS on the host's row on the Hosts page to
-rotate a certificate.
-
-Without a readable certificate the agent serves plain HTTP with a warning in its
-logs, so the manager can reach it to enroll one. In that state the plain-HTTP
-surface is restricted to `/health`, `/auth/verify`, `/tls/challenge` and
-`/tls/enroll`, and every other endpoint is refused (`403` for an authenticated
-request, `401` otherwise), because over plaintext the bearer-token auth is
-defeated by any network observer. An agent with no readable certificate serves that surface
-whether it is a first boot or a host whose certificates were removed, so the
-manager can enroll a replacement. A half-configured pair, one of
-`TLS_CERT_PATH`/`TLS_KEY_PATH` without the other, stops the agent at startup.
-
-Agents with no `TLS_CERT_PATH`/`TLS_KEY_PATH` at all keep the full API over
-plain HTTP, which is the intentional development setup (the dev compose does
-not set the TLS paths), and the worker only talks to such agents when
-`WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
-
-If the manager loses its pinned certificate record, enrollment over the existing
-https URL cannot succeed, because the manager cannot verify the agent it is
-enrolling with. The recovery steps are in the Self-Hosting Guide:
-[Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
 
 ## Editor Setup (Zed)
 
