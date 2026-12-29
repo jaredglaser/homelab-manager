@@ -38,7 +38,7 @@ cp .env.example ~/.config/homelab-manager/.env
 ln -s ~/.config/homelab-manager/.env .env
 ```
 
-If you can't create a symbolic link, use a hard link (`ln` without `-s`). Some editors, and `sed -i`, save a file by replacing it with a new one. That breaks a hard link, and `bun dev` keeps reading the old copy. After such an edit, link the file again with `ln -f ~/.config/homelab-manager/.env .env`.
+If you can't create a symbolic link, use a hard link (`ln` without `-s`). Then always edit `~/.config/homelab-manager/.env`, not the `.env` in the project root. Some editors, and `sed -i`, save a file by replacing it with a new one. That breaks a hard link, and `bun dev` keeps reading the old copy. After such an edit, link the file again with `ln -f ~/.config/homelab-manager/.env .env`, which replaces the `.env` in the project root.
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
@@ -105,11 +105,11 @@ bun run setup              # Installs homelab-manager and agent
 # Terminal 1: Start all Docker services
 bun run dev:local:up
 
-# Terminal 2: Run web app locally with HMR
+# Terminal 2: When dev:local:up has ended, run the web app locally with HMR
 bun dev
 ```
 
-Wait until `dev:local:up` ends before you start `bun dev`. Its last part is the seeder, a script that creates test users in Pocket ID, the local login server. If the seeder fails, the whole command fails. Fix the problem it reports, then run only the seeder again with `bun run dev:local:seed`.
+The last part of `dev:local:up` is the seeder, a script that creates test users in Pocket ID, the local login server. If the seeder fails, the whole command fails. Fix the problem it reports, then run only the seeder again with `bun run dev:local:seed`.
 
 `dev:local:up` starts:
 - **PostgreSQL**: database
@@ -185,7 +185,7 @@ services:
 EOF
 ```
 
-Open `manifest.yaml` (see [Manifest Format](git-stacks-repo.md#manifest-format)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. A stack that is not in this file disappears from the app.
+Open `manifest.yaml` (see [Manifest Format](git-stacks-repo.md#manifest-format)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. If you remove one, the app no longer manages it, but its containers keep running.
 
 ```yaml
 stacks:
@@ -204,7 +204,7 @@ git push
 
 The stack should now appear on the **Stacks** tab. Its containers don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, open the stack, go to **Deploys** and press **Approve**.
 
-You can also start the containers without the app:
+If you don't want to deploy the stack from the app, don't press **Approve**. Start the containers directly instead:
 
 ```bash
 docker compose -f ~/stacks/samples/docker-compose.yml up -d
