@@ -47,8 +47,9 @@ export type DataTableProps<TRow extends RowData> = {
   /** Number of rows to render beyond the visible area (default: 10) */
   overscan?: number;
 
-  /** Show column headers (default: true). Set false for a table in another table's detail panel whose rows stand
-   *  under that table's headers: it then also takes over that table's visible columns and column widths. */
+  /** Show column headers (default: true). Set false for a nested table, one in another table's detail panel.
+   *  The outer table's headers then stand above the nested rows too, so the nested table copies the outer
+   *  table's visible columns and column widths. */
   showHeader?: boolean;
   /** Enable column sorting (default: true) */
   enableSorting?: boolean;
@@ -80,31 +81,39 @@ const DEFAULT_OVERSCAN = 20;
  * to avoid layout conflicts with `contain: layout style`. */
 const VIRTUALIZATION_THRESHOLD = 150;
 
-/** Sparklines show only if the outermost table is at least this many pixels wide. It decides for the tables inside it too. */
+/** A table narrower than this many pixels shows no sparklines. At this width, six metric columns with sparklines leave 348 px for the name. */
 export const SPARKLINE_MIN_WIDTH = 1428;
 
+type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, unknown>;
+
 /**
- * Build a CSS grid-template-columns string from visible TanStack Table columns.
- * Uses column meta.flex if available (name column: 'minmax(200px, 1fr)').
- * Metric columns store two sizes in meta: sizeFull (with sparklines) and sizeCompact
- * (without).
+ * The smallest width of a column in pixels, and whether the column grows into free space.
+ * A column with `meta.minWidth` grows. Metric columns have a fixed width instead: `meta.sizeFull`
+ * with sparklines, `meta.sizeCompact` without.
  */
-function buildGridTemplate<TRow extends RowData>(
-  columns: Column<typeof dataTableFeatures, TRow, unknown>[],
-  sparklinesVisible: boolean,
-): string {
+function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, sparklinesVisible: boolean): { least: number; grows: boolean } {
+  const meta = col.columnDef.meta as {
+    minWidth?: number;
+    sizeCompact?: number;
+    sizeFull?: number;
+  } | undefined;
+  if (meta?.minWidth !== undefined) return { least: meta.minWidth, grows: true };
+  if (meta?.sizeCompact !== undefined && meta?.sizeFull !== undefined) {
+    return { least: sparklinesVisible ? meta.sizeFull : meta.sizeCompact, grows: false };
+  }
+  return { least: col.getSize(), grows: false };
+}
+
+function sparklinesFitIn<TRow extends RowData>(columns: TableColumn<TRow>[], tableWidth: number): boolean {
+  const neededWidth = columns.reduce((sum, col) => sum + columnWidth(col, true).least, 0);
+  return tableWidth >= Math.max(SPARKLINE_MIN_WIDTH, neededWidth);
+}
+
+function buildGridTemplate<TRow extends RowData>(columns: TableColumn<TRow>[], sparklinesVisible: boolean): string {
   return columns
     .map((col) => {
-      const meta = col.columnDef.meta as {
-        flex?: string;
-        sizeCompact?: number;
-        sizeFull?: number;
-      } | undefined;
-      if (meta?.flex) return meta.flex;
-      if (meta?.sizeCompact !== undefined && meta?.sizeFull !== undefined) {
-        return `${sparklinesVisible ? meta.sizeFull : meta.sizeCompact}px`;
-      }
-      return `${col.getSize()}px`;
+      const { least, grows } = columnWidth(col, sparklinesVisible);
+      return grows ? `minmax(${least}px, 1fr)` : `${least}px`;
     })
     .join(' ');
 }
@@ -168,11 +177,25 @@ export function DataTable<TRow extends RowData>({
     return () => observer.disconnect();
   }, [measuresItself]);
 
+  const attachScroller = useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el;
+    if (!el || !measuresItself) return;
+    // A row can be wider than the visible part of the table. The details of an opened container use this variable as their max width.
+    const observer = new ResizeObserver(([entry]) => {
+      el.style.setProperty('--table-visible-width', `${entry.contentRect.width}px`);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      scrollRef.current = null;
+    };
+  }, [measuresItself]);
+
   /**
    * On mobile, hide every metric column outside the active group. The "name" column
    * is in no group, so it stays visible.
    */
-  const groupVisibility = useMemo<ColumnVisibilityState>(() => {
+  const ownGroupVisibility = useMemo<ColumnVisibilityState>(() => {
     if (!isMobile || !metricGroups || metricGroups.length === 0) return ALL_GROUPS_VISIBLE;
 
     const activeGroup = metricGroups[activeMetricGroupIndex] ?? metricGroups[0];
@@ -189,15 +212,10 @@ export function DataTable<TRow extends RowData>({
     return hidden;
   }, [isMobile, metricGroups, activeMetricGroupIndex]);
 
-  const ownSparklinesFit = containerWidth >= SPARKLINE_MIN_WIDTH;
-  const layout = useMemo<DataTableLayout>(
-    () => inheritedLayout ?? { groupVisibility, sparklinesFit: ownSparklinesFit },
-    [inheritedLayout, groupVisibility, ownSparklinesFit],
-  );
-
+  const groupVisibility = inheritedLayout?.groupVisibility ?? ownGroupVisibility;
   const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(
-    () => ({ ...columnVisibility, ...layout.groupVisibility }),
-    [columnVisibility, layout.groupVisibility],
+    () => ({ ...columnVisibility, ...groupVisibility }),
+    [columnVisibility, groupVisibility],
   );
 
   const expanded = controlledExpanded ?? internalExpanded;
@@ -249,7 +267,9 @@ export function DataTable<TRow extends RowData>({
   const { rows } = table.getRowModel();
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
   const visibleColumns = table.getVisibleLeafColumns();
-  const sparklinesVisible = layout.sparklinesFit && showSparklines;
+  const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
+  const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit }), [groupVisibility, sparklinesFit]);
+  const sparklinesVisible = sparklinesFit && showSparklines;
   const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, sparklinesVisible), [visibleColumns, sparklinesVisible]);
 
   const defaultEstimateSize = useCallback(() => DEFAULT_ROW_HEIGHT, []);
@@ -293,8 +313,8 @@ export function DataTable<TRow extends RowData>({
 
       <DataTableLayoutContext value={layout}>
         {/* Scrollable container: header + body scroll horizontally together */}
-        <div ref={scrollRef} className={`overflow-y-auto overflow-x-auto flex-1 min-h-0 ${measuresItself ? '@container' : ''}`} style={{ scrollbarGutter: isVirtualized || maxHeight ? 'stable' : undefined, maxHeight: maxHeight ?? undefined }}>
-          {/* `content-visibility: auto` clips each row at the row's own width. Without this grid that is the visible width, and columns you scroll sideways to stay empty. */}
+        <div ref={attachScroller} className="overflow-y-auto overflow-x-auto flex-1 min-h-0" style={{ scrollbarGutter: (isVirtualized && measuresItself) || maxHeight ? 'stable' : undefined, maxHeight: maxHeight ?? undefined }}>
+          {/* This grid makes every row as wide as all its columns together. Without it, a row is as wide as the visible part of the table, and `content-visibility: auto` hides the cells that stick out, even after scrolling sideways. */}
           <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
             <div className="col-span-full min-w-0">
               {/* Sticky header: inside scroll container so it tracks horizontal scroll */}

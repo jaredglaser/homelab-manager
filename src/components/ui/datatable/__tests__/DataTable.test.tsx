@@ -18,7 +18,7 @@ const columns: ColumnDef<DataTableFeatures, TestRow, unknown>[] = [
     accessorKey: 'name',
     header: 'Name',
     size: 200,
-    meta: { flex: 'minmax(200px, 1fr)' },
+    meta: { minWidth: 200 },
   },
   {
     id: 'value',
@@ -358,7 +358,7 @@ describe('DataTable', () => {
     } as unknown as typeof ResizeObserver;
 
     const columnsWithGroups: typeof columns = [
-      { id: 'name', accessorKey: 'name', header: 'Name', size: 200, meta: { flex: 'minmax(200px, 1fr)' } },
+      { id: 'name', accessorKey: 'name', header: 'Name', size: 200, meta: { minWidth: 200 } },
       { id: 'cpu', accessorFn: () => 1, header: 'CPU', size: 100 },
       { id: 'memory', accessorFn: () => 2, header: 'Memory', size: 100 },
     ];
@@ -421,19 +421,19 @@ describe('DataTable', () => {
     expect(screen.getByText('Detail for Row 0')).toBeTruthy();
   });
 
-  it('uses meta.flex value in grid template for flex columns', () => {
+  it('gives a column with meta.minWidth the free space in the grid template', () => {
     const flexColumns: ColumnDef<DataTableFeatures, TestRow, unknown>[] = [
       {
         id: 'name',
         header: 'Name',
         cell: ({ row }) => row.original.name,
-        meta: { flex: 'minmax(200px, 1fr)' },
+        meta: { minWidth: 200 },
       },
       {
         id: 'value',
         header: 'Value',
         cell: ({ row }) => String(row.original.value),
-        // No meta.flex or meta.sizeCompact/sizeFull: falls through to col.getSize()px
+        // No meta.minWidth or meta.sizeCompact/sizeFull: falls through to col.getSize()px
         size: 100,
       },
     ];
@@ -549,7 +549,7 @@ describe('DataTable', () => {
         id: 'name',
         accessorKey: 'name',
         header: 'Name',
-        meta: { flex: 'minmax(200px, 1fr)' },
+        meta: { minWidth: 200 },
       },
       {
         id: 'metric',
@@ -636,6 +636,34 @@ describe('DataTable', () => {
         const style = getGridTemplate(container);
         expect(style).toContain(`${SIZE_FULL}px`);
         expect(style).not.toContain(`${SIZE_COMPACT}px`);
+      } finally {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+    });
+
+    it('uses sizeCompact while the columns with sparklines need more room than the table has', () => {
+      sparklines = true;
+      const originalResizeObserver = globalThis.ResizeObserver;
+      const sixMetrics = Array.from({ length: 6 }, (_, i) => ({ ...metricColumns[1], id: `metric${i}` }));
+      const wideColumns = [metricColumns[0], { id: 'status', header: 'Status', size: 150 }, ...sixMetrics];
+      const neededWidth = 200 + 150 + 6 * SIZE_FULL;
+      const templateAt = (width: number) => {
+        globalThis.ResizeObserver = class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe() {
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this);
+          }
+          unobserve() {}
+          disconnect() {}
+        };
+        const { container } = render(<DataTable data={testData} columns={wideColumns} getRowId={(row) => row.id} />);
+        return getGridTemplate(container);
+      };
+
+      try {
+        expect(neededWidth).toBeGreaterThan(SPARKLINE_MIN_WIDTH);
+        expect(templateAt(neededWidth - 1)).toContain(`${SIZE_COMPACT}px`);
+        expect(templateAt(neededWidth)).toContain(`${SIZE_FULL}px`);
       } finally {
         globalThis.ResizeObserver = originalResizeObserver;
       }

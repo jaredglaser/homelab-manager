@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
+import { generateDockerInventorySnapshot } from '@/lib/mock/generators/docker';
 import { test, expect } from './fixtures';
 
-// Headless Chromium hides scrollbars. A visible one makes the tables inside a table 15 px narrower than the table itself.
+// Shows scrollbars, which headless Chromium hides. The vertical scrollbar of a table takes 15 px from the tables nested in it, and that must not move their columns.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const row = (page: Page, name: RegExp) => page.locator('.group.grid').filter({ hasText: name }).first();
@@ -111,3 +112,50 @@ for (const width of [1280, 1420, 1428, 1435, 1442, 1450, 1600]) {
     await expectRowsUnder(page, ZFS_HEADINGS);
   });
 }
+
+for (const width of [390, 1280, 1435]) {
+  test(`at ${width} px, a host with 200 containers keeps its rows under the headings`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto('/docker');
+    await expect(row(page, /nginx-proxy/)).toBeVisible();
+
+    const [first] = generateDockerInventorySnapshot(new Date());
+    const containers = Array.from({ length: 200 }, (_, i) => ({ ...first, containerId: `many-${i}`, name: `many-${i}`, serviceKey: `many-${i}` }));
+    await page.evaluate((payload) => {
+      const { __mockMux } = window as unknown as { __mockMux: { emit: (topic: string, kind: string, payload: unknown) => void } };
+      __mockMux.emit('inventory', 'data', payload);
+    }, { type: 'init', containers });
+    await expect(row(page, /many-0/)).toBeVisible();
+
+    await expectRowsUnder(page, width < 1024 ? ['CPU', 'RAM'] : DOCKER_HEADINGS);
+  });
+}
+
+test('the details of an opened container are as wide as the visible part of a phone screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto('/docker');
+  await row(page, /nginx-proxy/).click();
+
+  const details = page.locator('.bg-level1').filter({ has: page.getByRole('button', { name: 'Logs', exact: true }) }).first();
+  await expect.poll(async () => (await details.boundingBox())?.width).toBe(375);
+});
+
+test('the Proxmox columns stay still in a window where they only just fit', async ({ page }) => {
+  await page.setViewportSize({ width: 1420, height: 2000 });
+  await page.goto('/proxmox');
+  const guests = page.locator('.bg-card').filter({ has: row(page, /ubuntu-server/) }).last();
+  await expect(row(page, /ubuntu-server/)).toBeVisible();
+  const { y, height } = (await guests.boundingBox())!;
+  // The window is 7 px higher than the page needs. If the table got too wide here, its 15 px horizontal scrollbar would no longer fit, a vertical scrollbar would make the table narrower, and the columns would switch back and forth.
+  await page.setViewportSize({ width: 1430, height: Math.ceil(y + height) + 7 });
+
+  const widths = await page.locator('.sticky.grid').first().evaluate(async (heading) => {
+    const seen = new Set<string>();
+    for (let frame = 0; frame < 30; frame++) {
+      await new Promise(requestAnimationFrame);
+      seen.add((heading as HTMLElement).style.gridTemplateColumns);
+    }
+    return [...seen];
+  });
+  expect(widths).toHaveLength(1);
+});
