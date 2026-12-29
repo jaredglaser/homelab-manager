@@ -262,7 +262,7 @@ export default memo(function ContainerDetailPanel({
   }, []);
 
   return (
-    <div className="border-b border-border bg-level1">
+    <div className="border-b border-border bg-level1 max-w-[100cqw]">
       <StatusStrip
         inventory={inventory}
         containerId={containerId}

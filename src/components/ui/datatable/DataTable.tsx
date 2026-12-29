@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback, useEffect, type ReactNode } from 'react';
+import { useState, useRef, useMemo, useCallback, useContext, useEffect, type ReactNode } from 'react';
 import {
   useTable,
   flexRender,
@@ -18,6 +18,7 @@ import { dataTableFeatures, type DataTableFeatures } from '@/components/ui/datat
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { ArrowUp, ArrowDown } from 'lucide-react';
 import { DataTableToolbar } from '@/components/ui/datatable/DataTableToolbar';
+import { DataTableLayoutContext, type DataTableLayout } from '@/components/ui/datatable/layout-context';
 import { MOBILE_BREAKPOINT } from '@/lib/constants/breakpoints';
 import { useGeneralSettings } from '@/hooks/useSettings';
 
@@ -46,7 +47,8 @@ export type DataTableProps<TRow extends RowData> = {
   /** Number of rows to render beyond the visible area (default: 10) */
   overscan?: number;
 
-  /** Show column headers (default: true). Set false for nested tables that share parent headers. */
+  /** Show column headers (default: true). Set false for a table in another table's detail panel whose rows stand
+   *  under that table's headers: it then also takes over that table's visible columns and column widths. */
   showHeader?: boolean;
   /** Enable column sorting (default: true) */
   enableSorting?: boolean;
@@ -69,6 +71,7 @@ export type DataTableProps<TRow extends RowData> = {
   toolbarActions?: ReactNode;
 } & ExpansionControl;
 
+const ALL_GROUPS_VISIBLE: ColumnVisibilityState = {};
 const DEFAULT_ROW_HEIGHT = 41;
 const DEFAULT_OVERSCAN = 20;
 /** Tables below this threshold use `contentVisibility: 'auto'` instead of virtualization,
@@ -77,22 +80,19 @@ const DEFAULT_OVERSCAN = 20;
  * to avoid layout conflicts with `contain: layout style`. */
 const VIRTUALIZATION_THRESHOLD = 150;
 
-/** Viewport width at which sparklines become visible (matches the min-[1428px] CSS breakpoint). */
+/** Sparklines show only if the outermost table is at least this many pixels wide. It decides for the tables inside it too. */
 export const SPARKLINE_MIN_WIDTH = 1428;
 
 /**
  * Build a CSS grid-template-columns string from visible TanStack Table columns.
  * Uses column meta.flex if available (name column: 'minmax(200px, 1fr)').
  * Metric columns store two sizes in meta: sizeFull (with sparklines) and sizeCompact
- * (without). containerWidth selects between them so the column stays tight regardless
- * of whether sparklines are enabled in settings.
+ * (without).
  */
 function buildGridTemplate<TRow extends RowData>(
   columns: Column<typeof dataTableFeatures, TRow, unknown>[],
-  containerWidth: number,
-  sparklineEnabled: boolean,
+  sparklinesVisible: boolean,
 ): string {
-  const sparklinesVisible = containerWidth >= SPARKLINE_MIN_WIDTH && sparklineEnabled;
   return columns
     .map((col) => {
       const meta = col.columnDef.meta as {
@@ -146,8 +146,12 @@ export function DataTable<TRow extends RowData>({
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({});
   const [internalExpanded, setInternalExpanded] = useState<ExpandedState>({});
   const { general: { showSparklines } } = useGeneralSettings();
+  const surroundingLayout = useContext(DataTableLayoutContext);
+  const inheritedLayout = showHeader ? null : surroundingLayout;
+  const measuresItself = inheritedLayout === null;
 
   useEffect(() => {
+    if (!measuresItself) return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -162,32 +166,39 @@ export function DataTable<TRow extends RowData>({
 
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [measuresItself]);
 
   /**
-   * Derive column visibility from the active metric group on mobile.
-   * The "name" column is always visible. All metric columns outside
-   * the active group are hidden when on mobile with metric groups defined.
+   * On mobile, hide every metric column outside the active group. The "name" column
+   * is in no group, so it stays visible.
    */
-  const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(() => {
-    if (!isMobile || !metricGroups || metricGroups.length === 0) {
-      return columnVisibility;
-    }
+  const groupVisibility = useMemo<ColumnVisibilityState>(() => {
+    if (!isMobile || !metricGroups || metricGroups.length === 0) return ALL_GROUPS_VISIBLE;
 
     const activeGroup = metricGroups[activeMetricGroupIndex] ?? metricGroups[0];
     const activeIds = new Set(activeGroup.columnIds);
 
-    const hiddenColumns: ColumnVisibilityState = {};
+    const hidden: ColumnVisibilityState = {};
     for (const group of metricGroups) {
       for (const colId of group.columnIds) {
         if (!activeIds.has(colId)) {
-          hiddenColumns[colId] = false;
+          hidden[colId] = false;
         }
       }
     }
+    return hidden;
+  }, [isMobile, metricGroups, activeMetricGroupIndex]);
 
-    return { ...columnVisibility, ...hiddenColumns };
-  }, [isMobile, metricGroups, activeMetricGroupIndex, columnVisibility]);
+  const ownSparklinesFit = containerWidth >= SPARKLINE_MIN_WIDTH;
+  const layout = useMemo<DataTableLayout>(
+    () => inheritedLayout ?? { groupVisibility, sparklinesFit: ownSparklinesFit },
+    [inheritedLayout, groupVisibility, ownSparklinesFit],
+  );
+
+  const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(
+    () => ({ ...columnVisibility, ...layout.groupVisibility }),
+    [columnVisibility, layout.groupVisibility],
+  );
 
   const expanded = controlledExpanded ?? internalExpanded;
   const setExpanded = useCallback(
@@ -238,7 +249,8 @@ export function DataTable<TRow extends RowData>({
   const { rows } = table.getRowModel();
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
   const visibleColumns = table.getVisibleLeafColumns();
-  const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, containerWidth, showSparklines), [visibleColumns, containerWidth, showSparklines]);
+  const sparklinesVisible = layout.sparklinesFit && showSparklines;
+  const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, sparklinesVisible), [visibleColumns, sparklinesVisible]);
 
   const defaultEstimateSize = useCallback(() => DEFAULT_ROW_HEIGHT, []);
 
@@ -279,126 +291,133 @@ export function DataTable<TRow extends RowData>({
     <div ref={containerRef} className="flex flex-col flex-1 min-h-0">
       {toolbar}
 
-      {/* Scrollable container: header + body scroll horizontally together */}
-      <div ref={scrollRef} className="overflow-y-auto overflow-x-auto flex-1 min-h-0" style={{ scrollbarGutter: isVirtualized || maxHeight ? 'stable' : undefined, maxHeight: maxHeight ?? undefined }}>
-        {/* Sticky header: inside scroll container so it tracks horizontal scroll */}
-        {showHeader && (
-          <div
-            className="grid border-b border-border bg-background sticky top-0 z-10"
-            style={{ gridTemplateColumns: gridTemplate }}
-          >
-            {table.getHeaderGroups().map((headerGroup) =>
-              headerGroup.headers.map((header) => (
+      <DataTableLayoutContext value={layout}>
+        {/* Scrollable container: header + body scroll horizontally together */}
+        <div ref={scrollRef} className={`overflow-y-auto overflow-x-auto flex-1 min-h-0 ${measuresItself ? '@container' : ''}`} style={{ scrollbarGutter: isVirtualized || maxHeight ? 'stable' : undefined, maxHeight: maxHeight ?? undefined }}>
+          {/* `content-visibility: auto` clips each row at the row's own width. Without this grid that is the visible width, and columns you scroll sideways to stay empty. */}
+          <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
+            <div className="col-span-full min-w-0">
+              {/* Sticky header: inside scroll container so it tracks horizontal scroll */}
+              {showHeader && (
                 <div
-                  key={header.id}
-                  className={`px-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
-                    header.column.getCanSort() ? 'cursor-pointer hover:bg-accent' : ''
-                  }`}
-                  onClick={header.column.getToggleSortingHandler()}
-                  role={header.column.getCanSort() ? 'button' : undefined}
-                  tabIndex={header.column.getCanSort() ? 0 : undefined}
-                  onKeyDown={
-                    header.column.getCanSort()
-                      ? (e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            header.column.toggleSorting();
-                          }
-                        }
-                      : undefined
-                  }
+                  className="grid border-b border-border bg-background sticky top-0 z-10"
+                  style={{ gridTemplateColumns: gridTemplate }}
                 >
-                  {header.isPlaceholder
-                  ? null
-                  : flexRender(header.column.columnDef.header, header.getContext())}
-                {header.column.getIsSorted() === 'asc' && <ArrowUp size={14} className="inline-block ml-1 align-text-bottom" />}
-                {header.column.getIsSorted() === 'desc' && <ArrowDown size={14} className="inline-block ml-1 align-text-bottom" />}
+                  {table.getHeaderGroups().map((headerGroup) =>
+                    headerGroup.headers.map((header) => (
+                      <div
+                        key={header.id}
+                        className={`px-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
+                          header.column.getCanSort() ? 'cursor-pointer hover:bg-accent' : ''
+                        }`}
+                        onClick={header.column.getToggleSortingHandler()}
+                        role={header.column.getCanSort() ? 'button' : undefined}
+                        tabIndex={header.column.getCanSort() ? 0 : undefined}
+                        onKeyDown={
+                          header.column.getCanSort()
+                            ? (e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  header.column.toggleSorting();
+                                }
+                              }
+                            : undefined
+                        }
+                      >
+                        {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.column.getIsSorted() === 'asc' && <ArrowUp size={14} className="inline-block ml-1 align-text-bottom" />}
+                      {header.column.getIsSorted() === 'desc' && <ArrowDown size={14} className="inline-block ml-1 align-text-bottom" />}
+                      </div>
+                    )),
+                  )}
                 </div>
-              )),
-            )}
-          </div>
-        )}
-        {isVirtualized ? (
-          <div
-            style={{
-              height: totalSize,
-              width: '100%',
-              position: 'relative',
-            }}
-          >
-            {virtualItems.map((virtualRow) => {
-              const row = rows[virtualRow.index];
-              const isExpanded = row.getIsExpanded();
-              const hasDetailPanel = renderDetailPanel != null;
-
-              return (
+              )}
+              {isVirtualized ? (
                 <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  ref={virtualizer.measureElement}
                   style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
+                    height: totalSize,
                     width: '100%',
-                    transform: `translateY(${virtualRow.start}px)`,
-                    contain: 'layout style',
+                    position: 'relative',
                   }}
                 >
-                  <DataTableRow
-                    row={row}
-                    gridTemplate={gridTemplate}
-                    rowClassName={rowClassName}
-                    rowAttributes={rowAttributes}
-                    hasDetailPanel={hasDetailPanel}
-                  />
-                  {hasDetailPanel && (() => {
-                    const panel = renderDetailPanel(row.original);
-                    if (panel == null || !isExpanded) return null;
+                  {virtualItems.map((virtualRow) => {
+                    const row = rows[virtualRow.index];
+                    const isExpanded = row.getIsExpanded();
+                    const hasDetailPanel = renderDetailPanel != null;
+
                     return (
-                      <div className="border-t border-border">
-                        {panel}
+                      <div
+                        key={virtualRow.key}
+                        data-index={virtualRow.index}
+                        ref={virtualizer.measureElement}
+                        style={{
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          width: '100%',
+                          transform: `translateY(${virtualRow.start}px)`,
+                          contain: 'layout style',
+                        }}
+                      >
+                        <DataTableRow
+                          row={row}
+                          gridTemplate={gridTemplate}
+                          rowClassName={rowClassName}
+                          rowAttributes={rowAttributes}
+                          hasDetailPanel={hasDetailPanel}
+                        />
+                        {hasDetailPanel && (() => {
+                          const panel = renderDetailPanel(row.original);
+                          if (panel == null || !isExpanded) return null;
+                          return (
+                            <div className="border-t border-border">
+                              {panel}
+                            </div>
+                          );
+                        })()}
                       </div>
                     );
-                  })()}
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div>
-            {rows.map((row) => {
-              const isExpanded = row.getIsExpanded();
-              const hasDetailPanel = renderDetailPanel != null;
+              ) : (
+                <div>
+                  {rows.map((row) => {
+                    const isExpanded = row.getIsExpanded();
+                    const hasDetailPanel = renderDetailPanel != null;
 
-              return (
-                <div key={row.id} style={{ contentVisibility: 'auto', containIntrinsicSize: `auto ${DEFAULT_ROW_HEIGHT}px` }}>
-                  <DataTableRow
-                    row={row}
-                    gridTemplate={gridTemplate}
-                    rowClassName={rowClassName}
-                    rowAttributes={rowAttributes}
-                    hasDetailPanel={hasDetailPanel}
-                  />
-                  {hasDetailPanel && (() => {
-                    const panel = renderDetailPanel(row.original);
-                    if (panel == null) return null;
                     return (
-                      <Collapsible open={isExpanded}>
-                        <CollapsibleContent>
-                          <div className="border-t border-border">
-                            {panel}
-                          </div>
-                        </CollapsibleContent>
-                      </Collapsible>
+                      <div key={row.id} style={{ contentVisibility: 'auto', containIntrinsicSize: `auto ${DEFAULT_ROW_HEIGHT}px` }}>
+                        <DataTableRow
+                          row={row}
+                          gridTemplate={gridTemplate}
+                          rowClassName={rowClassName}
+                          rowAttributes={rowAttributes}
+                          hasDetailPanel={hasDetailPanel}
+                        />
+                        {hasDetailPanel && (() => {
+                          const panel = renderDetailPanel(row.original);
+                          if (panel == null) return null;
+                          return (
+                            <Collapsible open={isExpanded}>
+                              <CollapsibleContent>
+                                <div className="border-t border-border">
+                                  {panel}
+                                </div>
+                              </CollapsibleContent>
+                            </Collapsible>
+                          );
+                        })()}
+                      </div>
                     );
-                  })()}
+                  })}
                 </div>
-              );
-            })}
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      </DataTableLayoutContext>
     </div>
   );
 }

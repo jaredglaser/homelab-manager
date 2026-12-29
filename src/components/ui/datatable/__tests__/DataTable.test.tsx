@@ -455,6 +455,65 @@ describe('DataTable', () => {
     expect(style).toContain('100px');
   });
 
+  describe('a table inside the detail panel of another table', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+
+    beforeEach(() => {
+      globalThis.ResizeObserver = class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe() {
+          this.callback([{ contentRect: { width: 800 } } as ResizeObserverEntry], this);
+        }
+        unobserve() {}
+        disconnect() {}
+      };
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = originalResizeObserver;
+    });
+
+    const groupColumns: typeof columns = [
+      { id: 'name', accessorKey: 'name', header: 'Name' },
+      { id: 'cpu', header: 'CPU', cell: () => 'cpu value' },
+      { id: 'memory', header: 'Memory', cell: () => 'memory value' },
+    ];
+
+    function renderNested(showHeader: boolean) {
+      const inner = [{ id: 'inner', name: 'Inner', value: 1 }];
+      render(
+        <DataTable
+          {...defaultProps({
+            data: [testData[0]],
+            columns: groupColumns,
+            metricGroups: [
+              { label: 'CPU group', columnIds: ['cpu'] },
+              { label: 'Memory group', columnIds: ['memory'] },
+            ],
+            expandedState: { '1': true },
+            onExpandedChange: () => {},
+            renderDetailPanel: () => (
+              <DataTable data={inner} columns={groupColumns} getRowId={(row) => row.id} showHeader={showHeader} />
+            ),
+          })}
+        />,
+      );
+      return screen.getByText('Inner').closest('.group')!;
+    }
+
+    it('shows the metric group chosen above it when it has no header of its own', () => {
+      const innerRow = renderNested(false);
+      expect(innerRow.textContent).toBe('Innercpu value');
+
+      fireEvent.click(screen.getByText('Memory group'));
+      expect(innerRow.textContent).toBe('Innermemory value');
+    });
+
+    it('keeps its own columns when it has a header', () => {
+      expect(renderNested(true).textContent).toBe('Innercpu valuememory value');
+    });
+  });
+
   describe('buildGridTemplate sparkline-aware column sizing', () => {
     // Compact and full sizes mirror what metric columns use in production.
     // Keep in sync with METRIC_COL_SIZE_COMPACT / METRIC_COL_SIZE_FULL in columns.tsx
