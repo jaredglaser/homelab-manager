@@ -124,6 +124,12 @@ describe('serverFailureCopy', () => {
     });
   });
 
+  it('says that the copy cannot be saved when the archive of a drifted stack is refused', () => {
+    expect(stacksPathTakenMessage('.drift-recovery', 'copy')).toBe(
+      'The copy can\'t be saved, because the stacks repository already has something else named ".drift-recovery". Rename or remove it with git, then try again.',
+    );
+  });
+
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
   });

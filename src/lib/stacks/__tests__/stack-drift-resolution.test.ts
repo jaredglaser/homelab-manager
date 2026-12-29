@@ -12,7 +12,7 @@ import { updateManifest } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath } from '@/lib/stacks/stack-repo-layout';
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
-import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { STACKS_ACTION_REFUSED_MESSAGE, stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -308,6 +308,18 @@ describe('resolveStackDriftItem', () => {
 
       expect(events).toEqual(['inventory', 'compose']);
       expect(await recoveryFiles()).toEqual([]);
+    });
+
+    test('says that the copy cannot be saved when something else has the name of the archive folder', async () => {
+      await commitFiles(repoPath, () => ({ files: [{ path: '.drift-recovery', content: 'x' }], message: 'in the way', author: { name: 'test', email: 'test@test.com' } }));
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+
+      const refusal = await resolveStackDriftItem({ host: 'alpha', stack: 'grafana', kind: 'untracked', resolution: 'remove' }).catch((err: unknown) => err);
+      errorSpy.mockRestore();
+
+      expect((refusal as Error).message).toEndWith(` ${stacksPathTakenMessage('.drift-recovery', 'copy')}`);
+      expect(events).toEqual(['inventory', 'compose']);
     });
 
     test('storage that drops out after the scan aborts before teardown', async () => {

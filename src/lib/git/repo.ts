@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { DRIFT_RECOVERY_DIR } from '@/lib/stacks/stack-repo-layout';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -312,7 +313,8 @@ async function changeTree(
 }
 
 function pathTaken(path: string): TaggedServerError {
-  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString()));
+  const unsaved = path.split('/')[0] === DRIFT_RECOVERY_DIR ? 'copy' : 'stack';
+  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString(), unsaved));
 }
 
 export interface LogEntry {
