@@ -84,7 +84,7 @@ homelab.example.com {
 
 `host.docker.internal` is your server, seen from inside the container. `1411` is Pocket ID's port and `3000` the dashboard's, or your `WEB_PORT`.
 
-Now follow the part for your certificates.
+Continue with [a domain you own](#a-domain-you-own) or [Caddy's own certificates](#caddys-own-certificates).
 
 ### A domain you own
 
@@ -171,7 +171,7 @@ Caddy signs its own certificates, and your devices only trust them once they kno
          - ./oidc-ca.crt:/etc/ssl/oidc-ca.crt:ro
    ```
 
-Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to repeat steps 1 to 3.
+Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again.
 
 Next: [set up sign-in](sign-in.md).
 

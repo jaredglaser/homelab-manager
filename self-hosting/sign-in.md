@@ -120,7 +120,7 @@ OIDC_CLIENT_SECRET=paste-the-client-secret-here
 OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 ```
 
-`OIDC_REDIRECT_URI` must be exactly the callback URL from step 4.
+`OIDC_REDIRECT_URI` must be exactly the callback URL from [step 4](#4-add-the-dashboard-to-pocket-id).
 
 Start the dashboard, and check that it can reach Pocket ID:
 
@@ -144,7 +144,7 @@ From now on, always open the dashboard by its name and not by its IP address.
 
 ## Coming from `AUTH_DISABLED=true`
 
-Do steps 1 to 6 as above. Your hosts and stacks stay. Display settings, such as the 12-hour clock, start again from the defaults, because they now belong to your account.
+Do all the steps, from [step 1](#1-start-pocket-id) to [step 6](#6-sign-in). Your hosts and stacks stay. Display settings, such as the 12-hour clock, start again from the defaults, because they now belong to your account.
 
 To go back, put `AUTH_DISABLED=true` into `.env` and run `docker compose up -d`. The other lines can stay.
 
@@ -154,7 +154,7 @@ To go back, put `AUTH_DISABLED=true` into `.env` and run `docker compose up -d`.
 
 | What you see | What to do |
 |---|---|
-| The check in step 5 prints `ENOTFOUND` | The container can't find Pocket ID's name. The server must get it from your DNS, a line in its hosts file is not enough. |
+| The check in [step 5](#5-turn-sign-in-on-in-the-dashboard) prints `ENOTFOUND` | The container can't find Pocket ID's name. The server must get it from your DNS, a line in its hosts file is not enough. |
 | It prints `ECONNREFUSED` | The name leads to a machine where Caddy isn't running. |
 | It prints `HTTP 502` | Caddy runs, but Pocket ID doesn't answer on port `1411`. |
 | It prints `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` | The dashboard doesn't trust Caddy's root certificate. See step 3 of [Caddy's own certificates](https-with-caddy.md#caddys-own-certificates). |
