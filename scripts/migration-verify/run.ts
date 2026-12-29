@@ -263,9 +263,9 @@ async function runUpgrade(): Promise<void> {
     if (added.includes(ZFS_LEGACY.migration)) {
       await assertZfsLegacyEntities(pool, checks);
     }
+    await assertSessionNotify(pool, checks);
     await assertRateRollupMatchesRaw(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
-    await assertSessionNotify(pool, checks);
     await assertDeployedSince(pool, checks);
 
     const backfillSql = readFileSync(
