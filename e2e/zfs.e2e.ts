@@ -23,7 +23,7 @@ test('shows the device groups of a pool inside it, under their labels', async ({
 });
 
 test('streams live ZFS stats that change over time', async ({ page }) => {
-  // The mock numbers depend on the time of day and sometimes don't change for over 20 seconds. At this time they change every second.
+  // The fake ZFS numbers are computed from the clock, and at some times of day they stay the same for over 20 seconds. So set the clock to a time when they change every second.
   await page.clock.install({ time: new Date('2026-01-01T00:02:00Z') });
   await page.goto('/zfs');
   await expect(page.getByText('nas01').first()).toBeVisible();
