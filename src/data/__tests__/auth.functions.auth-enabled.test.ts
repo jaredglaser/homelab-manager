@@ -1,6 +1,6 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthenticatedSession, AuthUser } from '@/lib/auth/types';
 import { withStartContext } from '@/lib/test/start-context';
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -17,7 +17,7 @@ mockModule<typeof import('@tanstack/start-server-core')>('@tanstack/start-server
   getRequest: mockGetRequest,
 }));
 
-const mockValidateSession = mock(async (_token: string) => null as AuthUser | null);
+const mockValidateSession = mock(async (_token: string) => null as AuthenticatedSession | null);
 mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-manager', (real) => ({ ...real, 
   buildSessionManager: mock(async () => ({ validateSession: mockValidateSession })),
   resetSessionManagerState: () => {},
@@ -128,7 +128,7 @@ describe('sessionReadMiddleware (auth enabled)', () => {
     mockGetRequest.mockImplementation(() => ({
       headers: { get: (name: string) => (name === 'cookie' ? 'session=valid-token' : null) },
     }));
-    mockValidateSession.mockImplementation(async () => user);
+    mockValidateSession.mockImplementation(async () => ({ user, session: { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') } }));
 
     const { sessionReadMiddleware } = await import('@/data/auth.functions');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

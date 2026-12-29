@@ -169,6 +169,8 @@ export function defineSessionContract({ base, cookieName, secure }: ContractLane
     const getSessionPath = await expectSignedIn(page, base, adminEmail());
 
     const token = await sessionToken(page, cookieName);
+    // An open page would go to /login by itself, and the check below needs the answer to its own page load.
+    await page.goto('about:blank');
     await expireSessionRow(token);
 
     await expectSignedOut(page, base, getSessionPath, { name: cookieName, value: token });

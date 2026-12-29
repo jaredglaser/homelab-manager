@@ -150,12 +150,13 @@ describe('SessionManager', () => {
   });
 
   describe('validateSession', () => {
-    it('hashes the raw token, looks up the session, and returns the AuthUser', async () => {
+    it('hashes the raw token, looks up the session, and returns the user with the session id and end time', async () => {
       const user = makeUser({ id: 5, email: 'alice@example.com', role: 'admin' });
+      const session = { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') };
       const deps = makeDeps({
         sessionRepo: {
           create: mock(async () => {}),
-          findById: mock(async () => ({ session: {} as never, user })),
+          findById: mock(async () => ({ session: { ...session, encryptedOidc: 'secret' } as never, user })),
           findByUserId: mock(async () => []),
           deleteById: mock(async () => {}),
           deleteByUserId: mock(async () => {}),
@@ -169,7 +170,7 @@ describe('SessionManager', () => {
 
       const expectedHash = createHash('sha256').update(rawToken).digest('hex');
       expect(deps.sessionRepo.findById).toHaveBeenCalledWith(expectedHash);
-      expect(result).toEqual(user);
+      expect(result).toEqual({ user, session });
     });
 
     it('returns null when session is not found', async () => {

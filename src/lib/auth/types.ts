@@ -8,6 +8,18 @@ export interface AuthUser {
   role: Role;
 }
 
+/** The session behind a signed-in request. */
+export interface SessionRef {
+  id: string;
+  expiresAt: Date;
+}
+
+export interface AuthenticatedSession {
+  user: AuthUser;
+  /** Null when sign-in is turned off, because no session exists then. */
+  session: SessionRef | null;
+}
+
 export interface OidcTokens {
   accessToken: string;
   refreshToken: string | null;

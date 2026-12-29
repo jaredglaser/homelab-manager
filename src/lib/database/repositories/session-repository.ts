@@ -1,7 +1,10 @@
 import type { Pool } from 'pg';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthUser, Role } from '@/lib/auth/types';
 import { ROLE_VALUES } from '@/lib/auth/types';
 import { parseRowEnum } from '@/lib/database/repositories/row-enum';
+
+/** Sent by triggers when a session is deleted or gets another end time, and when a user's role changes. */
+export const SESSION_NOTIFY_CHANNEL = 'session_change';
 
 export interface CreateSessionInput {
   id: string;
@@ -10,6 +13,11 @@ export interface CreateSessionInput {
   ipAddress: string | null;
   userAgent: string | null;
   expiresAt: Date;
+}
+
+export interface ActiveSession {
+  expiresAt: Date;
+  role: Role;
 }
 
 export interface SessionRow {
@@ -36,6 +44,12 @@ interface SessionWithUserQueryRow extends SessionQueryRow {
   u_id: number;
   email: string;
   name: string | null;
+  role: string;
+}
+
+interface ActiveSessionQueryRow {
+  id: string;
+  expires_at: Date;
   role: string;
 }
 
@@ -87,6 +101,21 @@ export class SessionRepository {
         role: parseRowEnum('users.role', row.role, ROLE_VALUES),
       },
     };
+  }
+
+  /** Returns a map from session id to session. It leaves out every id whose session has ended. */
+  async findActive(hashedIds: string[]): Promise<Map<string, ActiveSession>> {
+    const result = await this.pool.query<ActiveSessionQueryRow>(
+      `SELECT s.id, s.expires_at, u.role
+       FROM sessions s
+       JOIN users u ON s.user_id = u.id
+       WHERE s.id = ANY($1) AND s.expires_at > now()`,
+      [hashedIds]
+    );
+    return new Map(result.rows.map((row) => [
+      row.id,
+      { expiresAt: row.expires_at, role: parseRowEnum('users.role', row.role, ROLE_VALUES) },
+    ]));
   }
 
   async findByUserId(userId: number): Promise<SessionRow[]> {

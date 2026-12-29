@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthenticatedSession } from '@/lib/auth/types';
 import type { SessionRepository } from '@/lib/database/repositories/session-repository';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 
@@ -41,10 +41,11 @@ export class SessionManager {
     return rawToken;
   }
 
-  async validateSession(rawToken: string): Promise<AuthUser | null> {
+  async validateSession(rawToken: string): Promise<AuthenticatedSession | null> {
     const hashedId = createHash('sha256').update(rawToken).digest('hex');
     const result = await this.deps.sessionRepo.findById(hashedId);
-    return result?.user ?? null;
+    if (!result) return null;
+    return { user: result.user, session: { id: result.session.id, expiresAt: result.session.expiresAt } };
   }
 
   async revokeSession(hashedId: string): Promise<void> {

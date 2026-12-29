@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
-import { resolveUserFromCookie, resetAuthResolverState } from '@/lib/auth/resolve-user';
+import { resolveSessionFromCookie, resolveUserFromCookie, resetAuthResolverState } from '@/lib/auth/resolve-user';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthenticatedSession, AuthUser } from '@/lib/auth/types';
 import { mockModule } from '@/lib/test/mock-module';
 
 let authDisabled = false;
@@ -11,7 +11,7 @@ mockModule<typeof import('@/lib/config/auth-config')>('@/lib/config/auth-config'
   isSecureCookie: () => secureCookie,
 }));
 
-const mockValidateSession = mock(async (_token: string) => null as AuthUser | null);
+const mockValidateSession = mock(async (_token: string) => null as AuthenticatedSession | null);
 const mockBuildSessionManager = mock(async () => ({ validateSession: mockValidateSession }));
 mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-manager', (real) => ({ ...real, 
   buildSessionManager: mockBuildSessionManager,
@@ -19,6 +19,8 @@ mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-mana
   // Full shape kept so mock.module leaking into other files still compiles.
   SessionManager: function MockSessionManager() {},
 }));
+
+const session = { id: 'hashed-id', expiresAt: new Date('2099-01-01T00:00:00Z') };
 
 function makeUser(overrides?: Partial<AuthUser>): AuthUser {
   return {
@@ -77,7 +79,7 @@ describe('resolveUserFromCookie', () => {
 
   it('returns the AuthUser for a valid session token', async () => {
     const user = makeUser({ id: 5, email: 'alice@example.com', role: 'admin' });
-    mockValidateSession.mockImplementation(async () => user);
+    mockValidateSession.mockImplementation(async () => ({ user, session }));
 
     const result = await resolveUserFromCookie(makeRequest('session=valid-token'));
 
@@ -85,10 +87,19 @@ describe('resolveUserFromCookie', () => {
     expect(mockValidateSession).toHaveBeenCalledWith('valid-token');
   });
 
+  it('resolves the session with the user, and no session when auth is disabled', async () => {
+    const user = makeUser();
+    mockValidateSession.mockImplementation(async () => ({ user, session }));
+    expect(await resolveSessionFromCookie(makeRequest('session=valid-token'))).toEqual({ user, session });
+
+    authDisabled = true;
+    expect(await resolveSessionFromCookie(makeRequest('session=valid-token'))).toEqual({ user: SYNTHETIC_ADMIN, session: null });
+  });
+
   it('reads the __Host-session cookie when the deployment is https', async () => {
     secureCookie = true;
     const user = makeUser({ id: 7, email: 'eve@example.com', role: 'admin' });
-    mockValidateSession.mockImplementation(async () => user);
+    mockValidateSession.mockImplementation(async () => ({ user, session }));
 
     const result = await resolveUserFromCookie(makeRequest('__Host-session=host-token-xyz'));
 
@@ -98,7 +109,7 @@ describe('resolveUserFromCookie', () => {
 
   it('ignores a plain session cookie when the deployment is https', async () => {
     secureCookie = true;
-    mockValidateSession.mockImplementation(async () => makeUser());
+    mockValidateSession.mockImplementation(async () => ({ user: makeUser(), session }));
 
     const result = await resolveUserFromCookie(makeRequest('session=planted-token'));
 
@@ -117,7 +128,7 @@ describe('resolveUserFromCookie', () => {
 
   it('URL-decodes and picks the session cookie out of several cookies', async () => {
     const user = makeUser();
-    mockValidateSession.mockImplementation(async () => user);
+    mockValidateSession.mockImplementation(async () => ({ user, session }));
 
     const result = await resolveUserFromCookie(makeRequest('foo=bar; session=tok-abc; baz=qux'));
 
@@ -126,7 +137,7 @@ describe('resolveUserFromCookie', () => {
   });
 
   it('builds the session manager once and reuses it across calls', async () => {
-    mockValidateSession.mockImplementation(async () => makeUser());
+    mockValidateSession.mockImplementation(async () => ({ user: makeUser(), session }));
 
     await resolveUserFromCookie(makeRequest('session=token-a'));
     await resolveUserFromCookie(makeRequest('session=token-b'));
@@ -135,7 +146,7 @@ describe('resolveUserFromCookie', () => {
   });
 
   it('rebuilds the session manager after resetAuthResolverState()', async () => {
-    mockValidateSession.mockImplementation(async () => makeUser());
+    mockValidateSession.mockImplementation(async () => ({ user: makeUser(), session }));
 
     await resolveUserFromCookie(makeRequest('session=token-a'));
     resetAuthResolverState();

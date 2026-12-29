@@ -140,6 +140,15 @@ describe('SessionRepository', () => {
     });
   });
 
+  describe('findActive', () => {
+    it('returns the end time and role of each session found, by id', async () => {
+      const expiresAt = new Date('2099-01-01T00:00:00Z');
+      mock.pushResult([{ id: 'a', expires_at: expiresAt, role: 'viewer' }]);
+
+      expect(await repo.findActive(['a', 'b'])).toEqual(new Map([['a', { expiresAt, role: 'viewer' }]]));
+    });
+  });
+
   describe('findByUserId', () => {
     it('returns all sessions for a user', async () => {
       const sessionRows = [
