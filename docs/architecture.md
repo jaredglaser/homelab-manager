@@ -219,23 +219,24 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 
 ### Agent TLS
 
-The manager gives each agent its own self-signed certificate ([`agent/src/lib/tls-enroll.ts`](../agent/src/lib/tls-enroll.ts)):
+Each agent gets its own self-signed certificate ([`agent/src/lib/tls-enroll.ts`](../agent/src/lib/tls-enroll.ts)). An admin starts the enrollment with **Verify connection** in the Add Docker host dialog, or with **Rotate TLS** on the host's row:
 
 1. The manager asks the agent for a random value that works only once (`GET /tls/challenge`).
-2. The manager signs that value, the host name, and the names and IP addresses for the certificate with the host's private key. It sends the signature to `POST /tls/enroll`.
-3. The agent checks the signature with the public key it trusts. Then it creates the certificate and its key itself.
-4. The manager stores the certificate, accepts only that one for this host from then on, and changes the agent URL to https.
+2. The manager signs that value, the host name, and the names and IP addresses for the certificate. It uses the private key that it holds for this host (see [Secrets and Keypairs](#secrets-and-keypairs)), and sends the signature to `POST /tls/enroll`.
+3. The agent checks the signature with the public key it trusts. Then it creates the certificate and a new private key for it, which never leaves the agent. It sends back the certificate.
+4. The agent restarts, because it chooses between HTTP and HTTPS only at startup.
+5. When the agent answers over HTTPS with the new certificate, the manager stores that certificate and changes the agent URL to https. From then on it accepts only this certificate for the host.
 
-The first enrollment runs over plain HTTP, where others on the network can read the traffic. That is why its requests carry no token that someone could copy and use again.
+As long as the agent has no certificate, such as the first time, the enrollment runs over plain HTTP, where others on the network can read the traffic. That is why its requests carry no token that someone could copy and use again. The manager also can't check who answers, so it trusts the certificate it receives. To make sure that it came from your agent, compare the fingerprint in the agent's log with the one that the key icon on the host's row shows.
 
-What the agent serves depends on `TLS_CERT_PATH` and `TLS_KEY_PATH`. The agent stack from the Add Docker host dialog sets both.
+At startup, `TLS_CERT_PATH` and `TLS_KEY_PATH` decide what the agent serves. The agent stack from the Add Docker host dialog sets both. A change to the files has no effect until the agent restarts.
 
-- **Both set, certificate readable:** the agent serves HTTPS.
-- **Both set, no readable certificate** (first start, or the files were removed): the agent serves plain HTTP and logs a warning, so that the manager can enroll a certificate. It answers only `/health`, `/auth/verify`, `/tls/challenge` and `/tls/enroll`. Any other request gets `403` with a valid token and `401` without one.
+- **Both set, certificate and key readable:** the agent serves HTTPS.
+- **Both set, certificate or key missing or unreadable** (such as on the first start): the agent serves plain HTTP and logs a warning, so that the manager can enroll a certificate. It answers only `/health`, `/auth/verify`, `/tls/challenge` and `/tls/enroll`. Any other request gets `403` with a valid token and `401` without one.
 - **Only one set:** the agent stops at startup.
 - **Neither set:** the agent serves its full API over plain HTTP. This is meant for development. The worker uses such an agent only with `WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
 
-If the manager loses the stored certificate, it can't check the agent over https and can't enroll a new one there. See [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
+If the manager loses the stored certificate, it refuses every https connection to that agent, also for a new enrollment. The agent must first go back to plain HTTP. See [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
 
 ### Agent Updates ([`agent/src/handover.ts`](../agent/src/handover.ts))
 
