@@ -37,7 +37,7 @@ export function alertPosition(body: Locator) {
 export async function pressNextToVerify(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByTestId('step-verify')).toBeVisible();
-  // The step replaces the focused Next, and the dialog focuses itself again a frame later. Emptying a field before that can do nothing.
+  // Wait one frame: the dialog takes the focus right after this step opens, and clearing a field before that can have no effect.
   await page.evaluate(() => new Promise(requestAnimationFrame));
 }
 
