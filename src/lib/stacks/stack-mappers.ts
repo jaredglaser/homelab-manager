@@ -7,7 +7,7 @@
 import type { StackSummary, StackDetail, StackDeployRecord, SyncStatus } from '@/types/stacks';
 import type { DeployAction, DeployRecord, DeployRequest, DeployStatus } from '@/lib/deploy/types';
 import type { StackEntry } from '@/lib/git/manifest';
-import { parseVariables } from '@/lib/stacks/parse-variables';
+import { parseEnvNames, parseVariables } from '@/lib/stacks/parse-variables';
 
 /**
  * Compute the sync status of a stack given its latest deploy record and the current HEAD SHA.
@@ -55,6 +55,7 @@ export function manifestEntryToDetail(name: string, entry: StackEntry, composeCo
     lastDeployCommitSha: null,
     currentCommitSha: '',
     variableNames: parseVariables(composeContent),
+    envNames: parseEnvNames(composeContent),
     icon: null,
   };
 }

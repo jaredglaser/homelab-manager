@@ -656,7 +656,7 @@ describe('DeployPipeline', () => {
       expect(resolver.resolve).toHaveBeenCalledWith('plex', ['API_TOKEN']);
       // Verify the resolved secret was passed to the agent deploy call
       const deployCall = (mockAgent.deploy as ReturnType<typeof mock>).mock.calls[0] as [any];
-      expect(deployCall[0].envContent).toContain('API_TOKEN="secret-value"');
+      expect(deployCall[0].envContent).toContain("API_TOKEN='secret-value'");
     });
 
     describe('env content', () => {
@@ -678,16 +678,17 @@ describe('DeployPipeline', () => {
 
       it.each([
         ['an apostrophe', "it's", `V="it's"`],
-        ['a double quote', 'a"b', String.raw`V="a\"b"`],
-        ['a backtick', 'a`b`', 'V="a`b`"'],
-        ['a hash', 'a #b', 'V="a #b"'],
-        ['dollar signs', '$NAME ${NAME} $$', String.raw`V="\$NAME \${NAME} \$\$"`],
+        ['a double quote', 'a"b', `V='a"b'`],
+        ['a backtick', 'a`b`', "V='a`b`'"],
+        ['a hash', 'a #b', "V='a #b'"],
+        ['dollar signs', '$NAME ${NAME} $$', "V='$NAME ${NAME} $$'"],
         ['a backslash at the end', 'end\\', String.raw`V="end\\"`],
-        ['a typed \\n', String.raw`a\nb`, String.raw`V="a\\nb"`],
-        ['spaces at both ends', '  a  ', 'V="  a  "'],
-        ['nothing', '', 'V=""'],
+        ['a typed \\n', String.raw`a\nb`, String.raw`V='a\nb'`],
+        ['spaces at both ends', '  a  ', "V='  a  '"],
+        ['nothing', '', "V=''"],
         ['several lines', 'a\nb\r\nc\n', String.raw`V="a\nb\r\nc\n"`],
-        ['a NUL, which no environment can hold', 'a\0b', 'V="ab"'],
+        ['a NUL, which no environment can hold', 'a\0b', "V='ab'"],
+        ['an apostrophe and characters that need escaping', `'$"\\`, String.raw`V="'\$\"\\"`],
       ])('writes a value with %s so that Compose reads it back unchanged', async (_what, value, line) => {
         expect(await envContentFor('image: ${V}', { V: value })).toBe(line);
       });
@@ -695,7 +696,7 @@ describe('DeployPipeline', () => {
       it('passes on $NAME and names listed without a value', async () => {
         const compose = 'services:\n  a:\n    image: $BARE\n    environment:\n      - LISTED\n  b:\n    environment:\n      MAPPED:';
         expect(await envContentFor(compose, { BARE: 'b', LISTED: 'l', MAPPED: 'm', UNUSED: 'u' }))
-          .toBe('BARE="b"\nLISTED="l"\nMAPPED="m"');
+          .toBe("BARE='b'\nLISTED='l'\nMAPPED='m'");
       });
 
       it.each([
@@ -709,17 +710,17 @@ describe('DeployPipeline', () => {
 
       it('keeps an empty value of a name that is listed and also written as ${NAME}', async () => {
         const compose = 'services:\n  a:\n    image: ${V?missing}\n    environment:\n      - V';
-        expect(await envContentFor(compose, { V: '' })).toBe('V=""');
+        expect(await envContentFor(compose, { V: '' })).toBe("V=''");
       });
 
       it('passes on the stored value of $${NAME}, which a service with env_file: .env may read', async () => {
         const compose = 'services:\n  a:\n    env_file: .env\n    command: echo $${V}';
-        expect(await envContentFor(compose, { V: 'v' })).toBe('V="v"');
+        expect(await envContentFor(compose, { V: 'v' })).toBe("V='v'");
         expect(await envContentFor(compose, {})).toBe('');
       });
 
       it('puts env content of the request last, so that it wins over a stored value', async () => {
-        expect(await envContentFor('image: ${V}', { V: 'stored' }, "V='given'")).toBe(`V="stored"\nV='given'`);
+        expect(await envContentFor('image: ${V}', { V: 'stored' }, "V='given'")).toBe(`V='stored'\nV='given'`);
       });
     });
 
@@ -1189,7 +1190,7 @@ describe('DeployPipeline', () => {
 
       const insertCall = (deployRepo.insertDeployIfNoActive as ReturnType<typeof mock>).mock.calls[0][0];
       expect(insertCall.composeHash).toBe(computeHash(composeWithVars));
-      expect(insertCall.envHash).toBe(computeHash('API_TOKEN="secret-value"'));
+      expect(insertCall.envHash).toBe(computeHash("API_TOKEN='secret-value'"));
     });
 
     it('resolves secrets before dispatching to the agent', async () => {
@@ -1214,7 +1215,7 @@ describe('DeployPipeline', () => {
       await drainDetached();
       expect(resolver.resolve).toHaveBeenCalledWith('plex', ['API_TOKEN']);
       const updateCall = (mockAgent.update as ReturnType<typeof mock>).mock.calls[0][0];
-      expect(updateCall.envContent).toContain('API_TOKEN="secret-value"');
+      expect(updateCall.envContent).toContain("API_TOKEN='secret-value'");
     });
 
     it('dispatches agent.update with stack, composeContent, envContent (no forceRecreate)', async () => {

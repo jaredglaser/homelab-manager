@@ -36,6 +36,7 @@ const detail: StackDetail = {
   lastDeployCommitSha: null,
   currentCommitSha: 'abc',
   variableNames: [],
+  envNames: [],
 };
 
 const listManagedHostNames = mock((): Promise<string[]> => Promise.resolve(['alpha']));

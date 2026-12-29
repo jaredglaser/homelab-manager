@@ -143,6 +143,7 @@ const detail: StackDetail = {
   lastDeployCommitSha: null,
   currentCommitSha: 'abc',
   variableNames: [],
+  envNames: [],
 };
 
 async function renderForm() {

@@ -5,8 +5,8 @@ const REFERENCE_REGEX = /\$\$|\$(?:\{([A-Za-z_]\w*)(?=[}:?+-])|([A-Za-z_]\w*))/g
 const BRACED_REGEX = /\$\{([A-Za-z_]\w*)(?:[:?+-][^}]*)?\}/g;
 const VARIABLE_NAME_REGEX = /^[A-Za-z_]\w*$/;
 const COMPOSE_SCHEMA = CORE_SCHEMA.withTags(mergeTag);
-/** Tags that Compose adds to YAML. They are removed before parsing, because the YAML parser refuses a tag it does not know. */
-const COMPOSE_TAG_REGEX = /!(?:reset|override)\b/g;
+/** Tags that Compose accepts in YAML. They are removed before parsing, because the YAML parser refuses a tag it does not know. */
+const COMPOSE_TAG_REGEX = /!(?:reset|override|!binary|!timestamp)\b/g;
 
 function isMapping(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,8 +33,8 @@ function parseListedNames(content: string): string[] {
 }
 
 /**
- * The variables of a compose file, sorted: `$NAME`, `${NAME}` in all its forms, and names listed under a
- * service's `environment` without a value. Names under `build.args`, `secrets` and `configs` are not found.
+ * The variables of a compose file, sorted: every `$NAME` and `${NAME}` in the text, and every name that a service
+ * lists under `environment` without a value. A name listed that way under `build.args` is not found.
  */
 export function parseVariables(content: string): string[] {
   const names = new Set(parseListedNames(content));
@@ -46,10 +46,19 @@ export function parseVariables(content: string): string[] {
 }
 
 /**
- * Names written as `${NAME}` or `$${NAME}`. Compose does not replace the second form, but the container may
- * still need the variable: a service with `env_file: .env` gets every name in that file. Stacks rely on both
- * forms being written to `.env`, even with an empty value, so leaving one out changes a running container.
+ * Names in braces: `${NAME}`, forms with a default such as `${NAME:-x}`, and `$${NAME}`, which Compose passes to
+ * the container as text. A name inside the default of another, such as `B` in `${A:-${B}}`, is not included.
  */
 export function parseBracedNames(content: string): Set<string> {
   return new Set(Array.from(content.matchAll(BRACED_REGEX), ([, name]) => name));
+}
+
+/**
+ * Names whose stored values a deploy writes to the stack's `.env` file. These are the variables, and also names
+ * used only as `$${NAME}`: a container with `env_file: .env` gets every name in that file and may read it itself.
+ * Names in braces come first, in the order of the text. Another order would change the hash of the `.env` content, and
+ * the next push would deploy a stack in which nothing changed.
+ */
+export function parseEnvNames(content: string): string[] {
+  return Array.from(new Set([...parseBracedNames(content), ...parseVariables(content)]));
 }

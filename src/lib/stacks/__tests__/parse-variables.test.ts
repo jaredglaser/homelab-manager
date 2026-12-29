@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { parseBracedNames, parseVariables } from '../parse-variables';
+import { parseBracedNames, parseEnvNames, parseVariables } from '../parse-variables';
 
 describe('parseVariables', () => {
   it('detects simple variable references', () => {
@@ -78,6 +78,7 @@ describe('parseVariables', () => {
 
   it.each([
     ['the tags of Compose', 'services:\n  a:\n    ports: !reset []\n    environment: !override\n      - LISTED'],
+    ['!!binary and !!timestamp', 'services:\n  a:\n    labels:\n      x: !!binary aGk=\n      y: !!timestamp 2026-01-01\n    environment:\n      - LISTED'],
     ['several YAML documents', 'services:\n  a:\n    image: x\n---\nservices:\n  a:\n    environment:\n      - LISTED'],
   ])('finds a listed name in a file with %s', (_what, content) => {
     expect(parseVariables(content)).toEqual(['LISTED']);
@@ -119,5 +120,17 @@ describe('parseVariables', () => {
 describe('parseBracedNames', () => {
   it('finds names in braces, escaped ones too, and no others', () => {
     expect(parseBracedNames('${A} $${B} ${C:-${D-x}} $E $$F')).toEqual(new Set(['A', 'B', 'C']));
+  });
+});
+
+describe('parseEnvNames', () => {
+  it('keeps names in braces in the order of the text, before all others', () => {
+    expect(parseEnvNames('$A ${Z} ${M:-x} $${K} ${Z}')).toEqual(['Z', 'M', 'K', 'A']);
+  });
+
+  it('adds names used only as $${NAME} to the variables', () => {
+    const content = '$${ESCAPED} $$PLAIN ${B:-${INNER}} $A';
+    expect(parseVariables(content)).toEqual(['A', 'B', 'INNER']);
+    expect(parseEnvNames(content)).toEqual(['ESCAPED', 'B', 'A', 'INNER']);
   });
 });

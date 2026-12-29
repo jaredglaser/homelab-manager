@@ -4,7 +4,7 @@ import type { HostRepository, ManagedHost } from '@/lib/database/repositories/ho
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
-import { parseBracedNames, parseVariables } from '@/lib/stacks/parse-variables';
+import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
@@ -468,13 +468,14 @@ export class DeployPipeline {
   private async resolveEnv(request: DeployRequest): Promise<string> {
     if (request.action !== 'deploy' && request.action !== 'update') return '';
 
-    const braced = parseBracedNames(request.composeContent);
-    const variables = Array.from(new Set([...parseVariables(request.composeContent), ...braced]));
-    if (variables.length === 0) return request.envContent;
+    const names = parseEnvNames(request.composeContent);
+    if (names.length === 0) return request.envContent;
 
-    const secrets = await this.secretResolver.resolve(request.stack, variables);
-    // The Secrets tab stores an empty value for every name it shows, so empty usually means that nobody set it.
-    // Writing it to .env would make Compose pass `- NAME` on as an empty variable instead of leaving it unset.
+    const secrets = await this.secretResolver.resolve(request.stack, names);
+    // An empty value usually means that nobody set it, because the Secrets tab stores one for every name it shows.
+    // For `- NAME`, an empty line in .env would give the container an empty variable instead of none, so it is left out.
+    // Names in braces keep the empty line, because without it `${NAME?message}` fails and `${NAME-x}` becomes x.
+    const braced = parseBracedNames(request.composeContent);
     const written = Object.entries(secrets).filter(([name, value]) => value !== '' || braced.has(name));
     return buildEnvContent(request.envContent, Object.fromEntries(written));
   }
@@ -647,12 +648,16 @@ const ENV_ESCAPES: Record<string, string> = {
   $: '\\$',
   '\n': '\\n',
   '\r': '\\r',
-  '\0': '',
 };
 
-/** Double quotes, because Compose cannot read a single-quoted value that contains ' or ends in a backslash. */
+/**
+ * Single quotes where they work, because an app that reads a mounted `.env` with a dotenv package gets `p\$a` from
+ * `"p\$a"`. Compose cannot read a single-quoted value that contains ' or ends in a backslash.
+ */
 function quoteEnvValue(value: string): string {
-  return `"${value.replaceAll(/[\\"$\n\r\0]/g, (char) => ENV_ESCAPES[char])}"`;
+  const text = value.replaceAll('\0', '');
+  if (!/['\n\r]|\\$/.test(text)) return `'${text}'`;
+  return `"${text.replaceAll(/[\\"$\n\r]/g, (char) => ENV_ESCAPES[char])}"`;
 }
 
 /** Compose takes the last line for a repeated name, so `existingEnv` comes last to win over a secret. */

@@ -47,10 +47,10 @@ function createWrapper() {
   };
 }
 
-async function renderPanel(stackName = 'mystack', composeVariables: string[] = []) {
+async function renderPanel(stackName = 'mystack', composeVariables: string[] = [], envNames = composeVariables) {
   const { default: VariablesPanel } = await import('../VariablesPanel');
   return render(
-    <VariablesPanel stackName={stackName} composeVariables={composeVariables} />,
+    <VariablesPanel stackName={stackName} composeVariables={composeVariables} envNames={envNames} />,
     { wrapper: createWrapper() },
   );
 }
@@ -218,6 +218,9 @@ describe('VariablesPanel', () => {
     input.setSelectionRange(1, 1);
     pasteInto(input, 'b\nc');
     await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('ab\ncd'));
+    const area = screen.getByLabelText<HTMLTextAreaElement>('KEY value');
+    expect(document.activeElement).toBe(area);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([4, 4]);
   });
 
   it('leaves a pasted single line to the browser, also with a line break at its end', async () => {
@@ -294,6 +297,14 @@ describe('VariablesPanel', () => {
 
     const deleteBtn = screen.getByLabelText('Delete variable');
     expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('blocks deleting a value the file uses only as $${NAME}, and stores no empty value for such a name', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ ESCAPED: 'v' }));
+    await renderPanel('mystack', [], ['ESCAPED', 'NOT_STORED']);
+    await waitFor(() => expect(screen.getByText('ESCAPED')).toBeDefined());
+    expect(screen.getByLabelText<HTMLButtonElement>('Delete variable').disabled).toBe(true);
+    expect(mockEnsureVariablesExist).not.toHaveBeenCalled();
   });
 
   it('delete button is enabled when variable is not referenced in compose', async () => {

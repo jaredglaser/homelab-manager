@@ -92,10 +92,17 @@ describe('manifestEntryToDetail', () => {
     expect(result.deployMode).toBe('manual');
   });
 
+  test('keeps a name used only as $${NAME} apart from the variables', () => {
+    const result = manifestEntryToDetail('myapp', { host: 'server1', autoDeploy: false }, 'image: ${A}\ncommand: echo $${B}');
+    expect(result.variableNames).toEqual(['A']);
+    expect(result.envNames).toEqual(['A', 'B']);
+  });
+
   test('maps entry with empty compose', () => {
     const result = manifestEntryToDetail('empty', { host: 'server1', autoDeploy: true }, '');
     expect(result.composeContent).toBe('');
     expect(result.variableNames).toEqual([]);
+    expect(result.envNames).toEqual([]);
     expect(result.deployMode).toBe('auto');
   });
 });

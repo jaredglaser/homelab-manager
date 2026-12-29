@@ -1,4 +1,4 @@
-import { useState, type ClipboardEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -31,11 +31,19 @@ interface VariableRowProps {
 export default function VariableRow({ stackName, varName, isReferenced, revealed, onDeleted }: Readonly<VariableRowProps>) {
   const { register, setValue, control } = useFormContext<StackFormValues>();
   const value = useWatch({ control, name: secretFieldName(varName) }) as string | undefined;
-  const [pastedLines, setPastedLines] = useState(false);
+  const fieldRef = useRef<HTMLDivElement>(null);
+  const [cursorAfterPaste, setCursorAfterPaste] = useState<number | null>(null);
   const [multiline, setMultiline] = useState(false);
   // Never set back to false: swapping the field while the user types would take the focus away.
   if (!multiline && value?.includes('\n')) setMultiline(true);
   const [deleteOpen, setDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    if (cursorAfterPaste === null) return;
+    const area = fieldRef.current?.querySelector('textarea');
+    area?.focus();
+    area?.setSelectionRange(cursorAfterPaste, cursorAfterPaste);
+  }, [cursorAfterPaste]);
 
   const deleteMutation = useMutation({
     mutationFn: () => deleteVariable({ data: { stackName, variableName: varName } }),
@@ -53,7 +61,7 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
     const start = selectionStart ?? current.length;
     const next = current.slice(0, start) + pasted + current.slice(selectionEnd ?? start);
     setValue(secretFieldName(varName), next, { shouldDirty: true });
-    setPastedLines(true);
+    setCursorAfterPaste(start + pasted.length);
   }
 
   const shared = {
@@ -69,10 +77,10 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
         <code className="text-xs font-mono min-w-[100px] opacity-80 truncate">
           {varName}
         </code>
-        <div className="relative flex-1 min-w-0">
+        <div ref={fieldRef} className="relative flex-1 min-w-0">
           {multiline ? (
             <Input
-              render={<textarea rows={4} autoFocus={pastedLines} spellCheck={false} />}
+              render={<textarea rows={4} spellCheck={false} />}
               className={cn('block h-auto resize-y pr-10 font-mono text-xs', !revealed && '[-webkit-text-security:disc]')}
               {...shared}
             />
