@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { test, expect, rejectServerFn } from './fixtures';
-import { alertPosition, openAddDockerHost, openSettingsAsAdmin, openVerifyStep, registerFormMessageTests } from './form-messages';
+import { alertPosition, openAddDockerHost, openSettingsAsAdmin, openVerifyStep, pressNextToVerify, registerFormMessageTests } from './form-messages';
 
 function offsetWithinStep(button: Locator, stepTestId: string): Promise<number> {
   return button.evaluate(
@@ -137,7 +137,7 @@ test.describe('at phone width', () => {
     await next.click();
     await expect(page.getByText('docker-compose.yml').first()).toBeVisible();
     await next.click();
-    await next.click();
+    await pressNextToVerify(page);
     await page.getByLabel('Agent port').fill('');
     const verify = page.getByRole('button', { name: 'Verify connection' });
     await expectStill(page, verify, () => verify.click(), 'Enter a port from 1 to 65535.', 'step-verify');
