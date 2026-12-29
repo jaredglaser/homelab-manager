@@ -4,7 +4,7 @@ import type { HostRepository, ManagedHost } from '@/lib/database/repositories/ho
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
-import { extractVariableReferences } from '@/lib/deploy/secret-resolver';
+import { parseListedVariables, parseVariables } from '@/lib/stacks/parse-variables';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
@@ -468,10 +468,14 @@ export class DeployPipeline {
   private async resolveEnv(request: DeployRequest): Promise<string> {
     if (request.action !== 'deploy' && request.action !== 'update') return '';
 
-    const variables = extractVariableReferences(request.composeContent);
+    const variables = parseVariables(request.composeContent);
     if (variables.length === 0) return request.envContent;
 
     const secrets = await this.secretResolver.resolve(request.stack, variables);
+    // Opening the Secrets tab stores an empty value for every name, and a listed name must stay unset then.
+    for (const name of parseListedVariables(request.composeContent)) {
+      if (secrets[name] === '') delete secrets[name];
+    }
     return buildEnvContent(request.envContent, secrets);
   }
 
@@ -637,44 +641,22 @@ function formatElapsed(since: Date): string {
   return `${Math.floor(seconds / 60)}m`;
 }
 
-/**
- * Merge existing env content with resolved secrets.
- * Secrets are appended to the env content. Existing keys in envContent
- * are NOT overridden by secrets (explicit env takes precedence).
- */
+const ENV_ESCAPES: Record<string, string> = {
+  '\\': '\\\\',
+  '"': '\\"',
+  $: '\\$',
+  '\n': '\\n',
+  '\r': '\\r',
+  '\0': '',
+};
+
+/** Compose's dotenv rules, not a shell's: a single-quoted value can hold neither ' nor a backslash at its end. */
+function quoteEnvValue(value: string): string {
+  return `"${value.replaceAll(/[\\"$\n\r\0]/g, (char) => ENV_ESCAPES[char])}"`;
+}
+
+/** Compose takes the last line for a repeated name, so `existingEnv` comes last to win over a secret. */
 function buildEnvContent(existingEnv: string, secrets: Record<string, string>): string {
-  const rawLines = existingEnv ? existingEnv.split('\n').filter(l => l.trim()) : [];
-
-  // Sanitize each existing env line to strip embedded control characters.
-  // Comment lines and lines without '=' are passed through untouched.
-  const lines = rawLines.map(line => {
-    if (line.startsWith('#') || !line.includes('=')) return line;
-    const eqIdx = line.indexOf('=');
-    const key = line.slice(0, eqIdx).trim();
-    const rawValue = line.slice(eqIdx + 1);
-    // Strip trailing CR/LF before checking quotes so values like FOO="bar"\r
-    // still get their outer quotes stripped (intentional trailing spaces preserved).
-    const valueForQuoteCheck = rawValue.replace(/[\r\n]+$/, '');
-    const hasMatchingQuotes =
-      (valueForQuoteCheck.startsWith("'") && valueForQuoteCheck.endsWith("'")) ||
-      (valueForQuoteCheck.startsWith('"') && valueForQuoteCheck.endsWith('"'));
-    const unquoted = hasMatchingQuotes ? valueForQuoteCheck.slice(1, -1) : valueForQuoteCheck;
-    const sanitized = unquoted.replaceAll(/[\r\n\0]/g, '').replaceAll("'", "'\\''");
-    return `${key}='${sanitized}'`;
-  });
-
-  const existingKeys = new Set(
-    lines
-      .filter(l => l.includes('=') && !l.startsWith('#'))
-      .map(l => l.split('=')[0].trim())
-  );
-
-  for (const [key, value] of Object.entries(secrets)) {
-    if (!existingKeys.has(key)) {
-      const sanitized = value.replaceAll(/[\r\n\0]/g, '').replaceAll("'", "'\\''");
-      lines.push(`${key}='${sanitized}'`);
-    }
-  }
-
-  return lines.join('\n');
+  const lines = Object.entries(secrets).map(([name, value]) => `${name}=${quoteEnvValue(value)}`);
+  return [...lines, existingEnv].filter(Boolean).join('\n');
 }

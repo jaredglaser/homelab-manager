@@ -127,10 +127,10 @@ export const saveComposeFile = createServerFn({ method: 'POST' })
   .validator(saveComposeFileSchema)
   .handler(async ({ data }): Promise<{ commitSha: string; warnings?: string[] }> => {
     const { saveStackComposeFile } = await import('@/lib/stacks/stack-service');
-    const { extractVariableNames } = await import('@/lib/stacks/stack-mappers');
+    const { parseVariables } = await import('@/lib/stacks/parse-variables');
     const result = await saveStackComposeFile(data.stackName, data.content);
 
-    const variableNames = extractVariableNames(data.content);
+    const variableNames = parseVariables(data.content);
     if (variableNames.length > 0) {
       try {
         const { databaseConnectionManager } = await import('@/lib/clients/database-client');

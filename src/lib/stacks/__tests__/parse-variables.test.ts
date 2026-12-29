@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'bun:test';
+import { parseVariables } from '../parse-variables';
+
+describe('parseVariables', () => {
+  it('detects simple variable references', () => {
+    const content = 'image: ${MY_IMAGE}\nport: ${MY_PORT}';
+    expect(parseVariables(content)).toEqual(['MY_IMAGE', 'MY_PORT']);
+  });
+
+  it('detects variables with defaults', () => {
+    const content = 'image: ${APP_IMAGE:-myapp:latest}';
+    expect(parseVariables(content)).toEqual(['APP_IMAGE']);
+  });
+
+  it('deduplicates variables', () => {
+    const content = '${VAR}\n${VAR}\n${VAR}';
+    expect(parseVariables(content)).toEqual(['VAR']);
+  });
+
+  it('returns empty array for no variables', () => {
+    expect(parseVariables('image: nginx:latest')).toEqual([]);
+  });
+
+  it('sorts variables alphabetically', () => {
+    const content = '${ZEBRA}\n${ALPHA}\n${MIDDLE}';
+    expect(parseVariables(content)).toEqual(['ALPHA', 'MIDDLE', 'ZEBRA']);
+  });
+
+  it('matches lowercase and mixed-case variable names', () => {
+    const content = '${lowercase}\n${Mixed_Case}\n${UPPER}';
+    expect(parseVariables(content)).toEqual(['lowercase', 'Mixed_Case', 'UPPER']);
+  });
+
+  it('finds $NAME without braces', () => {
+    expect(parseVariables('image: $REGISTRY/app:$TAG')).toEqual(['REGISTRY', 'TAG']);
+  });
+
+  it('takes $$ for an escaped dollar sign, not for a variable', () => {
+    expect(parseVariables('$$NAME $${NAME} $${NAME:-x}')).toEqual([]);
+    expect(parseVariables('$$$REAL $$$${NOT}')).toEqual(['REAL']);
+  });
+
+  it('finds a variable inside the default of another', () => {
+    expect(parseVariables('${A:-${B}} ${C:-$D} ${E:-$$F}')).toEqual(['A', 'B', 'C', 'D', 'E']);
+  });
+
+  it('ignores a reference that is not closed or not valid', () => {
+    expect(parseVariables('${OPEN\n${BAD!}')).toEqual([]);
+  });
+
+  it('finds names listed under environment without a value, in both forms', () => {
+    const content = [
+      'services:',
+      '  a:',
+      '    environment:',
+      '      - LISTED',
+      '      - SET=value',
+      '      - EMPTY=',
+      '  b:',
+      '    environment:',
+      '      MAPPED:',
+      '      OTHER: value',
+      '      BLANK: ""',
+      '  c:',
+      '    image: nginx',
+    ].join('\n');
+    expect(parseVariables(content)).toEqual(['LISTED', 'MAPPED']);
+  });
+
+  it('finds a listed name that comes from a YAML anchor', () => {
+    const content = 'x-env: &env\n  SHARED:\nservices:\n  a:\n    environment:\n      <<: *env\n      OWN: x';
+    expect(parseVariables(content)).toEqual(['SHARED']);
+  });
+
+  it('ignores a listed name that cannot be a variable', () => {
+    expect(parseVariables('services:\n  a:\n    environment:\n      - my.name\n      - 1ST\n      - 5')).toEqual([]);
+  });
+
+  it('still finds references in content that is not valid YAML', () => {
+    expect(parseVariables('services:\n  a: [${BRACED}, $BARE\n b: }')).toEqual(['BARE', 'BRACED']);
+  });
+
+  it.each(['services:', 'services: text', 'services:\n  a:', '- a', 'text', '5'])('handles %j', (content) => {
+    expect(parseVariables(content)).toEqual([]);
+  });
+
+  it('ignores variables starting with a digit', () => {
+    const content = '${1BAD_VAR}';
+    expect(parseVariables(content)).toEqual([]);
+  });
+
+  it('handles variables with underscores at start', () => {
+    const content = '${_PRIVATE}\n${__DOUBLE}';
+    expect(parseVariables(content)).toEqual(['__DOUBLE', '_PRIVATE']);
+  });
+
+  it('handles complex defaults with colons and slashes', () => {
+    const content = '${DB_URL:-postgres://user:pass@host:5432/db}';
+    expect(parseVariables(content)).toEqual(['DB_URL']);
+  });
+
+  it('handles empty content', () => {
+    expect(parseVariables('')).toEqual([]);
+  });
+
+  it('handles multiple variables on the same line', () => {
+    const content = '${HOST}:${PORT}';
+    expect(parseVariables(content)).toEqual(['HOST', 'PORT']);
+  });
+});
