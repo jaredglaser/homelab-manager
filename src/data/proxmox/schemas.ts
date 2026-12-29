@@ -84,8 +84,6 @@ export function proxmoxConnectionFormSchema(stored: SecretTarget | null) {
     {
       error: stored === null ? PROXMOX_SECRET_MISSING : PROXMOX_SECRET_REQUIRED,
       path: ['tokenSecret'],
-      // Without this, zod skips the check while another field has an error, and an empty secret goes unreported.
-      when: () => true,
     },
   );
 }
