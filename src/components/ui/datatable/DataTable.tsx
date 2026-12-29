@@ -81,7 +81,7 @@ const DEFAULT_OVERSCAN = 20;
  * to avoid layout conflicts with `contain: layout style`. */
 const VIRTUALIZATION_THRESHOLD = 150;
 
-/** A table narrower than this many pixels shows no sparklines. At this width, six metric columns with sparklines leave 348 px for the name. */
+/** A table that measures itself shows no sparklines below this width in pixels, and starts later if its columns need more room (`sparklinesFitIn`). At this width, six metric columns with sparklines leave 348 px for the name. */
 export const SPARKLINE_MIN_WIDTH = 1428;
 
 type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, unknown>;
@@ -180,7 +180,7 @@ export function DataTable<TRow extends RowData>({
   const attachScroller = useCallback((el: HTMLDivElement | null) => {
     scrollRef.current = el;
     if (!el || !measuresItself) return;
-    // A row can be wider than the visible part of the table. The details of an opened container use this variable as their max width.
+    // A row can be wider than the visible part of the table. Panels below a row, such as the details of an opened container, use this variable as their max width.
     const observer = new ResizeObserver(([entry]) => {
       el.style.setProperty('--table-visible-width', `${entry.contentRect.width}px`);
     });
