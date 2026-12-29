@@ -83,7 +83,7 @@ export function serverFailureCopy(err: unknown, { labels, taken, fallback }: Ser
   if (!(err instanceof TaggedServerError)) return { message: serverFnErrorMessage(err, fallback), field: null };
   console.error(err);
   if (err.code === 'stacks_repository_missing') return { message: STACKS_ACTION_REFUSED_MESSAGE, field: null };
-  // Built by stacksPathTakenMessage. Only the server knows which path it is.
+  // The server's own text is safe to show here: stacksPathTakenMessage wrote it for the user, with the path in it.
   if (err.code === 'stacks_path_taken') return { message: err.message, field: null };
   if (err.code === 'name_taken' && taken) return { message: taken, field: err.field };
   if (err.code === 'invalid_input') {

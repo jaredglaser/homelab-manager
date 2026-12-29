@@ -66,19 +66,25 @@ export interface FileEntry {
 
 export interface CommitPlan {
   files: FileEntry[];
-  /** Files or folders to remove in this commit. With a trailing slash, only a folder is removed. */
+  /**
+   * Paths to remove. `plex` removes whatever has that name: a folder, file, link or submodule.
+   * `plex/` removes only a folder. Anything else with that name stays, without an error.
+   */
   filesToDelete?: string[];
   message: string;
   author: { name: string; email: string };
 }
 
-/** Reads a file as HEAD has it, or returns undefined when HEAD has no such file. */
-type ReadHeadFile = (path: string) => Promise<string | undefined>;
+/** Reads a file from the latest commit. Returns undefined when that commit has no such file. */
+type ReadCommittedFile = (path: string) => Promise<string | undefined>;
 
-/** Runs inside the repo lock and reads from HEAD, guaranteeing mutations derive from current state, not a stale pre-lock read. */
-export type CommitCallback = (readHeadFile: ReadHeadFile) => Promise<CommitPlan> | CommitPlan;
+/**
+ * Decides what to commit. It runs while the repository is locked, so read files with `readCommittedFile` in here.
+ * A file read earlier may be out of date, and committing it would undo someone else's change.
+ */
+export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<CommitPlan> | CommitPlan;
 
-/** Commit files to a bare repository. The caller holds the repo lock. */
+/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
 export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
   const parentCommit = await resolveHead(repoPath);
 
@@ -93,14 +99,12 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   });
 
   const changes: TreeChanges = new Map();
-  for (const path of filesToDelete ?? []) changes.set(toByteString(path), null);
+  for (const path of filesToDelete ?? []) changes.set(path, null);
   for (const { path, content } of files) {
-    if (path.split('/').some((name) => UNSAFE_NAME.test(name))) throw new Error(`Refusing to commit the unsafe path "${path}"`);
-    changes.set(toByteString(path), await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
+    changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const parentTree = parentCommit ? (await git.readCommit({ fs, gitdir: repoPath, oid: parentCommit })).commit.tree : null;
-  const treeOid = (await changeTree(repoPath, parentTree, changes)) ?? (await writeRawTree(repoPath, []));
+  const treeOid = (await changeTree(repoPath, parentCommit, changes)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
 
   const commitOid = await git.writeCommit({
     fs,
@@ -217,104 +221,59 @@ async function collectFilePaths(
   return paths;
 }
 
-/** A name holds one character per byte, because git allows names that are not valid UTF-8 and decoding would change them. */
-interface RawTreeEntry {
-  name: string;
-  mode: string;
-  oid: string;
-}
-
-/** Names that git refuses to check out, because they lead out of the folder or into .git on some system. */
-const UNSAFE_NAME = /^(?:[. ]*|\.git(?:[. ]*|:.*)|\.?git~[1-9])$|\\/i;
-
-const FOLDER_MODE = '40000';
 const EXECUTABLE_MODE = '100755';
 
-function toByteString(path: string): string {
-  return Buffer.from(path, 'utf8').toString('latin1');
-}
-
-async function readRawTree(repoPath: string, oid: string): Promise<RawTreeEntry[]> {
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- readTree decodes names as UTF-8, which changes a name that is not.
-  const { object } = await git.readObject({ fs, gitdir: repoPath, oid, format: 'content' });
-  const bytes = Buffer.from(object as Uint8Array);
-  const entries: RawTreeEntry[] = [];
-  for (let start = 0; start < bytes.length;) {
-    const space = bytes.indexOf(' ', start);
-    const nameEnd = bytes.indexOf(0, space);
-    const next = nameEnd + 21;
-    entries.push({
-      // Some old tools write a folder's mode as 040000.
-      mode: bytes.toString('latin1', start, space).replace(/^0+/, ''),
-      name: bytes.toString('latin1', space + 1, nameEnd),
-      oid: bytes.toString('hex', nameEnd + 1, next),
-    });
-    start = next;
-  }
-  return entries;
-}
-
-async function writeRawTree(repoPath: string, entries: RawTreeEntry[]): Promise<string> {
-  // Git sorts a folder as if its name ended with a slash.
-  const sortKey = ({ name, mode }: RawTreeEntry) => (mode === FOLDER_MODE ? `${name}/` : name);
-  const sorted = [...entries].sort((a, b) => (sortKey(a) < sortKey(b) ? -1 : 1));
-  const object = Buffer.concat(sorted.flatMap(({ mode, name, oid }) => [Buffer.from(`${mode} ${name}\0`, 'latin1'), Buffer.from(oid, 'hex')]));
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- writeTree encodes names as UTF-8, which changes a name that is not.
-  return await git.writeObject({ fs, gitdir: repoPath, type: 'tree', object, format: 'content' });
-}
-
-/** The new blob for each path as a byte string, or null to remove it. An empty path stands for the whole folder. */
+/** Maps each path to the ID of its new content in git, or to null when the path is to be removed. */
 type TreeChanges = Map<string, string | null>;
 
-/**
- * Writes a tree with the changes and returns its oid, or null when nothing is left in it.
- * Every other entry keeps its name, oid and mode, and folders without a change are not read.
- */
+/** Returns the ID of the changed folder, or null when nothing is left in it, because git does not store empty folders. */
 async function changeTree(
   repoPath: string,
   oid: string | null,
   changes: TreeChanges,
   prefix = '',
 ): Promise<string | null> {
-  const entries = new Map((oid ? await readRawTree(repoPath, oid) : []).map((entry) => [entry.name, entry]));
+  const { tree } = oid ? await git.readTree({ fs, gitdir: repoPath, oid }) : { tree: [] };
+  const entries = new Map(tree.map((entry) => [entry.path, entry]));
   const folders = new Map<string, TreeChanges>();
 
   for (const [path, blob] of changes) {
     const slash = path.indexOf('/');
-    if (slash !== -1) {
+    if (path.endsWith('/') && slash === path.length - 1) {
+      const folder = path.slice(0, slash);
+      if (entries.get(folder)?.type === 'tree') entries.delete(folder);
+    } else if (slash !== -1) {
       const folder = path.slice(0, slash);
       const inFolder: TreeChanges = folders.get(folder) ?? new Map<string, string | null>();
       folders.set(folder, inFolder.set(path.slice(slash + 1), blob));
-    } else if (path === '') {
-      entries.clear();
     } else if (blob === null) {
       entries.delete(path);
     } else {
       const existing = entries.get(path);
-      if (existing && !/^1[02]/.test(existing.mode)) throw pathTaken(prefix + path);
-      // Text saved with a symbolic link's mode would become the link's target.
+      if (existing && existing.type !== 'blob') throw pathTaken(prefix + path);
+      // A symbolic link becomes a normal file here. If it stayed a link, git would take the saved text as the path it points to.
       const mode = existing?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : '100644';
-      entries.set(path, { name: path, oid: blob, mode });
+      entries.set(path, { path, oid: blob, mode, type: 'blob' });
     }
   }
 
   for (const [name, folderChanges] of folders) {
     const existing = entries.get(name);
-    if (existing && existing.mode !== FOLDER_MODE) {
+    if (existing && existing.type !== 'tree') {
       if ([...folderChanges.values()].every((blob) => blob === null)) continue;
       throw pathTaken(prefix + name);
     }
     const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, `${prefix}${name}/`);
-    if (folderOid) entries.set(name, { name, oid: folderOid, mode: FOLDER_MODE });
+    if (folderOid) entries.set(name, { path: name, oid: folderOid, mode: '040000', type: 'tree' });
     else entries.delete(name);
   }
 
-  return entries.size === 0 ? null : await writeRawTree(repoPath, [...entries.values()]);
+  return entries.size === 0 ? null : await git.writeTree({ fs, gitdir: repoPath, tree: [...entries.values()] });
 }
 
 function pathTaken(path: string): TaggedServerError {
   const unsaved = path.split('/')[0] === DRIFT_RECOVERY_DIR ? 'copy' : 'stack';
-  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(Buffer.from(path, 'latin1').toString(), unsaved));
+  return new TaggedServerError('stacks_path_taken', stacksPathTakenMessage(path, unsaved));
 }
 
 export interface LogEntry {

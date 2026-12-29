@@ -362,8 +362,8 @@ export async function createStackInRepo(
   const managedHost = await hostsRepo.findByName(host);
   if (!managedHost) throw new Error(`Host "${host}" not found in managed_hosts`);
 
-  const commitSha = await commitToStacksRepository(async (readHeadFile) => {
-    const manifestContent = await readHeadFile(MANIFEST);
+  const commitSha = await commitToStacksRepository(async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
 
     if (manifest.stacks[stackName]) {
@@ -729,8 +729,8 @@ async function adoptAgentCompose(
 ): Promise<string> {
   const { composeContent } = await agent.getStackCompose(stack);
 
-  return commitToStacksRepository(async (readHeadFile) => {
-    const manifestContent = await readHeadFile(MANIFEST);
+  return commitToStacksRepository(async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
     manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };
 

@@ -89,8 +89,8 @@ function compareKeys(a: string, b: string): number {
  * by the startup-recovery orphan sweep).
  */
 export function removeStackFromManifest(stackName: string): CommitCallback {
-  return async (readHeadFile) => {
-    const manifestContent = await readHeadFile(MANIFEST);
+  return async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     if (manifestContent === undefined) {
       throw new Error(`${MANIFEST} not found in repo`);
     }

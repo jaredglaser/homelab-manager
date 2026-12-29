@@ -41,7 +41,9 @@ export async function commitToStacksRepository(callback: CommitCallback): Promis
     try {
       return await commitFiles(repoPath, callback);
     } finally {
-      // Storage that went away can also look like success, because isomorphic-git creates missing folders.
+      // The disk or network share that holds the repository can be unmounted during a commit. isomorphic-git creates every
+      // folder that is missing, so it then writes into an empty mount point and reports success. Without this check,
+      // the user would believe that the change was saved.
       await requireRepository(repoPath, recordedId);
     }
   });

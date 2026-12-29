@@ -20,10 +20,14 @@ function runGit(repoPath: string, args: string[], stdin?: Buffer): string {
     },
   });
   if (exitCode !== 0) throw new Error(`git ${args[0]} failed: ${stderr.toString()}`);
-  return stdout.toString('latin1');
+  return stdout.toString();
 }
 
-/** Commits with plain git, as a push would, what the app must not damage: into each folder ('' is the root), plus files with a given mode. A path holds one character per byte. */
+/**
+ * Adds a commit with files that are easy to damage when code reads every file as text and writes it back:
+ * a picture, a text file with a byte order mark, an executable script, a link and a submodule.
+ * Each folder in `folders` gets all of them, and '' is the root folder. `extraFiles` maps more paths to their git file mode.
+ */
 export function seedForeignFiles(repoPath: string, folders: string[], extraFiles: Record<string, string> = {}): void {
   const hash = (content: Buffer) => runGit(repoPath, ['hash-object', '-w', '--stdin'], content).trim();
   const foreign = FOREIGN_FILES.map(({ name, mode, content }) => ({ name, mode, oid: hash(content) }));
@@ -35,13 +39,16 @@ export function seedForeignFiles(repoPath: string, folders: string[], extraFiles
 
   const parent = runGit(repoPath, ['for-each-ref', '--format=%(objectname)', 'refs/heads/main']).trim();
   if (parent) runGit(repoPath, ['read-tree', parent]);
-  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join(''), 'latin1'));
+  runGit(repoPath, ['update-index', '--index-info'], Buffer.from(lines.join('')));
   const tree = runGit(repoPath, ['write-tree']).trim();
   const commit = runGit(repoPath, ['commit-tree', tree, '-m', 'foreign files', ...(parent ? ['-p', parent] : [])]).trim();
   runGit(repoPath, ['update-ref', 'refs/heads/main', commit]);
 }
 
-/** Every file, link and submodule of HEAD as plain git reads it: path, one character per byte, to "mode oid". */
+/**
+ * Lists the files, links and submodules in the latest commit. Each path maps to its git mode and content ID.
+ * The git program does the reading, so a mistake in the code under test cannot hide here.
+ */
 export function headEntries(repoPath: string): Map<string, string> {
   const entries = runGit(repoPath, ['ls-tree', '-r', '-z', 'HEAD']).split('\0').filter(Boolean);
   return new Map(entries.map((entry) => {

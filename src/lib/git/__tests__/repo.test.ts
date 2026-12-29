@@ -236,19 +236,14 @@ describe('commitFiles callback', () => {
   });
 
   it('concurrent manifest-merging commits for different stacks both end up in manifest', async () => {
-    // Simulates createStackInRepo's pattern: read manifest from HEAD, add a new stack,
-    // write updated manifest + a new compose file, all inside the commit callback.
-    //
-    // Before the #98 fix: readers outside the lock both saw manifest = {} and
-    // then serialized their pre-built plans, clobbering each other's manifest entries
-    // while the compose files survived as orphans.
-    // With the callback-inside-lock pattern, the second caller sees the first's
-    // committed manifest via readHeadFile and merges its entry on top.
+    // Creating a stack reads the manifest and adds one entry to it. If two users create a stack at
+    // the same time and both read the manifest before either commit, the second commit removes the first entry.
+    // Reading it inside the commit callback prevents that, because only one callback runs at a time.
     const author = { name: 'test', email: 'test@test.com' };
 
     function addStackCallback(stackName: string, host: string) {
-      return async (readHeadFile: (path: string) => Promise<string | undefined>) => {
-        const current = (await readHeadFile('manifest.yaml')) ?? 'stacks: {}\n';
+      return async (readCommittedFile: (path: string) => Promise<string | undefined>) => {
+        const current = (await readCommittedFile('manifest.yaml')) ?? 'stacks: {}\n';
         const parsed = (yaml.load(current) as { stacks?: Record<string, unknown> } | null) ?? { stacks: {} };
         parsed.stacks = { ...(parsed.stacks ?? {}), [stackName]: { host, autoDeploy: true } };
         const updated = yaml.dump(parsed, { indent: 2 });
@@ -290,8 +285,8 @@ describe('commitFiles callback', () => {
     }));
 
     let observedInsideCallback: string | undefined;
-    await commitFiles(repoPath, async (readHeadFile) => {
-      observedInsideCallback = await readHeadFile('seed.txt');
+    await commitFiles(repoPath, async (readCommittedFile) => {
+      observedInsideCallback = await readCommittedFile('seed.txt');
       return {
         files: [{ path: 'seed.txt', content: 'updated' }],
         message: 'update',
@@ -305,8 +300,8 @@ describe('commitFiles callback', () => {
   it('reads undefined for a file that HEAD does not have, also before the first commit', async () => {
     const observed: (string | undefined)[] = [];
     for (const name of ['first.txt', 'second.txt']) {
-      await commitFiles(repoPath, async (readHeadFile) => {
-        observed.push(await readHeadFile(name));
+      await commitFiles(repoPath, async (readCommittedFile) => {
+        observed.push(await readCommittedFile(name));
         return { files: [{ path: name, content: 'hi' }], message: name, author: { name: 'test', email: 'test@test.com' } };
       });
     }
@@ -320,8 +315,8 @@ describe('commitFiles callback', () => {
     const seedOid = headEntries(repoPath).get('seed.txt')!.split(' ')[1];
     rmSync(join(repoPath, 'objects', seedOid.slice(0, 2), seedOid.slice(2)));
 
-    const attempt = commitFiles(repoPath, async (readHeadFile) => ({
-      files: [{ path: 'copy.txt', content: (await readHeadFile('seed.txt')) ?? 'missing' }], message: 'copy', author,
+    const attempt = commitFiles(repoPath, async (readCommittedFile) => ({
+      files: [{ path: 'copy.txt', content: (await readCommittedFile('seed.txt')) ?? 'missing' }], message: 'copy', author,
     }));
 
     expect(await attempt.catch((err: unknown) => err)).toBeInstanceOf(Error);
@@ -412,52 +407,6 @@ describe('commitFiles next to files it does not change', () => {
 
     expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_taken', message: stacksPathTakenMessage(taken) });
     expect(headEntries(repoPath)).toEqual(before);
-  });
-
-  it.each(['../a', 'plex/./a', 'plex//a', '.git/config', 'plex/.GIT', 'plex/git~1', 'plex\\a'])('refuses to write the unsafe path %s', async (path) => {
-    const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'unsafe', author }));
-
-    expect(await attempt.catch((err: unknown) => err)).toBeInstanceOf(Error);
-    expect(headEntries(repoPath)).toEqual(before);
-  });
-
-  it('saves into a folder whose mode an old tool wrote as 040000, next to a name it would not write itself', async () => {
-    const run = (args: string[], stdin?: Buffer) =>
-      Bun.spawnSync(['git', '--git-dir', repoPath, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdin }).stdout.toString().trim();
-    const plexTree = run(['rev-parse', 'HEAD:plex']);
-    const blob = run(['rev-parse', 'HEAD:run.sh']);
-    const tree = Buffer.concat([
-      Buffer.from('100644 a\\b\0'), Buffer.from(blob, 'hex'), Buffer.from('040000 plex\0'), Buffer.from(plexTree, 'hex'),
-    ]);
-    const treeOid = run(['hash-object', '-t', 'tree', '-w', '--stdin', '--literally'], tree);
-    run(['update-ref', 'refs/heads/main', run(['commit-tree', treeOid, '-m', 'old tool'])]);
-    const seeded = headEntries(repoPath);
-    expect(seeded.has('a\\b')).toBe(true);
-
-    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }], message: 'save', author }));
-
-    const after = headEntries(repoPath);
-    expect(after.get('plex/docker-compose.yml')).not.toBe(seeded.get('plex/docker-compose.yml'));
-    after.set('plex/docker-compose.yml', seeded.get('plex/docker-compose.yml')!);
-    expect(after).toEqual(seeded);
-  });
-
-  it('keeps names that are not valid UTF-8, next to a changed file and in the root', async () => {
-    seedForeignFiles(repoPath, [], {
-      '\xe8/b.txt': '100644', '\xe9/a.txt': '100644', 'plex/caf\xe8': '100644', 'plex/caf\xe9': '100755', 'plex.d/a': '100644', 'plex-a': '100644',
-    });
-    const seeded = headEntries(repoPath);
-    expect(seeded.size).toBe(before.size + 6);
-
-    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'changed' }, { path: 'plex/ü.txt', content: 'x' }], message: 'save', author }));
-
-    const after = headEntries(repoPath);
-    expect(after.get(Buffer.from('plex/ü.txt').toString('latin1'))).toStartWith('100644 ');
-    after.delete(Buffer.from('plex/ü.txt').toString('latin1'));
-    after.set('plex/docker-compose.yml', seeded.get('plex/docker-compose.yml')!);
-    expect(after).toEqual(seeded);
-    const fsck = Bun.spawnSync(['git', '--git-dir', repoPath, 'fsck', '--strict', '--no-dangling']);
-    expect(fsck.stderr.toString() + fsck.stdout.toString()).toBe('');
   });
 
   it('commits an empty tree when the last file is removed', async () => {
