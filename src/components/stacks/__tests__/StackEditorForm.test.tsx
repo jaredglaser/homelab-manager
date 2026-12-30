@@ -1,9 +1,9 @@
 import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, useSession, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { render, renderHook, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
 import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -385,10 +385,14 @@ describe('StackEditorForm', () => {
     reload.mockRestore();
   });
 
-  it('asks a different user nothing when there are no unsaved changes', async () => {
+  it('asks a different user nothing when the changes are their own', async () => {
     await renderForm();
     act(signInAsSomeoneElse);
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const account = renderHook(() => useSession());
+    await waitFor(() => expect(account.result.current).toMatchObject({ user: { name: 'Bo' } }));
+    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
+    expect(await screen.findByLabelText('unsaved changes')).toBeDefined();
+    expect(screen.queryByRole('alertdialog') === null).toBe(true);
   });
 
   it('leaves an open Secrets tab when the role can no longer see secrets', async () => {
@@ -396,8 +400,8 @@ describe('StackEditorForm', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     expect(screen.getByLabelText('secret-input')).toBeDefined();
     act(() => { seedSession('viewer'); });
-    expect(screen.queryByLabelText('secret-input')).toBeNull();
-    expect(screen.getByLabelText('compose-input')).toBeDefined();
+    expect(await screen.findByLabelText('compose-input')).toBeDefined();
+    expect(screen.queryByLabelText('secret-input') === null).toBe(true);
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {
