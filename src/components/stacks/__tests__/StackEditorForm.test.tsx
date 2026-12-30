@@ -391,13 +391,13 @@ describe('StackEditorForm', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('hides an open Secrets tab from a user whose role cannot see secrets', async () => {
-    const { rerenderWith } = await renderForm();
+  it('leaves an open Secrets tab when the role can no longer see secrets', async () => {
+    await renderForm();
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     expect(screen.getByLabelText('secret-input')).toBeDefined();
-    mockCanWrite = false;
-    rerenderWith({ ...detail });
+    act(() => { seedSession('viewer'); });
     expect(screen.queryByLabelText('secret-input')).toBeNull();
+    expect(screen.getByLabelText('compose-input')).toBeDefined();
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {

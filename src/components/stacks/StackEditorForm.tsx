@@ -155,6 +155,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
 
   const canWrite = useCanWrite()
   const writeDenied = useRoleAccess('write').kind === 'denied'
+  if (writeDenied && panel === 'secrets') setPanel('compose')
 
   const session = useSession()
   const blockedByEndedSignIn = blocker.status === 'blocked' && blocker.next.pathname === '/login'
@@ -505,11 +506,8 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
             {panel === 'compose' && (
               <ComposeEditorLoader stackName={stackName} />
             )}
-            {panel === 'secrets' && canWrite && (
+            {panel === 'secrets' && (
               <VariablesPanel stackName={stackName} composeVariables={composeVars} />
-            )}
-            {panel === 'secrets' && writeDenied && (
-              <p className="text-sm text-muted-foreground">{SECRETS_DENIED_COPY}</p>
             )}
             {panel === 'containers' && (
               <StackContainersPanel
