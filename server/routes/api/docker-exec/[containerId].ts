@@ -11,7 +11,7 @@ declare module 'crossws' {
 }
 
 const TERMINAL_ROLES: Role[] = ['admin', 'operator'];
-const ROLE_CHANGED_CLOSE_REASON = 'Your role was changed and no longer allows terminals. Ask an admin if you need one.';
+const ROLE_CHANGED_CLOSE_REASON = 'Your role was changed and no longer allows terminal use. Ask an admin if you need it.';
 
 interface OpenTerminal {
   /** Null while the host and its keys are looked up. A socket in this field may not be open yet. */

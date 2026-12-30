@@ -214,7 +214,7 @@ describe('the terminal of an ended session', () => {
     active.set('a', { remainingMs: 3_600_000, role: 'viewer' });
     sessionsChanged();
     await waitForCondition(() => close.mock.calls.length > 0);
-    expect(close.mock.calls).toEqual([[1008, 'Your role was changed and no longer allows terminals. Ask an admin if you need one.']]);
+    expect(close.mock.calls).toEqual([[1008, 'Your role was changed and no longer allows terminal use. Ask an admin if you need it.']]);
     expect(agentSockets[0]?.close).toHaveBeenCalledTimes(1);
   });
 
