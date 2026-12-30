@@ -149,7 +149,9 @@ Caddy signs its own certificates, and your devices only trust them once they kno
    docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt root.crt
    ```
 
-2. Copy `root.crt` from the server to every device you want to sign in from, for example with `scp` or a USB stick. The file is not secret. Then install it there:
+   If the second command could not find the file, Caddy is still starting. Run it again after a few seconds.
+
+2. Copy `root.crt` from the server to every device you want to sign in from, for example with `scp` or a USB stick. The file is not secret, but only its owner can read it. If you ran Docker with `sudo`, run `sudo chmod 644 root.crt` first. Then install it there:
 
    | Device | How |
    |---|---|
@@ -175,7 +177,7 @@ Caddy signs its own certificates, and your devices only trust them once they kno
          - ./oidc-ca.crt:/etc/ssl/oidc-ca.crt:ro
    ```
 
-Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again.
+Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again. After replacing `oidc-ca.crt`, run `docker compose restart web` in the dashboard's folder, because the dashboard reads it only when it starts.
 
 To update Caddy later, run `docker compose pull` and then `docker compose up -d`.
 
