@@ -7,9 +7,9 @@ import type { AuthUser } from '@/lib/auth/types'
 import { VARIABLE_VALUES_QUERY_KEY } from '@/lib/constants/stacks-keys'
 
 function questionCopy(readOnly: boolean, removedSecrets: boolean): string {
-  if (!readOnly) return 'This page has unsaved changes from before you signed in. Keep them to go on editing, or discard them to load the saved version.'
+  if (!readOnly) return 'They were made with a different account. Keep them to go on editing, or discard them to load the saved version.'
   const secrets = removedSecrets ? " Unsaved secrets are removed either way, because your role can't see them." : ''
-  return `This page has unsaved changes, but your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version.${secrets}`
+  return `They were made with a different account, and your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version.${secrets}`
 }
 
 interface Options {

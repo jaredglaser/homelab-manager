@@ -380,8 +380,8 @@ describe('StackEditorForm', () => {
     act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
     act(signInAsSomeoneElse);
 
-    const dialog = await screen.findByRole('alertdialog', { name: "You're signed in as Bo" });
-    expect(within(dialog).getByText('This page has unsaved changes from before you signed in. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
+    const dialog = await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
+    expect(within(dialog).getByText('They were made with a different account. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep changes' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
@@ -403,15 +403,14 @@ describe('StackEditorForm', () => {
     type('secret-input', 'sekret');
 
     signIn(vera);
-    const asked = await screen.findByRole('alertdialog', { name: "You're signed in as Vera" });
-    expect(within(asked).getByText("This page has unsaved changes, but your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version. Unsaved secrets are removed either way, because your role can't see them.")).toBeDefined();
+    const asked = await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
+    expect(within(asked).getByText("They were made with a different account, and your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version. Unsaved secrets are removed either way, because your role can't see them.")).toBeDefined();
     fireEvent.click(within(asked).getByRole('button', { name: 'Keep changes' }));
     await waitFor(() => expect(screen.getAllByLabelText('unsaved changes')).toHaveLength(1));
 
     signIn(carl);
-    const askedAgain = await screen.findByRole('alertdialog', { name: "You're signed in as Carl" });
-    expect(within(askedAgain).getByText(/from before you signed in/)).toBeDefined();
-    fireEvent.click(within(askedAgain).getByRole('button', { name: 'Keep changes' }));
+    await screen.findByText(/Keep them to go on editing/);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep changes' }));
     expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
@@ -423,11 +422,12 @@ describe('StackEditorForm', () => {
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     type('secret-input', 'sekret');
     signIn(vera);
-    await screen.findByRole('alertdialog', { name: "You're signed in as Vera" });
+    await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
     expect(mockShowToast).not.toHaveBeenCalled();
 
     signIn(carl);
-    fireEvent.click(within(await screen.findByRole('alertdialog', { name: "You're signed in as Carl" })).getByRole('button', { name: 'Keep changes' }));
+    await screen.findByText(/Keep them to go on editing/);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep changes' }));
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
   });

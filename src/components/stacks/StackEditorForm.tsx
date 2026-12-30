@@ -597,7 +597,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         />
         <ConfirmDialog
           open={previousUsersChanges.ask}
-          title={`You're signed in as ${signedInUser?.name ?? signedInUser?.email}`}
+          title="Keep the unsaved changes?"
           description={previousUsersChanges.question}
           confirmLabel="Discard changes"
           cancelLabel="Keep changes"
