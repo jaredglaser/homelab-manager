@@ -1,9 +1,8 @@
 import { memo, useMemo, useRef } from 'react';
-import type ReactECharts from 'echarts-for-react';
 import type { EChartsOption } from 'echarts';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
-import { useEChartTimeScroll } from '@/hooks/useEChartTimeScroll';
+import { LINE_OVERHANG_PX, SLIDE_OVERSCAN_PX, useEChartSlide } from '@/hooks/useEChartSlide';
 import { resolveChartColors, resolveChartChromeColors, type ChartChromeColors } from '@/lib/charts/css-vars';
 import DualSeriesChartRenderer from '@/components/docker/DualSeriesChartRenderer';
 import HorizontalScrollRow from '@/components/shared/HorizontalScrollRow';
@@ -74,10 +73,14 @@ interface ContainerMetricsChartProps {
   windowMs?: number;
 }
 
+// Used to turn the width of the hidden part into time. A chart of another width shows a few seconds more or less.
+const TYPICAL_PLOT_WIDTH_PX = 740;
+const GRID = { top: 6, right: 12, bottom: 20, left: 30 };
+
 function buildOption(
   dataPoints: ChartDataPoint[],
   active: Set<MetricKey>,
-  windowMs: number,
+  spanMs: number,
   chrome: ChartChromeColors,
   use12HourTime: boolean,
 ): EChartsOption {
@@ -130,7 +133,7 @@ function buildOption(
 
   return {
     animation: false,
-    grid: { top: 6, right: 12, bottom: 20, left: 30 },
+    grid: GRID,
     tooltip: {
       trigger: 'axis',
       backgroundColor: chrome.tooltipBg,
@@ -152,9 +155,9 @@ function buildOption(
     legend: { show: false },
     xAxis: {
       type: 'time',
-      min: now - windowMs,
+      min: now - spanMs,
       max: now,
-      splitNumber: 4,
+      splitNumber: 5,
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
@@ -220,20 +223,20 @@ export default memo(function ContainerMetricsChart({
   const { general } = useGeneralSettings();
   const { docker } = useDockerSettings();
   const windowMs = windowMsProp ?? docker.chartWindowSeconds * 1000;
+  const spanMs = windowMs * (1 + SLIDE_OVERSCAN_PX / TYPICAL_PLOT_WIDTH_PX);
   const chrome = resolveChartChromeColors();
+  const wrapperRef = useRef<HTMLDivElement>(null);
 
   const option = useMemo(
-    () => buildOption(dataPoints, active, windowMs, chrome, general.use12HourTime),
+    () => buildOption(dataPoints, active, spanMs, chrome, general.use12HourTime),
     // resolveChartChromeColors() reads getComputedStyle on every call and returns a new object,
     // so chrome is never reference-stable. Omitting it is safe: theme changes also cause
     // parent re-renders which update dataPoints, triggering a memo recompute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dataPoints, active, windowMs, general.use12HourTime],
+    [dataPoints, active, spanMs, general.use12HourTime],
   );
 
-  const chartRef = useRef<ReactECharts | null>(null);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-  const onChartReady = useEChartTimeScroll(chartRef, windowMs, wrapperRef);
+  const onChartReady = useEChartSlide(wrapperRef, { spanMs, gridRightPx: GRID.right });
 
   const currentValues = useMemo(() => {
     const last = dataPoints.at(-1);
@@ -243,8 +246,14 @@ export default memo(function ContainerMetricsChart({
 
   return (
     <div className="flex flex-col h-full rounded-sm overflow-hidden bg-chart-bg">
-      <div ref={wrapperRef} className="flex-1 min-h-0">
-        <DualSeriesChartRenderer ref={chartRef} option={option} onChartReady={onChartReady} />
+      <div ref={wrapperRef} className="relative flex-1 min-h-0 overflow-hidden">
+        <div className="absolute inset-y-0 right-0" style={{ left: -SLIDE_OVERSCAN_PX }}>
+          <DualSeriesChartRenderer option={option} onChartReady={onChartReady} />
+        </div>
+        <div
+          className="absolute left-0 top-0 bg-chart-bg pointer-events-none"
+          style={{ width: GRID.left, bottom: GRID.bottom - LINE_OVERHANG_PX }}
+        />
       </div>
       <div className="border-t border-border shrink-0">
         <HorizontalScrollRow bgVar="--chart-bg">

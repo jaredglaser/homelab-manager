@@ -1,7 +1,7 @@
 import { describe, it, expect, mock } from 'bun:test';
 import { render } from '@testing-library/react';
 import type { EChartsOption, XAXisComponentOption } from 'echarts';
-import type * as ScrollModule from '@/hooks/useEChartTimeScroll';
+import type * as SlideModule from '@/hooks/useEChartSlide';
 import type * as SettingsModule from '@/hooks/useSettings';
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom';
 import { mockModule } from '@/lib/test/mock-module';
@@ -13,8 +13,8 @@ mockModule<typeof SettingsModule>('@/hooks/useSettings', (real) => ({ ...real,
   useGeneralSettings: () => ({ general }) as ReturnType<typeof real.useGeneralSettings>,
 }));
 
-mockModule<typeof ScrollModule>('@/hooks/useEChartTimeScroll', (real) => ({ ...real,
-  useEChartTimeScroll: () => () => {},
+mockModule<typeof SlideModule>('@/hooks/useEChartSlide', (real) => ({ ...real,
+  useEChartSlide: () => () => {},
 }));
 
 void mock.module('@/components/docker/DualSeriesChartRenderer', () => ({

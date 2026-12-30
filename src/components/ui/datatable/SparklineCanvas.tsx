@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { resolveChartColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import { useVisibleRAF } from '@/hooks/useVisibleRAF';
@@ -23,8 +23,10 @@ const PADDING = 2;
 export const SPARKLINE_TIME_WINDOW_MS = 30000;
 const MAX_DECAY = 0.97;
 const MAX_POINTS = 128; // Pre-allocated buffer ceiling (well above the ~35 points we expect)
-const PULSE_BASE_OPACITY = 0.45;
-const PULSE_FLASH_MS = 600;
+const DOT_RADIUS = 2;
+const DOT_BASE_OPACITY = 0.45;
+const DOT_FLASH_OPACITY = 0.9;
+const DOT_FLASH_MS = 600;
 
 export default memo(function SparklineCanvas({
   data,
@@ -34,9 +36,7 @@ export default memo(function SparklineCanvas({
   className,
 }: SparklineCanvasProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const dotRef = useRef<HTMLDivElement>(null);
   const smoothMaxRef = useRef(0);
   const dataRef = useRef(data);
   const lineColorRef = useRef('');
@@ -44,6 +44,8 @@ export default memo(function SparklineCanvas({
   const areaEndColorRef = useRef('');
   const rightEdgeTimeRef = useRef(0);
   const hiddenRef = useRef(false);
+  const sampleArrivedRef = useRef(0);
+  const [moves] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   // Pre-allocated buffers, written into every draw, never replaced
   const pointsXRef = useRef(new Float64Array(MAX_POINTS));
@@ -52,42 +54,12 @@ export default memo(function SparklineCanvas({
   // Cached gradient - only recreated when colors or dimensions change
   const gradientRef = useRef<CanvasGradient | null>(null);
   const gradientCtxRef = useRef<CanvasRenderingContext2D | null>(null);
-  const slideAnimRef = useRef<Animation | null>(null);
 
   const drawWidth = width - PADDING * 2;
   const drawHeight = height - PADDING * 2;
 
-  // Between data arrivals the drawn snapshot is frozen, so the stage slides it
-  // left at timeScale on the compositor and idle motion costs no canvas
-  // repaints. Each draw re-anchors the right edge to now, so the transform must
-  // reset to 0 in the same frame the new snapshot lands.
-  const startSlide = () => {
-    const stage = stageRef.current;
-    if (!stage || typeof stage.animate !== 'function') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    slideAnimRef.current?.cancel();
-    slideAnimRef.current = stage.animate(
-      [{ transform: 'translateX(0)' }, { transform: `translateX(-${drawWidth}px)` }],
-      { duration: SPARKLINE_TIME_WINDOW_MS, easing: 'linear', fill: 'forwards' },
-    );
-  };
-
-  // The dot persists across updates (no remount), so the per-sample freshness
-  // cue is a WAAPI flash restarted from drawNow. It eases back to the CSS base
-  // opacity, so a late sample re-flashes instead of popping from fully dim.
-  const startPulse = (dot: HTMLDivElement) => {
-    if (typeof dot.animate !== 'function') return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    for (const anim of dot.getAnimations?.() ?? []) anim.cancel();
-    dot.animate(
-      [{ opacity: 0.9 }, { opacity: PULSE_BASE_OPACITY }],
-      { duration: PULSE_FLASH_MS, easing: 'ease-out' },
-    );
-  };
-
   const drawNow = () => {
     const ctx = gradientCtxRef.current;
-    const dot = dotRef.current;
     if (!ctx) return;
 
     ctx.clearRect(0, 0, width, height);
@@ -99,9 +71,6 @@ export default memo(function SparklineCanvas({
     const pyBuf = pointsYRef.current;
 
     if (len === 0 || rightEdgeTimeRef.current === 0) {
-      if (dot) dot.style.left = '-9999px';
-      slideAnimRef.current?.cancel();
-      slideAnimRef.current = null;
       return;
     }
 
@@ -145,13 +114,13 @@ export default memo(function SparklineCanvas({
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    if (dot) {
-      dot.style.left = `${pxBuf[count - 1]}px`;
-      dot.style.top = `${pyBuf[count - 1]}px`;
-      startPulse(dot);
-    }
-
-    startSlide();
+    const flash = Math.max(0, 1 - (timeNow - sampleArrivedRef.current) / DOT_FLASH_MS) ** 2;
+    ctx.globalAlpha = DOT_BASE_OPACITY + (DOT_FLASH_OPACITY - DOT_BASE_OPACITY) * flash;
+    ctx.fillStyle = lineColorRef.current;
+    ctx.beginPath();
+    ctx.arc(pxBuf[count - 1], pyBuf[count - 1], DOT_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
   };
   const drawRef = useRef(drawNow);
   drawRef.current = drawNow;
@@ -162,7 +131,6 @@ export default memo(function SparklineCanvas({
     lineColorRef.current = colors.line;
     areaStartColorRef.current = colors.areaStart;
     areaEndColorRef.current = colors.areaEnd;
-    if (dotRef.current) dotRef.current.style.backgroundColor = colors.line;
 
     // Rebuild cached gradient, skip if CSS vars unresolved
     const ctx = gradientCtxRef.current;
@@ -203,17 +171,14 @@ export default memo(function SparklineCanvas({
     if (!hiddenRef.current) drawRef.current();
 
     return () => {
-      slideAnimRef.current?.cancel();
-      slideAnimRef.current = null;
       gradientCtxRef.current = null;
       gradientRef.current = null;
     };
   }, [width, height]);
 
-  // Redraw on data change only. The dot flash and stage slide are WAAPI
-  // animations restarted here, so per-frame motion stays on the compositor.
   useEffect(() => {
     dataRef.current = data;
+    sampleArrivedRef.current = Date.now();
 
     if (data.length > 0) {
       rightEdgeTimeRef.current = data[data.length - 1].timestamp;
@@ -236,28 +201,14 @@ export default memo(function SparklineCanvas({
 
   // The IO never reporting leaves hiddenRef false, so a never-observed
   // sparkline keeps drawing instead of freezing.
-  useVisibleRAF(wrapperRef, undefined, (active) => {
+  useVisibleRAF(wrapperRef, moves ? () => { drawRef.current(); } : undefined, (active) => {
     hiddenRef.current = !active;
-    if (active) {
-      drawRef.current();
-      return;
-    }
-    slideAnimRef.current?.cancel();
-    slideAnimRef.current = null;
+    if (active) drawRef.current();
   });
 
   return (
     <div ref={wrapperRef} className={`relative shrink-0 ${className ?? ''}`} style={{ contain: 'strict', height, width }}>
-      <div ref={stageRef} className="absolute inset-0">
-        <canvas ref={canvasRef} style={{ width, height, display: 'block' }} />
-        {data.length > 0 && (
-          <div
-            ref={dotRef}
-            className="sparkline-dot"
-            style={{ backgroundColor: lineColorRef.current }}
-          />
-        )}
-      </div>
+      <canvas ref={canvasRef} style={{ width, height, display: 'block' }} />
     </div>
   );
 });

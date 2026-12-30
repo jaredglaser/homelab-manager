@@ -1128,11 +1128,6 @@
       "count": 1
     }
   },
-  "src/components/ui/datatable/SparklineCanvas.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    }
-  },
   "src/components/ui/datatable/__tests__/DataTable.controlled-expand.test.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -1150,12 +1145,6 @@
     }
   },
   "src/components/ui/datatable/__tests__/SparklineCanvas.test.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 3
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
@@ -1410,25 +1399,9 @@
       "count": 2
     }
   },
-  "src/hooks/__tests__/useEChartTimeScroll.test.ts": {
-    "@typescript-eslint/no-this-alias": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "src/hooks/__tests__/useImageUpdateRefetch.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    }
-  },
-  "src/hooks/__tests__/usePulseIndicator.test.ts": {
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 15
     }
   },
   "src/hooks/__tests__/useScrollToHash.test.tsx": {
@@ -2960,14 +2933,8 @@
     }
   },
   "src/lib/utils/__tests__/raf-ticker.test.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 6
-    },
     "@typescript-eslint/no-unused-vars": {
-      "count": 14
+      "count": 2
     }
   },
   "src/lib/utils/abortable-sleep.ts": {

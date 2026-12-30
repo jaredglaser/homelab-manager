@@ -30,7 +30,7 @@ function StateIndicator({ state }: { state: ContainerState }) {
   if (state === 'restarting') {
     return (
       <span
-        className="inline-block w-2 h-2 rounded-full bg-warning animate-pulse"
+        className="inline-block w-2 h-2 rounded-full bg-warning animate-pulse [animation-timing-function:steps(12)]"
         aria-label="restarting"
       />
     );

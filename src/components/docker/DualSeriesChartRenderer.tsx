@@ -1,6 +1,6 @@
 import type { Ref } from 'react';
 import type ReactECharts from 'echarts-for-react';
-import type { EChartsOption } from 'echarts';
+import type { ECharts, EChartsOption } from 'echarts';
 import EChartsLazy from '@/components/charts/EChartsLazy';
 
 interface DualSeriesChartRendererProps {
@@ -8,7 +8,7 @@ interface DualSeriesChartRendererProps {
   ref?: Ref<ReactECharts>;
   notMerge?: boolean;
   replaceMerge?: string | string[];
-  onChartReady?: (instance: unknown) => void;
+  onChartReady?: (instance: ECharts) => void;
 }
 
 export default function DualSeriesChartRenderer({ option, ref, notMerge = true, replaceMerge, onChartReady }: DualSeriesChartRendererProps) {

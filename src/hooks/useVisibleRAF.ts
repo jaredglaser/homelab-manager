@@ -8,11 +8,10 @@ import { subscribeRafTicker, type TickCallback } from '@/lib/utils/raf-ticker';
 const ROOT_MARGIN = '100px';
 
 /**
- * Runs a requestAnimationFrame callback only while `targetRef` intersects the
- * viewport, pausing when off-screen to avoid perpetual 60fps work.
+ * Runs a callback on the shared motion clock only while `targetRef` intersects the
+ * viewport, pausing when off-screen.
  *
  * Callbacks run on a process-wide shared ticker rather than a per-mount loop.
- * Return true to hold full vsync rate. Returning nothing drops to its idle cadence.
  * Pass no callback for notification-only visibility tracking: no ticker subscription,
  * only onActiveChange flips. Both read the latest values on each transition.
  *
@@ -65,11 +64,10 @@ export function useVisibleRAF(
 
     const tick: TickCallback = (ts) => {
       try {
-        return callbackRef.current?.(ts);
+        callbackRef.current?.(ts);
       } catch (err) {
         console.error('useVisibleRAF: callback threw, unsubscribing this mount from the rAF ticker.', err);
         stop();
-        return undefined;
       }
     };
 
