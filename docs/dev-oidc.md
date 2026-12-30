@@ -68,4 +68,4 @@ docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local
 
 Keep `AUTH_DISABLED=true` in your `.env` (the default in [`.env.example`](../.env.example)) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.
 
-You don't need to sign in then, so skip the sign-in steps. Also skip [Step 3](development.md#step-3-add-sample-containers-via-the-stacks-repo), because git access needs sign-in.
+You don't need to sign in then, so skip the sign-in steps. Also skip [Step 3](development.md#step-3-add-sample-containers-via-the-stacks-repo), because git access needs sign-in. The `samples` stack in [Step 4](development.md#step-4-verify-everything-works) is then missing too.

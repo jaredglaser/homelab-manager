@@ -228,7 +228,7 @@ bun worker
 bun dev
 ```
 
-Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Docker Monitoring](../self-hosting/README.md#docker-monitoring) in the self-hosting guide.
+Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Docker Stack Management](../self-hosting/README.md#docker-stack-management) in the self-hosting guide.
 
 ---
 
