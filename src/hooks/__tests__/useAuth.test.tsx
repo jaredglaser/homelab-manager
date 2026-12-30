@@ -1,5 +1,5 @@
-import { describe, it, expect, mock, beforeEach, spyOn, beforeAll, afterAll } from 'bun:test';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, jest, mock, beforeEach, spyOn, beforeAll, afterAll } from 'bun:test';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { focusManager } from '@tanstack/react-query';
 import '@/lib/test/testing-library';
 import { mockModule } from '@/lib/test/mock-module';
@@ -22,7 +22,7 @@ mockModule<typeof Router>('@tanstack/react-router', (real) => ({
   useNavigate: () => mockNavigate,
 }));
 
-const { useAuth, useCanWrite } = await import('@/hooks/useAuth');
+const { useAuth, useCanWrite, useSession, SESSION_QUERY_KEY } = await import('@/hooks/useAuth');
 
 const viewer: AuthUser = { id: 3, email: 'viewer@example.com', name: 'Viewer', role: 'viewer' };
 const admin: AuthUser = { id: 4, email: 'admin@example.com', name: 'Admin', role: 'admin' };
@@ -206,6 +206,27 @@ describe('useAuth shared session', () => {
     render(<CanWriteProbe />);
     expect(screen.getByTestId('can-write').textContent).toBe('true');
     expect(mockGetSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again every 2 seconds only while something waits for a sign-in', async () => {
+    jest.useFakeTimers();
+    try {
+      queryClient.setQueryData(SESSION_QUERY_KEY, null);
+      sessionResult = () => Promise.resolve(viewer);
+      const { rerender, result } = renderHook((props: { awaitSignIn: boolean }) => useSession(props), { initialProps: { awaitSignIn: false } });
+      act(() => { jest.advanceTimersByTime(10_000); });
+      expect(mockGetSession).not.toHaveBeenCalled();
+
+      rerender({ awaitSignIn: true });
+      await act(async () => {
+        jest.advanceTimersByTime(2_100);
+        await mockGetSession.mock.results[0]?.value;
+      });
+      expect(mockGetSession).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(result.current.status).toBe('signed-in'));
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('redirects to /login when there is no session', async () => {

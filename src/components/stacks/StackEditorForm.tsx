@@ -8,7 +8,7 @@ import { RoleGate } from '@/components/ui/role-gate'
 import { Settings2 } from 'lucide-react'
 import { useStackStatusContext } from '@/components/stacks/stacks-context'
 import { useToast } from '@/hooks/toastAtom'
-import { useCanWrite, useSession } from '@/hooks/useAuth'
+import { useCanWrite, useRoleAccess, useSession } from '@/hooks/useAuth'
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast'
 import {
   getDeployHistory,
@@ -23,6 +23,7 @@ import {
   checkImageUpdates,
 } from '@/data/stacks/functions'
 import ComposeEditorLoader from '@/components/stacks/ComposeEditorLoader'
+import SignInAgainDialog from '@/components/auth/SignInAgainDialog'
 import VariablesPanel from '@/components/stacks/VariablesPanel'
 import DeployHistoryList from '@/components/stacks/DeployHistoryList'
 import StackContainersPanel from '@/components/stacks/StackContainersPanel'
@@ -33,6 +34,8 @@ import StackDriftWarning from '@/components/stacks/StackDriftWarning'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { isStacksRepositoryMissing, serverFnErrorMessage, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { muxConnection } from '@/lib/mux/mux-connection'
+import type { AuthUser } from '@/lib/auth/types'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
 import type { StackFormValues } from '@/components/stacks/stack-form'
@@ -78,6 +81,10 @@ function getUnsavedChangesConfirmCopy({ action, forceRecreate }: ConfirmableDepl
 interface StackEditorFormProps {
   stackName: string
   detail: StackDetail
+}
+
+function displayName(user: AuthUser | null): string {
+  return user?.name ?? user?.email ?? ''
 }
 
 function TabDirtyDot() {
@@ -147,14 +154,35 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   })
 
   const canWrite = useCanWrite()
+  const writeDenied = useRoleAccess('write').kind === 'denied'
 
   const session = useSession()
   const blockedByEndedSignIn = blocker.status === 'blocked' && blocker.next.pathname === '/login'
   const signedInAgain = blockedByEndedSignIn && session.status === 'signed-in'
   useEffect(() => {
-    // The user signed in again in another tab, so this page can stay and save.
-    if (signedInAgain) blocker.reset()
+    if (!signedInAgain) return
+    // Cancels the blocked move to the sign-in page, because the user is signed in and can save here.
+    blocker.reset()
+    muxConnection.reconnectNow()
   }, [signedInAgain, blocker])
+
+  const signedInUser = session.status === 'signed-in' ? session.user : null
+  const [editingUser, setEditingUser] = useState<AuthUser | null>(null)
+  const userChanged = signedInUser !== null && signedInUser.id !== editingUser?.id
+  if (userChanged && (editingUser === null || !anyDirty)) setEditingUser(signedInUser)
+  const otherUserSignedIn = userChanged && editingUser !== null && anyDirty
+
+  function keepPreviousUsersChanges() {
+    setEditingUser(signedInUser)
+    // Load everything again: this page's data came with the previous user's role, and the new user may have another one.
+    void queryClient.invalidateQueries()
+  }
+
+  function discardPreviousUsersChanges() {
+    // Turns off the browser's own "Leave site?" question. The reload also drops everything loaded for the previous user.
+    isDirtyRef.current = false
+    window.location.reload()
+  }
 
   const { data: history, isLoading: historyLoading } = useQuery({
     queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName],
@@ -477,8 +505,11 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
             {panel === 'compose' && (
               <ComposeEditorLoader stackName={stackName} />
             )}
-            {panel === 'secrets' && (
+            {panel === 'secrets' && canWrite && (
               <VariablesPanel stackName={stackName} composeVariables={composeVars} />
+            )}
+            {panel === 'secrets' && writeDenied && (
+              <p className="text-sm text-muted-foreground">{SECRETS_DENIED_COPY}</p>
             )}
             {panel === 'containers' && (
               <StackContainersPanel
@@ -553,16 +584,29 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           isLoading={deleteCheckMutation.isPending || deleteMutation.isPending}
         />
         <ConfirmDialog
-          open={blocker.status === 'blocked'}
-          title={blockedByEndedSignIn ? 'Your sign-in has ended' : 'Unsaved changes'}
-          description={blockedByEndedSignIn
-            ? 'To keep your changes, sign in again in another tab, then come back here and save them.'
-            : 'You have unsaved changes that will be lost if you leave. Save them first, or discard to continue.'}
-          confirmLabel={blockedByEndedSignIn ? 'Discard and sign in' : 'Discard changes'}
+          open={blocker.status === 'blocked' && !blockedByEndedSignIn}
+          title="Unsaved changes"
+          description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
+          confirmLabel="Discard changes"
           cancelLabel="Keep editing"
           busy={false}
           onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}
           onClose={() => { if (blocker.status === 'blocked') blocker.reset() }}
+        />
+        <SignInAgainDialog
+          open={blockedByEndedSignIn && !signedInAgain}
+          onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
+        />
+        <ConfirmDialog
+          open={otherUserSignedIn}
+          title={`You're signed in as ${displayName(signedInUser)}`}
+          description={`The unsaved changes on this page were made by ${displayName(editingUser)}. Keep them to go on editing, or discard them to load the saved version.`}
+          confirmLabel="Discard changes"
+          cancelLabel="Keep changes"
+          busy={false}
+          yieldToOtherModals
+          onConfirm={discardPreviousUsersChanges}
+          onClose={keepPreviousUsersChanges}
         />
         <ConfirmDialog
           open={pendingConfirmAction !== null}

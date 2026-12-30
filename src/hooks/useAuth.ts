@@ -27,12 +27,17 @@ async function fetchSession(): Promise<AuthUser | null> {
 // Long enough that the components a page mounts together, and the page AppShell reveals once the first check lands, share one request.
 const SESSION_STALE_MS = 5_000;
 
+const AWAIT_SIGN_IN_POLL_MS = 2_000;
+
 /**
  * The session from the app's shared query. `page` consumers refetch it when they mount and when the
- * window regains focus, so an expired session or a changed role shows up on the next page. Every
- * other consumer, such as a role-gated button, only reads it.
+ * window regains focus, so an expired session or a changed role shows up at either moment. Every
+ * other consumer, such as a role-gated button, only reads it. An `awaitSignIn` consumer refetches
+ * it every 2 seconds while this tab is visible, to notice a sign-in finished in another window. It
+ * asks the server because that window may be unable to report back: a sign-in provider's
+ * Cross-Origin-Opener-Policy header cuts the link between the two windows.
  */
-export function useSession({ page = false }: { page?: boolean } = {}): SessionState {
+export function useSession({ page = false, awaitSignIn = false }: { page?: boolean; awaitSignIn?: boolean } = {}): SessionState {
   const { data, isPending, isLoadingError } = useQuery(
     {
       queryKey: SESSION_QUERY_KEY,
@@ -43,6 +48,7 @@ export function useSession({ page = false }: { page?: boolean } = {}): SessionSt
       refetchOnMount: page,
       // While signed out, every return to this tab checks the session again, even within SESSION_STALE_MS. The user may have just signed in again in another tab.
       refetchOnWindowFocus: page && (({ state }: Query<AuthUser | null>) => (state.data === null ? 'always' : true)),
+      refetchInterval: awaitSignIn && AWAIT_SIGN_IN_POLL_MS,
       refetchOnReconnect: false,
     },
     queryClient,

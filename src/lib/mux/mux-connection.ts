@@ -249,25 +249,19 @@ export class MuxConnection {
       this.connect();
     }, delay);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
-    window.addEventListener('online', this.handleOnline);
+    window.addEventListener('online', this.reconnectNow);
   }
 
   private readonly handleVisibilityChange = (): void => {
-    if (document.visibilityState !== 'visible') return;
-    if (this.socket === null && this.reconnectTimer !== null) {
-      this.clearReconnectTimer();
-      this.attempts = 0;
-      this.connect();
-    }
+    if (document.visibilityState === 'visible') this.reconnectNow();
   };
 
-  private readonly handleOnline = (): void => {
-    if (this.socket !== null) return;
-    if (this.reconnectTimer !== null) {
-      this.clearReconnectTimer();
-      this.attempts = 0;
-      this.connect();
-    }
+  /** Ends the wait before the next try, for when the cause of the lost connection is likely gone. Does nothing when no try is waiting. */
+  readonly reconnectNow = (): void => {
+    if (this.socket !== null || this.reconnectTimer === null) return;
+    this.clearReconnectTimer();
+    this.attempts = 0;
+    this.connect();
   };
 
   private clearReconnectTimer(): void {
@@ -276,7 +270,7 @@ export class MuxConnection {
       this.reconnectTimer = null;
     }
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
-    window.removeEventListener('online', this.handleOnline);
+    window.removeEventListener('online', this.reconnectNow);
   }
 
   private teardownSocket(): void {

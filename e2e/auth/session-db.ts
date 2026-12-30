@@ -84,3 +84,10 @@ export async function recordStacksRepositoryId(id: string): Promise<void> {
 export async function clearStacksRepositoryId(): Promise<void> {
   await withPool((pool) => pool.query('DELETE FROM stacks_repository'));
 }
+
+/** A stack can only be created for a host that exists. */
+export async function ensureHost(name: string): Promise<void> {
+  await withPool((pool) =>
+    pool.query("INSERT INTO managed_hosts (name, agent_url) VALUES ($1, 'http://localhost:1') ON CONFLICT (name) DO NOTHING", [name]),
+  );
+}

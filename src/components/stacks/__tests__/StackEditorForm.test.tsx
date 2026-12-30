@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
-import { clearSession, findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
+import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
@@ -8,6 +8,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
 import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { muxConnection } from '@/lib/mux/mux-connection';
+import type { AuthUser } from '@/lib/auth/types';
 import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
@@ -323,20 +325,79 @@ describe('StackEditorForm', () => {
     expect(resetSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('says that the sign-in has ended when the page would go to sign-in, and stays once the user is signed in again', async () => {
-    clearSession();
+  function endSession() {
     queryClient.setQueryData(SESSION_QUERY_KEY, null);
     blockerReturn = { status: 'blocked', next: { pathname: '/login' }, proceed: proceedSpy, reset: resetSpy };
-    await renderForm();
+  }
+
+  it('offers to sign in again when the page would go to sign-in, and stays once the user is signed in again', async () => {
+    const { rerenderWith } = await renderForm();
+    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
+    const reconnect = spyOn(muxConnection, 'reconnectNow').mockImplementation(() => {});
+    act(endSession);
+    rerenderWith(detail);
 
     const dialog = screen.getByRole('alertdialog', { name: 'Your sign-in has ended' });
-    expect(within(dialog).getByText('To keep your changes, sign in again in another tab, then come back here and save them.')).toBeDefined();
-    expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing', 'Discard and sign in']);
+    expect(within(dialog).getByText('Sign in again to continue. Your changes stay on this page.')).toBeDefined();
     expect(resetSpy).not.toHaveBeenCalled();
 
     act(() => { seedSession('admin'); });
     await waitFor(() => expect(resetSpy).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(proceedSpy).not.toHaveBeenCalled();
+    expect(reconnect).toHaveBeenCalled();
+    reconnect.mockRestore();
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+  });
+
+  it('discards the changes and goes to sign-in when the user chooses that', async () => {
+    endSession();
+    await renderForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(proceedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  function signInAsSomeoneElse() {
+    queryClient.setQueryData<AuthUser>(SESSION_QUERY_KEY, { id: 43, email: 'bo@example.com', name: 'Bo', role: 'operator' });
+  }
+
+  it('asks a different user whether to keep the unsaved changes', async () => {
+    await renderForm();
+    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
+    act(signInAsSomeoneElse);
+
+    const dialog = await screen.findByRole('alertdialog', { name: "You're signed in as Bo" });
+    expect(within(dialog).getByText('The unsaved changes on this page were made by admin. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep changes' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+  });
+
+  it('loads the page again when a different user discards the changes', async () => {
+    const reload = spyOn(window.location, 'reload').mockImplementation(() => {});
+    await renderForm();
+    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
+    act(signInAsSomeoneElse);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(capturedBlockerOpts?.enableBeforeUnload?.()).toBe(false);
+    reload.mockRestore();
+  });
+
+  it('asks a different user nothing when there are no unsaved changes', async () => {
+    await renderForm();
+    act(signInAsSomeoneElse);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('hides an open Secrets tab from a user whose role cannot see secrets', async () => {
+    const { rerenderWith } = await renderForm();
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    expect(screen.getByLabelText('secret-input')).toBeDefined();
+    mockCanWrite = false;
+    rerenderWith({ ...detail });
+    expect(screen.queryByLabelText('secret-input')).toBeNull();
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {
