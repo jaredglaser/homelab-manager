@@ -21,5 +21,5 @@ You run one PR's change and record a result for each acceptance criterion. You a
 
 ## Results
 - Each criterion ends as `pass`, `fail`, or `not run`, with a pointer to its proof. There is no "looks fine".
-- Write a `README.md` in the evidence folder with one heading per criterion. Show each picture under its criterion as `![what it shows](name.png)`. A file name or a link does not show it. Leave out a picture the page does not need.
+- Write a `results.md` in the evidence folder. Each criterion gets the heading `## <ID>: <result>`, such as `## AC1: pass`, and below it what you did and saw. A pass of an `e2e` or `stack` criterion shows a picture, or has a line `No picture: <reason>`. Limits go under `## Not tested`, anything outside the criteria under `## Observations`. Show each picture under its criterion as `![what it shows](name.png)`. A file name or a link does not show it. Leave out a picture the page does not need.
 - Report anything you notice outside the criteria (a console error, a broken neighbouring flow) as an observation, with a screenshot.

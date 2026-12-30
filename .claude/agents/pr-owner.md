@@ -13,7 +13,7 @@ You own exactly one PR, or you create it for a follow-up task. Make it satisfy i
 - If a criterion is wrong, impossible, or missing something the change clearly needs, stop and raise it. Do not reinterpret it.
 - You do not verify your own behavioural criteria. A separate verifier runs them. When it reports a failure, fix it and say which files you changed.
 - After a compaction of your context, read your criteria file again before your next push.
-- When the verifier's results arrive, write the Acceptance table into the PR body at the current head SHA.
+- After a push that follows a verification, say for each `e2e`, `stack` and `run` criterion whether the push can affect it, and why. The orchestrator records that.
 
 ## Hard rules
 - Never merge, close, approve, or convert to draft. Push only to your own head branch.

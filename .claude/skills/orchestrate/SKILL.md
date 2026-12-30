@@ -72,8 +72,8 @@ Criteria come from a plan page the maintainer answers before any agent starts. T
 - **Include what must not change.** At least one criterion per PR names existing behaviour the change sits next to and could break.
 - **Sources, in order:** the linked issue, the PR body, the maintainer's request, then the diff. For an existing PR with no stated intent, derive the criteria from the diff and mark them `derived`.
 - **Send the plan pages in one message at the start,** as links. A PR waits until its page has no open decision, case or message. Work on the other PRs goes ahead.
-- **Copy the page's criteria word for word** to `/home/claude/work/pr-<N>-meta/criteria.md` and to `criteria/pr-<N>.md` in the records repo, with the page's link.
-- **Criteria change only through the orchestrator.** An agent that finds a criterion wrong or impossible raises it. A changed criterion is noted in the evidence table with the reason.
+- **Copy the page's criteria word for word** to `/home/claude/work/pr-<N>-meta/criteria.md` and to the PR's file in `criteria/` in the records repo, with the page's link, in the format of the template there.
+- **Criteria change only through the orchestrator.** An agent that finds a criterion wrong or impossible raises it. A changed criterion is noted in its criteria file with the reason.
 
 Format:
 
@@ -133,20 +133,13 @@ Earlier agents may not be resumable, and Docker is down until it is started.
 ## 6. Evidence bundle (one per PR)
 The maintainer reviews the evidence, not a summary of it.
 
-- **The PR body gets an Acceptance table**, written by the owner agent from the verifier's results:
-
-```
-## Acceptance (verified at <head SHA>)
-| ID | Criterion | Proof | Result |
-|---|---|---|---|
-| AC1 | Saving a host edit closes the dialog... | e2e: evidence page, AC1 screenshot | pass |
-| AC2 | Whitespace-only name is rejected... | unit: `ManagedHostsCard.test.tsx` "rejects blank name", fails with source reverted | pass |
-| AC3 | Cancel still discards the edit | e2e: evidence page, AC3 screenshot | pass |
-```
-
-- **Screenshots, traces, and long output go in the records repo,** under `evidence/pr-<N>/<short head SHA>/`, with a `README.md` that has one heading per criterion and shows its screenshots and trimmed output. The box does not survive the session, so the records repo is the durable copy. The Proof column links to the criterion's heading there. The link opens only for people with access to the records repo. Before you commit the folder, run the picture check from the records repo's `README.md`. It lists every picture the page does not show, and must print nothing.
-- `fail` and `not run` rows are never dropped. A `fail` row means the PR is not ready. A `not run` row does not, when it states its reason and what would close it. Both lead that PR's entry in the wrap-up.
-- **A PR with no table, or a table at a different SHA than the head, is not approval-ready.** The PR Body Lint check fails a stale table.
+- **One page per PR:** `evidence/pr-<N>/README.md` in the records repo shows every criterion with the result of its newest test and its pictures. A script writes it from the criteria file and the results, so nobody edits it and nothing from it is copied into the PR body.
+- **Results, screenshots, traces and long output go in the records repo,** under `evidence/pr-<N>/<short SHA of the tested commit>/`, with a `results.md` from the records repo's template: one heading per criterion with its result, and its screenshots and trimmed output below it. The box does not survive the session, so the records repo is the durable copy.
+- **Before you push the records,** run `tools/evidence.ts` there for the PR. It prints format errors and what is still missing.
+- **After a push to the PR,** a result counts only while the PR's own changes are the same as when it was tested. Test again, or record `still valid` with the reason.
+- **The PR shows it:** the records repo puts a check named `Evidence` on the head commit. Its Details link opens the page, for people with access to the records repo.
+- A `fail` means the PR is not ready. A `not run` does not, when it states its reason and what would close it. Both lead that PR's entry in the wrap-up.
+- **A PR whose head has no green `Evidence` check is not approval-ready.**
 
 ## 7. Coordination
 - When a base or stacked branch moves, tell the dependent agents to merge it in, bottom of the stack first. Never rebase.
@@ -167,8 +160,9 @@ Read the records repo's `README.md` first and follow it. It describes the layout
 
 ```
 handoff.md                        the current handoff
-criteria/pr-<N>.md                acceptance criteria per PR
-evidence/pr-<N>/<short SHA>/      README.md plus screenshots, traces and output
+criteria/<topic>.md               acceptance criteria, one file per PR
+evidence/pr-<N>/README.md         the PR's page, written by a script
+evidence/pr-<N>/<short SHA>/      results.md plus screenshots, traces and output
 archive/<date>-<task>.md          finished handoffs
 designs/                          design plans and the decisions made on them
 ```
