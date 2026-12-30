@@ -166,6 +166,15 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   const signedInUser = session.status === 'signed-in' ? session.user : null
   const previousUsersChanges = usePreviousUsersChanges({ form, stackName, signedInUser, readOnly: writeDenied, composeDirty, secretsDirty })
 
+  const [dialogsUserId, setDialogsUserId] = useState<number | null>(null)
+  if (signedInUser && signedInUser.id !== dialogsUserId) {
+    setDialogsUserId(signedInUser.id)
+    // A dialog that the previous user left open must not come back for this one.
+    setSettingsDialogOpen(false)
+    setDeleteDialogOpen(false)
+    setPendingConfirmAction(null)
+  }
+
   // Only one modal may be open. While the page has to ask for a sign-in, or ask a new user about the unsaved changes, its other dialogs are hidden.
   const urgentDialogDue = blockedByEndedSignIn || previousUsersChanges.ask
 

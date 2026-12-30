@@ -417,6 +417,44 @@ describe('StackEditorForm', () => {
     expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
   });
 
+  it('removes typed secrets before a viewer answers, so leaving the question open keeps them from the next user', async () => {
+    await renderForm();
+    type('compose-input', 'image: mine');
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    type('secret-input', 'sekret');
+    signIn(vera);
+    await screen.findByRole('alertdialog', { name: "You're signed in as Vera" });
+    expect(mockShowToast).not.toHaveBeenCalled();
+
+    signIn(carl);
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: "You're signed in as Carl" })).getByRole('button', { name: 'Keep changes' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
+  });
+
+  it('removes typed secrets when the same user comes back with a role that cannot see them, and says so', async () => {
+    await renderForm();
+    type('compose-input', 'image: mine');
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    type('secret-input', 'sekret');
+    act(() => { seedSession('viewer'); });
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("Unsaved secrets were removed, because your role can't see them.", 'info'));
+    await waitFor(() => expect(screen.getAllByLabelText('unsaved changes')).toHaveLength(1));
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+  });
+
+  it('closes a dialog that the previous user left open when someone else signs in', async () => {
+    await renderForm();
+    type('compose-input', 'image: mine');
+    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
+    expect(screen.queryAllByText('confirm-delete')).toHaveLength(1);
+    signIn(carl);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
+    expect(screen.queryAllByText('confirm-delete')).toHaveLength(0);
+  });
+
   it('removes secrets without a question when they are the only unsaved change, and says so', async () => {
     await renderForm();
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
