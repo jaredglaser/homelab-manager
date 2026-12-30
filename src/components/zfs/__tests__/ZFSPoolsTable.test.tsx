@@ -115,15 +115,16 @@ describe('ZFSPoolsTable node notices', () => {
     expect(screen.getByText('pve2').closest('[data-old]')).toBeNull();
   });
 
-  it('shows the stream error before any data, and a spinner while it connects', () => {
+  it('shows the stream error before any data, and only a spinner while the connection is down', () => {
     const { unmount } = render(
-      <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected={false} error={new Error('socket closed')} isStale={false} />,
+      <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected error={new Error('stream failed')} isStale={false} />,
     );
-    expect(screen.getByText('Error connecting to ZFS stats: socket closed')).toBeDefined();
+    expect(screen.getByText('Error connecting to ZFS stats: stream failed')).toBeDefined();
     unmount();
     const { container } = render(
-      <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected={false} error={null} isStale={false} />,
+      <ZFSPoolsTable latestByEntity={new Map()} hasData={false} isConnected={false} error={new Error('stream failed')} isStale={false} />,
     );
+    expect(screen.queryByText(/stream failed/)).toBeNull();
     expect(container.querySelector('[role="status"], svg')).not.toBeNull();
   });
 });
