@@ -62,7 +62,7 @@ Open `~/.config/homelab-manager/.env` and put the output between the quotes:
 MASTER_KEY="<output of the command>"
 ```
 
-To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out).
+To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out). You can't add the sample containers of [Step 3](#step-3-add-sample-containers-via-the-stacks-repo) then, because git access needs sign-in.
 
 ### Step 2: Start the Dev Stack
 
@@ -228,7 +228,7 @@ bun worker
 bun dev
 ```
 
-Login is off, because `.env.example` sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page.
+Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Docker Monitoring](../self-hosting/README.md#docker-monitoring) in the self-hosting guide.
 
 ---
 

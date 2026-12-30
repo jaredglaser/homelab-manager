@@ -59,7 +59,7 @@ This stops all containers and deletes all volumes, including the Pocket ID data 
 
 > **Environment variables:** `POCKET_ID_API_KEY` and `POCKET_ID_ENCRYPTION_KEY` are consumed by [`docker-compose.local.yml`](../docker-compose.local.yml) from `~/.config/homelab-manager/.env`, which the standard [Environment Setup](development.md#environment-setup) already populates from [`.env.example`](../.env.example) (dev placeholders included). They only matter when Pocket ID runs, so you don't need them if you opt out.
 
-The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, invoke docker compose directly with only the management profile:
+The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, follow [Step 2](development.md#step-2-start-the-dev-stack) of the development guide, but replace `bun run dev:local:up` with these commands:
 
 ```bash
 mkdir -p data   # otherwise Docker creates it as root, and on Linux bun dev cannot write to it
@@ -67,3 +67,5 @@ docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local
 ```
 
 Keep `AUTH_DISABLED=true` in your `.env` (the default in [`.env.example`](../.env.example)) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.
+
+You don't need to sign in then, so skip the sign-in steps. Also skip [Step 3](development.md#step-3-add-sample-containers-via-the-stacks-repo), because git access needs sign-in.
