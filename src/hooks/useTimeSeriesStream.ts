@@ -74,7 +74,7 @@ interface UseTimeSeriesStreamResult<TRow> {
  * @returns Stream state:
  *   - `rows`: sorted ascending by time, within the window
  *   - `latestByEntity`: latest row per entity, structurally shared so reference equality skips work downstream
- *   - `isConnected`: WebSocket state
+ *   - `isConnected`: true once the server has answered on this socket, so an open socket alone does not count
  *   - `error`: composed in preference order (channel error, i.e. serviceError, then preloadError)
  *   - `hasData`: true after the first seed or WebSocket flush
  *   - `isStale`: true when no new row has arrived for ~30s (re-read history does not count)
