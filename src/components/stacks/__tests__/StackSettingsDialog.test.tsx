@@ -20,6 +20,14 @@ describe('StackSettingsDialog', () => {
     expect(screen.getByText('Stack Settings')).toBeDefined();
   });
 
+  it('keeps what was chosen while it is hidden', () => {
+    const { rerender } = render(<StackSettingsDialog {...defaultProps} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'Auto Deploy' }));
+    rerender(<StackSettingsDialog {...defaultProps} hidden />);
+    rerender(<StackSettingsDialog {...defaultProps} />);
+    expect(screen.getByText(/every git push/)).toBeDefined();
+  });
+
   it('renders available hosts in the select', () => {
     render(<StackSettingsDialog {...defaultProps} />);
     expect(screen.getByText('server1')).toBeDefined();

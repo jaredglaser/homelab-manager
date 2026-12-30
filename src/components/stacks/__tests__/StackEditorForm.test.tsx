@@ -89,8 +89,8 @@ mock.module('@/components/stacks/StackActionBar', () => ({
   ),
 }));
 mock.module('@/components/stacks/StackSettingsDialog', () => ({
-  default: ({ open, onSave }: { open: boolean; onSave: (host: string, autoDeploy: boolean) => void }) =>
-    open ? <button onClick={() => onSave('host2', true)}>settings-save</button> : null,
+  default: ({ open, hidden, onSave }: { open: boolean; hidden: boolean; onSave: (host: string, autoDeploy: boolean) => void }) =>
+    open && !hidden ? <button onClick={() => onSave('host2', true)}>settings-save</button> : null,
 }));
 mock.module('@/components/stacks/DeleteStackDialog', () => ({
   default: ({ open, isLoading, onConfirm }: { open: boolean; isLoading: boolean; onConfirm: (teardown: boolean) => void }) =>
@@ -350,6 +350,20 @@ describe('StackEditorForm', () => {
     expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
   });
 
+  it('puts the sign-in question before an open Stack Settings dialog, which comes back afterwards', async () => {
+    const { rerenderWith } = await renderForm();
+    fireEvent.click(screen.getByRole('button', { name: 'stack settings' }));
+    act(endSession);
+    rerenderWith(detail);
+    expect(screen.getByRole('alertdialog', { name: 'Your sign-in has ended' })).toBeDefined();
+    expect(screen.queryAllByText('settings-save')).toHaveLength(0);
+
+    act(() => { seedSession('admin'); });
+    blockerReturn = { status: 'idle', proceed: proceedSpy, reset: resetSpy };
+    rerenderWith({ ...detail });
+    expect(await screen.findByText('settings-save')).toBeDefined();
+  });
+
   it('discards the changes and goes to sign-in when the user chooses that', async () => {
     endSession();
     await renderForm();
@@ -367,10 +381,50 @@ describe('StackEditorForm', () => {
     act(signInAsSomeoneElse);
 
     const dialog = await screen.findByRole('alertdialog', { name: "You're signed in as Bo" });
-    expect(within(dialog).getByText('The unsaved changes on this page were made by admin. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
+    expect(within(dialog).getByText('This page has unsaved changes from before you signed in. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Keep changes' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+  });
+
+  function signIn(user: AuthUser) {
+    act(() => { queryClient.setQueryData<AuthUser>(SESSION_QUERY_KEY, user); });
+  }
+  const vera: AuthUser = { id: 44, email: 'vera@example.com', name: 'Vera', role: 'viewer' };
+  const carl: AuthUser = { id: 45, email: 'carl@example.com', name: 'Carl', role: 'operator' };
+  function type(label: string, value: string) {
+    act(() => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
+  }
+
+  it('removes typed secrets for a user who cannot see them and leaves the rest to the next one', async () => {
+    await renderForm();
+    type('compose-input', 'image: mine');
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    type('secret-input', 'sekret');
+
+    signIn(vera);
+    const asked = await screen.findByRole('alertdialog', { name: "You're signed in as Vera" });
+    expect(within(asked).getByText("This page has unsaved changes, but your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version. Unsaved secrets are removed either way, because your role can't see them.")).toBeDefined();
+    fireEvent.click(within(asked).getByRole('button', { name: 'Keep changes' }));
+    await waitFor(() => expect(screen.getAllByLabelText('unsaved changes')).toHaveLength(1));
+
+    signIn(carl);
+    const askedAgain = await screen.findByRole('alertdialog', { name: "You're signed in as Carl" });
+    expect(within(askedAgain).getByText(/from before you signed in/)).toBeDefined();
+    fireEvent.click(within(askedAgain).getByRole('button', { name: 'Keep changes' }));
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
+  });
+
+  it('removes secrets without a question when they are the only unsaved change, and says so', async () => {
+    await renderForm();
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    type('secret-input', 'sekret');
+    signIn(vera);
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("Unsaved secrets were removed, because your role can't see them.", 'info'));
+    await waitFor(() => expect(screen.queryAllByLabelText('unsaved changes')).toHaveLength(0));
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
   });
 
   it('loads the page again when a different user discards the changes', async () => {

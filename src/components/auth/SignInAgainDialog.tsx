@@ -15,7 +15,7 @@ interface Props {
   onDiscard: () => void;
 }
 
-/** Keeps the page and its unsaved changes while the user signs in again in a second window. The page around it closes this dialog once `useSession` has a user. */
+/** Keeps the page and its unsaved changes while the user signs in again in a second window. The dialog doesn't close itself: the component that renders it has to set `open` to false once `useSession` has a user. */
 export default function SignInAgainDialog({ open, onDiscard }: Readonly<Props>) {
   const signInRef = useRef<HTMLAnchorElement>(null);
   return (

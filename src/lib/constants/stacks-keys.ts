@@ -11,3 +11,4 @@ export const IMAGE_UPDATE_INFO_QUERY_KEY = ['image-update-info'] as const;
 
 /** Usage: [...IMAGE_CHANGELOG_QUERY_KEY, host, stackName, image]. */
 export const IMAGE_CHANGELOG_QUERY_KEY = ['image-changelog'] as const;
+export const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';

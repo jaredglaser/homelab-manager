@@ -24,6 +24,7 @@ import {
 } from '@/data/stacks/functions'
 import ComposeEditorLoader from '@/components/stacks/ComposeEditorLoader'
 import SignInAgainDialog from '@/components/auth/SignInAgainDialog'
+import { usePreviousUsersChanges } from '@/components/stacks/usePreviousUsersChanges'
 import VariablesPanel from '@/components/stacks/VariablesPanel'
 import DeployHistoryList from '@/components/stacks/DeployHistoryList'
 import StackContainersPanel from '@/components/stacks/StackContainersPanel'
@@ -35,7 +36,6 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { isStacksRepositoryMissing, serverFnErrorMessage, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
 import { muxConnection } from '@/lib/mux/mux-connection'
-import type { AuthUser } from '@/lib/auth/types'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
 import type { StackFormValues } from '@/components/stacks/stack-form'
@@ -81,10 +81,6 @@ function getUnsavedChangesConfirmCopy({ action, forceRecreate }: ConfirmableDepl
 interface StackEditorFormProps {
   stackName: string
   detail: StackDetail
-}
-
-function displayName(user: AuthUser | null): string {
-  return user?.name ?? user?.email ?? ''
 }
 
 function TabDirtyDot() {
@@ -168,16 +164,10 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   }, [signedInAgain, blocker])
 
   const signedInUser = session.status === 'signed-in' ? session.user : null
-  const [editingUser, setEditingUser] = useState<AuthUser | null>(null)
-  const userChanged = signedInUser !== null && signedInUser.id !== editingUser?.id
-  if (userChanged && (editingUser === null || !anyDirty)) setEditingUser(signedInUser)
-  const otherUserSignedIn = userChanged && editingUser !== null && anyDirty
+  const previousUsersChanges = usePreviousUsersChanges({ form, stackName, signedInUser, readOnly: writeDenied, composeDirty, secretsDirty })
 
-  function keepPreviousUsersChanges() {
-    setEditingUser(signedInUser)
-    // Load everything again: this page's data came with the previous user's role, and the new user may have another one.
-    void queryClient.invalidateQueries()
-  }
+  // Only one modal may be open. While the page has to ask for a sign-in, or ask a new user about the unsaved changes, its other dialogs are hidden.
+  const urgentDialogDue = blockedByEndedSignIn || previousUsersChanges.ask
 
   function discardPreviousUsersChanges() {
     // Turns off the browser's own "Leave site?" question. The reload also drops everything loaded for the previous user.
@@ -567,6 +557,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         {/* Dialogs */}
         <StackSettingsDialog
           open={settingsDialogOpen}
+          hidden={urgentDialogDue}
           currentHost={detail.host}
           currentAutoDeploy={detail.deployMode === 'auto'}
           availableHosts={availableHosts.length > 0 ? availableHosts : [detail.host]}
@@ -575,7 +566,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onClose={() => setSettingsDialogOpen(false)}
         />
         <DeleteStackDialog
-          open={deleteDialogOpen}
+          open={deleteDialogOpen && !urgentDialogDue}
           onClose={() => setDeleteDialogOpen(false)}
           onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
           stackName={stackName}
@@ -596,18 +587,18 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
         />
         <ConfirmDialog
-          open={otherUserSignedIn}
-          title={`You're signed in as ${displayName(signedInUser)}`}
-          description={`The unsaved changes on this page were made by ${displayName(editingUser)}. Keep them to go on editing, or discard them to load the saved version.`}
+          open={previousUsersChanges.ask}
+          title={`You're signed in as ${signedInUser?.name ?? signedInUser?.email}`}
+          description={previousUsersChanges.question}
           confirmLabel="Discard changes"
           cancelLabel="Keep changes"
           busy={false}
           yieldToOtherModals
           onConfirm={discardPreviousUsersChanges}
-          onClose={keepPreviousUsersChanges}
+          onClose={previousUsersChanges.keep}
         />
         <ConfirmDialog
-          open={pendingConfirmAction !== null}
+          open={pendingConfirmAction !== null && !urgentDialogDue}
           title={confirmDialogCopy.title}
           description={confirmDialogCopy.description}
           confirmLabel={confirmDialogCopy.confirmLabel}
