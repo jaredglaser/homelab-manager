@@ -4,7 +4,7 @@
 //
 // Usage: bun scripts/release-plan.ts             (needs GH_TOKEN and GITHUB_REPOSITORY)
 //        bun scripts/release-plan.ts --dry-run   (prints the statuses, writes nothing)
-//        bun scripts/release-plan.ts --close     (closes the current milestone after its release)
+//        bun scripts/release-plan.ts --close v1.2.3   (closes the current milestone, that release is out)
 
 import { fetchWithRetry } from './fetch-retry';
 
@@ -13,6 +13,7 @@ export interface Milestone {
   title: string;
   state: 'open' | 'closed';
   closed_issues: number;
+  description: string | null;
 }
 
 export interface PullRequest {
@@ -77,10 +78,10 @@ export function statusOf(pr: PullRequest, prs: PullRequest[], current: Milestone
 
 export type Request = (method: string, path: string, body?: object) => Promise<unknown>;
 
-async function listAll<T>(request: Request, path: string): Promise<T[]> {
+async function listAll<T>(request: Request, path: string, state: 'open' | 'closed' = 'open'): Promise<T[]> {
   const out: T[] = [];
   for (let page = 1; ; page++) {
-    const batch = (await request('GET', `${path}?state=open&per_page=100&page=${page}`)) as T[];
+    const batch = (await request('GET', `${path}?state=${state}&per_page=100&page=${page}`)) as T[];
     out.push(...batch);
     if (batch.length < 100) return out;
   }
@@ -104,10 +105,17 @@ export async function setStatuses(request: Request, repoUrl: string, dryRun: boo
   return lines;
 }
 
-export async function closeCurrentMilestone(request: Request): Promise<string> {
+export async function closeCurrentMilestone(request: Request, tag: string): Promise<string> {
+  // The note in the description keeps a repeated run from closing the milestone of the next release.
+  const note = `Released as ${tag}.`;
+  const closed = await listAll<Milestone>(request, '/milestones', 'closed');
+  if (closed.some((m) => m.description?.includes(note))) return `The milestone of ${tag} is already closed.`;
   const current = currentMilestone(await listAll<Milestone>(request, '/milestones'));
   if (!current) return 'No milestone is open.';
-  await request('PATCH', `/milestones/${current.number}`, { state: 'closed' });
+  await request('PATCH', `/milestones/${current.number}`, {
+    state: 'closed',
+    description: current.description ? `${current.description}\n\n${note}` : note,
+  });
   return `Closed the milestone ${quoted(current)}.`;
 }
 
@@ -133,7 +141,9 @@ if (import.meta.main) {
   if (!token || !repo) throw new Error('GH_TOKEN and GITHUB_REPOSITORY are required');
   const request = githubRequest(token, repo);
   if (process.argv[2] === '--close') {
-    console.info(await closeCurrentMilestone(request));
+    const tag = process.argv[3];
+    if (!tag) throw new Error('--close needs the tag of the release');
+    console.info(await closeCurrentMilestone(request, tag));
   } else {
     const lines = await setStatuses(request, `https://github.com/${repo}`, process.argv[2] === '--dry-run');
     console.info(lines.join('\n'));

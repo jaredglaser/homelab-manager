@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       released:
-        description: A release was just published, so close the current milestone
-        type: boolean
-        default: false
+        description: The tag of a release that was just published, to close its milestone
+        type: string
+        default: ''
 
 # Each run reads the newest state, so runs only have to take turns.
 concurrency:
@@ -50,7 +50,8 @@ jobs:
       - name: Close the current milestone
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bun scripts/release-plan.ts --close
+          RELEASED: ${{ inputs.released }}
+        run: bun scripts/release-plan.ts --close "$RELEASED"
 
   set-statuses:
     name: Set the release plan statuses

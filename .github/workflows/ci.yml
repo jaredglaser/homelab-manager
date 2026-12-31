@@ -720,9 +720,9 @@ jobs:
           # must not fail the job; a true 404 exhausts the ladder, then fails.
           gh_retry gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || { echo "release $GITHUB_REF_NAME was not created after retries" >&2; exit 1; }
           echo "release $GITHUB_REF_NAME published"
-          # Closes the milestone of this release, which lets the PRs of the next
-          # one merge. A rerun exits above, so it cannot close the next one too.
-          case "$GITHUB_REF_NAME" in
-            *-*) ;;
-            *) gh_retry gh workflow run release-plan.yml --ref main -f released=true ;;
-          esac
+
+      - name: Close the milestone of the release
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release-plan.yml --ref main -f released="$GITHUB_REF_NAME"

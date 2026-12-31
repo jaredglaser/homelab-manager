@@ -11,9 +11,9 @@ import {
   type Request,
 } from '../release-plan';
 
-const released: Milestone = { number: 1, title: 'Phones', state: 'closed', closed_issues: 4 };
-const current: Milestone = { number: 2, title: 'Deploys', state: 'open', closed_issues: 1 };
-const later: Milestone = { number: 3, title: 'Import', state: 'open', closed_issues: 0 };
+const released: Milestone = { number: 1, title: 'Phones', state: 'closed', closed_issues: 4, description: null };
+const current: Milestone = { number: 2, title: 'Deploys', state: 'open', closed_issues: 1, description: null };
+const later: Milestone = { number: 3, title: 'Import', state: 'open', closed_issues: 0, description: null };
 
 function pr(number: number, milestone: Milestone | null, login = 'jared', ref = 'some-branch'): PullRequest {
   return { number, milestone, user: { login }, head: { ref, sha: `sha${number}` } };
@@ -70,6 +70,22 @@ describe('statusOf', () => {
     expect(stateOf(dependabotPr, [releasePr], null)).toBe('success');
   });
 
+  test.each<[string, PullRequest, PullRequest[], Milestone | null, string]>([
+    ['current', pr(1, current), [], current, 'success: Part of the current release, "Deploys".'],
+    ['later', pr(1, later), [], current, 'pending: Merge this PR after the release "Deploys".'],
+    ['no milestone', pr(1, null), [], current, 'failure: Put this PR in a milestone. The current one is "Deploys".'],
+    ['none open', pr(1, null), [], null, 'failure: Create a milestone for the next release and put this PR in it.'],
+    ['released', pr(1, released), [], current, 'failure: "Phones" is already released. Move this PR to an open milestone.'],
+    ['release PR waits', releasePr, [pr(1, current), pr(2, current)], current, 'pending: Merge these first, or move them to the next milestone: #1, #2.'],
+    ['release PR ready', releasePr, [], current, 'success: No PR is missing from "Deploys".'],
+    ['release PR, none open', releasePr, [], null, 'success: No milestone is open, so no PR is missing.'],
+    ['Dependabot', dependabotPr, [], current, 'success: Dependency updates need no milestone.'],
+    ['Dependabot, release next', dependabotPr, [releasePr], current, 'pending: Merge this update after the release "Deploys".'],
+  ])('%s: the text says what to do', (_name, subject, others, milestone, expected) => {
+    const { state, description } = statusOf(subject, [subject, ...others], milestone);
+    expect(`${state}: ${description}`).toBe(expected);
+  });
+
   test('every description fits the limit of GitHub', () => {
     const long = { ...current, title: 'x'.repeat(200) };
     const many = Array.from({ length: 30 }, (_, i) => pr(10_000 + i, long));
@@ -96,7 +112,7 @@ function fakeGitHub(milestones: Milestone[], prs: PullRequest[]) {
     }
     const { pathname, searchParams } = new URL(path, 'https://github.test');
     const end = Number(searchParams.get('page')) * 100;
-    return (pathname === '/milestones' ? milestones : prs).slice(end - 100, end);
+    return (pathname === '/milestones' ? milestones.filter((m) => m.state === searchParams.get('state')) : prs).slice(end - 100, end);
   };
   return { request, writes };
 }
@@ -120,13 +136,22 @@ describe('talking to GitHub', () => {
     expect(writes).toEqual([]);
   });
 
-  test('closes the current milestone after a release, and copes with none', async () => {
-    const { request, writes } = fakeGitHub([later, current], []);
-    await closeCurrentMilestone(request);
-    expect(writes).toEqual([{ method: 'PATCH', path: '/milestones/2', body: { state: 'closed' } }]);
+  test('closes the current milestone after a release and keeps its description', async () => {
+    const { request, writes } = fakeGitHub([later, { ...current, description: 'Checks' }], []);
+    await closeCurrentMilestone(request, 'v0.5.0');
+    expect(writes).toEqual([
+      { method: 'PATCH', path: '/milestones/2', body: { state: 'closed', description: 'Checks\n\nReleased as v0.5.0.' } },
+    ]);
+  });
 
-    const empty = fakeGitHub([], []);
-    await closeCurrentMilestone(empty.request);
-    expect(empty.writes).toEqual([]);
+  test('closes nothing when the run is repeated or no milestone is open', async () => {
+    const done = { ...released, description: 'Released as v0.5.0.' };
+    const repeated = fakeGitHub([done, current], []);
+    await closeCurrentMilestone(repeated.request, 'v0.5.0');
+    expect(repeated.writes).toEqual([]);
+
+    const noneOpen = fakeGitHub([done], []);
+    await closeCurrentMilestone(noneOpen.request, 'v0.5.1');
+    expect(noneOpen.writes).toEqual([]);
   });
 });
