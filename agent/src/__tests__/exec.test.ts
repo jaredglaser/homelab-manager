@@ -44,7 +44,7 @@ function makeMockContainer(opts: {
           return emitter;
         }),
         resize: mock(async () => {}),
-        inspect: mock(async () => ({ ExitCode: exitCode })),
+        inspect: mock(async () => ({ Running: false, ExitCode: exitCode })),
       };
       mockExecInstances.push(execInstance);
       return execInstance;
@@ -102,7 +102,7 @@ describe('probeShell', () => {
         if (opts.Cmd[0] === 'bash') throw new Error('exec create failed');
         return {
           start: mock(async () => {}),
-          inspect: mock(async () => ({ ExitCode: 0 })),
+          inspect: mock(async () => ({ Running: false, ExitCode: 0 })),
           resize: mock(async () => {}),
         };
       }),
@@ -112,11 +112,6 @@ describe('probeShell', () => {
   });
 
   describe('Detach+inspect polling loop', () => {
-    // The poll loop (exec.ts lines ~140-143) only runs when inspect()'s first
-    // response is ExitCode -1 (still running). The default makeMockContainer
-    // always returns the final code, so these tests build their own mocks to
-    // exercise the in-flight branch added in commit d6f375c.
-
     let setTimeoutSpy: ReturnType<typeof spyOn>;
     beforeEach(() => {
       // Fire setTimeout callbacks immediately so the 50ms poll interval doesn't
@@ -128,15 +123,14 @@ describe('probeShell', () => {
     });
     afterEach(() => { setTimeoutSpy.mockRestore(); });
 
-    test('polls inspect() until ExitCode flips from -1 to 0 and returns the shell', async () => {
+    test('waits for a shell that is still running instead of trying the next one', async () => {
       let inspectCount = 0;
       const container = {
         exec: mock(async () => ({
           start: mock(async () => {}),
           inspect: mock(async () => {
             inspectCount += 1;
-            // First two calls report "still running", third call reports clean exit.
-            return { ExitCode: inspectCount >= 3 ? 0 : -1 };
+            return inspectCount >= 3 ? { Running: false, ExitCode: 0 } : { Running: true, ExitCode: null };
           }),
           resize: mock(async () => {}),
         })),
@@ -147,7 +141,7 @@ describe('probeShell', () => {
       expect(inspectCount).toBeGreaterThanOrEqual(3);
     });
 
-    test('moves to next candidate when ExitCode stays -1 past the deadline', async () => {
+    test('moves to next candidate when the shell is still running past the deadline', async () => {
       // Date.now must advance past start+5000 within a few iterations so the
       // while loop exits via the deadline check without a real 5-second wait.
       const dateSpy = spyOn(Date, 'now');
@@ -171,8 +165,7 @@ describe('probeShell', () => {
           if (opts.Cmd[0] === 'bash') bashAttempts += 1;
           return {
             start: mock(async () => {}),
-            // Always still running; polling loop exits via deadline.
-            inspect: mock(async () => ({ ExitCode: -1 })),
+            inspect: mock(async () => ({ Running: true, ExitCode: null })),
             resize: mock(async () => {}),
           };
         }),
@@ -380,14 +373,14 @@ describe('handleExecSocket', () => {
         if (!opts.Tty) {
           return {
             start: mock(async () => {}),
-            inspect: mock(async () => ({ ExitCode: 0 })),
+            inspect: mock(async () => ({ Running: false, ExitCode: 0 })),
             resize: mock(async () => {}),
           };
         }
         return {
           id: 'exec-id-xyz',
           start: mock(async () => { throw new Error('start should not be called'); }),
-          inspect: mock(async () => ({ ExitCode: 0 })),
+          inspect: mock(async () => ({ Running: false, ExitCode: 0 })),
           resize: mock(async () => {}),
         };
       }),
@@ -496,7 +489,7 @@ describe('handleExecSocket', () => {
         const inst = {
           id: opts.Tty ? 'exec-id-pending-resize' : undefined,
           start: mock(async () => {}),
-          inspect: mock(async () => ({ ExitCode: 0 })),
+          inspect: mock(async () => ({ Running: false, ExitCode: 0 })),
           resize: mock(() => resizePromise),
         };
         createdExecInstances.push(inst);
@@ -529,7 +522,7 @@ describe('handleExecSocket', () => {
       exec: mock(async (opts: { Tty?: boolean }) => ({
         id: opts.Tty ? 'exec-id-resize-rejects' : undefined,
         start: mock(async () => {}),
-        inspect: mock(async () => ({ ExitCode: 0 })),
+        inspect: mock(async () => ({ Running: false, ExitCode: 0 })),
         resize: mock(async () => { throw new Error('docker resize failed'); }),
       })),
     };

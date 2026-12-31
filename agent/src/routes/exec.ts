@@ -20,7 +20,8 @@ interface ExecInstance {
   id?: string;
   start(opts: { hijack: boolean; stdin: boolean }): Promise<Duplex>;
   resize(opts: { h: number; w: number }): Promise<void>;
-  inspect(): Promise<{ ExitCode: number }>;
+  /** Docker reports no exit code (`null`) until the process has ended. */
+  inspect(): Promise<{ Running: boolean; ExitCode: number | null }>;
 }
 
 /**
@@ -164,30 +165,24 @@ export async function probeShell(container: Dockerode.Container, preferred: stri
       // Detach:true starts the process without attaching any stream and
       // returns immediately. hijack:true (the interactive mode) keeps the TCP
       // connection open waiting for muxed output, and with no outputs attached
-      // the stream never emits 'end', so every probe hit the 5s timeout and
-      // then received ExitCode -1 (process already exited but socket still open).
+      // the stream never emits 'end'.
       await (exec as unknown as { start(o: { Detach: boolean }): Promise<void> }).start({ Detach: true });
 
-      // Poll until Docker sets ExitCode; it returns -1 while the process is
-      // still running. 'exit 0' completes in <50ms but slower hosts or proxies
-      // can add overhead; 5s avoids false "no shell found" failures.
+      // The shell needs a moment to run 'exit 0', longer when the host is busy.
+      // Judging it before it has ended would skip a shell that works.
       const deadline = Date.now() + 5_000;
-      let { ExitCode } = await exec.inspect();
-      while (ExitCode === -1 && Date.now() < deadline) {
+      let state = await exec.inspect();
+      while (state.Running && Date.now() < deadline) {
         await new Promise<void>((r) => setTimeout(r, 50));
-        ({ ExitCode } = await exec.inspect());
+        state = await exec.inspect();
       }
-      if (ExitCode === 0) return shell;
-      if (ExitCode === -1) {
-        // Distinguish a slow/stuck Docker from "shell does not exist": a clean
-        // failure sets a non-zero exit code, but -1 after 5s means the probe
-        // process never reported back. Operator needs to know this is not a
-        // missing-shell scenario before the user sees 1011 "No supported shell".
+      if (state.Running) {
         console.warn('exec probe deadline expired (still running after 5s)', {
           shell,
           containerId: container.id,
-          exitCode: -1,
         });
+      } else if (state.ExitCode === 0) {
+        return shell;
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
