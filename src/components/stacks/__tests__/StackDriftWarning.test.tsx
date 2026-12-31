@@ -13,12 +13,20 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
 
 const { default: StackDriftWarning } = await import('@/components/stacks/StackDriftWarning');
 
-const item: StackDriftItem = {
+const contentItem: StackDriftItem = {
   kind: 'content',
   host: 'alpha',
   stack: 'plex',
   repoComposeHash: 'repo-hash',
   agentComposeHash: 'agent-hash',
+  latestDeployStatus: 'succeeded',
+};
+
+const ghostItem: StackDriftItem = {
+  kind: 'ghost',
+  host: 'alpha',
+  stack: 'plex',
+  repoComposeHash: 'repo-hash',
   latestDeployStatus: 'succeeded',
 };
 
@@ -32,15 +40,18 @@ function createWrapper() {
   return { Wrapper, queryClient };
 }
 
-function renderWarning() {
+function renderWarning(item: StackDriftItem = contentItem) {
   const { Wrapper, queryClient } = createWrapper();
   return { ...render(<StackDriftWarning item={item} />, { wrapper: Wrapper }), queryClient };
 }
 
 describe('StackDriftWarning', () => {
-  it('renders a warning naming the drift kind', () => {
-    renderWarning();
-    expect(screen.getByText(/content drift/i)).toBeDefined();
+  it.each([
+    ['the compose files differ', contentItem, 'The compose file on alpha is different from the one in the repo.'],
+    ['the host has no copy', ghostItem, 'This stack is in the repo but missing on alpha.'],
+  ])('says what is wrong when %s', (_case, item, sentence) => {
+    renderWarning(item);
+    expect(screen.getByText(sentence)).toBeDefined();
   });
 
   it('renders the allowed resolutions for the drift kind', () => {
