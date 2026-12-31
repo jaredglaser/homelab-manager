@@ -6,6 +6,7 @@ import type { DeployRecord } from '@/lib/deploy/types';
 import type { DeployPipeline } from '@/lib/deploy/pipeline';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { StackManifest } from '@/lib/git/manifest';
+import * as agentHealth from '@/lib/services/agent-health-service';
 import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
@@ -113,7 +114,6 @@ mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository'
   },
 }));
 
-mockModule<typeof import('@/lib/services/agent-health-service')>('@/lib/services/agent-health-service', (real) => ({ ...real, hostAnswers: () => Promise.resolve(true) }));
 mockModule<typeof import('@/lib/crypto/agent-jwt')>('@/lib/crypto/agent-jwt', (real) => ({ ...real,  signAgentJwt: () => Promise.resolve('jwt') }));
 mockModule<typeof import('@/lib/crypto/master-key')>('@/lib/crypto/master-key', (real) => ({ ...real,  loadMasterKeyring: () => Promise.resolve({}) }));
 
@@ -181,7 +181,10 @@ describe('stack-service repo-backed operations', () => {
     }));
   }
 
+  let hostAnswersSpy: Mock<typeof agentHealth.hostAnswers>;
+
   beforeEach(async () => {
+    hostAnswersSpy = spyOn(agentHealth, 'hostAnswers').mockResolvedValue(true);
     latestDeploys = [];
     deployHistory = [];
     latestDeploysError = null;
@@ -210,6 +213,7 @@ describe('stack-service repo-backed operations', () => {
   });
 
   afterEach(() => {
+    hostAnswersSpy.mockRestore();
     loadGitConfigSpy.mockRestore();
     rmSync(testDir, { recursive: true, force: true });
   });
