@@ -31,6 +31,7 @@ function makeMockContainer(opts: {
   const mockExecInstances: Array<{ start: ReturnType<typeof mock>; resize: ReturnType<typeof mock>; inspect: ReturnType<typeof mock> }> = [];
 
   const container = {
+    inspect: mock(async () => ({ State: { Running: true, Paused: false } })),
     exec: mock(async (options: { Cmd: string[] }) => {
       const cmd = options.Cmd[0];
       const exitCode = probeExitCode[cmd] ?? 0;
@@ -110,6 +111,20 @@ describe('probeShell', () => {
     expect(container.exec).toHaveBeenCalledTimes(1);
   });
 
+  test('does not blame the memory when the shell was killed because the container stopped', async () => {
+    const container = { ...makeMockContainer({ probeExitCode: { bash: 137 } }), inspect: async () => ({ State: { Running: false, Paused: false } }) };
+    expect(await probe(container, 'bash')).toEqual({ failure: EXEC_CLOSE_REASON.containerNotRunning });
+  });
+
+  test("blames the memory when Docker says so, whatever the next shells' failures are", async () => {
+    const container = {
+      exec: mock(async ({ Cmd: [shell] }: { Cmd: string[] }) => {
+        throw dockerError(500, shell === 'bash' ? 'procReady not received (possibly OOM-killed)' : 'server error');
+      }),
+    };
+    expect(await probe(container, 'auto')).toEqual({ failure: EXEC_CLOSE_REASON.shellKilled });
+  });
+
   test('points to the log when Docker fails for another reason', async () => {
     const container = { exec: mock(async () => { throw dockerError(500, 'server error'); }) };
     expect(await probe(container, 'auto')).toEqual({ failure: EXEC_CLOSE_REASON.startFailed });
@@ -152,6 +167,7 @@ describe('probeShell', () => {
     test('waits for a shell that is still running instead of trying the next one', async () => {
       let inspectCount = 0;
       const container = {
+        inspect: mock(async () => ({ State: { Running: true, Paused: false } })),
         exec: mock(async () => ({
           start: mock(async () => {}),
           inspect: mock(async () => {
@@ -170,6 +186,7 @@ describe('probeShell', () => {
     test('stops waiting once the user has closed the terminal', async () => {
       let inspectCount = 0;
       const container = {
+        inspect: mock(async () => ({ State: { Running: true, Paused: false } })),
         exec: mock(async () => ({
           start: mock(async () => {}),
           inspect: mock(async () => {
@@ -181,6 +198,19 @@ describe('probeShell', () => {
 
       const result = await probe(container, 'auto', () => inspectCount >= 3);
       expect('failure' in result).toBe(true);
+      expect(container.exec).toHaveBeenCalledTimes(1);
+    });
+
+    test('gives up when the container is paused while a shell is checked', async () => {
+      const container = {
+        inspect: mock(async () => ({ State: { Running: true, Paused: true } })),
+        exec: mock(async () => ({
+          start: mock(async () => {}),
+          inspect: mock(async () => ({ Running: true, ExitCode: null })),
+        })),
+      };
+
+      expect(await probe(container, 'auto')).toEqual({ failure: EXEC_CLOSE_REASON.containerNotRunning });
     });
   });
 });
@@ -391,6 +421,7 @@ describe('handleExecSocket', () => {
   /** Build a TTY-mode container whose exec returns the supplied stream from startStream. */
   function makeTtyContainer(inspectShell: () => Promise<{ Running: boolean; ExitCode: number | null }> = async () => ({ Running: false, ExitCode: 0 })) {
     return {
+      inspect: mock(async () => ({ State: { Running: true, Paused: false } })),
       exec: mock(async (opts: { Cmd: string[]; Tty?: boolean }) => {
         if (!opts.Tty) {
           return {

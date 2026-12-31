@@ -164,10 +164,17 @@ function dockerStatus(err: unknown): number | undefined {
   return err instanceof Error && 'statusCode' in err && typeof err.statusCode === 'number' ? err.statusCode : undefined;
 }
 
-/** Docker answers 404 when the container is gone and 409 when it is stopped or paused. */
-function containerFailure(err: unknown): string | null {
+function reasonForDockerError(err: unknown): string {
+  // Docker answers 404 when the container is gone and 409 when it is stopped or paused.
   const status = dockerStatus(err);
-  return status === 404 || status === 409 ? EXEC_CLOSE_REASON.containerNotRunning : null;
+  if (status === 404 || status === 409) return EXEC_CLOSE_REASON.containerNotRunning;
+  // A container that is almost out of memory can fail before the shell runs: "procReady not received (possibly OOM-killed)".
+  return errorMessage(err).includes('OOM-killed') ? EXEC_CLOSE_REASON.shellKilled : EXEC_CLOSE_REASON.startFailed;
+}
+
+async function canRunShell(container: Pick<Dockerode.Container, 'inspect'>): Promise<boolean> {
+  const { State } = await container.inspect();
+  return State.Running && !State.Paused;
 }
 
 /**
@@ -211,12 +218,21 @@ export async function probeShell(
       let state = await exec.inspect();
       while (state.Running && !userLeft()) {
         await new Promise<void>((r) => setTimeout(r, 50));
+        // A paused container freezes the check, and Docker goes on reporting it as running.
+        if (!await canRunShell(container)) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
         state = await exec.inspect();
       }
       if (state.ExitCode === 0) return { shell };
-      if (state.ExitCode === null || COMMAND_MISSING_EXIT_CODES.includes(state.ExitCode)) continue;
+      if (state.ExitCode === null) break;
+      if (COMMAND_MISSING_EXIT_CODES.includes(state.ExitCode)) continue;
       console.error('exec probe: shell did not start', { shell, containerId: container.id, exitCode: state.ExitCode });
-      failure = state.ExitCode === KILLED_EXIT_CODE ? EXEC_CLOSE_REASON.shellKilled : EXEC_CLOSE_REASON.startFailed;
+      if (state.ExitCode === KILLED_EXIT_CODE) {
+        // Stopping a container kills its shells the same way.
+        if (!await canRunShell(container)) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
+        failure = EXEC_CLOSE_REASON.shellKilled;
+      } else if (failure !== EXEC_CLOSE_REASON.shellKilled) {
+        failure = EXEC_CLOSE_REASON.startFailed;
+      }
     } catch (err) {
       const message = errorMessage(err);
       // A missing shell binary is an expected probe outcome (Docker answers 400
@@ -230,9 +246,9 @@ export async function probeShell(
         continue;
       }
       console.error('exec probe failed', { shell, containerId: container.id, err: message });
-      const blocked = containerFailure(err);
-      if (blocked) return { failure: blocked };
-      failure = EXEC_CLOSE_REASON.startFailed;
+      const reason = reasonForDockerError(err);
+      if (reason === EXEC_CLOSE_REASON.containerNotRunning) return { failure: reason };
+      if (failure !== EXEC_CLOSE_REASON.shellKilled) failure = reason;
     }
   }
 
@@ -246,13 +262,14 @@ export async function probeShell(
  * and TIMEOUT_SERVER are 0.
  */
 async function closeAfterStreamEnd(
+  container: Pick<Dockerode.Container, 'inspect'>,
   exec: Pick<ExecInstance, 'inspect'>,
   hadOutput: boolean,
 ): Promise<{ code: number; reason: string }> {
   try {
     const { Running, ExitCode } = await exec.inspect();
     if (Running) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
-    if (ExitCode === KILLED_EXIT_CODE && !hadOutput) return { code: 1011, reason: EXEC_CLOSE_REASON.shellKilled };
+    if (ExitCode === KILLED_EXIT_CODE && !hadOutput && await canRunShell(container)) return { code: 1011, reason: EXEC_CLOSE_REASON.shellKilled };
   } catch (err) {
     // 404 means the container was removed, and its shell with it.
     if (dockerStatus(err) !== 404) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
@@ -446,7 +463,7 @@ export async function handleExecSocket(
     const closeWithReason = async () => {
       if (closed || userLeft()) return;
       closed = true;
-      const { code, reason } = await closeAfterStreamEnd(exec, hadOutput);
+      const { code, reason } = await closeAfterStreamEnd(container, exec, hadOutput);
       try { ws.close(code, reason); } catch { /* already closed */ }
     };
 
@@ -506,6 +523,6 @@ export async function handleExecSocket(
     });
   } catch (err) {
     console.error(`Failed to start exec session for container ${containerId}:`, err);
-    ws.close(1011, containerFailure(err) ?? EXEC_CLOSE_REASON.startFailed);
+    ws.close(1011, reasonForDockerError(err));
   }
 }
