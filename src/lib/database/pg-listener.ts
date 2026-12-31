@@ -1,12 +1,13 @@
 import type { Notification, Pool } from 'pg';
 import { backoffDelayMs } from '@/lib/utils/backoff';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
+import { withTimeLimit } from '@/lib/database/query-time-limit';
 
 export interface ListenerConnection {
   query(sql: string): Promise<void>;
   onNotification(listener: (message: Notification) => void): void;
   onError(listener: (err: Error) => void): void;
-  /** Ends the connection. It must not go back to a pool, where it would keep its LISTENs. */
+  /** Ends the connection, or only leaves it while others share it. An ended one must not go back to a pool, where it would keep its LISTENs. */
   close(): void;
 }
 
@@ -21,7 +22,7 @@ export interface PgListenerOptions {
    * LISTEN stays in place.
    */
   onListening: () => void | Promise<void>;
-  /** Aborting ends the connection and stops reconnecting. */
+  /** Aborting closes the ListenerConnection and stops reconnecting. */
   signal: AbortSignal;
 }
 
@@ -67,6 +68,7 @@ interface SharedConnection {
   opened: Promise<ListenerConnection>;
   members: Set<Member>;
   lastQuery: Promise<void>;
+  lost: Error | null;
   ended: boolean;
 }
 
@@ -93,8 +95,12 @@ export class SharedListener {
     return {
       query: (sql) => {
         // pg wants one query at a time on a client.
-        const query = shared.lastQuery.then(() => connection.query(sql));
-        shared.lastQuery = query.catch(() => this.forget(shared));
+        const query = shared.lastQuery.then(async () => {
+          if (shared.lost) throw shared.lost;
+          await withTimeLimit(connection.query(sql));
+        });
+        // A connection can go silent without an error event. Only an unanswered query shows it, so all callers reconnect.
+        shared.lastQuery = query.catch((err: unknown) => this.lose(shared, err instanceof Error ? err : new Error(String(err))));
         return query;
       },
       onNotification: (listener) => {
@@ -119,6 +125,7 @@ export class SharedListener {
       opened: this.open(),
       members: new Set(),
       lastQuery: Promise.resolve(),
+      lost: null,
       ended: false,
     };
     shared.opened.then(
@@ -126,14 +133,18 @@ export class SharedListener {
         connection.onNotification((message) => {
           for (const member of [...shared.members]) member.onNotification(message);
         });
-        connection.onError((err) => {
-          this.forget(shared);
-          for (const member of [...shared.members]) member.onError(err);
-        });
+        connection.onError((err) => this.lose(shared, err));
       },
       () => this.forget(shared),
     );
     return shared;
+  }
+
+  private lose(shared: SharedConnection, err: Error): void {
+    this.forget(shared);
+    if (shared.lost) return;
+    shared.lost = err;
+    for (const member of [...shared.members]) member.onError(err);
   }
 
   /** The next connect() opens a new connection. */
@@ -149,7 +160,7 @@ export class SharedListener {
   }
 }
 
-/** Holds one LISTEN connection on `channels` until `signal` aborts, reconnecting with backoff whenever it is lost. */
+/** Listens on `channels` until `signal` aborts, reconnecting with backoff whenever it is lost. */
 export function listenWithReconnect(options: PgListenerOptions): PgListener {
   const { signal } = options;
   let resolveFirst!: () => void;

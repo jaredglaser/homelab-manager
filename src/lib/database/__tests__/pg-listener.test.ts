@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach, spyOn, jest } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { Pool, PoolClient } from 'pg';
 import {
@@ -7,6 +7,7 @@ import {
   listenWithReconnect,
   type PgListenerOptions,
 } from '@/lib/database/pg-listener';
+import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 
@@ -541,6 +542,8 @@ describe('connectPooledListener', () => {
 });
 
 describe('SharedListener', () => {
+  beforeEach(() => timeoutSpy.mockRestore());
+
   function setup() {
     const opened: FakeListenerConnection[] = [];
     const shared = new SharedListener(() => {
@@ -618,6 +621,33 @@ describe('SharedListener', () => {
     await shared.connect();
 
     expect(opened).toHaveLength(2);
+  });
+
+  it('tells every caller when the database does not answer a query, and does not wait for the ones behind it', async () => {
+    jest.useFakeTimers();
+    try {
+      const { opened, shared } = setup();
+      const seen: string[] = [];
+      const [first, second, third] = await Promise.all([shared.connect(), shared.connect(), shared.connect()]);
+      first.onError((err) => seen.push(err.message));
+      const asked = Promise.withResolvers<undefined>();
+      opened[0].query.mockImplementation(() => {
+        asked.resolve(undefined);
+        return new Promise(() => undefined);
+      });
+      const results = Promise.all([second.query('LISTEN beta_change'), third.query('LISTEN gamma_change')].map((query) => query.catch(String)));
+      await asked.promise;
+      jest.advanceTimersByTime(QUERY_TIME_LIMIT_MS + 100);
+
+      const message = 'The database did not answer within 5 seconds';
+      expect(await results).toEqual([`Error: ${message}`, `Error: ${message}`]);
+      expect(seen).toEqual([message]);
+      expect(opened[0].listened()).toEqual(['LISTEN beta_change']);
+      await shared.connect();
+      expect(opened).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('opens a new connection after the first could not be opened', async () => {
