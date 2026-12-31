@@ -804,6 +804,7 @@ const EMPTY_RESOLUTION = {
   commitSha: null,
   deployId: null,
   deployStatus: null,
+  deployLogs: null,
 } satisfies Omit<StackDriftResolutionResult, 'host' | 'stack' | 'kind' | 'resolution'>;
 
 /**
@@ -843,7 +844,7 @@ export async function resolveStackDriftItem(input: {
 
   if (kind === 'ghost' && resolution === 'trust_repo') {
     const deploy = await triggerStackDeploy({ stack, host, action: 'deploy' });
-    return { ...base, ...EMPTY_RESOLUTION, deployId: deploy.deployId, deployStatus: deploy.status };
+    return { ...base, ...EMPTY_RESOLUTION, deployId: deploy.deployId, deployStatus: deploy.status, deployLogs: deploy.logs };
   }
 
   if (kind === 'ghost' && resolution === 'trust_agent') {
@@ -869,5 +870,5 @@ export async function resolveStackDriftItem(input: {
 
   const recoveryCommitSha = await captureAgentCompose(agent, host, stack, kind, resolution);
   const deploy = await deployAfterCapture(host, stack, recoveryCommitSha);
-  return { ...base, ...EMPTY_RESOLUTION, recoveryCommitSha, deployId: deploy.deployId, deployStatus: deploy.status };
+  return { ...base, ...EMPTY_RESOLUTION, recoveryCommitSha, deployId: deploy.deployId, deployStatus: deploy.status, deployLogs: deploy.logs };
 }

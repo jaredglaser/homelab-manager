@@ -47,6 +47,7 @@ function resolutionResult(overrides: Partial<StackDriftResolutionResult>): Stack
     commitSha: 'abc123',
     deployId: null,
     deployStatus: null,
+    deployLogs: null,
     ...overrides,
   };
 }
@@ -104,6 +105,15 @@ describe('StackDriftActions', () => {
     // The mutation consumed the one-shot claim, so the stream terminal frame for
     // the same deployId stays silent.
     expect(deployToastGate.shouldToast(deployId)).toBe(false);
+  });
+
+  it('says why the deploy failed when the mutation wins the gate', async () => {
+    resolveResult = resolutionResult({ deployId: Date.now() + 3, deployStatus: 'failed', deployLogs: 'Pulling\nError: denied' });
+
+    renderActions();
+    await triggerResolution();
+
+    expect(mockShowToast.mock.calls).toEqual([['Deploy of server1/donetick failed: Error: denied', 'error']]);
   });
 
   it('toasts without claiming the gate when the resolution ran no deploy', async () => {
