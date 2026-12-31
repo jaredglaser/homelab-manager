@@ -60,8 +60,8 @@ This stops all containers and deletes all volumes, including the Pocket ID data 
 This setup used Pocket ID 2 before. You ran it then if `docker volume ls` shows `homelab-manager_pocketid-data`. In that case, update your copy of the code and run `bun run dev:local:up` once. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Your stacks, hosts and stats stay. These things change:
 
 - The test users have new IDs, so the app treats them as new users. Their display settings start from the defaults, and the old users stay in the list under **Settings**.
-- Passkeys that you added are gone. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2 again, with the new links in `data/dev-oidc-logins.txt`.
 - A browser that is still signed in to the app stays signed in as the old user. Press **Log out** first. That ends on a page of Pocket ID, so open http://localhost:3000 again yourself.
+- Passkeys that you added are gone. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2 again, with the new links in `data/dev-oidc-logins.txt`.
 
 The old data stays in the volume `homelab-manager_pocketid-data`, so an older branch still works. Run `bun run dev:local:up` each time you switch between such a branch and a newer one. When you no longer need the old data, delete it:
 
