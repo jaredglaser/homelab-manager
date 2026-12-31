@@ -49,7 +49,8 @@ src/                        # Web app + worker (TanStack Start SPA, Bun)
 ├── types/                  # Domain types per source (docker, zfs, proxmox, settings, stacks)
 └── formatters/             # Number and unit formatting
 
-server/                     # Nitro WS routes outside TanStack Router (/api/mux, /api/docker-exec/:containerId)
+server/                     # Nitro WS routes outside TanStack Router (/api/mux, /api/docker-exec/:containerId), and the
+                            # middleware and startup plugin that name a setting that cannot work
 
 agent/                      # Agent sidecar (separate Bun package with its own lockfile)
 └── src/                    # Bun.serve entry + JWT middleware; routes/ per endpoint, lib/ helpers

@@ -6,8 +6,8 @@ import { assertLaneDatabase, LANE_SESSION_TTL_HOURS } from '../e2e/auth/lane-con
 assertLaneDatabase();
 
 const mode = process.argv[2];
-if (mode !== 'http' && mode !== 'https') {
-  console.error('Usage: bun scripts/e2e-auth-server.ts <http|https>');
+if (mode !== 'http' && mode !== 'https' && mode !== 'wrong-key') {
+  console.error('Usage: bun scripts/e2e-auth-server.ts <http|https|wrong-key>');
   process.exit(1);
 }
 
@@ -52,10 +52,10 @@ const commonEnv: Record<string, string> = {
 delete commonEnv.AUTH_ENABLED;
 
 const children: Subprocess[] = [];
-function startNitro(port: number, redirectUri: string) {
+function startNitro(port: number, redirectUri: string, extraEnv: Record<string, string> = {}) {
   children.push(
     Bun.spawn(['bun', '--no-env-file', serverEntry], {
-      env: { ...commonEnv, PORT: String(port), OIDC_REDIRECT_URI: redirectUri },
+      env: { ...commonEnv, PORT: String(port), OIDC_REDIRECT_URI: redirectUri, ...extraEnv },
       stdout: 'inherit',
       stderr: 'inherit',
     }),
@@ -64,6 +64,8 @@ function startNitro(port: number, redirectUri: string) {
 
 if (mode === 'http') {
   startNitro(3201, 'http://localhost:3201/api/auth/callback');
+} else if (mode === 'wrong-key') {
+  startNitro(3203, 'http://localhost:3203/api/auth/callback', { MASTER_KEY: 'changeme', MASTER_KEY_FILE: '' });
 } else {
   const internalPort = 3212;
   startNitro(internalPort, 'https://localhost:3202/api/auth/callback');

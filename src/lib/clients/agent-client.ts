@@ -74,6 +74,10 @@ interface AgentClientConfig {
   caCertPem: string | null;
 }
 
+interface AgentRequestInit extends RequestInit {
+  headers?: Record<string, string>;
+}
+
 export interface AgentHealthResponse {
   status: 'healthy' | 'unhealthy';
   version: string;
@@ -98,7 +102,8 @@ export type StackControlRequest =
  *
  * A read is retried up to 3 total attempts with exponential backoff (1s, 2s) after a network error
  * or a 502, 503 or 504. An action is retried only when no connection was made, because it may have
- * run in every other case. Nothing is retried after a timeout or a reply that is off its contract.
+ * run in every other case. A request whose token the agent refused is sent once more with a new one.
+ * Nothing is retried after a timeout or a reply that is off its contract.
  */
 export class AgentClient {
   private readonly agentUrl: string;
@@ -191,13 +196,9 @@ export class AgentClient {
   }
 
   private async postJson<T>(path: string, contract: z.ZodType<T>, body: unknown, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
-    const jwt = await this.signer();
     return this.request(path, contract, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${jwt}`,
-        'Content-Type': 'application/json',
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }, timeoutMs, failedRunContract);
   }
@@ -207,12 +208,7 @@ export class AgentClient {
   }
 
   private async getJson<T>(path: string, contract: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
-    const jwt = await this.signer();
-    return this.request(path, contract, {
-      method: 'GET',
-      headers: { 'Authorization': `Bearer ${jwt}` },
-      signal,
-    });
+    return this.request(path, contract, { method: 'GET', signal });
   }
 
   private static isRetryable(err: unknown, method: string | undefined): boolean {
@@ -221,10 +217,16 @@ export class AgentClient {
     return err.statusCode === undefined || err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
   }
 
-  private async request<T>(path: string, contract: z.ZodType<T>, init: RequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+  private async request<T>(path: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     const MAX_RETRIES = 2; // maxAttempts - 1
     const url = `${this.agentUrl}${path}`;
-    return retry(() => this.attempt(url, contract, init, timeoutMs, failedRunContract), {
+    const attempt = () => this.attempt(url, contract, init, timeoutMs, failedRunContract);
+    // A token can expire while a slow connection is still being made. The agent checks it before it runs anything, so sending an action again is safe.
+    const attemptWithValidToken = () => attempt().catch((err: unknown) => {
+      if (isRefusedToken(err)) return attempt();
+      throw err;
+    });
+    return retry(attemptWithValidToken, {
       maxAttempts: MAX_RETRIES + 1,
       baseMs: 1000,
       maxExponent: 2,
@@ -242,12 +244,17 @@ export class AgentClient {
     });
   }
 
-  private async attempt<T>(url: string, contract: z.ZodType<T>, init: RequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+  private async attempt<T>(url: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+    // The token lives 30 seconds and a failed connection can take longer than that, so every attempt gets a new one.
+    const jwt = await this.signer();
     const timeout = AbortSignal.timeout(timeoutMs ?? this.timeoutMs);
     let response: Response;
     try {
       response = await agentFetch(url, {
         ...init,
+        headers: { ...init.headers, Authorization: `Bearer ${jwt}` },
+        // Without this, Bun ends a request after about 6 minutes without an answer, and the agent sends nothing while it pulls images.
+        timeout: false,
         signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
@@ -301,6 +308,10 @@ function acceptReply<T>(reply: AgentReply<T>, response: Response, init: RequestI
     url,
     reply.timedOut,
   );
+}
+
+function isRefusedToken(err: unknown): boolean {
+  return err instanceof AgentClientError && err.statusCode === 401 && err.code === undefined;
 }
 
 function safeHost(agentUrl: string): string {

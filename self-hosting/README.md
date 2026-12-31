@@ -57,10 +57,10 @@ Authentication is on by default and must be configured before the dashboard is u
 OIDC_ISSUER_URL=https://id.example.com
 OIDC_CLIENT_ID=homelab-manager
 OIDC_CLIENT_SECRET=your-client-secret
-OIDC_REDIRECT_URI=http://<your-server-ip>:3000/api/auth/callback
+OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 ```
 
-The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. Follow the [Pocket ID setup walkthrough](#setting-up-pocket-id) below before your first login; skipping the group setup locks you out at a "denied" page.
+The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. [Set up sign-in with Pocket ID](sign-in.md) shows every step with pictures, including the names and HTTPS it needs. Do it before your first login; skipping the group setup locks you out at a "denied" page.
 
 **Path B: no login, trusted network only.** Explicitly opt out of authentication:
 
@@ -159,7 +159,7 @@ All configuration is done via environment variables in your `.env` file. The com
 | `POSTGRES_DB` | Database name |
 | `POSTGRES_USER` | Database user |
 | `POSTGRES_PASSWORD` | Database password |
-| `MASTER_KEY` or `MASTER_KEY_FILE` | Base64-encoded 256-bit key for at-rest encryption of stack secrets, agent keypairs, git tokens, Proxmox token secrets and ZFS node keys. Set exactly one. Generate with `openssl rand -base64 32`. `MASTER_KEY_FILE` points at a file *inside the container*, so it also requires adding a matching volume mount to the `worker` and `web` services in the compose file. See [Master Key Rotation](#master-key-rotation) and [Backup and Restore](#backup-and-restore) before you rely on it: losing this key permanently orphans everything encrypted with it. |
+| `MASTER_KEY` or `MASTER_KEY_FILE` | Base64-encoded 256-bit key for at-rest encryption of stack secrets, agent keypairs, git tokens, Proxmox token secrets and ZFS node keys. Set exactly one. Generate with `openssl rand -base64 32`. `MASTER_KEY_FILE` points at a file *inside the container*, so it also requires adding a matching volume mount to the `worker` and `web` services in the compose file. Mount the folder that holds the file, not the file itself, or the containers can keep reading the old file after you replace it. See [Master Key Rotation](#master-key-rotation) and [Backup and Restore](#backup-and-restore) before you rely on it: losing this key permanently orphans everything encrypted with it. |
 
 ### Web Server
 
@@ -169,14 +169,14 @@ All configuration is done via environment variables in your `.env` file. The com
 
 ### Authentication (OIDC)
 
-On by default. Configure an OIDC provider (designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), but works with any OIDC issuer), or set `AUTH_DISABLED=true` to opt out on a trusted network. The opt-out is deliberate: an unrecognized `AUTH_DISABLED` value or the removed legacy `AUTH_ENABLED` variable fails startup instead of silently opening the app. With auth disabled, every request runs as a synthetic admin and the dashboard relies on network isolation (see the warning above).
+On by default. Configure an OIDC provider (designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), but works with any OIDC issuer), or set `AUTH_DISABLED=true` to opt out on a trusted network. The opt-out is deliberate: with an unrecognized `AUTH_DISABLED` value the app does not start, and its page names the setting. With auth disabled, every request runs as a synthetic admin and the dashboard relies on network isolation (see the warning above).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AUTH_DISABLED` | unset (auth required) | Set to `true` (or `1`/`yes`/`on`) to disable OIDC login for all routes and the `/api/mux` WebSocket |
 | `OIDC_ISSUER_URL` | - | OIDC issuer URL, used for discovery (e.g. `https://id.example.com`) |
 | `OIDC_CLIENT_ID` | - | OIDC client ID registered with your provider |
-| `OIDC_CLIENT_SECRET` | - | OIDC client secret. Not validated at startup; a missing or wrong secret surfaces as a failed login attempt, so test a login after changing it. |
+| `OIDC_CLIENT_SECRET` | - | OIDC client secret. A wrong secret only shows as a failed login, so test a login after changing it. A public client in Pocket ID has no secret: enter any text here. |
 | `OIDC_REDIRECT_URI` | - | Callback URL pointing at **this dashboard**, always ending in `/api/auth/callback` (e.g. `https://homelab.example.com/api/auth/callback`). This is not a URL on your OIDC provider. It must exactly match the callback URL registered in the provider. |
 | `SESSION_TTL_HOURS` | `8` | Session cookie lifetime |
 | `OIDC_ROLE_ADMIN` | `homelab-admins` | OIDC group claim that maps to the `admin` role |
@@ -187,10 +187,12 @@ Roles come from the provider's `groups` claim (the app requests the `openid prof
 
 #### Setting up Pocket ID
 
-Step-by-step for a working login with [Pocket ID](https://github.com/pocket-id/pocket-id). The same shape applies to other providers.
+New to Pocket ID? [Set up sign-in with Pocket ID](sign-in.md) shows every step with pictures. This is the short version, and the same shape applies to other providers.
 
 1. **Create the role groups.** In the Pocket ID admin UI, create user groups matching your role mapping (by default `homelab-admins`, `homelab-operators`, `homelab-viewers`; only the ones you need). Assign your user to the right group, e.g. `homelab-admins` for the admin role. Check each group's **Name**: Pocket ID fills it in from the friendly name with underscores (`homelab_admins`), and the dashboard needs `homelab-admins`.
 2. **Create an OIDC client** for the dashboard. Set its callback URL to your dashboard's callback: `http(s)://<dashboard-host>/api/auth/callback`. This exact value also goes into `OIDC_REDIRECT_URI`. A common mistake is pointing `OIDC_REDIRECT_URI` at the provider (e.g. an `/authorize` URL); it must point at the dashboard.
+
+   Also add `http(s)://<dashboard-host>/login` as a logout callback URL. In Pocket ID, the field is under **Advanced** on the client's page. Without it, **Log out** ends on a page of the provider instead of Homelab Manager. Other providers may call it a post-logout redirect URI.
 
    **Callback URL with `http://`:** from version 3.0.0 on, Pocket ID saves it but refuses the sign-in, unless the host is `localhost` or a loopback address such as `127.0.0.1`. The browser then ends on an error instead of the dashboard, and Pocket ID's log says `HTTP callback URL rejected`. Serve the dashboard over HTTPS (see [Reverse Proxy](#reverse-proxy)), or set `ALLOW_INSECURE_CALLBACK_URLS=true` in Pocket ID's own environment and recreate its container. The setting turns the check off for every app that signs in through that Pocket ID. Over plain HTTP, someone on your network could read the dashboard's session cookie and use it to act as you.
 
@@ -220,7 +222,7 @@ If your provider's certificate comes from your own CA, such as Caddy's `tls inte
 
 ### Reverse Proxy
 
-Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Four dashboard-specific requirements:
+Any reverse proxy works. We recommend [Caddy](https://caddyserver.com/docs/), and [HTTPS with Caddy](https-with-caddy.md) shows how to set it up. Four dashboard-specific requirements:
 
 - **Serve over HTTPS if you can.** The session cookie is only marked `Secure` when `OIDC_REDIRECT_URI` starts with `https://`, so an https reverse proxy plus an https redirect URI keeps the session cookie off plaintext connections.
 - **Pass WebSockets through.** All live data uses one long-lived WebSocket at `/api/mux`. If the proxy does not upgrade it, pages load but show no data.
@@ -595,7 +597,7 @@ If you mount your own folder instead of the volume, mount the folder that contai
 
 ## Health Monitoring
 
-The web service exposes an unauthenticated `GET /api/health` endpoint that verifies database reachability: `200 {"status":"ok","database":true}` when healthy, `503` otherwise. The compose file uses it for the `web` service's Docker healthcheck, and it is the right target for an external uptime monitor (e.g. Uptime Kuma). Neither the healthcheck nor `/api/health` reflects migration state - on first start the web container can report healthy while the worker is still applying migrations (see Quick Start).
+The web service exposes an unauthenticated `GET /api/health` endpoint that verifies database reachability: `200 {"status":"ok","database":true}` when healthy, `503` otherwise. It also answers `503` while a setting in `.env` cannot work. The dashboard's page and `docker compose logs web` then name the setting. The compose file uses it for the `web` service's Docker healthcheck, and it is the right target for an external uptime monitor (e.g. Uptime Kuma). Neither the healthcheck nor `/api/health` reflects migration state - on first start the web container can report healthy while the worker is still applying migrations (see Quick Start).
 
 ```bash
 curl http://<your-server-ip>:3000/api/health

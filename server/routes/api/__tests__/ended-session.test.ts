@@ -54,7 +54,7 @@ mockModule<typeof AgentTlsCertificatesRepositoryModule>(
     },
   }),
 );
-mockModule<typeof MasterKeyModule>('@/lib/crypto/master-key', () => ({ loadMasterKeyring: () => Promise.resolve({}) }));
+mockModule<typeof MasterKeyModule>('@/lib/crypto/master-key', (real) => ({ ...real, loadMasterKeyring: () => Promise.resolve({}) }));
 mockModule<typeof AgentJwtModule>('@/lib/crypto/agent-jwt', (real) => ({ ...real, signAgentJwt: () => Promise.resolve('jwt') }));
 
 const agentSockets: { readyState: number; send: ReturnType<typeof mock>; close: ReturnType<typeof mock> }[] = [];
