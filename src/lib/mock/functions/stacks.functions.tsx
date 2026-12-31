@@ -13,7 +13,7 @@ import type { ImageChangelog, ImageRelease, ImageUpdateSummary } from '@/types/i
 import type { ManualCheckResult } from '@/lib/image-updates/manual-check';
 import { constraintFromTag, normalizeVersion } from '@/lib/image-updates/version';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
-import { truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
+import { failedDeployReason } from '@/lib/stacks/deploy-outcome-toast';
 import { generateStackStatusEntry } from '@/lib/mock/generators/stacks';
 import { stackStatusUpdates } from '@/lib/mock/live-updates';
 
@@ -333,11 +333,23 @@ export async function getStackDetail(opts: {
 
 const NOISY_DEPLOY_ERROR = 'Error response from daemon: pull access denied for plex, repository does not exist';
 
-/** E2e hook: `window.__mockNoisyDeployLines = N` makes the next deploy action fail after N lines of output, bounded and summarized as the server does. */
-function recordNoisyDeploy(opts: { data: UIDeployRequest }, lineCount: number): { deployId: number; status: DeployStatus; logs: string } {
-  const deployId = MOCK_DEPLOY_HISTORY.reduce((highest, record) => Math.max(highest, record.id), 0) + 1;
+function noisyDeployOutput(lineCount: number): string {
   const output = Array.from({ length: lineCount }, (_, i) => `plex Pulling fs layer ${String(i).padStart(6, '0')} ${'#'.repeat(80)}`);
-  const raw = `${output.join('\n')}\n${NOISY_DEPLOY_ERROR}`;
+  return `${output.join('\n')}\n${NOISY_DEPLOY_ERROR}`;
+}
+
+/**
+ * E2e hooks that make the next deploys fail: `window.__mockFailedDeployOutput` holds the output of Docker, and
+ * `window.__mockNoisyDeployLines = N` stands for N lines of output with an error at the end.
+ */
+function mockFailedDeployOutput(): string | undefined {
+  const hooks = globalThis as { __mockFailedDeployOutput?: string; __mockNoisyDeployLines?: number };
+  return hooks.__mockFailedDeployOutput ?? (hooks.__mockNoisyDeployLines ? noisyDeployOutput(hooks.__mockNoisyDeployLines) : undefined);
+}
+
+/** Bounds and summarizes the output as the server does. */
+function recordFailedDeploy(opts: { data: UIDeployRequest }, raw: string): { deployId: number; status: DeployStatus; logs: string } {
+  const deployId = MOCK_DEPLOY_HISTORY.reduce((highest, record) => Math.max(highest, record.id), 0) + 1;
   const logs = boundComposeLogs(raw);
   MOCK_DEPLOY_HISTORY.unshift({
     id: deployId,
@@ -356,7 +368,7 @@ function recordNoisyDeploy(opts: { data: UIDeployRequest }, lineCount: number): 
     type: 'deploy_changed',
     stack: opts.data.stack,
     host: opts.data.host,
-    outcome: { deployId, status: 'failed', action: opts.data.action, trigger: 'ui', message: truncateDeployMessage(raw, 'failed') },
+    outcome: { deployId, status: 'failed', action: opts.data.action, trigger: 'ui', message: failedDeployReason(raw, opts.data.host) },
   });
   return { deployId, status: 'failed', logs };
 }
@@ -366,8 +378,8 @@ export async function triggerDeploy(opts: {
 }): Promise<{ deployId: number; status: DeployStatus; logs: string }> {
   // Simulate a short delay
   await new Promise((resolve) => setTimeout(resolve, 500));
-  const noisyLines = (globalThis as { __mockNoisyDeployLines?: number }).__mockNoisyDeployLines;
-  if (opts.data.action === 'deploy' && noisyLines !== undefined && noisyLines > 0) return recordNoisyDeploy(opts, noisyLines);
+  const failedOutput = mockFailedDeployOutput();
+  if (opts.data.action === 'deploy' && failedOutput) return recordFailedDeploy(opts, failedOutput);
   const deployId = MOCK_DEPLOY_HISTORY.length + 1;
   stackStatusUpdates.emit({
     type: 'deploy_changed',
@@ -524,6 +536,7 @@ export async function resolveDrift(opts: {
     commitSha: null,
     deployId: null,
     deployStatus: null,
+    deployLogs: null,
   };
 }
 
