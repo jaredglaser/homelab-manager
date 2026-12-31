@@ -133,3 +133,70 @@ for (const width of [1280, 375]) {
     });
   });
 }
+
+test('the scrollbar shows the place in the log and moves it', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { dialog, rows } = await openLogs(page);
+  const track = dialog.getByTestId('log-vertical-scrollbar');
+  const thumb = track.locator('> div');
+  const measure = async () => {
+    const trackBox = await track.boundingBox();
+    const thumbBox = await thumb.boundingBox();
+    const logBox = await dialog.locator('.xterm').boundingBox();
+    if (!trackBox || !thumbBox || !logBox) throw new Error('the scrollbar is not on screen');
+    const above = thumbBox.y - trackBox.y;
+    return {
+      x: thumbBox.x + thumbBox.width / 2,
+      y: thumbBox.y + thumbBox.height / 2,
+      above,
+      below: logBox.height - above - thumbBox.height,
+      height: thumbBox.height,
+      share: thumbBox.height / logBox.height,
+    };
+  };
+  const expectAtBottom = () => expect.poll(async () => Math.abs((await measure()).below)).toBeLessThan(1);
+
+  await sendLines(page, 'line', 5);
+  await expect(rows.filter({ hasText: 'line 4' })).toBeVisible();
+  await expect(thumb).toHaveCount(0);
+
+  await sendLines(page, 'line', 100);
+  await expect(rows.filter({ hasText: 'line 99' })).toBeVisible();
+  await expectAtBottom();
+  const hundredLines = await measure();
+  expect(hundredLines.share).toBeCloseTo(await rows.count() / 101, 2);
+
+  for (let i = 100; i < 200; i++) await send(page, 'data', { text: `line ${i}`, stream: 'stdout' });
+  await expect(rows.filter({ hasText: 'line 199' })).toBeVisible();
+  await expect.poll(async () => (await measure()).height).toBeLessThan(hundredLines.height * 0.7);
+  await expectAtBottom();
+
+  const followed = await measure();
+  await dialog.locator('.xterm-screen').hover();
+  await page.mouse.wheel(0, -1000);
+  await expect(rows.filter({ hasText: 'line 199' })).toHaveCount(0);
+  await expect.poll(async () => (await measure()).above).toBeLessThan(followed.above - 5);
+
+  const scrolledUp = await firstPaintedLine(rows);
+  for (let i = 200; i < 230; i++) await send(page, 'data', { text: `line ${i}`, stream: 'stdout' });
+  await expect.poll(async () => (await measure()).height).toBeLessThan(followed.height);
+  expect(await firstPaintedLine(rows)).toBe(scrolledUp);
+
+  const beforeDrag = await measure();
+  await page.mouse.move(beforeDrag.x, beforeDrag.y);
+  await page.mouse.down();
+  await page.mouse.move(beforeDrag.x, 0, { steps: 5 });
+  await expect(rows.first()).toHaveText('line 0');
+  await expect.poll(async () => (await measure()).above).toBeLessThan(1);
+  await page.mouse.move(beforeDrag.x, 800, { steps: 5 });
+  await page.mouse.up();
+  await expect(rows.filter({ hasText: 'line 229' })).toBeVisible();
+  await expectAtBottom();
+
+  const rowsBefore = await rows.count();
+  const tall = await measure();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await expect.poll(() => rows.count()).toBeLessThan(rowsBefore);
+  await expect.poll(async () => (await measure()).height).toBeLessThan(tall.height);
+  await expectAtBottom();
+});
