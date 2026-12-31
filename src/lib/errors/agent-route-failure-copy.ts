@@ -14,6 +14,14 @@ import {
   type UpdatePlace,
 } from '@/lib/errors/host-failure-copy';
 
+function foreignEnvFileCopy(host: string): HostFailureCopy {
+  return {
+    headline: `${host} already has an .env file for this stack that the app did not write.`,
+    fix: 'Add its variables on the Secrets tab, delete the file on the host, then deploy again.',
+    includeDetail: false,
+  };
+}
+
 const AGENT_ROUTE_FAILURE_COPY: Record<AgentRouteFailureCode, HostFailureCopy> = {
   invalid_json: {
     headline: 'The agent could not read what the manager sent.',
@@ -72,6 +80,7 @@ const AGENT_ROUTE_FAILURE_COPY: Record<AgentRouteFailureCode, HostFailureCopy> =
     fix: 'Check free space and write permission on the stacks directory on the agent host, then run the operation again.',
     includeDetail: true,
   },
+  foreign_env_file: foreignEnvFileCopy('This host'),
   missing_deploy_fields: {
     headline: 'The agent was asked to deploy a stack with no name or an empty compose file.',
     fix: "If the stack's compose file is empty, add its contents and deploy again. Otherwise report this as a manager bug.",
@@ -165,6 +174,10 @@ export function agentRouteFailureCopy(code: AgentRouteFailureCode): HostFailureC
 
 export function agentRouteOperatorMessage(code: AgentRouteFailureCode, detail?: string): string {
   return composeFailureMessage(AGENT_ROUTE_FAILURE_COPY[code], detail);
+}
+
+export function foreignEnvFileMessage(host: string): string {
+  return composeFailureMessage(foreignEnvFileCopy(host));
 }
 
 export type UpdateFailureCode = HostFailureCode | AgentUpdateFailureCode;

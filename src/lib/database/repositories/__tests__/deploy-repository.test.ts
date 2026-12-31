@@ -3,6 +3,7 @@ import { MAX_MESSAGE_LENGTH } from '@/lib/stacks/deploy-outcome-toast';
 import { DeployRepository } from '../deploy-repository';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 import { createMockPool } from '@/lib/test/mock-pool';
+import { computeHash } from '@/lib/deploy/change-detection';
 import type { DeployRequest } from '@/lib/deploy/types';
 
 describe('DeployRepository', () => {
@@ -298,6 +299,21 @@ describe('DeployRepository', () => {
 
       await expect(errorRepo.insertDeployIfNoActive(insertParams)).rejects.toThrow('connection lost');
     });
+  });
+
+  it('replaces the env hash of a deploy with that of what was sent', async () => {
+    mock.pushResult([]);
+    await repo.recordSentEnv(42, 'sent');
+    expect(mock.queries[0].sql).toContain('SET env_hash = $2 WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([42, 'sent']);
+  });
+
+  it('reads the hashes of what was sent whatever the outcome, without those of an empty env', async () => {
+    mock.pushResult([{ env_hash: 'h1' }, { env_hash: 'h2' }]);
+    expect(await repo.getSentEnvHashes('plex', 'homeserver')).toEqual(['h1', 'h2']);
+    expect(mock.queries[0].sql).not.toContain('status');
+    expect(mock.queries[0].sql).toContain("NOT IN ('', $3)");
+    expect(mock.queries[0].params).toEqual(['plex', 'homeserver', computeHash('')]);
   });
 
   describe('getDeployHistory', () => {

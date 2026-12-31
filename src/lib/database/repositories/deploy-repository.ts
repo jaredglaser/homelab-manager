@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { DeployAction, DeployChangeOutcome, DeployPostSuccess, DeployRecord, DeployRequest, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
 import { DEPLOY_ACTION_VALUES, DEPLOY_POST_SUCCESS_VALUES, DEPLOY_STATUS_VALUES, DEPLOY_TRIGGER_VALUES } from '@/lib/deploy/types';
+import { computeHash } from '@/lib/deploy/change-detection';
 import { parseNullableRowEnum, parseRowEnum, readRowEnum } from '@/lib/database/repositories/row-enum';
 import { truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
 
@@ -57,6 +58,10 @@ interface DeployRow {
 
 interface DeployIdRow {
   id: number;
+}
+
+interface EnvHashRow {
+  env_hash: string;
 }
 
 interface DeployCountRow {
@@ -214,6 +219,22 @@ export class DeployRepository {
     );
     if (result.rows.length === 0) return null;
     return toDeployRecord(result.rows[0]);
+  }
+
+  /** The env can change between the insert and the send, because an approved deploy reads the secrets again. */
+  async recordSentEnv(id: number, envHash: string): Promise<void> {
+    await this.pool.query('UPDATE deploy_history SET env_hash = $2 WHERE id = $1', [id, envHash]);
+  }
+
+  /** Hashes of every `.env` sent for the stack and host, failed deploys included, because a deploy can fail after the agent wrote the file. */
+  async getSentEnvHashes(stack: string, host: string): Promise<string[]> {
+    // No file is written for an empty env, so an empty .env on the host is not the app's.
+    const result = await this.pool.query<EnvHashRow>(
+      `SELECT DISTINCT env_hash FROM deploy_history
+       WHERE stack = $1 AND host = $2 AND env_hash NOT IN ('', $3)`,
+      [stack, host, computeHash('')]
+    );
+    return result.rows.map((row) => row.env_hash);
   }
 
   async getDeployHistory(stack: string, host: string, limit: number): Promise<DeployRecord[]> {

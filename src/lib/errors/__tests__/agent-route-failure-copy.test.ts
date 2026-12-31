@@ -6,7 +6,7 @@ import {
   isAgentUpdateFailureCode,
   type AgentRouteFailureCode,
 } from '@homelab-manager/agent/types';
-import { AGENT_UPDATE_ERRORED_MESSAGE, agentRouteFailureCopy, agentRouteOperatorMessage, shownUpdateDetail, updateFailureMessage } from '../agent-route-failure-copy';
+import { AGENT_UPDATE_ERRORED_MESSAGE, agentRouteFailureCopy, agentRouteOperatorMessage, foreignEnvFileMessage, shownUpdateDetail, updateFailureMessage } from '../agent-route-failure-copy';
 import type { HostFailureCode } from '@/lib/errors/host-failure-copy';
 
 describe('agentRouteFailureCopy', () => {
@@ -68,6 +68,8 @@ describe('agentRouteFailureCopy', () => {
         'The agent has no stack with that name. If the stack was never deployed to this host, deploy it first, and there is nothing to remove. Otherwise check that its folder and docker-compose.yml are in the stacks directory on the agent host.',
       compose_spawn_failed: `The agent could not start docker compose for this stack. Check that docker compose is installed on the agent host and that the agent can run it, then run the operation again. ${detail}`,
       stack_write_failed: `The agent could not write the stack's files to disk. Check free space and write permission on the stacks directory on the agent host, then run the operation again. ${detail}`,
+      foreign_env_file:
+        'This host already has an .env file for this stack that the app did not write. Add its variables on the Secrets tab, delete the file on the host, then deploy again.',
       missing_deploy_fields:
         `The agent was asked to deploy a stack with no name or an empty compose file. If the stack's compose file is empty, add its contents and deploy again. Otherwise report this as a manager bug.`,
       invalid_deploy_fields:
@@ -101,6 +103,12 @@ describe('agentRouteFailureCopy', () => {
     for (const code of AGENT_ROUTE_FAILURE_CODES) {
       expect(agentRouteOperatorMessage(code, detail)).toBe(expected[code]);
     }
+  });
+
+  it('names the host in the text for an .env file the app did not write', () => {
+    expect(foreignEnvFileMessage('nas01')).toBe(
+      'nas01 already has an .env file for this stack that the app did not write. Add its variables on the Secrets tab, delete the file on the host, then deploy again.',
+    );
   });
 
   it('sends every code /agent/update refuses with through the update dispatcher to the same sentence', () => {

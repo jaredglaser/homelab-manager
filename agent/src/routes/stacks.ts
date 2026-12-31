@@ -19,12 +19,14 @@ import { createSseStream } from '../lib/sse-stream';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import { agentEnv } from '../env';
 import { wholeEnv } from '../lib/env';
-import type {
-  AgentStackResponse,
-  AgentStackComposeResponse,
-  AgentStackInventoryEntry,
-  AgentStackInventoryError,
-  AgentStackInventoryResponse,
+import {
+  zAgentEnvFileCheck,
+  type AgentEnvFileCheck,
+  type AgentStackResponse,
+  type AgentStackComposeResponse,
+  type AgentStackInventoryEntry,
+  type AgentStackInventoryError,
+  type AgentStackInventoryResponse,
 } from '../types';
 
 const VALID_STACK_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
@@ -72,8 +74,8 @@ function validateServiceName(name: string): Response | null {
   return null;
 }
 
-function computeComposeHash(composeContent: string): string {
-  return createHash('sha256').update(composeContent).digest('hex');
+function computeHash(content: string | Buffer): string {
+  return createHash('sha256').update(content).digest('hex');
 }
 
 function getComposePath(stacksDir: string, stackName: string): string {
@@ -243,13 +245,21 @@ async function runComposeControl(
   );
 }
 
+interface DeployBody {
+  stack: string;
+  composeContent: string;
+  envContent?: string;
+  envFileCheck?: AgentEnvFileCheck;
+  forceRecreate?: boolean;
+}
+
 /**
  * Validate the deploy request payload and return the parsed body, or an error Response.
  */
 async function parseDeployBody(
   request: Request
-): Promise<{ stack: string; composeContent: string; envContent?: string; forceRecreate?: boolean } | Response> {
-  let body: { stack?: string; composeContent?: string; envContent?: string; forceRecreate?: boolean };
+): Promise<DeployBody | Response> {
+  let body: { stack?: string; composeContent?: string; envContent?: string; envFileCheck?: unknown; forceRecreate?: boolean };
   try {
     const parsed = await request.json();
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -272,6 +282,10 @@ async function parseDeployBody(
   if (body.envContent !== undefined && typeof body.envContent !== 'string') {
     return Response.json(routeErrorBody('invalid_env_content'), { status: 400 });
   }
+  const envFileCheck = zAgentEnvFileCheck.optional().safeParse(body.envFileCheck);
+  if (!envFileCheck.success) {
+    return Response.json(routeErrorBody('invalid_env_content'), { status: 400 });
+  }
 
   if (body.forceRecreate !== undefined && typeof body.forceRecreate !== 'boolean') {
     return Response.json(routeErrorBody('invalid_force_recreate'), { status: 400 });
@@ -287,7 +301,13 @@ async function parseDeployBody(
   const nameError = validateStackName(body.stack);
   if (nameError) return nameError;
 
-  return { stack: body.stack, composeContent: body.composeContent, envContent: body.envContent, forceRecreate: body.forceRecreate };
+  return {
+    stack: body.stack,
+    composeContent: body.composeContent,
+    envContent: body.envContent,
+    envFileCheck: envFileCheck.data,
+    forceRecreate: body.forceRecreate,
+  };
 }
 
 const COMPOSE_FILE_MODE = 0o644;
@@ -304,21 +324,37 @@ function writeFileWithMode(path: string, content: string, mode: number): void {
   chmodSync(path, mode);
 }
 
+function hasForeignEnvFile(envPath: string, check: AgentEnvFileCheck | undefined): boolean {
+  if (!check || !existsSync(envPath)) return false;
+  return !check.sentHashes.includes(computeHash(readFileSync(envPath)));
+}
+
 /**
- * Write compose and optional .env files into the stack directory.
+ * Write compose and optional .env files into the stack directory. An .env file the manager did not write is never
+ * changed: without values to write it stays and docker compose reads it, and with values nothing is written at all.
+ *
+ * @returns An error Response when the files were not written.
  */
-function writeStackFiles(
-  stackDir: string,
-  composeContent: string,
-  envContent?: string,
-): void {
-  mkdirSync(stackDir, { recursive: true });
-  writeFileWithMode(join(stackDir, 'docker-compose.yml'), composeContent, COMPOSE_FILE_MODE);
-  if (envContent) {
-    writeFileWithMode(join(stackDir, '.env'), envContent, ENV_FILE_MODE);
-  } else {
-    const envPath = join(stackDir, '.env');
-    if (existsSync(envPath)) unlinkSync(envPath);
+function writeStackFiles(stackDir: string, { stack, composeContent, envContent, envFileCheck }: DeployBody): Response | null {
+  const envPath = join(stackDir, '.env');
+  try {
+    const foreignEnvFile = hasForeignEnvFile(envPath, envFileCheck);
+    if (foreignEnvFile && envFileCheck?.hasValues) {
+      return Response.json(routeErrorBody('foreign_env_file'), { status: 409 });
+    }
+    mkdirSync(stackDir, { recursive: true });
+    writeFileWithMode(join(stackDir, 'docker-compose.yml'), composeContent, COMPOSE_FILE_MODE);
+    if (foreignEnvFile) return null;
+    if (envContent) {
+      writeFileWithMode(envPath, envContent, ENV_FILE_MODE);
+    } else if (existsSync(envPath)) {
+      unlinkSync(envPath);
+    }
+    return null;
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    console.error(`Failed to write stack files for ${stack}:`, error);
+    return Response.json(routeErrorBody('stack_write_failed', { detail: msg }), { status: 500 });
   }
 }
 
@@ -421,6 +457,7 @@ async function prepareForceRecreate(
  * @returns A Response whose JSON body indicates the outcome:
  * - HTTP 200: `{ status: "success", stdout, stderr }`
  * - HTTP 400: `{ error }` for invalid JSON, missing fields, or invalid stack name
+ * - HTTP 409: `{ error }` if there are variables to write and the folder has an `.env` file the manager did not write
  * - HTTP 413: `{ error }` if `composeContent` exceeds 1 MB or `envContent` exceeds 64 KB
  * - HTTP 500: `{ status: "failed", exitCode, stdout, stderr }` for process failures, or `{ error }` for write/spawn failures
  */
@@ -439,13 +476,8 @@ export async function handleStackDeploy(
     return Response.json(routeErrorBody('invalid_stack_path'), { status: 400 });
   }
 
-  try {
-    writeStackFiles(stackDir, parsed.composeContent, parsed.envContent);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error(`Failed to write stack files for ${parsed.stack}:`, error);
-    return Response.json(routeErrorBody('stack_write_failed', { detail: msg }), { status: 500 });
-  }
+  const writeError = writeStackFiles(stackDir, parsed);
+  if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
   const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
@@ -485,13 +517,8 @@ export async function handleStackUpdate(
     return Response.json(routeErrorBody('invalid_stack_path'), { status: 400 });
   }
 
-  try {
-    writeStackFiles(stackDir, parsed.composeContent, parsed.envContent);
-  } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error);
-    console.error(`Failed to write stack files for ${parsed.stack}:`, error);
-    return Response.json(routeErrorBody('stack_write_failed', { detail: msg }), { status: 500 });
-  }
+  const writeError = writeStackFiles(stackDir, parsed);
+  if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
   const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
@@ -781,7 +808,7 @@ export async function handleStackInventory(stacksDir: string): Promise<Response>
     stacks.push({
       name: entry.name,
       hasComposeFile: true,
-      composeHash: computeComposeHash(composeContent),
+      composeHash: computeHash(composeContent),
     });
   }
 
@@ -823,6 +850,6 @@ export async function handleGetStackCompose(request: Request, stacksDir: string)
   return Response.json({
     stack,
     composeContent,
-    composeHash: computeComposeHash(composeContent),
+    composeHash: computeHash(composeContent),
   } satisfies AgentStackComposeResponse);
 }

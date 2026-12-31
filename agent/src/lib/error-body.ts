@@ -33,6 +33,7 @@ const AGENT_ROUTE_FAILURE_MESSAGES: Record<AgentRouteFailureCode, (ctx: AgentRou
   stack_not_found: ({ stack }) => `Stack '${stack}' not found`,
   compose_spawn_failed: ({ detail }) => `Failed to execute docker compose: ${detail}`,
   stack_write_failed: ({ detail }) => `Failed to write stack files: ${detail}`,
+  foreign_env_file: () => 'The stack folder has an .env file that the manager did not write',
   missing_deploy_fields: () => 'Missing required fields: stack, composeContent',
   invalid_deploy_fields: () => 'Fields stack and composeContent must be strings',
   invalid_env_content: () => 'Field envContent must be a string',

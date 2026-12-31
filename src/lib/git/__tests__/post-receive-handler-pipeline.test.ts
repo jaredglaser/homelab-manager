@@ -85,6 +85,8 @@ describe('processPostReceive (pipeline paths)', () => {
   let insertDeployIfNoActiveSpy: ReturnType<typeof spyOn>;
   let getLatestSuccessfulSpy: ReturnType<typeof spyOn>;
   let updateStatusSpy: ReturnType<typeof spyOn>;
+  let recordSentEnvSpy: ReturnType<typeof spyOn>;
+  let getSentEnvHashesSpy: ReturnType<typeof spyOn>;
   let dequeueDeploySpy: ReturnType<typeof spyOn>;
   let notifyStackChangeSpy: ReturnType<typeof spyOn>;
   let findByNameSpy: ReturnType<typeof spyOn>;
@@ -123,6 +125,8 @@ describe('processPostReceive (pipeline paths)', () => {
       DeployRepository.prototype,
       'getLatestSuccessful',
     ).mockResolvedValue(null as never);
+    recordSentEnvSpy = spyOn(DeployRepository.prototype, 'recordSentEnv').mockResolvedValue(undefined);
+    getSentEnvHashesSpy = spyOn(DeployRepository.prototype, 'getSentEnvHashes').mockResolvedValue([]);
     updateStatusSpy = spyOn(
       DeployRepository.prototype,
       'updateStatus',
@@ -167,6 +171,8 @@ describe('processPostReceive (pipeline paths)', () => {
     insertDeployIfNoActiveSpy.mockRestore();
     getLatestSuccessfulSpy.mockRestore();
     updateStatusSpy.mockRestore();
+    recordSentEnvSpy.mockRestore();
+    getSentEnvHashesSpy.mockRestore();
     dequeueDeploySpy.mockRestore();
     notifyStackChangeSpy.mockRestore();
     findByNameSpy.mockRestore();

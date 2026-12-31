@@ -225,6 +225,7 @@ describe('JSON mode is unchanged', () => {
     { name: 'missing deploy fields', routes: ['deploy', 'update'], body: { stack: 'app' }, status: 400, code: 'missing_deploy_fields' },
     { name: 'wrong field types', routes: ['deploy', 'update'], body: { stack: 1, composeContent: COMPOSE }, status: 400, code: 'invalid_deploy_fields' },
     { name: 'wrong envContent type', routes: ['deploy', 'update'], body: { stack: 'app', composeContent: COMPOSE, envContent: 5 }, status: 400, code: 'invalid_env_content' },
+    { name: 'wrong envFileCheck type', routes: ['deploy', 'update'], body: { stack: 'app', composeContent: COMPOSE, envFileCheck: { sentHashes: 'x' } }, status: 400, code: 'invalid_env_content' },
     { name: 'wrong forceRecreate type', routes: ['deploy', 'update'], body: { stack: 'app', composeContent: COMPOSE, forceRecreate: 'yes' }, status: 400, code: 'invalid_force_recreate' },
     { name: 'oversized compose', routes: ['deploy', 'update'], body: { stack: 'app', composeContent: 'x'.repeat(1_048_577) }, status: 413, code: 'compose_too_large' },
     { name: 'oversized env', routes: ['deploy', 'update'], body: { stack: 'app', composeContent: COMPOSE, envContent: 'x'.repeat(65_537) }, status: 413, code: 'env_too_large' },

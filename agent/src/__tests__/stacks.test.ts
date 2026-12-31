@@ -11,8 +11,9 @@ import {
   handleGetStackCompose,
   parseContainerNames,
 } from '../routes/stacks';
-import { KILL_GRACE_MS } from '../lib/compose-run';
-import { zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
+import { KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
+import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
+import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readContractBody } from '../lib/test/read-contract-body';
@@ -779,6 +780,83 @@ describe('handleStackUpdate: without envContent', () => {
     expect(result.status).toBe('success');
     expect(existsSync(join(stackDir, '.env'))).toBe(false);
   });
+});
+
+describe("the user's own .env file", () => {
+  const OWN = 'TZ=Europe/Berlin\n# mine\n';
+  const SENT_BEFORE = "TZ='UTC'";
+  const sha256 = (content: string) => createHash('sha256').update(content).digest('hex');
+  const stackDir = join(TEST_STACKS_DIR, 'plex');
+  const envPath = join(stackDir, '.env');
+  const composePath = join(stackDir, 'docker-compose.yml');
+
+  beforeEach(() => {
+    mkdirSync(stackDir, { recursive: true });
+    writeFileSync(composePath, GRAFANA_COMPOSE);
+  });
+
+  for (const [route, handle] of [['deploy', handleStackDeploy], ['update', handleStackUpdate]] as const) {
+    async function send(body: object, headers: Record<string, string> = {}): Promise<Response> {
+      const request = new Request(`http://localhost/stacks/${route}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ stack: 'plex', composeContent: PLEX_COMPOSE, ...body }),
+      });
+      return await handle(request, TEST_STACKS_DIR, successSpawn as unknown as SpawnFn);
+    }
+
+    test.each([
+      ['there are no variables', ''],
+      ['every variable is empty', "TZ=''"],
+    ])(`${route} leaves it as it is when %s`, async (_when, envContent) => {
+      writeFileSync(envPath, OWN, { mode: 0o640 });
+      const response = await send({ envContent, envFileCheck: { sentHashes: [sha256(SENT_BEFORE)], hasValues: false } });
+
+      expect(response.status).toBe(200);
+      expect(readFileSync(envPath, 'utf-8')).toBe(OWN);
+      expect(statSync(envPath).mode & 0o777).toBe(0o640);
+      expect(readFileSync(composePath, 'utf-8')).toBe(PLEX_COMPOSE);
+    });
+
+    test.each([[{}], [{ Accept: 'text/event-stream' }]])(`${route} with values changes no file and starts nothing (headers %j)`, async (headers) => {
+      writeFileSync(envPath, OWN);
+      const response = await send(
+        { envContent: "TZ='UTC'", forceRecreate: true, envFileCheck: { sentHashes: [sha256("TZ='UTC'")], hasValues: true } },
+        headers,
+      );
+
+      expect(response.status).toBe(409);
+      expect((await readContractBody(response, zAgentRouteErrorBody)).code).toBe('foreign_env_file');
+      expect(successSpawn).not.toHaveBeenCalled();
+      expect(readFileSync(envPath, 'utf-8')).toBe(OWN);
+      expect(readFileSync(composePath, 'utf-8')).toBe(GRAFANA_COMPOSE);
+    });
+
+    test.each([
+      ['replaces', "TZ='Asia/Tokyo'", true, "TZ='Asia/Tokyo'"],
+      ['empties the values in', "TZ=''", false, "TZ=''"],
+      ['deletes', '', false, null],
+    ])(`${route} %s a file the manager sent earlier`, async (_what, envContent, hasValues, expected) => {
+      writeFileSync(envPath, SENT_BEFORE);
+      const response = await send({ envContent, envFileCheck: { sentHashes: [sha256('older'), sha256(SENT_BEFORE)], hasValues } });
+
+      expect(response.status).toBe(200);
+      expect(existsSync(envPath) ? readFileSync(envPath, 'utf-8') : null).toBe(expected);
+    });
+
+    test(`${route} writes the file when there is none`, async () => {
+      const response = await send({ envContent: "TZ='UTC'", envFileCheck: { sentHashes: [], hasValues: true } });
+      expect(response.status).toBe(200);
+      expect(readFileSync(envPath, 'utf-8')).toBe("TZ='UTC'");
+    });
+
+    test(`${route} from an older manager, which sends no check, replaces any file`, async () => {
+      writeFileSync(envPath, OWN);
+      const response = await send({ envContent: "TZ='UTC'" });
+      expect(response.status).toBe(200);
+      expect(readFileSync(envPath, 'utf-8')).toBe("TZ='UTC'");
+    });
+  }
 });
 
 describe('handleStackTeardown', () => {

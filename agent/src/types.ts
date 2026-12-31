@@ -26,6 +26,18 @@ export const zAgentStackResponse = z.object({
 });
 export type AgentStackResponse = z.infer<typeof zAgentStackResponse>;
 
+/**
+ * Sent with /stacks/deploy and /stacks/update, so that the agent can tell the `.env` file the manager wrote from one the
+ * user put there. An older manager sends none, and the agent then replaces or deletes any `.env` file.
+ */
+export const zAgentEnvFileCheck = z.object({
+  /** SHA-256 of every `.env` content the manager has sent for this stack and host, the one in this request included. */
+  sentHashes: z.array(z.string()),
+  /** False when no variable has a value. `envContent` can still hold lines such as `NAME=''`. */
+  hasValues: z.boolean(),
+});
+export type AgentEnvFileCheck = z.infer<typeof zAgentEnvFileCheck>;
+
 /** Result from /containers/{id}/start, /stop and /restart. */
 export const zAgentContainerControlResponse = z.object({ status: z.literal('success') });
 export type AgentContainerControlResponse = z.infer<typeof zAgentContainerControlResponse>;
@@ -138,6 +150,7 @@ export const AGENT_ROUTE_FAILURE_CODES = [
   'stack_not_found',
   'compose_spawn_failed',
   'stack_write_failed',
+  'foreign_env_file',
   'missing_deploy_fields',
   'invalid_deploy_fields',
   'invalid_env_content',
