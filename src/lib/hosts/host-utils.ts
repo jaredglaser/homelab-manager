@@ -57,6 +57,35 @@ export function getAgentImageTag(): string {
   return normalizeAgentImageTag(import.meta.env.VITE_AGENT_IMAGE_TAG);
 }
 
+/** An image tag names one version (`main`, `0.4.0`) or the newest patch of a line (`0.4`). */
+function tagCoversVersion(tag: string, version: string): boolean {
+  return version === tag || version.startsWith(`${tag}.`);
+}
+
+/** Only meaningful for an agent whose image differs from the app's. */
+export function isOlderAgentVersion(version: string | null, appTag: string): boolean {
+  if (version === null || appTag === DEFAULT_AGENT_IMAGE_TAG || appTag === 'main' || tagCoversVersion(appTag, version)) return true;
+  return version !== 'main' && version.localeCompare(appTag, undefined, { numeric: true }) < 0;
+}
+
+// The version CI stamps into an agent image. A self-built agent reports a commit hash or `dev`.
+const PUBLISHED_VERSION_PATTERN = /^(?:main|\d+\.\d+\.\d+(?:-.+)?)$/;
+
+/**
+ * The version that `.env` on the host still names after Update agent replaced the image, or null when nothing is wrong with it.
+ * Update agent keeps the container's variables, so `agentImageTag`, which the agent reads from its AGENT_IMAGE
+ * variable, stays at the old value while `version` belongs to the image that runs.
+ */
+export function outdatedEnvImageTag(
+  agent: { version: string | null; agentImageTag: string | null; agentOutOfDate: boolean },
+  appTag: string,
+): string | null {
+  const { version, agentImageTag: tag, agentOutOfDate } = agent;
+  if (agentOutOfDate || version === null || !PUBLISHED_VERSION_PATTERN.test(version)) return null;
+  if (tag === null || tag === DEFAULT_AGENT_IMAGE_TAG || tag === appTag || tagCoversVersion(tag, version)) return null;
+  return tag;
+}
+
 export function getAgentImage(): string {
   return `${AGENT_IMAGE_REPO}:${getAgentImageTag()}`;
 }

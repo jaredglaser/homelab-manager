@@ -184,10 +184,10 @@ test('the Add Docker host dialog shows a failed verification with one way to ret
 test('fits every Docker host row at phone width, with no name cut off and no sideways scroll', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   const rows = [
-    host({ name: 'homeserver', agentOutOfDate: true, agentImageTag: '0.3' }),
+    host({ name: 'homeserver', agentOutOfDate: true }),
     host({ id: 2, name: 'media-server', status: 'offline', failure: { code: 'offline', message: 'Health check timed out after 5000ms' } }),
     halfSetUp,
-    host({ id: 4, name: `rack-${'n'.repeat(HOST_NAME_MAX_LENGTH - 5)}` }),
+    host({ id: 4, name: `rack-${'n'.repeat(HOST_NAME_MAX_LENGTH - 5)}`, version: '0.4.0', agentImageTag: '0.3' }),
   ];
   await overrideServerFn(page, 'listAgentsInventory', rows);
   await page.goto('/hosts');

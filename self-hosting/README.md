@@ -134,17 +134,15 @@ Mixing tags across images is not tested, and one mismatch in particular breaks t
 
 The `web` image knows which release it was built from, so the Add Host wizard on a `v0.N.x` dashboard generates an agent stack pinned to `ghcr.io/jaredglaser/homelab-manager-agent:0.N` - the same minor line as the dashboard. The agent takes patches but never crosses into the next minor, where the agent protocol is allowed to change. A `main` dashboard pins new agents to `main`. Hosts you enrolled before a tag change keep whatever tag their own `.env` pins.
 
-Each agent reports the image it is running, so the **Hosts** page, under **Docker hosts**, shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set `AGENT_IMAGE` in the `.env` on that host to that tag:
+The **Hosts** page, under **Docker hosts**, shows the version each agent runs and names the hosts whose agent differs from the app. Press **Update agent** on such a host's row.
+
+**Update agent** replaces the running agent, but it cannot change the `.env` on that host. If `.env` names an older version, the row says so, because `docker compose up -d` would bring that version back. Change the line in the `.env` in the agent's directory:
 
 ```env
-AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as your dashboard
+AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as the app
 ```
 
-Then run `docker compose up -d` in the agent stack directory.
-
-A host shows no tag until it has completed one health check against an agent new enough to report one. An agent works this out from the `AGENT_IMAGE` environment variable the generated compose passes it, falling back to inspecting its own container over the Docker socket.
-
-Hosts enrolled before this existed have no `AGENT_IMAGE` line in their compose file. They recover on their own through the self-inspection fallback.
+The agent sees the new line only after it is recreated, so the row keeps its note until you run `docker compose up -d` there.
 
 ---
 

@@ -89,7 +89,7 @@ const AGENT_STACKS_DIR = '/opt/homelab-manager/stacks';
 // Flat, host-independent directory: the agent writes cert.pem and key.pem here
 // and the manager targets the same fixed paths, so a renamed host cannot
 // desync the two sides.
-const TLS_DIR_NAME = 'hlm-agent-tls';
+export const TLS_DIR_NAME = 'hlm-agent-tls';
 
 export function hostTlsDir(): string {
   return `${AGENT_STACKS_DIR}/${TLS_DIR_NAME}`;

@@ -104,6 +104,17 @@ export interface HostHandlerDeps {
   repo: HostRepo;
 }
 
+async function storeReportedAgent(deps: HostHandlerDeps, hostId: number, outcome: HealthCheckOutcome): Promise<void> {
+  if (!outcome.healthy || !(outcome.version || outcome.infoSupported)) return;
+  // Only an agent that answered /info may clear its image; a 404 leaves the stored value.
+  await deps.repo.updateAgentInfo(hostId, {
+    version: outcome.version,
+    ...(outcome.infoSupported
+      ? { image: outcome.agentImage ?? null, imageTag: outcome.agentImageTag ?? null }
+      : {}),
+  });
+}
+
 export async function handleCheckHostHealth(
   deps: HostHandlerDeps & { checkHealth: CheckHealthDep },
   data: { hostId: number },
@@ -127,15 +138,7 @@ export async function handleCheckHostHealth(
     return { hostId: host.id, healthy: false, code: probeFailureCode(healthResult), message: healthResult.error };
   }
 
-  if (healthResult.version || healthResult.infoSupported) {
-    // Only an agent that answered /info may clear its image; a 404 leaves the stored value.
-    await deps.repo.updateAgentInfo(host.id, {
-      version: healthResult.version,
-      ...(healthResult.infoSupported
-        ? { image: healthResult.agentImage ?? null, imageTag: healthResult.agentImageTag ?? null }
-        : {}),
-    });
-  }
+  await storeReportedAgent(deps, host.id, healthResult);
 
   return {
     hostId: host.id,
@@ -199,6 +202,7 @@ async function reprobeAfterRepair(
     if (!host) return;
     const outcome = await deps.checkHealth(host.agentUrl, host.name);
     await deps.repo.updateHealth(host.id, probeVerdict(host, outcome), host.agentUrl);
+    await storeReportedAgent(deps, host.id, outcome);
   } catch (err) {
     console.error(`[hosts] Health re-check after repairing host ${hostId} failed:`, err instanceof Error ? err.message : err);
   }

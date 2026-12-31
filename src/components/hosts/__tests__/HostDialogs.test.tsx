@@ -6,6 +6,8 @@ import { setupUser, activateWithKey } from '@/lib/test/user-event'
 import '@/lib/test/testing-library'
 import {
   RemoveDialog,
+  UNKNOWN_STACKS_MESSAGE,
+  runningStacksMessage,
   EditDialog,
   PlaintextEnrollDialog,
   PLAINTEXT_ENROLL_CONFIRM_LABEL,
@@ -35,6 +37,8 @@ describe('RemoveDialog', () => {
   const defaultProps = {
     open: true,
     hostName: 'server1',
+    isOnline: true,
+    runningStacks: [],
     error: null,
     isRemoving: false,
     onConfirm: mock(() => undefined),
@@ -44,6 +48,38 @@ describe('RemoveDialog', () => {
   it('renders the host name in the dialog content', () => {
     render(<RemoveDialog {...defaultProps} />)
     expect(screen.getByText('server1')).toBeDefined()
+  })
+
+  it('says that the agent keeps running, and what to delete before the host is added again', () => {
+    render(<RemoveDialog {...defaultProps} />)
+    expect(screen.getByRole('alertdialog').textContent).toContain(
+      'The agent keeps running too. Stop it on the host. If you want to add this host again later, also delete the folder hlm-agent-tls in its stacks folder.',
+    )
+  })
+
+  it('pins the words about stacks that keep running', () => {
+    expect(runningStacksMessage(['caddy', 'immich'], true)).toBe(
+      '2 stacks keep running on this host: caddy and immich. The app cannot stop them after the removal. To stop them, cancel and tear them down first.',
+    )
+    expect(runningStacksMessage(['caddy'], true)).toBe(
+      '1 stack keeps running on this host: caddy. The app cannot stop it after the removal. To stop it, cancel and tear it down first.',
+    )
+    expect(runningStacksMessage(['caddy', 'immich'], false)).toBe(
+      '2 stacks were last seen running on this host: caddy and immich. The app cannot stop them after the removal. To stop them, cancel, bring the host back online and tear them down first.',
+    )
+    expect(runningStacksMessage(['caddy'], false)).toBe(
+      '1 stack was last seen running on this host: caddy. The app cannot stop it after the removal. To stop it, cancel, bring the host back online and tear it down first.',
+    )
+    expect(UNKNOWN_STACKS_MESSAGE).toBe('Stacks that run on this host keep running. The app cannot stop them after the removal.')
+  })
+
+  it.each([
+    ['names the stacks that keep running', ['caddy', 'immich'], true, runningStacksMessage(['caddy', 'immich'], true)],
+    ['names the stacks last seen running on a host that is not online', ['caddy'], false, runningStacksMessage(['caddy'], false)],
+    ['warns in general while it does not know which stacks run', null, true, UNKNOWN_STACKS_MESSAGE],
+  ])('%s', (_label, runningStacks, isOnline, message) => {
+    render(<RemoveDialog {...defaultProps} runningStacks={runningStacks} isOnline={isOnline} />)
+    expect(screen.getByText(message)).toBeDefined()
   })
 
   it('asks in an alert dialog titled Remove host', () => {

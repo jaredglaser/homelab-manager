@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createPendingHost, removeHost, updateHost, getHostPublicJwk, rotateHostKeypair } from '@/data/hosts/functions'
 import { DockerHostsCardView, type AddHostDialogState } from '@/components/hosts/DockerHostsCardView'
 import type { PendingHostState } from '@/components/hosts/AddHostWizard'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import { AGENTS_INVENTORY_QUERY_KEY, useAgentInventory } from '@/hooks/useAgentInventory'
 import { ENROLLMENT_START_FAILED_MESSAGE, VERIFY_ERRORED_MESSAGE, VERIFY_INTERRUPTED_MESSAGE } from '@/lib/hosts/enrollment-feedback'
+import { useDockerInventory } from '@/hooks/useDockerInventory'
+import { stacksQuery } from '@/components/stacks/stacks-query'
 import { useToast } from '@/hooks/toastAtom'
 import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import {
@@ -24,6 +26,8 @@ export default function DockerHostsCard() {
   const queryClient = useQueryClient()
   const inventory = useAgentInventory()
   const hosts = inventory.agents
+  const { data: stacks } = useQuery(stacksQuery)
+  const containers = useDockerInventory()
   const [addDialog, setAddDialog] = useState<AddHostDialogState | null>(null)
   const addDialogOpensRef = useRef(0)
   const { showToast } = useToast()
@@ -33,6 +37,21 @@ export default function DockerHostsCard() {
   const [keypairFingerprint, setKeypairFingerprint] = useState<string | null>(null)
   const [plaintextQuestions, setPlaintextQuestions] = useState<{ id: number; name: string; askedAt: string }[]>([])
   const [verifyingHostId, setVerifyingHostId] = useState<number | null>(null)
+
+  // Containers from before a lost connection still count, because a host's last known state is what the Remove dialog needs.
+  const containersKnown = containers.inventory.size > 0 || (containers.isConnected && !containers.error)
+  const runningStacksOn = (hostName: string): string[] | null => {
+    if (!Array.isArray(stacks) || !containersKnown) return null
+    const running = new Set(
+      Array.from(containers.inventory.values())
+        .filter(({ host, state }) => host === hostName && state === 'running')
+        .map(({ composeProject }) => composeProject),
+    )
+    return stacks
+      .filter(({ host, name }) => host === hostName && running.has(name))
+      .map(({ name }) => name)
+      .sort((a, b) => a.localeCompare(b))
+  }
 
   // The snapshot's status is write-once from create-response time, but the server
   // flips the row later (worker sweep, health checks). Destructive actions must
@@ -232,6 +251,7 @@ export default function DockerHostsCard() {
       enrollingHostIds={inventory.enrollingHostIds}
       feedbackByHost={inventory.feedbackByHost}
       zfsNodes={inventory.zfsNodes}
+      runningStacksOn={runningStacksOn}
       onUpdateAgent={inventory.onUpdate}
       addDialog={addDialog}
       onOpenAdd={() => openAddDialog(null)}

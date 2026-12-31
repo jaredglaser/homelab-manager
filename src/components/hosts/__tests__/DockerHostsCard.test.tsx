@@ -27,12 +27,14 @@ import { AGENT_UPDATE_ERRORED_MESSAGE } from '@/lib/errors/agent-route-failure-c
 import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
-import { PLAINTEXT_ENROLL_CONFIRM_LABEL, PLAINTEXT_ENROLL_TITLE, plaintextEnrollMessage } from '@/components/hosts/HostDialogs'
+import { PLAINTEXT_ENROLL_CONFIRM_LABEL, PLAINTEXT_ENROLL_TITLE, UNKNOWN_STACKS_MESSAGE, plaintextEnrollMessage, runningStacksMessage } from '@/components/hosts/HostDialogs'
 // Registers RTL auto-cleanup: without it, earlier tests' renders stay mounted and
 // screen.* queries and clicks leak into whichever wizard was mounted first.
 import '@/lib/test/testing-library'
 import type { HostListItem } from '@/lib/hosts/host-utils'
 import type { AgentInventoryEntry, AgentUpdateStatus, HostRunRefusalCode, TlsEnrollmentStatus } from '@/lib/hosts/agent-inventory'
+import type { StackSummary } from '@/types/stacks'
+import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory'
 import type { HealthCheckResult, RotateHostTlsResult } from '@/data/hosts/handlers'
 import type { TlsFailureCode } from '@homelab-manager/agent/types'
 
@@ -245,6 +247,20 @@ mock.module('@/data/hosts/functions', () => ({
     rotateHostTls(data),
 }))
 
+let listStacks: () => Promise<Array<Pick<StackSummary, 'name' | 'host'>>> = () => Promise.resolve([])
+void mock.module('@/data/stacks/functions', () => ({ listStacks: () => listStacks() }))
+
+type InventoryContainer = Pick<DockerInventorySnapshotContainer, 'host' | 'composeProject' | 'state'>
+let containers: InventoryContainer[] = []
+let inventoryConnected = true
+void mock.module('@/hooks/useDockerInventory', () => ({
+  useDockerInventory: () => ({
+    inventory: new Map(containers.map((container, index) => [`${container.host}/${index}`, container])),
+    isConnected: inventoryConnected,
+    error: null,
+  }),
+}))
+
 let lastQueryClient: QueryClient | null = null
 
 const newQueryClient = () => new QueryClient({
@@ -277,6 +293,9 @@ async function renderWizard(user: TestUser): Promise<void> {
 }
 
 beforeEach(() => {
+  listStacks = () => Promise.resolve([])
+  containers = []
+  inventoryConnected = true
   rotateTlsCalls.length = 0
   rotateTlsStartError = null
   rotateTlsRefusal = null
@@ -310,6 +329,66 @@ beforeEach(() => {
 
 beforeEach(() => {
   seedSession('admin')
+})
+
+describe('DockerHostsCard stacks named in the Remove dialog', () => {
+  async function openRemove(user: TestUser): Promise<HTMLElement> {
+    renderCard()
+    await user.click(await screen.findByLabelText('Remove server1'))
+    return await screen.findByRole('alertdialog')
+  }
+
+  const appStacks = [
+    { name: 'immich', host: 'server1' },
+    { name: 'caddy', host: 'server1' },
+    { name: 'stopped', host: 'server1' },
+    { name: 'elsewhere', host: 'server2' },
+  ]
+  const seenContainers: InventoryContainer[] = [
+    { host: 'server1', composeProject: 'immich', state: 'running' },
+    { host: 'server1', composeProject: 'immich', state: 'running' },
+    { host: 'server1', composeProject: 'caddy', state: 'running' },
+    { host: 'server1', composeProject: 'stopped', state: 'exited' },
+    { host: 'server2', composeProject: 'stopped', state: 'running' },
+    { host: 'server2', composeProject: 'elsewhere', state: 'running' },
+    { host: 'server1', composeProject: 'not-in-the-app', state: 'running' },
+    { host: 'server1', composeProject: null, state: 'running' },
+  ]
+
+  it('names each of the app\'s stacks that runs on this host once, and no other', async () => {
+    listStacks = () => Promise.resolve(appStacks)
+    containers = seenContainers
+    const dialog = await openRemove(setupUser())
+    expect(await within(dialog).findByText(runningStacksMessage(['caddy', 'immich'], true))).toBeDefined()
+  })
+
+  it('names the stacks last seen running on an offline host, and still removes it', async () => {
+    hostsRows = [makeHost({ status: 'unhealthy' })]
+    listStacks = () => Promise.resolve(appStacks)
+    containers = seenContainers
+    const user = setupUser()
+    const dialog = await openRemove(user)
+    expect(await within(dialog).findByText(runningStacksMessage(['caddy', 'immich'], false))).toBeDefined()
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(removeHostCalls).toEqual([1]))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('does not mention running stacks on a host that has none', async () => {
+    listStacks = () => Promise.resolve(appStacks)
+    containers = seenContainers.filter(({ host }) => host === 'server2')
+    const dialog = await openRemove(setupUser())
+    await waitFor(() => expect(dialog.textContent).not.toMatch(/\bstacks? (keeps?|that|was|were)\b/i))
+  })
+
+  it.each([
+    ['the stack list cannot be loaded', () => { listStacks = () => Promise.reject(new Error('no answer')) }],
+    ['no container list has arrived', () => { inventoryConnected = false }],
+  ])('warns in general when %s', async (_label, arrange) => {
+    arrange()
+    const dialog = await openRemove(setupUser())
+    expect(await within(dialog).findByText(UNKNOWN_STACKS_MESSAGE)).toBeDefined()
+  })
 })
 
 describe('DockerHostsCard certificate enrollment from a host row', () => {

@@ -2,8 +2,6 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { fireEvent, render, screen } from '@testing-library/react'
 import DockerHostRow, {
   AGENT_STORED_VERSION_MESSAGE,
-  AGENT_UPDATE_AVAILABLE_MESSAGE,
-  agentTagTooltip,
   shownStatus,
   type DockerHostRowProps,
 } from '@/components/hosts/DockerHostRow'
@@ -57,7 +55,7 @@ const makeStoredHost = (overrides?: Partial<ManagedHost>): ManagedHost => ({
 function makeProps(overrides?: Partial<DockerHostRowProps>): DockerHostRowProps {
   return {
     agent: makeAgent(),
-    expectedImageTag: 'latest',
+    appImageTag: 'latest',
     isUpdating: false,
     isChecking: false,
     isRemoving: false,
@@ -89,29 +87,6 @@ beforeEach(() => {
   seedSession('admin')
 })
 
-describe('agentTagTooltip', () => {
-  it('shows just the image when the host is on channel', () => {
-    expect(agentTagTooltip(makeAgent(), 'latest')).toBe('ghcr.io/jaredglaser/homelab-manager-agent:latest')
-  })
-
-  it('explains the mismatch when the host is off channel', () => {
-    const host = makeAgent({ agentImage: 'ghcr.io/x/agent:main', agentImageTag: 'main' })
-    expect(agentTagTooltip(host, '0.1')).toBe(
-      "ghcr.io/x/agent:main does not match this dashboard's 0.1 channel",
-    )
-  })
-
-  it('names the dashboard channel it compared against', () => {
-    const host = makeAgent({ agentImage: 'ghcr.io/x/agent:0.1', agentImageTag: '0.1' })
-    expect(agentTagTooltip(host, 'main')).toContain("dashboard's main channel")
-  })
-
-  it('falls back to the tag when only the tag is known', () => {
-    const host = makeAgent({ agentImage: null, agentImageTag: 'main' })
-    expect(agentTagTooltip(host, 'main')).toBe('main')
-  })
-})
-
 describe('shownStatus', () => {
   it('reads a never-verified host with no probe result as awaiting enrollment', () => {
     expect(shownStatus({ pending: true, status: 'unknown' })).toBe('awaiting-enrollment')
@@ -130,13 +105,12 @@ describe('shownStatus', () => {
 })
 
 describe('DockerHostRow', () => {
-  it('renders the name, status, version, image tag and URL', () => {
+  it('renders the name, status, version and URL', () => {
     render(<DockerHostRow {...makeProps()} />)
     const row = screen.getByTestId('agent-row-homeserver')
     expect(row.textContent).toContain('homeserver')
     expect(screen.getByText('Online')).toBeDefined()
     expect(screen.getByText('Agent v0.2.0')).toBeDefined()
-    expect(screen.getByLabelText('agent image tag').textContent).toBe('latest')
     expect(screen.getByText('https://192.168.1.10:9090')).toBeDefined()
   })
 
@@ -159,16 +133,18 @@ describe('DockerHostRow', () => {
     expect(screen.queryByText('Unknown')).toBeNull()
   })
 
-  it('renders no tag chip when the agent reported none', () => {
-    render(<DockerHostRow {...makeProps({ agent: makeAgent({ agentImage: null, agentImageTag: null }) })} />)
-    expect(screen.queryByLabelText('agent image tag')).toBeNull()
+  it('shows the version that runs, and that .env names an older one, after Update agent on a host enrolled with 0.3', () => {
+    const updated = makeAgent({ version: 'main', agentImageTag: '0.3' })
+    render(<DockerHostRow {...makeProps({ agent: updated, appImageTag: 'main' })} />)
+    expect(screen.getByText('Agent vmain')).toBeDefined()
+    expect(screen.getByText('AGENT_IMAGE').closest('p')!.textContent).toBe(
+      'AGENT_IMAGE in .env on this host still names version 0.3. Change it to main, or the old version comes back when you recreate the agent.',
+    )
   })
 
-  it('marks an off-channel tag chip as a warning, and leaves an on-channel one plain', () => {
-    const view = render(<DockerHostRow {...makeProps({ agent: makeAgent({ agentImageTag: 'main' }) })} />)
-    expect(screen.getByLabelText('agent image tag').className).toContain('bg-warning')
-    view.rerender(<DockerHostRow {...makeProps()} />)
-    expect(screen.getByLabelText('agent image tag').className).not.toContain('bg-warning')
+  it('says nothing about .env while it names the version that runs', () => {
+    render(<DockerHostRow {...makeProps({ agent: makeAgent({ version: '0.4.0', agentImageTag: '0.4' }), appImageTag: '0.4' })} />)
+    expect(screen.queryByText('AGENT_IMAGE')).toBeNull()
   })
 
   const FAILURE_COPY: Array<{ code: AgentInventoryFailure['code']; status: AgentInventoryEntry['status']; copy: string; showsDetail: boolean }> = [
@@ -258,15 +234,13 @@ describe('DockerHostRow', () => {
     expect((await screen.findByText(AGENT_STORED_VERSION_MESSAGE)).textContent).toBe(AGENT_STORED_VERSION_MESSAGE)
   })
 
-  it('pins the update-available copy and shows the badge only for an out-of-date agent', async () => {
-    expect(AGENT_UPDATE_AVAILABLE_MESSAGE).toBe(
-      'A newer agent image is available for this host. Select Update agent to apply it.',
-    )
-    const view = render(<DockerHostRow {...makeProps()} />)
-    expect(screen.queryByLabelText('agent update available')).toBeNull()
-    view.rerender(<DockerHostRow {...makeProps({ agent: makeAgent({ agentOutOfDate: true }) })} />)
-    fireEvent.focus(screen.getByLabelText('agent update available'))
-    expect((await screen.findByText(AGENT_UPDATE_AVAILABLE_MESSAGE)).textContent).toBe(AGENT_UPDATE_AVAILABLE_MESSAGE)
+  it('marks an agent that is older than the app, and no other', () => {
+    const view = render(<DockerHostRow {...makeProps({ appImageTag: '0.4' })} />)
+    expect(screen.queryByText('agent update available')).toBeNull()
+    view.rerender(<DockerHostRow {...makeProps({ agent: makeAgent({ version: '0.3.0', agentOutOfDate: true }), appImageTag: '0.4' })} />)
+    expect(screen.getByText('agent update available')).toBeDefined()
+    view.rerender(<DockerHostRow {...makeProps({ agent: makeAgent({ version: '0.5.0', agentOutOfDate: true }), appImageTag: '0.4' })} />)
+    expect(screen.queryByText('agent update available')).toBeNull()
   })
 
   it('tells the user to add a ZFS node only when the row is told to', () => {

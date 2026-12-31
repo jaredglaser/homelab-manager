@@ -62,6 +62,9 @@ mock.module('@/data/zfs/functions', () => ({
   listZfsNodes: () => zfsNodesResponse(),
 }))
 
+void mock.module('@/data/stacks/functions', () => ({ listStacks: () => Promise.resolve([]) }))
+void mock.module('@/hooks/useDockerInventory', () => ({ useDockerInventory: () => ({ inventory: new Map(), isConnected: true, error: null }) }))
+
 const notUnderTest = (name: string) => () => Promise.reject(new Error(`${name} is not under test here`))
 mock.module('@/data/hosts/functions', () => ({
   listAgentsInventory: () => listAgentsInventory(),

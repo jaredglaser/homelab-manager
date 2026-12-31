@@ -8,10 +8,8 @@ import { shownHealthFailure } from '@/lib/hosts/agent-inventory'
 import type { AgentInventoryEntry, AgentInventoryStatus, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import { hostFailureDetail, hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { AGENT_ZFS_MOVED_MESSAGE } from '@/lib/zfs/node-state'
+import { isOlderAgentVersion, outdatedEnvImageTag } from '@/lib/hosts/host-utils'
 import { cn } from '@/lib/utils/cn'
-
-export const AGENT_UPDATE_AVAILABLE_MESSAGE =
-  'A newer agent image is available for this host. Select Update agent to apply it.'
 
 export const AGENT_STORED_VERSION_MESSAGE =
   'Last version the agent reported. It is not online right now, so this may be out of date.'
@@ -32,21 +30,6 @@ export function shownStatus(agent: Pick<AgentInventoryEntry, 'status' | 'pending
 function StatusBadge({ status }: { status: AgentInventoryStatus }) {
   const { label, variant } = STATUS_BADGE[status]
   return <Badge variant={variant} className="text-[10px]">{label}</Badge>
-}
-
-function UpdateAvailableBadge() {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge variant="warning" className="h-4 text-[10px]" aria-label="agent update available">
-            agent update available
-          </Badge>
-        }
-      />
-      <TooltipContent>{AGENT_UPDATE_AVAILABLE_MESSAGE}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 function VersionCell({ agent }: { agent: AgentInventoryEntry }) {
@@ -72,29 +55,12 @@ function VersionCell({ agent }: { agent: AgentInventoryEntry }) {
   )
 }
 
-export function agentTagTooltip(agent: Pick<AgentInventoryEntry, 'agentImage' | 'agentImageTag'>, expectedImageTag: string): string {
-  const reference = agent.agentImage ?? agent.agentImageTag ?? 'unknown image'
-  if (agent.agentImageTag === expectedImageTag) return reference
-  return `${reference} does not match this dashboard's ${expectedImageTag} channel`
-}
-
-function AgentTagBadge({ agent, expectedImageTag }: { agent: AgentInventoryEntry; expectedImageTag: string }) {
-  const matches = agent.agentImageTag === expectedImageTag
+function OutdatedEnvNote({ hostTag, appTag }: { hostTag: string; appTag: string }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Badge
-            variant={matches ? 'outline' : 'warning'}
-            className="h-4 max-w-40 truncate text-[10px]"
-            aria-label="agent image tag"
-          >
-            {agent.agentImageTag}
-          </Badge>
-        }
-      />
-      <TooltipContent>{agentTagTooltip(agent, expectedImageTag)}</TooltipContent>
-    </Tooltip>
+    <p className="text-xs text-muted-foreground break-words">
+      <code className="font-mono">AGENT_IMAGE</code> in <code className="font-mono">.env</code> on this host still names version {hostTag}.
+      Change it to {appTag}, or the old version comes back when you recreate the agent.
+    </p>
   )
 }
 
@@ -139,7 +105,7 @@ function IconAction({ tooltip, ariaLabel, disabled, onClick, className, requires
 
 export interface DockerHostRowProps {
   agent: AgentInventoryEntry
-  expectedImageTag: string
+  appImageTag: string
   isUpdating: boolean
   isChecking: boolean
   isRemoving: boolean
@@ -165,7 +131,7 @@ const FEEDBACK_TONE_CLASS: Record<AgentRowFeedback['severity'], string> = {
 
 export default function DockerHostRow({
   agent,
-  expectedImageTag,
+  appImageTag,
   isUpdating,
   isChecking,
   isRemoving,
@@ -186,6 +152,7 @@ export default function DockerHostRow({
   const failed = hostFeedback?.severity === 'error'
   const feedback = failed && failuresInDialog ? undefined : hostFeedback
   const healthFailure = failed || failuresInDialog ? null : shownHealthFailure(agent)
+  const outdatedEnvTag = outdatedEnvImageTag(agent, appImageTag)
   return (
     <div className="px-4 py-3 border-b border-border last:border-0" data-testid={`agent-row-${agent.name}`}>
       <div className="flex flex-wrap items-center gap-3">
@@ -195,11 +162,13 @@ export default function DockerHostRow({
             <p className="text-sm font-semibold min-w-0 break-all">{agent.name}</p>
             <StatusBadge status={shownStatus(agent)} />
             <VersionCell agent={agent} />
-            {agent.agentImageTag && <AgentTagBadge agent={agent} expectedImageTag={expectedImageTag} />}
-            {agent.agentOutOfDate && <UpdateAvailableBadge />}
+            {agent.agentOutOfDate && isOlderAgentVersion(agent.version, appImageTag) && (
+              <Badge variant="warning" className="h-4 text-[10px]">agent update available</Badge>
+            )}
           </div>
           <span className="text-xs font-mono text-muted-foreground block truncate">{agent.agentUrl}</span>
           {healthFailure && <AgentFailure failure={healthFailure} />}
+          {outdatedEnvTag && <OutdatedEnvNote hostTag={outdatedEnvTag} appTag={appImageTag} />}
           {needsZfsNode && (
             <p className="text-xs text-muted-foreground break-words" data-testid={`agent-zfs-moved-${agent.name}`}>{AGENT_ZFS_MOVED_MESSAGE}</p>
           )}
