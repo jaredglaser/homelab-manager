@@ -2,6 +2,9 @@ import type { Locator, Page } from '@playwright/test';
 
 export const barButtons = (page: Page) => page.getByRole('button', { name: /^(Deploy|Update images|Teardown|Delete Stack)$/ });
 
+/** Deploy and Update images. The menu holds Teardown and Delete Stack on a phone. */
+export const phoneBar = (page: Page) => page.getByRole('button', { name: /^(Deploy|Update images|More actions)$/ });
+
 export async function openStackTab(page: Page, stack: string, tab: string): Promise<void> {
   await page.goto(`/stacks/${stack}`);
   await page.getByRole('tab', { name: tab }).click();

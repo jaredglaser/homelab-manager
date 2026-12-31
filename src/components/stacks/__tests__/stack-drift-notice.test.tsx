@@ -1,7 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ComponentProps } from 'react';
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -11,10 +10,17 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
   resolveDrift: mockResolveDrift,
 }));
 
-const { NoticeToggle } = await import('@/components/ui/minimizable-notice');
-const { default: StackDriftWarning } = await import('@/components/stacks/StackDriftWarning');
+const { MinimizableNotices, NoticePanel, NoticeToggle } = await import('@/components/ui/minimizable-notices');
+const { stackDriftNotice } = await import('@/components/stacks/stack-drift-notice');
 
-type Item = ComponentProps<typeof StackDriftWarning>['item'];
+type Item = Parameters<typeof stackDriftNotice>[0];
+
+const page = (item: Item) => (
+  <MinimizableNotices place={item.host} notices={[stackDriftNotice(item)]}>
+    <NoticeToggle />
+    <NoticePanel />
+  </MinimizableNotices>
+);
 
 const contentItem: Item = {
   kind: 'content',
@@ -43,12 +49,12 @@ function createWrapper() {
   return { Wrapper, queryClient };
 }
 
-function renderWarning(item: Item = contentItem, stackId = 'alpha/plex') {
+function renderWarning(item: Item = contentItem) {
   const { Wrapper, queryClient } = createWrapper();
-  return { ...render(<StackDriftWarning stackId={stackId} item={item} header={<NoticeToggle />} />, { wrapper: Wrapper }), queryClient };
+  return { ...render(page(item), { wrapper: Wrapper }), queryClient };
 }
 
-describe('StackDriftWarning', () => {
+describe('stackDriftNotice', () => {
   it.each([
     ['the compose files differ', contentItem, 'The compose file on alpha is different from the one in the repo.'],
     ['the host has no copy', ghostItem, 'This stack is in the repo but missing on alpha.'],
@@ -65,14 +71,14 @@ describe('StackDriftWarning', () => {
     ]);
   });
 
-  it('stays minimized to its icon until the problem changes', () => {
-    const { rerender } = renderWarning(contentItem, 'alpha/minimized');
-    const icon = screen.getByRole('button', { name: /^The compose file on alpha/ });
+  it('opens a minimized warning when the file on the host changes again', () => {
+    const item = { ...contentItem, host: 'beta' };
+    const { rerender } = renderWarning(item);
+    const toggle = screen.getByRole('button', { name: /^The compose file on beta/ });
     fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
-    expect(icon.getAttribute('aria-expanded')).toBe('false');
-    expect(document.activeElement).toBe(icon);
-    rerender(<StackDriftWarning stackId="alpha/minimized" item={{ ...contentItem, agentComposeHash: 'edited again' }} header={<NoticeToggle />} />);
-    expect(icon.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    rerender(page({ ...item, agentComposeHash: 'edited again' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('requires confirmation naming the host, stack and what is overwritten', async () => {

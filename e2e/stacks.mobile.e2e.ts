@@ -1,11 +1,18 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, openStackTab, phoneBar } from './stack-page';
 
 const FILTERS = '[data-slot="toggle-group"]';
 const TABS = '[data-slot="tabs"]';
 const LONG_SECRET = 'AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET';
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
+
+const DRIFT = {
+  items: [{ kind: 'content', host: 'nas01', stack: 'plex', repoComposeHash: 'a', agentComposeHash: 'b', latestDeployStatus: 'succeeded' }],
+  summary: { total: 1, ghost: 0, untracked: 0, content: 1 },
+  scanErrors: [],
+  hostAnomalies: [],
+};
 
 const stackPage = (page: Page) => page.locator('div', { has: page.getByRole('heading', { level: 2 }) }).filter({ has: page.locator(TABS) }).last();
 
@@ -95,17 +102,15 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
   });
 }
 
-for (const { width, barLines } of [{ width: 375, barLines: 2 }, { width: 360, barLines: 2 }, { width: 320, barLines: 4 }]) {
+for (const width of [375, 360, 320]) {
   test(`every line of buttons runs from edge to edge at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
     await openStackTab(page, 'monitoring', 'Containers');
-    const [{ left, right }] = await boxes(stackPage(page));
+    const [{ left, right }] = await boxes(page.locator(TABS));
 
-    const bar = await boxes(barButtons(page));
-    const gaps = bar.slice(1).map((box, i) => (box.top === bar[i].top ? box.left - bar[i].right : box.top - bar[i].bottom));
-    expect(new Set(bar.map((box) => box.width)).size).toBe(1);
-    expect(new Set(bar.map((box) => box.top)).size).toBe(barLines);
-    expect(new Set(gaps).size).toBe(1);
+    const bar = await boxes(phoneBar(page));
+    expect(bar).toHaveLength(3);
+    expect(new Set(bar.map((box) => box.top)).size).toBe(1);
     const stackControls = await boxes(page.getByRole('button', { name: /^(Start|Stop|Restart|Recreate|Check for updates)$/ }));
     expect(stackControls).toHaveLength(5);
     for (const buttons of [bar, stackControls]) {
@@ -129,6 +134,22 @@ for (const width of [375, 767]) {
   });
 }
 
+for (const [name, viewport] of [['upright', { width: 390, height: 844 }], ['sideways', { width: 640, height: 360 }]] as const) {
+  test(`the file fills a phone held ${name}, and the page does not scroll`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await overrideServerFn(page, 'scanDrift', DRIFT);
+    await page.goto('/stacks/plex');
+    await page.locator('.view-line').first().waitFor();
+    await expect(page.getByRole('button', { name: 'Adopt host version' })).toBeInViewport({ ratio: 1 });
+    await expect(phoneBar(page).first()).toBeInViewport({ ratio: 1 });
+    const scrolling = await page.evaluate(() => [...document.querySelectorAll('*:not(.monaco-editor *)')]
+      .filter((el) => el.scrollHeight > el.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY))
+      .map((el) => el.outerHTML.slice(0, 150)));
+    expect(scrolling).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+  });
+}
+
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
@@ -141,11 +162,47 @@ test.describe('at 375 px', () => {
   test('a viewer sees the bar off, and a tap gives the reason', async ({ page }) => {
     await overrideServerFn(page, 'getSession', { id: 7, email: 'viewer@example.com', name: 'viewer', role: 'viewer' });
     await page.goto('/stacks/monitoring');
-    await expect(barButtons(page)).toHaveCount(4);
-    for (const button of await barButtons(page).all()) {
+    const expectOff = async (button: Locator) => {
       await expect(button).toHaveAttribute('aria-disabled', 'true');
       await button.tap({ force: true });
       await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toHaveText(VIEWER_COPY);
-    }
+    };
+    await expect(barButtons(page)).toHaveCount(2);
+    for (const button of await barButtons(page).all()) await expectOff(button);
+    await page.getByRole('button', { name: 'More actions' }).tap();
+    await expectOff(page.getByRole('button', { name: 'Teardown' }));
+    await expectOff(page.getByRole('button', { name: 'Delete Stack' }));
+  });
+
+  test('a minimized warning stays minimized after a reload', async ({ page }) => {
+    await overrideServerFn(page, 'scanDrift', DRIFT);
+    await page.goto('/stacks/plex');
+    const adopt = page.getByRole('button', { name: 'Adopt host version' });
+    await expect(adopt).toBeVisible();
+    await page.getByRole('button', { name: 'Minimize' }).tap();
+    await expect(adopt).toBeHidden();
+    await page.reload();
+    const toggle = page.getByRole('button', { name: /^The compose file on nas01/ });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.tap();
+    await expect(adopt).toBeVisible();
+  });
+
+  test('an open keyboard leaves the screen to the file and Save', async ({ page }) => {
+    await page.goto('/stacks/plex');
+    const editor = page.locator('.monaco-editor').first();
+    await editor.locator('.view-line').nth(10).tap();
+    await expect(editor.locator('.cursor')).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 460 });
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toBeHidden();
+    await page.keyboard.type('#');
+    await expect(editor.locator('.cursor')).toBeInViewport({ ratio: 1 });
+    expect((await boxes(editor))[0].bottom).toBeGreaterThan(440);
+    const save = page.getByRole('button', { name: 'Save & Commit' });
+    await save.tap();
+    await expect(save).toBeDisabled();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
   });
 });
