@@ -6,7 +6,7 @@ import { setupUser, type TestUser } from '@/lib/test/user-event'
 import { QueryClient, QueryClientProvider, notifyManager } from '@tanstack/react-query'
 import { mockModule } from '@/lib/test/mock-module'
 import { TaggedServerError } from '@/lib/errors/tagged-server-error'
-import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_CREATE_FAILED_MESSAGE, HOST_REMOVE_FAILED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { DASHBOARD_UNREACHABLE_MESSAGE, HOST_CREATE_FAILED_MESSAGE, removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
 import { hostFailureMessage } from '@/lib/errors/host-failure-copy'
 import { tlsFailureGuidance, tlsFailureMessage } from '@/lib/errors/tls-failure-copy'
 import {
@@ -1259,43 +1259,31 @@ describe('DockerHostsCard row actions', () => {
         errorSpy.mockRestore()
       })
 
-      it('shows its own copy, not the server text, and logs the error', async () => {
+      it.each([
+        ['the database refused it', new TaggedServerError('change_not_saved', 'reworded by the server')],
+        ['the server failed for another reason', new Error('Host is still referenced by a deploy')],
+        ['only the text says the host is gone', new Error('Host with id 1 not found')],
+        ['the dashboard was never reached', new TypeError('Failed to fetch')],
+        ['the rejection is not an Error', 'boom'],
+      ])('keeps the dialog open with the failure and shows no toast when %s', async (_reason, error) => {
         const user = setupUser()
-        removeHostError = new Error('Host is still referenced by a deploy')
+        removeHostError = error
         await confirmRemoval(user)
-        await waitFor(() => {
-          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
-        })
-        expect(errorSpy).toHaveBeenCalledWith(removeHostError)
+        const alert = await within(screen.getByRole('alertdialog')).findByRole('alert')
+        expect(alert.textContent).toBe(removalFailureMessage(error, 'server1'))
+        expect(errorSpy).toHaveBeenCalledWith(error)
+        expect(toasts).toEqual([])
+      })
+
+      it('clears the failure and closes once a second try removes the host', async () => {
+        const user = setupUser()
+        removeHostError = new TaggedServerError('change_not_saved', 'reworded by the server')
+        await confirmRemoval(user)
+        await screen.findByRole('alert')
+        removeHostError = null
+        await user.click(screen.getByRole('button', { name: 'Remove' }))
         await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-        expect(screen.getByText('server1')).toBeDefined()
-      })
-
-      it('reads an untagged error with the not-found text as a failure, since only the code says the host is gone', async () => {
-        const user = setupUser()
-        removeHostError = new Error('Host with id 1 not found')
-        await confirmRemoval(user)
-        await waitFor(() => {
-          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
-        })
-      })
-
-      it('says the dashboard is unreachable when the request never reached it', async () => {
-        const user = setupUser()
-        removeHostError = new TypeError('Failed to fetch')
-        await confirmRemoval(user)
-        await waitFor(() => {
-          expect(toasts).toEqual([{ message: DASHBOARD_UNREACHABLE_MESSAGE, severity: 'error' }])
-        })
-      })
-
-      it('falls back to its own copy when the removal fails without an Error', async () => {
-        const user = setupUser()
-        removeHostError = 'boom'
-        await confirmRemoval(user)
-        await waitFor(() => {
-          expect(toasts).toEqual([{ message: HOST_REMOVE_FAILED_MESSAGE, severity: 'error' }])
-        })
+        expect(toasts).toEqual([{ message: 'Host removed', severity: 'success' }])
       })
     })
 

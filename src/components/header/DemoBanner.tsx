@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { guideUrl, REPOSITORY_URL } from '@/lib/guide-url'
 
 const LINK_CLASSES = 'text-info underline underline-offset-2 hover:opacity-80'
 
@@ -17,7 +18,7 @@ export function DemoBanner() {
             {' '}Self-host to connect to your own infrastructure.
             {' '}
             <a
-              href="https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md"
+              href={guideUrl()}
               target="_blank"
               rel="noopener noreferrer"
               className={LINK_CLASSES}
@@ -26,7 +27,7 @@ export function DemoBanner() {
             </a>
             {' '}&middot;{' '}
             <a
-              href="https://github.com/jaredglaser/homelab-manager"
+              href={REPOSITORY_URL}
               target="_blank"
               rel="noopener noreferrer"
               className={LINK_CLASSES}

@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react';
+import { useSparklinesFit } from '@/components/ui/datatable/layout-context';
 import { useGeneralSettings } from '@/hooks/useSettings';
 
 /**
@@ -10,12 +11,13 @@ import { useGeneralSettings } from '@/hooks/useSettings';
 export const MetricHeaderCell = memo(function MetricHeaderCell({ children }: { children: ReactNode }) {
   const { general } = useGeneralSettings();
   const { useAbbreviatedUnits, showSparklines } = general;
+  const sparklinesVisible = useSparklinesFit() && showSparklines;
   const unitWidthClass = useAbbreviatedUnits ? 'w-10' : 'w-14';
 
   return (
     <div className="flex items-center gap-2">
-      {showSparklines && (
-        <div className="hidden min-[1428px]:block shrink-0" style={{ width: 60 }} />
+      {sparklinesVisible && (
+        <div className="shrink-0" style={{ width: 60 }} />
       )}
       <span className="shrink-0 font-semibold text-sm whitespace-nowrap">{children}</span>
       <span className={`${unitWidthClass} min-w-0`} />

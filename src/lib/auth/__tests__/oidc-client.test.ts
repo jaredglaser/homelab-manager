@@ -1,7 +1,9 @@
-import { describe, it, expect, afterEach } from 'bun:test';
+import { describe, it, expect, spyOn } from 'bun:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { OidcClient } from '@/lib/auth/oidc-client';
 import type { OidcConfig } from '@/lib/auth/oidc-client';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
+import type { SignInFailureReason } from '@/lib/auth/sign-in-failure';
 
 // Bun's `typeof fetch` includes a `preconnect` property that arrow functions lack.
 // Cast helpers through `unknown` to satisfy the type constraint.
@@ -58,36 +60,144 @@ function makeDiscoveryFetch(extraHandlers?: Record<string, () => Response>): Fet
   });
 }
 
-describe('OidcClient', () => {
-  describe('fetchWithTimeout (timeout callback)', () => {
-    const origSetTimeout = globalThis.setTimeout;
+async function failureOf(promise: Promise<unknown>): Promise<SignInFailure> {
+  const err = await promise.then(() => null, (reason: unknown) => reason);
+  expect(err).toBeInstanceOf(SignInFailure);
+  return err as SignInFailure;
+}
 
-    afterEach(() => {
-      globalThis.setTimeout = origSetTimeout;
+describe('OidcClient', () => {
+  describe('why a sign-in failed', () => {
+    const rejectWith = (code: string, message = 'fetch failed') =>
+      asFetch(() => Promise.reject(Object.assign(new TypeError(message), { code })));
+    const nodeRejection = asFetch(() =>
+      Promise.reject(
+        new TypeError('fetch failed', {
+          cause: Object.assign(new Error('unable to get local issuer certificate'), { code: 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' }),
+        }),
+      ),
+    );
+
+    const discoveryCases: { name: string; fetchFn: FetchFn; reason: SignInFailureReason }[] = [
+      { name: 'the connection is refused', fetchFn: rejectWith('ECONNREFUSED'), reason: 'provider_unreachable' },
+      { name: 'the name does not resolve', fetchFn: rejectWith('ENOTFOUND'), reason: 'provider_unreachable' },
+      { name: 'the URL does not lead to a provider', fetchFn: asFetch(async () => makeResponse('<html>', 404)), reason: 'provider_unreachable' },
+      { name: 'the URL leads to a web page', fetchFn: asFetch(async () => makeResponse('<html>')), reason: 'provider_unreachable' },
+      { name: 'the certificate is self-signed', fetchFn: rejectWith('DEPTH_ZERO_SELF_SIGNED_CERT'), reason: 'certificate_untrusted' },
+      { name: "the certificate is refused by Node's fetch", fetchFn: nodeRejection, reason: 'certificate_untrusted' },
+    ];
+    it.each(discoveryCases)('discovery: $name', async ({ fetchFn, reason }) => {
+      expect((await failureOf(new OidcClient(config, fetchFn).discoverEndpoints())).reason).toBe(reason);
     });
 
-    it('aborts the request when the timeout fires', async () => {
-      let capturedCallback: (() => void) | null = null;
-      // Capture the timeout callback without scheduling it
-      globalThis.setTimeout = ((fn: () => void) =>
-        ((capturedCallback = fn), 0)) as typeof globalThis.setTimeout;
+    const tokenCases: { status: number; body: unknown; reason: SignInFailureReason }[] = [
+      { status: 401, body: { error: 'invalid_client' }, reason: 'client_refused' },
+      { status: 400, body: { error: 'invalid_client' }, reason: 'client_refused' },
+      { status: 400, body: { error: 'unauthorized_client' }, reason: 'client_refused' },
+      { status: 401, body: 'no JSON', reason: 'client_refused' },
+      { status: 400, body: { error: 'invalid_grant' }, reason: 'unexpected' },
+      { status: 500, body: 'no JSON', reason: 'unexpected' },
+      { status: 502, body: 'no JSON', reason: 'provider_unreachable' },
+    ];
+    it.each(tokenCases)('token exchange: HTTP $status with $body', async ({ status, body, reason }) => {
+      const fetchFn = makeDiscoveryFetch({ 'https://auth.example.com/token': () => makeResponse(body, status) });
+      expect((await failureOf(new OidcClient(config, fetchFn).exchangeCode('code', 'verifier'))).reason).toBe(reason);
+    });
 
-      // A fetch that rejects only when the AbortSignal fires
-      const hangingFetch = asFetch((_input, init) =>
-        new Promise<Response>((_resolve, reject) => {
-          (init?.signal as AbortSignal | undefined)?.addEventListener('abort', () => {
-            reject(new DOMException('The operation was aborted.', 'AbortError'));
-          });
+    it('signing keys: the provider went away before they were read', async () => {
+      const fetchFn = asFetch((input) =>
+        input === JWKS_URL
+          ? Promise.reject(Object.assign(new TypeError('fetch failed'), { code: 'ECONNREFUSED' }))
+          : Promise.resolve(makeResponse(DISCOVERY_BODY)),
+      );
+      const { privateKey } = await generateKeyPair('RS256');
+      const idToken = await new SignJWT({}).setProtectedHeader({ alg: 'RS256' }).sign(privateKey);
+      expect((await failureOf(new OidcClient(config, fetchFn).verifyIdToken(idToken))).reason).toBe('provider_unreachable');
+    });
+
+    it("logs a network error's code and never its text, which can quote the address", async () => {
+      const failure = await failureOf(
+        new OidcClient(config, rejectWith('ENOTFOUND', 'getaddrinfo ENOTFOUND auth.example.com')).discoverEndpoints(),
+      );
+      expect(failure.message).toBe('OIDC discovery failed: ENOTFOUND');
+    });
+
+    it.each([
+      ['invalid_grant', 'invalid_grant'],
+      ['jane@site.test', 'an error code that is not in the standard'],
+    ])("logs a standard error code and never the provider's text: %s", async (error, shown) => {
+      const quoting = makeDiscoveryFetch({
+        'https://auth.example.com/token': () => makeResponse({ error, error_description: 'jane@site.test my-secret' }, 400),
+      });
+      const failure = await failureOf(new OidcClient(config, quoting).exchangeCode('code', 'verifier'));
+      expect(failure.message).toBe(`OIDC token exchange failed (HTTP 400): ${shown}`);
+    });
+
+    it('never puts a token answer or signed userinfo it cannot read into the error', async () => {
+      const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJlbWFpbCI6ImEifQ.sig';
+      const client = new OidcClient(
+        config,
+        makeDiscoveryFetch({
+          'https://auth.example.com/token': () => makeResponse(jwt),
+          'https://auth.example.com/userinfo': () => makeResponse(jwt),
         }),
       );
+      for (const call of [client.exchangeCode('code', 'verifier'), client.getUserGroups('token')]) {
+        const failure = await failureOf(call);
+        expect(failure.reason).toBe('unexpected');
+        expect(failure.message).not.toContain('eyJ');
+      }
+    });
+  });
 
-      const client = new OidcClient(config, hangingFetch);
-      const promise = client.discoverEndpoints();
+  describe('deadline', () => {
+    const TOKEN_URL = 'https://auth.example.com/token';
 
-      // Fire the captured timeout callback — calls controller.abort()
-      capturedCallback!();
+    function abortedBy(signal: AbortSignal | null | undefined, onListen: () => void): Promise<never> {
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')));
+        onListen();
+      });
+    }
 
-      await expect(promise).rejects.toThrow();
+    it.each(['no headers', 'headers but no body'])('gives up on a provider that sends %s', async (silence) => {
+      const deadline = new AbortController();
+      const waiting = Promise.withResolvers<null>();
+      const silent = (init?: RequestInit) => abortedBy(init?.signal, () => waiting.resolve(null));
+      const fetchFn = asFetch((input, init) => {
+        if (input !== TOKEN_URL) return Promise.resolve(makeResponse(DISCOVERY_BODY));
+        if (silence === 'no headers') return silent(init);
+        const response = makeResponse('');
+        response.arrayBuffer = () => silent(init);
+        return Promise.resolve(response);
+      });
+      const failure = failureOf(new OidcClient(config, fetchFn, deadline.signal).exchangeCode('code', 'verifier'));
+      await waiting.promise;
+      deadline.abort();
+
+      const { reason, message } = await failure;
+      expect(reason).toBe('provider_unreachable');
+      expect(message).toBe('OIDC token exchange failed: no answer in time');
+    });
+
+    it('is shared by all requests of a sign-in and ends before the server closes a silent request', async () => {
+      const timeout = spyOn(AbortSignal, 'timeout');
+      try {
+        const signals: unknown[] = [];
+        const fetchFn = asFetch((input, init) => {
+          signals.push(init?.signal);
+          return Promise.resolve(
+            makeResponse(input === TOKEN_URL ? { access_token: 'at', id_token: 'it' } : DISCOVERY_BODY),
+          );
+        });
+        await new OidcClient(config, fetchFn).exchangeCode('code', 'verifier');
+        expect(timeout).toHaveBeenCalledTimes(1);
+        expect(timeout.mock.calls[0][0]).toBeLessThan(9_000);
+        expect(signals).toHaveLength(2);
+        expect(signals[0]).toBe(signals[1]);
+      } finally {
+        timeout.mockRestore();
+      }
     });
   });
 
@@ -298,7 +408,7 @@ describe('OidcClient', () => {
 
     it('throws on error response', async () => {
       const mockFetch = makeDiscoveryFetch({
-        'https://auth.example.com/token': () => new Response('invalid_grant', { status: 400 }),
+        'https://auth.example.com/token': () => makeResponse({ error: 'invalid_grant' }, 400),
       });
 
       const client = new OidcClient(config, mockFetch);
@@ -524,6 +634,20 @@ describe('OidcClient', () => {
       const unsigned = `${header}.${payload}.`;
 
       await expect(client.verifyIdToken(unsigned)).rejects.toThrow();
+    });
+
+    it.each([
+      ['a bad status', JWKS_URL, () => makeResponse('jane@site.test', 404), 'failed (HTTP 404)'],
+      ['an answer that is not JSON', JWKS_URL, () => makeResponse('jane@site.test'), 'failed: the answer is not JSON'],
+      ['an address that is not a URL', 'jane@site.test', () => makeResponse({}), 'failed: jwks_uri is not a URL'],
+    ])('names the signing key download in the log text for %s', async (_case, jwksUri, answer, detail) => {
+      const { privateKey } = await generateKeyPair('ES256');
+      const discovery = { ...DISCOVERY_BODY, jwks_uri: jwksUri, id_token_signing_alg_values_supported: ['ES256'] };
+      const answers = [() => makeResponse(discovery), answer];
+      const client = new OidcClient(config, asFetch(async () => answers.shift()!()));
+      const failure = await failureOf(client.verifyIdToken(await signIdToken(privateKey, { sub: 'user-123' })));
+      expect(failure.message).toBe(`OIDC signing key download ${detail}`);
+      expect(failure.reason).toBe('unexpected');
     });
 
     it('caches the remote JWK set across verifications', async () => {

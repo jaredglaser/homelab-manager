@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import { DOCKER_ENTITIES } from '@/lib/mock/entities';
-import { logsTopic } from '@/lib/mux/protocol';
+import { logsTopic, type MuxEventKind } from '@/lib/mux/protocol';
 
 const container = DOCKER_ENTITIES.find((entity) => entity.containerName === 'nginx-proxy');
 if (!container) throw new Error('nginx-proxy is not a mock container');
@@ -9,9 +9,11 @@ const TOPIC = logsTopic(container.host, container.containerId);
 
 const MESSAGE = 'The agent could not read these logs from Docker, retrying in the background';
 
+type MockFrameKind = Exclude<MuxEventKind, 'dropped'>;
+
 type MockWindow = Window & {
   __mockMuxTopicErrors?: string[];
-  __mockMux: { emit(topic: string, kind: string, payload: unknown): void; close(): void };
+  __mockMux: { emit(topic: string, kind: MockFrameKind, payload: unknown): void; close(): void };
 };
 
 async function openLogs(page: Page) {
@@ -25,7 +27,7 @@ async function openLogs(page: Page) {
   return { dialog, rows: dialog.locator('.xterm-rows > div'), strip: dialog.getByRole('alert') };
 }
 
-async function send(page: Page, kind: string, payload: unknown = {}): Promise<void> {
+async function send(page: Page, kind: MockFrameKind, payload: unknown = {}): Promise<void> {
   await page.evaluate(([topic, name, body]) => {
     (window as unknown as MockWindow).__mockMux.emit(topic, name, body);
   }, [TOPIC, kind, payload] as const);
@@ -57,6 +59,13 @@ async function expectNoRowBehind(rows: Locator, strip: Locator): Promise<void> {
   const message = await strip.boundingBox();
   if (!last || !message) throw new Error('the log or the message is not on screen');
   expect(last.y + last.height).toBeLessThanOrEqual(message.y);
+}
+
+/** Call it once the row count has changed: xterm draws the first line wrong while it resizes and corrects it before the paint. */
+async function firstPaintedLine(rows: Locator): Promise<string> {
+  return await rows.first().evaluate((row: HTMLElement) => new Promise<string>((resolve) => {
+    requestAnimationFrame(() => resolve(row.innerText));
+  }));
 }
 
 for (const width of [1280, 375]) {
@@ -95,17 +104,17 @@ for (const width of [1280, 375]) {
       await dialog.locator('.xterm-screen').hover();
       await page.mouse.wheel(0, -1000);
       await expect(rows.filter({ hasText: 'line 299' })).toHaveCount(0);
-      const top = await rows.first().innerText();
+      const top = await firstPaintedLine(rows);
 
       await send(page, 'error', { message: MESSAGE, gone: false });
       await expect.poll(() => rows.count()).toBeLessThan(fullHeight);
-      expect(await rows.first().innerText()).toBe(top);
+      expect(await firstPaintedLine(rows)).toBe(top);
       await expectNoRowBehind(rows, strip);
 
       await send(page, 'data', { text: 'line 300', stream: 'stdout' });
       await expect(strip).toHaveCount(0);
       await expect.poll(() => rows.count()).toBe(fullHeight);
-      expect(await rows.first().innerText()).toBe(top);
+      expect(await firstPaintedLine(rows)).toBe(top);
     });
 
     test('shows a lost connection below the lines until the logs are back', async ({ page }) => {

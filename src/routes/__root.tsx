@@ -66,7 +66,7 @@ export const Route = createRootRoute({
 
 function RootLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isAuthPage = pathname === '/login' || pathname === '/denied';
+  const isAuthPage = pathname === '/login' || pathname === '/denied' || pathname === '/sign-in-window';
 
   if (isAuthPage) {
     return <Outlet />;

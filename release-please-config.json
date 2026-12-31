@@ -6,7 +6,8 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "homelab-manager"
+      "package-name": "homelab-manager",
+      "extra-files": ["self-hosting/README.md"]
     }
   }
 }

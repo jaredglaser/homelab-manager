@@ -65,7 +65,7 @@ mockModule<typeof import('@/lib/database/repositories/host-repository')>('@/lib/
 }));
 
 mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => {
-  // `real` is live-bound, so once the mock is installed it names the mock.
+  // Once the mock is installed, `real.AgentClient` is the mock itself, so the original is kept here.
   const RealAgentClient = real.AgentClient;
   return { ...real,
   AgentClient: class {

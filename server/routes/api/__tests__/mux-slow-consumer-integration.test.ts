@@ -15,7 +15,7 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
 
 mockModule<typeof import('@/lib/auth/ws-auth')>('@/lib/auth/ws-auth', (real) => ({
   ...real,
-  authenticateWsUpgrade: mock(async () => ({ id: 'test-user' } as unknown)),
+  authenticateWsUpgrade: mock(async () => ({ user: { id: 'test-user' }, session: null } as unknown)),
 }));
 
 import { createMuxWsHandlers } from '../mux';

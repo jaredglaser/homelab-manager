@@ -326,6 +326,7 @@ export async function getStackDetail(opts: {
     lastDeployCommitSha: 'a1b2c3d',
     currentCommitSha: stack.syncStatus === 'pending' ? 'x9y8z7w' : 'a1b2c3d',
     variableNames,
+    envNames: variableNames,
     icon: stack.icon,
   };
 }

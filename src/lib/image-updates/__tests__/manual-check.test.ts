@@ -126,7 +126,6 @@ function createRepoMock(initialRows: ImageUpdateCheckRow[]) {
 
 let containerRows: DockerContainerEventUpsertRow[] = [];
 let repoMock: ReturnType<typeof createRepoMock>;
-let summaryCacheCleared = 0;
 let stackLoaderOverride: (() => Promise<DockerContainerEventUpsertRow[]>) | null = null;
 
 mockModule<typeof import('@/lib/image-updates/image-update-service')>('@/lib/image-updates/image-update-service', (real) => ({
@@ -136,9 +135,6 @@ mockModule<typeof import('@/lib/image-updates/image-update-service')>('@/lib/ima
     return containerRows;
   },
   loadCheckRepository: async () => repoMock.repo,
-  clearImageUpdateSummaryCache: () => {
-    summaryCacheCleared += 1;
-  },
 }));
 
 async function buildManualCheck() {
@@ -151,7 +147,6 @@ describe('runManualImageUpdateCheck', () => {
     registryState.calls = [];
     registryState.results = new Map();
     publishLog.length = 0;
-    summaryCacheCleared = 0;
     containerRows = [];
     repoMock = createRepoMock([]);
   });
@@ -170,7 +165,6 @@ describe('runManualImageUpdateCheck', () => {
     expect(result.failed).toBe(0);
     expect(result.summaries.map((s) => s.image)).toEqual(['app:1', 'redis:7']);
     expect(result.summaries.every((s) => typeof s.checkedAt === 'string')).toBe(true);
-    expect(summaryCacheCleared).toBe(1);
   });
 
   it('scopes the check to one image when an image is given', async () => {
@@ -194,7 +188,6 @@ describe('runManualImageUpdateCheck', () => {
     expect(registryState.calls).toHaveLength(0);
     expect(result.checked).toBe(0);
     expect(result.summaries).toEqual([]);
-    expect(summaryCacheCleared).toBe(1);
   });
 
   it('concurrent stack checks join the in-flight run instead of stacking work', async () => {
@@ -255,7 +248,7 @@ describe('runManualImageUpdateCheck', () => {
 
     expect(publishLog).toHaveLength(1);
     expect(publishLog[0]).toEqual([
-      { stack: 'web', host: 'host1', image: 'redis:7', updateAvailable: true, latestMatchingTag: '7.4.2' },
+      { stack: 'web', host: 'host1', image: 'redis:7' },
     ]);
   });
 
@@ -318,20 +311,17 @@ describe('PostUpdateWatcher', () => {
   let timers: TimerMock;
   let nowMs: number;
   let eventHandler: ((event: DockerInventoryBroadcastEvent) => void) | null = null;
-  const invalidated: Array<[string, string]> = [];
   const realNow = Date.now;
 
   beforeEach(() => {
     registryState.calls = [];
     registryState.results = new Map();
     publishLog.length = 0;
-    summaryCacheCleared = 0;
     containerRows = [];
     repoMock = createRepoMock([]);
     nowMs = Date.parse('2026-01-03T00:00:00Z');
     Date.now = () => nowMs;
     eventHandler = null;
-    invalidated.length = 0;
     timers = mockSetTimeout();
   });
 
@@ -354,9 +344,6 @@ describe('PostUpdateWatcher', () => {
       subscribe: (callback: (event: DockerInventoryBroadcastEvent) => void) => {
         eventHandler = callback;
         return () => {};
-      },
-      invalidate: (host: string, stack: string) => {
-        invalidated.push([host, stack]);
       },
       now: () => nowMs,
     });
@@ -422,7 +409,7 @@ describe('PostUpdateWatcher', () => {
     errSpy.mockRestore();
   });
 
-  it('a NOTIFY upsert triggers an early converged check and invalidates the summary cache', async () => {
+  it('a NOTIFY upsert triggers an early converged check', async () => {
     containerRows = [containerRow({ at: new Date(nowMs) })];
     const watcher = await buildWatcher();
     watcher.arm('web', 'host1', nowMs);
@@ -434,7 +421,7 @@ describe('PostUpdateWatcher', () => {
     timers.fire(debounce);
     timers.restore();
     await waitForCondition(() => registryState.calls.length === 1);
-    expect(invalidated).toContainEqual(['host1', 'web']);
+    expect(registryState.calls).toEqual(['redis:7|']);
   });
 
   it('a scheduled check chains after a pre-update in-flight run instead of joining it', async () => {

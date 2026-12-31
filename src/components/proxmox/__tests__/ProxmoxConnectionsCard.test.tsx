@@ -1,10 +1,25 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test'
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import '@/lib/test/testing-library'
 import { setupUser } from '@/lib/test/user-event'
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session'
 import { PROXMOX_CLUSTERS_HEADING, ProxmoxConnectionsCardView, type ProxmoxConnectionsCardViewProps } from '../ProxmoxConnectionsCard'
 import { PROXMOX_CLUSTERS_SECTION_ID } from '../ProxmoxNotices'
+import {
+  PROXMOX_ADDRESS_REQUIRED,
+  PROXMOX_CONNECTION_GONE,
+  PROXMOX_INVALID_ADDRESS,
+  PROXMOX_INVALID_PORT,
+  PROXMOX_INVALID_TOKEN,
+  PROXMOX_INVALID_TOKEN_ID,
+  PROXMOX_IPV6_NEEDS_BRACKETS,
+  PROXMOX_LIMIT_REACHED,
+  PROXMOX_SAVE_FAILED,
+  PROXMOX_SECRET_MISSING,
+  PROXMOX_SECRET_REQUIRED,
+  PROXMOX_TEST_FAILED,
+  proxmoxAddressTaken,
+} from '@/lib/errors/proxmox-connection-copy'
 import type { TestProxmoxConnectionResult } from '@/data/proxmox/connection-handlers'
 import type { ProxmoxCollectorStateView, ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -36,12 +51,28 @@ function renderCard(overrides: Partial<ProxmoxConnectionsCardViewProps> = {}) {
     states: { connections: [state()] },
     onTest: mock(() => Promise.resolve(reached)),
     onSave: mock(() => Promise.resolve(null)),
-    onRemove: mock(() => Promise.resolve()),
+    onRemove: mock(() => Promise.resolve(null)),
     ...overrides,
   }
   render(<ProxmoxConnectionsCardView {...props} />)
   return props
 }
+
+async function openForm(user: ReturnType<typeof setupUser>, button: 'Add cluster' | 'Edit homelab') {
+  await user.click(screen.getByRole('button', { name: button }))
+  return within(await screen.findByRole('dialog'))
+}
+
+type Form = Awaited<ReturnType<typeof openForm>>
+
+/** The message under a field, or null while the field has no error. */
+function errorUnder(form: Form, label: string): string | null {
+  const input = form.getByLabelText(label)
+  if (input.getAttribute('aria-invalid') !== 'true') return null
+  return document.getElementById(input.getAttribute('aria-describedby')!)!.textContent
+}
+
+const TOKEN_ID = 'Token ID (user@realm!token)'
 
 async function fillNewConnection(user: ReturnType<typeof setupUser>, secret = 'wrong-secret') {
   await user.click(screen.getByRole('button', { name: 'Add cluster' }))
@@ -149,8 +180,169 @@ describe('ProxmoxConnectionsCardView', () => {
     expect(await within(dialog).findByText(message)).toBeDefined()
   })
 
+  it.each(['Save', 'Test connection'])('%s on an empty form shows every missing field, focuses Address and sends nothing', async (name) => {
+    const props = renderCard({ connections: [] })
+    const user = setupUser()
+    const form = await openForm(user, 'Add cluster')
+    await user.clear(form.getByLabelText('Port'))
+
+    await user.click(form.getByRole('button', { name }))
+
+    await waitFor(() => expect(errorUnder(form, 'Address')).toBe(PROXMOX_ADDRESS_REQUIRED))
+    expect(errorUnder(form, 'Port')).toBe(PROXMOX_INVALID_PORT)
+    expect(errorUnder(form, TOKEN_ID)).toBe(PROXMOX_INVALID_TOKEN_ID)
+    expect(errorUnder(form, 'Token secret')).toBe(PROXMOX_SECRET_MISSING)
+    expect(document.activeElement).toBe(form.getByLabelText('Address'))
+    expect(props.onSave).not.toHaveBeenCalled()
+    expect(props.onTest).not.toHaveBeenCalled()
+  })
+
   it.each([
-    ['Port', '8007', 'pve.lan'],
+    ['Address', 'fd00::10', PROXMOX_IPV6_NEEDS_BRACKETS, '[fd00::10]'],
+    ['Address', 'https://pve.lan', PROXMOX_INVALID_ADDRESS, 'pve.lan'],
+    ['Port', '65536', PROXMOX_INVALID_PORT, '8006'],
+    [TOKEN_ID, 'root@pam', PROXMOX_INVALID_TOKEN_ID, 'root@pam!hlm'],
+    ['Token secret', 'ünicode', PROXMOX_INVALID_TOKEN, 'secret'],
+  ])('shows what is wrong with the %s %p once the field is left, and until it is right', async (label, wrong, message, right) => {
+    renderCard({ connections: [] })
+    const user = setupUser()
+    const form = await openForm(user, 'Add cluster')
+    const input = form.getByLabelText(label)
+    await user.clear(input)
+    await user.type(input, wrong.replaceAll('[', '[['))
+    expect(errorUnder(form, label)).toBeNull()
+
+    await user.tab()
+    await waitFor(() => expect(errorUnder(form, label)).toBe(message))
+
+    await user.clear(input)
+    await user.type(input, right.replaceAll('[', '[['))
+    await waitFor(() => expect(errorUnder(form, label)).toBeNull())
+  })
+
+  it.each([
+    ['Address', 'pve2.lan', 'pve.lan'],
+    ['Port', '8007', '8006'],
+    [TOKEN_ID, 'root@pam!other', 'root@pam!hlm'],
+  ])('takes the request for the secret back once the old %s is put back', async (label, changed, old) => {
+    renderCard()
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.clear(form.getByLabelText(label))
+    await user.type(form.getByLabelText(label), changed)
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBe(PROXMOX_SECRET_REQUIRED))
+    expect(form.queryByText(W2)).toBeNull()
+
+    await user.clear(form.getByLabelText(label))
+    await user.type(form.getByLabelText(label), old)
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBeNull())
+    expect(form.getByText(W2)).toBeDefined()
+  })
+
+  it('takes the request for the secret back as soon as a new one is typed, before the field is left', async () => {
+    renderCard()
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.type(form.getByLabelText('Port'), '{Backspace}7')
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBe(PROXMOX_SECRET_REQUIRED))
+
+    await user.type(form.getByLabelText('Token secret'), 'n')
+
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBeNull())
+    expect(document.activeElement).toBe(form.getByLabelText('Token secret'))
+  })
+
+  it.each(['Address', 'Port', TOKEN_ID, 'Token secret', 'Allow self-signed certificate'])('drops the test result once %s changes', async (label) => {
+    renderCard()
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.click(form.getByRole('button', { name: 'Test connection' }))
+    await form.findByText(W3)
+
+    if (label === 'Allow self-signed certificate') await user.click(form.getByRole('switch', { name: label }))
+    else await user.type(form.getByLabelText(label), '1')
+
+    await waitFor(() => expect(form.queryByText(W3)).toBeNull())
+  })
+
+  it.each(['Test connection', 'Save'])('locks every field and button and stays open while %s runs', async (name) => {
+    const { promise, resolve } = Promise.withResolvers<null>()
+    renderCard({ onTest: mock(() => promise.then(() => reached)), onSave: mock(() => promise) })
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.click(form.getByRole('button', { name }))
+
+    await waitFor(() => expect(document.querySelector('[data-slot="spinner"]')).not.toBeNull())
+    for (const label of ['Address', 'Port', TOKEN_ID, 'Token secret']) {
+      expect(form.getByLabelText(label).hasAttribute('disabled')).toBe(true)
+    }
+    expect(form.getByRole('switch').getAttribute('aria-disabled')).toBe('true')
+    for (const button of ['Cancel', 'Test connection', 'Save']) {
+      expect(form.getByRole('button', { name: button }).hasAttribute('disabled')).toBe(true)
+    }
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('dialog')).toBeDefined()
+    await act(async () => { resolve(null); await promise })
+  })
+
+  it.each([
+    ['Address', proxmoxAddressTaken('pve.lan'), 'address'],
+    ['Token secret', PROXMOX_SECRET_REQUIRED, 'tokenSecret'],
+  ] as const)('puts a refused %s under its field with the cursor there, not in the red box', async (label, message, field) => {
+    renderCard({ onSave: mock(() => Promise.resolve({ message, field })) })
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.click(form.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(errorUnder(form, label)).toBe(message))
+    expect(form.getAllByText(message)).toHaveLength(1)
+    expect(document.querySelector('[data-slot="alert"]')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(form.getByLabelText(label)))
+  })
+
+  it('puts a test that needs the secret again under the secret, and drops the last result', async () => {
+    const answers: TestProxmoxConnectionResult[] = [reached, { ok: false, code: 'secret_required' }]
+    renderCard({ onTest: mock(() => Promise.resolve(answers.shift()!)) })
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.click(form.getByRole('button', { name: 'Test connection' }))
+    await form.findByText(W3)
+    await user.click(form.getByRole('button', { name: 'Test connection' }))
+
+    await waitFor(() => expect(errorUnder(form, 'Token secret')).toBe(PROXMOX_SECRET_REQUIRED))
+    expect(document.querySelector('[data-slot="alert"]')).toBeNull()
+  })
+
+  it.each([PROXMOX_LIMIT_REACHED, PROXMOX_CONNECTION_GONE, PROXMOX_SAVE_FAILED])('shows the failed save %p in the red box', async (message) => {
+    renderCard({ onSave: mock(() => Promise.resolve({ message, field: null })) })
+    const user = setupUser()
+    const form = await openForm(user, 'Edit homelab')
+    await user.click(form.getByRole('button', { name: 'Save' }))
+
+    expect((await form.findByText(message)).closest('[data-slot="alert"]')).not.toBeNull()
+  })
+
+  it('shows a test that found the connection removed, and one that could not run, in the red box', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      renderCard({ 
+        onTest: mock<ProxmoxConnectionsCardViewProps['onTest']>()
+          .mockResolvedValueOnce({ ok: false, code: 'not_found' })
+          .mockRejectedValueOnce(new Error('boom')),
+      })
+      const user = setupUser()
+      const form = await openForm(user, 'Edit homelab')
+      for (const message of [PROXMOX_CONNECTION_GONE, PROXMOX_TEST_FAILED]) {
+        await user.click(form.getByRole('button', { name: 'Test connection' }))
+        expect((await form.findByText(message)).closest('[data-slot="alert"]')).not.toBeNull()
+      }
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it.each([
+    ['Port', '8007', 'homelab'],
     ['Address', 'pve2.lan', 'pve2.lan'],
     ['Token ID (user@realm!token)', 'Root@pam!hlm', 'homelab'],
   ])('asks for the secret again once the %s changes, and sends nothing until it is given', async (label, value, name) => {
@@ -161,10 +353,12 @@ describe('ProxmoxConnectionsCardView', () => {
     await user.clear(within(dialog).getByLabelText(label))
     await user.type(within(dialog).getByLabelText(label), value)
 
-    expect(within(dialog).getByText('Enter the token secret again, because the address, port or token ID changed.')).toBeDefined()
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+    expect(await within(dialog).findByText(PROXMOX_SECRET_REQUIRED)).toBeDefined()
     expect(within(dialog).queryByText(W2)).toBeNull()
-    expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
-    expect(within(dialog).getByRole('button', { name: 'Test connection' }).hasAttribute('disabled')).toBe(true)
+    expect(props.onSave).not.toHaveBeenCalled()
+    expect(props.onTest).not.toHaveBeenCalled()
 
     await user.type(within(dialog).getByLabelText('Token secret'), 'new-secret')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -194,34 +388,6 @@ describe('ProxmoxConnectionsCardView', () => {
     })
   })
 
-  it.each([
-    ['fd00::10', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
-    ['pve.lan:8006', 'Enter a host name or IP address, without https:// or a port.'],
-  ])('words the address %p inline', async (address, message) => {
-    renderCard({ connections: [] })
-    const user = setupUser()
-    await user.click(screen.getByRole('button', { name: 'Add cluster' }))
-    const dialog = await screen.findByRole('dialog')
-    await user.type(within(dialog).getByLabelText('Address'), address)
-
-    expect(within(dialog).getByText(message)).toBeDefined()
-  })
-
-  it('refuses a token ID that is not user@realm!token, inline, before anything is sent', async () => {
-    const props = renderCard({ connections: [] })
-    const user = setupUser()
-    await user.click(screen.getByRole('button', { name: 'Add cluster' }))
-    const dialog = await screen.findByRole('dialog')
-    await user.type(within(dialog).getByLabelText('Address'), 'pve.lan')
-    await user.type(within(dialog).getByLabelText('Token ID (user@realm!token)'), 'root@pam')
-    await user.type(within(dialog).getByLabelText('Token secret'), 'secret')
-
-    expect(within(dialog).getByText('Enter the token ID as user@realm!token, for example root@pam!homelab-manager.')).toBeDefined()
-    expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
-    await user.keyboard('{Enter}')
-    expect(props.onSave).not.toHaveBeenCalled()
-  })
-
   it('keeps the name of an edited connection whose address is unchanged', async () => {
     const props = renderCard()
     const user = setupUser()
@@ -232,34 +398,6 @@ describe('ProxmoxConnectionsCardView', () => {
 
     await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1))
     expect((props.onSave as ReturnType<typeof mock>).mock.calls[0][0]).toMatchObject({ name: 'homelab', allowSelfSignedCerts: false })
-  })
-
-  it('keeps the form open with the reason when the save is refused', async () => {
-    renderCard({ connections: [], onSave: mock(async () => 'A Proxmox connection to pve.lan already exists.') })
-    const user = setupUser()
-    const dialog = await fillNewConnection(user)
-
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
-
-    expect(await within(dialog).findByText('A Proxmox connection to pve.lan already exists.')).toBeDefined()
-    expect(screen.getByRole('dialog')).toBeDefined()
-  })
-
-  it('refuses an address with a scheme and a secret with a space before anything is sent', async () => {
-    const props = renderCard({ connections: [] })
-    const user = setupUser()
-    await user.click(screen.getByRole('button', { name: 'Add cluster' }))
-    const dialog = await screen.findByRole('dialog')
-    await user.type(within(dialog).getByLabelText('Address'), 'https://pve.lan')
-    await user.type(within(dialog).getByLabelText('Token ID (user@realm!token)'), 'root@pam!hlm')
-    await user.type(within(dialog).getByLabelText('Token secret'), 'ünicode')
-
-    expect(within(dialog).getByText('Enter a host name or IP address, without https:// or a port.')).toBeDefined()
-    expect(within(dialog).getByText('Use only letters, digits and symbols, with no spaces.')).toBeDefined()
-    expect(within(dialog).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
-    expect(within(dialog).getByRole('button', { name: 'Test connection' }).hasAttribute('disabled')).toBe(true)
-    await user.keyboard('{Enter}')
-    expect(props.onSave).not.toHaveBeenCalled()
   })
 
   it('shows the worker state next to a passing test, so a worker that cannot reach Proxmox stays visible', async () => {

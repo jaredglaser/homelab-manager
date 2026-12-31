@@ -252,7 +252,7 @@ export default function ZFSPoolsTable({
     (row: ZFSTableRow) => {
       if (row.type !== 'host') return null;
       const notice = row.notice && (
-        <Alert variant="warning" className="my-2" data-testid={`zfs-node-notice-${row.name}`}>
+        <Alert variant="warning" className="my-2 max-w-(--table-visible-width)" data-testid={`zfs-node-notice-${row.name}`}>
           <AlertDescription><CommandText text={row.notice} /></AlertDescription>
         </Alert>
       );
@@ -276,7 +276,8 @@ export default function ZFSPoolsTable({
     [columns, isPoolExpanded, togglePoolExpanded, isVdevExpanded, toggleVdevExpanded],
   );
 
-  if (error && !hasData) {
+  // While the connection is down, LiveConnectionNotice speaks for every page.
+  if (error && !hasData && isConnected) {
     return (
       <div className="w-full">
         <div className="p-2">

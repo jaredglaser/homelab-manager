@@ -10,6 +10,8 @@ import { FakeMuxConnection } from '@/lib/test/fake-mux'
 import type * as ProxmoxFunctions from '@/data/proxmox/functions'
 import type * as ToastAtom from '@/hooks/toastAtom'
 import type * as MuxConnection from '@/lib/mux/mux-connection'
+import { removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
+import { proxmoxAddressTaken } from '@/lib/errors/proxmox-connection-copy'
 import type { SaveProxmoxConnectionResult } from '@/data/proxmox/connection-handlers'
 import type { ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -86,7 +88,8 @@ describe('ProxmoxConnectionsCard', () => {
     const user = setupUser()
     const dialog = await editAndSave(user)
 
-    expect(await within(dialog).findByText('A Proxmox connection to pve.lan already exists.')).toBeDefined()
+    const refusal = await within(dialog).findByText(proxmoxAddressTaken('pve.lan'))
+    expect(within(dialog).getByLabelText('Address').getAttribute('aria-describedby')).toBe(refusal.id)
     expect(showToast).not.toHaveBeenCalled()
   })
 
@@ -106,18 +109,72 @@ describe('ProxmoxConnectionsCard', () => {
     }
   })
 
-  it('toasts a removal that fails', async () => {
+  it('keeps the remove dialog open with the failure, clears it on Cancel, and closes once a try works', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
     removeAnswer = () => Promise.reject(new Error('boom'))
     try {
       renderCard()
       const user = setupUser()
       await user.click(await screen.findByRole('button', { name: 'Remove homelab' }))
-      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+      const remove = async () => await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+      await remove()
+      expect((await within(screen.getByRole('alertdialog')).findByRole('alert')).textContent).toBe(removalFailureMessage(new Error('boom'), 'homelab'))
 
-      await waitFor(() => expect(showToast).toHaveBeenCalledWith("Couldn't remove homelab. Try again.", 'error'))
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      await user.click(screen.getByRole('button', { name: 'Remove homelab' }))
+      expect(within(screen.getByRole('alertdialog')).queryByRole('alert')).toBeNull()
+
+      await remove()
+      await within(screen.getByRole('alertdialog')).findByRole('alert')
+      removeAnswer = () => Promise.resolve({ removed: false })
+      await remove()
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(showToast).not.toHaveBeenCalled()
     } finally {
       errorSpy.mockRestore()
     }
+  })
+
+  const press = async (user: ReturnType<typeof setupUser>, action: 'Save' | 'Remove') => {
+    if (action === 'Save') return await editAndSave(user)
+    await user.click(await screen.findByRole('button', { name: 'Remove homelab' }))
+    const dialog = screen.getByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    return dialog
+  }
+
+  it.each(['Save', 'Remove'] as const)('shows a failed %s while the list is still reloading', async (action) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    saveAnswer = () => Promise.reject(new Error('boom'))
+    removeAnswer = () => Promise.reject(new Error('boom'))
+    const reload = Promise.withResolvers<ProxmoxConnectionSummary[]>()
+    list.mockResolvedValueOnce([saved]).mockReturnValueOnce(reload.promise)
+    try {
+      renderCard()
+      const dialog = await press(setupUser(), action)
+
+      expect(await within(dialog).findByRole('alert')).toBeDefined()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(queryClient.isFetching()).toBe(1)
+    } finally {
+      await act(async () => { reload.resolve([saved]); await reload.promise })
+      errorSpy.mockRestore()
+    }
+  })
+
+  it.each(['Save', 'Remove'] as const)('keeps the dialog open after a %s that worked until the list is reloaded', async (action) => {
+    const reload = Promise.withResolvers<ProxmoxConnectionSummary[]>()
+    list.mockResolvedValueOnce([saved]).mockReturnValueOnce(reload.promise)
+    renderCard()
+    const dialog = await press(setupUser(), action)
+
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    expect(dialog.isConnected).toBe(true)
+    expect(within(dialog).getByRole('button', { name: action }).querySelector('[data-slot="spinner"]')).not.toBeNull()
+
+    await act(async () => { reload.resolve([]); await reload.promise })
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    expect(screen.queryByText('homelab')).toBeNull()
   })
 })

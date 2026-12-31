@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
-import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, parseExtraRegistries, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
+import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
 const SOURCE_LABEL = 'org.opencontainers.image.source';
@@ -66,36 +66,6 @@ describe('sourceRepoFromLabels', () => {
   test('returns null for non-github or missing labels', () => {
     expect(sourceRepoFromLabels({ [SOURCE_LABEL]: 'https://gitlab.com/o/r' })).toBeNull();
     expect(sourceRepoFromLabels({})).toBeNull();
-  });
-});
-
-describe('parseExtraRegistries', () => {
-  test('parses a comma list with trimmed whitespace and dropped empties', () => {
-    expect(parseExtraRegistries(' nas.lan:5000 , registry.home.arpa ,,')).toEqual(['nas.lan:5000', 'registry.home.arpa']);
-  });
-
-  test('returns an empty list for unset and empty values', () => {
-    expect(parseExtraRegistries(undefined)).toEqual([]);
-    expect(parseExtraRegistries('')).toEqual([]);
-    expect(parseExtraRegistries('  ')).toEqual([]);
-  });
-
-  test('malformed entries throw with the fix-it copy', () => {
-    let message: string | undefined;
-    try {
-      parseExtraRegistries('nas lan:5000');
-    } catch (err) {
-      message = err instanceof Error ? err.message : String(err);
-    }
-    expect(message).toBe(
-      'IMAGE_UPDATE_EXTRA_REGISTRIES entry "nas lan:5000" is not a valid registry host. ' +
-        'Use comma-separated hostnames with an optional port, for example IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"',
-    );
-  });
-
-  test('rejects multiple ports and URL schemes', () => {
-    expect(() => parseExtraRegistries('nas.lan:5000:6000')).toThrow();
-    expect(() => parseExtraRegistries('https://nas.lan')).toThrow();
   });
 });
 

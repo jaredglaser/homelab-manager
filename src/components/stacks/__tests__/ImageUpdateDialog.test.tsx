@@ -21,10 +21,9 @@ const mockGetImageChangelog = mock(
 const mockCheckImageUpdates = mock(
   async (
     _opts: { data: { stack: string; host: string; image?: string } },
-  ): Promise<{ summaries: ImageUpdateSummary[]; checked: number; changed: number; failed: number }> => ({
+  ): Promise<{ summaries: ImageUpdateSummary[]; checked: number; failed: number }> => ({
     summaries: [],
     checked: 0,
-    changed: 0,
     failed: 0,
   }),
 );
@@ -515,7 +514,6 @@ describe('ImageUpdateDialog', () => {
     mockCheckImageUpdates.mockImplementation(async () => ({
       summaries: [],
       checked: 1,
-      changed: 0,
       failed: 1,
     }));
     renderDialog();
@@ -538,7 +536,7 @@ describe('ImageUpdateDialog', () => {
     let resolveCheck!: () => void;
     mockCheckImageUpdates.mockImplementationOnce(
       () => new Promise((resolve) => {
-        resolveCheck = () => resolve({ summaries: [], checked: 1, changed: 0, failed: 0 });
+        resolveCheck = () => resolve({ summaries: [], checked: 1, failed: 0 });
       }),
     );
     renderDialog();

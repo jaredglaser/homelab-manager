@@ -5,7 +5,7 @@ import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
 import { isAgentUpdateFailureCode, zAgentRouteErrorBodyFromAnyAgent, zAgentUpdateResponse } from '@homelab-manager/agent/types';
 import { probeFailureCode, type HostFailureCode } from '@/lib/errors/host-failure-copy';
-import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { TaggedServerError, tagUnsavedChange } from '@/lib/errors/tagged-server-error';
 import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
@@ -21,7 +21,6 @@ export type { AgentInventoryEntry, AgentInventoryStatus } from '@/lib/hosts/agen
 
 export interface KeypairsDep {
   createForHost: (hostName: string) => Promise<{ publicJwk: JWK }>;
-  deleteForHost: (hostName: string) => Promise<void>;
   getPublicJwkForHost: (hostName: string) => Promise<JWK | null>;
   getOrCreateForHost: (hostName: string) => Promise<JWK>;
 }
@@ -149,10 +148,10 @@ export async function handleCheckHostHealth(
 }
 
 export async function handleRemoveHost(
-  deps: HostHandlerDeps & { keypairs: Pick<KeypairsDep, 'deleteForHost'> },
+  deps: HostHandlerDeps,
   data: { hostId: number; expectStatus?: 'pending' },
 ): Promise<{ success: boolean }> {
-  const host = await deps.repo.findById(data.hostId);
+  const host = await tagUnsavedChange(`Docker host ${data.hostId}`, () => deps.repo.findById(data.hostId));
   if (!host) throw new TaggedServerError('host_not_found', `Host with id ${data.hostId} not found`);
 
   // The row just read is the arbiter: a wizard-driven removal must not delete a
@@ -161,13 +160,7 @@ export async function handleRemoveHost(
     throw new TaggedServerError('host_not_pending', `Host ${host.name} is no longer pending`);
   }
 
-  try {
-    await deps.keypairs.deleteForHost(host.name);
-  } catch (err) {
-    console.error(`[removeHost] Failed to delete agent keypair for ${host.name}:`, err instanceof Error ? err.message : err);
-  }
-
-  await deps.repo.delete(data.hostId);
+  await tagUnsavedChange(`Docker host ${host.name}`, () => deps.repo.delete(data.hostId));
   return { success: true };
 }
 
@@ -591,7 +584,7 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
     if (!reply.ok) {
       const status = `HTTP ${triggerResponse.status}`;
       const problem = `Could not read the reply to the update request: ${status}: ${reply.problem}`;
-      // A restarting agent can cut its own reply, and the checks below find out which image it runs.
+      // The update restarts the agent, which can cut this reply off. The checks below still find out which image it runs.
       if (!reply.cut && !carriesAgentIdentity(triggerResponse)) {
         return { healthy: false, code: 'agent_not_answering', message: status, answer: problem };
       }

@@ -1,6 +1,5 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import {
-  extractVariableNames,
   toStackDeployRecord,
   manifestEntryToSummary,
   manifestEntryToDetail,
@@ -21,40 +20,6 @@ import { join } from 'path';
 import { mockModule } from '@/lib/test/mock-module';
 
 mockStacksRepositoryRecord();
-
-describe('extractVariableNames', () => {
-  test('extracts simple variable references', () => {
-    expect(extractVariableNames('image: ${APP_IMAGE}')).toEqual(['APP_IMAGE']);
-  });
-
-  test('extracts variables with defaults', () => {
-    expect(extractVariableNames('port: ${PORT:-8080}')).toEqual(['PORT']);
-  });
-
-  test('deduplicates', () => {
-    expect(extractVariableNames('${VAR}\n${VAR}')).toEqual(['VAR']);
-  });
-
-  test('sorts alphabetically', () => {
-    expect(extractVariableNames('${ZEBRA}\n${ALPHA}')).toEqual(['ALPHA', 'ZEBRA']);
-  });
-
-  test('returns empty for no variables', () => {
-    expect(extractVariableNames('image: nginx:latest')).toEqual([]);
-  });
-
-  test('ignores $VAR without braces', () => {
-    expect(extractVariableNames('$NO_BRACES')).toEqual([]);
-  });
-
-  test('handles underscore-prefixed names', () => {
-    expect(extractVariableNames('${_PRIVATE}')).toEqual(['_PRIVATE']);
-  });
-
-  test('returns empty for empty string', () => {
-    expect(extractVariableNames('')).toEqual([]);
-  });
-});
 
 describe('toStackDeployRecord', () => {
   const record: DeployRecord = {
@@ -127,10 +92,17 @@ describe('manifestEntryToDetail', () => {
     expect(result.deployMode).toBe('manual');
   });
 
+  test('keeps a name used only as $${NAME} apart from the variables', () => {
+    const result = manifestEntryToDetail('myapp', { host: 'server1', autoDeploy: false }, 'image: ${A}\ncommand: echo $${B}');
+    expect(result.variableNames).toEqual(['A']);
+    expect(result.envNames).toEqual(['A', 'B']);
+  });
+
   test('maps entry with empty compose', () => {
     const result = manifestEntryToDetail('empty', { host: 'server1', autoDeploy: true }, '');
     expect(result.composeContent).toBe('');
     expect(result.variableNames).toEqual([]);
+    expect(result.envNames).toEqual([]);
     expect(result.deployMode).toBe('auto');
   });
 });

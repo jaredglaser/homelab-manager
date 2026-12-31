@@ -26,11 +26,14 @@ export function computeServiceKey(
   return project && service ? `${project}/${service}` : containerName;
 }
 
+export function shortContainerId(containerId: string): string {
+  return containerId.slice(0, 12);
+}
+
 /**
  * Converts a Docker stats row into a DockerStatsFromDB object tailored for UI consumption.
  *
  * @param row - The source wide-format Docker stats row.
- * @param icon - Optional icon identifier to attach to the resulting entity.
  * @param serviceKeyEntity - Optional stable service key to use; when omitted `host/container_name` is used
  *   (matching the worker's `computeServiceKey` fallback) so recreated containers naturally deduplicate.
  * @returns A DockerStatsFromDB object with:
@@ -44,17 +47,15 @@ export function computeServiceKey(
  */
 export function rowToDockerStats(
   row: DockerStatsRow,
-  icon: string | null = null,
   serviceKeyEntity: string | null = null,
 ): DockerStatsFromDB {
   const entityId = `${row.host}/${row.container_id}`;
-  const name = row.container_name || row.container_id.substring(0, 12);
+  const name = row.container_name || shortContainerId(row.container_id);
   return {
     id: entityId,
     serviceKeyEntity: serviceKeyEntity ?? `${row.host}/${name}`,
     name,
     image: row.image || '',
-    icon,
     stale: false,
     timestamp: new Date(row.time),
     rates: {

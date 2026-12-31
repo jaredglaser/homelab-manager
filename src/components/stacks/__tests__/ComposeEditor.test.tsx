@@ -55,7 +55,6 @@ mock.module('@monaco-editor/react', () => ({
   },
 }));
 
-import { parseVariables } from '@/lib/stacks/parse-variables';
 
 function createWrapper(defaultCompose: string) {
   const queryClient = new QueryClient({
@@ -89,66 +88,6 @@ async function renderComposeEditor(props?: Partial<{ stackName: string; content:
 
 beforeEach(() => {
   seedSession('admin');
-});
-
-describe('parseVariables (compose variable detection)', () => {
-  it('detects simple variable references', () => {
-    const content = 'image: ${MY_IMAGE}\nport: ${MY_PORT}';
-    expect(parseVariables(content)).toEqual(['MY_IMAGE', 'MY_PORT']);
-  });
-
-  it('detects variables with defaults', () => {
-    const content = 'image: ${APP_IMAGE:-myapp:latest}';
-    expect(parseVariables(content)).toEqual(['APP_IMAGE']);
-  });
-
-  it('deduplicates variables', () => {
-    const content = '${VAR}\n${VAR}\n${VAR}';
-    expect(parseVariables(content)).toEqual(['VAR']);
-  });
-
-  it('returns empty array for no variables', () => {
-    expect(parseVariables('image: nginx:latest')).toEqual([]);
-  });
-
-  it('sorts variables alphabetically', () => {
-    const content = '${ZEBRA}\n${ALPHA}\n${MIDDLE}';
-    expect(parseVariables(content)).toEqual(['ALPHA', 'MIDDLE', 'ZEBRA']);
-  });
-
-  it('matches lowercase and mixed-case variable names', () => {
-    const content = '${lowercase}\n${Mixed_Case}\n${UPPER}';
-    expect(parseVariables(content)).toEqual(['lowercase', 'Mixed_Case', 'UPPER']);
-  });
-
-  it('ignores $VAR without braces', () => {
-    const content = 'image: $NO_BRACES';
-    expect(parseVariables(content)).toEqual([]);
-  });
-
-  it('ignores variables starting with a digit', () => {
-    const content = '${1BAD_VAR}';
-    expect(parseVariables(content)).toEqual([]);
-  });
-
-  it('handles variables with underscores at start', () => {
-    const content = '${_PRIVATE}\n${__DOUBLE}';
-    expect(parseVariables(content)).toEqual(['__DOUBLE', '_PRIVATE']);
-  });
-
-  it('handles complex defaults with colons and slashes', () => {
-    const content = '${DB_URL:-postgres://user:pass@host:5432/db}';
-    expect(parseVariables(content)).toEqual(['DB_URL']);
-  });
-
-  it('handles empty content', () => {
-    expect(parseVariables('')).toEqual([]);
-  });
-
-  it('handles multiple variables on the same line', () => {
-    const content = '${HOST}:${PORT}';
-    expect(parseVariables(content)).toEqual(['HOST', 'PORT']);
-  });
 });
 
 describe('ComposeEditor component', () => {

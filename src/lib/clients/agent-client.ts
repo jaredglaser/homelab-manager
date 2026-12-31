@@ -38,7 +38,7 @@ const UPDATE_TIMEOUT_MS = 960_000;
 
 const WHOLE_BODY = Number.POSITIVE_INFINITY;
 
-/** A compose route answers a failed run with HTTP 500 and this body. */
+/** When `docker compose` fails, the agent answers HTTP 500 with the result of the run instead of its usual error body. */
 const zFailedStackRun = zAgentStackResponse.extend({ status: z.literal('failed') });
 
 /** The codes the agent sends, plus the one this manager raises when something else answered. */
@@ -52,7 +52,7 @@ export class AgentClientError extends Error {
     /** True when the per-attempt timeout fired, so the operation may still be running on the agent. */
     public readonly wasTimeout: boolean = false,
     public readonly code?: AgentClientFailureCode,
-    /** True when no reply came for a reason other than the timeout, a TLS failure or a missing pin. On an action it also means that nothing was sent. */
+    /** The agent could not be reached. On a read, the connection may also have broken before the reply. On an action, this is true only when nothing was sent, so sending it again is safe. */
     public readonly wasUnreachable: boolean = false,
   ) {
     super(message);
@@ -215,7 +215,6 @@ export class AgentClient {
     });
   }
 
-  /** An action is sent again only when it cannot have arrived. A read is sent again after any passing failure. */
   private static isRetryable(err: unknown, method: string | undefined): boolean {
     if (!(err instanceof AgentClientError) || err.wasTimeout) return false;
     if (method !== 'GET') return err.wasUnreachable;

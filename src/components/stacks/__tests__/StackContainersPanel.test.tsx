@@ -546,6 +546,22 @@ describe('StackContainersPanel', () => {
     expect(pgBtn.className).toContain('text-success');
   });
 
+  it('shows an update that was found while the page was closed, when it opens again within a minute', async () => {
+    const summary: ImageUpdateSummary = {
+      image: 'postgres:16', currentTag: '16', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null,
+    };
+    const wrapper = createWrapper();
+    mockGetImageUpdateInfo.mockResolvedValue([summary]);
+    const first = render(<StackContainersPanel {...defaultProps} />, { wrapper });
+    await waitFor(() => expect(mockGetImageUpdateInfo).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    mockGetImageUpdateInfo.mockResolvedValue([{ ...summary, updateAvailable: true }]);
+    render(<StackContainersPanel {...defaultProps} />, { wrapper });
+
+    expect(await screen.findByRole('button', { name: 'Update available' })).toBeDefined();
+  });
+
   it('labels the button Update check failed when the summary carries an error', async () => {
     mockGetImageUpdateInfo.mockImplementation(async () => [
       {
@@ -675,11 +691,13 @@ describe('StackContainersPanel', () => {
     { summaries: [skipped, skipped], message: 'Nothing to check. This stack has no images from a registry.' },
     { summaries: [upToDate, outdated, failure], message: 'Checked 2 images. 1 could not be checked.' },
     { summaries: [upToDate, failure, failure, skipped], message: 'Checked 1 image. 2 could not be checked. Skipped 1 that did not come from a registry.' },
-  ])('says "$message" after a check', async ({ summaries, message }) => {
+  ])('says "$message" after a check, matching the update icons', async ({ summaries: checks, message }) => {
+    const summaries = checks.map((summary, i) => ({ ...summary, image: `app-${i}:1` }));
     const failed = summaries.filter((summary) => summary.error !== null).length;
     const checked = summaries.filter((summary) => summary.error === null && !summary.notFromRegistry).length;
+    mockGetImageUpdateInfo.mockResolvedValue(summaries);
     mockCheckImageUpdates.mockResolvedValue({ summaries, checked, failed });
-    renderPanel({ ...defaultProps, host: 'nas01' });
+    renderPanel({ ...defaultProps, host: 'nas01', containers: summaries.map(({ image }, i) => ({ ...mockContainers[0], id: `c${i}`, image })) });
 
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
 
@@ -687,6 +705,8 @@ describe('StackContainersPanel', () => {
     await waitFor(() => expect(shown.mock.calls).toEqual([[message]]));
     expect(other).not.toHaveBeenCalled();
     expect(mockCheckImageUpdates.mock.calls).toEqual([[{ data: { stack: 'plex', host: 'nas01' } }]]);
+    const icons = summaries.filter((summary) => summary.updateAvailable === true).length;
+    expect(screen.queryAllByRole('button', { name: 'Update available' })).toHaveLength(icons);
   });
 
   it('shows an error toast when the check request fails', async () => {

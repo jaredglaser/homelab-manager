@@ -1,6 +1,7 @@
 import { test, expect, overrideServerFn, stallServerFn } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
-import { AGENT_ZFS_MOVED_MESSAGE, connectedMessage, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state';
+import { AGENT_ZFS_MOVED_MESSAGE, connectedMessage, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice, type ZfsNodeState, type ZfsNodeSummary, type ZfsNoticePlace } from '@/lib/zfs/node-state';
+import { buildRemovalCommands } from '@/lib/zfs/node-setup-script';
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock';
 import { MOCK_HOST_KEY_FINGERPRINT } from '@/lib/mock/functions/zfs.functions';
 
@@ -12,8 +13,8 @@ function escapeRegExp(text: string): string {
   return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
-function noticeFor(summary: ZfsNodeSummary): RegExp {
-  const text = (zfsNodeNotice(summary, () => TIME_SLOT) ?? '').replaceAll('`', '');
+function noticeFor(summary: ZfsNodeSummary, place: ZfsNoticePlace): RegExp {
+  const text = (zfsNodeNotice(summary, () => TIME_SLOT, place) ?? '').replaceAll('`', '');
   return new RegExp(`^${text.split(TIME_SLOT).map(escapeRegExp).join(String.raw`\d{1,2}:\d{2}(?:\s?[AP]M)?`)}$`);
 }
 
@@ -190,10 +191,10 @@ test('on a phone, wraps the fingerprint inside its block on the host key step', 
 test('shows a failing node\'s notice on its ZFS page row and its Hosts row, with its command ready to copy', async ({ page }) => {
   const timedOut = node('timeout');
   await overrideServerFn(page, 'listZfsNodes', [timedOut]);
-  for (const path of ['/zfs', '/hosts']) {
+  for (const [path, place] of [['/zfs', 'zfs-page'], ['/hosts', 'hosts-row']] as const) {
     await page.goto(path);
     const notice = page.getByTestId('zfs-node-notice-pve1');
-    await expect(notice).toHaveText(noticeFor(timedOut));
+    await expect(notice).toHaveText(noticeFor(timedOut, place));
     await expect(notice.locator('code')).toHaveText('zpool status');
     await expect(notice.getByRole('button', { name: 'Copy zpool status' })).toBeVisible();
   }
@@ -310,13 +311,61 @@ test('on a phone, wraps a long pool name in the result of a check in the node ro
   expect(await scrollsSideways(result)).toEqual([]);
 });
 
-test('says what removing a node does before it removes it', async ({ page }) => {
+test('tells the user what to press after the setup script when a node refused the key', async ({ page }) => {
+  await overrideServerFn(page, 'listZfsNodes', [{ ...node('key_refused', null), name: 'pve' }]);
+  await page.goto('/hosts');
+  await expect(page.getByTestId('zfs-node-notice-pve')).toHaveText("pve refused the app's key. Run the setup script on the node, then press Check.");
+  await expect(page.getByRole('button', { name: 'Check pve again' })).toBeVisible();
+});
+
+for (const [label, lastSuccessAt] of [['with last data', undefined], ['with no data yet', null]] as const) {
+  test(`shows one line after a Check that finds the same failure, ${label}`, async ({ page }) => {
+    const refused = node('key_refused', lastSuccessAt);
+    await overrideServerFn(page, 'listZfsNodes', [refused]);
+    await overrideServerFn(page, 'verifyZfsNode', { ok: false, failure: 'key_refused', fingerprint: null });
+    await page.goto('/hosts');
+    const row = page.getByTestId('zfs-node-row-pve1');
+    await expect(row.getByText("refused the app's key")).toHaveCount(1);
+    await page.getByRole('button', { name: 'Check pve1 again' }).click();
+    await expect(row.getByRole('status')).toHaveText(noticeFor(refused, 'hosts-row'));
+    await expect(row.getByText("refused the app's key")).toHaveCount(1);
+  });
+}
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 375, height: 667 }, { width: 320, height: 568 }]) {
+  test(`says what removing a node does and gives the commands for the node at ${viewport.width}x${viewport.height}`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize(viewport);
+    await overrideServerFn(page, 'listZfsNodes', [{ ...node('ok'), name: 'pve' }]);
+    await page.goto('/hosts');
+    await page.getByRole('button', { name: 'Remove pve' }).click();
+    const dialog = page.getByRole('alertdialog', { name: 'Remove ZFS node' });
+    await expect(dialog.locator('[data-slot="alert-dialog-description"]')).toHaveText(
+      "Remove pve? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:",
+    );
+    for (const name of ['Cancel', 'Remove']) await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+    const commands = dialog.getByTestId('zfs-removal-commands');
+    expect(await scrollsSideways(commands)).toEqual([expect.stringMatching(/^PRE\.zfs-removal-commands /)]);
+    await dialog.getByRole('button', { name: 'Copy removal commands' }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(buildRemovalCommands());
+    await commands.scrollIntoViewIfNeeded();
+    await expect(commands).toBeInViewport();
+  });
+}
+
+test('keeps the removal commands when Remove is double clicked slowly', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
   await overrideServerFn(page, 'listZfsNodes', [node('ok')]);
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Remove pve1' }).click();
   const dialog = page.getByRole('alertdialog', { name: 'Remove ZFS node' });
-  await expect(dialog.locator('code')).toHaveText('userdel hlm');
-  await expect(dialog.getByRole('button', { name: 'Copy userdel hlm' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).dblclick({ delay: 200 });
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toBeVisible();
+  await expect(dialog.getByTestId('zfs-removal-commands')).toBeVisible();
+  await expect(dialog).not.toHaveAttribute('data-closed');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeHidden();
 });
 
 function tankHistory(host: string) {
@@ -369,12 +418,12 @@ test('keeps the last sample of a node that stopped two minutes ago, muted, under
   await expect(pools).toHaveAttribute('data-old', 'true');
   await expect(pools.getByText('tank', { exact: true })).toBeVisible();
   await expect(pools).toContainText('10ops/s');
-  await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(noticeFor({ ...node('influxdb_missing'), lastSuccessAt: stoppedAt }));
+  await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(noticeFor({ ...node('influxdb_missing'), lastSuccessAt: stoppedAt }, 'zfs-page'));
 
   const pve2 = page.locator('[role="button"]').filter({ hasText: 'pve2' });
   await expect(pve2.getByText('0 pools')).toBeVisible();
   await expect(pve2).not.toHaveAttribute('data-old');
-  await expect(page.getByTestId('zfs-node-notice-pve2')).toHaveText(noticeFor({ ...node('key_refused', null), name: 'pve2' }));
+  await expect(page.getByTestId('zfs-node-notice-pve2')).toHaveText(noticeFor({ ...node('key_refused', null), name: 'pve2' }, 'zfs-page'));
 });
 
 test('shows the last sample of a node in error, not the rows without rates it keeps writing', async ({ page }) => {
@@ -388,7 +437,7 @@ test('shows the last sample of a node in error, not the rows without rates it ke
   const pools = page.getByTestId('zfs-pools-pve1');
   await expect(pools).toHaveAttribute('data-old', 'true');
   await expect(pools).toContainText('10ops/s');
-  await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(noticeFor({ ...node('error'), lastSuccessAt: stoppedAt }));
+  await expect(page.getByTestId('zfs-node-notice-pve1')).toHaveText(noticeFor({ ...node('error'), lastSuccessAt: stoppedAt }, 'zfs-page'));
 });
 
 const HOST_KEY = { ok: true, fingerprint: MOCK_HOST_KEY_FINGERPRINT, confirmed: false };

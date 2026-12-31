@@ -54,6 +54,7 @@ import {
   assertRateRollupMatchesRaw,
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
+  assertSessionNotify,
   assertProxmoxConnections,
   assertProxmoxConnectionWrites,
   assertProxmoxConcurrentEdit,
@@ -61,6 +62,7 @@ import {
   assertRowCountsPreserved,
   assertSchema,
   assertServiceKeyBackfill,
+  assertAgentKeypairs,
   assertAgentTlsCertificates,
   assertDeployedSince,
   assertFinishedRemovalCleared,
@@ -158,9 +160,11 @@ async function runFresh(): Promise<void> {
     await assertKeptVersionsRead(pool, checks);
     await assertTierColumnCoverage(pool, checks);
     await assertAgentTlsCertificates(pool, checks);
+    await assertAgentKeypairs(pool, checks);
     await assertZfsNodeVerify(pool, checks);
     await assertZfsLastSample(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
+    await assertSessionNotify(pool, checks);
     // The concurrent-edit check counts lock waiters in the database, so a scheduled job waiting on a lock would read as the edit.
     await stopBackgroundJobs(pool);
     await assertProxmoxConnections(pool, checks);
@@ -259,6 +263,7 @@ async function runUpgrade(): Promise<void> {
     if (added.includes(ZFS_LEGACY.migration)) {
       await assertZfsLegacyEntities(pool, checks);
     }
+    await assertSessionNotify(pool, checks);
     await assertRateRollupMatchesRaw(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
     await assertDeployedSince(pool, checks);
@@ -275,6 +280,7 @@ async function runUpgrade(): Promise<void> {
     );
     await assertServiceKeyUnification(pool, checks, unifySql);
     await assertAgentTlsCertificates(pool, checks);
+    await assertAgentKeypairs(pool, checks);
     // A base predating 042 seeds no image_update_checks rows, so there is no
     // expansion to assert. Every later base seeds rows the assertion reads.
     if (baseFiles.includes('042_image_update_checks.sql')) {

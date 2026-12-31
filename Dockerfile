@@ -37,6 +37,8 @@ ENV NODE_ENV=production
 # git is needed at runtime for git-upload-pack and git-receive-pack (Git HTTP smart protocol)
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
+# The release tag whose guide the app links to. Any other value links to main's guide.
+ARG VITE_GUIDE_REF=main
 RUN bun run build
 
 CMD ["bun", ".output/server/index.mjs"]

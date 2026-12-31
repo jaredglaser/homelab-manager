@@ -133,7 +133,7 @@ mockModule<typeof import('@/lib/stacks/stack-service')>('@/lib/stacks/stack-serv
   resolveStackDriftItem: mockResolveStackDriftItem,
 }));
 
-const mockRunManualImageUpdateCheck = mock(() => Promise.resolve({ summaries: [], checked: 2, changed: 1, failed: 0 }));
+const mockRunManualImageUpdateCheck = mock(() => Promise.resolve({ summaries: [], checked: 2, failed: 0 }));
 
 mockModule<typeof ManualCheck>('@/lib/image-updates/manual-check', (real) => ({ ...real,
   runManualImageUpdateCheck: mockRunManualImageUpdateCheck,

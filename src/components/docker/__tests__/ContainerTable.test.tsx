@@ -1,6 +1,7 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, jest, mock, beforeEach } from 'bun:test';
+import { muxConnection } from '@/lib/mux/mux-connection';
 import { seedSession } from '@/lib/test/session';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import type { DockerStatsRow } from '@/types/docker';
 import { mockModule } from '@/lib/test/mock-module';
@@ -66,7 +67,7 @@ mock.module('@/components/docker/ContainerActionButtons', () => ({
 }));
 
 mockModule<typeof import('@/lib/utils/icon-resolver')>('@/lib/utils/icon-resolver', (real) => ({ ...real, 
-  getIconUrl: () => '/icon.png',
+  getIconUrl: (slug: string | null) => (slug ? `/${slug}.png` : '/icon.png'),
   FALLBACK_ICON_URL: '/fallback.png',
   AVAILABLE_ICONS: [],
   extractImageBaseName: (image: string) => image,
@@ -143,6 +144,7 @@ const defaultProps = {
   isConnected: true,
   error: null,
   isStale: false,
+  staleEntities: new Set<string>(),
   entityIcons: {} as Record<string, { iconSlug: string | null; serviceKeyEntity: string }>,
   onIconChange: async () => {},
 };
@@ -162,9 +164,37 @@ describe('ContainerTable', () => {
     expect(screen.getByText(/Inventory stream failed/)).toBeDefined();
   });
 
+  it('leaves a lost connection to the line at the top of the page', () => {
+    renderTable({ error: new Error('Connection refused'), hasData: false, isConnected: false });
+    expect(screen.queryByText(/Connection refused/)).toBeNull();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it('shows no inventory error while the connection is down', () => {
+    renderTable({ inventoryError: new Error('Inventory stream failed'), inventory: new Map(), isInventoryConnected: false });
+    expect(screen.queryByText(/Inventory stream failed/)).toBeNull();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
+  });
+
+  it.each([
+    ['running', 1],
+    ['exited', 0],
+  ] as const)('with only a %s container, shows %d warnings that no new data arrives', (state, count) => {
+    jest.useFakeTimers();
+    try {
+      muxConnection.live.setLive();
+      renderTable({ isStale: true, inventory: new Map([['host1/c1', makeInventory('host1', 'c1', 'app', state)]]) });
+      act(() => { jest.advanceTimersByTime(10_000); });
+      expect(screen.queryAllByText(/No new data is arriving/)).toHaveLength(count);
+    } finally {
+      act(() => { muxConnection.live.reset(); });
+      jest.useRealTimers();
+    }
+  });
+
   it('renders spinner when not connected and no data', () => {
     renderTable({ isConnected: false, hasData: false });
-    expect(document.querySelector('[role="progressbar"]')).toBeDefined();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 
   it('renders without crashing with empty inventory', () => {
@@ -213,12 +243,13 @@ describe('ContainerTable', () => {
 
   it('shows spinner when stats connected but inventory not yet connected and empty', () => {
     renderTable({ isConnected: true, hasData: true, isInventoryConnected: false, inventory: new Map() });
-    expect(document.querySelector('[role="progressbar"]')).toBeDefined();
+    expect(document.querySelector('[role="progressbar"]')).not.toBeNull();
   });
 
   it('renders table when stats connected and inventory connected (even if empty)', () => {
     renderTable({ isConnected: true, hasData: true, isInventoryConnected: true, inventory: new Map() });
     expect(document.querySelector('[role="progressbar"]')).toBeNull();
+    expect(screen.getByText('No data')).toBeDefined();
   });
 
   it('renders restarting container with state chip', () => {
@@ -238,6 +269,36 @@ describe('ContainerTable', () => {
     const { container } = renderTable({ inventory, latestByEntity: new Map() });
     const staleRows = container.querySelectorAll('[data-row-variant="stale"]');
     expect(staleRows.length).toBeGreaterThan(0);
+  });
+
+  it('shows a host that stopped reporting as old while its last rows are still in the window', () => {
+    const row = (host: string) => makeStatsRow(host, 'c1', Date.now());
+    const { container } = renderTable({
+      inventory: new Map([
+        ['host1/c1', makeInventory('host1', 'c1', 'quiet-app')],
+        ['host2/c1', makeInventory('host2', 'c1', 'live-app')],
+      ]),
+      latestByEntity: new Map([['host1/c1', row('host1')], ['host2/c1', row('host2')]]),
+      rows: [row('host1'), row('host2')],
+      staleEntities: new Set(['host1/c1']),
+    });
+    const variant = (host: string) => container.querySelector(`[data-host-id="${host}"]`)?.getAttribute('data-row-variant');
+    expect(variant('host1')).toBe('stale');
+    expect(variant('host2')).toBe('host');
+  });
+
+  it('keeps the icon the user picked and turns the dot late on a container that stopped reporting', () => {
+    const row = makeStatsRow('host1', 'c1', Date.now());
+    const { container } = renderTable({
+      inventory: new Map([['host1/c1', makeInventory('host1', 'c1', 'quiet-app')]]),
+      latestByEntity: new Map([['host1/c1', row]]),
+      rows: [row],
+      staleEntities: new Set(['host1/c1']),
+      entityIcons: { 'host1/c1': { iconSlug: 'picked', serviceKeyEntity: 'host1/quiet-app' } },
+    });
+    expect(container.querySelector('img[src="/picked.png"]')).not.toBeNull();
+    const dot = container.querySelector<HTMLElement>('[title^="Last updated"]')?.lastElementChild as HTMLElement;
+    expect(dot.style.backgroundColor).toBe('var(--indicator-late)');
   });
 
   it('stopped container row receives stopped variant', () => {

@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import ZFSPoolsTable from '@/components/zfs/ZFSPoolsTable'
 import ZFSPoolSpeedCharts from '@/components/zfs/ZFSPoolSpeedCharts'
+import ZFSChartsSplit from '@/components/zfs/ZFSChartsSplit'
 import PageStatusBar from '@/components/PageStatusBar'
 import ZFSStatusSummary from '@/components/zfs/ZFSStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
@@ -31,6 +32,8 @@ function ZFSPageContent() {
     staleTime: PRELOAD_STALE_TIME,
   })
 
+  const { data: nodes } = useZfsNodes()
+
   const stream = useTimeSeriesStream({
     channel: zfsStatsChannel,
     preloadFn,
@@ -40,25 +43,33 @@ function ZFSPageContent() {
     windowSeconds: 90,
     updateIntervalMs: general.updateIntervalMs,
     initialData,
+    expectsRows: (nodes ?? []).some((node) => node.state !== 'pending'),
   })
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
-  const { data: nodes } = useZfsNodes()
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
+  // A node without a pool on screen counts only once it has worked: the others have a notice of their own.
+  const expectsData = shown.latestByEntity.size > 0 || (nodes ?? []).some((node) => node.state === 'ok')
+  const hasPools = shown.heldPools.length > 0 || live.rows.some((row) => row.entity_type === 'pool')
+
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
       <PageStatusBar left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />} />
-      <ZFSPoolsTable
-        latestByEntity={shown.latestByEntity}
-        oldHosts={shown.oldHosts}
-        hasData={stream.hasData}
-        isConnected={stream.isConnected}
-        error={stream.error}
-        isStale={stream.isStale}
-        nodeNotices={nodeNotices}
+      <ZFSChartsSplit
+        table={
+          <ZFSPoolsTable
+            latestByEntity={shown.latestByEntity}
+            oldHosts={shown.oldHosts}
+            hasData={stream.hasData}
+            isConnected={stream.isConnected}
+            error={stream.error}
+            isStale={stream.isStale && expectsData}
+            nodeNotices={nodeNotices}
+          />
+        }
+        charts={hasPools ? <ZFSPoolSpeedCharts rows={live.rows} heldPools={shown.heldPools} /> : null}
       />
-      <ZFSPoolSpeedCharts rows={live.rows} heldPools={shown.heldPools} />
     </div>
   )
 }

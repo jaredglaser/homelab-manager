@@ -1,10 +1,34 @@
 import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
+import type { Role, SessionRef } from '../../../../src/lib/auth/types';
 import { isTlsUrl, MISSING_PIN_CLOSE_REASON, openAgentWebSocket } from '../../../../src/lib/clients/agent-http';
 
-// Maps peer.id to the upstream agent WebSocket so message/close can reach it.
-// Keyed by peer.id (string) because Nitro's crossws Peer has no typed connection object.
-const agentConnections = new Map<string, WebSocket>();
+declare module 'crossws' {
+  interface PeerContext {
+    /** Null when sign-in is turned off. */
+    session?: SessionRef | null;
+  }
+}
+
+const TERMINAL_ROLES: Role[] = ['admin', 'operator'];
+const ROLE_CHANGED_CLOSE_REASON = 'Your role was changed and no longer allows terminal use. Ask an admin if you need it.';
+
+interface OpenTerminal {
+  /** Null while the host and its keys are looked up. A socket in this field may not be open yet. */
+  agentWs: WebSocket | null;
+  stopSessionWatch: () => void;
+}
+
+const terminals = new Map<string, OpenTerminal>();
+
+/** Closes the connection to the agent, but not the browser's WebSocket, which every caller must close itself if it is still open. The shell in the container keeps running on purpose, also after an admin revoked the user's sign-in session, so that a closed terminal never stops a running command. */
+function endTerminal(peer: Peer, code: number): void {
+  const terminal = terminals.get(peer.id);
+  if (!terminal) return;
+  terminals.delete(peer.id);
+  terminal.stopSessionWatch();
+  try { terminal.agentWs?.close(code); } catch { /* already closed */ }
+}
 
 // xterm default geometry; used as fallback when the client supplies missing/invalid cols/rows.
 const DEFAULT_COLS = 80;
@@ -34,22 +58,23 @@ export default defineWebSocketHandler({
     }
 
     const { authenticateWsUpgrade } = await import('../../../../src/lib/auth/ws-auth');
-    const user = await authenticateWsUpgrade(request);
-    if (!user) {
+    const auth = await authenticateWsUpgrade(request);
+    if (!auth) {
       throw Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     const { requireRole, ForbiddenError } = await import('../../../../src/lib/auth/require-role');
     try {
-      requireRole('admin', 'operator')(user);
+      requireRole(...TERMINAL_ROLES)(auth.user);
     } catch (err) {
       if (!(err instanceof ForbiddenError)) throw err;
       throw Response.json({ error: 'Insufficient permissions' }, { status: 403 });
     }
+    return { context: { session: auth.session } };
   },
 
   async open(peer: Peer) {
-    // Messages arriving before agentConnections.set() completes are dropped by the
+    // Messages arriving before the agent connection is open are dropped by the
     // message handler's readyState check. The async window here is the DB lookup +
     // JWT sign + agent WS handshake; client input before that is discarded.
     const url = new URL(peer.request.url);
@@ -64,8 +89,24 @@ export default defineWebSocketHandler({
     const cols = clampDim(url.searchParams.get('cols'), DEFAULT_COLS);
     const rows = clampDim(url.searchParams.get('rows'), DEFAULT_ROWS);
 
+    const terminal: OpenTerminal = { agentWs: null, stopSessionWatch: () => undefined };
+    terminals.set(peer.id, terminal);
+
     try {
       // Dynamic imports required: static imports break the client bundle with node:async_hooks errors.
+      const { sessionWatch } = await import('../../../../src/lib/auth/session-watch');
+      if (terminals.get(peer.id) !== terminal) return;
+      const { session } = peer.context;
+      if (session) {
+        terminal.stopSessionWatch = sessionWatch.watch(session, TERMINAL_ROLES, (cause) => {
+          endTerminal(peer, 1000);
+          // useContainerTerminal shows "Session ended" and a Reconnect button for codes 1000 and 1001. For every other code it shows the reason, without a button.
+          try {
+            if (cause === 'role-changed') peer.close(1008, ROLE_CHANGED_CLOSE_REASON);
+            else peer.close(1000, 'Session ended');
+          } catch { /* already closed */ }
+        });
+      }
       const { databaseConnectionManager } = await import('../../../../src/lib/clients/database-client');
       const { loadDatabaseConfig } = await import('../../../../src/lib/config/database-config');
       const { HostRepository } = await import('../../../../src/lib/database/repositories/host-repository');
@@ -74,6 +115,7 @@ export default defineWebSocketHandler({
       const managedHost = await hostRepo.findByName(host);
 
       if (!managedHost) {
+        endTerminal(peer, 1011);
         peer.close(1011, 'Unknown host');
         return;
       }
@@ -89,6 +131,7 @@ export default defineWebSocketHandler({
       const privateKey = await keypairs.getPrivateKeyForHost(host);
 
       if (!privateKey) {
+        endTerminal(peer, 1011);
         peer.close(1011, 'No agent keypair for host');
         return;
       }
@@ -106,9 +149,13 @@ export default defineWebSocketHandler({
         // The close reason is capped at 123 bytes, so it carries the recovery hint rather than the
         // host name the terminal pane and server log already show.
         console.error('[docker-exec-ws] no pinned TLS certificate for host:', host);
+        endTerminal(peer, 1011);
         try { peer.close(1011, MISSING_PIN_CLOSE_REASON); } catch { /* not open yet */ }
         return;
       }
+
+      // If the browser closed the terminal or the session ended during the lookups above, endTerminal() has already run, so a connection made now would stay open.
+      if (terminals.get(peer.id) !== terminal) return;
 
       // openAgentWebSocket is the sanctioned agent-socket seam: it pins the host's
       // TLS certificate for wss agent URLs (a raw WebSocket here fails the TLS
@@ -121,7 +168,7 @@ export default defineWebSocketHandler({
         { caCertPem },
       );
 
-      agentConnections.set(peer.id, agentWs);
+      terminal.agentWs = agentWs;
       agentWs.binaryType = 'arraybuffer';
 
       agentWs.onmessage = (event) => {
@@ -139,11 +186,13 @@ export default defineWebSocketHandler({
       };
 
       agentWs.onclose = (event) => {
-        agentConnections.delete(peer.id);
+        endTerminal(peer, 1000);
         try { peer.close(event.code || 1000, event.reason || ''); } catch { /* already closed */ }
       };
 
       agentWs.onerror = (ev: Event) => {
+        // endTerminal() may have closed this WebSocket while it was still connecting. That also fires an error event, but it is no agent failure to report.
+        if (terminals.get(peer.id) !== terminal) return;
         // Without this log the operator sees nothing for upstream failures
         // (DNS, connection refused, expired JWT, TLS handshake, agent crash);
         // the browser only sees a generic 1011 close.
@@ -153,21 +202,18 @@ export default defineWebSocketHandler({
           containerId,
           error: detail instanceof Error ? detail.message : String(detail ?? 'unknown'),
         });
-        agentConnections.delete(peer.id);
+        endTerminal(peer, 1011);
         try { peer.close(1011, 'Agent connection error'); } catch { /* already closed */ }
       };
     } catch (err) {
-      // If open() threw between agentConnections.set() and a later teardown,
-      // the map entry would leak. Delete here so retries on the same peer.id
-      // don't hit a stale WebSocket reference.
-      agentConnections.delete(peer.id);
+      endTerminal(peer, 1011);
       console.error('[docker-exec-ws] open error:', err instanceof Error ? err.message : String(err));
       try { peer.close(1011, 'Internal error'); } catch { /* already closed */ }
     }
   },
 
   message(peer: Peer, message) {
-    const agentWs = agentConnections.get(peer.id);
+    const agentWs = terminals.get(peer.id)?.agentWs;
     if (!agentWs || agentWs.readyState !== WebSocket.OPEN) return;
     // rawData may be ArrayBuffer, Buffer, or null depending on binaryType and crossws adapter.
     const raw = (message as { rawData?: ArrayBuffer | Buffer | null }).rawData ?? message.text();
@@ -182,19 +228,11 @@ export default defineWebSocketHandler({
   },
 
   close(peer: Peer) {
-    const agentWs = agentConnections.get(peer.id);
-    if (agentWs) {
-      agentConnections.delete(peer.id);
-      try { agentWs.close(1000); } catch { /* already closed */ }
-    }
+    endTerminal(peer, 1000);
   },
 
   error(peer: Peer, err?: WSError) {
     console.error('[docker-exec-ws] peer error:', { peerId: peer.id, error: err?.message ?? '(no error)' });
-    const agentWs = agentConnections.get(peer.id);
-    if (agentWs) {
-      agentConnections.delete(peer.id);
-      try { agentWs.close(1011); } catch { /* already closed */ }
-    }
+    endTerminal(peer, 1011);
   },
 });

@@ -2,6 +2,7 @@ import type Dockerode from 'dockerode';
 import { inspectWithTimeout } from '../lib/agent-image';
 import { routeErrorBody } from '../lib/error-body';
 import type { AgentContainerControlResponse, AgentSelfRestartResponse } from '../types';
+import { agentEnv } from '../env';
 
 type DockerodeError = { statusCode?: number; message?: string };
 
@@ -43,7 +44,7 @@ export function handleContainerStop(docker: Dockerode, containerId: string, _req
 }
 
 async function isOwnContainer(docker: Dockerode, containerId: string): Promise<boolean> {
-  const ownName = process.env.AGENT_CONTAINER_NAME ?? 'hlm-agent';
+  const ownName = agentEnv.AGENT_CONTAINER_NAME;
   if (containerId === ownName) return true;
   try {
     return (await inspectWithTimeout(docker, ownName)).Id === containerId;

@@ -659,59 +659,97 @@ describe('DeployPipeline', () => {
       expect(deployCall[0].envContent).toContain("API_TOKEN='secret-value'");
     });
 
-    it('sanitizes newlines in secret values when building env content', async () => {
-      const composeWithVars = 'services:\n  app:\n    environment:\n      - KEY=${PEM_KEY}';
-      const requestWithVars = { ...testRequest, composeContent: composeWithVars };
+    describe('env content', () => {
+      async function envContentFor(composeContent: string, stored: Record<string, string>, envContent = ''): Promise<string> {
+        const agent = createMockAgentClient(true);
+        pipeline = new DeployPipeline({
+          deployRepo: deployRepo as unknown as DeployRepository,
+          hostsRepo: hostsRepo as unknown as HostRepository,
+          agentClientFactory: mock().mockReturnValue(agent),
+          secretResolver: {
+            resolve: async (_stack, names) => Object.fromEntries(names.filter((name) => name in stored).map((name) => [name, stored[name]])),
+          },
+          tokenResolver: async () => async () => 'mock-jwt',
+          stackRepoWriter: createMockStackRepoWriter(),
+        });
+        await pipeline.execute({ ...testRequest, action: 'deploy', composeContent, envContent });
+        return (agent.deploy as ReturnType<typeof mock<AgentClient['deploy']>>).mock.calls[0][0].envContent;
+      }
 
-      const resolver: SecretResolver = {
-        resolve: mock().mockResolvedValue({ PEM_KEY: 'line1\nline2\rline3' }),
-      };
-      const mockAgent = createMockAgentClient(true);
-      const capturedFactory = mock().mockReturnValue(mockAgent);
-      pipeline = new DeployPipeline({
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory: capturedFactory,
-        secretResolver: resolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
+      it.each([
+        ['an apostrophe', "it's", `V="it's"`],
+        ['a double quote', 'a"b', `V='a"b'`],
+        ['a backtick', 'a`b`', "V='a`b`'"],
+        ['a hash', 'a #b', "V='a #b'"],
+        ['dollar signs', '$NAME ${NAME} $$', "V='$NAME ${NAME} $$'"],
+        ['a backslash at the end', 'end\\', String.raw`V="end\\"`],
+        ['a typed \\n', String.raw`a\nb`, String.raw`V='a\nb'`],
+        ['spaces at both ends', '  a  ', "V='  a  '"],
+        ['nothing', '', "V=''"],
+        ['several lines', 'a\nb\r\nc\n', String.raw`V="a\nb\r\nc\n"`],
+        ['a NUL, which no environment can hold', 'a\0b', "V='ab'"],
+        ['an apostrophe and characters that need escaping', `'$"\\`, String.raw`V="'\$\"\\"`],
+      ])('writes a value with %s so that Compose reads it back unchanged', async (_what, value, line) => {
+        expect(await envContentFor('image: ${V}', { V: value })).toBe(line);
       });
 
-      await pipeline.execute(requestWithVars);
-      const deployCall = (mockAgent.deploy as ReturnType<typeof mock>).mock.calls[0] as [any];
-      expect(deployCall[0].envContent).toBe("PEM_KEY='line1line2line3'");
+      it('passes on $NAME and names listed without a value', async () => {
+        const compose = 'services:\n  a:\n    image: $BARE\n    environment:\n      - LISTED\n  b:\n    environment:\n      MAPPED:';
+        expect(await envContentFor(compose, { BARE: 'b', LISTED: 'l', MAPPED: 'm', UNUSED: 'u' }))
+          .toBe("BARE='b'\nLISTED='l'\nMAPPED='m'");
+      });
+
+      it.each([
+        ['listed without a value', 'services:\n  a:\n    environment:\n      - V'],
+        ['written as $V', 'image: $V'],
+        ['only inside the default of another', 'image: ${A:-${V-dflt}}'],
+        ['listed and written as $V', 'services:\n  a:\n    image: $V\n    environment:\n      - V'],
+      ])('leaves out an empty value of a name that is %s', async (_what, compose) => {
+        expect(await envContentFor(compose, { V: '' })).toBe('');
+      });
+
+      it('keeps an empty value of a name that is listed and also written as ${NAME}', async () => {
+        const compose = 'services:\n  a:\n    image: ${V?missing}\n    environment:\n      - V';
+        expect(await envContentFor(compose, { V: '' })).toBe("V=''");
+      });
+
+      it('passes on the stored value of $${NAME}, which a service with env_file: .env may read', async () => {
+        const compose = 'services:\n  a:\n    env_file: .env\n    command: echo $${V}';
+        expect(await envContentFor(compose, { V: 'v' })).toBe("V='v'");
+        expect(await envContentFor(compose, {})).toBe('');
+      });
+
+      it('puts env content of the request last, so that it wins over a stored value', async () => {
+        expect(await envContentFor('image: ${V}', { V: 'stored' }, "V='given'")).toBe(`V='stored'\nV='given'`);
+      });
     });
 
-    it('strips outer quotes from existing env values even when followed by CR', async () => {
-      // FOO="bar"\r (windows line ending or stray CR after a quoted value).
-      // The quote check must ignore trailing CR/LF so the outer quotes get stripped,
-      // otherwise we'd end up with FOO='"bar"' (double-quoted) in the rendered env.
-      // Compose must reference a variable so the pipeline routes through buildEnvContent.
-      const composeWithVars = 'services:\n  app:\n    environment:\n      - TOKEN=${API_TOKEN}';
-      const requestWithEnv = {
-        ...testRequest,
-        composeContent: composeWithVars,
-        envContent: 'FOO="bar"\r\nBAZ=qux',
-      };
-      const resolver: SecretResolver = {
-        resolve: mock().mockResolvedValue({ API_TOKEN: 'tok' }),
-      };
-      const mockAgent = createMockAgentClient(true);
-      const capturedFactory = mock().mockReturnValue(mockAgent);
+    it('keeps a value out of the log and the recorded failure when the dispatch fails', async () => {
+      const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+      const agent = createMockAgentClient(true);
+      agent.deploy = mock().mockRejectedValue(new Error('agent unreachable'));
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory: capturedFactory,
-        secretResolver: resolver,
+        agentClientFactory: mock().mockReturnValue(agent),
+        secretResolver: { resolve: async () => ({ V: "it's-secret" }) },
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
       });
-
-      await pipeline.execute(requestWithEnv);
-      const deployCall = (mockAgent.deploy as ReturnType<typeof mock>).mock.calls[0] as [any];
-      expect(deployCall[0].envContent).toContain("FOO='bar'");
-      expect(deployCall[0].envContent).not.toContain('FOO=\'"bar"\'');
-      expect(deployCall[0].envContent).toContain("BAZ='qux'");
+      try {
+        const result = await pipeline.execute({ ...testRequest, action: 'deploy', composeContent: 'image: ${V}', envContent: '' });
+        expect(result.status).toBe('failed');
+        const written = JSON.stringify([
+          result,
+          consoleError.mock.calls.map((call) => call.map(String)),
+          (deployRepo.updateStatus as ReturnType<typeof mock>).mock.calls,
+          (deployRepo.notifyStackChange as ReturnType<typeof mock>).mock.calls,
+        ]);
+        expect(written).toContain('agent unreachable');
+        expect(written).not.toContain('secret');
+      } finally {
+        consoleError.mockRestore();
+      }
     });
 
     it('drains the queued push after a successful deploy', async () => {
@@ -1391,8 +1429,8 @@ describe('DeployPipeline', () => {
       expect(onUpdateSuccess).toHaveBeenCalledWith('plex', 'homeserver', expect.any(Number));
     });
 
-    it('fires onDeploySuccess for deploy and teardown actions but not for updates', async () => {
-      const onDeploySuccess = mock();
+    it('schedules no post-update check after a deploy or a teardown', async () => {
+      const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1401,22 +1439,18 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
       await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
+      await pipeline.execute({ ...testUpdateRequest, action: 'teardown' });
       await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
-      expect(onDeploySuccess).toHaveBeenCalledWith('plex', 'homeserver');
-
-      await pipeline.execute(testUpdateRequest);
-      await drainDetached();
-      expect(onDeploySuccess).toHaveBeenCalledTimes(1);
+      expect(onUpdateSuccess).not.toHaveBeenCalled();
     });
 
-    it('does not fire onDeploySuccess when the deploy fails', async () => {
-      const onDeploySuccess = mock();
-      agentClientFactory = mock().mockReturnValue(createMockAgentClient(false));
+    it('keeps an update succeeded when its post-update check cannot be scheduled', async () => {
+      const errSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const onUpdateSuccess = mock(() => { throw new Error('no timer'); });
       pipeline = new DeployPipeline({
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
@@ -1425,12 +1459,17 @@ describe('DeployPipeline', () => {
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
         runDetached: detachCollector(),
-        onDeploySuccess,
+        onUpdateSuccess,
       });
 
-      await pipeline.execute({ ...testUpdateRequest, action: 'deploy' });
-      await drainDetached();
-      expect(onDeploySuccess).not.toHaveBeenCalled();
+      try {
+        await pipeline.execute(testUpdateRequest);
+        await drainDetached();
+        expect(onUpdateSuccess).toHaveBeenCalledTimes(1);
+        expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(1, 'succeeded', expect.any(String));
+      } finally {
+        errSpy.mockRestore();
+      }
     });
 
     it('does not schedule a post-update check when the update fails', async () => {
