@@ -470,7 +470,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
               <ComposeEditorLoader stackName={stackName} />
             )}
             {panel === 'secrets' && (
-              <VariablesPanel stackName={stackName} composeVariables={composeVars} />
+              <VariablesPanel stackName={stackName} composeVariables={composeVars} envNames={detail.envNames} />
             )}
             {panel === 'containers' && (
               <StackContainersPanel

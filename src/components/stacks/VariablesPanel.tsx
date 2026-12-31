@@ -15,6 +15,7 @@ import { secretFieldName, type StackFormValues } from '@/components/stacks/stack
 interface VariablesPanelProps {
   stackName: string;
   composeVariables: string[];
+  envNames: string[];
 }
 
 const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';
@@ -25,11 +26,11 @@ const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';
  * commits all edited values at once. The values are held in the shared stack
  * form, so edits persist across tab switches and feed the unsaved-changes guard.
  */
-export default function VariablesPanel({ stackName, composeVariables }: Readonly<VariablesPanelProps>) {
+export default function VariablesPanel({ stackName, composeVariables, envNames }: Readonly<VariablesPanelProps>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const form = useFormContext<StackFormValues>();
-  const composeSet = useMemo(() => new Set(composeVariables), [composeVariables]);
+  const usedNames = useMemo(() => new Set(envNames), [envNames]);
   const [revealed, setRevealed] = useState(false);
 
   const { data, isLoading, isError } = useQuery({
@@ -169,7 +170,7 @@ export default function VariablesPanel({ stackName, composeVariables }: Readonly
             key={name}
             stackName={stackName}
             varName={name}
-            isReferenced={composeSet.has(name)}
+            isReferenced={usedNames.has(name)}
             revealed={revealed}
             onDeleted={() => handleDeleted(name)}
           />
