@@ -53,11 +53,11 @@ This runs the seeder again and replaces the links in `data/dev-oidc-logins.txt`.
 bun run dev:local:wipe
 ```
 
-This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid3-data`). The next `dev:local:up` will re-seed from scratch.
+This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid3-data`). It keeps an [old volume of Pocket ID 2](#updating-from-pocket-id-2). The next `dev:local:up` will re-seed from scratch.
 
 ## Updating from Pocket ID 2
 
-This setup used Pocket ID 2 before. If you ran it then, run `bun run dev:local:up` once after you pull the change. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Your stacks, hosts and stats stay. This is different:
+This setup used Pocket ID 2 before. If you ran it then, run `bun run dev:local:up` once after you pull the change. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Your stacks, hosts and stats stay. These things change:
 
 - The test users have new IDs, so the app treats them as new users. Their display settings start from the defaults, and the old users stay in the list under **Settings**.
 - Passkeys that you added are gone. Sign in with the new links in `data/dev-oidc-logins.txt`.

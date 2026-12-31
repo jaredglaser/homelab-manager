@@ -53,7 +53,8 @@ async function runOidcLogin(
 
   await page.goto(`${oidc.issuerUrl}/lc/${token}`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  // Without this answer, Pocket ID can sign the user out again right after the first sign-in to the app.
+  // Pocket ID signs out a user who did not choose this and signs in to the app less than a second after signing in to Pocket ID.
+  // It keeps the choice only once this request is answered.
   const kept = page.waitForResponse((r) => r.url().endsWith('/api/sessions/current/remember'));
   await page.getByRole('button', { name: 'Stay signed in', exact: true }).click();
   await kept;

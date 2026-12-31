@@ -93,7 +93,7 @@ To sign in:
 2. Press **Sign in**. Pocket ID asks if you want to stay signed in. Either answer works here.
 3. Pocket ID offers to add a passkey. Press **Skip for now**, and again in the dialog that opens.
 4. Open http://localhost:3000 and press **Sign in**.
-5. Allow Pocket ID to share your data with the app.
+5. Pocket ID lists the data that the app gets. Press **Continue to Homelab Manager (dev)**.
 
 Each link works only once. To get new links, run `bun run dev:local:seed`.
 
