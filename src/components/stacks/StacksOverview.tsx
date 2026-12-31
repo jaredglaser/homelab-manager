@@ -59,6 +59,7 @@ export default function StacksOverview({ stacks, hosts }: Readonly<StacksOvervie
       createStack({ data: input }),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
+      queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
       setDialogOpen(false)
       navigate({ to: '/stacks/$stackName', params: { stackName: variables.stackName } })
     },

@@ -10,10 +10,9 @@ import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTI
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { muxConnection } from '@/lib/mux/mux-connection';
 import type { AuthUser } from '@/lib/auth/types';
-import { STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import type { StackDetail, StackDeployRecord, DeployStatus, StackDriftItem, StackDriftReport } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
-import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
+import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
 import { queryClient } from '@/lib/query-client';
 

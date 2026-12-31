@@ -217,7 +217,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const scannedDrift = canWrite
     ? driftReport?.items.find((item) => item.host === detail.host && item.stack === detail.name)
     : undefined
-  // This page only opens for a stack in the repo, so `untracked` comes from a scan made before the stack was added.
+  // This page only opens for a stack in the repo, so `untracked` comes from a scan made before the stack was added or moved to this host.
   const driftItem = scannedDrift?.kind === 'untracked' ? undefined : scannedDrift
 
   function invalidateDeployAndStacks() {
