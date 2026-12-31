@@ -30,5 +30,5 @@ export function poolProblemMessage(pool: string, host: string, state: ZfsDeviceS
   if (state.raw === 'DEGRADED') {
     return `${pool} on ${host} is degraded. A device has failed or is missing, so the pool has lost redundancy. Your data is still readable.`;
   }
-  return `${pool} on ${host} is faulted. Data on this pool may be unavailable.`;
+  return `${pool} on ${host} is ${state.label.toLowerCase()}. Data on this pool may be unavailable.`;
 }
