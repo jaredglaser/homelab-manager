@@ -12,6 +12,12 @@ jobs:
   release-pr:
     name: Maintain the Release PR
     runs-on: ubuntu-latest
+    # Right after a release PR is merged, release-please needs the new tag to
+    # know where the release ended. Without the tag it counts the whole history
+    # again and opens a wrong release PR. A failed tag job therefore stops this
+    # job. A manual run skips the tag job, and this job still runs.
+    needs: [tag]
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     # Serialize release-PR maintenance so rapid pushes never race to open
     # duplicate release PRs. The tag job keeps no group: a canceled run there
     # would lose a release.
