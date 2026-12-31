@@ -362,8 +362,8 @@ export async function createStackInRepo(
   const managedHost = await hostsRepo.findByName(host);
   if (!managedHost) throw new Error(`Host "${host}" not found in managed_hosts`);
 
-  const commitSha = await commitToStacksRepository((existingFiles) => {
-    const manifestContent = existingFiles.get(MANIFEST);
+  const commitSha = await commitToStacksRepository(async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
 
     if (manifest.stacks[stackName]) {
@@ -709,6 +709,7 @@ async function captureAgentCompose(
       files: [{ path: driftRecoveryPath(host, stack, capturedAt), content: composeContent }],
       message: `Archive ${host}/${stack} compose before ${resolution} of ${kind} drift (${capturedAt})`,
       author: SYSTEM_AUTHOR,
+      action: 'archive',
     }));
   } catch (err) {
     if (isStacksRepositoryMissing(err)) throw err;
@@ -729,8 +730,8 @@ async function adoptAgentCompose(
 ): Promise<string> {
   const { composeContent } = await agent.getStackCompose(stack);
 
-  return commitToStacksRepository((existingFiles) => {
-    const manifestContent = existingFiles.get(MANIFEST);
+  return commitToStacksRepository(async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
     manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };
 
