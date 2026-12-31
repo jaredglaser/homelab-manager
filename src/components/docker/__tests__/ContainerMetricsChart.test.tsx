@@ -61,6 +61,11 @@ describe('ContainerMetricsChart time axis', () => {
     expect(axisLabel(false, time, 10_000)).toBe('23:05:09');
   });
 
+  it('leaves out a time label once it is past the left end of the plot', () => {
+    expect(axisLabel(false, time, 295_000)).toBe('23:05:09');
+    expect(axisLabel(false, time, 305_000)).toBe('');
+  });
+
   it('gives the slide the place where the plot ends, and keeps it there', () => {
     axisLabel(false, time);
     const grid = option.grid as GridComponentOption;

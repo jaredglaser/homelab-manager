@@ -86,12 +86,13 @@ const GRID = {
 };
 const TIME_LABEL_FONT_SIZE = 11;
 
-/** Whether a time label at `value` fits between its place on the axis and the right edge of the chart. */
-function fitsAtRightEdge(label: string, value: number, spanMs: number, chartWidthPx: number): boolean {
+/** Whether a time label at `value` would be whole: not cut off by the right edge, and not past the left end of the plot. */
+function isWholeTimeLabel(label: string, value: number, spanMs: number, chartWidthPx: number): boolean {
   const averageCharacterWidthPx = 0.55 * TIME_LABEL_FONT_SIZE;
   const plotWidthPx = chartWidthPx - GRID.left - GRID.right;
-  const roomPx = GRID.right + ((Date.now() - value) / spanMs) * plotWidthPx;
-  return roomPx >= (label.length * averageCharacterWidthPx) / 2;
+  const fromPlotEndPx = ((Date.now() - value) / spanMs) * plotWidthPx;
+  const fitsOnTheRight = GRID.right + fromPlotEndPx >= (label.length * averageCharacterWidthPx) / 2;
+  return fitsOnTheRight && fromPlotEndPx <= plotWidthPx - SLIDE_OVERSCAN_PX;
 }
 
 function buildOption(
@@ -185,7 +186,7 @@ function buildOption(
         hideOverlap: true,
         formatter: (value: number) => {
           const label = new Date(value).toLocaleTimeString([], timeFormatOpts);
-          return fitsAtRightEdge(label, value, spanMs, chartWidthPx()) ? label : '';
+          return isWholeTimeLabel(label, value, spanMs, chartWidthPx()) ? label : '';
         },
       },
       splitLine: { show: false },
