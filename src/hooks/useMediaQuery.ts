@@ -38,6 +38,11 @@ export function useIsMobile(): boolean {
   return useMediaQuery(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
 }
 
+/** Matches the `phone:` variant in App.css. */
+export function useIsPhone(): boolean {
+  return useMediaQuery('(width < 40rem) or (height < 30rem)');
+}
+
 /** True below the `md` breakpoint: the header tab bar is collapsed into the drawer. */
 export function useIsCompactNav(): boolean {
   return useMediaQuery(`(max-width: ${NAV_BREAKPOINT - 1}px)`);

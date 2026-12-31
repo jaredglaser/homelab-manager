@@ -8,6 +8,12 @@
    the inline script in __root.tsx and toggled at runtime by useColorMode. */
 @custom-variant dark (&:where([data-color-scheme="dark"], [data-color-scheme="dark"] *));
 
+/* A phone, and "sideways" when it is held that way. A computer window as small as a phone counts too. */
+@custom-variant phone (@media (width < 40rem) or (height < 30rem));
+@custom-variant sideways (@media (width >= 36rem) and (height < 30rem));
+/* The on-screen keyboard is open, see useKeyboardAttribute. */
+@custom-variant typing (&:where([data-keyboard-open] *));
+
 html {
   scrollbar-gutter: auto;
 }

@@ -51,10 +51,10 @@ export default function Header({ user }: Readonly<{ user?: AuthUser | null }>) {
   }, [])
 
   return (
-    <header className="sticky top-0 z-50 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pointer-events-none sm:px-4 sm:pt-3">
+    <header className="sticky top-0 z-50 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 pointer-events-none sm:px-4 sm:pt-3 sideways:pt-1 sideways:pb-1 typing:hidden">
       <nav
         aria-label="Main navigation"
-        className="flex items-center min-w-0 rounded-2xl px-1.5 py-1 pointer-events-auto backdrop-blur-xl bg-card/75 border border-border/30 shadow-header sm:px-3"
+        className="flex items-center min-w-0 rounded-2xl px-1.5 py-1 pointer-events-auto backdrop-blur-xl bg-card/75 border border-border/30 shadow-header sm:px-3 sideways:py-0"
       >
         {isCompactNav ? (
           <MobileNav />

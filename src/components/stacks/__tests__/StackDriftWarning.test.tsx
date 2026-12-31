@@ -11,6 +11,7 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
   resolveDrift: mockResolveDrift,
 }));
 
+const { NoticeToggle } = await import('@/components/ui/minimizable-notice');
 const { default: StackDriftWarning } = await import('@/components/stacks/StackDriftWarning');
 
 type Item = ComponentProps<typeof StackDriftWarning>['item'];
@@ -42,9 +43,9 @@ function createWrapper() {
   return { Wrapper, queryClient };
 }
 
-function renderWarning(item: Item = contentItem) {
+function renderWarning(item: Item = contentItem, stackId = 'alpha/plex') {
   const { Wrapper, queryClient } = createWrapper();
-  return { ...render(<StackDriftWarning item={item} />, { wrapper: Wrapper }), queryClient };
+  return { ...render(<StackDriftWarning stackId={stackId} item={item} header={<NoticeToggle />} />, { wrapper: Wrapper }), queryClient };
 }
 
 describe('StackDriftWarning', () => {
@@ -58,10 +59,20 @@ describe('StackDriftWarning', () => {
 
   it('renders the allowed resolutions for the drift kind', () => {
     renderWarning();
-    expect(screen.getAllByRole('button').map((btn) => btn.textContent)).toEqual([
+    expect(screen.getAllByRole('button').map((btn) => btn.textContent).filter(Boolean)).toEqual([
       'Redeploy repo version',
       'Adopt host version',
     ]);
+  });
+
+  it('stays minimized to its icon until the problem changes', () => {
+    const { rerender } = renderWarning(contentItem, 'alpha/minimized');
+    const icon = screen.getByRole('button', { name: /^The compose file on alpha/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(icon.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(icon);
+    rerender(<StackDriftWarning stackId="alpha/minimized" item={{ ...contentItem, agentComposeHash: 'edited again' }} header={<NoticeToggle />} />);
+    expect(icon.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('requires confirmation naming the host, stack and what is overwritten', async () => {

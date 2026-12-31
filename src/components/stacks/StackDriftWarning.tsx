@@ -1,11 +1,16 @@
-import { Alert, AlertTitle } from '@/components/ui/alert';
+import type { ReactNode } from 'react';
 import StackDriftActions from '@/components/stacks/StackDriftActions';
+import { MinimizableNotice, NoticePanel } from '@/components/ui/minimizable-notice';
+import { useMinimizedNotice } from '@/hooks/useMinimizedNotice';
 import type { StackDriftItem } from '@/types/stacks';
 
 type RepoStackDriftItem = Exclude<StackDriftItem, { kind: 'untracked' }>;
 
 interface StackDriftWarningProps {
-  item: RepoStackDriftItem;
+  stackId: string;
+  item: RepoStackDriftItem | undefined;
+  /** The page header, which holds the NoticeToggle. */
+  header: ReactNode;
 }
 
 function describeDrift(item: RepoStackDriftItem): string {
@@ -17,13 +22,24 @@ function describeDrift(item: RepoStackDriftItem): string {
   }
 }
 
-export default function StackDriftWarning({ item }: StackDriftWarningProps) {
+/** Changes when either side's compose file changes, so an edit on the host opens a minimized warning again. */
+function driftProblem(item: RepoStackDriftItem): string {
+  return [item.kind, item.repoComposeHash, item.kind === 'content' ? item.agentComposeHash : ''].join(':');
+}
+
+export default function StackDriftWarning({ stackId, item, header }: Readonly<StackDriftWarningProps>) {
+  const minimizedNotice = useMinimizedNotice(`stack-drift/${stackId}`, item ? driftProblem(item) : '');
   return (
-    <Alert variant="warning" className="block">
-      <div className="flex flex-col gap-3">
-        <AlertTitle className="line-clamp-none">{describeDrift(item)}</AlertTitle>
-        <StackDriftActions item={item} />
-      </div>
-    </Alert>
+    <MinimizableNotice
+      notice={item ? { ...minimizedNotice, variant: 'warning', title: describeDrift(item) } : null}
+      className="sideways:contents"
+    >
+      {header}
+      {item && (
+        <NoticePanel className="sideways:col-span-full sideways:row-start-2 typing:hidden">
+          <StackDriftActions item={item} />
+        </NoticePanel>
+      )}
+    </MinimizableNotice>
   );
 }
