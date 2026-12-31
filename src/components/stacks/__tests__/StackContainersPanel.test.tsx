@@ -676,55 +676,37 @@ describe('StackContainersPanel', () => {
     expect(screen.getByRole('button', { name: 'Check for updates' })).toHaveProperty('disabled', true);
   });
 
-  it.each([
-    { updateAvailable: [false, true, null], message: 'Checked 3 images. Update available for 1.' },
-    { updateAvailable: [false, null, false], message: 'Checked 3 images. No updates found.' },
-    { updateAvailable: [true], message: 'Checked 1 image. Update available for 1.' },
-  ])('says "$message" after a check, matching the update icons', async ({ updateAvailable, message }) => {
-    const summaries = updateAvailable.map((available, i): ImageUpdateSummary => ({
-      image: `app-${i}:1`,
-      currentTag: '1',
-      latestMatchingTag: null,
-      latestOverallTag: null,
-      updateAvailable: available,
-      sourceRepo: null,
-      error: null,
-    }));
+  const CHECKED = { currentTag: '1', latestMatchingTag: null, latestOverallTag: null, sourceRepo: null, error: null };
+  const upToDate: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: false };
+  const outdated: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: true };
+  const failure: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: null, error: 'Docker Hub returned 404' };
+  const skipped: ImageUpdateSummary = { ...CHECKED, image: 'homemade:1', updateAvailable: null, notFromRegistry: true };
+
+  it.each<{ summaries: ImageUpdateSummary[]; message: string }>([
+    { summaries: [upToDate, upToDate], message: 'Checked 2 images. No updates found.' },
+    { summaries: [outdated], message: 'Checked 1 image. Update available for 1.' },
+    { summaries: [upToDate, upToDate, skipped], message: 'Checked 2 images. No updates found. Skipped 1 that did not come from a registry.' },
+    { summaries: [upToDate, outdated, skipped], message: 'Checked 2 images. Update available for 1. Skipped 1 that did not come from a registry.' },
+    { summaries: [upToDate, skipped, skipped], message: 'Checked 1 image. No updates found. Skipped 2 that did not come from a registry.' },
+    { summaries: [skipped, skipped], message: 'Nothing to check. This stack has no images from a registry.' },
+    { summaries: [upToDate, outdated, failure], message: 'Checked 2 images. 1 could not be checked.' },
+    { summaries: [upToDate, failure, failure, skipped], message: 'Checked 1 image. 2 could not be checked. Skipped 1 that did not come from a registry.' },
+  ])('says "$message" after a check, matching the update icons', async ({ summaries: checks, message }) => {
+    const summaries = checks.map((summary, i) => ({ ...summary, image: `app-${i}:1` }));
+    const failed = summaries.filter((summary) => summary.error !== null).length;
+    const checked = summaries.filter((summary) => summary.error === null && !summary.notFromRegistry).length;
     mockGetImageUpdateInfo.mockResolvedValue(summaries);
-    mockCheckImageUpdates.mockResolvedValue({ summaries, checked: summaries.length, failed: 0 });
-    renderPanel({ ...defaultProps, containers: summaries.map(({ image }, i) => ({ ...mockContainers[0], id: `c${i}`, image })) });
+    mockCheckImageUpdates.mockResolvedValue({ summaries, checked, failed });
+    renderPanel({ ...defaultProps, host: 'nas01', containers: summaries.map(({ image }, i) => ({ ...mockContainers[0], id: `c${i}`, image })) });
 
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
 
-    await waitFor(() => expect(mockToastSuccess.mock.calls).toEqual([[message]]));
-    expect(mockCheckImageUpdates.mock.calls).toEqual([[{ data: { stack: 'plex', host: 'server1' } }]]);
-    const icons = updateAvailable.filter((available) => available === true).length;
+    const [shown, other] = failed > 0 ? [mockToastWarning, mockToastSuccess] : [mockToastSuccess, mockToastWarning];
+    await waitFor(() => expect(shown.mock.calls).toEqual([[message]]));
+    expect(other).not.toHaveBeenCalled();
+    expect(mockCheckImageUpdates.mock.calls).toEqual([[{ data: { stack: 'plex', host: 'nas01' } }]]);
+    const icons = summaries.filter((summary) => summary.updateAvailable === true).length;
     expect(screen.queryAllByRole('button', { name: 'Update available' })).toHaveLength(icons);
-  });
-
-  it('shows a warning toast when some images fail the check and keeps last known state', async () => {
-    mockCheckImageUpdates.mockImplementation(async () => ({
-      summaries: [],
-      checked: 2,
-      failed: 1,
-    }));
-    renderPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
-    expect(mockToastWarning.mock.calls[0][0]).toBe('Checked 2 images. 1 failed and keeps its last known state.');
-    expect(mockToastSuccess).not.toHaveBeenCalled();
-  });
-
-  it('reports plural failure grammar for multiple failed images', async () => {
-    mockCheckImageUpdates.mockImplementation(async () => ({
-      summaries: [],
-      checked: 3,
-      failed: 2,
-    }));
-    renderPanel();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    await waitFor(() => expect(mockToastWarning).toHaveBeenCalledTimes(1));
-    expect(mockToastWarning.mock.calls[0][0]).toBe('Checked 3 images. 2 failed and keep their last known state.');
   });
 
   it('shows an error toast when the check request fails', async () => {
