@@ -16,7 +16,7 @@ Run the commands in the app's directory.
    cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
    ```
 
-4. Download the new compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If that version is not on the releases page yet, wait until it is there. If `.env` sets `HLM_IMAGE_TAG`, use the file of that tag instead, see [Image tags](../README.md#image-tags).
+4. Download the new compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If that version is not on the releases page yet, wait until it is there. If `.env` sets `HLM_IMAGE_TAG`, that line decides the version: with `0.4` you only get the patches of 0.4. Change it to the version you want and use the compose file of that version, see [Image tags](../README.md#image-tags).
 5. If you changed the old compose file, make the same changes in the new one.
 6. Start the new version.
 
