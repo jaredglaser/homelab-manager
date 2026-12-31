@@ -157,13 +157,13 @@ services:
 
   # Pocket ID OIDC provider (oidc profile)
   pocket-id:
-    image: ghcr.io/pocket-id/pocket-id:v2
+    image: ghcr.io/pocket-id/pocket-id:v3
     container_name: hlm-pocket-id
     restart: unless-stopped
     ports:
       - "127.0.0.1:1411:1411"
     volumes:
-      - pocketid-data:/app/data
+      - pocketid3-data:/app/data
     environment:
       APP_URL: "http://localhost:1411"
       ENCRYPTION_KEY: "${POCKET_ID_ENCRYPTION_KEY}"
@@ -171,7 +171,7 @@ services:
       DISABLE_RATE_LIMITING: "true"
       ANALYTICS_DISABLED: "true"
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:1411/healthz"]
+      test: ["CMD", "/app/pocket-id", "healthcheck"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -210,7 +210,7 @@ volumes:
   node_modules:
   pgdata-local:
   agent-stacks-local:
-  pocketid-data:
+  pocketid3-data:
 
 networks:
   homelab-network:

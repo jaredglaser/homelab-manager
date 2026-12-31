@@ -11,7 +11,7 @@ let checkout: string;
 let pocketId: Server;
 let clientExists: boolean;
 let secretsCreated: number;
-let knownSecrets: { prefix: string }[];
+let knownSecrets: { id: string; prefix: string }[];
 let tokensFail: boolean;
 
 beforeEach(async () => {
@@ -23,12 +23,18 @@ beforeEach(async () => {
   pocketId = createServer((request, response) => {
     const route = `${request.method} ${request.url}`;
     let body: object = { id: 'some-id', data: [] };
-    if (route === 'GET /api/oidc/clients' && clientExists) body = { data: [{ id: 'homelab-manager-dev' }] };
-    if (route === 'POST /api/oidc/clients') clientExists = true;
-    if (route === 'GET /api/oidc/clients/homelab-manager-dev') body = { credentials: { secrets: knownSecrets } };
-    if (route.endsWith('/secrets')) {
+    if (!request.url?.startsWith('/api/admin/')) response.statusCode = 404;
+    if (route === 'GET /api/admin/clients' && clientExists) body = { data: [{ id: 'homelab-manager-dev' }] };
+    if (route === 'POST /api/admin/clients') clientExists = true;
+    if (route === 'GET /api/admin/clients/homelab-manager-dev') body = { credentials: { secrets: knownSecrets } };
+    if (route === 'GET /api/admin/clients/homelab-manager-dev/secrets') body = knownSecrets;
+    if (route.startsWith('DELETE /api/admin/clients/homelab-manager-dev/secrets/')) {
+      knownSecrets = knownSecrets.filter(({ id }) => !route.endsWith(`/${id}`));
+    }
+    if (route === 'POST /api/admin/clients/homelab-manager-dev/secrets') {
+      if (knownSecrets.length >= 20) response.statusCode = 400;
       const secret = `pid_cs_${++secretsCreated}-secret`;
-      knownSecrets.push({ prefix: secret.slice(0, 11) });
+      knownSecrets.push({ id: `id-${secretsCreated}`, prefix: secret.slice(0, 11) });
       body = { id: 'some-id', secret };
     }
     if (route.endsWith('/one-time-access-token')) {
@@ -87,9 +93,17 @@ describe.skipIf(process.platform !== 'linux')('seed-pocketid.sh', () => {
 
   test('replaces a saved secret that Pocket ID no longer knows', async () => {
     expect((await seed()).exitCode).toBe(0);
-    knownSecrets = [{ prefix: 'pid_cs_else' }];
+    knownSecrets = [{ id: 'else', prefix: 'pid_cs_else' }];
     expect((await seed()).exitCode).toBe(0);
     expect(savedSecret()).toBe('pid_cs_2-secret');
+  });
+
+  test('deletes only the oldest secret when Pocket ID keeps no more', async () => {
+    clientExists = true;
+    knownSecrets = Array.from({ length: 20 }, (_, i) => ({ id: `old-${i}`, prefix: `pid_cs_old${i}` }));
+    expect((await seed()).exitCode).toBe(0);
+    expect(savedSecret()).toBe('pid_cs_1-secret');
+    expect(knownSecrets.map(({ id }) => id)).toEqual([...Array.from({ length: 19 }, (_, i) => `old-${i + 1}`), 'id-1']);
   });
 
   test('reports a refused request, and the next run completes', async () => {

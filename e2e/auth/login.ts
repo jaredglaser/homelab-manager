@@ -31,7 +31,7 @@ function apiKey(): string {
 
 async function mintOneTimeToken(oidc: OidcInfo, who: LaneUser): Promise<string> {
   const res = await fetch(
-    `${oidc.issuerUrl}/api/users/${oidc.users[who].userId}/one-time-access-token`,
+    `${oidc.issuerUrl}/api/admin/users/${oidc.users[who].userId}/one-time-access-token`,
     {
       method: 'POST',
       headers: { 'X-API-Key': apiKey(), 'Content-Type': 'application/json' },
@@ -51,16 +51,19 @@ async function runOidcLogin(
   const oidc = readOidc();
   const token = await mintOneTimeToken(oidc, who);
 
-  // /lc redirects to a page that POSTs the token, and moving on before that POST lands races the OIDC interaction into an error.
-  const tokenPosted = page.waitForResponse((r) => r.url().includes('/api/one-time-access-token/'));
   await page.goto(`${oidc.issuerUrl}/lc/${token}`);
-  await tokenPosted;
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // Without this choice, Pocket ID can end its own session right after the app's sign-in, and the tests need that session later.
+  // It keeps the choice only once this request is answered.
+  const kept = page.waitForResponse((r) => r.url().endsWith('/api/sessions/current/remember'));
+  await page.getByRole('button', { name: 'Stay signed in', exact: true }).click();
+  await kept;
 
   const callbackPromise = page.waitForResponse((r) => r.url().includes('/api/auth/callback'));
   await page.goto(`${baseURL}/api/auth/login`);
 
   // Pocket ID shows a consent screen on the first authorize and skips it afterwards, so the click races the callback.
-  const consent = page.getByRole('button', { name: /authorize|allow|continue|consent|sign in/i });
+  const consent = page.getByRole('button', { name: /^continue to/i });
   await Promise.race([callbackPromise, consent.click({ timeout: 15_000 }).catch(() => undefined)]);
 
   const callback = await callbackPromise;

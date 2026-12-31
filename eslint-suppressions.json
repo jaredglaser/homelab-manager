@@ -1414,11 +1414,8 @@
     "@typescript-eslint/no-this-alias": {
       "count": 1
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 10
+      "count": 8
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
