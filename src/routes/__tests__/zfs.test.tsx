@@ -144,4 +144,20 @@ describe('ZFS page, pool states', () => {
     expect(shownStates()).toEqual(['Degraded', 'Degraded']);
     expect(screen.getByTestId('zfs-pool-alerts')).toBeTruthy();
   });
+
+  it('drops the setup script advice of a failed read only while a pool of that host is broken', async () => {
+    const lastSuccessAt = Date.now() - 2_000;
+    nodes = [
+      node({ id: 1, name: 'pve1', state: 'error', lastSuccessAt }),
+      node({ id: 2, name: 'pve2', state: 'error', lastSuccessAt }),
+    ];
+    history = [{ ...poolRow('pve1'), state: 'SUSPENDED' }, { ...poolRow('pve2'), state: 'DEGRADED' }];
+    renderPage();
+
+    const textFor = (summary: ZfsNodeSummary, hasBrokenPool: boolean) =>
+      zfsNodeNotice({ ...summary, lastSuccessAt: null }, () => '', 'zfs-page', hasBrokenPool)!;
+    await screen.findByTestId('zfs-pool-alerts');
+    expect(screen.getByTestId('zfs-node-notice-pve1').textContent).toStartWith(textFor(nodes[0], true));
+    expect(screen.getByTestId('zfs-node-notice-pve2').textContent).toStartWith(textFor(nodes[1], false));
+  });
 });

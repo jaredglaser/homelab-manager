@@ -21,12 +21,14 @@ mock.module('@/data/zfs/functions', () => ({
   listZfsNodes: () => Promise.resolve([node('pve1', 'ok'), node('pve2', 'unreachable'), node('pve3', 'key_refused')]),
 }))
 
+const NO_ROWS = new Map<string, ZFSStatsRow>()
+
 describe('useZfsNodeNotices', () => {
   it('maps each node that is not collecting normally to its notice, by name', async () => {
     const { useZfsNodeNotices } = await import('@/hooks/useZfsNodes')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    const { result } = renderHook(() => useZfsNodeNotices(), { wrapper })
+    const { result } = renderHook(() => useZfsNodeNotices(NO_ROWS), { wrapper })
     await waitFor(() => expect(result.current.size).toBe(2))
     const noticeOf = (summary: ZfsNodeSummary) => zfsNodeNotice(summary, () => '', 'zfs-page') ?? ''
     expect([...result.current.entries()]).toEqual([

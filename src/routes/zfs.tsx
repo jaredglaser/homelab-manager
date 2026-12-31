@@ -25,7 +25,6 @@ function ZFSPageContent() {
   const { general } = useGeneralSettings()
 
   const preloadFn = useCallback(preloadZFSStats, [])
-  const nodeNotices = useZfsNodeNotices()
 
   const { data: initialData } = useQuery({
     queryKey: ZFS_PRELOAD_KEY,
@@ -49,6 +48,7 @@ function ZFSPageContent() {
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
+  const nodeNotices = useZfsNodeNotices(shown.latestByEntity)
 
   // A node without a pool on screen counts only once it has worked: the others have a notice of their own.
   const expectsData = shown.latestByEntity.size > 0 || (nodes ?? []).some((node) => node.state === 'ok')
