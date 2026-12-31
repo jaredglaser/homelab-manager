@@ -167,15 +167,28 @@ describe('a broken connection', () => {
     expect(await done).toMatchObject({ exitCode: 0 });
   });
 
-  test('ends the download when the next try gets no further', async () => {
+  test('ends the download when the next try gets no data', async () => {
     const { tries, log, done } = start();
-    for (const attempt of [0, 1]) {
+    tries[0].bytes(0);
+    tries[0].bytes(30);
+    tries[0].end(1, EOF);
+    await settle();
+    tries[1].bytes(30);
+    tries[1].end(1, EOF);
+    expect(await done).toMatchObject({ exitCode: 1 });
+    expect(log.at(-1)).toBe(`stderr: ${EOF}`);
+  });
+
+  test('ends the download after five more tries that start over and get no further', async () => {
+    const { tries, log, done } = start();
+    for (let attempt = 0; attempt <= 6; attempt++) {
       tries[attempt].bytes(0);
       tries[attempt].bytes(30);
       tries[attempt].end(1, EOF);
       await settle();
     }
     expect(await done).toMatchObject({ exitCode: 1 });
+    expect(tries).toHaveLength(7);
     expect(log.at(-1)).toBe(`stderr: ${EOF}`);
   });
 
@@ -210,13 +223,13 @@ describe('a download whose layers Docker hides', () => {
 
   test('is started again every two minutes until it is done', async () => {
     const { tries, log, pauses, done } = start();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 5; i++) {
       tries[i].hidden();
       await wait(STANDSTILL_MS + 5_000);
     }
-    tries[10].end(0);
+    tries[5].end(0);
     expect(await done).toMatchObject({ exitCode: 0 });
-    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual([NO_PROGRESS]);
+    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual(Array<string>(5).fill(NO_PROGRESS));
     expect(pauses).toEqual([]);
   });
 
@@ -232,20 +245,23 @@ describe('a download whose layers Docker hides', () => {
     await done;
   });
 
-  test('starts from zero after 15 tries, where Docker shows the layers again', async () => {
+  test('starts from zero after five tries, and ends when that shows nothing five more times', async () => {
     const { tries, log, pauses, done } = start();
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 6; i++) {
       tries[i].hidden();
       tries[i].end(1, EOF);
       await settle();
     }
     expect(pauses).toEqual([10_000]);
-    expect(log).toEqual([NO_PROGRESS, FROM_ZERO]);
+    expect(log).toEqual([...Array<string>(5).fill(NO_PROGRESS), FROM_ZERO]);
 
-    tries[16].hidden();
-    tries[16].waiting();
-    tries[16].end(1, EOF);
+    for (let i = 6; i < 12; i++) {
+      tries[i].hidden();
+      tries[i].end(1, EOF);
+      await settle();
+    }
     expect(await done).toMatchObject({ exitCode: 1 });
+    expect(pauses).toEqual([10_000]);
   });
 
   test.each([

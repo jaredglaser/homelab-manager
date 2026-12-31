@@ -63,7 +63,7 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
 
       expect((await boxes(approve))[0].top).toBe((await boxes(reject))[0].top);
       await approve.click();
-      await expect(page.getByText('Deploy of nas01/plex succeeded')).toBeVisible();
+      await expect(page.getByText('Deploy of nas01/plex (git push) succeeded')).toBeVisible();
       await reject.click();
       await expect(page.getByText('Deploy rejected for nas01/plex')).toBeVisible();
     });
