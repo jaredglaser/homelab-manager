@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, mock, beforeAll, spyOn }
 import { EventEmitter } from 'node:events';
 import type Dockerode from 'dockerode';
 import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
+import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
 import { zAgentStatsEvent, type AgentStatsEvent } from '../types/protocol';
-import { readUntil } from '../lib/test/sse-test-utils';
+import { parseDataFrames, readUntil } from '../lib/test/sse-test-utils';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 
 beforeAll(() => {
@@ -749,28 +750,69 @@ describe('handleStatsStream: broken container streams', () => {
     expect(openStats).toHaveBeenCalledTimes(1);
   });
 
-  test('waits longer after each try while the stream keeps breaking, and starts over once it holds', async () => {
+  test('waits longer after each try while the stream keeps breaking', async () => {
     const { opened, open } = recordedStreams();
     startStream(open);
     await poll();
 
     const triedAt: number[] = [];
     const start = clock;
-    const pollAndNoteTry = async () => {
+    for (let i = 0; i < 40; i++) {
       const before = opened.length;
+      opened.at(-1)?.emit('error', new Error('connect ECONNREFUSED'));
       await poll();
       if (opened.length > before) triedAt.push((clock - start) / 1000);
-    };
-    while (triedAt.length < 6) {
-      opened.at(-1)?.emit('error', new Error('connect ECONNREFUSED'));
-      await pollAndNoteTry();
     }
-    expect(triedAt).toEqual([5, 15, 35, 75, 135, 195]);
 
+    expect(triedAt).toEqual([5, 15, 35, 75, 135, 195]);
+  });
+
+  test('opens the stream of a working container again at the next poll while another one always fails', async () => {
+    const opened: EventEmitter[] = [];
+    const docker = {
+      listContainers: () => Promise.resolve([
+        { Id: 'good', Names: ['/good'], Image: 'web:1' },
+        { Id: 'bad', Names: ['/bad'], Image: 'web:1' },
+      ]),
+      getContainer: (id: string) => ({
+        stats: () => {
+          if (id === 'bad') return Promise.reject(new Error('(HTTP code 500) server error'));
+          const stream = new EventEmitter();
+          opened.push(stream);
+          return Promise.resolve(stream);
+        },
+      }),
+    };
+    const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
+    handleStatsStream(docker as unknown as Dockerode, request);
+    for (let i = 0; i < 40; i++) await poll();
+    opened[0].emit('data', Buffer.from(makeStatsJson() + '\n'));
+
+    opened[0].emit('error', new Error('aborted'));
     await poll();
-    opened.at(-1)?.emit('error', new Error('aborted'));
-    triedAt.length = 0;
-    await pollAndNoteTry();
-    expect(triedAt).toHaveLength(1);
+
+    expect(opened).toHaveLength(2);
+  });
+
+  test('leaves out samples that have no earlier CPU sample, at the start and after a stop', async () => {
+    const { opened, open } = recordedStreams();
+    const { response } = startStream(open);
+    await poll();
+
+    const sample = (read: string) => makeStatsJson({ read });
+    const sampleWithoutEarlierCpu = (read: string) =>
+      JSON.stringify({ ...(JSON.parse(sample(read)) as Record<string, unknown>), precpu_stats: { cpu_usage: { total_usage: 0 } } });
+    const frames = [
+      sampleWithoutEarlierCpu('2026-03-29T12:00:00Z'),
+      sample('2026-03-29T12:00:01Z'),
+      sampleWithoutEarlierCpu(ZERO_TIMESTAMP),
+      sampleWithoutEarlierCpu('2026-03-29T12:00:03Z'),
+      sample('2026-03-29T12:00:04Z'),
+    ];
+    opened[0].emit('data', Buffer.from(frames.map((frame) => `${frame}\n`).join('')));
+    restoreTimers();
+
+    const events = parseDataFrames(await readUntil(response, (text) => text.includes('12:00:04Z')));
+    expect(events.map((event) => zAgentStatsEvent.parse(event).timestamp)).toEqual(['2026-03-29T12:00:01Z', '2026-03-29T12:00:04Z']);
   });
 });

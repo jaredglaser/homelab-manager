@@ -1,8 +1,11 @@
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
+import { z } from 'zod';
 import { createSseStream, type SseEmitter } from '../lib/sse-stream';
 import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
 import type { AgentStatsEvent } from '../types/protocol';
+
+const zPreviousCpuSample = z.object({ precpu_stats: z.object({ system_cpu_usage: z.number() }) });
 
 const DEFAULT_REFRESH_INTERVAL_MS = 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -147,11 +150,15 @@ interface StreamContext {
   readonly emit: SseEmitter;
   /** One entry per container from the moment its stream is requested until it ends, so no container gets two. */
   readonly containerStreams: Map<string, ContainerStream>;
+  readonly pollIntervalMs: number;
+  /** Wait before the next refresh while a container has no stream. */
+  retryDelayMs: number;
 }
 
 interface ContainerStream {
   /** Null while Docker has not answered yet. */
   readable: Readable | null;
+  receivedStats: boolean;
 }
 
 /** Enqueue a JSON error payload as an SSE event. */
@@ -199,6 +206,15 @@ function parseStatsChunks(
   return buffer;
 }
 
+/**
+ * Docker's first sample of a stream, and the first one after a stopped container starts again,
+ * has no earlier CPU sample to compare with. The CPU formula would then give the average since
+ * the container started instead of the current use.
+ */
+function hasPreviousCpuSample(stats: unknown): boolean {
+  return zPreviousCpuSample.safeParse(stats).success;
+}
+
 /** Open a Docker stats stream for a single container and wire up SSE forwarding. */
 function openContainerStream(
   ctx: StreamContext,
@@ -210,11 +226,14 @@ function openContainerStream(
   const name = containerInfo.Names[0]?.replace(/^\//, '') ?? id;
   const image = containerInfo.Image;
   const container = docker.getContainer(id);
-  const stream: ContainerStream = { readable: null };
+  const stream: ContainerStream = { readable: null, receivedStats: false };
   ctx.containerStreams.set(id, stream);
   const isCurrent = () => ctx.containerStreams.get(id) === stream;
   const forget = () => {
-    if (isCurrent()) ctx.containerStreams.delete(id);
+    if (!isCurrent()) return;
+    ctx.containerStreams.delete(id);
+    // A container whose stats always fail must not keep the wait long for the ones that worked until now.
+    if (stream.receivedStats) ctx.retryDelayMs = ctx.pollIntervalMs;
   };
 
   container.stats({ stream: true }).then((statsStream) => {
@@ -227,11 +246,15 @@ function openContainerStream(
     stream.readable = readable;
 
     let buffer = '';
+    let isFirstSample = true;
     readable.on('data', (chunk: Buffer) => {
       if (!isCurrent()) return;
       buffer = parseStatsChunks(buffer, chunk, (stats) => {
+        stream.receivedStats = true;
         const metrics = computeMetrics(id, name, image, stats as Record<string, any>, prevFrames);
-        if (metrics) ctx.emit.data(metrics);
+        const lacksCpuSample = isFirstSample && !hasPreviousCpuSample(stats);
+        isFirstSample = metrics === null;
+        if (metrics && !lacksCpuSample) ctx.emit.data(metrics);
       }, () => {
         console.error(`Malformed stats JSON from container ${id}, skipping frame`);
       });
@@ -316,7 +339,6 @@ async function tryRefreshContainers(
 async function runStatsLoop(
   ctx: StreamContext,
   docker: Dockerode,
-  pollIntervalMs: number,
   refreshIntervalMs: number,
   maxConsecutiveFailures: number,
 ): Promise<void> {
@@ -325,21 +347,18 @@ async function runStatsLoop(
   if (ctx.stopped) return;
   let lastRefresh = Date.now();
   let consecutiveFailures = 0;
-  let retryDelayMs = pollIntervalMs;
 
   reconcileContainers(ctx, docker, containers, prevFrames);
 
   while (!ctx.stopped) {
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    await new Promise((resolve) => setTimeout(resolve, ctx.pollIntervalMs));
     if (ctx.stopped) break;
 
     const streamsBroken = containers.some(c => !ctx.containerStreams.has(c.Id));
-    if (!streamsBroken) retryDelayMs = pollIntervalMs;
-
     const now = Date.now();
-    if (now - lastRefresh < (streamsBroken ? retryDelayMs : refreshIntervalMs)) continue;
+    if (now - lastRefresh < (streamsBroken ? ctx.retryDelayMs : refreshIntervalMs)) continue;
     lastRefresh = now;
-    if (streamsBroken) retryDelayMs = Math.min(retryDelayMs * 2, refreshIntervalMs);
+    if (streamsBroken) ctx.retryDelayMs = Math.min(ctx.retryDelayMs * 2, refreshIntervalMs);
 
     const result = await tryRefreshContainers(ctx, docker, consecutiveFailures, maxConsecutiveFailures, prevFrames);
     if (!result) {
@@ -364,7 +383,8 @@ async function runStatsLoop(
  * list every `refreshIntervalMs` (checked every `pollIntervalMs`), opening streams for
  * new containers and destroying stale ones. A stream that breaks, as all of them do when
  * the socket proxy restarts, brings the refresh forward to the next poll. While streams
- * stay broken, the wait between refreshes doubles up to `refreshIntervalMs`.
+ * stay broken, the wait between refreshes doubles up to `refreshIntervalMs`. It starts over
+ * when a stream breaks that had sent stats.
  *
  * SSE event types emitted:
  * - `data` (default): `{ containerId, containerName, image, cpuPercent, memoryUsage, ... }`, pre-computed metrics
@@ -398,11 +418,13 @@ export function handleStatsStream(
         stopped: false,
         emit,
         containerStreams: new Map(),
+        pollIntervalMs,
+        retryDelayMs: pollIntervalMs,
       };
 
       // Not awaited: the cleanup below has to be registered before the poll
       // loop blocks, or a teardown mid-loop would never stop it.
-      void runStatsLoop(ctx, docker, pollIntervalMs, refreshIntervalMs, maxConsecutiveFailures).catch((error) => {
+      void runStatsLoop(ctx, docker, refreshIntervalMs, maxConsecutiveFailures).catch((error) => {
         console.error('Failed to start stats stream:', error);
         const msg = error instanceof Error ? error.message : String(error);
         emit.event('error', { error: msg });
