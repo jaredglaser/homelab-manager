@@ -53,7 +53,7 @@ async function runOidcLogin(
 
   await page.goto(`${oidc.issuerUrl}/lc/${token}`);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  // Pocket ID signs out a user who did not choose this and signs in to the app less than a second after signing in to Pocket ID.
+  // Without this choice, Pocket ID can end its own session right after the app's sign-in, and the tests need that session later.
   // It keeps the choice only once this request is answered.
   const kept = page.waitForResponse((r) => r.url().endsWith('/api/sessions/current/remember'));
   await page.getByRole('button', { name: 'Stay signed in', exact: true }).click();
@@ -63,7 +63,7 @@ async function runOidcLogin(
   await page.goto(`${baseURL}/api/auth/login`);
 
   // Pocket ID shows a consent screen on the first authorize and skips it afterwards, so the click races the callback.
-  const consent = page.getByRole('button', { name: /authorize|allow|continue|consent|sign in/i });
+  const consent = page.getByRole('button', { name: /^continue to/i });
   await Promise.race([callbackPromise, consent.click({ timeout: 15_000 }).catch(() => undefined)]);
 
   const callback = await callbackPromise;

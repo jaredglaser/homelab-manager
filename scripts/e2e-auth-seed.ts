@@ -103,7 +103,10 @@ async function ensureClient(): Promise<string> {
   } else {
     await req('POST', '/clients', { id: CLIENT_ID, ...payload });
   }
-  return (await req<{ secret: string }>('POST', `/clients/${CLIENT_ID}/secrets`, {})).secret;
+  const secrets = `/clients/${CLIENT_ID}/secrets`;
+  // Every run needs a new secret, and Pocket ID refuses a 21st one for a client.
+  for (const { id } of rows(await req<Listing>('GET', secrets))) await req('DELETE', `${secrets}/${id}`);
+  return (await req<{ secret: string }>('POST', secrets, {})).secret;
 }
 
 await waitForHealth();
