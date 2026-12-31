@@ -461,6 +461,8 @@ export class StatsRepository {
 
   async getZFSStatsHistory(seconds: number): Promise<ZFSStatsRow[]> {
     const tier = resolveStatsTier('zfs_stats', seconds);
+    // The rollups have no state column.
+    const zfsState = tier.relation === 'zfs_stats' ? 'last(state, time)' : 'NULL::text';
     const bucketSeconds = tierBucketSeconds(tier, seconds);
     const cutoff = historyCutoff(seconds);
     const result = await this.pool.query<ZFSStatsQueryRow>(
@@ -478,8 +480,7 @@ export class StatsRepository {
          AVG(read_bytes_per_sec)    AS read_bytes_per_sec,
          AVG(write_bytes_per_sec)   AS write_bytes_per_sec,
          AVG(utilization_percent)   AS utilization_percent,
-         -- Only raw samples have a state column. Read through jsonb, it is NULL in the rollups instead of an error.
-         last(to_jsonb(${tier.relation}) ->> 'state', time) AS state
+         ${zfsState} AS state
        FROM ${tier.relation}
        WHERE time > $1
        GROUP BY time_bucket(make_interval(secs => $2), time), host, pool, entity
