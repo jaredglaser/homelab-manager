@@ -1,17 +1,20 @@
 import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
 import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { muxConnection } from '@/lib/mux/mux-connection';
+import type { AuthUser } from '@/lib/auth/types';
 import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
+import { queryClient } from '@/lib/query-client';
 
 // Router hooks are the only things StackEditorForm needs from the router; stub
 // them so we can drive the blocker state and observe navigation.
@@ -20,7 +23,7 @@ const navigateSpy = mock((_opts: unknown) => {});
 let capturedBlockerOpts: { shouldBlockFn: () => boolean; enableBeforeUnload?: () => boolean } | undefined;
 const proceedSpy = mock(() => {});
 const resetSpy = mock(() => {});
-let blockerReturn: { status: 'idle' | 'blocked'; proceed: () => void; reset: () => void } = {
+let blockerReturn: { status: 'idle' | 'blocked'; next?: { pathname: string }; proceed: () => void; reset: () => void } = {
   status: 'idle', proceed: proceedSpy, reset: resetSpy,
 };
 mockModule<typeof import('@tanstack/react-router')>('@tanstack/react-router', (real) => ({ ...real, 
@@ -86,8 +89,8 @@ mock.module('@/components/stacks/StackActionBar', () => ({
   ),
 }));
 mock.module('@/components/stacks/StackSettingsDialog', () => ({
-  default: ({ open, onSave }: { open: boolean; onSave: (host: string, autoDeploy: boolean) => void }) =>
-    open ? <button onClick={() => onSave('host2', true)}>settings-save</button> : null,
+  default: ({ open, hidden, onSave }: { open: boolean; hidden: boolean; onSave: (host: string, autoDeploy: boolean) => void }) =>
+    open && !hidden ? <button onClick={() => onSave('host2', true)}>settings-save</button> : null,
 }));
 mock.module('@/components/stacks/DeleteStackDialog', () => ({
   default: ({ open, isLoading, onConfirm }: { open: boolean; isLoading: boolean; onConfirm: (teardown: boolean) => void }) =>
@@ -143,6 +146,7 @@ const detail: StackDetail = {
   lastDeployCommitSha: null,
   currentCommitSha: 'abc',
   variableNames: [],
+  envNames: [],
 };
 
 async function renderForm() {
@@ -310,7 +314,7 @@ describe('StackEditorForm', () => {
   });
 
   it('shows the unsaved-changes dialog while blocked and wires the actions', async () => {
-    blockerReturn = { status: 'blocked', proceed: proceedSpy, reset: resetSpy };
+    blockerReturn = { status: 'blocked', next: { pathname: '/docker' }, proceed: proceedSpy, reset: resetSpy };
     await renderForm();
 
     const dialog = screen.getByRole('alertdialog', { name: 'Unsaved changes' });
@@ -320,6 +324,104 @@ describe('StackEditorForm', () => {
     expect(proceedSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect(resetSpy).toHaveBeenCalledTimes(1);
+  });
+
+  function endSession() {
+    queryClient.setQueryData(SESSION_QUERY_KEY, null);
+    blockerReturn = { status: 'blocked', next: { pathname: '/login' }, proceed: proceedSpy, reset: resetSpy };
+  }
+
+  it('offers to sign in again when the page would go to sign-in, and stays once the user is signed in again', async () => {
+    const { rerenderWith } = await renderForm();
+    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
+    const reconnect = spyOn(muxConnection, 'reconnectNow').mockImplementation(() => {});
+    act(endSession);
+    rerenderWith(detail);
+
+    const dialog = screen.getByRole('alertdialog', { name: 'Your sign-in has ended' });
+    expect(within(dialog).getByText('Sign in again with the same account to keep your changes.')).toBeDefined();
+    expect(resetSpy).not.toHaveBeenCalled();
+
+    act(() => { seedSession('admin'); });
+    await waitFor(() => expect(resetSpy).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(proceedSpy).not.toHaveBeenCalled();
+    expect(reconnect).toHaveBeenCalled();
+    reconnect.mockRestore();
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+  });
+
+  it('puts the sign-in question before an open Stack Settings dialog, which comes back afterwards', async () => {
+    const { rerenderWith } = await renderForm();
+    fireEvent.click(screen.getByRole('button', { name: 'stack settings' }));
+    act(endSession);
+    rerenderWith(detail);
+    expect(screen.getByRole('alertdialog', { name: 'Your sign-in has ended' })).toBeDefined();
+    expect(screen.queryAllByText('settings-save')).toHaveLength(0);
+
+    act(() => { seedSession('admin'); });
+    blockerReturn = { status: 'idle', proceed: proceedSpy, reset: resetSpy };
+    rerenderWith({ ...detail });
+    expect(await screen.findByText('settings-save')).toBeDefined();
+  });
+
+  it('discards the changes and goes to sign-in when the user chooses that', async () => {
+    endSession();
+    await renderForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(proceedSpy).toHaveBeenCalledTimes(1);
+  });
+
+  function signIn(user: AuthUser) {
+    act(() => { queryClient.setQueryData<AuthUser>(SESSION_QUERY_KEY, user); });
+  }
+  const alice: AuthUser = { id: 42, email: 'alice@example.com', name: 'Alice', role: 'admin' };
+  function type(label: string, value: string) {
+    act(() => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
+  }
+
+  async function renderWithUnsavedChanges() {
+    signIn(alice);
+    const rendered = await renderForm();
+    type('compose-input', 'image: mine');
+    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
+    type('secret-input', 'sekret');
+    return rendered;
+  }
+
+  it.each<[string, AuthUser]>([
+    ['a different user signs in', { id: 43, email: 'bo@example.com', name: 'Bo', role: 'operator' }],
+    ['a different user signs in with a role that cannot save', { id: 44, email: 'vera@example.com', name: 'Vera', role: 'viewer' }],
+    ['the same user comes back with a role that cannot save', { ...alice, role: 'viewer' }],
+  ])('drops the unsaved changes and loads the page again when %s', async (_case, user) => {
+    const reload = spyOn(window.location, 'reload').mockImplementation(() => {});
+    const { rerenderWith } = await renderWithUnsavedChanges();
+    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
+    act(endSession);
+    rerenderWith(detail);
+    expect(reload).not.toHaveBeenCalled();
+
+    signIn(user);
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(screen.queryAllByLabelText(/-input$/)).toHaveLength(0);
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
+    expect(mockShowToast).not.toHaveBeenCalled();
+    reload.mockRestore();
+  });
+
+  it('keeps unsaved changes and secrets when the same user comes back with a role that can still save', async () => {
+    const reload = spyOn(window.location, 'reload').mockImplementation(() => {});
+    const { rerenderWith } = await renderWithUnsavedChanges();
+    act(endSession);
+    rerenderWith(detail);
+    signIn({ ...alice, role: 'operator' });
+    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
+    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('sekret');
+    fireEvent.click(screen.getByRole('tab', { name: /Compose/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+    expect(reload).not.toHaveBeenCalled();
+    reload.mockRestore();
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {

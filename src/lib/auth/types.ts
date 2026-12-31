@@ -8,6 +8,19 @@ export interface AuthUser {
   role: Role;
 }
 
+/** The session behind a signed-in request. */
+export interface SessionRef {
+  id: string;
+  /** Time left when the session was read. The database computes it, because the clocks of the database and the web server can differ. */
+  remainingMs: number;
+}
+
+export interface AuthenticatedSession {
+  user: AuthUser;
+  /** Null when sign-in is turned off, because no session exists then. */
+  session: SessionRef | null;
+}
+
 export interface OidcTokens {
   accessToken: string;
   refreshToken: string | null;

@@ -90,6 +90,8 @@ export interface StackDetail extends Pick<StackSummary, 'name' | 'host' | 'syncS
   lastDeployCommitSha: string | null;
   currentCommitSha: string;
   variableNames: string[];
+  /** Names whose stored values a deploy needs, see `parseEnvNames`. The Secrets tab does not let the user delete these values. */
+  envNames: string[];
 }
 
 /** Serialized deploy record for API responses (Date → string vs canonical DeployRecord). */
