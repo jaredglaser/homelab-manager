@@ -21,6 +21,9 @@ import { AgentKeypairsRepository } from '@/lib/database/repositories/agent-keypa
 import { StackSecretsRepository } from '@/lib/database/repositories/stack-secrets-repository';
 import { DeployPipeline } from '@/lib/deploy/pipeline';
 import * as masterKey from '@/lib/crypto/master-key';
+import * as agentHealth from '@/lib/services/agent-health-service';
+import { AgentTlsCertificatesRepository } from '@/lib/database/repositories/agent-tls-certificates-repository';
+import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
 import type { ManagedHost, DeployRequest } from '@/lib/deploy/types';
 
 // Helpers
@@ -93,6 +96,8 @@ describe('processPostReceive (pipeline paths)', () => {
   let agentDeploySpy: ReturnType<typeof spyOn>;
   let getPrivateKeyForHostSpy: ReturnType<typeof spyOn>;
   let loadMasterKeyringSpy: ReturnType<typeof spyOn>;
+  let getCertForHostSpy: Mock<AgentTlsCertificatesRepository['getCertForHost']>;
+  let hostAnswersSpy: Mock<typeof agentHealth.hostAnswers>;
 
   const mockPool = {};
   const mockDbClient = { getPool: () => mockPool };
@@ -153,6 +158,9 @@ describe('processPostReceive (pipeline paths)', () => {
       },
     );
 
+    getCertForHostSpy = spyOn(AgentTlsCertificatesRepository.prototype, 'getCertForHost').mockResolvedValue('pinned certificate');
+    hostAnswersSpy = spyOn(agentHealth, 'hostAnswers').mockResolvedValue(true);
+
     // Real Ed25519 key so signAgentJwt can produce a valid JWT inside the signer closure.
     getPrivateKeyForHostSpy = spyOn(
       AgentKeypairsRepository.prototype,
@@ -178,6 +186,8 @@ describe('processPostReceive (pipeline paths)', () => {
     findByNameSpy.mockRestore();
     agentDeploySpy.mockRestore();
     getPrivateKeyForHostSpy.mockRestore();
+    getCertForHostSpy.mockRestore();
+    hostAnswersSpy.mockRestore();
     rmSync(testDir, { recursive: true, force: true });
   });
 
@@ -233,6 +243,17 @@ describe('processPostReceive (pipeline paths)', () => {
     } finally {
       readSpy.mockRestore();
     }
+  });
+
+  it('sends nothing to a host that does not answer at its own address and certificate', async () => {
+    hostAnswersSpy.mockResolvedValue(false);
+    const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
+
+    await processPostReceive(repoPath, sha1, sha2, deps);
+
+    expect(hostAnswersSpy).toHaveBeenCalledWith(TEST_HOST.agentUrl, 'pinned certificate');
+    expect(agentDeploySpy).not.toHaveBeenCalled();
+    expect(updateStatusSpy).toHaveBeenLastCalledWith(42, 'failed', hostNotAnsweringMessage(TEST_HOST.name));
   });
 
   it('executes the pipeline and logs success result', async () => {

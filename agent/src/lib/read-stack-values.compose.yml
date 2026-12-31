@@ -1,0 +1,6 @@
+# Never started. `docker compose config` on this file, in a stack's folder, prints the values of its .env as Compose reads them.
+x-home: ${HOME-}
+services:
+  stack:
+    image: none
+    env_file: .env

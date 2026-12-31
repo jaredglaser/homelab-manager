@@ -60,7 +60,7 @@ export class AgentClientError extends Error {
   }
 }
 
-interface AgentClientConfig {
+export interface AgentClientConfig {
   agentUrl: string;
   signer: () => Promise<string>;
   /** Deploy/teardown timeout in milliseconds. Default: 300_000 (5 minutes). */
