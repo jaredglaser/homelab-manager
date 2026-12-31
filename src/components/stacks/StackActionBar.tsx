@@ -41,7 +41,7 @@ export default function StackActionBar({
 }: StackActionBarProps) {
   const blocked = isDeploying || activeDeploy !== null;
   return (
-    <div className="flex items-center gap-2">
+    <div className="grid gap-2 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-center">
       <Button requires="write" size="sm" disabled={blocked} onClick={onDeploy}>
         {isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />}
         Deploy
@@ -72,25 +72,23 @@ export default function StackActionBar({
       </Button>
 
       {activeDeploy && (
-        <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground max-lg:order-first max-lg:col-span-full max-lg:basis-full">
           {activeDeploy.status === 'in_progress' && <Spinner className="size-3" />}
           {describeActiveDeploy(activeDeploy)}
         </span>
       )}
 
-      <div className="ml-auto">
-        <Button
-          requires="write"
-          variant="outline"
-          size="sm"
-          disabled={blocked}
-          onClick={onDelete}
-          className="text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5"
-        >
-          <Trash2 size={14} />
-          Delete Stack
-        </Button>
-      </div>
+      <Button
+        requires="write"
+        variant="outline"
+        size="sm"
+        disabled={blocked}
+        onClick={onDelete}
+        className="text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5 sm:ml-auto"
+      >
+        <Trash2 size={14} />
+        Delete Stack
+      </Button>
     </div>
   );
 }
