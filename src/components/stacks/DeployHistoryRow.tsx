@@ -178,7 +178,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
         {record.logs && (
           <Collapsible open={expanded}>
             <CollapsibleContent>
-              <pre className="px-4 py-2 text-xs font-mono whitespace-pre-wrap opacity-80 border-t border-border max-h-[200px] overflow-y-auto">
+              <pre className="px-4 py-2 text-xs font-mono whitespace-pre-wrap wrap-anywhere opacity-80 border-t border-border max-h-[200px] overflow-y-auto">
                 {record.logs}
               </pre>
             </CollapsibleContent>

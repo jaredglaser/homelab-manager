@@ -68,6 +68,18 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
       await expect(page.getByText('Deploy rejected for nas01/plex')).toBeVisible();
     });
 
+    test('a long word in an opened deploy log wraps', async ({ page }) => {
+      const digest = `sha256:${'0123456789abcdef'.repeat(8)}`;
+      await overrideServerFn(page, 'getDeployHistory', [{
+        id: 1, stack: 'plex', host: 'nas01', commitSha: 'a1b2c3d', envHash: 'abc123', status: 'succeeded', trigger: 'ui', action: 'deploy',
+        forceRecreate: false, logs: `plex Pulled ${digest}`, createdAt: '2026-01-15T12:00:00.000Z',
+      }]);
+      await openStackTab(page, 'plex', 'Deploys');
+      await page.getByText('a1b2c3d').click();
+      await expect(page.getByText(digest)).toBeVisible();
+      expect(await pastTheEdge(page, scrolling)).toEqual([]);
+    });
+
     test('a long stack or container name is cut and pushes nothing out', async ({ page }) => {
       await openStackTab(page, 'monitoring', 'Containers');
       for (const name of [page.getByRole('heading', { name: 'monitoring' }), page.getByText('grafana', { exact: true })]) {
