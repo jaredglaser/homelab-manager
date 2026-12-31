@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, type Mock } from 'bun:test';
-import { render, cleanup } from '@testing-library/react';
+import { act, render, cleanup } from '@testing-library/react';
 import { installMotionClock } from '@/lib/test/motion-clock';
 import SparklineCanvas from '../SparklineCanvas';
 
@@ -225,9 +225,11 @@ describe('SparklineCanvas', () => {
     expect(alphas.at(-1)!).toBe(settled);
   });
 
-  it('draws only on new data when the user asked for reduced motion', () => {
+  it('draws only on new data while the user asks for reduced motion', () => {
     const originalMatchMedia = window.matchMedia;
-    window.matchMedia = (() => ({ matches: true })) as unknown as typeof window.matchMedia;
+    const list = { matches: true, addEventListener: (_type: string, cb: () => void) => { onChange = cb; }, removeEventListener: () => {} };
+    let onChange = () => {};
+    window.matchMedia = (() => list) as unknown as typeof window.matchMedia;
     try {
       const now = Date.now();
       const { rerender } = render(<SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />);
@@ -237,6 +239,11 @@ describe('SparklineCanvas', () => {
 
       rerender(<SparklineCanvas data={[{ timestamp: now + 1000, value: 60 }]} color="--chart-cpu" />);
       expect(clearRectCalls()).toBe(afterMount + 1);
+
+      list.matches = false;
+      act(() => { onChange(); });
+      clock.step(5);
+      expect(clearRectCalls()).toBeGreaterThan(afterMount + 1);
     } finally {
       window.matchMedia = originalMatchMedia;
     }

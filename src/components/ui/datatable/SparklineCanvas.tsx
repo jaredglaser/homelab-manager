@@ -1,6 +1,7 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { resolveChartColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useVisibleRAF } from '@/hooks/useVisibleRAF';
 
 interface TimeSeriesPoint {
@@ -45,7 +46,7 @@ export default memo(function SparklineCanvas({
   const rightEdgeTimeRef = useRef(0);
   const hiddenRef = useRef(false);
   const sampleArrivedRef = useRef(0);
-  const [moves] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
 
   // Pre-allocated buffers, written into every draw, never replaced
   const pointsXRef = useRef(new Float64Array(MAX_POINTS));
@@ -201,7 +202,7 @@ export default memo(function SparklineCanvas({
 
   // The IO never reporting leaves hiddenRef false, so a never-observed
   // sparkline keeps drawing instead of freezing.
-  useVisibleRAF(wrapperRef, moves ? () => { drawRef.current(); } : undefined, (active) => {
+  useVisibleRAF(wrapperRef, reducedMotion ? undefined : () => { drawRef.current(); }, (active) => {
     hiddenRef.current = !active;
     if (active) drawRef.current();
   });

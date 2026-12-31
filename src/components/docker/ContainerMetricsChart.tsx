@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
@@ -75,7 +75,24 @@ interface ContainerMetricsChartProps {
 
 // Used to turn the width of the hidden part into time. A chart of another width shows a few seconds more or less.
 const TYPICAL_PLOT_WIDTH_PX = 740;
-const GRID = { top: 6, right: 12, bottom: 20, left: 30 };
+const GRID = {
+  top: 6,
+  right: 12,
+  bottom: 20,
+  left: 30,
+  // By default ECharts narrows the plot while a time label enters on the right. The chart would then stop sliding,
+  // because useEChartSlide expects the plot to end at the same place in every redraw.
+  outerBoundsMode: 'none' as const,
+};
+const TIME_LABEL_FONT_SIZE = 11;
+
+/** Whether a time label at `value` fits between its place on the axis and the right edge of the chart. */
+function fitsAtRightEdge(label: string, value: number, spanMs: number, chartWidthPx: number): boolean {
+  const averageCharacterWidthPx = 0.55 * TIME_LABEL_FONT_SIZE;
+  const plotWidthPx = chartWidthPx - GRID.left - GRID.right;
+  const roomPx = GRID.right + ((Date.now() - value) / spanMs) * plotWidthPx;
+  return roomPx >= (label.length * averageCharacterWidthPx) / 2;
+}
 
 function buildOption(
   dataPoints: ChartDataPoint[],
@@ -83,6 +100,7 @@ function buildOption(
   spanMs: number,
   chrome: ChartChromeColors,
   use12HourTime: boolean,
+  chartWidthPx: () => number,
 ): EChartsOption {
   const now = Date.now();
   const activeMetrics = METRIC_DEFS.filter((m) => active.has(m.key));
@@ -163,9 +181,12 @@ function buildOption(
       axisLabel: {
         show: true,
         color: chrome.textMuted,
-        fontSize: 11,
+        fontSize: TIME_LABEL_FONT_SIZE,
         hideOverlap: true,
-        formatter: (value: number) => new Date(value).toLocaleTimeString([], timeFormatOpts),
+        formatter: (value: number) => {
+          const label = new Date(value).toLocaleTimeString([], timeFormatOpts);
+          return fitsAtRightEdge(label, value, spanMs, chartWidthPx()) ? label : '';
+        },
       },
       splitLine: { show: false },
     },
@@ -226,14 +247,19 @@ export default memo(function ContainerMetricsChart({
   const spanMs = windowMs * (1 + SLIDE_OVERSCAN_PX / TYPICAL_PLOT_WIDTH_PX);
   const chrome = resolveChartChromeColors();
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const [wrapper, setWrapper] = useState<HTMLDivElement | null>(null);
+  const attachWrapper = useCallback((el: HTMLDivElement | null) => {
+    wrapperRef.current = el;
+    setWrapper(el);
+  }, []);
 
   const option = useMemo(
-    () => buildOption(dataPoints, active, spanMs, chrome, general.use12HourTime),
+    () => buildOption(dataPoints, active, spanMs, chrome, general.use12HourTime, () => (wrapper?.clientWidth ?? 0) + SLIDE_OVERSCAN_PX),
     // resolveChartChromeColors() reads getComputedStyle on every call and returns a new object,
     // so chrome is never reference-stable. Omitting it is safe: theme changes also cause
     // parent re-renders which update dataPoints, triggering a memo recompute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [dataPoints, active, spanMs, general.use12HourTime],
+    [dataPoints, active, spanMs, general.use12HourTime, wrapper],
   );
 
   const onChartReady = useEChartSlide(wrapperRef, { spanMs, gridRightPx: GRID.right });
@@ -246,12 +272,13 @@ export default memo(function ContainerMetricsChart({
 
   return (
     <div className="flex flex-col h-full rounded-sm overflow-hidden bg-chart-bg">
-      <div ref={wrapperRef} className="relative flex-1 min-h-0 overflow-hidden">
+      <div ref={attachWrapper} className="relative flex-1 min-h-0 overflow-hidden">
         <div className="absolute inset-y-0 right-0" style={{ left: -SLIDE_OVERSCAN_PX }}>
           <DualSeriesChartRenderer option={option} onChartReady={onChartReady} />
         </div>
         <div
-          className="absolute left-0 top-0 bg-chart-bg pointer-events-none"
+          data-slot="chart-left-cover"
+          className="absolute left-0 top-0 bg-chart-bg"
           style={{ width: GRID.left, bottom: GRID.bottom - LINE_OVERHANG_PX }}
         />
       </div>

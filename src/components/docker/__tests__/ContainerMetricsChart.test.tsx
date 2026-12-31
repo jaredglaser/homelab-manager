@@ -1,6 +1,6 @@
-import { describe, it, expect, mock } from 'bun:test';
+import { afterEach, describe, it, expect, mock, setSystemTime } from 'bun:test';
 import { render } from '@testing-library/react';
-import type { EChartsOption, XAXisComponentOption } from 'echarts';
+import type { EChartsOption, GridComponentOption, XAXisComponentOption } from 'echarts';
 import type * as SlideModule from '@/hooks/useEChartSlide';
 import type * as SettingsModule from '@/hooks/useSettings';
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom';
@@ -8,13 +8,17 @@ import { mockModule } from '@/lib/test/mock-module';
 
 const general = { ...DEFAULT_SETTINGS.general };
 let option: EChartsOption = {};
+let slide: Parameters<typeof SlideModule.useEChartSlide>[1] | undefined;
 
 mockModule<typeof SettingsModule>('@/hooks/useSettings', (real) => ({ ...real,
   useGeneralSettings: () => ({ general }) as ReturnType<typeof real.useGeneralSettings>,
 }));
 
 mockModule<typeof SlideModule>('@/hooks/useEChartSlide', (real) => ({ ...real,
-  useEChartSlide: () => () => {},
+  useEChartSlide: (...[, options]: Parameters<typeof SlideModule.useEChartSlide>) => {
+    slide = options;
+    return () => {};
+  },
 }));
 
 void mock.module('@/components/docker/DualSeriesChartRenderer', () => ({
@@ -26,15 +30,23 @@ void mock.module('@/components/docker/DualSeriesChartRenderer', () => ({
 
 const { default: ContainerMetricsChart } = await import('@/components/docker/ContainerMetricsChart');
 
-function axisLabel(use12HourTime: boolean, time: Date): string {
+const WIDTH_PX = 700;
+
+function axisLabel(use12HourTime: boolean, time: Date, ageMs = 60_000): string {
   general.use12HourTime = use12HourTime;
-  render(<ContainerMetricsChart dataPoints={[]} active={new Set(['cpu'])} onToggle={() => {}} />);
+  setSystemTime(time.getTime() + ageMs);
+  const { container } = render(
+    <ContainerMetricsChart dataPoints={[]} active={new Set(['cpu'])} onToggle={() => {}} windowMs={300_000} />,
+  );
+  const chart = container.querySelector('[data-slot=chart-left-cover]')!.parentElement!;
+  Object.defineProperty(chart, 'clientWidth', { value: WIDTH_PX });
   const { formatter } = (option.xAxis as XAXisComponentOption).axisLabel!;
   return (formatter as (value: number) => string)(time.getTime());
 }
 
 describe('ContainerMetricsChart time axis', () => {
   const time = new Date(2026, 0, 15, 23, 5, 9);
+  afterEach(() => { setSystemTime(); });
 
   it('shows hours, minutes and seconds in the 24 hour setting', () => {
     expect(axisLabel(false, time)).toBe('23:05:09');
@@ -42,5 +54,17 @@ describe('ContainerMetricsChart time axis', () => {
 
   it('shows hours, minutes and seconds in the 12 hour setting', () => {
     expect(axisLabel(true, time)).toBe('11:05:09 PM');
+  });
+
+  it('leaves out a time label that would be cut off at the right edge, until it fits', () => {
+    expect(axisLabel(false, time, 1000)).toBe('');
+    expect(axisLabel(false, time, 10_000)).toBe('23:05:09');
+  });
+
+  it('gives the slide the place where the plot ends, and keeps it there', () => {
+    axisLabel(false, time);
+    const grid = option.grid as GridComponentOption;
+    expect(slide?.gridRightPx).toBe(Number(grid.right));
+    expect(grid.outerBoundsMode).toBe('none');
   });
 });

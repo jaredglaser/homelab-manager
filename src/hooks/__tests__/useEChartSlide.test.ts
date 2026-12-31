@@ -19,14 +19,16 @@ function makeChart() {
   dom.append(canvas, upperCanvas);
   let drawnAt = START;
   let onRendered = () => {};
+  let disposed = false;
   const setOption = mock(() => {});
   return {
     canvas,
     upperCanvas,
     setOption,
+    dispose: () => { disposed = true; },
     redraw: (at: number) => { drawnAt = at; onRendered(); },
     instance: {
-      isDisposed: () => false,
+      isDisposed: () => disposed,
       getWidth: () => WIDTH,
       getDom: () => dom,
       convertToPixel: (_finder: unknown, time: number) => WIDTH - GRID_RIGHT + (time - drawnAt) / 100,
@@ -82,6 +84,14 @@ describe('useEChartSlide', () => {
     expect(upperCanvas.style.transform).toBe(`translateX(${-px}px)`);
     expect(upperCanvas.style.clipPath).toBe(`inset(0 0 0 ${px}px)`);
     expect(canvas.style.transform).toBe('');
+  });
+
+  it('leaves a disposed chart alone', () => {
+    const { canvas, dispose, setOption, at } = setup();
+    dispose();
+    at(SLIDE_OVERSCAN_PX * 200);
+    expect(canvas.style.transform).toBe('');
+    expect(setOption).not.toHaveBeenCalled();
   });
 
   it('resets the shift in the frame of a redraw', () => {

@@ -212,7 +212,7 @@ export default function ZFSPoolSpeedChart({
       <p className="text-sm font-medium mb-2">
         {poolName}
       </p>
-      <div ref={wrapperRef} className="h-48">
+      <div ref={wrapperRef} className="relative h-48">
         <EChartsLazy
           option={option}
           style={{ height: '100%', width: '100%' }}
@@ -221,6 +221,8 @@ export default function ZFSPoolSpeedChart({
           lazyUpdate={true}
           onChartReady={onChartReady}
         />
+        {/* Keeps the pointer off the hidden part of the chart, which would show a tooltip for a value that isn't on the screen. */}
+        <div data-slot="chart-left-cover" className="absolute left-0 inset-y-0" style={{ width: GRID.left }} />
       </div>
     </div>
   );
