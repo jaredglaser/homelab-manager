@@ -56,7 +56,7 @@ beforeAll(() => {
     configurable: true,
     writable: true,
     value: (query: string) => ({
-      matches: query === '(max-width: 767px)',
+      matches: query.startsWith('(max-width: 767px)'),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
