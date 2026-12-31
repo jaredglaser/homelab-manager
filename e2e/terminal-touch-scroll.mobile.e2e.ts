@@ -146,3 +146,10 @@ test('a swipe scrolls the terminal back, and typing returns to the prompt', asyn
   await page.keyboard.type('ls');
   await expect(rows.filter({ hasText: '$ ls' })).toBeVisible();
 });
+
+test('the newest line of a log is on the screen with the phone held sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 863, height: 360 });
+  const { rows } = await openLogs(page);
+  await sendLines(page, 0, 300);
+  await expect(rows.filter({ hasText: 'line 299' })).toBeInViewport({ ratio: 1 });
+});
