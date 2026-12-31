@@ -166,7 +166,7 @@ if [ -z "$CLIENT_SECRET" ]; then
     log "  deleting the oldest client secret, because Pocket ID keeps at most 20. If sign-in fails in another checkout, run 'bun run dev:local:seed' there"
     curl -sSf -H "${AUTH_HEADER}" -X DELETE "${API}/clients/${CLIENT_ID}/secrets/$(get_first_id "${secrets}")"
   fi
-  log "  creating a client secret. If bun dev is running, start it again to use it"
+  log "  creating a client secret. A running bun dev restarts by itself to use it"
   secret_resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
     -X POST "${API}/clients/${CLIENT_ID}/secrets" \
     -d '{}')

@@ -57,13 +57,19 @@ This stops all containers and deletes all volumes, including the Pocket ID data 
 
 ## Updating from Pocket ID 2
 
-This setup used Pocket ID 2 before. You ran it then if `docker volume ls` shows `homelab-manager_pocketid-data`. In that case, update your copy of the code and run `bun run dev:local:up` once. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Your stacks, hosts and stats stay. These things change:
+This setup used Pocket ID 2 before. If `docker volume ls` shows `homelab-manager_pocketid-data`, you ran it then, and these steps bring you to Pocket ID 3:
+
+1. Stop `bun dev`, update your copy of the code, and run `bun run setup`.
+2. Run `bun run dev:local:up`. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Then start `bun dev` again.
+3. If your browser is still signed in to the app, open the account menu at the top right and press **Log out**. That ends on a page of Pocket ID.
+4. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2, with the new links in `data/dev-oidc-logins.txt`.
+
+Your stacks, hosts and stats stay. These things change:
 
 - The test users have new IDs, so the app treats them as new users. Their display settings start from the defaults, and the old users stay in the list under **Settings**.
-- A browser that is still signed in to the app stays signed in as the old user. Press **Log out** first. That ends on a page of Pocket ID, so open http://localhost:3000 again yourself.
-- Passkeys that you added are gone. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2 again, with the new links in `data/dev-oidc-logins.txt`.
+- Passkeys that you added are gone.
 
-The old data stays in the volume `homelab-manager_pocketid-data`, so an older branch still works. Run `bun run dev:local:up` each time you switch between such a branch and a newer one. When you no longer need the old data, delete it:
+The old data stays in the volume `homelab-manager_pocketid-data`, so an older branch still works. Repeat the steps above each time you switch between such a branch and a newer one. When you no longer need the old data, delete it. An older branch then starts with an empty Pocket ID 2.
 
 ```bash
 docker volume rm homelab-manager_pocketid-data
