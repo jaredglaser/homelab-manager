@@ -154,7 +154,8 @@ interface ResizeMessage {
   rows: number;
 }
 
-export type ShellProbe = { shell: string } | { failure: string };
+/** `startedAt` is when the container started, so that a later restart can be told from other ends of the shell. */
+export type ShellProbe = { shell: string; startedAt: string } | { failure: string };
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -172,9 +173,61 @@ function reasonForDockerError(err: unknown): string {
   return errorMessage(err).includes('OOM-killed') ? EXEC_CLOSE_REASON.shellKilled : EXEC_CLOSE_REASON.startFailed;
 }
 
-async function canRunShell(container: Pick<Dockerode.Container, 'inspect'>): Promise<boolean> {
+async function readRunState(container: Pick<Dockerode.Container, 'inspect'>): Promise<{ canRunShell: boolean; startedAt: string }> {
   const { State } = await container.inspect();
-  return State.Running && !State.Paused;
+  return { canRunShell: State.Running && !State.Paused, startedAt: State.StartedAt };
+}
+
+const CHECK_INTERVAL_MS = 50;
+
+function nextCheck(): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, CHECK_INTERVAL_MS); });
+}
+
+/** Runs `<shell> -c 'exit 0'` and returns its exit code, or null when `stop` ended the wait. */
+async function runShellCheck(container: Dockerode.Container, shell: string, stop: () => boolean): Promise<number | null> {
+  const exec = await container.exec({
+    Cmd: [shell, '-c', 'exit 0'],
+    AttachStdout: false,
+    AttachStderr: false,
+    AttachStdin: false,
+    Tty: false,
+  }) as unknown as ExecInstance;
+
+  // Detach:true starts the process without attaching any stream and
+  // returns immediately. hijack:true (the interactive mode) keeps the TCP
+  // connection open waiting for muxed output, and with no outputs attached
+  // the stream never emits 'end'.
+  await (exec as unknown as { start(o: { Detach: boolean }): Promise<void> }).start({ Detach: true });
+
+  // The shell needs a moment to run 'exit 0', longer when the host is busy.
+  // Judging it before it has ended would skip a shell that works, so this
+  // waits as long as Docker says it runs.
+  let state = await exec.inspect();
+  while (state.Running && !stop()) {
+    await nextCheck();
+    state = await exec.inspect();
+  }
+  return state.ExitCode;
+}
+
+/**
+ * Like `runShellCheck`, but returns null as soon as the user leaves or the
+ * container is stopped or paused. Docker doesn't answer calls about an exec
+ * while its container is paused, so the container has to be asked meanwhile.
+ */
+async function checkShell(container: Dockerode.Container, shell: string, userLeft: () => boolean): Promise<number | null> {
+  let ended = false;
+  const watchContainer = async (): Promise<null> => {
+    await nextCheck();
+    while (!ended && !userLeft() && (await readRunState(container)).canRunShell) await nextCheck();
+    return null;
+  };
+  try {
+    return await Promise.race([runShellCheck(container, shell, () => ended), watchContainer()]);
+  } finally {
+    ended = true;
+  }
 }
 
 /**
@@ -195,64 +248,49 @@ export async function probeShell(
     return { failure: EXEC_CLOSE_REASON.startFailed };
   }
 
-  let failure = missingShellReason(preferred);
-  for (const shell of preferred === 'auto' ? PROBE_SHELLS : [preferred]) {
-    try {
-      const exec = await container.exec({
-        Cmd: [shell, '-c', 'exit 0'],
-        AttachStdout: false,
-        AttachStderr: false,
-        AttachStdin: false,
-        Tty: false,
-      }) as unknown as ExecInstance;
+  try {
+    const { startedAt } = await readRunState(container);
+    let failure = missingShellReason(preferred);
+    for (const shell of preferred === 'auto' ? PROBE_SHELLS : [preferred]) {
+      let reason: string = EXEC_CLOSE_REASON.startFailed;
+      try {
+        const exitCode = await checkShell(container, shell, userLeft);
+        if (userLeft()) return { failure };
+        if (exitCode === 0) return { shell, startedAt };
+        if (exitCode !== null && COMMAND_MISSING_EXIT_CODES.includes(exitCode)) continue;
+        console.error('exec probe: shell did not start', { shell, containerId: container.id, exitCode });
+        if (exitCode === KILLED_EXIT_CODE) reason = EXEC_CLOSE_REASON.shellKilled;
+      } catch (err) {
+        const message = errorMessage(err);
+        // A missing shell binary is an expected probe outcome (Docker answers 400
+        // "OCI runtime exec failed: exec: \"bash\": executable file not found"),
+        // not a daemon problem; only surface real failures as errors.
+        if (message.includes(`exec: "${shell}": executable file not found`)) {
+          console.info('exec probe: shell not present in container', {
+            shell,
+            containerId: container.id,
+          });
+          continue;
+        }
+        console.error('exec probe failed', { shell, containerId: container.id, err: message });
+        reason = reasonForDockerError(err);
+      }
 
-      // Detach:true starts the process without attaching any stream and
-      // returns immediately. hijack:true (the interactive mode) keeps the TCP
-      // connection open waiting for muxed output, and with no outputs attached
-      // the stream never emits 'end'.
-      await (exec as unknown as { start(o: { Detach: boolean }): Promise<void> }).start({ Detach: true });
-
-      // The shell needs a moment to run 'exit 0', longer when the host is busy.
-      // Judging it before it has ended would skip a shell that works, so this
-      // waits as long as Docker says it runs and the user keeps the terminal open.
-      let state = await exec.inspect();
-      while (state.Running && !userLeft()) {
-        await new Promise<void>((r) => setTimeout(r, 50));
-        // A paused container freezes the check, and Docker goes on reporting it as running.
-        if (!await canRunShell(container)) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
-        state = await exec.inspect();
-      }
-      if (state.ExitCode === 0) return { shell };
-      if (state.ExitCode === null) break;
-      if (COMMAND_MISSING_EXIT_CODES.includes(state.ExitCode)) continue;
-      console.error('exec probe: shell did not start', { shell, containerId: container.id, exitCode: state.ExitCode });
-      if (state.ExitCode === KILLED_EXIT_CODE) {
-        // Stopping a container kills its shells the same way.
-        if (!await canRunShell(container)) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
-        failure = EXEC_CLOSE_REASON.shellKilled;
-      } else if (failure !== EXEC_CLOSE_REASON.shellKilled) {
-        failure = EXEC_CLOSE_REASON.startFailed;
-      }
-    } catch (err) {
-      const message = errorMessage(err);
-      // A missing shell binary is an expected probe outcome (Docker answers 400
-      // "OCI runtime exec failed: exec: \"bash\": executable file not found"),
-      // not a daemon problem; only surface real failures as errors.
-      if (message.includes(`exec: "${shell}": executable file not found`)) {
-        console.info('exec probe: shell not present in container', {
-          shell,
-          containerId: container.id,
-        });
-        continue;
-      }
-      console.error('exec probe failed', { shell, containerId: container.id, err: message });
-      const reason = reasonForDockerError(err);
+      // Stopping, pausing or restarting the container also ends a check, so
+      // the shell itself may be fine. Docker can report the end of the shell
+      // a moment before that of the container.
+      await nextCheck();
+      const now = await readRunState(container);
+      if (!now.canRunShell) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
+      if (now.startedAt !== startedAt) return await probeShell(container, preferred, userLeft);
       if (reason === EXEC_CLOSE_REASON.containerNotRunning) return { failure: reason };
       if (failure !== EXEC_CLOSE_REASON.shellKilled) failure = reason;
     }
+    return { failure };
+  } catch (err) {
+    console.error('exec probe: container could not be read', { containerId: container.id, err: errorMessage(err) });
+    return { failure: reasonForDockerError(err) };
   }
-
-  return { failure };
 }
 
 /**
@@ -263,13 +301,18 @@ export async function probeShell(
  */
 async function closeAfterStreamEnd(
   container: Pick<Dockerode.Container, 'inspect'>,
+  startedAt: string,
   exec: Pick<ExecInstance, 'inspect'>,
   hadOutput: boolean,
 ): Promise<{ code: number; reason: string }> {
   try {
     const { Running, ExitCode } = await exec.inspect();
     if (Running) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
-    if (ExitCode === KILLED_EXIT_CODE && !hadOutput && await canRunShell(container)) return { code: 1011, reason: EXEC_CLOSE_REASON.shellKilled };
+    if (ExitCode === KILLED_EXIT_CODE && !hadOutput) {
+      await nextCheck();
+      const now = await readRunState(container);
+      if (now.canRunShell && now.startedAt === startedAt) return { code: 1011, reason: EXEC_CLOSE_REASON.shellKilled };
+    }
   } catch (err) {
     // 404 means the container was removed, and its shell with it.
     if (dockerStatus(err) !== 404) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
@@ -411,7 +454,7 @@ export async function handleExecSocket(
     ws.close(probe.failure === missingShellReason(preferredShell) ? RETRY_IS_USELESS : 1011, probe.failure);
     return;
   }
-  const { shell } = probe;
+  const { shell, startedAt } = probe;
 
   try {
     const exec = await container.exec({
@@ -463,7 +506,7 @@ export async function handleExecSocket(
     const closeWithReason = async () => {
       if (closed || userLeft()) return;
       closed = true;
-      const { code, reason } = await closeAfterStreamEnd(container, exec, hadOutput);
+      const { code, reason } = await closeAfterStreamEnd(container, startedAt, exec, hadOutput);
       try { ws.close(code, reason); } catch { /* already closed */ }
     };
 
