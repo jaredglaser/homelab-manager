@@ -28,6 +28,18 @@ export function loggedOAuthError(error: string): string {
   return OAUTH_ERROR_CODES.has(error) ? error : 'an error code that is not in the standard';
 }
 
+// How Pocket ID 3 words its refusal of a callback address with http://. The error code it sends with it is the general invalid_request.
+const HTTP_ADDRESS_REFUSED = /insecure protocol, http is only allowed/i;
+
+/** Names the cause when it is a known one. The provider's text is only compared, never quoted, because it can hold a secret. */
+export function refusedByProviderLog(error: string, description: string | null): string {
+  const refusal = `The sign-in provider refused the sign-in: ${loggedOAuthError(error)}.`;
+  if (description !== null && HTTP_ADDRESS_REFUSED.test(description)) {
+    return `${refusal} It does not accept a callback address that starts with http://. Use an https:// address in OIDC_REDIRECT_URI, or see "Callback URL with http://" in the self-hosting guide.`;
+  }
+  return `${refusal} The provider's own log may say why.`;
+}
+
 export function errorCode(err: unknown): string | undefined {
   const code = (err as { code?: unknown } | null | undefined)?.code;
   return typeof code === 'string' ? code : undefined;
