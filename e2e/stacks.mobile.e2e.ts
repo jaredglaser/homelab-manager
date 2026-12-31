@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
 
 const FILTERS = '[data-slot="toggle-group"]';
 const TABS = '[data-slot="tabs"]';
@@ -150,23 +150,6 @@ test.describe('at 375 px', () => {
   });
 });
 
-const STACK_WITH_LONG_FILE = {
-  name: 'plex', host: 'nas01', syncStatus: 'synced', deployMode: 'manual', lastDeployCommitSha: 'a1b2c3d', currentCommitSha: 'a1b2c3d', variableNames: [], envNames: [], icon: null,
-  composeContent: ['services:', ...Array.from({ length: 100 }, (_, i) => `  service${i}: { image: "nginx" }`)].join('\n'),
-};
-const DRIFT = {
-  items: [{ kind: 'content', host: 'nas01', stack: 'plex', repoComposeHash: 'a', agentComposeHash: 'b', latestDeployStatus: 'succeeded' }],
-  summary: { ghost: 0, untracked: 0, content: 1 }, scanErrors: [], hostAnomalies: [],
-};
-
-async function openLongFileWithWarning(page: Page) {
-  await overrideServerFn(page, 'getStackDetail', STACK_WITH_LONG_FILE);
-  await overrideServerFn(page, 'scanDrift', DRIFT);
-  await page.goto('/stacks/plex');
-  await expect(page.getByText('service1:')).toBeAttached();
-  await expect(page.getByRole('button', { name: 'Adopt host version' })).toBeVisible();
-}
-
 async function swipeUp(page: Page, x: number, from: number, distance: number) {
   const touch = await page.context().newCDPSession(page);
   const steps = 10;
@@ -211,27 +194,39 @@ test.describe('typing in a long compose file', () => {
 
   test('changes the tapped line, and the cursor stays above the keyboard', async ({ page }) => {
     await openLongFileWithWarning(page);
-    const line = page.locator('.view-line', { hasText: 'service60:' });
-    await line.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
-    await line.tap();
+    for (let swipe = 0; swipe < 5; swipe++) await swipeUp(page, 180, 420, 250);
+    const tapped = await lineInTheMiddle(page);
+    await page.getByText(tapped).tap();
     // An open keyboard makes the viewport this much smaller, because the viewport meta tag says resizes-content.
     await page.setViewportSize({ width: 360, height: 350 });
     const cursor = page.locator('.monaco-editor .cursor').first();
     await expect(cursor).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText(tapped)).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('End');
     for (let i = 0; i < 12; i++) await page.keyboard.press('Enter', { delay: 30 });
     await page.keyboard.type('# note', { delay: 30 });
     await expect(page.locator('.view-line', { hasText: '# note' })).toBeInViewport({ ratio: 1 });
     await expect(cursor).toBeInViewport({ ratio: 1 });
     expect(await visibleEditorHeight(page)).toBeGreaterThan(100);
-    const order = await page.locator('.view-line').evaluateAll((lines) => lines
-      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
-      .map((el) => el.textContent.trim()).filter(Boolean));
-    expect(order[order.findIndex((text) => text.includes('note')) - 1]).toContain('service60:');
+    await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(String(lineNumberOf(tapped) + 12));
   });
 });
 
 test('the page asks for an open keyboard to make it smaller', async ({ page }) => {
   await page.goto('/stacks');
   await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /interactive-widget=resizes-content/);
+});
+
+test('a file of 1,000 lines draws only the lines on the screen, and swiping reaches its end', async ({ page }) => {
+  await openLongFileWithWarning(page, 1000);
+  expect(await page.locator('.view-line').count()).toBeLessThan(100);
+  const last = page.getByText('service999:');
+  await expect.poll(async () => {
+    await page.locator('.monaco-editor').first().evaluate((el) => {
+      const box = el.closest('.phone\\:block');
+      box?.scrollBy(0, box.scrollHeight);
+    });
+    return await last.count();
+  }).toBe(1);
+  await expect(last).toBeInViewport({ ratio: 1 });
 });

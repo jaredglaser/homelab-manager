@@ -31,21 +31,16 @@ const saveComposeStub = mockSaveCompose as unknown as typeof saveComposeFile;
  */
 /** Stored onChange callback from the most recent mock editor render */
 let mockEditorOnChange: ((v: string | undefined) => void) | undefined;
-/** Stored onMount callback from the most recent mock editor render */
-let mockEditorOnMount: ((editorInstance: unknown) => void) | undefined;
 mock.module('@/lib/monaco-setup', () => ({}));
 mock.module('@monaco-editor/react', () => ({
   default: ({
     value,
     onChange,
-    onMount,
   }: {
     value: string;
     onChange?: (v: string | undefined) => void;
-    onMount?: (editorInstance: unknown) => void;
   }) => {
     mockEditorOnChange = onChange;
-    mockEditorOnMount = onMount;
     return (
       <textarea
         data-testid="mock-editor"
@@ -207,19 +202,6 @@ describe('ComposeEditor component', () => {
     expect(screen.getByText('Unsaved changes')).toBeDefined();
     toastSpy.mockRestore();
     errorSpy.mockRestore();
-  });
-
-  it('gives a phone the height of the text', async () => {
-    let onTextSize = () => {};
-    let textHeight = 900;
-    const fakeEditor = { getContentHeight: () => textHeight, onDidContentSizeChange: (listener: () => void) => { onTextSize = listener; } };
-    await renderComposeEditor();
-    act(() => { mockEditorOnMount?.(fakeEditor); });
-    const box = screen.getByTestId('mock-editor').parentElement;
-    expect(box?.style.getPropertyValue('--text-height')).toBe('900px');
-    textHeight = 1200;
-    onTextSize();
-    expect(box?.style.getPropertyValue('--text-height')).toBe('1200px');
   });
 
   it('triggers save mutation and invalidates queries on success', async () => {

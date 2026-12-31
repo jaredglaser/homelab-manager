@@ -79,12 +79,8 @@ export default function ComposeEditor({ stackName, pageRef, _monacoLoader, _save
 
   const handleEditorMount = useCallback((editorInstance: editor.IStandaloneCodeEditor) => {
     setInstance(editorInstance);
-    // Not React state: an extra render while someone types fast makes @monaco-editor/react write the text again, which moves the cursor to its end.
-    const setTextHeight = () => editorBoxRef.current?.style.setProperty('--text-height', `${editorInstance.getContentHeight()}px`);
-    setTextHeight();
-    editorInstance.onDidContentSizeChange(setTextHeight);
   }, []);
-  useEditorScrollsPage(instance, pageRef, isPhone);
+  useEditorScrollsPage(instance, pageRef, editorBoxRef, isPhone);
 
   // Reads the current theme on each render. Theme toggles trigger re-renders
   // via the settings atom, so this stays in sync without a MutationObserver.
@@ -121,51 +117,53 @@ export default function ComposeEditor({ stackName, pageRef, _monacoLoader, _save
       </div>
 
       {/* Editor */}
-      <div ref={editorBoxRef} className="h-[400px] phone:h-[max(400px,var(--text-height,0px))]">
-        {monacoLoadFailed ? (
-          <div className="flex items-center justify-center h-full">
-            <p className="text-sm opacity-50">
-              Failed to load editor. Please refresh the page.
-            </p>
-          </div>
-        ) : monacoReady ? (
-          <Controller
-            control={control}
-            name="compose"
-            render={({ field }) => (
-              <Editor
-                height="100%"
-                language="yaml"
-                theme={isDark ? 'vs-dark' : 'light'}
-                value={field.value}
-                onChange={(newContent = '') => field.onChange(newContent)}
-                onMount={handleEditorMount}
-                options={{
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  lineNumbers: 'on',
-                  scrollBeyondLastLine: false,
-                  wordWrap: 'on',
-                  tabSize: 2,
-                  automaticLayout: true,
-                  padding: { top: 8, bottom: 8 },
-                  renderLineHighlight: 'line',
-                  fixedOverflowWidgets: true,
-                  scrollbar: { alwaysConsumeMouseWheel: !isPhone },
-                }}
-                loading={
-                  <div className="flex items-center justify-center h-full">
-                    <Spinner className="size-6" />
-                  </div>
-                }
-              />
-            )}
-          />
-        ) : (
-          <div className="flex items-center justify-center h-full">
-            <Spinner className="size-6" />
-          </div>
-        )}
+      <div ref={editorBoxRef} className="h-[400px] phone:h-[var(--text-height,400px)]">
+        <div className="h-full phone:sticky phone:top-0 phone:h-[var(--drawn-height,400px)]">
+          {monacoLoadFailed ? (
+            <div className="flex items-center justify-center h-full">
+              <p className="text-sm opacity-50">
+                Failed to load editor. Please refresh the page.
+              </p>
+            </div>
+          ) : monacoReady ? (
+            <Controller
+              control={control}
+              name="compose"
+              render={({ field }) => (
+                <Editor
+                  height="100%"
+                  language="yaml"
+                  theme={isDark ? 'vs-dark' : 'light'}
+                  value={field.value}
+                  onChange={(newContent = '') => field.onChange(newContent)}
+                  onMount={handleEditorMount}
+                  options={{
+                    minimap: { enabled: false },
+                    fontSize: 13,
+                    lineNumbers: 'on',
+                    scrollBeyondLastLine: false,
+                    wordWrap: 'on',
+                    tabSize: 2,
+                    automaticLayout: true,
+                    padding: { top: 8, bottom: 8 },
+                    renderLineHighlight: 'line',
+                    fixedOverflowWidgets: true,
+                    scrollbar: isPhone ? { handleMouseWheel: false, vertical: 'hidden' } : { handleMouseWheel: true, vertical: 'auto' },
+                  }}
+                  loading={
+                    <div className="flex items-center justify-center h-full">
+                      <Spinner className="size-6" />
+                    </div>
+                  }
+                />
+              )}
+            />
+          ) : (
+            <div className="flex items-center justify-center h-full">
+              <Spinner className="size-6" />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

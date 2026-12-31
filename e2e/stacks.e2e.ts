@@ -1,6 +1,6 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
 
 test('lists stacks grouped by host', async ({ page }) => {
   await page.goto('/stacks');
@@ -146,3 +146,19 @@ test.describe('while the stacks repository is not in its folder', () => {
     await expect(page.locator('[data-sonner-toast]')).toHaveText(REFUSED);
   });
 });
+
+for (const viewport of [{ width: 1000, height: 450 }, { width: 500, height: 800 }]) {
+  test(`a mouse click in a ${viewport.width} x ${viewport.height} window puts the cursor on the clicked line and leaves the page where it is`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await openLongFileWithWarning(page);
+    await page.getByText('docker-compose.yml').hover();
+    await page.mouse.wheel(0, 900);
+    await expect(page.getByText('service1:')).toHaveCount(0);
+    const clicked = await lineInTheMiddle(page);
+    const line = page.getByText(clicked);
+    const before = await boxes(line);
+    await line.click();
+    await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(String(lineNumberOf(clicked)));
+    expect(await boxes(line)).toEqual(before);
+  });
+}

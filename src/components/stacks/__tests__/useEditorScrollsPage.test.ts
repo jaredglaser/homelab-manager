@@ -25,35 +25,87 @@ afterEach(() => {
 
 function setup(enabled = true) {
   const page = document.createElement('div');
+  const box = document.createElement('div');
   const container = document.createElement('div');
   container.innerHTML = '<div class="cursor"></div>';
   const showsCursor = mock();
   container.querySelector('.cursor')!.scrollIntoView = showsCursor;
-  const scrollBy = mock();
-  page.scrollBy = scrollBy;
   let height = 600;
   Object.defineProperty(page, 'clientHeight', { get: () => height });
-  const state = { focused: true, moveCursor: () => {} };
+  const state = { focused: true, contentHeight: 5000, moveCursor: () => {}, changeText: () => {}, scrollEditor: (scroll: { scrollTopChanged: boolean; scrollTop: number }) => { expect.unreachable(`nobody listens to ${scroll.scrollTop}`); } };
+  const listen = () => ({ dispose: () => {} });
+  const setPosition = mock();
+  const setSelection = mock();
   const instance = {
     getContainerDomNode: () => container,
     hasTextFocus: () => state.focused,
+    focus: () => { page.scrollTop = 0; },
+    getTargetAtClientPoint: () => ({ position: { lineNumber: 7, column: 3 } }),
+    getModel: () => ({ getWordAtPosition: () => ({ startColumn: 2, endColumn: 6 }) }),
+    setPosition,
+    setSelection,
     onDidChangeCursorPosition: (listener: () => void) => { state.moveCursor = listener; return { dispose: () => { state.moveCursor = () => {}; } }; },
-    onDidLayoutChange: () => ({ dispose: () => {} }),
+    getContentHeight: () => state.contentHeight,
+    onDidContentSizeChange: (listener: () => void) => { state.changeText = listener; return listen(); },
+    onDidScrollChange: (listener: typeof state.scrollEditor) => { state.scrollEditor = listener; return listen(); },
+    setScrollTop: () => {},
+    layout: () => {},
+    getPosition: () => ({ lineNumber: 1, column: 1 }),
+    revealPosition: () => {},
   } as unknown as Instance;
   const pageRef = { current: page };
-  const { rerender } = renderHook((props: { enabled: boolean }) => { useEditorScrollsPage(instance, pageRef, props.enabled); }, { initialProps: { enabled } });
+  const boxRef = { current: box };
+  const { rerender } = renderHook((props: { enabled: boolean }) => { useEditorScrollsPage(instance, pageRef, boxRef, props.enabled); }, { initialProps: { enabled } });
   return {
-    state, showsCursor, scrollBy, rerender,
-    swipe: (translationY: number) => { container.dispatchEvent(Object.assign(new Event('-monaco-gesturechange'), { translationY })); },
+    state, page, showsCursor,
+    height: (part: 'text' | 'drawn') => box.style.getPropertyValue(`--${part}-height`),
+     setPosition, setSelection, rerender,
+    press: (pointerType: string, detail = 1) => {
+      container.dispatchEvent(new PointerEvent('pointerdown', { pointerType }));
+      const mousedown = new MouseEvent('mousedown', { detail, cancelable: true });
+      container.dispatchEvent(mousedown);
+      return mousedown;
+    },
     resizePage: (to: number) => { height = to; onPageResize(); },
   };
 }
 
 describe('useEditorScrollsPage', () => {
-  it('scrolls the page against the direction of the swipe', () => {
-    const { swipe, scrollBy } = setup();
-    swipe(-30);
-    expect(scrollBy).toHaveBeenCalledWith(0, 30);
+  it('makes room for the whole text, but draws no more than the page shows', () => {
+    const { state, height, resizePage } = setup();
+    expect([height('text'), height('drawn')]).toEqual(['5000px', '600px']);
+    state.contentHeight = 5019;
+    state.changeText();
+    expect(height('text')).toBe('5019px');
+    resizePage(300);
+    expect(height('drawn')).toBe('300px');
+    state.contentHeight = 100;
+    state.changeText();
+    expect([height('text'), height('drawn')]).toEqual(['400px', '400px']);
+  });
+
+  it('scrolls the page when the editor scrolls by itself to show its cursor', () => {
+    const { state, page } = setup();
+    state.scrollEditor({ scrollTopChanged: true, scrollTop: 700 });
+    expect(page.scrollTop).toBe(700);
+  });
+
+  it('keeps the page where it is when a click focuses the editor', () => {
+    const { page, press, setPosition } = setup();
+    page.scrollTop = 500;
+    expect(press('mouse').defaultPrevented).toBe(false);
+    expect(page.scrollTop).toBe(500);
+    expect(setPosition).not.toHaveBeenCalled();
+  });
+
+  it('puts the cursor on a tapped line, and selects the word on a double tap', () => {
+    const { page, press, setPosition, setSelection } = setup();
+    page.scrollTop = 500;
+    expect(press('touch').defaultPrevented).toBe(true);
+    expect(page.scrollTop).toBe(500);
+    expect(setPosition).toHaveBeenCalledWith({ lineNumber: 7, column: 3 });
+    press('touch', 2);
+    expect(setSelection).toHaveBeenCalledWith({ startLineNumber: 7, startColumn: 2, endLineNumber: 7, endColumn: 6 });
   });
 
   it('shows the cursor when it moves and when the keyboard opens, but not when the keyboard closes', () => {
@@ -75,12 +127,12 @@ describe('useEditorScrollsPage', () => {
   });
 
   it('stops when the window is no longer a phone', () => {
-    const { state, swipe, scrollBy, showsCursor, resizePage, rerender } = setup();
+    const { state, press, setPosition, showsCursor, resizePage, rerender } = setup();
     rerender({ enabled: false });
-    swipe(-30);
+    press('touch');
     state.moveCursor();
     resizePage(300);
-    expect(scrollBy).not.toHaveBeenCalled();
+    expect(setPosition).not.toHaveBeenCalled();
     expect(showsCursor).not.toHaveBeenCalled();
   });
 });
