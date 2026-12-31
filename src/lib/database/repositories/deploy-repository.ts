@@ -399,18 +399,20 @@ export class DeployRepository {
   }
 
   /**
-   * Fails ALL pending/in_progress deploy_history rows unconditionally, overwriting
-   * `logs` with `logMessage` (any partial agent output is lost). Safe only for
-   * single-instance/single-worker startup recovery: do not call in multi-process
-   * deployments where another instance may own active rows. Returns the recovered rows.
+   * Fails the deploys that the previous web server process left unfinished, overwriting `logs` with `logMessage`.
+   * Safe only with one web server on the database, because another one's deploys look the same. The age is measured
+   * with the uptime of this process, so that a deploy it started itself is kept and only the database's clock counts.
    */
-  async recoverStuckDeploys(logMessage: string): Promise<StuckDeployRow[]> {
+  async recoverStuckDeploys(logMessage: string, uptimeSeconds: number): Promise<StuckDeployRow[]> {
+    // Only a git push can wait for approval, and that must survive a restart. Any other pending deploy
+    // was cut off in the moment before it started, and would block its stack for good.
     const result = await this.pool.query<StuckDeployQueryRow>(
       `UPDATE deploy_history
        SET status = 'failed', logs = $1
-       WHERE status IN ('pending', 'in_progress')
+       WHERE (status = 'in_progress' OR (status = 'pending' AND trigger <> 'git_push'))
+         AND COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2)
        RETURNING id, stack, host, action, trigger`,
-      [logMessage],
+      [logMessage, uptimeSeconds],
     );
     return result.rows.flatMap(toStuckDeployRow);
   }
