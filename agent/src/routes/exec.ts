@@ -413,6 +413,8 @@ export async function handleExecSocket(
     const { socket, initialBytes } = await startStream(dockerHost, dockerPort, exec.id);
     if (userLeft()) {
       // A shell keeps running when its connection closes, so tell it to exit first.
+      // Without a listener, a connection that breaks meanwhile would end the agent.
+      socket.on('error', () => socket.destroy());
       socket.end('exit\n', () => socket.destroy());
       return;
     }

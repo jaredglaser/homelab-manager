@@ -589,15 +589,16 @@ describe('handleExecSocket', () => {
   });
 
   test.each([
-    ['is looked for', 'probe', []],
-    ['starts', 'start', ['exit\n']],
-  ])('leaves nothing behind in the container when the user leaves while the shell %s', async (_case, leavesDuring, sentToShell) => {
+    ['is looked for', 'probe', [], null],
+    ['starts', 'start', ['exit\n'], null],
+    ['starts and the connection breaks', 'start', ['exit\n'], new Error('write ECONNRESET')],
+  ])('leaves nothing behind in the container when the user leaves while the shell %s', async (_case, leavesDuring, sentToShell, writeError) => {
     const written: string[] = [];
     const socket = new Duplex({
       read() {},
       write(chunk: Buffer, _encoding, done) {
         written.push(chunk.toString());
-        done();
+        done(writeError);
       },
     });
     const ws = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN as number, data: { shell: 'auto', cols: 80, rows: 24 } };
