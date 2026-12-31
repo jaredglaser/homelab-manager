@@ -350,7 +350,7 @@ export class StatsRepository {
 
   /**
    * Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time.
-   * The states come from the host's newest sample: a node whose I/O read fails can keep sending states.
+   * The states are the newest ones known, because they can still arrive while reading the numbers fails.
    */
   async getZFSLastSample(host: string, at: Date): Promise<ZFSStatsRow[]> {
     const result = await this.pool.query<ZFSStatsQueryRow>(

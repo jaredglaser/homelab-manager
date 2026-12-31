@@ -68,7 +68,7 @@ export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, 
   const held = useMemo(() => (nodes ?? []).filter(showsLastData), [nodes])
   return useQueries({
     queries: held.map((node) => ({
-      // The answer holds the node's newest states, which can have moved on when the node fails in another way.
+      // The node's state is in the key so that a change fetches again: its pools can have new states by then.
       queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt, node.state],
       queryFn: () => fetchLastSample(node.name, node.lastSuccessAt),
       staleTime: Infinity,
@@ -139,7 +139,7 @@ export function holdLastSamples(
     for (const row of rows) {
       const key = `${row.host}/${row.entity}`
       const live = latestByEntity.get(key)
-      // A pool that faults can stop the I/O read while its state still arrives, so the old numbers take the newest state.
+      // The numbers can stop while the states still arrive, so the last numbers are shown with the newest state.
       merged.set(key, live && live.state !== null && live.time > row.time ? { ...row, state: live.state } : row)
       if (row.entity_type === 'pool') heldPools.push(row)
     }

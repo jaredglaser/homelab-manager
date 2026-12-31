@@ -96,7 +96,7 @@ function allocText(raw: RawDevice): string | null {
   return countText(raw.alloc_space ?? (raw.total_space === undefined ? undefined : 0));
 }
 
-/** `zpool status -j` names two states of a device differently than its text output and `zpool_influxdb` do. */
+/** Two device states have another name in the JSON of `zpool status` than in its text output and in `zpool_influxdb`. */
 const DEVICE_STATE_WORDS: Readonly<Record<string, string | undefined>> = { CANT_OPEN: 'UNAVAIL', CLOSED: 'OFFLINE' };
 
 function deviceState(raw: string | undefined): string | null {

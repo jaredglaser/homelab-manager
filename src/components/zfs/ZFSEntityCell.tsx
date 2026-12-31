@@ -19,7 +19,7 @@ interface ZFSEntityCellProps {
 /**
  * Name cell for ZFS table rows. Renders an optional expand
  * chevron, the entity name (bold for hosts/pools), an optional chip badge,
- * and the state chip. A chip that names a problem moves below the name when it does not fit beside it.
+ * and the state chip.
  */
 const ZFSEntityCell = memo(function ZFSEntityCell({
   name,
