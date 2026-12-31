@@ -556,7 +556,7 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   const flipped = image === 'pihole/pihole:2025.08.0' && mockCheckedImages.has(image);
   if (parsed === null || constraint === null) {
     // nginx:latest simulates a moved registry digest. Other floating tags stay
-    // inconclusive (locally built, no digest in inventory).
+    // inconclusive (no digest in inventory).
     const floatingUpdate = image === 'nginx:latest';
     return {
       image,

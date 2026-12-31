@@ -1,75 +1,54 @@
-export type TickCallback = (now: number) => boolean | undefined;
+export type TickCallback = (now: number) => void;
+
+/**
+ * Steps per second of everything that moves with time. Without a graphics card, the browser redraws most of the page on
+ * the CPU at each step, so a higher number costs more. The charts move a few pixels a second, so 20 steps look smooth.
+ */
+export const MOTION_STEPS_PER_SECOND = 20;
+
+// The browser draws a frame every 17 ms at 60 Hz. Ending the timer 8 ms early makes the next frame the one that is due.
+const STEP_TIMER_MS = 1000 / MOTION_STEPS_PER_SECOND - 8;
 
 const subscribers = new Set<TickCallback>();
 
-let scheduledId: number | null = null;
-let lastTick = 0;
-let anyBusy = false;
+let frameId: number | null = null;
+let timerId: ReturnType<typeof setTimeout> | null = null;
 
-// Idle cadence when no subscriber requested full-rate on the previous tick.
-const IDLE_TICK_MS = 100;
+function stop(): void {
+  if (frameId !== null) cancelAnimationFrame(frameId);
+  if (timerId !== null) clearTimeout(timerId);
+  frameId = null;
+  timerId = null;
+}
 
-function runLoop(now: number): void {
-  // Only the chain that still owns scheduledId may re-queue, otherwise a
-  // same-tick unsubscribe plus subscribe leaves a second chain double-ticking.
-  const ownId = scheduledId;
-  const step = () => {
-    if (scheduledId !== ownId) return;
-    if (subscribers.size === 0) {
-      scheduledId = null;
-      return;
+function requestStep(): void {
+  timerId = null;
+  frameId = requestAnimationFrame(runStep);
+}
+
+function runStep(now: number): void {
+  frameId = null;
+  // Must be set before the callbacks run. Otherwise a callback that subscribes would start a second loop.
+  timerId = setTimeout(requestStep, STEP_TIMER_MS);
+  for (const cb of subscribers) {
+    try {
+      cb(now);
+    } catch (err) {
+      console.error('raf-ticker: a subscriber threw and was removed.', err);
+      subscribers.delete(cb);
     }
-    scheduledId = requestAnimationFrame(runLoop);
-  };
-  if (!anyBusy && lastTick !== 0 && now - lastTick < IDLE_TICK_MS) {
-    step();
-    return;
   }
-  lastTick = now;
-  anyBusy = false;
-  let failure: { err: unknown } | null = null;
-  try {
-    for (const cb of subscribers) {
-      if (cb(now) === true) anyBusy = true;
-    }
-  } catch (err) {
-    failure = { err };
-  }
-  if (failure !== null) {
-    if (scheduledId !== null && scheduledId !== ownId) cancelAnimationFrame(scheduledId);
-    scheduledId = null;
-    console.error('raf-ticker: a subscriber threw, stopping the loop for all subscribers.', failure.err);
-    return;
-  }
-  step();
+  if (subscribers.size === 0) stop();
 }
 
 /**
- * One rAF loop shared by all subscribers. Return true from the callback to
- * hold full vsync rate. When nobody does, the loop ticks at ~IDLE_TICK_MS.
- * A throwing subscriber stops the loop for everyone. Removing the throwing
- * subscriber re-arms it, so callers should still catch inside their callback.
+ * One clock shared by everything that moves, so all of it changes in the same frames and the browser rests in between.
  */
 export function subscribeRafTicker(cb: TickCallback): () => void {
   subscribers.add(cb);
-  if (scheduledId === null) {
-    lastTick = 0;
-    anyBusy = false;
-    scheduledId = requestAnimationFrame(runLoop);
-  }
+  if (frameId === null && timerId === null) requestStep();
   return () => {
     subscribers.delete(cb);
-    if (subscribers.size === 0 && scheduledId !== null) {
-      cancelAnimationFrame(scheduledId);
-      scheduledId = null;
-      return;
-    }
-    // A throw leaves the loop dead (scheduledId null). Removing the throwing
-    // subscriber while others remain must re-arm them.
-    if (subscribers.size > 0 && scheduledId === null) {
-      lastTick = 0;
-      anyBusy = false;
-      scheduledId = requestAnimationFrame(runLoop);
-    }
+    if (subscribers.size === 0) stop();
   };
 }

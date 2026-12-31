@@ -1,3 +1,4 @@
+import { installMotionClock } from '@/lib/test/motion-clock';
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 
 const { renderHook } = await import('@testing-library/react');
@@ -78,14 +79,6 @@ describe('useVisibleRAF', () => {
     return { current: document.createElement('div') };
   }
 
-  it('accepts only callbacks that return a boolean or nothing', () => {
-    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
-    const asyncTick: Parameters<typeof useVisibleRAF>[1] = async () => true;
-    // @ts-expect-error Same TickCallback contract as subscribeRafTicker.
-    const numberTick: Parameters<typeof useVisibleRAF>[1] = (now: number) => now + 1;
-    expect([asyncTick, numberTick]).toHaveLength(2);
-  });
-
   it('runs rAF when IntersectionObserver reports isIntersecting: true', () => {
     const cb = mock(() => undefined);
     const targetRef = makeTargetRef();
@@ -142,24 +135,19 @@ describe('useVisibleRAF', () => {
     expect(rafCallbacks.length).toBeGreaterThan(rafCountBefore);
   });
 
-  it('re-scheduling itself continues the loop while visible', () => {
-    const cb = mock(() => undefined);
-    const targetRef = makeTargetRef();
-
-    renderHook(() => useVisibleRAF(targetRef, cb));
-
-    ioInstances[0].emit(targetRef.current, true);
-
-    // Drive 3 frames. Timestamps advance past the shared ticker's idle gate
-    // (an idle subscriber only gets ticks ~100ms apart).
-    let ts = performance.now();
-    for (let i = 0; i < 3; i++) {
-      const frame = rafCallbacks.shift();
-      ts += 200;
-      if (frame) frame(ts);
+  it('keeps calling the callback while visible', () => {
+    const clock = installMotionClock();
+    try {
+      const cb = mock(() => undefined);
+      const targetRef = makeTargetRef();
+      const { unmount } = renderHook(() => useVisibleRAF(targetRef, cb));
+      ioInstances[0].emit(targetRef.current, true);
+      clock.step(3);
+      expect(cb).toHaveBeenCalledTimes(3);
+      unmount();
+    } finally {
+      clock.restore();
     }
-
-    expect(cb).toHaveBeenCalledTimes(3);
   });
 
   it('disconnects observer and cancels rAF on unmount', () => {
@@ -495,20 +483,17 @@ describe('useVisibleRAF', () => {
 
       const ioInstance = ioInstances[0];
       const rafSpy = globalThis.requestAnimationFrame as unknown as ReturnType<typeof mock>;
-      const cafSpy = globalThis.cancelAnimationFrame as unknown as ReturnType<typeof mock>;
 
       ioInstance.emit(targetRef.current, true);
       expect(rafCallbacks.length).toBe(1);
 
       const rafCallsBeforeFrame = rafSpy.mock.calls.length;
-      const cafCallsBeforeFrame = cafSpy.mock.calls.length;
 
       // Fire the frame: callback throws, loop should tear down without propagating.
       expect(() => rafCallbacks[0](performance.now())).not.toThrow();
 
       expect(errSpy).toHaveBeenCalled();
       expect(rafSpy.mock.calls.length).toBe(rafCallsBeforeFrame); // no re-schedule
-      expect(cafSpy.mock.calls.length).toBeGreaterThan(cafCallsBeforeFrame); // loop torn down
 
       // Next visibility toggle false → true restarts the loop (self-heals).
       ioInstance.emit(targetRef.current, false);

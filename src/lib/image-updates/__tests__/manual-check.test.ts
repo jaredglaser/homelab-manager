@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, afterEach, spyOn } from 'bun:test';
+import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { mockModule } from '@/lib/test/mock-module';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
@@ -55,18 +56,23 @@ interface CheckResult {
 
 const registryState: { results: Map<string, CheckResult>; calls: string[] } = { results: new Map(), calls: [] };
 
-mockModule<typeof import('@/lib/image-updates/registry-client')>('@/lib/image-updates/registry-client', (real) => ({
-  ...real,
-  checkImageUpdateWithMeta: async (image: string, _labels: Record<string, string>, _digest: string | null, storedEtag: string | null) => {
-    registryState.calls.push(image + '|' + (storedEtag ?? ''));
-    const result = registryState.results.get(image);
-    if (result) return result;
-    return {
-      summary: { image, currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null },
-      etag: null,
-    };
-  },
-}));
+mockModule<typeof import('@/lib/image-updates/registry-client')>('@/lib/image-updates/registry-client', (real) => {
+  // Read before the mock replaces it: `real` shows the mocked function afterwards.
+  const lookUp = real.checkImageUpdateWithMeta;
+  return {
+    ...real,
+    checkImageUpdateWithMeta: async (image: string, labels: Record<string, string>, digest: string | null, storedEtag: string | null) => {
+      if (digest === NOT_FROM_REGISTRY) return await lookUp(image, labels, digest);
+      registryState.calls.push(image + '|' + (storedEtag ?? ''));
+      const result = registryState.results.get(image);
+      if (result) return result;
+      return {
+        summary: { image, currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null },
+        etag: null,
+      };
+    },
+  };
+});
 
 const publishLog: unknown[][] = [];
 
@@ -108,6 +114,9 @@ function createRepoMock(initialRows: ImageUpdateCheckRow[]) {
     },
     upsertFailure: async (host: string, stack: string, image: string, error: string) => {
       failures.push({ host, stack, image, error });
+    },
+    delete: async (host: string, stack: string, image: string) => {
+      rows = rows.filter((r) => !(r.host === host && r.stack === stack && r.image === image));
     },
     deleteMissing: async () => {},
     isRefreshDue: async () => rows.length === 0,
@@ -265,6 +274,20 @@ describe('runManualImageUpdateCheck', () => {
     expect(result.checked).toBe(0);
     expect(repoMock.failures).toEqual([{ host: 'host1', stack: 'web', image: 'redis:7', error: 'registry down' }]);
     expect(publishLog).toHaveLength(0);
+  });
+
+  it('counts an image that did not come from a registry as neither checked nor failed, and removes its stored failure', async () => {
+    containerRows = [
+      containerRow({ image: 'redis:7' }),
+      containerRow({ image: 'homemade:1', containerId: 'b', imageDigest: 'sha256:' + 'a'.repeat(64) }),
+      containerRow({ image: 'homemade:1', containerId: 'c', imageDigest: NOT_FROM_REGISTRY }),
+    ];
+    repoMock = createRepoMock([checkRow({ image: 'homemade:1', currentTag: null, updateAvailable: null, error: 'Docker Hub returned 404' })]);
+    const run = await buildManualCheck();
+    const result = await run('web', 'host1');
+
+    expect(result).toMatchObject({ checked: 1, failed: 0, summaries: [{ image: 'homemade:1', notFromRegistry: true }, { image: 'redis:7' }] });
+    expect((await repoMock.repo.getAll()).map((row) => row.image)).toEqual(['redis:7']);
   });
 
   it('records a thrown registry error as a failure with the thrown message', async () => {

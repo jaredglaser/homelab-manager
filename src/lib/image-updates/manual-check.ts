@@ -29,12 +29,14 @@ export function bumpCheckGeneration(host: string, stack: string): void {
   generations.set(key, (generations.get(key) ?? 0) + 1);
 }
 
+const wasChecked = (summary: ImageUpdateSummary) => summary.error === null && !summary.notFromRegistry;
+
 function scopeResult(result: ManualCheckResult, image: string | undefined): ManualCheckResult {
   if (image === undefined) return result;
   const summaries = result.summaries.filter((summary) => summary.image === image);
   return {
     summaries,
-    checked: summaries.filter((summary) => summary.error === null).length,
+    checked: summaries.filter(wasChecked).length,
     failed: summaries.filter((summary) => summary.error !== null).length,
   };
 }
@@ -89,7 +91,7 @@ async function performCheck(stack: string, host: string, image?: string): Promis
   summaries.sort((a, b) => a.image.localeCompare(b.image));
   return {
     summaries,
-    checked: outcomes.filter((outcome) => outcome.summary.error === null).length,
-    failed: outcomes.filter((outcome) => outcome.summary.error !== null).length,
+    checked: summaries.filter(wasChecked).length,
+    failed: summaries.filter((summary) => summary.error !== null).length,
   };
 }

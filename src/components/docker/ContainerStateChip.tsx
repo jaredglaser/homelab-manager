@@ -28,9 +28,10 @@ function StateIndicator({ state }: { state: ContainerState }) {
   }
 
   if (state === 'restarting') {
+    // Without steps, this one dot makes the browser draw 60 frames a second for as long as it is on the page.
     return (
       <span
-        className="inline-block w-2 h-2 rounded-full bg-warning animate-pulse"
+        className="inline-block w-2 h-2 rounded-full bg-warning animate-pulse [animation-timing-function:steps(12)]"
         aria-label="restarting"
       />
     );
