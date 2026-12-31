@@ -11,7 +11,7 @@ function run(command: string, ...args: string[]) {
   const { status, stderr } = spawnSync(command, args, {
     cwd: repo,
     encoding: 'utf-8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+    env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
   });
   return { status, stderr };
 }
@@ -25,7 +25,7 @@ function commit() {
   expect(run('git', '-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm', 'c').status).toBe(0);
 }
 
-const check = () => run(process.execPath, script);
+const check = () => run(process.execPath, '--no-env-file', script);
 
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'migrations-'));

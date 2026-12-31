@@ -1,20 +1,11 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { Client } from 'pg';
-import type { DatabaseConfig } from '@/lib/clients/database-client';
+import { mockModule } from '@/lib/test/mock-module';
+import type * as databaseClientModule from '@/lib/clients/database-client';
 import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { SettingsListener } from '../settings-listener';
-
-const dbConfig: DatabaseConfig = {
-  host: 'localhost',
-  port: 5432,
-  database: 'test',
-  user: 'test',
-  password: 'test',
-  sslRejectUnauthorized: true,
-};
 
 const INTERVAL = SETTINGS_KEYS.proxmox.updateInterval;
 const DEBUG = SETTINGS_KEYS.developer.dockerDebugLogging;
@@ -55,7 +46,6 @@ function setup(stored: Record<string, string | null>, connect?: () => Promise<Fa
   const connections: FakeListenerConnection[] = [];
   const repo = { get: mock((key: string) => Promise.resolve(stored[key] ?? null)) };
   const listener = new SettingsListener(
-    dbConfig,
     repo as unknown as SettingsRepository,
     [INTERVAL, DEBUG],
     (key, value) => applied.push([key, value]),
@@ -70,6 +60,21 @@ function setup(stored: Record<string, string | null>, connect?: () => Promise<Fa
 }
 
 describe('SettingsListener', () => {
+  it('listens on the connection that all listeners of the process share', async () => {
+    const controller = new AbortController();
+    const fake = fakeListenerConnection();
+    mockModule<typeof databaseClientModule>('@/lib/clients/database-client', (real) => ({
+      ...real,
+      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: () => Promise.resolve(fake.connection) }) },
+    }));
+    const listener = new SettingsListener({ get: () => Promise.resolve(null) } as unknown as SettingsRepository, [], () => undefined, controller.signal);
+    // Without the abort, a listener that cannot connect retries forever, because the timers of this file fire at once.
+    await listener.start().finally(() => controller.abort());
+
+    expect(fake.listened()).toEqual(['LISTEN settings_change']);
+    await listener[Symbol.asyncDispose]();
+  });
+
   it('listens on settings_change, then applies every watched key before start resolves', async () => {
     const { listener, applied, connections } = setup({ [INTERVAL]: '10', [DEBUG]: 'true' });
     await listener.start();
@@ -263,34 +268,5 @@ describe('SettingsListener', () => {
     expect(fake.listened()).toEqual([]);
     expect(applied).toEqual([]);
     expect(errorSpy).not.toHaveBeenCalled();
-  });
-
-  it('connects with the configured SSL settings and a 5 s connect timeout', async () => {
-    timeoutSpy.mockRestore();
-    const seen: unknown[] = [];
-    const timeouts: unknown[] = [];
-    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (
-      this: { connectionParameters: { ssl: unknown }; _connectionTimeoutMillis: unknown },
-    ) {
-      seen.push(this.connectionParameters.ssl);
-      timeouts.push(this._connectionTimeoutMillis);
-      return Promise.reject(new Error('ECONNREFUSED'));
-    } as never);
-    try {
-      const listener = new SettingsListener(
-        { ...dbConfig, ssl: true, sslRejectUnauthorized: true },
-        { get: () => Promise.resolve(null) } as unknown as SettingsRepository,
-        [INTERVAL],
-        () => undefined,
-        new AbortController().signal,
-      );
-      await listener.start().catch(() => undefined);
-      await listener[Symbol.asyncDispose]();
-    } finally {
-      connectSpy.mockRestore();
-    }
-
-    expect(seen).toEqual([{ rejectUnauthorized: true }]);
-    expect(timeouts).toEqual([5000]);
   });
 });

@@ -2,7 +2,6 @@ import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:te
 import { StackStatusBroadcastService } from '../stack-status-broadcast-service';
 import type { StackBroadcastEvent } from '../stack-status-broadcast-service';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
-import { EventEmitter } from 'node:events';
 import * as pgListener from '@/lib/database/pg-listener';
 import type { ListenerConnection } from '@/lib/database/pg-listener';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -1187,12 +1186,8 @@ mockModule<typeof import('@/lib/config/database-config')>('@/lib/config/database
 mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({ ...real, 
   databaseConnectionManager: {
     getClient: async () => ({
-      getPool: () => ({
-        connect: async () => Object.assign(new EventEmitter(), {
-          query: async () => ({ rows: [] }),
-          release: () => undefined,
-        }),
-      }),
+      getPool: () => ({}),
+      listen: async () => fakeListenerConnection().connection,
     }),
   },
 }));

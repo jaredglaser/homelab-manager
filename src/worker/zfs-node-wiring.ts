@@ -1,4 +1,4 @@
-import type { DatabaseClient, DatabaseConfig } from '@/lib/clients/database-client';
+import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import type { ListenerConnection } from '@/lib/database/pg-listener';
 import { StatsRepository } from '@/lib/database/repositories/stats-repository';
@@ -10,7 +10,6 @@ import { ZfsNodeManager } from '@/worker/zfs-node-manager';
 
 export async function startZfsNodeCollection(
   db: DatabaseClient,
-  dbConfig: DatabaseConfig,
   keyring: MasterKeyring,
   signal: AbortSignal,
   stack: AsyncDisposableStack,
@@ -26,7 +25,7 @@ export async function startZfsNodeCollection(
       (node, controller) => new ZfsNodeCollector(node, { transport, states: nodes, insertRows: (rows) => stats.insertZFSStats(rows) }, controller),
     ),
   );
-  const listener = stack.use(new HostsListener(dbConfig, (payload) => manager.reconcile(payload?.name), signal, ZFS_NODES_NOTIFY_CHANNEL, deps.connectListener));
+  const listener = stack.use(new HostsListener((payload) => manager.reconcile(payload?.name), signal, ZFS_NODES_NOTIFY_CHANNEL, deps.connectListener));
   await listener.start();
   await manager.reconcile();
   return manager;

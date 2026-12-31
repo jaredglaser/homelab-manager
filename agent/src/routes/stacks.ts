@@ -18,9 +18,9 @@ import {
 } from '../lib/compose-run';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
+import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import { IMAGE_BUILD_REFUSED, type ComposeAction, type ComposePhase } from '../types/protocol';
 import { agentEnv } from '../env';
-import { wholeEnv } from '../lib/env';
 import {
   zAgentEnvFileCheck,
   type AgentEnvFileCheck,
@@ -242,13 +242,12 @@ async function checkImageBuild(
   io: ComposeFlowIO,
   stack: string,
   composePath: string,
-  context: Omit<ProcessSpec, 'cmd'>,
+  inStack: StackProcess,
   timeoutMs: number,
   service?: string,
 ): Promise<ImageBuildCheck> {
-  const compose = ['docker', 'compose', '-f', composePath];
   const isMissing = async (image: string): Promise<boolean> => {
-    const result = await io.runQuiet({ ...context, cmd: ['docker', 'image', 'inspect', '--', image] }, PREPARE_TIMEOUT_MS);
+    const result = await io.runQuiet(inStack(['docker', 'image', 'inspect', '--', image]), PREPARE_TIMEOUT_MS);
     return result.exitCode !== 0 && /no such image/i.test(result.stderr);
   };
   const refuse = (images: string[], remainingMs: number): ImageBuildCheck => {
@@ -257,7 +256,7 @@ async function checkImageBuild(
   };
   let remainingMs = timeoutMs;
   try {
-    const config = await io.runQuiet({ ...context, cmd: [...compose, 'config', '--format', 'json', ...(service ? [service] : [])] }, PREPARE_TIMEOUT_MS);
+    const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json', ...(service ? [service] : [])]), PREPARE_TIMEOUT_MS);
     if (config.exitCode !== 0) return { remainingMs };
     const { name: project, services } = zBuildConfig.parse(JSON.parse(config.stdout));
 
@@ -275,7 +274,7 @@ async function checkImageBuild(
 
     io.phase('pull', timeoutMs);
     const startedAt = performance.now();
-    const pull = await io.runQuiet({ ...context, cmd: [...compose, 'pull', '--', ...toDownload.map(({ name }) => name)] }, timeoutMs);
+    const pull = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'pull', '--', ...toDownload.map(({ name }) => name)]), timeoutMs);
     // Whole seconds, because the message of a timeout names the limit in seconds.
     remainingMs = Math.max(1000, timeoutMs - Math.ceil((performance.now() - startedAt) / 1000) * 1000);
     for (const line of `${pull.stdout}\n${pull.stderr}`.split('\n')) if (line.trim()) io.log(line);
@@ -309,10 +308,10 @@ async function runComposeControl(
   }
 
   const cmdArgs = subcommand === 'start' ? ['up', '-d', '--no-build'] : [subcommand];
-  const cmd = ['docker', 'compose', '-f', composePath, ...cmdArgs];
-  if (parsed.scope === 'service') cmd.push(parsed.service);
+  if (parsed.scope === 'service') cmdArgs.push(parsed.service);
 
-  const spec: ProcessSpec = { cmd, cwd: stackDir, env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack } };
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
+  const spec = inStack(['docker', 'compose', '-f', composePath, ...cmdArgs]);
   return await respondToRun(
     request,
     registry,
@@ -320,7 +319,7 @@ async function runComposeControl(
     { action: subcommand, stack: parsed.stack },
     async (io) => {
       const check: ImageBuildCheck = subcommand === 'start'
-        ? await checkImageBuild(io, parsed.stack, composePath, { cwd: spec.cwd, env: spec.env }, timeoutMs, parsed.scope === 'service' ? parsed.service : undefined)
+        ? await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs, parsed.scope === 'service' ? parsed.service : undefined)
         : { remainingMs: timeoutMs };
       return check.outcome ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, spec, check.remainingMs);
     },
@@ -492,7 +491,7 @@ async function prepareForceRecreate(
   composeContent: string,
   stack: string,
   stackDir: string,
-  composeEnv: Record<string, string | undefined>,
+  inStack: StackProcess,
 ): Promise<void> {
   io.phase('prepare');
   // When force recreate is enabled, remove any containers with explicit
@@ -506,11 +505,9 @@ async function prepareForceRecreate(
   const tmpFile = `${tmpDir}/compose-${Date.now()}.yml`;
   try {
     await Bun.write(tmpFile, composeContent);
-    const configResult = await io.runQuiet({
-      cmd: ['docker', 'compose', '--file', tmpFile, 'config'],
-      cwd: stackDir,
-      env: composeEnv,
-    }, PREPARE_TIMEOUT_MS);
+    // Compose looks for .env in the project directory, which is otherwise the folder of the temporary file.
+    const configCommand = inStack(['docker', 'compose', '--file', tmpFile, '--project-directory', stackDir, 'config']);
+    const configResult = await io.runQuiet(configCommand, PREPARE_TIMEOUT_MS);
     if (configResult.exitCode === 0 && configResult.stdout.trim()) {
       resolvedContent = configResult.stdout;
     } else {
@@ -526,11 +523,7 @@ async function prepareForceRecreate(
   const namedContainers = parseContainerNames(resolvedContent);
   for (const name of namedContainers) {
     try {
-      const rmResult = await io.runQuiet({
-        cmd: ['docker', 'rm', '-f', name],
-        cwd: stackDir,
-        env: composeEnv,
-      }, PREPARE_RM_TIMEOUT_MS);
+      const rmResult = await io.runQuiet(inStack(['docker', 'rm', '-f', name]), PREPARE_RM_TIMEOUT_MS);
       logPrepareFailure(io, 'forceRecreate', stack, `docker rm -f ${name}`, rmResult, PREPARE_RM_TIMEOUT_MS, console.info);
     } catch (err) {
       console.error(`[forceRecreate] Failed to run docker rm for '${name}':`, err instanceof Error ? err.message : String(err));
@@ -571,15 +564,14 @@ export async function handleStackDeploy(
   if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv }, timeoutMs);
+    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs);
     if (outcome) return outcome;
-    if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, composeEnv);
-    const cmd = ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'];
-    if (parsed.forceRecreate) cmd.push('--force-recreate');
-    return await execPhase(io, parsed.stack, 'up', 'docker compose', { cmd, cwd: stackDir, env: composeEnv }, remainingMs);
+    if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
+    const up = inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...(parsed.forceRecreate ? ['--force-recreate'] : [])]);
+    return await execPhase(io, parsed.stack, 'up', 'docker compose', up, remainingMs);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
@@ -596,9 +588,9 @@ interface PullPlan {
 
 const PULL_EVERYTHING: PullPlan = { services: null, notFromRegistry: [] };
 
-async function planPull(io: ComposeFlowIO, stack: string, composePath: string, context: Omit<ProcessSpec, 'cmd'>): Promise<PullPlan> {
-  const read = async <T>(what: string, cmd: string[], schema: z.ZodType<T>, log: (message: string) => void): Promise<T | null> => {
-    const result = await io.runQuiet({ ...context, cmd }, PREPARE_TIMEOUT_MS);
+async function planPull(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<PullPlan> {
+  const read = async <T>(what: string, cmd: DockerCommand, schema: z.ZodType<T>, log: (message: string) => void): Promise<T | null> => {
+    const result = await io.runQuiet(inStack(cmd), PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'update', stack, what, result, PREPARE_TIMEOUT_MS, log);
     return result.exitCode === 0 ? schema.parse(JSON.parse(result.stdout)) : null;
   };
@@ -648,26 +640,20 @@ export async function handleStackUpdate(
   if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv }, pullTimeoutMs);
+    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, pullTimeoutMs);
     if (outcome) return outcome;
-    const plan = await planPull(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv });
+    const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
-    const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', {
-      cmd: ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ? ['--', ...plan.services] : [])],
-      cwd: stackDir,
-      env: composeEnv,
-    }, remainingMs);
+    const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', inStack(
+      ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ? ['--', ...plan.services] : [])],
+    ), remainingMs);
     if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
 
-    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', {
-      cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'],
-      cwd: stackDir,
-      env: composeEnv,
-    }, timeoutMs);
+    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans']), timeoutMs);
     if (up.kind === 'spawn_failed') return up;
 
     return {
@@ -734,11 +720,7 @@ export async function handleStackTeardown(
     );
   }
 
-  const spec: ProcessSpec = {
-    cmd: ['docker', 'compose', '-f', composePath, 'down'],
-    cwd: stackDir,
-    env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: body.stack },
-  };
+  const spec = (await stackProcess(body.stack, stackDir, spawn))(['docker', 'compose', '-f', composePath, 'down']);
   return await respondToRun(
     request,
     registry,
@@ -818,14 +800,12 @@ async function collectStackStatus(
   spawn: SpawnFn,
   timeoutMs?: number,
 ): Promise<{ name: string; containers: unknown[]; error?: string }> {
-  const composePath = join(stacksDir, stackName, 'docker-compose.yml');
+  const stackDir = join(stacksDir, stackName);
+  const composePath = join(stackDir, 'docker-compose.yml');
 
   const effectiveMs = timeoutMs ?? COMPOSE_TIMEOUT_MS;
-  const result = await runBuffered(spawn, {
-    cmd: ['docker', 'compose', '-f', composePath, 'ps', '--format', 'json'],
-    cwd: join(stacksDir, stackName),
-    env: { ...wholeEnv(), COMPOSE_PROJECT_NAME: stackName },
-  }, effectiveMs);
+  const spec = (await stackProcess(stackName, stackDir, spawn))(['docker', 'compose', '-f', composePath, 'ps', '--format', 'json']);
+  const result = await runBuffered(spawn, spec, effectiveMs);
 
   if (result.timedOut) {
     console.error(`docker compose ps timed out for ${stackName}`);
