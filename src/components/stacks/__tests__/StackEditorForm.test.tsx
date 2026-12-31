@@ -274,15 +274,17 @@ describe('StackEditorForm', () => {
       const queryClient = await renderWithDrift({ kind: 'content', ...target, ...hashes, latestDeployStatus: 'succeeded' });
       const drifted = queryClient.getQueryData<StackDriftReport>(STACK_DRIFT_QUERY_KEY)!;
       const scan = (report: Partial<StackDriftReport>) => act(() => { queryClient.setQueryData(STACK_DRIFT_QUERY_KEY, { ...drifted, ...report }); });
+      const isShown = () => screen.queryByRole('button', { name: /^Out of sync/ }) !== null;
       const isOpen = () => screen.queryByRole('button', { name: 'Minimize' }) !== null;
 
       fireEvent.click(await screen.findByRole('button', { name: 'Minimize' }));
       scan({ items: [], scanErrors: [{ host: target.host, message: 'no answer' }] });
+      await waitFor(() => expect(isShown()).toBe(false));
       scan({});
-      await screen.findByRole('button', { name: /^Out of sync/ });
+      await waitFor(() => expect(isShown()).toBe(true));
       expect(isOpen()).toBe(false);
       scan({ items: [] });
-      await waitFor(() => expect(screen.queryByRole('button', { name: /^Out of sync/ })).toBeNull());
+      await waitFor(() => expect(isShown()).toBe(false));
       scan({});
       await waitFor(() => expect(isOpen()).toBe(true));
     });

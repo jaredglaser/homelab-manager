@@ -33,7 +33,7 @@ function ScreenPageHeader({ title, details, children }: Readonly<{ title: string
 }
 
 function ScreenPageNotice({ children }: Readonly<{ children: ReactNode }>) {
-  return <div className="min-h-0 overflow-y-auto themed-scrollbar sideways:col-span-full sideways:row-start-2 typing:hidden">{children}</div>;
+  return <div className="min-h-0 overflow-y-auto themed-scrollbar [@media(height<20rem)]:not-empty:min-h-12 sideways:col-span-full sideways:row-start-2 typing:hidden">{children}</div>;
 }
 
 function ScreenPageTabs({ children }: Readonly<{ children: ReactNode }>) {
