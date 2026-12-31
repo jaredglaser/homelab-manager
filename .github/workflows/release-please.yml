@@ -8,16 +8,23 @@ on:
 permissions:
   contents: read
 
+# One run at a time, and every run waits its turn. release-please opens a wrong
+# release PR when it works while another run tags a release and relabels its PR.
+# Without `queue: max` a newer run cancels the waiting one, which could be the
+# run that tags a release.
+concurrency:
+  group: release-please
+  queue: max
+
 jobs:
   release-pr:
     name: Maintain the Release PR
     runs-on: ubuntu-latest
-    # Serialize release-PR maintenance so rapid pushes never race to open
-    # duplicate release PRs. The tag job keeps no group: a canceled run there
-    # would lose a release.
-    concurrency:
-      group: release-pr-maintenance
-      cancel-in-progress: false
+    timeout-minutes: 10
+    # release-please needs the tag to know where the last release ended. A manual
+    # run skips the tag job, and this job still runs.
+    needs: [tag]
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     steps:
       # App token so the Release PR triggers workflows: a GITHUB_TOKEN-created
       # PR reports no checks and the ruleset can never merge it.
@@ -41,6 +48,7 @@ jobs:
   tag:
     name: Tag the merged release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Push to main only. A manual dispatch here could mint a release tag
     # from unmerged code and push it through the full publish pipeline.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -118,8 +126,8 @@ jobs:
         # Runs only when the tagging step succeeded, which includes its
         # "already dispatched" early exit on reruns: the label may only assert
         # a tag that actually exists. A tagging failure leaves the pending
-        # label in place, so release-please keeps blocking loudly until the
-        # job is fixed and rerun.
+        # label in place, and release-please then opens no release PR until
+        # this run is rerun. Only this run is red. Later runs stay green.
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
