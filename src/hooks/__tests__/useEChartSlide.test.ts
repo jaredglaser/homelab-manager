@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, mock, setSystemTime } from 'bun:test';
-import type { ECharts } from 'echarts';
+import { afterEach, beforeEach, describe, expect, it, mock, setSystemTime, spyOn } from 'bun:test';
+import { init, type ECharts } from 'echarts';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { installMotionClock } from '@/lib/test/motion-clock';
 import { SLIDE_OVERSCAN_PX, useEChartSlide } from '../useEChartSlide';
@@ -84,6 +84,35 @@ describe('useEChartSlide', () => {
     expect(upperCanvas.style.transform).toBe(`translateX(${-px}px)`);
     expect(upperCanvas.style.clipPath).toBe(`inset(0 0 0 ${px}px)`);
     expect(canvas.style.transform).toBe('');
+  });
+
+  it.each([0, 1])('finds the canvas of zlevel %i in a chart drawn by the real ECharts', (zlevel) => {
+    // Happy DOM can't draw. ECharts only needs something that accepts every drawing call.
+    const drawing: unknown = new Proxy(() => {}, { get: (_target, key) => (key === Symbol.toPrimitive ? () => 0 : drawing), apply: () => drawing });
+    const getContext = spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(drawing as never);
+    const instance = init(document.createElement('div'), null, { renderer: 'canvas', width: WIDTH, height: 200 });
+    try {
+      const { result } = renderHook(() =>
+        useEChartSlide({ current: document.createElement('div') }, { spanMs: SPAN_MS, gridRightPx: GRID_RIGHT, zlevel }));
+      act(() => { result.current(instance); });
+      const now = Date.now();
+      instance.setOption({
+        animation: false,
+        grid: { left: 0, right: GRID_RIGHT },
+        xAxis: { type: 'time', min: now - SPAN_MS, max: now },
+        yAxis: { type: 'value' },
+        series: [{ type: 'line', zlevel: 1, data: [[now - SPAN_MS, 1], [now, 2]] }],
+      });
+      setSystemTime(now + 1000);
+      clock.step();
+
+      const canvases = [...instance.getDom().querySelectorAll('canvas')];
+      const moved = canvases.map((canvas) => canvas.style.transform !== '');
+      expect(moved).toEqual([zlevel === 0, zlevel === 1]);
+    } finally {
+      instance.dispose();
+      getContext.mockRestore();
+    }
   });
 
   it('leaves a disposed chart alone', () => {
