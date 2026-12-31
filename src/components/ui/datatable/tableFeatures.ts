@@ -1,5 +1,6 @@
 import {
   tableFeatures,
+  metaHelper,
   columnVisibilityFeature,
   columnSizingFeature,
   columnResizingFeature,
@@ -8,6 +9,13 @@ import {
   createSortedRowModel,
   createExpandedRowModel,
 } from '@tanstack/react-table';
+
+/** The layout keys a column may carry. A column with `minWidth` grows into free space; a metric column has a fixed `sizeFull` or `sizeCompact` width instead. */
+export interface DataTableColumnMeta {
+  minWidth?: number;
+  sizeCompact?: number;
+  sizeFull?: number;
+}
 
 /**
  * Shared TanStack Table v9 feature set for every DataTable in the app.
@@ -31,6 +39,7 @@ export const dataTableFeatures = tableFeatures({
   rowExpandingFeature,
   sortedRowModel: createSortedRowModel(),
   expandedRowModel: createExpandedRowModel(),
+  columnMeta: metaHelper<DataTableColumnMeta>(),
 });
 
 export type DataTableFeatures = typeof dataTableFeatures;
