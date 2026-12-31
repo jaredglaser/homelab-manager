@@ -59,7 +59,8 @@ export default function StacksOverview({ stacks, hosts }: Readonly<StacksOvervie
       createStack({ data: input }),
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
-      void queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
+      // Invalidating would keep a first scan that is still running, and that one began before the stack was created.
+      void queryClient.resetQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
       setDialogOpen(false)
       navigate({ to: '/stacks/$stackName', params: { stackName: variables.stackName } })
     },
