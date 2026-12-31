@@ -3,7 +3,7 @@ import type { DeployAction, DeployChangeOutcome, DeployPostSuccess, DeployRecord
 import { DEPLOY_ACTION_VALUES, DEPLOY_POST_SUCCESS_VALUES, DEPLOY_STATUS_VALUES, DEPLOY_TRIGGER_VALUES } from '@/lib/deploy/types';
 import { computeHash } from '@/lib/deploy/change-detection';
 import { parseNullableRowEnum, parseRowEnum, readRowEnum } from '@/lib/database/repositories/row-enum';
-import { truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
+import { failedDeployReason, truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
 
 export interface QueuedDeploy {
   request: DeployRequest;
@@ -381,6 +381,7 @@ export class DeployRepository {
   }
 
   async notifyStackChange(stack: string, host: string, outcome?: DeployChangeOutcome): Promise<void> {
+    const summarize = (message: string) => (outcome?.status === 'failed' ? failedDeployReason(message, host) : truncateDeployMessage(message));
     const payload = JSON.stringify({
       type: 'deploy_changed',
       stack,
@@ -391,7 +392,7 @@ export class DeployRepository {
           status: outcome.status,
           action: outcome.action,
           trigger: outcome.trigger,
-          ...(outcome.message ? { message: truncateDeployMessage(outcome.message, outcome.status) } : {}),
+          ...(outcome.message ? { message: summarize(outcome.message) } : {}),
         },
       } : {}),
     });

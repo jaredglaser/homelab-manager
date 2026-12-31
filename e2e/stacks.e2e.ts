@@ -71,6 +71,21 @@ test('at 768 px the ports wrap before the image or the name of a container is cu
   expect((await boxes(page.getByText('registry.example.com')))[0].width).toBeGreaterThanOrEqual(48);
 });
 
+for (const [name, output, text] of [
+  ['an image that has to be built', ' Image plex-app Building\nError response from daemon: <html><body><h1>403 Forbidden</h1>\nRequest forbidden by administrative rules.\n</body></html>\n',
+    "Deploy of nas01/plex failed: Homelab Manager can't build images. Build it on nas01 yourself, then use its name with image: instead of build: in the compose file."],
+  ['a used port', 'Error response from daemon: failed to set up container networking: Bind for 0.0.0.0:3001 failed: port is already allocated',
+    'Deploy of nas01/plex failed: Port 3001 is already in use on nas01. Choose another port in the compose file, or stop what uses it, then deploy again.'],
+  ['output that nobody can read', '<html><body>\n</body></html>', 'Deploy of nas01/plex failed. Open this deploy in the history to see its output.'],
+]) {
+  test(`a failed deploy names its reason once: ${name}`, async ({ page }) => {
+    await page.addInitScript((value) => { Object.assign(globalThis, { __mockFailedDeployOutput: value }); }, output);
+    await page.goto('/stacks/plex');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+    await expect(page.locator('[data-sonner-toast]')).toHaveText([text]);
+  });
+}
+
 test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
   let started = 0;
   page.on('request', (request) => {

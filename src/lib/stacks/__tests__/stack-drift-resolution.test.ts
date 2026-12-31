@@ -241,6 +241,7 @@ describe('resolveStackDriftItem', () => {
         commitSha: null,
         deployId: 42,
         deployStatus: 'succeeded',
+        deployLogs: 'deployed plex',
       });
       const [request] = executeMock.mock.calls[0] as [DeployRequest];
       expect(request.action).toBe('deploy');
