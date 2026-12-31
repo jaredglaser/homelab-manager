@@ -1,5 +1,5 @@
 import { Play, RefreshCw, Square, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ActionBar } from '@/components/ui/action-bar';
 import { Spinner } from '@/components/ui/spinner';
 import type { DeployAction } from '@/lib/deploy/types';
 
@@ -39,56 +39,29 @@ export default function StackActionBar({
   isDeploying,
   activeDeploy = null,
 }: StackActionBarProps) {
-  const blocked = isDeploying || activeDeploy !== null;
   return (
-    <div className="grid gap-2 min-[360px]:grid-cols-2 sm:flex sm:flex-wrap sm:items-center">
-      <Button requires="write" size="sm" disabled={blocked} onClick={onDeploy}>
-        {isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />}
-        Deploy
-      </Button>
-
-      <Button
-        requires="write"
-        tooltip="Pulls newer images for every service and recreates containers whose image changed. Also applies any undeployed compose changes."
-        variant="secondary"
-        size="sm"
-        disabled={blocked}
-        onClick={onUpdate}
-      >
-        <RefreshCw size={14} />
-        Update images
-      </Button>
-
-      <Button
-        requires="write"
-        variant="outline"
-        size="sm"
-        disabled={blocked}
-        onClick={onTeardown}
-        className="text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5"
-      >
-        <Square size={14} />
-        Teardown
-      </Button>
-
-      {activeDeploy && (
-        <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground max-lg:order-first max-lg:col-span-full max-lg:basis-full">
+    <ActionBar
+      requires="write"
+      disabled={isDeploying || activeDeploy !== null}
+      status={activeDeploy && (
+        <>
           {activeDeploy.status === 'in_progress' && <Spinner className="size-3" />}
           {describeActiveDeploy(activeDeploy)}
-        </span>
+        </>
       )}
-
-      <Button
-        requires="write"
-        variant="outline"
-        size="sm"
-        disabled={blocked}
-        onClick={onDelete}
-        className="text-destructive border-destructive/50 hover:border-destructive hover:bg-destructive/5 sm:ml-auto"
-      >
-        <Trash2 size={14} />
-        Delete Stack
-      </Button>
-    </div>
+      actions={[
+        { label: 'Deploy', look: 'main', icon: isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />, onClick: onDeploy },
+        {
+          label: 'Update images',
+          look: 'normal',
+          icon: <RefreshCw size={14} />,
+          tooltip: 'Pulls newer images for every service and recreates containers whose image changed. Also applies any undeployed compose changes.',
+          inMenuOn: 'sideways',
+          onClick: onUpdate,
+        },
+        { label: 'Teardown', look: 'danger', icon: <Square size={14} />, inMenuOn: 'phone', onClick: onTeardown },
+        { label: 'Delete Stack', look: 'danger', icon: <Trash2 size={14} />, inMenuOn: 'phone', apart: true, onClick: onDelete },
+      ]}
+    />
   );
 }

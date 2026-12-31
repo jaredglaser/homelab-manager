@@ -1,11 +1,18 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, isUncovered, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, openStackTab, phoneBar } from './stack-page';
 
 const FILTERS = '[data-slot="toggle-group"]';
 const TABS = '[data-slot="tabs"]';
 const LONG_SECRET = 'AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET';
 const VIEWER_COPY = 'Your role can view but not change things. Ask an operator or admin.';
+
+const DRIFT = {
+  items: [{ kind: 'content', host: 'nas01', stack: 'plex', repoComposeHash: 'a', agentComposeHash: 'b', latestDeployStatus: 'succeeded' }],
+  summary: { total: 1, ghost: 0, untracked: 0, content: 1 },
+  scanErrors: [],
+  hostAnomalies: [],
+};
 
 const stackPage = (page: Page) => page.locator('div', { has: page.getByRole('heading', { level: 2 }) }).filter({ has: page.locator(TABS) }).last();
 
@@ -95,17 +102,15 @@ for (const { width, scrolling } of [{ width: 375, scrolling: FILTERS }, { width:
   });
 }
 
-for (const { width, barLines } of [{ width: 375, barLines: 2 }, { width: 360, barLines: 2 }, { width: 320, barLines: 4 }]) {
+for (const width of [375, 360, 320]) {
   test(`every line of buttons runs from edge to edge at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
     await openStackTab(page, 'monitoring', 'Containers');
-    const [{ left, right }] = await boxes(stackPage(page));
+    const [{ left, right }] = await boxes(page.locator(TABS));
 
-    const bar = await boxes(barButtons(page));
-    const gaps = bar.slice(1).map((box, i) => (box.top === bar[i].top ? box.left - bar[i].right : box.top - bar[i].bottom));
-    expect(new Set(bar.map((box) => box.width)).size).toBe(1);
-    expect(new Set(bar.map((box) => box.top)).size).toBe(barLines);
-    expect(new Set(gaps).size).toBe(1);
+    const bar = await boxes(phoneBar(page));
+    expect(bar).toHaveLength(3);
+    expect(new Set(bar.map((box) => box.top)).size).toBe(1);
     const stackControls = await boxes(page.getByRole('button', { name: /^(Start|Stop|Restart|Recreate|Check for updates)$/ }));
     expect(stackControls).toHaveLength(5);
     for (const buttons of [bar, stackControls]) {
@@ -129,6 +134,22 @@ for (const width of [375, 767]) {
   });
 }
 
+for (const [name, viewport] of [['upright', { width: 390, height: 844 }], ['sideways', { width: 640, height: 360 }]] as const) {
+  test(`the file fills a phone held ${name}, and the page does not scroll`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await overrideServerFn(page, 'scanDrift', DRIFT);
+    await page.goto('/stacks/plex');
+    await page.locator('.view-line').first().waitFor();
+    await expect(page.getByRole('button', { name: 'Adopt host version' })).toBeInViewport({ ratio: 1 });
+    await expect(phoneBar(page).first()).toBeInViewport({ ratio: 1 });
+    const scrolling = await page.evaluate(() => [...document.querySelectorAll('*:not(.monaco-editor *)')]
+      .filter((el) => el.scrollHeight > el.clientHeight + 1 && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY))
+      .map((el) => el.outerHTML.slice(0, 150)));
+    expect(scrolling).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+  });
+}
+
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
@@ -141,115 +162,47 @@ test.describe('at 375 px', () => {
   test('a viewer sees the bar off, and a tap gives the reason', async ({ page }) => {
     await overrideServerFn(page, 'getSession', { id: 7, email: 'viewer@example.com', name: 'viewer', role: 'viewer' });
     await page.goto('/stacks/monitoring');
-    await expect(barButtons(page)).toHaveCount(4);
-    for (const button of await barButtons(page).all()) {
+    const expectOff = async (button: Locator) => {
       await expect(button).toHaveAttribute('aria-disabled', 'true');
       await button.tap({ force: true });
       await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toHaveText(VIEWER_COPY);
-    }
+    };
+    await expect(barButtons(page)).toHaveCount(2);
+    for (const button of await barButtons(page).all()) await expectOff(button);
+    await page.getByRole('button', { name: 'More actions' }).tap();
+    await expectOff(page.getByRole('button', { name: 'Teardown' }));
+    await expectOff(page.getByRole('button', { name: 'Delete Stack' }));
   });
-});
 
-async function swipeUp(page: Page, x: number, from: number, distance: number) {
-  const touch = await page.context().newCDPSession(page);
-  const steps = 10;
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
-  for (let step = 1; step <= steps; step++) {
-    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: from - (distance * step) / steps }] });
-  }
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-}
-
-/** The height in which a finger would hit the text of the editor and nothing on top of it. */
-const visibleEditorHeight = (page: Page) => page.locator('.monaco-editor').first().evaluate((el) => {
-  const { left, width } = el.getBoundingClientRect();
-  return Array.from({ length: innerHeight }, (_, y) => document.elementFromPoint(left + width / 2, y)).filter((hit) => hit && el.contains(hit)).length;
-});
-
-for (const { width, height, atLeast } of [
-  { width: 360, height: 640, atLeast: 240 },
-  { width: 390, height: 844, atLeast: 400 },
-  { width: 640, height: 360, atLeast: 120 },
-  { width: 844, height: 390, atLeast: 120 },
-]) {
-  test.describe(`a long compose file with a drift warning at ${width} x ${height}`, () => {
-    test.use({ viewport: { width, height } });
-
-    test('swipes on the page and on the text make room for the editor', async ({ page }) => {
-      await openLongFileWithWarning(page);
-      const title = page.getByText('docker-compose.yml');
-      await swipeUp(page, 100, (await boxes(title))[0].top, height * 0.3);
-      await expect.poll(() => visibleEditorHeight(page)).toBeGreaterThan(40);
-      const [editor] = await boxes(page.locator('.monaco-editor').first());
-      for (let swipe = 0; swipe < 3; swipe++) await swipeUp(page, width / 2, Math.max(editor.top, height * 0.6), height * 0.3);
-      await expect.poll(() => visibleEditorHeight(page)).toBeGreaterThanOrEqual(atLeast);
-      await expect(page.getByRole('button', { name: 'Save & Commit' })).toBeInViewport({ ratio: 1 });
-      const warning = page.getByRole('button', { name: 'Adopt host version' });
-      await expect(warning).not.toBeInViewport();
-      const [{ top }] = await boxes(page.locator('.monaco-editor').first().locator('xpath=ancestor::*[contains(@class, "phone:block")]'));
-      for (let swipe = 0; swipe < 8; swipe++) await swipeUp(page, width / 2, Math.max(top + 100, height * 0.4), -height * 0.25);
-      await expect(warning).toBeInViewport({ ratio: 1 });
-    });
+  test('a minimized warning stays minimized after a reload', async ({ page }) => {
+    await overrideServerFn(page, 'scanDrift', DRIFT);
+    await page.goto('/stacks/plex');
+    const adopt = page.getByRole('button', { name: 'Adopt host version' });
+    await expect(adopt).toBeVisible();
+    await page.getByRole('button', { name: 'Minimize' }).tap();
+    await expect(adopt).toBeHidden();
+    await page.reload();
+    const toggle = page.getByRole('button', { name: /^The compose file on nas01/ });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.tap();
+    await expect(adopt).toBeVisible();
   });
-}
 
-test('a tab opens at its start after another one was scrolled far down', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await overrideServerFn(page, 'getDeployHistory', Array.from({ length: 60 }, (_, i) => ({
-    id: 60 - i, stack: 'plex', host: 'nas01', commitSha: `a1b2c${10 + i}`, envHash: 'abc123', status: 'succeeded', trigger: 'ui', action: 'deploy',
-    forceRecreate: false, logs: null, createdAt: '2026-01-15T12:00:00.000Z',
-  })));
-  await openLongFileWithWarning(page);
-  // The page can't scroll that far until the editor has measured its text.
-  await expect.poll(() => page.locator('.monaco-editor').first().evaluate((el) => {
-    const scroller = el.closest('.phone\\:block');
-    if (scroller) scroller.scrollTop = 1500;
-    return scroller?.scrollTop;
-  })).toBe(1500);
-  await page.getByRole('tab', { name: 'Deploys' }).tap();
-  const newest = page.getByText('a1b2c10', { exact: true });
-  await expect(newest).toBeInViewport({ ratio: 1 });
-  expect(await isUncovered(newest)).toBe(true);
-});
-
-test.describe('typing in a long compose file', () => {
-  test.use({ viewport: { width: 360, height: 640 } });
-
-  test('changes the tapped line, and the cursor stays above the keyboard', async ({ page }) => {
-    await openLongFileWithWarning(page);
-    for (let swipe = 0; swipe < 5; swipe++) await swipeUp(page, 180, 420, 250);
-    const tapped = await lineInTheMiddle(page);
-    await page.getByText(tapped).tap();
-    // An open keyboard makes the viewport this much smaller, because the viewport meta tag says resizes-content.
-    await page.setViewportSize({ width: 360, height: 350 });
-    const cursor = page.locator('.monaco-editor .cursor').first();
-    await expect(cursor).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText(tapped)).toBeInViewport({ ratio: 1 });
-    await page.keyboard.press('End');
-    for (let i = 0; i < 12; i++) await page.keyboard.press('Enter', { delay: 30 });
-    await page.keyboard.type('# note', { delay: 30 });
-    await expect(page.locator('.view-line', { hasText: '# note' })).toBeInViewport({ ratio: 1 });
-    await expect(cursor).toBeInViewport({ ratio: 1 });
-    expect(await visibleEditorHeight(page)).toBeGreaterThan(100);
-    await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(String(lineNumberOf(tapped) + 12));
+  test('an open keyboard leaves the screen to the file and Save', async ({ page }) => {
+    await page.goto('/stacks/plex');
+    const editor = page.locator('.monaco-editor').first();
+    await editor.locator('.view-line').nth(10).tap();
+    await expect(editor.locator('.cursor')).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 460 });
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toBeHidden();
+    await page.keyboard.type('#');
+    await expect(editor.locator('.cursor')).toBeInViewport({ ratio: 1 });
+    expect((await boxes(editor))[0].bottom).toBeGreaterThan(440);
+    const save = page.getByRole('button', { name: 'Save & Commit' });
+    await save.tap();
+    await expect(save).toBeDisabled();
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeVisible();
   });
-});
-
-test('the page asks for an open keyboard to make it smaller', async ({ page }) => {
-  await page.goto('/stacks');
-  await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /interactive-widget=resizes-content/);
-});
-
-test('a file of 1,000 lines draws only the lines on the screen, and swiping reaches its end', async ({ page }) => {
-  await openLongFileWithWarning(page, 1000);
-  expect(await page.locator('.view-line').count()).toBeLessThan(100);
-  const last = page.getByText('service999:');
-  await expect.poll(async () => {
-    await page.locator('.monaco-editor').first().evaluate((el) => {
-      const box = el.closest('.phone\\:block');
-      box?.scrollBy(0, box.scrollHeight);
-    });
-    return await last.count();
-  }).toBe(1);
-  await expect(last).toBeInViewport({ ratio: 1 });
 });

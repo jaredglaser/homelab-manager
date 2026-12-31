@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useBlocker } from '@tanstack/react-router'
 import { FormProvider, useForm, useFormState } from 'react-hook-form'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -32,7 +32,9 @@ import StackContainersPanel from '@/components/stacks/StackContainersPanel'
 import StackActionBar, { type ActiveDeployInfo } from '@/components/stacks/StackActionBar'
 import DeleteStackDialog from '@/components/stacks/DeleteStackDialog'
 import StackSettingsDialog from '@/components/stacks/StackSettingsDialog'
-import StackDriftWarning from '@/components/stacks/StackDriftWarning'
+import { stackDriftNotice } from '@/components/stacks/stack-drift-notice'
+import { MinimizableNotices, NoticePanel, NoticeToggle } from '@/components/ui/minimizable-notices'
+import { ScreenPage, ScreenPageActions, ScreenPageContent, ScreenPageHeader, ScreenPageNotice, ScreenPageTabs } from '@/components/ui/screen-page'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { isStacksRepositoryMissing, serverFnErrorMessage, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
@@ -128,21 +130,10 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const { statusMap, deployVersion } = useStackStatusContext()
   const { showToast } = useToast()
 
-  const pageRef = useRef<HTMLDivElement>(null)
-  const tabsRef = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
   const [panel, setPanel] = useState<Panel>('compose')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
   const [pendingConfirmAction, setPendingConfirmAction] = useState<DeployMutationParams | null>(null)
-  // The tabs share the page's scroll position on a phone, so a new tab would open as far down as the last one was scrolled.
-  useLayoutEffect(() => {
-    const page = pageRef.current
-    if (!page || !tabsRef.current || !contentRef.current) return
-    const hidden = page.getBoundingClientRect().top + tabsRef.current.offsetHeight - contentRef.current.getBoundingClientRect().top
-    if (hidden > 0) page.scrollTop -= hidden
-  }, [panel])
-
   // Set (with a timestamp) when a pre-update check finds the verdict moved; the
   // confirming click consumes it to dispatch instead of re-running the check.
   // Timestamped so an abandoned confirmation cannot silently dispatch a much
@@ -461,63 +452,59 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
 
   return (
     <FormProvider {...form}>
-      <div ref={pageRef} className="flex h-full flex-col pointer-fine:themed-scrollbar phone:block phone:overflow-y-auto phone:scroll-pt-24 phone-tall:scroll-pt-34 phone-short:scroll-pt-0 phone-tall:scroll-pb-32">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 pb-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3">
-            <h2 className="text-xl truncate">{stackName}</h2>
-            <div className="flex min-w-0 items-center gap-3 text-xs opacity-50">
-              <span className="truncate">{detail.host}</span>
-              <span>&middot;</span>
-              <span className="whitespace-nowrap">
-                {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
-              </span>
-            </div>
-          </div>
-          <Button
-            requires="write"
-            tooltip="Stack settings"
-            variant="ghost"
-            size="icon-sm"
-            className="text-foreground"
-            onClick={() => setSettingsDialogOpen(true)}
-            aria-label="stack settings"
+      <MinimizableNotices place={`stack/${statusKey}`} notices={driftItem ? [stackDriftNotice(driftItem)] : []}>
+        <ScreenPage>
+          <ScreenPageHeader
+            title={stackName}
+            details={
+              <>
+                <span className="truncate">{detail.host}</span>
+                <span>&middot;</span>
+                <span className="whitespace-nowrap">
+                  {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
+                </span>
+              </>
+            }
           >
-            <Settings2 size={16} />
-          </Button>
-        </div>
+            <NoticeToggle />
+            <Button
+              requires="write"
+              tooltip="Stack settings"
+              variant="ghost"
+              size="icon-sm"
+              className="text-foreground"
+              onClick={() => setSettingsDialogOpen(true)}
+              aria-label="stack settings"
+            >
+              <Settings2 size={16} />
+            </Button>
+          </ScreenPageHeader>
+          <ScreenPageNotice>
+            <NoticePanel />
+          </ScreenPageNotice>
 
-        {driftItem && (
-          <div className="pb-3">
-            <StackDriftWarning item={driftItem} />
-          </div>
-        )}
+          <ScreenPageTabs>
+            <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
+              <TabsList className="max-sm:*:ring-inset">
+                <TabsTrigger value="compose" className="py-2">
+                  Compose{composeDirty && <TabDirtyDot />}
+                </TabsTrigger>
+                <RoleGate requires="write" deniedReason={SECRETS_DENIED_COPY}>
+                  {(blocked) => (
+                    <TabsTrigger value="secrets" className="py-2" disabled={blocked}>
+                      Secrets{secretsDirty && <TabDirtyDot />}
+                    </TabsTrigger>
+                  )}
+                </RoleGate>
+                <TabsTrigger value="containers" className="py-2">Containers</TabsTrigger>
+                <TabsTrigger value="deploys" className="py-2">Deploys</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </ScreenPageTabs>
 
-        {/* Tab bar */}
-        <div ref={tabsRef} className="border-b border-border phone-tall:sticky phone-tall:top-0 phone-tall:z-20 phone-tall:h-10 phone-tall:bg-background">
-          <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
-            <TabsList className="max-sm:*:ring-inset">
-              <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
-                Compose{composeDirty && <TabDirtyDot />}
-              </TabsTrigger>
-              <RoleGate requires="write" deniedReason={SECRETS_DENIED_COPY}>
-                {(blocked) => (
-                  <TabsTrigger value="secrets" className="py-2 max-sm:px-1.5" disabled={blocked}>
-                    Secrets{secretsDirty && <TabDirtyDot />}
-                  </TabsTrigger>
-                )}
-              </RoleGate>
-              <TabsTrigger value="containers" className="py-2 max-sm:px-1.5">Containers</TabsTrigger>
-              <TabsTrigger value="deploys" className="py-2 max-sm:px-1.5">Deploys</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-
-        {/* Tab content, scrollable */}
-        <div ref={contentRef} className="flex-1 overflow-y-auto themed-scrollbar phone:overflow-visible">
-          <div className="flex flex-col gap-4 py-4">
+          <ScreenPageContent fill={panel === 'compose'}>
             {panel === 'compose' && (
-              <ComposeEditorLoader stackName={stackName} pageRef={pageRef} />
+              <ComposeEditorLoader stackName={stackName} />
             )}
             {panel === 'secrets' && (
               <VariablesPanel stackName={stackName} composeVariables={composeVars} envNames={detail.envNames} />
@@ -562,66 +549,65 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
                 isRejecting={rejectMutation.isPending}
               />
             )}
-          </div>
-        </div>
+          </ScreenPageContent>
 
-        {/* Sticky Action Bar */}
-        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1 phone-tall:sticky phone-tall:-bottom-px phone-tall:z-10">
-          <StackActionBar
-            onDeploy={handleDeploy}
-            onUpdate={handleUpdate}
-            onTeardown={() => setPendingConfirmAction({ action: 'teardown' })}
-            onDelete={() => setDeleteDialogOpen(true)}
-            isDeploying={deployMutation.isPending}
-            activeDeploy={activeDeploy}
+          <ScreenPageActions>
+            <StackActionBar
+              onDeploy={handleDeploy}
+              onUpdate={handleUpdate}
+              onTeardown={() => setPendingConfirmAction({ action: 'teardown' })}
+              onDelete={() => setDeleteDialogOpen(true)}
+              isDeploying={deployMutation.isPending}
+              activeDeploy={activeDeploy}
+            />
+          </ScreenPageActions>
+
+          {/* Dialogs */}
+          <StackSettingsDialog
+            open={settingsDialogOpen}
+            hidden={blockedByEndedSignIn}
+            currentHost={detail.host}
+            currentAutoDeploy={detail.deployMode === 'auto'}
+            availableHosts={availableHosts.length > 0 ? availableHosts : [detail.host]}
+            isLoading={settingsMutation.isPending}
+            onSave={(newHost, autoDeploy) => settingsMutation.mutate({ newHost, autoDeploy })}
+            onClose={() => setSettingsDialogOpen(false)}
           />
-        </div>
-
-        {/* Dialogs */}
-        <StackSettingsDialog
-          open={settingsDialogOpen}
-          hidden={blockedByEndedSignIn}
-          currentHost={detail.host}
-          currentAutoDeploy={detail.deployMode === 'auto'}
-          availableHosts={availableHosts.length > 0 ? availableHosts : [detail.host]}
-          isLoading={settingsMutation.isPending}
-          onSave={(newHost, autoDeploy) => settingsMutation.mutate({ newHost, autoDeploy })}
-          onClose={() => setSettingsDialogOpen(false)}
-        />
-        <DeleteStackDialog
-          open={deleteDialogOpen && !blockedByEndedSignIn}
-          onClose={() => setDeleteDialogOpen(false)}
-          onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
-          stackName={stackName}
-          isLoading={deleteCheckMutation.isPending || deleteMutation.isPending}
-        />
-        <ConfirmDialog
-          open={blocker.status === 'blocked' && !blockedByEndedSignIn}
-          title="Unsaved changes"
-          description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
-          confirmLabel="Discard changes"
-          cancelLabel="Keep editing"
-          busy={false}
-          onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}
-          onClose={() => { if (blocker.status === 'blocked') blocker.reset() }}
-        />
-        <SignInAgainDialog
-          open={blockedByEndedSignIn && !signedInAgain}
-          onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
-        />
-        <ConfirmDialog
-          open={pendingConfirmAction !== null && !blockedByEndedSignIn}
-          title={confirmDialogCopy.title}
-          description={confirmDialogCopy.description}
-          confirmLabel={confirmDialogCopy.confirmLabel}
-          busy={false}
-          onConfirm={confirmPendingAction}
-          onClose={() => {
-            setPendingConfirmAction(null)
-            skipUpdateCheckRef.current = null
-          }}
-        />
-      </div>
+          <DeleteStackDialog
+            open={deleteDialogOpen && !blockedByEndedSignIn}
+            onClose={() => setDeleteDialogOpen(false)}
+            onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
+            stackName={stackName}
+            isLoading={deleteCheckMutation.isPending || deleteMutation.isPending}
+          />
+          <ConfirmDialog
+            open={blocker.status === 'blocked' && !blockedByEndedSignIn}
+            title="Unsaved changes"
+            description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
+            confirmLabel="Discard changes"
+            cancelLabel="Keep editing"
+            busy={false}
+            onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}
+            onClose={() => { if (blocker.status === 'blocked') blocker.reset() }}
+          />
+          <SignInAgainDialog
+            open={blockedByEndedSignIn && !signedInAgain}
+            onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
+          />
+          <ConfirmDialog
+            open={pendingConfirmAction !== null && !blockedByEndedSignIn}
+            title={confirmDialogCopy.title}
+            description={confirmDialogCopy.description}
+            confirmLabel={confirmDialogCopy.confirmLabel}
+            busy={false}
+            onConfirm={confirmPendingAction}
+            onClose={() => {
+              setPendingConfirmAction(null)
+              skipUpdateCheckRef.current = null
+            }}
+          />
+        </ScreenPage>
+      </MinimizableNotices>
     </FormProvider>
   )
 }

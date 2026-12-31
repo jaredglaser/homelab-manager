@@ -1,6 +1,6 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, isUncovered, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
 test('lists stacks grouped by host', async ({ page }) => {
   await page.goto('/stacks');
@@ -146,39 +146,3 @@ test.describe('while the stacks repository is not in its folder', () => {
     await expect(page.locator('[data-sonner-toast]')).toHaveText(REFUSED);
   });
 });
-
-for (const viewport of [{ width: 1000, height: 450 }, { width: 500, height: 800 }]) {
-  test(`a mouse click in a ${viewport.width} x ${viewport.height} window puts the cursor on the clicked line and leaves the page where it is`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await openLongFileWithWarning(page);
-    await page.getByText('docker-compose.yml').hover();
-    await page.mouse.wheel(0, 900);
-    await expect(page.getByText('service1:')).toHaveCount(0);
-    const clicked = await lineInTheMiddle(page);
-    const line = page.getByText(clicked);
-    const before = await boxes(line);
-    await line.click();
-    await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(String(lineNumberOf(clicked)));
-    expect(await boxes(line)).toEqual(before);
-  });
-}
-
-for (const { width, height, withKeyboard } of [{ width: 1024, height: 768, withKeyboard: 400 }, { width: 1280, height: 800, withKeyboard: 430 }]) {
-  test(`the clicked line stays visible when the keyboard of a ${width} x ${height} tablet opens and closes`, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await openLongFileWithWarning(page);
-    await page.locator('.monaco-editor').first().hover();
-    await expect(async () => {
-      await page.mouse.wheel(0, 900);
-      await expect(page.getByText('service9:')).toHaveCount(0, { timeout: 100 });
-    }).toPass();
-    const clicked = await lineInTheMiddle(page);
-    await page.getByText(clicked).click();
-    for (const newHeight of [withKeyboard, height]) {
-      await page.setViewportSize({ width, height: newHeight });
-      await lineInTheMiddle(page);
-      expect(await isUncovered(page.getByText(clicked))).toBe(true);
-      await expect(page.locator('.monaco-editor .active-line-number')).toHaveText(String(lineNumberOf(clicked)));
-    }
-  });
-}

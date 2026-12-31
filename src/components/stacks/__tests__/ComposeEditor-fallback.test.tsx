@@ -1,5 +1,4 @@
 import { describe, it, expect, mock } from 'bun:test';
-import { createRef } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormProvider, useForm } from 'react-hook-form';
@@ -29,7 +28,6 @@ describe('ComposeEditor monaco load failure', () => {
           <FormHarness>
             <ComposeEditor
               stackName="test-stack"
-              pageRef={createRef()}
               _monacoLoader={() => Promise.reject(new Error('Monaco load failed'))}
             />
           </FormHarness>

@@ -3,6 +3,8 @@ import { act, renderHook } from '@testing-library/react';
 import {
   useIsCompactNav,
   useIsMobile,
+  useIsPhone,
+  useIsSideways,
   useIsTouch,
   useMediaQuery,
 } from '@/hooks/useMediaQuery';
@@ -137,5 +139,12 @@ describe('breakpoint hooks', () => {
     const { result } = renderHook(() => useIsTouch());
     expect(result.current).toBe(true);
     expect([...lists.keys()]).toEqual(['(hover: none), (pointer: coarse)']);
+  });
+
+  it.each([['phone', useIsPhone], ['sideways', useIsSideways]] as const)('the %s hook asks the same question as the variant in App.css', async (variant, useHook) => {
+    installMatchMedia(() => true);
+    renderHook(() => useHook());
+    const css = await Bun.file(new URL('../../App.css', import.meta.url)).text();
+    expect(css).toContain(`@custom-variant ${variant} (@media ${[...lists.keys()].join()});`);
   });
 });
