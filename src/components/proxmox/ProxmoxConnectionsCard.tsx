@@ -295,7 +295,7 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
   async function save(values: ProxmoxConnectionFormOutput) {
     let name = outcome?.clusterName
     if (!name && existing !== null) {
-      name = existing.address === values.address && existing.port === values.port ? existing.name : values.address
+      name = existing.address === values.address ? existing.name : values.address
     }
     const refusal = await onSave({ ...(existing ? { id: existing.id } : {}), ...values, ...(name ? { name } : {}) })
     if (refusal === null) onClose()
@@ -404,13 +404,20 @@ export function ProxmoxConnectionsCard() {
     fold: keepLatestProxmoxState,
   })
 
+  const reloadConnections = () => queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY })
+  // A mutation waits for the promise its callback returns. While the server is down the reload retries for about
+  // 7 seconds, and returning its promise would keep the failure message out of the dialog for that long.
+  const reloadConnectionsInBackground = () => { void reloadConnections() }
+
   const saveMutation = useMutation({
     mutationFn: (form: ProxmoxConnectionForm): Promise<SaveProxmoxConnectionResult> => saveProxmoxConnection({ data: form }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY }),
+    onSuccess: reloadConnections,
+    onError: reloadConnectionsInBackground,
   })
   const removeMutation = useMutation({
     mutationFn: (id: number) => removeProxmoxConnection({ data: { id } }),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY }),
+    onSuccess: reloadConnections,
+    onError: reloadConnectionsInBackground,
   })
 
   return (
