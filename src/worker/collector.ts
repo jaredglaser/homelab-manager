@@ -3,6 +3,7 @@ import { loadDatabaseConfig } from '@/lib/config/database-config';
 import { loadWorkerConfig } from '@/lib/config/worker-config';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
 import { runMigrations } from '@/lib/database/migrate';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
@@ -63,7 +64,7 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
-    const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
+    const proxmoxStateStore = new ProxmoxStateRepository(timeLimitedPool(db.getPool()));
 
     console.info('[Worker] Running database migrations...');
     await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
@@ -151,11 +152,7 @@ async function main() {
           shutdownController.signal,
         ),
       );
-      await hostsListener.start();
-      await hostManager.reconcile().catch((err: unknown) => {
-        console.error('[Worker] Initial host reconcile failed, trying again:', err instanceof Error ? err.message : err);
-        hostsListener.requestResync();
-      });
+      await hostsListener.startAndReconcile();
 
       const zfsNodes = await startZfsNodeCollection(db, keyring, shutdownController.signal, stack);
 

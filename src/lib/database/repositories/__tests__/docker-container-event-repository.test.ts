@@ -145,6 +145,14 @@ describe('DockerContainerEventRepository', () => {
   });
 
   describe('getCurrentSnapshot', () => {
+    it('reads from the pool for snapshots, which may take longer than a write', async () => {
+      const writes = createMockPool();
+      const snapshots = createMockPool();
+      await new DockerContainerEventRepository(writes.pool, snapshots.pool).getCurrentSnapshot();
+      expect(writes.queries).toHaveLength(0);
+      expect(snapshots.queries).toHaveLength(1);
+    });
+
     it('issues DISTINCT ON query and returns mapped rows', async () => {
       mock.pushResult([dbRow, { ...dbRow, container_id: 'def456', name: 'sonarr', host: 'remotehost' }]);
 

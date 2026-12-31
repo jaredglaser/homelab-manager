@@ -315,7 +315,8 @@ describe('DatabaseConnectionManager', () => {
       const client = await databaseConnectionManager.getClient(TEST_CONFIG);
       const checkedOutBefore = poolInstances[0]._connectFn.mock.calls.length;
       poolInstances[0]._releaseFn.mockClear();
-      await Promise.all([client.listen(), client.listen(), client.listen()]);
+      const unused = { onNotification: () => undefined, onError: () => undefined };
+      await Promise.all([client.listen(unused), client.listen(unused), client.listen(unused)]);
       expect(poolInstances[0]._connectFn.mock.calls.length - checkedOutBefore).toBe(1);
 
       await client.close();

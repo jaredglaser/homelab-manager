@@ -3,6 +3,7 @@ import { describeMismatch } from '@/lib/clients/agent-http';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import { isDatabaseAway } from '@/lib/database/database-away';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
@@ -68,7 +69,7 @@ export class AgentStatsCollector extends BaseCollector {
     this.name = `AgentStatsCollector[${host.name}]`;
     this.streamConnector = streamConnector ?? connectAgentSseStream;
     this.caCertPem = caCertPem ?? null;
-    this.entityMetadataRepository = new EntityMetadataRepository(db.getPool());
+    this.entityMetadataRepository = new EntityMetadataRepository(timeLimitedPool(db.getPool()));
   }
 
   /**

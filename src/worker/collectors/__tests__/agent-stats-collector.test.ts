@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import { AgentStatsCollector } from '../agent-stats-collector';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { mockSetTimeout, mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 
 /** Create a mock DatabaseClient that captures insertDockerStats calls */
@@ -372,6 +372,65 @@ describe('AgentStatsCollector', () => {
     expect(mockDb.insertedRows[1][0].containerName).toBe('sonarr');
   });
 
+  it('tries the name of one container only during an outage, so the stats of the others do not wait behind it', async () => {
+    const events = ['a', 'b', 'c'].map((containerId) => ({ ...sampleAgentEvent, containerId }));
+    const collector = new AgentStatsCollector(
+      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, fixedStream(events),
+    );
+    mockDb.patchRepository(collector);
+    const upsert = mock(() => Promise.reject(Object.assign(new Error('away'), { code: 'ECONNREFUSED' })));
+    (collector as any).entityMetadataRepository.upsertEntityMetadataBatch = upsert;
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const infoSpy = spyOn(console, 'info').mockImplementation(() => {});
+
+    await (collector as any).collect();
+
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(mockDb.insertedRows.flat()).toHaveLength(3);
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
+  it('writes one batch at a time, and the last one before the cycle ends', async () => {
+    const stream = Promise.withResolvers<void>();
+    const collector = new AgentStatsCollector(
+      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController,
+      (async function* () {
+        yield sampleAgentEvent;
+        await stream.promise;
+        yield sampleAgentEvent;
+      }) as unknown as StreamConnector,
+    );
+    mockDb.patchRepository(collector);
+    const writes: ReturnType<typeof Promise.withResolvers<void>>[] = [];
+    (collector as any).repository.insertDockerStats = () => {
+      const write = Promise.withResolvers<void>();
+      writes.push(write);
+      return write.promise;
+    };
+    const firstRowQueued = watchFirstPush(collector);
+    const intervals = mockSetInterval();
+    try {
+      const cycle = (collector as any).collect();
+      await firstRowQueued;
+      const [interval] = intervals.pending;
+      void intervals.fire(interval);
+      (collector as any).pendingRows.push({});
+      void intervals.fire(interval);
+      expect(writes).toHaveLength(1);
+
+      stream.resolve();
+      await waitForCondition(() => (collector as any).pendingRows.length === 2);
+      expect(writes).toHaveLength(1);
+      writes[0].resolve();
+      await waitForCondition(() => writes.length === 2);
+      writes[1].resolve();
+      await cycle;
+    } finally {
+      intervals.restore();
+    }
+  });
+
   it('stops processing when abort signal fires', async () => {
     // Gates are pre-created so releasing one is safe even before the generator awaits it.
     const gates = Array.from({ length: 5 }, () => {
@@ -416,7 +475,7 @@ describe('AgentStatsCollector: reconnection', () => {
   beforeEach(() => {
     mockDb = createMockDb();
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    timers = mockSetTimeout({ fireImmediately: true });
   });
 
   afterEach(() => {

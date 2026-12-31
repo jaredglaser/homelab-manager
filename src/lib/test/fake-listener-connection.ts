@@ -1,9 +1,8 @@
 import { mock } from 'bun:test';
-import type { Notification } from 'pg';
-import type { ListenerConnection } from '@/lib/database/pg-listener';
+import type { ConnectListener, ListenerHandlers } from '@/lib/database/pg-listener';
 
 export interface FakeListenerConnection {
-  connection: ListenerConnection;
+  connect: ConnectListener;
   query: ReturnType<typeof mock<(sql: string) => Promise<void>>>;
   close: ReturnType<typeof mock<() => undefined>>;
   listened: () => string[];
@@ -12,25 +11,22 @@ export interface FakeListenerConnection {
 }
 
 export function fakeListenerConnection(): FakeListenerConnection {
-  const notificationListeners: ((message: Notification) => void)[] = [];
-  const errorListeners: ((err: Error) => void)[] = [];
+  const connected: ListenerHandlers[] = [];
   const query = mock<(sql: string) => Promise<void>>(() => Promise.resolve());
   const close = mock(() => undefined);
   return {
-    connection: {
-      query,
-      close,
-      onNotification: (listener) => notificationListeners.push(listener),
-      onError: (listener) => errorListeners.push(listener),
+    connect: (handlers) => {
+      connected.push(handlers);
+      return Promise.resolve({ query, close });
     },
     query,
     close,
     listened: () => query.mock.calls.map(([sql]) => sql).filter((sql) => sql.startsWith('LISTEN ')),
     notify: (channel, payload) => {
-      for (const listener of notificationListeners) listener({ processId: 1, channel, payload });
+      for (const handlers of connected) handlers.onNotification({ processId: 1, channel, payload });
     },
     fail: (err = new Error('Connection terminated unexpectedly')) => {
-      for (const listener of errorListeners) listener(err);
+      for (const handlers of connected) handlers.onError(err);
     },
   };
 }

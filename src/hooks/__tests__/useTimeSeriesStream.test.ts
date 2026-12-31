@@ -1122,3 +1122,23 @@ it('useTimeSeriesStream tries a failed preload again until it works, also when n
     errorSpy.mockRestore();
   }
 });
+
+it('useTimeSeriesStream waits for a retry that is still running, but not for one that never gets an answer', async () => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  jest.useFakeTimers();
+  try {
+    const preloadFn = mock(() => (preloadFn.mock.calls.length < 2 ? Promise.reject<TestRow[]>(new Error('DB down')) : new Promise<TestRow[]>(() => {})));
+    renderHook(() => useTimeSeriesStream({ channel: testChannel, preloadFn, ...defaultOpts }));
+    await act(async () => { await Promise.allSettled([preloadFn.mock.results[0].value]); });
+
+    act(() => { jest.advanceTimersByTime(5_100); });
+    expect(preloadFn).toHaveBeenCalledTimes(2);
+    act(() => { jest.advanceTimersByTime(5_000); });
+    expect(preloadFn).toHaveBeenCalledTimes(2);
+    act(() => { jest.advanceTimersByTime(5_000); });
+    expect(preloadFn).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+    errorSpy.mockRestore();
+  }
+});

@@ -5,16 +5,22 @@ import { withTimeLimit } from '@/lib/database/query-time-limit';
 
 export interface ListenerConnection {
   query(sql: string): Promise<void>;
-  onNotification(listener: (message: Notification) => void): void;
-  onError(listener: (err: Error) => void): void;
   /** Ends the connection, or only leaves it while others share it. An ended one must not go back to a pool, where it would keep its LISTENs. */
   close(): void;
 }
 
+export interface ListenerHandlers {
+  onNotification: (message: Notification) => void;
+  /** The connection is lost. */
+  onError: (err: Error) => void;
+}
+
+export type ConnectListener = (handlers: ListenerHandlers) => Promise<ListenerConnection>;
+
 export interface PgListenerOptions {
   name: string;
   channels: readonly string[];
-  connect: () => Promise<ListenerConnection>;
+  connect: ConnectListener;
   onNotification: (channel: string, payload: string | undefined) => void;
   /**
    * Runs after every successful LISTEN, so a change committed while disconnected is read again. Runs never
@@ -43,17 +49,13 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export async function connectPooledListener(pool: Pick<Pool, 'connect'>): Promise<ListenerConnection> {
+export async function connectPooledListener(pool: Pick<Pool, 'connect'>, handlers: ListenerHandlers): Promise<ListenerConnection> {
   const client = await pool.connect();
+  client.on('notification', handlers.onNotification);
+  client.on('error', handlers.onError);
   return {
     query: async (sql) => {
       await client.query(sql);
-    },
-    onNotification: (listener) => {
-      client.on('notification', listener);
-    },
-    onError: (listener) => {
-      client.on('error', listener);
     },
     close: () => {
       client.removeAllListeners();
@@ -66,15 +68,10 @@ export async function connectPooledListener(pool: Pick<Pool, 'connect'>): Promis
 
 interface SharedConnection {
   opened: Promise<ListenerConnection>;
-  members: Set<Member>;
+  members: Set<ListenerHandlers>;
   lastQuery: Promise<void>;
   lost: Error | null;
   ended: boolean;
-}
-
-interface Member {
-  onNotification: (message: Notification) => void;
-  onError: (err: Error) => void;
 }
 
 /**
@@ -85,11 +82,11 @@ interface Member {
 export class SharedListener {
   private current: SharedConnection | null = null;
 
-  constructor(private readonly open: () => Promise<ListenerConnection>) {}
+  constructor(private readonly open: ConnectListener) {}
 
-  async connect(): Promise<ListenerConnection> {
+  async connect(handlers: ListenerHandlers): Promise<ListenerConnection> {
     const shared = (this.current ??= this.start());
-    const member: Member = { onNotification: ignore, onError: ignore };
+    const member = { ...handlers };
     shared.members.add(member);
     const connection = await shared.opened;
     return {
@@ -102,12 +99,6 @@ export class SharedListener {
         // A connection can go silent without an error event. Only an unanswered query shows it, so all callers reconnect.
         shared.lastQuery = query.catch((err: unknown) => this.lose(shared, err instanceof Error ? err : new Error(String(err))));
         return query;
-      },
-      onNotification: (listener) => {
-        member.onNotification = listener;
-      },
-      onError: (listener) => {
-        member.onError = listener;
       },
       close: () => {
         shared.members.delete(member);
@@ -122,21 +113,18 @@ export class SharedListener {
 
   private start(): SharedConnection {
     const shared: SharedConnection = {
-      opened: this.open(),
+      opened: this.open({
+        onNotification: (message) => {
+          for (const member of [...shared.members]) member.onNotification(message);
+        },
+        onError: (err) => this.lose(shared, err),
+      }),
       members: new Set(),
       lastQuery: Promise.resolve(),
       lost: null,
       ended: false,
     };
-    shared.opened.then(
-      (connection) => {
-        connection.onNotification((message) => {
-          for (const member of [...shared.members]) member.onNotification(message);
-        });
-        connection.onError((err) => this.lose(shared, err));
-      },
-      () => this.forget(shared),
-    );
+    shared.opened.catch(() => this.forget(shared));
     return shared;
   }
 
@@ -269,11 +257,16 @@ function run(
 
 async function listenOnce(options: PgListenerOptions, markListening: () => void): Promise<Error | null> {
   const { channels, connect, onNotification, signal } = options;
-  const connection = await connect();
   let closed = false;
   let end!: (err: Error | null) => void;
   const ended = new Promise<Error | null>((resolve) => {
     end = resolve;
+  });
+  const connection = await connect({
+    onNotification: (message) => {
+      if (!closed && channels.includes(message.channel)) onNotification(message.channel, message.payload);
+    },
+    onError: end,
   });
   const close = () => {
     if (closed) return;
@@ -285,10 +278,6 @@ async function listenOnce(options: PgListenerOptions, markListening: () => void)
     end(null);
   };
   signal.addEventListener('abort', onAbort, { once: true });
-  connection.onError((err) => end(err));
-  connection.onNotification((message) => {
-    if (!closed && channels.includes(message.channel)) onNotification(message.channel, message.payload);
-  });
 
   try {
     if (signal.aborted) return null;

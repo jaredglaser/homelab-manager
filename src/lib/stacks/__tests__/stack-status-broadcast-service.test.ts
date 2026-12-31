@@ -3,13 +3,13 @@ import { StackStatusBroadcastService } from '../stack-status-broadcast-service';
 import type { StackBroadcastEvent } from '../stack-status-broadcast-service';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import * as pgListener from '@/lib/database/pg-listener';
-import type { ListenerConnection } from '@/lib/database/pg-listener';
+import type { ConnectListener } from '@/lib/database/pg-listener';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { mockModule } from '@/lib/test/mock-module';
 
 interface MockPoolClient {
-  connection: ListenerConnection;
+  connect: ConnectListener;
   readonly issuedQueries: string[];
   readonly released: boolean;
   readonly notificationHandlers: string[];
@@ -19,7 +19,7 @@ interface MockPoolClient {
 function createMockPoolClient(): MockPoolClient {
   const fake = fakeListenerConnection();
   return {
-    connection: fake.connection,
+    connect: fake.connect,
     get issuedQueries() {
       return fake.query.mock.calls.map(([sql]) => sql);
     },
@@ -130,7 +130,7 @@ describe('StackStatusBroadcastService', () => {
     loadSnapshotFn = mock(async () => [composeContainer1, nonComposeContainer]);
 
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: loadSnapshotFn as () => Promise<DockerInventorySnapshotContainer[]>,
     });
   });
@@ -158,7 +158,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('groups multiple containers from same stack into one entry', async () => {
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -176,7 +176,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('groups containers from different stacks into separate entries', async () => {
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [composeContainer1, otherStackContainer],
     });
 
@@ -209,7 +209,7 @@ describe('StackStatusBroadcastService', () => {
     let resolveSnapshot!: (v: DockerInventorySnapshotContainer[]) => void;
     const slowSnapshot = new Promise<DockerInventorySnapshotContainer[]>((r) => { resolveSnapshot = r; });
     const slowService = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: () => slowSnapshot,
     });
 
@@ -297,7 +297,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('broadcasts updated stack snapshot with container removed on destroy', async () => {
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -569,7 +569,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('sets updated_at to the most recent container updatedAt in the group', async () => {
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [composeContainer1, composeContainer2],
     });
 
@@ -603,7 +603,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('toStackContainer: serviceKey without slash maps service to the bare key', async () => {
     const noPrefixService = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -625,7 +625,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('toStackContainer: empty string serviceKey is normalized to null', async () => {
     const emptyKeyService = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -648,7 +648,7 @@ describe('StackStatusBroadcastService', () => {
   it('toStackContainer: trailing-slash serviceKey ("media/") normalizes service to null', async () => {
     // "media/" splits to ["media", ""], and "" is falsy — must normalize to null, not "".
     const trailingSlashService = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [
         {
           ...composeContainer1,
@@ -710,7 +710,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('destroy NOTIFY with null compose_project removes container from stack and broadcasts', async () => {
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [composeContainer1],
     });
 
@@ -795,7 +795,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [containerWithPortsAndMounts],
     });
 
@@ -816,7 +816,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [seeded],
     });
 
@@ -858,7 +858,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [seeded],
     });
 
@@ -900,7 +900,7 @@ describe('StackStatusBroadcastService', () => {
       mounts: [{ type: 'bind', source: '/data/plex', destination: '/config', rw: true }],
     };
     service = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => [seeded],
     });
 
@@ -973,7 +973,7 @@ describe('StackStatusBroadcastService', () => {
     const connections = [createMockPoolClient(), createMockPoolClient()];
     let snapshot = [composeContainer1, otherStackContainer];
     const reconnecting = new StackStatusBroadcastService({
-      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      connect: (handlers) => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connect(handlers),
       loadSnapshot: async () => snapshot,
     });
     const received: StackBroadcastEvent[] = [];
@@ -1000,7 +1000,7 @@ describe('StackStatusBroadcastService', () => {
     const connections = [createMockPoolClient(), createMockPoolClient()];
     const loads: ((containers: DockerInventorySnapshotContainer[]) => void)[] = [];
     const reconnecting = new StackStatusBroadcastService({
-      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      connect: (handlers) => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connect(handlers),
       loadSnapshot: () => new Promise((resolve) => loads.push(resolve)),
     });
     const received: StackBroadcastEvent[] = [];
@@ -1041,7 +1041,7 @@ describe('StackStatusBroadcastService', () => {
   it('listens on both channels before it loads the stacks', async () => {
     let queriesAtLoad: string[] | null = null;
     const ordered = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => {
         queriesAtLoad = [...poolClient.issuedQueries];
         return [composeContainer1];
@@ -1060,7 +1060,7 @@ describe('StackStatusBroadcastService', () => {
     const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
     let loads = 0;
     const retrying = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => {
         loads++;
         if (loads === 1) throw new Error('timeout exceeded when trying to connect');
@@ -1090,7 +1090,7 @@ describe('StackStatusBroadcastService', () => {
     const debug = spyOn(console, 'debug').mockImplementation(() => undefined);
     let loads = 0;
     const recovering = new StackStatusBroadcastService({
-      connect: async () => poolClient.connection,
+      connect: poolClient.connect,
       loadSnapshot: async () => {
         loads++;
         if (loads === 1) throw new Error('timeout exceeded when trying to connect');
@@ -1135,7 +1135,7 @@ describe('StackStatusBroadcastService', () => {
     let loads = 0;
     let release: (() => void) | undefined;
     const recovering = new StackStatusBroadcastService({
-      connect: () => Promise.resolve(poolClient.connection),
+      connect: poolClient.connect,
       loadSnapshot: async () => {
         loads++;
         if (loads === 1) throw new Error('timeout exceeded when trying to connect');
@@ -1187,7 +1187,7 @@ mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/databa
   databaseConnectionManager: {
     getClient: async () => ({
       getPool: () => ({}),
-      listen: async () => fakeListenerConnection().connection,
+      listen: fakeListenerConnection().connect,
     }),
   },
 }));
@@ -1216,9 +1216,9 @@ describe('StackStatusBroadcastService re-subscribe while connecting', () => {
     const clients = [createMockPoolClient(), createMockPoolClient()];
     const handOut: (() => void)[] = [];
     const service = new StackStatusBroadcastService({
-      connect: () => {
+      connect: (handlers) => {
         const client = clients[handOut.length];
-        return new Promise((resolve) => handOut.push(() => resolve(client.connection)));
+        return new Promise((resolve) => handOut.push(() => resolve(client.connect(handlers))));
       },
       loadSnapshot: () => Promise.resolve([]),
     });

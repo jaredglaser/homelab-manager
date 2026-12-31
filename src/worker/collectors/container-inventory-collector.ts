@@ -115,8 +115,7 @@ export class ContainerInventoryCollector extends BaseCollector {
    */
   private async hydrateCache(): Promise<void> {
     try {
-      // This reads all events of all containers, which a slow disk may not finish within the time limit.
-      const snapshot = await this.useDatabase(() => this.eventRepository.getCurrentSnapshot(), { timeLimit: false });
+      const snapshot = await this.useDatabase(() => this.eventRepository.getCurrentSnapshot());
       for (const row of snapshot) {
         if (row.host !== this.host.name) continue;
         const state = row.eventType === 'upsert' ? row.state : null;

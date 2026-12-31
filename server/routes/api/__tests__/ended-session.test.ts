@@ -21,7 +21,7 @@ import { waitForCondition } from '@/lib/test/wait-for-condition';
 const active = new Map<string, ActiveSession>();
 let listener = fakeListenerConnection();
 const sessionWatch = new SessionWatch({
-  connect: () => Promise.resolve(listener.connection),
+  connect: listener.connect,
   loadActive: () => Promise.resolve(new Map(active)),
 });
 mockModule<typeof SessionWatchModule>('@/lib/auth/session-watch', (real) => ({ ...real, sessionWatch }));

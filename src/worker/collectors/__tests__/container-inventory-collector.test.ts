@@ -1,6 +1,5 @@
 import { once } from 'node:events';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import { ContainerInventoryCollector } from '../container-inventory-collector';
 import type { DockerContainerEventRepository, NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ManagedHostInfo } from '../container-inventory-collector';
@@ -87,7 +86,7 @@ describe('ContainerInventoryCollector: state-change dedup', () => {
 
   beforeEach(() => {
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    timers = mockSetTimeout({ fireImmediately: true });
   });
 
   afterEach(() => {
@@ -241,7 +240,7 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
 
   beforeEach(() => {
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    timers = mockSetTimeout({ fireImmediately: true });
   });
 
   afterEach(() => {
@@ -379,6 +378,21 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     expect(inserted).toHaveLength(0);
   });
 
+  it('ends the cycle when the database is away during a registration, so the next one tries again', async () => {
+    const { repo } = createMockRepo([makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })]);
+    const upsert = mock(() => Promise.reject(Object.assign(new Error('away'), { code: 'ECONNREFUSED' })));
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const collector = new ContainerInventoryCollector(
+      HOST, async () => 'tok', repo, abortController,
+      fixedStream([{ op: 'init', containers: [makeContainer(), makeContainer({ id: 'def456' })] }]),
+      { upsertEntityMetadataBatch: upsert } as any,
+    );
+
+    expect(String(await (collector as any).collect().catch((err: unknown) => err))).toContain('away');
+    expect(upsert).toHaveBeenCalledTimes(1);
+    errorSpy.mockRestore();
+  });
+
   it('init registers cache-hit containers that have no metadata yet', async () => {
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
     const { repo, inserted } = createMockRepo(snapshot);
@@ -400,7 +414,7 @@ describe('ContainerInventoryCollector: ports/mounts fingerprinting', () => {
 
   beforeEach(() => {
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    timers = mockSetTimeout({ fireImmediately: true });
   });
 
   afterEach(() => {
@@ -533,7 +547,7 @@ describe('ContainerInventoryCollector: flap dampening', () => {
   });
 
   it('scheduleDestroyWrite skips write when cache already records destroy', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
 
     const snapshot = [makeRow({ containerId: 'abc123', eventType: 'destroy' })];
     const { repo, inserted } = createMockRepo(snapshot);
@@ -552,7 +566,7 @@ describe('ContainerInventoryCollector: flap dampening', () => {
   });
 
   it('flap (A→B→A within window) collapses to zero writes', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
 
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
     const { repo, inserted } = createMockRepo(snapshot);
@@ -577,7 +591,7 @@ describe('ContainerInventoryCollector: flap dampening', () => {
   });
 
   it('single transition (A→B) writes one row after the window fires', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
 
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
     const { repo, inserted } = createMockRepo(snapshot);
@@ -603,7 +617,7 @@ describe('ContainerInventoryCollector: init reconciliation', () => {
 
   beforeEach(() => {
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    timers = mockSetTimeout({ fireImmediately: true });
   });
 
   afterEach(() => {
@@ -696,7 +710,7 @@ describe('ContainerInventoryCollector: reconnection and abort', () => {
 
   it('reconnects after SSE error with exponential backoff', async () => {
     let callCount = 0;
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
 
     const { repo } = createMockRepo();
     const streamConnector: StreamConnector = async () => {
@@ -733,7 +747,7 @@ describe('ContainerInventoryCollector: reconnection and abort', () => {
 
   it('throws on a connect failure and triggers reconnect', async () => {
     let callCount = 0;
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const { repo } = createMockRepo();
     const streamConnector: StreamConnector = async () => {
       callCount++;
@@ -793,7 +807,7 @@ describe('ContainerInventoryCollector: reconnection and abort', () => {
   });
 
   it('drops SSE frames failing schema validation and continues', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
 
     const { repo, inserted } = createMockRepo();
     const streamConnector = fixedStream([
@@ -824,7 +838,6 @@ describe('ContainerInventoryCollector: reconcileInit clears pending writes (Fix 
     // Fire ≥500ms backoff timers so run() progresses; leave 250ms flap-window
     // timers captured but unfired so we can assert they get cleared.
     const timers: TimerMock = mockSetTimeout({
-      leaveRealMs: QUERY_TIME_LIMIT_MS,
       onSchedule: (timer) => {
         if (timer.delayMs >= 500) queueMicrotask(() => timers.fire(timer));
       },
@@ -870,7 +883,7 @@ describe('ContainerInventoryCollector: reconcileInit clears pending writes (Fix 
   });
 
   it('reconcileInit cancels stale pending timers before processing the new snapshot', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
 
     const { repo, inserted } = createMockRepo();
     const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController);
@@ -903,7 +916,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('DB insert rejection logs reconnect-intent message, aborts the current cycle controller, and purges pending writes', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
 
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
@@ -949,7 +962,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('after DB-write failure, run() reconnects and reconcileInit resyncs state from the new snapshot', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
 
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
@@ -1006,7 +1019,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('keeps recording after a failed write when the aborted read rejects with an AbortError', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
 
@@ -1054,7 +1067,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('backs off further on each reconnect while the database stays down, though the agent answers', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
 
@@ -1080,7 +1093,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('ends the agent stream of a cycle whose write throws before it connects again, and still stops on the lifecycle abort', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
 
@@ -1110,7 +1123,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('resets the backoff once a reconnect handles a frame, so the next failure waits the shortest delay again', async () => {
-    const timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout({ fireImmediately: true });
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const logSpy = spyOn(console, 'log').mockImplementation(() => {});
 
@@ -1141,7 +1154,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
   });
 
   it('DB-write failure from a destroy timer also triggers reconnect', async () => {
-    const timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
+    const timers = mockSetTimeout();
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
 
     const repo = {

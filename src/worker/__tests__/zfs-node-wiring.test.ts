@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { encryptValue } from '@/lib/crypto/encrypted-value';
 import { ZFS_NODES_NOTIFY_CHANNEL } from '@/lib/database/repositories/zfs-node-repository';
+import { fakePool } from '@/lib/test/fake-pool';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { FakeZfsTransport } from '@/lib/test/fake-zfs-ssh';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -61,13 +61,11 @@ function row(id: number, name: string) {
 
 async function start({ failedReads = 0 } = {}) {
   let rows = [row(1, 'pve1'), row(2, 'pve2')];
-  const pool = {
-    query: (sql: string) => {
-      if (!sql.includes('private_key_jwe FROM zfs_nodes')) return Promise.resolve({ rows: [], rowCount: 0 });
-      if (failedReads-- > 0) return Promise.reject(new Error('timeout exceeded'));
-      return Promise.resolve({ rows, rowCount: rows.length });
-    },
-  } as unknown as Pool;
+  const pool = fakePool((sql) => {
+    if (!sql.includes('private_key_jwe FROM zfs_nodes')) return Promise.resolve({ rows: [], rowCount: 0 });
+    if (failedReads-- > 0) return Promise.reject(new Error('timeout exceeded'));
+    return Promise.resolve({ rows, rowCount: rows.length });
+  });
   const transport = new FakeZfsTransport({ connectHangs: true });
   const connections: FakeListenerConnection[] = [];
   const controller = new AbortController();
@@ -75,10 +73,10 @@ async function start({ failedReads = 0 } = {}) {
   const db = { getPool: () => pool } as unknown as DatabaseClient;
   const manager = await startZfsNodeCollection(db, keyring, controller.signal, stack, {
     transport,
-    connectListener: () => {
+    connectListener: (handlers) => {
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     },
   });
   const sessionFor = (name: string) => transport.attempts.filter((attempt) => attempt.target.host === `${name}.lan`);

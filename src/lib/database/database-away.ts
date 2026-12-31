@@ -6,7 +6,7 @@ const NETWORK_CODES = new Set([
 ]);
 
 /** PostgreSQL's own refusals while it starts, stops or has no connection left. */
-const REFUSED_BY_POSTGRES = /^(?:08|53|57P)/;
+const REFUSED_BY_POSTGRES = /^(?:08|53300$|57P)/;
 
 /** node-postgres gives these no code. */
 const LOST_CONNECTION = /^(?:Connection terminated|timeout expired|timeout exceeded when trying to connect|Client has encountered a connection error)/;

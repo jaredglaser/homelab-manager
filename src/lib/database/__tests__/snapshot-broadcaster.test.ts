@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, spyOn } from 'bun:test';
 import { SnapshotBroadcaster } from '@/lib/database/snapshot-broadcaster';
-import type { ListenerConnection } from '@/lib/database/pg-listener';
+import type { ConnectListener } from '@/lib/database/pg-listener';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 
@@ -20,7 +20,7 @@ afterEach(() => {
   errorSpy.mockRestore();
 });
 
-function broadcaster(connect: () => Promise<ListenerConnection>, loadSnapshot: () => Promise<string>) {
+function broadcaster(connect: ConnectListener, loadSnapshot: () => Promise<string>) {
   return new SnapshotBroadcaster<string>({ name: 'TestBroadcaster', channels: ['alpha_change'], connect, loadSnapshot });
 }
 
@@ -30,10 +30,10 @@ describe('SnapshotBroadcaster', () => {
     let databaseUp = false;
     let attempts = 0;
     const service = broadcaster(
-      () => {
+      (handlers) => {
         attempts++;
         if (attempts === 2) databaseUp = true;
-        return databaseUp ? Promise.resolve(fake.connection) : Promise.reject(new Error('db down'));
+        return databaseUp ? fake.connect(handlers) : Promise.reject(new Error('db down'));
       },
       () => (databaseUp ? Promise.resolve('up') : Promise.reject(new Error('db down'))),
     );
@@ -52,7 +52,7 @@ describe('SnapshotBroadcaster', () => {
   it('drops an older snapshot that settles after a newer one was delivered', async () => {
     const fake = fakeListenerConnection();
     const pending: ((s: string) => void)[] = [];
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const service = broadcaster(fake.connect, () => new Promise((resolve) => pending.push(resolve)));
 
     const received: string[] = [];
     service.subscribe((s) => received.push(s));
@@ -75,7 +75,7 @@ describe('SnapshotBroadcaster', () => {
   it('still sends a NOTIFY reload to an earlier subscriber when a later subscriber load settles first', async () => {
     const fake = fakeListenerConnection();
     const pending: ((s: string) => void)[] = [];
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const service = broadcaster(fake.connect, () => new Promise((resolve) => pending.push(resolve)));
     const a: string[] = [];
     service.subscribe((s) => a.push(s));
     await waitForCondition(() => pending.length === 1);
@@ -100,7 +100,7 @@ describe('SnapshotBroadcaster', () => {
   it('still sends the first subscriber its first snapshot when a second subscriber load settles first', async () => {
     const fake = fakeListenerConnection();
     const pending: ((s: string) => void)[] = [];
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const service = broadcaster(fake.connect, () => new Promise((resolve) => pending.push(resolve)));
     const a: string[] = [];
     service.subscribe((s) => a.push(s));
     await waitForCondition(() => pending.length === 1);
@@ -120,7 +120,7 @@ describe('SnapshotBroadcaster', () => {
   it('sends nothing to a subscriber that left while its load was in flight', async () => {
     const fake = fakeListenerConnection();
     const pending: ((s: string) => void)[] = [];
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const service = broadcaster(fake.connect, () => new Promise((resolve) => pending.push(resolve)));
     const stays: string[] = [];
     const leaves: string[] = [];
     service.subscribe((s) => stays.push(s));
@@ -139,7 +139,7 @@ describe('SnapshotBroadcaster', () => {
   it('sends a resubscribed callback no load started before it subscribed again', async () => {
     const fake = fakeListenerConnection();
     const pending: ((s: string) => void)[] = [];
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => new Promise((resolve) => pending.push(resolve)));
+    const service = broadcaster(fake.connect, () => new Promise((resolve) => pending.push(resolve)));
     const stays: string[] = [];
     service.subscribe((s) => stays.push(s));
     await waitForCondition(() => pending.length === 1);
@@ -164,7 +164,7 @@ describe('SnapshotBroadcaster', () => {
     const fake = fakeListenerConnection();
     const pending: { resolve: (s: string) => void; reject: (err: Error) => void }[] = [];
     const service = broadcaster(
-      () => Promise.resolve(fake.connection),
+      fake.connect,
       () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     );
     const a: string[] = [];
@@ -191,9 +191,9 @@ describe('SnapshotBroadcaster', () => {
     const fake = fakeListenerConnection();
     let connects = 0;
     const service = broadcaster(
-      () => {
+      (handlers) => {
         connects++;
-        return Promise.resolve(fake.connection);
+        return fake.connect(handlers);
       },
       () => Promise.resolve('x'),
     );
@@ -211,7 +211,7 @@ describe('SnapshotBroadcaster', () => {
     const fake = fakeListenerConnection();
     let calls = 0;
     const service = broadcaster(
-      () => Promise.resolve(fake.connection),
+      fake.connect,
       () => (++calls === 1 ? new Promise<string>(() => undefined) : Promise.resolve('loaded')),
     );
 
@@ -230,7 +230,7 @@ describe('SnapshotBroadcaster', () => {
 
   it('keeps listening until the last subscriber leaves', async () => {
     const fake = fakeListenerConnection();
-    const service = broadcaster(() => Promise.resolve(fake.connection), () => Promise.resolve('loaded'));
+    const service = broadcaster(fake.connect, () => Promise.resolve('loaded'));
     const first: string[] = [];
     const second: string[] = [];
     const unsubFirst = service.subscribe((s) => first.push(s));
@@ -248,9 +248,9 @@ describe('SnapshotBroadcaster', () => {
     const fakes = [fakeListenerConnection(), fakeListenerConnection()];
     const acquisitions: (() => void)[] = [];
     const service = broadcaster(
-      () => new Promise((resolve) => {
+      (handlers) => new Promise((resolve) => {
         const fake = fakes[acquisitions.length];
-        acquisitions.push(() => resolve(fake.connection));
+        acquisitions.push(() => resolve(fake.connect(handlers)));
       }),
       () => Promise.resolve('loaded'),
     );
@@ -273,7 +273,7 @@ describe('SnapshotBroadcaster', () => {
     const fake = fakeListenerConnection();
     let fail = true;
     const service = broadcaster(
-      () => Promise.resolve(fake.connection),
+      fake.connect,
       () => (fail ? Promise.reject(new Error('db down')) : Promise.resolve('loaded')),
     );
     const received: string[] = [];
@@ -292,11 +292,27 @@ describe('SnapshotBroadcaster', () => {
     await service.stop();
   });
 
+  it('does not try a failed load again after the last subscriber left', async () => {
+    timeoutSpy.mockRestore();
+    jest.useFakeTimers();
+    try {
+      const fake = fakeListenerConnection();
+      const service = broadcaster(fake.connect, () => Promise.reject(new Error('db down')));
+      const leave = service.subscribe(() => undefined);
+      while (errorSpy.mock.calls.length === 0) await Promise.resolve();
+      expect(jest.getTimerCount()).toBe(1);
+      leave();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('tries a failed load again by itself until it works, logging the failure once', async () => {
     const fake = fakeListenerConnection();
     let loads = 0;
     const service = broadcaster(
-      () => Promise.resolve(fake.connection),
+      fake.connect,
       () => (++loads < 4 ? Promise.reject(new Error('db down')) : Promise.resolve('loaded')),
     );
     const received: string[] = [];

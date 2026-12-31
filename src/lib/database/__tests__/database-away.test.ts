@@ -20,7 +20,7 @@ describe('isDatabaseAway', () => {
     expect(isDatabaseAway(err)).toBe(true);
   });
 
-  test.each([withCode('23505'), withCode('42P01'), withCode('57014'), new Error('value too long'), 'ECONNREFUSED', null])(
+  test.each([withCode('23505'), withCode('42P01'), withCode('57014'), withCode('53100'), new Error('value too long'), 'ECONNREFUSED', null])(
     'is false when the database answered or the error is another one: %p',
     (err) => {
       expect(isDatabaseAway(err)).toBe(false);

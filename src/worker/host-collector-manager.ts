@@ -5,6 +5,7 @@ import {
   type HostCapabilities,
   type ManagedHost,
 } from '@/lib/database/repositories/host-repository';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { DockerContainerEventRepository } from '@/lib/database/repositories/docker-container-event-repository';
 import { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { BaseCollector } from './collectors/base-collector';
@@ -59,6 +60,9 @@ function identityFor(host: ManagedHost): string {
   return `${host.agentUrl}::${JSON.stringify(host.capabilities ?? {})}`;
 }
 
+/** The snapshot reads all events of all containers, which can take a slow disk longer than one write. */
+const SNAPSHOT_TIME_LIMIT_MS = 60_000;
+
 function shouldStartDocker(workerConfig: WorkerConfig, caps: HostCapabilities | undefined): boolean {
   return Boolean(workerConfig.docker.enabled && caps?.docker);
 }
@@ -79,8 +83,9 @@ export function defaultHostCollectorFactory(
   db: DatabaseClient,
   workerConfig: WorkerConfig,
 ): HostCollectorFactory {
-  const inventoryRepo = new DockerContainerEventRepository(db.getPool());
-  const metadataRepo = new EntityMetadataRepository(db.getPool());
+  const pool = timeLimitedPool(db.getPool());
+  const inventoryRepo = new DockerContainerEventRepository(pool, timeLimitedPool(db.getPool(), SNAPSHOT_TIME_LIMIT_MS));
+  const metadataRepo = new EntityMetadataRepository(pool);
   return (host, signer, controller, stack, caCertPem) => {
     const collectors: BaseCollector[] = [];
     const runners: Promise<void>[] = [];

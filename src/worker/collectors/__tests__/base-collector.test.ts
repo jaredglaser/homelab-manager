@@ -43,8 +43,8 @@ class TestCollector extends BaseCollector {
     this.dbDebugLog(message);
   }
 
-  testUseDatabase<T>(work: () => Promise<T>, options?: { timeLimit?: boolean }) {
-    return this.useDatabase(work, options);
+  testUseDatabase<T>(work: () => Promise<T>) {
+    return this.useDatabase(work);
   }
 
   testResetBackoff() {
@@ -82,21 +82,6 @@ describe('BaseCollector', () => {
 
       expect((console.error as ReturnType<typeof mock>).mock.calls).toEqual([[lost], [lost]]);
       expect(info.mock.calls).toEqual([['[TestCollector] The database answers again'], ['[TestCollector] The database answers again']]);
-    });
-
-    it('gives up on a query without an answer after the time limit, unless told to wait', async () => {
-      const timers = mockSetTimeout({ fireImmediately: true });
-      try {
-        const collector = new TestCollector(undefined, undefined);
-        const late = Promise.withResolvers<string>();
-
-        expect(await failure(collector.testUseDatabase(() => late.promise))).toContain('did not answer within 5 seconds');
-        const patient = collector.testUseDatabase(() => late.promise, { timeLimit: false });
-        late.resolve('rows');
-        expect(await patient).toBe('rows');
-      } finally {
-        timers.restore();
-      }
     });
 
     it('goes on after a cycle that ended because the database is away, without another log line', async () => {

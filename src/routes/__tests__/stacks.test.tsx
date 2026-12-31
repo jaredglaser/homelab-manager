@@ -231,6 +231,17 @@ describe('stack pages when a load fails', () => {
     expect(screen.queryByText(STACKS_DATABASE_AWAY_MESSAGE)).toBeNull();
   });
 
+  test('/stacks goes on trying to load the host names for as long as the database is away', async () => {
+    queryClient.setQueryDefaults(['managed-host-names'], { retryDelay: 1 });
+    listManagedHostNames.mockClear();
+    listManagedHostNames.mockImplementation(() => Promise.reject(new TaggedServerError('database_away', 'away')));
+    open('/stacks');
+    await waitFor(() => { expect(listManagedHostNames.mock.calls.length).toBeGreaterThan(6); });
+
+    listManagedHostNames.mockImplementation(() => Promise.resolve(['alpha']));
+    await screen.findByText('Stacks Overview');
+  });
+
   test.each(['/stacks', '/stacks/plex'])('%s offers Check again when the first load fails', async (path) => {
     const user = setupUser();
     failBoth(new TaggedServerError('invalid_input', 'database is down'));

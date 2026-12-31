@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ConnectListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 
 const zImageUpdateChangedEvent = z.object({
@@ -21,7 +21,7 @@ async function defaultNotify(channel: string, payloads: string[]): Promise<void>
 }
 
 export interface ImageUpdateBroadcastServiceDeps {
-  connect?: () => Promise<ListenerConnection>;
+  connect?: ConnectListener;
   notify?: (channel: string, payloads: string[]) => Promise<void>;
 }
 
@@ -33,7 +33,7 @@ export interface ImageUpdateBroadcastServiceDeps {
 export class ImageUpdateBroadcastService {
   private readonly subscribers = new Set<ImageUpdateChangedCallback>();
   private listening: AbortController | null = null;
-  private readonly connect: () => Promise<ListenerConnection>;
+  private readonly connect: ConnectListener;
   private readonly notify: (channel: string, payloads: string[]) => Promise<void>;
 
   constructor(deps: ImageUpdateBroadcastServiceDeps = {}) {

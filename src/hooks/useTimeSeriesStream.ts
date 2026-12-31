@@ -225,7 +225,13 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
   // Without rows, such as on a ZFS page with no nodes, nothing else would clear the error once the server can load history again.
   useEffect(() => {
     if (!preloadError) return;
-    const id = setInterval(() => { void doRefreshRef.current(); }, PRELOAD_RETRY_MS);
+    let waitUntil = 0;
+    const id = setInterval(() => {
+      // A request that the server never answers must not end the retries, so only a recent one is waited for.
+      if (Date.now() < waitUntil) return;
+      waitUntil = Date.now() + PRELOAD_TIMEOUT_MS;
+      void doRefreshRef.current().finally(() => { waitUntil = 0; });
+    }, PRELOAD_RETRY_MS);
     return () => clearInterval(id);
   }, [preloadError]);
 

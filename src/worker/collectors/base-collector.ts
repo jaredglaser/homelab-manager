@@ -1,7 +1,7 @@
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import { isDatabaseAway } from '@/lib/database/database-away';
-import { withTimeLimit } from '@/lib/database/query-time-limit';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { StatsRepository } from '@/lib/database/repositories/stats-repository';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
 import { backoffDelayMs } from '@/lib/utils/backoff';
@@ -44,7 +44,7 @@ export abstract class BaseCollector implements AsyncDisposable {
       throw new Error(`${this.constructor.name} has no DatabaseClient to build a StatsRepository from`);
     }
     if (!this._repository) {
-      this._repository = new StatsRepository(this.db.getPool());
+      this._repository = new StatsRepository(timeLimitedPool(this.db.getPool()));
     }
     return this._repository;
   }
@@ -111,12 +111,12 @@ export abstract class BaseCollector implements AsyncDisposable {
   /**
    * Every database call of a collector goes through here. Collectors write several times a second, so an outage logs one
    * line when it starts and one when the database answers again, and callers must not log an error for which
-   * isDatabaseAway is true. The time limit is for a database machine that loses power: a query already sent to it
-   * otherwise waits for minutes, also after the machine is back.
+   * isDatabaseAway is true. Their repositories use a `timeLimitedPool`: when the database machine loses power, a query
+   * already sent to it otherwise waits for minutes, also after the machine is back.
    */
-  protected async useDatabase<T>(work: () => Promise<T>, { timeLimit = true } = {}): Promise<T> {
+  protected async useDatabase<T>(work: () => Promise<T>): Promise<T> {
     try {
-      const result = await (timeLimit ? withTimeLimit(work()) : work());
+      const result = await work();
       this.recordDatabaseAnswer();
       return result;
     } catch (err) {

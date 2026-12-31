@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn, jest } from 'bun:test';
-import { StatsRepository, resolveStatsTier, type NewZFSStat } from '../stats-repository';
+import { StatsRepository, resolveStatsTier, type NewDockerStat, type NewZFSStat } from '../stats-repository';
 import { createMockPool } from '@/lib/test/mock-pool';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 
@@ -166,6 +166,15 @@ describe('StatsRepository', () => {
         blockWriteBytesPerSec: null,
       }])).rejects.toThrow('DB error');
     });
+  });
+
+  it.each([
+    ['nothing while the database is away, because the collector logs the outage once', 'ECONNREFUSED', 0],
+    ['an error of the database', '42P01', 1],
+  ])('a failed docker insert logs %s', async (_what, code, lines) => {
+    mockPool.setError(Object.assign(new Error('failed'), { code }));
+    await repo.insertDockerStats([{ time: new Date(), host: 'h', containerId: 'c' } as NewDockerStat]).catch(() => undefined);
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(lines);
   });
 
   describe('insertZFSStats', () => {
