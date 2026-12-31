@@ -170,8 +170,7 @@ describe('DeployPipeline', () => {
       ['a rollback', { ...base, ...content, action: 'deploy', trigger: 'manual_rollback', forceRecreate: true }],
     ];
     let agent: ReturnType<typeof mockAgentMethods>;
-    let hostAnswers: ReturnType<typeof mock<(host: ManagedHost) => Promise<boolean>>>;
-    let errorSpy: ReturnType<typeof spyOn>;
+    let hostAnswers: ReturnType<typeof mock<() => Promise<boolean>>>;
 
     function pipelineWith(host: ManagedHost, tokenResolver = async () => async () => 'mock-jwt'): DeployPipeline {
       return new DeployPipeline({
@@ -203,12 +202,12 @@ describe('DeployPipeline', () => {
 
     beforeEach(() => {
       agent = mockAgentMethods(true);
-      hostAnswers = mock(async (_host: ManagedHost) => false);
-      errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      hostAnswers = mock(async () => false);
+      spyOn(console, 'error').mockImplementation(() => {});
     });
 
     afterEach(() => {
-      errorSpy.mockRestore();
+      mock.restore();
     });
 
     it.each(requests)('fails %s without sending anything when the host does not answer', async (_name, request) => {

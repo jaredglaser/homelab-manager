@@ -294,12 +294,12 @@ describe('agent-health-service', () => {
       const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
       try {
         const silent = mock((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          init.signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')));
         })) as unknown as typeof fetch;
 
         const answer = hostAnswers(URL, PIN, silent);
         expect(timeoutSpy).toHaveBeenCalledWith(5000);
-        limit.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+        limit.abort();
 
         expect(await answer).toBe(false);
       } finally {

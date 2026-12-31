@@ -68,7 +68,7 @@ export async function createDeployPipeline(): Promise<DeployPipelineBundle> {
       const caCertPem = hostName ? await getCertForHost(hostName) : null;
       return new AgentClient({ agentUrl: url, signer, caCertPem });
     },
-    hostAnswers: async (host) => hostAnswers(host.agentUrl, await getCertForHost(host.name)),
+    hostAnswers: async (host) => await hostAnswers(host.agentUrl, await getCertForHost(host.name)),
     stackRepoWriter,
     secretResolver: new StackSecretsResolver(stackSecrets),
     onUpdateSuccess: (stack, host, completedAt) => postUpdateWatcher.arm(stack, host, completedAt),
