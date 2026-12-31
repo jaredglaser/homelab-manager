@@ -486,7 +486,7 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, c
     const images = [...new Set(pullable.map(({ image }) => image))];
     const inspected = await Promise.all(images.map((image) =>
       read(`docker image inspect ${image}`, ['docker', 'image', 'inspect', '--', image], z.tuple([zImageOrigin]), console.info)));
-    const notFromRegistry = images.filter((_, index) => isNotFromRegistry(inspected[index]?.[0] ?? {}));
+    const notFromRegistry = images.filter((image, index) => isNotFromRegistry(image, inspected[index]?.[0] ?? {}));
     if (notFromRegistry.length === 0) return PULL_EVERYTHING;
     return { services: pullable.filter(({ image }) => !notFromRegistry.includes(image)).map(({ service }) => service), notFromRegistry };
   } catch {

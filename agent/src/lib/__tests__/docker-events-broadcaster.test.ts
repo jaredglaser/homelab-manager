@@ -1749,7 +1749,7 @@ describe('resolveImageDigest', () => {
         inspect: mock(() => Promise.resolve({ RepoDigests: [`ghcr.io/o/app@${TEST_DIGEST}`] })),
       })),
     };
-    const digest = await resolveImageDigest(docker as any, 'sha256:img1');
+    const digest = await resolveImageDigest(docker as any, 'sha256:img1', 'ghcr.io/o/app:1');
     expect(digest).toBe(TEST_DIGEST);
   });
 
@@ -1768,16 +1768,61 @@ describe('resolveImageDigest', () => {
     { name: 'pulled, with a moved tag', image: { RepoDigests: [], Descriptor, Identity: { Pull } }, digest: null },
     { name: 'with a moved tag, where Docker sends no Identity', image: { RepoDigests: [], Descriptor }, digest: null },
   ])('an image $name', async ({ name, image, digest }) => {
-    const docker = { ...makeDocker([makeContainer(name, 'app')]), getImage: () => ({ inspect: () => Promise.resolve(image) }) };
+    const docker = { ...makeDocker([makeContainer(name, 'app', 'running', 'app:1')]), getImage: () => ({ inspect: () => Promise.resolve(image) }) };
     const received: BroadcasterEvent[] = [];
     (await subscribe(docker as unknown as Dockerode, (e) => received.push(e)))();
     expect(received).toMatchObject([{ op: 'init', containers: [{ imageDigest: digest }] }]);
   });
 
+  const OTHER_DIGEST = 'sha256:other';
+  const pushedAsBackup = { Identity: { Build, Pull: [{ Repository: 'reg.lan/backup' }] } };
+
+  test.each<{ name: string; used: string; image: object; digest: string | null }>([
+    { name: 'built and pushed under another name', used: 'app:1', image: { RepoDigests, Descriptor, ...pushedAsBackup }, digest: NOT_FROM_REGISTRY },
+    { name: 'built and pushed under the used name', used: 'reg.lan:5000/backup:1', image: { RepoDigests, Descriptor, ...pushedAsBackup }, digest: TEST_DIGEST },
+    { name: 'pushed under another name, on the older store', used: 'app:1', image: { RepoDigests: [`reg.lan/backup@${OTHER_DIGEST}`] }, digest: NOT_FROM_REGISTRY },
+    { name: 'pulled and also pushed elsewhere, on the older store', used: 'app:1', image: { RepoDigests: [`a.lan/backup@${OTHER_DIGEST}`, ...RepoDigests] }, digest: TEST_DIGEST },
+    { name: 'pulled and tagged with another name', used: 'mycopy', image: { RepoDigests, Descriptor, Identity: { Pull } }, digest: TEST_DIGEST },
+    ...['app', 'library/app', 'docker.io/app:1', 'index.docker.io/library/app:1', `app:1@${TEST_DIGEST}`].flatMap((used) => [
+      { name: `built and pulled, used as ${used}`, used, image: { RepoDigests, Descriptor, Identity: { Build, Pull } }, digest: TEST_DIGEST },
+      { name: `pulled on the older store, used as ${used}`, used, image: { RepoDigests }, digest: TEST_DIGEST },
+    ]),
+    ...['localhost/app', 'localhost:5000/app:1', 'reg.lan/team/app', 'team/app:1'].map((used) => (
+      { name: `pulled on the older store, used as ${used}`, used, image: { RepoDigests: [`${used.replace(/:1$/, '')}@${TEST_DIGEST}`] }, digest: TEST_DIGEST }
+    )),
+  ])('an image $name', async ({ used, image, digest }) => {
+    const docker = { getImage: () => ({ inspect: () => Promise.resolve(image) }) } as unknown as Dockerode;
+    expect(await resolveImageDigest(docker, `sha256:${Bun.randomUUIDv7()}`, used)).toBe(digest);
+  });
+
+  test('a push of an own image under another name changes only the container that uses that name', async () => {
+    const events = new EventEmitter();
+    const ImageID = 'sha256:two-names';
+    let image: object = BUILT;
+    const docker = {
+      ...makeDocker([{ ...makeContainer('own', 'own', 'running', 'app:1'), ImageID }, { ...makeContainer('copy', 'copy', 'running', 'reg.lan/backup:1'), ImageID }], events),
+      getImage: () => ({ inspect: () => Promise.resolve(image) }),
+    } as unknown as Dockerode;
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker, (e) => received.push(e));
+
+    image = { RepoDigests: [`reg.lan/backup@${TEST_DIGEST}`] };
+    events.emit('data', Buffer.from(JSON.stringify({ Type: 'image', Action: 'push', Actor: { ID: 'reg.lan/backup:1' } }) + '\n'));
+    await waitForCondition(() => received.length > 1);
+    unsub();
+    (await subscribe(docker, (e) => received.push(e)))();
+
+    expect(received).toMatchObject([
+      { op: 'init', containers: [{ imageDigest: NOT_FROM_REGISTRY }, { imageDigest: NOT_FROM_REGISTRY }] },
+      { op: 'upsert', container: { Id: 'copy', imageDigest: TEST_DIGEST } },
+      { op: 'init', containers: [{ Id: 'own', imageDigest: NOT_FROM_REGISTRY }, { Id: 'copy', imageDigest: TEST_DIGEST }] },
+    ]);
+  });
+
   /** Two containers of one image that did not come from a registry, and one of another image. */
   async function subscribeToOwnImage(name: string) {
     const ImageID = `sha256:${name}`;
-    const own = ['a', 'b'].map((suffix) => ({ ...makeContainer(`${name}-${suffix}`, suffix), ImageID }));
+    const own = ['a', 'b'].map((suffix) => ({ ...makeContainer(`${name}-${suffix}`, suffix, 'running', 'app:1'), ImageID }));
     const events = new EventEmitter();
     let image: object = BUILT;
     const inspectImage = mock((ref: string) => Promise.resolve(ref === ImageID ? image : {}));
@@ -1875,7 +1920,7 @@ describe('resolveImageDigest', () => {
     { origin: 'of unknown origin', before: { RepoDigests: [], Descriptor } },
   ])('a pull of an image $origin that nothing was subscribed for is seen by the next subscriber', async ({ origin, before }) => {
     const image = mock(() => Promise.resolve<object>(before));
-    const docker = { ...makeDocker([makeContainer(origin, 'app')]), getImage: () => ({ inspect: image }) } as unknown as Dockerode;
+    const docker = { ...makeDocker([makeContainer(origin, 'app', 'running', 'app:1')]), getImage: () => ({ inspect: image }) } as unknown as Dockerode;
     (await subscribe(docker, () => {}))();
 
     image.mockResolvedValue({ RepoDigests });
@@ -1889,7 +1934,7 @@ describe('resolveImageDigest', () => {
     const events = new EventEmitter();
     const late = Promise.withResolvers<null>();
     const image = mock(() => Promise.resolve<object>(BUILT));
-    const listed = makeDocker([makeContainer('early', 'app'), makeContainer('late', 'web')], events);
+    const listed = makeDocker([makeContainer('early', 'app', 'running', 'app:1'), makeContainer('late', 'web')], events);
     const docker = {
       ...listed,
       getImage: () => ({ inspect: image }),
@@ -1917,7 +1962,7 @@ describe('resolveImageDigest', () => {
     const unsub = await subscribe(docker as unknown as Dockerode, (e) => received.push(e));
     const send = (event: object) => events.emit('data', Buffer.from(JSON.stringify(event) + '\n'));
 
-    containers.push(makeContainer('racing', 'app'));
+    containers.push(makeContainer('racing', 'app', 'running', 'app:1'));
     send({ Type: 'container', Action: 'start', Actor: { ID: 'racing' } });
     await waitForCondition(() => image.mock.calls.length === 1);
     image.mockResolvedValue({ RepoDigests });
@@ -1932,16 +1977,16 @@ describe('resolveImageDigest', () => {
   test('caches per image ID so a second call skips the Docker inspect', async () => {
     const inspect = mock(() => Promise.resolve({ RepoDigests: [`nginx@${TEST_DIGEST}`] }));
     const docker = { getImage: mock(() => ({ inspect })) };
-    await resolveImageDigest(docker as any, 'sha256:cached');
-    await resolveImageDigest(docker as any, 'sha256:cached');
+    await resolveImageDigest(docker as any, 'sha256:cached', 'nginx:latest');
+    await resolveImageDigest(docker as any, 'sha256:cached', 'nginx:latest');
     expect(inspect).toHaveBeenCalledTimes(1);
   });
 
   test('a failed image inspect resolves to null without being cached', async () => {
     const inspect = mock(() => Promise.reject(new Error('image gone')));
     const docker = { getImage: mock(() => ({ inspect })) };
-    expect(await resolveImageDigest(docker as any, 'sha256:flaky')).toBeNull();
-    expect(await resolveImageDigest(docker as any, 'sha256:flaky')).toBeNull();
+    expect(await resolveImageDigest(docker as any, 'sha256:flaky', 'nginx:latest')).toBeNull();
+    expect(await resolveImageDigest(docker as any, 'sha256:flaky', 'nginx:latest')).toBeNull();
     expect(inspect).toHaveBeenCalledTimes(2);
   });
 

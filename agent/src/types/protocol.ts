@@ -54,7 +54,7 @@ export const zInventorySnapshotContainer = z.object({
   name: z.string(),
   image: z.string(),
   /**
-   * Manifest digest the image was pulled by, `NOT_FROM_REGISTRY` when it never came from a registry, null when its origin is unknown.
+   * Manifest digest the image was pulled by, `NOT_FROM_REGISTRY` when it never came from a registry under the name the container uses, null when its origin is unknown.
    * `NOT_FROM_REGISTRY` is empty so an older manager reads it as null. Defaulted so an old agent streaming to a new worker still validates.
    */
   imageDigest: z.string().nullable().default(null),

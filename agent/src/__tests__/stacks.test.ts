@@ -578,9 +578,12 @@ describe('handleStackUpdate', () => {
   describe('images that did not come from a registry', () => {
     const BUILT = { Identity: { Build: [{ Ref: 'x' }] } };
     const PULLED = { Identity: { Pull: [{ Repository: 'docker.io/library/nginx' }] } };
+    const PUSHED_AS_BACKUP = { Identity: { ...BUILT.Identity, Pull: [{ Repository: 'reg.lan/backup' }] } };
     const images = {
       'homemade:latest': BUILT,
-      'built-then-pulled:1': { Identity: { ...BUILT.Identity, ...PULLED.Identity } },
+      'nginx:own': PUSHED_AS_BACKUP,
+      'reg.lan:5000/backup:1': PUSHED_AS_BACKUP,
+      'mycopy': PULLED,
       'nginx:1': PULLED,
       'older-store:1': { RepoDigests: [] },
       'older-store-pulled:1': { RepoDigests: ['older-store-pulled@sha256:1'] },
@@ -607,7 +610,9 @@ describe('handleStackUpdate', () => {
       const result = await update({
         mine: { image: 'homemade:latest', environment: { TOKEN: 'hunter2' } },
         mineToo: { image: 'homemade:latest', pull_policy: 'never' },
-        pulledSince: { image: 'built-then-pulled:1' },
+        pushedElsewhere: { image: 'nginx:own' },
+        pushedAs: { image: 'reg.lan:5000/backup:1' },
+        copy: { image: 'mycopy' },
         web: { image: 'nginx:1' },
         old: { image: 'older-store:1' },
         oldPulled: { image: 'older-store-pulled:1' },
@@ -622,10 +627,10 @@ describe('handleStackUpdate', () => {
         status: 200,
         body: {
           status: 'success',
-          stdout: 'Skipped homemade:latest: it did not come from a registry.\nSkipped older-store:1: it did not come from a registry.\nran pull\nran up\n',
+          stdout: 'Skipped homemade:latest: it did not come from a registry.\nSkipped nginx:own: it did not come from a registry.\nSkipped older-store:1: it did not come from a registry.\nran pull\nran up\n',
           stderr: '',
         },
-        cmds: ['pull --ignore-buildable -- pulledSince web oldPulled movedTag unknownOrigin notHereYet', 'up -d --remove-orphans'],
+        cmds: ['pull --ignore-buildable -- pushedAs copy web oldPulled movedTag unknownOrigin notHereYet', 'up -d --remove-orphans'],
       });
     });
 

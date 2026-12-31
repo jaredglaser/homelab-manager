@@ -46,7 +46,7 @@ class FakeDocker {
     },
     listContainers: () => this.read('list', () => [...this.containers].map((Id) => ({ Id, Names: [`/${Id}`], State: 'running', Labels: {} }))),
     getContainer: (id: string) => ({
-      inspect: () => this.read(`container ${id}`, () => ({ Id: id, Name: `/${id}`, Image: `image of ${id}`, State: { Status: this.containerState } })),
+      inspect: () => this.read(`container ${id}`, () => ({ Id: id, Name: `/${id}`, Image: `image of ${id}`, Config: { Image: 'app:1' }, State: { Status: this.containerState } })),
     }),
     getImage: (ref: string) => ({ inspect: () => this.read(ref, () => ({ RepoDigests: this.repoDigests })) }),
   } as unknown as Dockerode;
@@ -226,7 +226,7 @@ describe('Docker changes while the agent reads Docker', () => {
 
     const lost = loseStream();
     lost.restore();
-    docker.repoDigests = ['late@sha256:pushed'];
+    docker.repoDigests = ['app@sha256:pushed'];
     docker.hold('image of late')();
     await lost.timers[0].fire();
     releaseOldRead();
