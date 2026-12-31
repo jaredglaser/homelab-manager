@@ -68,7 +68,7 @@ export function isTlsUrl(url: string): boolean {
  */
 export async function agentFetch(
   url: string,
-  init: RequestInit,
+  init: BunFetchRequestInit,
   tls: AgentTlsContext,
   fetchImpl: FetchFn = fetch,
 ): Promise<Response> {
