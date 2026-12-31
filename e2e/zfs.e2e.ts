@@ -1,6 +1,60 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, expectLiveTextUpdate, zfsCharts } from './fixtures';
 
+const DEGRADED = 'rust on nas01 is degraded. A device has failed or is missing, so the pool has lost redundancy. Your data is still readable.';
+const FAULTED = 'system on nas01 is faulted. Data on this pool may be unavailable.';
+
+function setStates(page: Page, states: Record<string, string>) {
+  return page.evaluate((value) => {
+    (window as unknown as { __mockZfsStates: Record<string, string> }).__mockZfsStates = value;
+  }, states);
+}
+
+const tableRow = (page: Page, name: RegExp) => page.locator('#zfs-table .group.grid').filter({ hasText: name }).first();
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px, a disk that goes offline shows on the disk, its pool, its host and a banner, until it is back`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/zfs');
+    await tableRow(page, /^rust/).click();
+    await expect(tableRow(page, /^sdc/)).toHaveText(/^sdcOnline/);
+    const alerts = page.getByTestId('zfs-pool-alerts').getByRole('alert');
+    await expect(alerts).toHaveCount(0);
+
+    await setStates(page, { rust: 'DEGRADED', 'rust/raidz2-0': 'DEGRADED', 'rust/raidz2-0/sdc': 'OFFLINE', system: 'FAULTED' });
+    await expect(alerts).toHaveText([FAULTED, DEGRADED]);
+    await expect(tableRow(page, /^sdc/).getByText('Offline', { exact: true })).toBeVisible();
+    await expect(tableRow(page, /^rust/).getByText('Degraded', { exact: true })).toBeVisible();
+    await expect(tableRow(page, /^nas01/).getByText('Faulted', { exact: true })).toBeVisible();
+
+    await setStates(page, {});
+    await expect(alerts).toHaveCount(0);
+    await expect(tableRow(page, /^sdc/)).toHaveText(/^sdcOnline/);
+    await expect(tableRow(page, /^nas01/).getByTestId('zfs-state-chip')).toHaveCount(0);
+  });
+}
+
+test('on a phone, the longest state leaves the name and the numbers of its row in view', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto('/zfs');
+  await setStates(page, { application: 'UNAVAIL' });
+
+  for (const [group, value] of [['Capacity', /^[\d.]+T$/], ['Ops', /^\d+ops\/s$/]] as const) {
+    await page.getByRole('button', { name: group, exact: true }).click();
+    const pool = tableRow(page, /^applic/);
+    const chip = pool.getByText('Unavailable', { exact: true });
+    await expect(chip).toBeInViewport({ ratio: 1 });
+    const name = (await pool.getByText('application', { exact: true }).boundingBox())!;
+    expect(name.width).toBeGreaterThan(70);
+    const cells = pool.locator('> div');
+    const numberLeft = (await cells.nth(1).boundingBox())!.x;
+    const chipBox = (await chip.boundingBox())!;
+    expect(chipBox.x + chipBox.width).toBeLessThan(numberLeft);
+    await expect(cells.nth(1)).toHaveText(value);
+    await expect(cells.nth(1)).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('renders the ZFS pool hierarchy', async ({ page }) => {
   await page.goto('/zfs');
 

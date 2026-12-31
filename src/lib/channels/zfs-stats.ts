@@ -19,6 +19,7 @@ const zZFSStatsWireRow = z.object({
   read_bytes_per_sec: z.number().nullable(),
   write_bytes_per_sec: z.number().nullable(),
   utilization_percent: z.number().nullable(),
+  state: z.string().nullable(),
 });
 
 const zZFSStatsWireRows = z.array(zZFSStatsWireRow);

@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import ZFSPoolsTable from '@/components/zfs/ZFSPoolsTable'
+import ZFSPoolAlerts from '@/components/zfs/ZFSPoolAlerts'
 import ZFSPoolSpeedCharts from '@/components/zfs/ZFSPoolSpeedCharts'
 import ZFSChartsSplit from '@/components/zfs/ZFSChartsSplit'
 import PageStatusBar from '@/components/PageStatusBar'
@@ -56,6 +57,7 @@ function ZFSPageContent() {
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
       <PageStatusBar left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />} />
+      <ZFSPoolAlerts latestByEntity={shown.latestByEntity} />
       <ZFSChartsSplit
         table={
           <ZFSPoolsTable

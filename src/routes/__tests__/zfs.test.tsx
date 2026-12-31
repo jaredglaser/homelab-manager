@@ -7,6 +7,7 @@ import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { seedSession } from '@/lib/test/session';
 import { queryClient } from '@/lib/query-client';
+import { poolProblemMessage, zfsDeviceState } from '@/lib/zfs/device-state';
 import { ZFS_NODE_PENDING_MESSAGE, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state';
 import type { ZFSStatsRow } from '@/types/zfs';
 import type * as ZfsFunctions from '@/data/zfs/functions';
@@ -59,6 +60,7 @@ function poolRow(host: string): ZFSStatsRow {
     read_bytes_per_sec: 1,
     write_bytes_per_sec: 1,
     utilization_percent: 10,
+    state: 'ONLINE',
   };
 }
 
@@ -118,5 +120,28 @@ describe('ZFS page, bar between the table and the charts', () => {
     expect(await screen.findByText(ZFS_NODE_PENDING_MESSAGE)).toBeTruthy();
     expect(screen.queryByRole('separator', { name: 'Resize the charts' })).toBeNull();
     expect(screen.queryByText('Pool I/O Speed')).toBeNull();
+  });
+});
+
+describe('ZFS page, pool states', () => {
+  const shownStates = () => screen.queryAllByTestId('zfs-state-chip').map((chip) => chip.textContent);
+
+  it('shows a viewer the state of a pool, on its host too and in a banner', async () => {
+    nodes = [node({ id: 1, name: 'pve1' })];
+    history = [{ ...poolRow('pve1'), state: 'DEGRADED' }];
+    renderPage();
+
+    expect(await screen.findByText(poolProblemMessage('tank', 'pve1', zfsDeviceState('DEGRADED')!)!)).toBeTruthy();
+    expect(shownStates()).toEqual(['Degraded', 'Degraded']);
+  });
+
+  it('keeps the last states and the notice of a host that cannot be reached', async () => {
+    nodes = [node({ id: 1, name: 'pve1', state: 'unreachable', lastSuccessAt: Date.now() - 2_000 })];
+    history = [{ ...poolRow('pve1'), state: 'DEGRADED' }];
+    renderPage();
+
+    expect(await screen.findByTestId('zfs-node-notice-pve1')).toBeTruthy();
+    expect(shownStates()).toEqual(['Degraded', 'Degraded']);
+    expect(screen.getByTestId('zfs-pool-alerts')).toBeTruthy();
   });
 });

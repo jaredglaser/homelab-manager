@@ -3,6 +3,8 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ChevronRight, Server } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
+import ZFSStateChip from '@/components/zfs/ZFSStateChip';
+import type { ZfsDeviceState } from '@/lib/zfs/device-state';
 
 interface ZFSEntityCellProps {
   name: string;
@@ -11,11 +13,13 @@ interface ZFSEntityCellProps {
   isExpanded?: boolean;
   canExpand?: boolean;
   badge?: { label: string; tooltip?: string };
+  state?: ZfsDeviceState | null;
 }
 
 /**
  * Name cell for ZFS table rows. Renders an optional expand
- * chevron, the entity name (bold for hosts/pools), and an optional chip badge.
+ * chevron, the entity name (bold for hosts/pools), an optional chip badge,
+ * and the state chip, which moves below the name when it does not fit beside it.
  */
 const ZFSEntityCell = memo(function ZFSEntityCell({
   name,
@@ -24,6 +28,7 @@ const ZFSEntityCell = memo(function ZFSEntityCell({
   isExpanded,
   canExpand,
   badge,
+  state,
 }: Readonly<ZFSEntityCellProps>) {
   const isBold = entityType === 'host' || entityType === 'pool';
 
@@ -33,7 +38,7 @@ const ZFSEntityCell = memo(function ZFSEntityCell({
 
   return (
     <div
-      className="flex items-center gap-2 min-w-0"
+      className="@container flex items-center gap-2 min-w-0"
       style={indent > 0 ? { paddingLeft: indent * 16 } : undefined}
     >
       {canExpand && (
@@ -43,15 +48,20 @@ const ZFSEntityCell = memo(function ZFSEntityCell({
         />
       )}
       {entityType === 'host' && <Server size={18} />}
-      <span className={cn('truncate', isBold ? 'font-bold' : 'text-sm', entityType === 'group' && 'text-muted-foreground')}>{name}</span>
-      {badge?.tooltip ? (
-        <Tooltip>
-          <TooltipTrigger render={chipEl!} />
-          <TooltipContent side="bottom">{badge.tooltip}</TooltipContent>
-        </Tooltip>
-      ) : (
-        chipEl
-      )}
+      <div className={cn('flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 min-w-0', state?.tone === 'ok' && '@max-2xs:flex-nowrap')}>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={cn('truncate', isBold ? 'font-bold' : 'text-sm', entityType === 'group' && 'text-muted-foreground')}>{name}</span>
+          {badge?.tooltip ? (
+            <Tooltip>
+              <TooltipTrigger render={chipEl!} />
+              <TooltipContent side="bottom">{badge.tooltip}</TooltipContent>
+            </Tooltip>
+          ) : (
+            chipEl
+          )}
+        </div>
+        {state && <ZFSStateChip state={state} />}
+      </div>
     </div>
   );
 });

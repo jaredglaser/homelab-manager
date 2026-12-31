@@ -136,7 +136,10 @@ export function holdLastSamples(
   const heldPools: ZFSStatsRow[] = []
   for (const rows of held.values()) {
     for (const row of rows) {
-      merged.set(`${row.host}/${row.entity}`, row)
+      const key = `${row.host}/${row.entity}`
+      const live = latestByEntity.get(key)
+      // A pool that faults can stop the I/O read while its state still arrives, so the old numbers take the newest state.
+      merged.set(key, live && live.state !== null && live.time > row.time ? { ...row, state: live.state } : row)
       if (row.entity_type === 'pool') heldPools.push(row)
     }
   }

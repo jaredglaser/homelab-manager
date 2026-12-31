@@ -82,6 +82,7 @@ interface ZFSStatsQueryRow {
   read_bytes_per_sec: number | null;
   write_bytes_per_sec: number | null;
   utilization_percent: number | null;
+  state: string | null;
 }
 
 interface ProxmoxStatsQueryRow {
@@ -340,7 +341,7 @@ export class StatsRepository {
          capacity_alloc::float8 AS capacity_alloc,
          capacity_free::float8  AS capacity_free,
          read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
-         utilization_percent
+         utilization_percent, state
        FROM zfs_stats WHERE time > $1 ORDER BY time ASC`,
       [since]
     );
@@ -355,7 +356,7 @@ export class StatsRepository {
          capacity_alloc::float8 AS capacity_alloc,
          capacity_free::float8  AS capacity_free,
          read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
-         utilization_percent
+         utilization_percent, state
        FROM zfs_stats
        WHERE host = $1 AND time = $2
        ORDER BY entity`,
@@ -476,7 +477,9 @@ export class StatsRepository {
          AVG(write_ops_per_sec)     AS write_ops_per_sec,
          AVG(read_bytes_per_sec)    AS read_bytes_per_sec,
          AVG(write_bytes_per_sec)   AS write_bytes_per_sec,
-         AVG(utilization_percent)   AS utilization_percent
+         AVG(utilization_percent)   AS utilization_percent,
+         -- Only raw samples have a state column. Read through jsonb, it is NULL in the rollups instead of an error.
+         last(to_jsonb(${tier.relation}) ->> 'state', time) AS state
        FROM ${tier.relation}
        WHERE time > $1
        GROUP BY time_bucket(make_interval(secs => $2), time), host, pool, entity
@@ -663,6 +666,7 @@ function toZFSStatsRow(row: ZFSStatsQueryRow): ZFSStatsRow | null {
     read_bytes_per_sec: row.read_bytes_per_sec,
     write_bytes_per_sec: row.write_bytes_per_sec,
     utilization_percent: row.utilization_percent,
+    state: row.state,
   };
 }
 

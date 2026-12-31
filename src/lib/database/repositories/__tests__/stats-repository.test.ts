@@ -366,6 +366,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: null,
         write_bytes_per_sec: null,
         utilization_percent: null,
+        state: 'ONLINE',
       };
       mockPool.setDefault([rawRow]);
       const result = await repo.getZFSStatsHistory(60);
@@ -389,6 +390,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: null,
         write_bytes_per_sec: null,
         utilization_percent: null,
+        state: 'ONLINE',
       });
       mockPool.pushResult([row('pool'), row('future_type'), row('group')]);
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
@@ -414,6 +416,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: 1048576,
         write_bytes_per_sec: 512,
         utilization_percent: null,
+        state: 'ONLINE',
       };
       mockPool.pushResult([rawRow]);
 

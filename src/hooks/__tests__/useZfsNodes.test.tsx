@@ -65,6 +65,7 @@ function sampleRow(host: string, entity: string, entityType: ZFSStatsRow['entity
     read_bytes_per_sec: 4096,
     write_bytes_per_sec: 2048,
     utilization_percent: null,
+    state: 'ONLINE',
   }
 }
 
@@ -93,6 +94,17 @@ describe('holdLastSamples', () => {
     const shown = holdLastSamples(live, lastSample, [at('error', 'pve1', failedAt)], NONE)
     expect([...shown.latestByEntity.values()]).toEqual(lastSample)
     expect([...shown.oldHosts]).toEqual(['pve1'])
+  })
+
+  it('gives the held sample the newest known states, and keeps its own where no newer one came', async () => {
+    const { holdLastSamples } = await import('@/hooks/useZfsNodes')
+    const faulted = { ...blank(sampleRow('pve1', 'tank', 'pool', failedAt + 5000)), state: 'FAULTED' }
+    const stateless = { ...blank(sampleRow('pve1', 'tank/mirror-0', 'vdev', failedAt + 5000)), state: null }
+    const older = { ...sampleRow('pve1', 'tank/mirror-0', 'vdev', failedAt - 5000), state: 'FAULTED' }
+    const states = (rows: ZFSStatsRow[]) =>
+      [...holdLastSamples(byEntity(rows), lastSample, [at('error', 'pve1', failedAt)], NONE).latestByEntity.values()].map((row) => row.state)
+    expect(states([faulted, stateless])).toEqual(['FAULTED', 'ONLINE'])
+    expect(states([older])).toEqual(['ONLINE', 'ONLINE'])
   })
 
   it('shows a failed node\'s live rows, marked old, until its sample has loaded', async () => {
