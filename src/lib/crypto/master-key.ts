@@ -85,19 +85,21 @@ interface KeySource {
 export function masterKeyProblems(): string[] {
   const sources = collectKeySources();
   if (sources.length === 0) return [SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY')];
-  return sources
-    .filter((source) => !hasValidKey(source))
-    .map(({ name, isFile }) =>
-      isFile ? SETTING_PROBLEM_COPY.invalidMasterKeyFile(name) : SETTING_PROBLEM_COPY.invalidMasterKey(name),
-    );
+  return sources.map(problemWithSource).filter((problem) => problem !== null);
 }
 
-function hasValidKey(source: KeySource): boolean {
+function problemWithSource({ name, isFile, kid, read }: KeySource): string | null {
+  let key: string;
   try {
-    decodeRawKey(source.read(), source.kid);
-    return true;
+    key = read();
   } catch {
-    return false;
+    return SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name);
+  }
+  try {
+    decodeRawKey(key, kid);
+    return null;
+  } catch {
+    return isFile ? SETTING_PROBLEM_COPY.invalidMasterKeyFile(name) : SETTING_PROBLEM_COPY.invalidMasterKey(name);
   }
 }
 

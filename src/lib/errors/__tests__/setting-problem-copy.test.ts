@@ -12,9 +12,15 @@ describe('the texts about a setting that cannot work', () => {
     );
   });
 
+  it('names the setting of a key file the app cannot read', () => {
+    expect(SETTING_PROBLEM_COPY.unreadableMasterKeyFile('MASTER_KEY_FILE')).toBe(
+      'The app cannot read the file set in `MASTER_KEY_FILE`. Check that the file exists, that it is mounted at that path in the `web` and `worker` containers, and that they have permission to read it. Then run `docker compose up -d --force-recreate`.',
+    );
+  });
+
   it('names the setting of a wrong key file', () => {
     expect(SETTING_PROBLEM_COPY.invalidMasterKeyFile('MASTER_KEY_FILE')).toBe(
-      'The file set in `MASTER_KEY_FILE` has no valid key, or the app cannot read it. If this is a new install, create a key with `openssl rand -base64 32` and save it in that file. If you already used the app, put the old file back, because saved secrets can only be read with that key. Then run `docker compose up -d --force-recreate`.',
+      'The file set in `MASTER_KEY_FILE` has no valid key. If this is a new install, create a key with `openssl rand -base64 32` and save it in that file. If you already used the app, put the old file back, because saved secrets can only be read with that key. Then run `docker compose up -d --force-recreate`.',
     );
   });
 

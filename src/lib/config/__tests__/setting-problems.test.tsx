@@ -110,7 +110,7 @@ describe('while a setting cannot work', () => {
   it('opens the app once the key file is repaired, without a restart, and then stops checking', async () => {
     const file = join(keyFolder, 'master.key');
     process.env.MASTER_KEY_FILE = file;
-    expect(settingProblems()).toEqual([SETTING_PROBLEM_COPY.invalidMasterKeyFile('MASTER_KEY_FILE')]);
+    expect(settingProblems()).toEqual([SETTING_PROBLEM_COPY.unreadableMasterKeyFile('MASTER_KEY_FILE')]);
     writeFileSync(file, VALID_KEY);
     expect(await answer('/', PAGE)).toBeNull();
     rmSync(file);

@@ -224,15 +224,15 @@ describe('masterKeyProblems', () => {
     expect(masterKeyProblems()).toEqual([SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY_v2')]);
   });
 
-  it.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v2'])('names %s when its file is missing, a folder or holds no valid key', (name) => {
+  it.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v2'])('tells a file of %s that is missing or a folder from one without a valid key', (name) => {
     const file = join(tmpDir, 'master.key');
-    const problem = [SETTING_PROBLEM_COPY.invalidMasterKeyFile(name)];
+    const unreadable = [SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name)];
     process.env[name] = file;
-    expect(masterKeyProblems()).toEqual(problem);
+    expect(masterKeyProblems()).toEqual(unreadable);
     process.env[name] = tmpDir;
-    expect(masterKeyProblems()).toEqual(problem);
+    expect(masterKeyProblems()).toEqual(unreadable);
     process.env[name] = file;
     writeFileSync(file, 'changeme');
-    expect(masterKeyProblems()).toEqual(problem);
+    expect(masterKeyProblems()).toEqual([SETTING_PROBLEM_COPY.invalidMasterKeyFile(name)]);
   });
 });

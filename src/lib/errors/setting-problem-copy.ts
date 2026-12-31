@@ -8,8 +8,10 @@ const nameList = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 export const SETTING_PROBLEM_COPY = {
   invalidMasterKey: (name: string) =>
     `\`${name}\` is not a valid key. If this is a new install, create one with \`openssl rand -base64 32\`, put it in \`.env\` and run \`docker compose up -d\`. If you already used the app, put your old key back, because saved secrets can only be read with it.`,
+  unreadableMasterKeyFile: (name: string) =>
+    `The app cannot read the file set in \`${name}\`. Check that the file exists, that it is mounted at that path in the \`web\` and \`worker\` containers, and that they have permission to read it. Then run \`docker compose up -d --force-recreate\`.`,
   invalidMasterKeyFile: (name: string) =>
-    `The file set in \`${name}\` has no valid key, or the app cannot read it. If this is a new install, create a key with \`openssl rand -base64 32\` and save it in that file. If you already used the app, put the old file back, because saved secrets can only be read with that key. Then run \`docker compose up -d --force-recreate\`.`,
+    `The file set in \`${name}\` has no valid key. If this is a new install, create a key with \`openssl rand -base64 32\` and save it in that file. If you already used the app, put the old file back, because saved secrets can only be read with that key. Then run \`docker compose up -d --force-recreate\`.`,
   missingSignInSettings: (names: string[]) =>
     `Sign-in is not set up. Missing in \`.env\`: ${nameList.format(names.map((name) => `\`${name}\``))}. Add ${names.length === 1 ? 'it' : 'them'}, or set \`AUTH_DISABLED=true\` to use the app without sign-in on a network you trust. Then run \`docker compose up -d\`.`,
   addressWithoutHttp: (name: string) => `\`${name}\` must start with http:// or https://. ${CORRECT_IT}`,
