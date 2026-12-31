@@ -1,5 +1,6 @@
 import { AlertTriangle } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { useSession } from '@/hooks/useAuth'
 import { useSettledLiveState } from '@/hooks/useSettledLiveState'
 
 export const LIVE_CONNECTION_UNREACHED =
@@ -9,7 +10,10 @@ export const LIVE_CONNECTION_LOST =
 
 export function LiveConnectionNotice() {
   const state = useSettledLiveState()
+  const session = useSession()
   if (state !== 'unreached' && state !== 'lost') return null
+  // The server refuses the live connection until it can check the session again, so a proxy is not the cause.
+  if (session.status === 'database-away') return null
   return (
     <div className="shrink-0 px-2 pb-2 sm:px-4">
       <Alert variant="warning">

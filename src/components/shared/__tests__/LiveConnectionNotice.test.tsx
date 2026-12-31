@@ -1,9 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from 'bun:test';
+import type * as AuthFunctions from '@/data/auth.functions';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { mockModule } from '@/lib/test/mock-module';
+import { clearSession, seedSession } from '@/lib/test/session';
 import { act, render, screen } from '@testing-library/react';
 import { muxConnection } from '@/lib/mux/mux-connection';
-import { LIVE_CONNECTION_LOST, LIVE_CONNECTION_UNREACHED, LiveConnectionNotice } from '../LiveConnectionNotice';
 
-beforeEach(() => { jest.useFakeTimers(); });
+mockModule<typeof AuthFunctions>('@/data/auth.functions', (real) => ({
+  ...real,
+  getSession: () => Promise.reject(new TaggedServerError('database_away', 'away')),
+}));
+
+const { LIVE_CONNECTION_LOST, LIVE_CONNECTION_UNREACHED, LiveConnectionNotice } = await import('../LiveConnectionNotice');
+
+beforeEach(() => {
+  seedSession('admin');
+  jest.useFakeTimers();
+});
 
 afterEach(() => {
   act(() => { muxConnection.live.reset(); });
@@ -37,6 +50,16 @@ describe('LiveConnectionNotice', () => {
     expect(screen.getByRole('alert').textContent).toBe(LIVE_CONNECTION_LOST);
 
     act(() => { muxConnection.live.setLive(); });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not blame a proxy while the database is away and the session cannot be checked', async () => {
+    clearSession();
+    render(<LiveConnectionNotice />);
+    act(() => { muxConnection.live.setDown(); });
+    await act(async () => { await Promise.resolve(); });
+    wait();
+    expect(muxConnection.live.getSettled()).toBe('unreached');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
