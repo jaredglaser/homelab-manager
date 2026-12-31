@@ -73,3 +73,12 @@ describe('ContainerMetricsChart time axis', () => {
     expect(grid.outerBoundsMode).toBe('none');
   });
 });
+
+it('ContainerMetricsChart keeps the pointer off the hidden part left of the plot', () => {
+  const { container } = render(
+    <ContainerMetricsChart dataPoints={[]} active={new Set(['cpu'])} onToggle={() => {}} />,
+  );
+  const cover = container.querySelector<HTMLElement>('[data-slot=chart-left-cover]')!;
+  expect(cover.style.width).toBe(`${Number((option.grid as GridComponentOption).left)}px`);
+  expect(cover.classList.contains('pointer-events-none')).toBe(false);
+});

@@ -47,4 +47,11 @@ describe('ZFSPoolSpeedChart', () => {
       expect(bottomPx).toBeLessThan(Number(plot.bottom));
     }
   });
+
+  it('keeps the pointer off the hidden part left of the plot', () => {
+    const { container } = render(<ZFSPoolSpeedChart poolName="tank" dataPoints={[]} />);
+    const cover = container.querySelector<HTMLElement>('[data-slot=chart-left-cover]')!;
+    expect(cover.style.width).toBe(`${Number((option.grid as GridComponentOption[])[1].left)}px`);
+    expect(cover.classList.contains('pointer-events-none')).toBe(false);
+  });
 });
