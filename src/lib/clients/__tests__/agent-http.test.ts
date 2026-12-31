@@ -6,7 +6,7 @@ const PROBE_PATH = join(import.meta.dir, '../../test/agent-http-loopback-probe.t
 
 describe('agentFetch', () => {
   it('pins the fixture cert against a live loopback TLS agent and rejects mismatches', async () => {
-    const proc = Bun.spawn([process.execPath, PROBE_PATH], { stdout: 'pipe', stderr: 'pipe' });
+    const proc = Bun.spawn([process.execPath, '--no-env-file', PROBE_PATH], { env: { PATH: process.env.PATH }, stdout: 'pipe', stderr: 'pipe' });
     const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
     if (exitCode !== 0) throw new Error(`loopback probe failed: ${stderr}`);
     expect(exitCode).toBe(0);

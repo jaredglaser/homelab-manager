@@ -448,7 +448,7 @@ Use the key icon on the host's row under **Docker hosts** on the **Hosts** page,
 |----------|---------|-------------|
 | `POSTGRES_SSL` | `false` | Enable TLS for the PostgreSQL connection |
 | `POSTGRES_SSL_REJECT_UNAUTHORIZED` | `true` | Verify the server's TLS certificate. Set to `false` only for self-signed certificates. This disables chain validation and exposes the connection to MITM attacks. |
-| `POSTGRES_POOL_SIZE` | `10` | Database connection pool size |
+| `POSTGRES_POOL_SIZE` | `10` | Database connections the web server and the worker may each open, at least 2 |
 
 ### Worker Behavior
 

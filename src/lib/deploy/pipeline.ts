@@ -7,6 +7,7 @@ import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
 import { retry } from '@/lib/utils/backoff';
 import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
+import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
@@ -30,6 +31,8 @@ interface PipelineDeps {
   deployRepo: DeployRepository;
   hostsRepo: HostRepository;
   agentClientFactory: (agentUrl: string, signer: () => Promise<string>, hostName?: string) => AgentClient | Promise<AgentClient>;
+  /** Checked before each action, so that a host that is off fails it within seconds and not after the action's own limit of minutes. */
+  hostAnswers: (host: ManagedHost) => Promise<boolean>;
   secretResolver: SecretResolver;
   /** Resolve a JWT signer closure for a given host. */
   tokenResolver: (host: ManagedHost) => Promise<() => Promise<string>>;
@@ -67,6 +70,7 @@ export class DeployPipeline {
   private readonly deployRepo: DeployRepository;
   private readonly hostsRepo: HostRepository;
   private readonly agentClientFactory: PipelineDeps['agentClientFactory'];
+  private readonly hostAnswers: PipelineDeps['hostAnswers'];
   private readonly secretResolver: SecretResolver;
   private readonly tokenResolver: PipelineDeps['tokenResolver'];
   private readonly stackRepoWriter: StackRepoWriter;
@@ -77,6 +81,7 @@ export class DeployPipeline {
     this.deployRepo = deps.deployRepo;
     this.hostsRepo = deps.hostsRepo;
     this.agentClientFactory = deps.agentClientFactory;
+    this.hostAnswers = deps.hostAnswers;
     this.secretResolver = deps.secretResolver;
     this.tokenResolver = deps.tokenResolver;
     this.stackRepoWriter = deps.stackRepoWriter;
@@ -485,6 +490,7 @@ export class DeployPipeline {
     let result;
     try {
       const signer = await this.tokenResolver(host);
+      if (!(await this.hostAnswers(host))) throw new Error(hostNotAnsweringMessage(host.name));
       const agent = await this.agentClientFactory(host.agentUrl, signer, host.name);
 
       switch (request.action) {

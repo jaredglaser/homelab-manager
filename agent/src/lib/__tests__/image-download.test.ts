@@ -197,6 +197,7 @@ describe('a broken connection', () => {
     const mine = start();
     mine.tries[0].waiting('mine:1');
     other.tries[0].bytes(1);
+    other.tries[0].bytes(2);
     await wait(5_000);
     mine.tries[0].end(1, 'unexpected EOF');
     await settle();
@@ -231,6 +232,35 @@ describe('a download whose layers Docker hides', () => {
     expect(await done).toMatchObject({ exitCode: 0 });
     expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual(Array<string>(5).fill(NO_PROGRESS));
     expect(pauses).toEqual([]);
+  });
+
+  test('does not wait for another download that is started again and again without getting data', async () => {
+    const other = start();
+    const mine = start();
+    mine.tries[0].hidden();
+    other.tries[0].hidden();
+    await wait(60_000);
+    other.tries[0].end(1, EOF);
+    await settle();
+    other.tries[1].hidden();
+    await wait(65_000);
+    expect(mine.tries[0].aborted()).toBe(true);
+    mine.tries[1].end(0);
+    other.tries[1].end(0);
+    await Promise.all([mine.done, other.done]);
+  });
+
+  test('may be the reason why another download waits for its turn', async () => {
+    const hidden = start();
+    const mine = start();
+    hidden.tries[0].hidden();
+    mine.tries[0].waiting('mine:1');
+    await wait(STANDSTILL_MS + 5_000);
+    expect(hidden.tries[0].aborted()).toBe(true);
+    expect(mine.tries[0].aborted()).toBe(false);
+    hidden.tries[1].end(0);
+    mine.tries[0].end(0);
+    await Promise.all([hidden.done, mine.done]);
   });
 
   test('is started again when its connection breaks', async () => {

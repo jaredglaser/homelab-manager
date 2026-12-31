@@ -21,17 +21,24 @@ class Download {
   readonly progress = new ComposeProgress();
   /** The image whose download stood still for too long. */
   stuckImage: string | null = null;
-  /** Docker downloads three layers at a time, so while another download moves, this one may only be waiting for its turn. */
+  /**
+   * Docker downloads three layers at a time, so while another download gets data, this one may only be waiting for its
+   * turn. A download whose layers Docker hides may be getting data too, but two such downloads must not wait for each other.
+   */
   waitsForTurn = false;
   private excusedAt = 0;
 
   /** Returns true once the download has stood still for too long. */
   check(now: number): boolean {
     const waiting = this.progress.waitingForData();
-    this.waitsForTurn = waiting?.started === false && [...running].some((other) => other !== this && now - other.progress.movedAt < STANDSTILL_MS);
+    this.waitsForTurn = waiting?.started === false && [...running].some((other) => other !== this && this.mayBlockThis(other, now));
     if (!waiting || this.waitsForTurn) this.excusedAt = now;
     else if (now - Math.max(this.progress.movedAt, this.excusedAt) >= STANDSTILL_MS) this.stuckImage ??= waiting.image;
     return this.stuckImage !== null;
+  }
+
+  private mayBlockThis(other: Download, now: number): boolean {
+    return now - other.progress.gotDataAt < STANDSTILL_MS || (other.progress.hidesLayers() && !this.progress.hidesLayers());
   }
 }
 

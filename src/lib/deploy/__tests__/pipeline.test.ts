@@ -8,6 +8,7 @@ import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import { computeHash } from '@/lib/deploy/change-detection';
+import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 
 const defaultPendingRecord = {
@@ -159,6 +160,7 @@ describe('DeployPipeline', () => {
     agentClientFactory = mock().mockReturnValue(mockAgent);
     secretResolver = createMockSecretResolver();
     pipeline = new DeployPipeline({
+      hostAnswers: async () => true,
       deployRepo: deployRepo as unknown as DeployRepository,
       hostsRepo: hostsRepo as unknown as HostRepository,
       agentClientFactory,
@@ -166,6 +168,88 @@ describe('DeployPipeline', () => {
       tokenResolver: async () => async () => 'mock-jwt',
       stackRepoWriter: createMockStackRepoWriter(),
       runDetached: detachCollector(),
+    });
+  });
+
+  describe('host check before an action', () => {
+    const NOT_ANSWERING = hostNotAnsweringMessage('homeserver');
+    const base = { stack: 'plex', host: 'homeserver', commitSha: 'abc123', autoApproved: true };
+    const content = { composeContent: testRequest.composeContent, envContent: '' };
+    const requests: Array<[string, DeployRequest]> = [
+      ['a deploy', { ...base, ...content, action: 'deploy', trigger: 'ui' }],
+      ['an image update', { ...base, ...content, action: 'update', trigger: 'ui' }],
+      ['a teardown', { ...base, action: 'teardown', trigger: 'ui' }],
+      ['a push', { ...base, ...content, action: 'deploy', trigger: 'git_push' }],
+      ['a rollback', { ...base, ...content, action: 'deploy', trigger: 'manual_rollback', forceRecreate: true }],
+    ];
+    let agent: ReturnType<typeof mockAgentMethods>;
+    let hostAnswers: ReturnType<typeof mock<() => Promise<boolean>>>;
+
+    function pipelineWith(host: ManagedHost, tokenResolver = async () => async () => 'mock-jwt'): DeployPipeline {
+      return new DeployPipeline({
+        deployRepo,
+        hostsRepo: createMockHostsRepo(host),
+        agentClientFactory: mock().mockReturnValue(agent),
+        hostAnswers,
+        secretResolver,
+        tokenResolver,
+        stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
+      });
+    }
+
+    function expectFailedWithNothingSent(request: DeployRequest): void {
+      expect(agent.deploy).not.toHaveBeenCalled();
+      expect(agent.update).not.toHaveBeenCalled();
+      expect(agent.teardown).not.toHaveBeenCalled();
+      expect(deployRepo.recordSentEnv).not.toHaveBeenCalled();
+      expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(1, 'failed', NOT_ANSWERING);
+      expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('plex', 'homeserver', {
+        deployId: 1,
+        status: 'failed',
+        action: request.action,
+        trigger: request.trigger,
+        message: NOT_ANSWERING,
+      });
+    }
+
+    beforeEach(() => {
+      agent = mockAgentMethods(true);
+      hostAnswers = mock(async () => false);
+      spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      mock.restore();
+    });
+
+    it.each(requests)('fails %s without sending anything when the host does not answer', async (_name, request) => {
+      await pipelineWith(testHost).execute(request);
+      await drainDetached();
+      expectFailedWithNothingSent(request);
+    });
+
+    it.each(requests)('fails %s the same way after an approval', async (_name, request) => {
+      await pipelineWith(testHost).resumePending(1, testHost, request);
+      await drainDetached();
+      expectFailedWithNothingSent(request);
+    });
+
+    it('asks again for each action and goes by the answer, not by the stored offline status', async () => {
+      const offline: ManagedHost = { ...testHost, status: 'unhealthy', failure: { code: 'offline', detail: '' } };
+      const pipelineUnderTest = pipelineWith(offline);
+      expect((await pipelineUnderTest.execute(testRequest)).status).toBe('failed');
+
+      hostAnswers.mockResolvedValue(true);
+      expect((await pipelineUnderTest.execute(testRequest)).status).toBe('succeeded');
+      expect(hostAnswers).toHaveBeenCalledTimes(2);
+      expect(agent.deploy).toHaveBeenCalledTimes(1);
+    });
+
+    it('names a missing keypair before it asks the host', async () => {
+      const result = await pipelineWith(testHost, () => Promise.reject(new Error('no keypair'))).execute(testRequest);
+      expect(result.logs).toBe('no keypair');
+      expect(hostAnswers).not.toHaveBeenCalled();
     });
   });
 
@@ -211,6 +295,7 @@ describe('DeployPipeline', () => {
         getLatestSuccessful: mock().mockResolvedValue(previousDeploy) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -256,6 +341,7 @@ describe('DeployPipeline', () => {
         getLatestSuccessful: mock().mockResolvedValue(previousDeploy) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -297,6 +383,7 @@ describe('DeployPipeline', () => {
         getLatestSuccessful: mock().mockResolvedValue(previousDeploy) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -343,6 +430,7 @@ describe('DeployPipeline', () => {
       const failAgent = createMockAgentClient(false);
       agentClientFactory = mock().mockReturnValue(failAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -368,6 +456,7 @@ describe('DeployPipeline', () => {
     it('fails validation when host is not found', async () => {
       hostsRepo = createMockHostsRepo(null);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -385,6 +474,7 @@ describe('DeployPipeline', () => {
         insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -407,6 +497,7 @@ describe('DeployPipeline', () => {
         insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -435,6 +526,7 @@ describe('DeployPipeline', () => {
         recordQueuedDeploy: mock().mockRejectedValue(new Error('db down')) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -455,6 +547,7 @@ describe('DeployPipeline', () => {
         enqueueDeploy: mock().mockResolvedValue(false) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -475,6 +568,7 @@ describe('DeployPipeline', () => {
         insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -504,6 +598,7 @@ describe('DeployPipeline', () => {
         }) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -533,6 +628,7 @@ describe('DeployPipeline', () => {
         }) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -552,6 +648,7 @@ describe('DeployPipeline', () => {
         getActiveDeploy: mock().mockResolvedValue({ ...defaultPendingRecord, id: 7, status: 'pending' }) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -574,6 +671,7 @@ describe('DeployPipeline', () => {
         getActiveDeploy: mock().mockRejectedValue(new Error('db down')) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -603,6 +701,7 @@ describe('DeployPipeline', () => {
         enqueueDeploy: mock().mockRejectedValue(new Error('db down')) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -631,6 +730,7 @@ describe('DeployPipeline', () => {
       const failAgent = createMockAgentClient(false);
       agentClientFactory = mock().mockReturnValue(failAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -676,6 +776,7 @@ describe('DeployPipeline', () => {
       const mockAgent = createMockAgentClient(true);
       const capturedFactory = mock().mockReturnValue(mockAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory: capturedFactory,
@@ -697,6 +798,7 @@ describe('DeployPipeline', () => {
       async function envContentFor(composeContent: string, stored: Record<string, string>, envContent = ''): Promise<string> {
         const agent = createMockAgentClient(true);
         pipeline = new DeployPipeline({
+          hostAnswers: async () => true,
           deployRepo: deployRepo as unknown as DeployRepository,
           hostsRepo: hostsRepo as unknown as HostRepository,
           agentClientFactory: mock().mockReturnValue(agent),
@@ -764,6 +866,7 @@ describe('DeployPipeline', () => {
 
       function pipelineFor(agent: AgentClient, secrets: Record<string, string>): DeployPipeline {
         return new DeployPipeline({
+          hostAnswers: async () => true,
           deployRepo,
           hostsRepo,
           agentClientFactory: mock().mockReturnValue(agent),
@@ -841,6 +944,7 @@ describe('DeployPipeline', () => {
       const agent = createMockAgentClient(true);
       agent.deploy = mock().mockRejectedValue(new Error('agent unreachable'));
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory: mock().mockReturnValue(agent),
@@ -924,6 +1028,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -951,6 +1056,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -978,6 +1084,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1006,6 +1113,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1040,6 +1148,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1082,6 +1191,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1112,6 +1222,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1141,6 +1252,7 @@ describe('DeployPipeline', () => {
           .mockRejectedValue(new Error('host lookup failed')),
       } as unknown as HostRepository;
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo,
         agentClientFactory,
@@ -1160,6 +1272,7 @@ describe('DeployPipeline', () => {
         dequeueDeploy: mock().mockRejectedValue(new Error('db down')) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1181,6 +1294,7 @@ describe('DeployPipeline', () => {
         health: mock(),
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1210,6 +1324,7 @@ describe('DeployPipeline', () => {
         health: mock(),
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1229,6 +1344,7 @@ describe('DeployPipeline', () => {
         notifyStackChange: mock().mockRejectedValue(new Error('pg notify failed')) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1270,6 +1386,7 @@ describe('DeployPipeline', () => {
         }) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1319,6 +1436,7 @@ describe('DeployPipeline', () => {
         }) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1352,6 +1470,7 @@ describe('DeployPipeline', () => {
         resolve: mock().mockResolvedValue({ API_TOKEN: 'secret-value' }),
       };
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1379,6 +1498,7 @@ describe('DeployPipeline', () => {
       const mockAgent = createMockAgentClient(true);
       const capturedFactory = mock().mockReturnValue(mockAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory: capturedFactory,
@@ -1399,6 +1519,7 @@ describe('DeployPipeline', () => {
       const mockAgent = createMockAgentClient(true);
       agentClientFactory = mock().mockReturnValue(mockAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1430,6 +1551,7 @@ describe('DeployPipeline', () => {
         insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1448,6 +1570,7 @@ describe('DeployPipeline', () => {
       const failAgent = createMockAgentClient(false);
       agentClientFactory = mock().mockReturnValue(failAgent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1472,6 +1595,7 @@ describe('DeployPipeline', () => {
     function useAgent(agent: AgentClient): void {
       agentClientFactory = mock().mockReturnValue(agent);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1538,6 +1662,7 @@ describe('DeployPipeline', () => {
         health: mock(),
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1558,6 +1683,7 @@ describe('DeployPipeline', () => {
     it('fails the row immediately when the detached dispatch rejects outside its own error handling', async () => {
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1592,6 +1718,7 @@ describe('DeployPipeline', () => {
     it('schedules a post-update check after a successful update dispatch', async () => {
       const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1611,6 +1738,7 @@ describe('DeployPipeline', () => {
     it('schedules no post-update check after a deploy or a teardown', async () => {
       const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1631,6 +1759,7 @@ describe('DeployPipeline', () => {
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
       const onUpdateSuccess = mock(() => { throw new Error('no timer'); });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1655,6 +1784,7 @@ describe('DeployPipeline', () => {
       const onUpdateSuccess = mock();
       agentClientFactory = mock().mockReturnValue(createMockAgentClient(false));
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1673,6 +1803,7 @@ describe('DeployPipeline', () => {
     it('does not schedule a post-update check for deploy actions', async () => {
       const onUpdateSuccess = mock();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1702,6 +1833,7 @@ describe('DeployPipeline', () => {
     it('invokes removeStackFromManifest after a successful teardown', async () => {
       const writer = createMockStackRepoWriter();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1732,6 +1864,7 @@ describe('DeployPipeline', () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
       deployRepo = createMockDeployRepo({ clearPostSuccess: () => Promise.reject(new Error('connection lost')) });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo,
         hostsRepo,
         agentClientFactory,
@@ -1772,6 +1905,7 @@ describe('DeployPipeline', () => {
       });
       const writer = createMockStackRepoWriter();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1802,6 +1936,7 @@ describe('DeployPipeline', () => {
     it('does not claim that nothing changed when the repository goes missing after the teardown', async () => {
       const refusal = new TaggedServerError('stacks_repository_missing', STACKS_ACTION_REFUSED_MESSAGE);
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo,
         hostsRepo: hostsRepo,
         agentClientFactory,
@@ -1829,6 +1964,7 @@ describe('DeployPipeline', () => {
         removeStackFromManifest: mock().mockRejectedValue(new Error('git corrupted')),
       } as StackRepoWriter & { removeStackFromManifest: ReturnType<typeof mock> };
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1870,6 +2006,7 @@ describe('DeployPipeline', () => {
       agentClientFactory = mock().mockReturnValue(failAgent);
       const writer = createMockStackRepoWriter();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1897,6 +2034,7 @@ describe('DeployPipeline', () => {
     it('does NOT invoke removeStackFromManifest when postSuccess is absent', async () => {
       const writer = createMockStackRepoWriter();
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1941,6 +2079,7 @@ describe('DeployPipeline', () => {
         claimPending: mock().mockResolvedValue(false) as any,
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1963,6 +2102,7 @@ describe('DeployPipeline', () => {
       const composeWithVars = 'services:\n  app:\n    environment:\n      - TOKEN=${API_TOKEN}';
       const requestWithVars = { ...testRequest, composeContent: composeWithVars };
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -1994,6 +2134,7 @@ describe('DeployPipeline', () => {
         health: mock(),
       });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo: deployRepo as unknown as DeployRepository,
         hostsRepo: hostsRepo as unknown as HostRepository,
         agentClientFactory,
@@ -2019,6 +2160,7 @@ describe('DeployPipeline', () => {
     function useAgentResult(method: 'deploy' | 'teardown' | 'update', result: { success: boolean; logs: string }): void {
       agentClientFactory = mock().mockReturnValue({ ...mockAgentMethods(true), [method]: mock().mockResolvedValue(result) });
       pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
         deployRepo,
         hostsRepo,
         agentClientFactory,

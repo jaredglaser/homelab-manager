@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Pool } from 'pg';
-import type { DatabaseClient, DatabaseConfig } from '@/lib/clients/database-client';
+import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { encryptValue } from '@/lib/crypto/encrypted-value';
 import { ZFS_NODES_NOTIFY_CHANNEL } from '@/lib/database/repositories/zfs-node-repository';
@@ -9,7 +9,6 @@ import { FakeZfsTransport } from '@/lib/test/fake-zfs-ssh';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { startZfsNodeCollection } from '../zfs-node-wiring';
 
-const dbConfig: DatabaseConfig = { host: 'localhost', port: 5432, database: 'test', user: 'test', password: 'test', sslRejectUnauthorized: true };
 
 const LISTENER_FIRST_RETRY_MS = 500;
 
@@ -70,7 +69,7 @@ async function start() {
   const controller = new AbortController();
   const stack = new AsyncDisposableStack();
   const db = { getPool: () => pool } as unknown as DatabaseClient;
-  const manager = await startZfsNodeCollection(db, dbConfig, keyring, controller.signal, stack, {
+  const manager = await startZfsNodeCollection(db, keyring, controller.signal, stack, {
     transport,
     connectListener: () => {
       const fake = fakeListenerConnection();

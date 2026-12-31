@@ -30,6 +30,7 @@ export async function createDeployPipeline(): Promise<DeployPipelineBundle> {
   const { DeployPipeline } = await import('@/lib/deploy/pipeline');
   const { StackSecretsRepository } = await import('@/lib/database/repositories/stack-secrets-repository');
   const { AgentKeypairsRepository } = await import('@/lib/database/repositories/agent-keypairs-repository');
+  const { hostAnswers } = await import('@/lib/services/agent-health-service');
   const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
   const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
 
@@ -51,20 +52,23 @@ export async function createDeployPipeline(): Promise<DeployPipelineBundle> {
   const stackRepoWriter = createStackRepoWriter();
   const { postUpdateWatcher } = await import('@/lib/image-updates/post-update-watcher');
 
+  async function getCertForHost(hostName: string): Promise<string | null> {
+    try {
+      return await tlsCerts.getCertForHost(hostName);
+    } catch (err) {
+      console.error(`[DeployPipeline] TLS cert lookup failed for ${hostName}:`, err instanceof Error ? err.message : err);
+      return null;
+    }
+  }
+
   const pipeline = new DeployPipeline({
     deployRepo,
     hostsRepo: new HostRepository(pool),
     agentClientFactory: async (url, signer, hostName) => {
-      let caCertPem: string | null = null;
-      if (hostName) {
-        try {
-          caCertPem = await tlsCerts.getCertForHost(hostName);
-        } catch (err) {
-          console.error(`[DeployPipeline] TLS cert lookup failed for ${hostName}:`, err instanceof Error ? err.message : err);
-        }
-      }
+      const caCertPem = hostName ? await getCertForHost(hostName) : null;
       return new AgentClient({ agentUrl: url, signer, caCertPem });
     },
+    hostAnswers: async (host) => await hostAnswers(host.agentUrl, await getCertForHost(host.name)),
     stackRepoWriter,
     secretResolver: new StackSecretsResolver(stackSecrets),
     onUpdateSuccess: (stack, host, completedAt) => postUpdateWatcher.arm(stack, host, completedAt),

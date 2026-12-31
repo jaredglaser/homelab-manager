@@ -46,6 +46,8 @@ const DOCKER_WORKS_ON_LAYER = new Set(['Verifying Checksum', 'Extracting']);
 export class ComposeProgress {
   /** Last time Docker reported something new. A frozen download repeats the same numbers, which does not count. */
   movedAt: number;
+  /** Last time a layer of this command got data, 0 before the first. */
+  gotDataAt = 0;
   error = '';
   private readonly items = new Map<string, Item>();
   private readonly layers = new Map<string, Layer>();
@@ -80,6 +82,7 @@ export class ComposeProgress {
     const done = event.status === 'Done' || DOCKER_WORKS_ON_LAYER.has(event.text);
     const bytes = done ? DOWNLOADED : event.current;
     if (before?.text !== event.text || bytes > before.bytes || DOCKER_WORKS_ON_LAYER.has(event.text)) this.movedAt = this.now();
+    if (before && bytes > before.bytes) this.gotDataAt = this.now();
     const firstReport = before === undefined && done ? DOWNLOADED : undefined;
     this.layers.set(key, {
       image,

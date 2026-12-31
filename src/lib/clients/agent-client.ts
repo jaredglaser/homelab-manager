@@ -61,7 +61,7 @@ export class AgentClientError extends Error {
   }
 }
 
-interface AgentClientConfig {
+export interface AgentClientConfig {
   agentUrl: string;
   signer: () => Promise<string>;
   /** Limit for the answer to a request. Default: 300_000 (5 minutes). A deploy, update or teardown has no limit once the agent streams it. */
