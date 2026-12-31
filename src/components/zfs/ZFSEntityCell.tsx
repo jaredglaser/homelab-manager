@@ -19,7 +19,7 @@ interface ZFSEntityCellProps {
 /**
  * Name cell for ZFS table rows. Renders an optional expand
  * chevron, the entity name (bold for hosts/pools), an optional chip badge,
- * and the state chip, which moves below the name when it does not fit beside it.
+ * and the state chip. A chip that names a problem moves below the name when it does not fit beside it.
  */
 const ZFSEntityCell = memo(function ZFSEntityCell({
   name,
@@ -48,7 +48,7 @@ const ZFSEntityCell = memo(function ZFSEntityCell({
         />
       )}
       {entityType === 'host' && <Server size={18} />}
-      <div className={cn('flex flex-1 flex-wrap items-center gap-x-2 gap-y-1 min-w-0', state?.tone === 'ok' && '@max-2xs:flex-nowrap')}>
+      <div className={cn('flex flex-1 items-center gap-x-2 gap-y-1 min-w-0', state?.tone !== 'ok' && 'flex-wrap')}>
         <div className="flex items-center gap-2 min-w-0">
           <span className={cn('truncate', isBold ? 'font-bold' : 'text-sm', entityType === 'group' && 'text-muted-foreground')}>{name}</span>
           {badge?.tooltip ? (

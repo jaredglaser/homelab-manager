@@ -251,6 +251,14 @@ describe('useZfsLastSamples', () => {
     expect(calls).toEqual([['pve1', 5], ['pve1', 60]])
   })
 
+  it('asks for the sample again when the node fails in another way, for the states that came since', async () => {
+    const { useZfsLastSamples } = await import('@/hooks/useZfsNodes')
+    const { wrapper, calls, fetchLastSample } = lastSampleHarness()
+    const { rerender } = renderHook(({ list }) => useZfsLastSamples(list, fetchLastSample), { wrapper, initialProps: { list: [at('error', 'pve1', 5)] } })
+    rerender({ list: [at('unreachable', 'pve1', 5)] })
+    await waitFor(() => expect(calls).toEqual([['pve1', 5], ['pve1', 5]]))
+  })
+
   it('does not fetch a held sample again when the page is opened again', async () => {
     const { useZfsLastSamples } = await import('@/hooks/useZfsNodes')
     const { wrapper, calls, fetchLastSample, answer } = lastSampleHarness()
@@ -295,7 +303,7 @@ describe('useZfsLastSamples', () => {
         return attempts === 1 ? Promise.reject(new Error('database down')) : Promise.resolve([sampleRow(host, 'tank', 'pool', lastAt)])
       }
       const { result } = renderHook(() => useZfsLastSamples([at('unreachable', 'pve1', 5)], fetchLastSample), { wrapper })
-      await waitFor(() => expect(client.getQueryState(['zfs-last-sample', 'pve1', 5])?.status).toBe('error'))
+      await waitFor(() => expect(client.getQueryState(['zfs-last-sample', 'pve1', 5, 'unreachable'])?.status).toBe('error'))
       expect(result.current).toEqual([])
       act(() => {
         jest.advanceTimersByTime(LAST_SAMPLE_RETRY_MS - 1000)

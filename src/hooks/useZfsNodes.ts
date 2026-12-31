@@ -68,7 +68,8 @@ export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, 
   const held = useMemo(() => (nodes ?? []).filter(showsLastData), [nodes])
   return useQueries({
     queries: held.map((node) => ({
-      queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt],
+      // The answer holds the node's newest states, which can have moved on when the node fails in another way.
+      queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt, node.state],
       queryFn: () => fetchLastSample(node.name, node.lastSuccessAt),
       staleTime: Infinity,
       refetchInterval: (query: Query) => (query.state.status === 'error' ? LAST_SAMPLE_RETRY_MS : false),

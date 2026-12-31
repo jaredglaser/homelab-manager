@@ -21,7 +21,13 @@ export default function ZFSPoolAlerts({ latestByEntity }: Readonly<{ latestByEnt
 
   if (problems.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2 py-2 shrink-0 max-h-[30dvh] overflow-y-auto" data-testid="zfs-pool-alerts">
+    <div
+      role="region"
+      aria-label="Pool problems"
+      tabIndex={0}
+      className="flex flex-col gap-2 py-2 shrink-0 max-h-[30dvh] overflow-y-auto"
+      data-testid="zfs-pool-alerts"
+    >
       {problems.map(({ id, state, message }) => (
         <Alert key={id} variant={state.tone === 'error' ? 'error' : 'warning'} className="shrink-0">
           <AlertTriangle />

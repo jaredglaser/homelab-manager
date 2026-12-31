@@ -34,6 +34,20 @@ for (const width of [390, 1280]) {
   });
 }
 
+for (const width of [390, 430, 1024, 1440]) {
+  test(`at ${width} px, an online disk with a long name keeps its row as high as the others`, async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as unknown as { __mockZfsNames: Record<string, string> }).__mockZfsNames = { sdc: 'ata-WDC_WD120EDAZ-11F3RA0_5PK1ABCD-part1' };
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/zfs');
+    await tableRow(page, /^rust/).click();
+    const long = tableRow(page, /^ata-WDC/);
+    await expect(long.getByTestId('zfs-state-chip')).toBeInViewport({ ratio: 1 });
+    expect((await long.boundingBox())!.height).toBe((await tableRow(page, /^sdd/).boundingBox())!.height);
+  });
+}
+
 test('on a phone, the longest state leaves the name and the numbers of its row in view', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/zfs');

@@ -348,18 +348,26 @@ export class StatsRepository {
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
 
-  /** Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time. */
+  /**
+   * Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time.
+   * The states come from the host's newest sample: a node whose I/O read fails can keep sending states.
+   */
   async getZFSLastSample(host: string, at: Date): Promise<ZFSStatsRow[]> {
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
-         time, host, pool, entity, entity_type, indent,
-         capacity_alloc::float8 AS capacity_alloc,
-         capacity_free::float8  AS capacity_free,
-         read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
-         utilization_percent, state
-       FROM zfs_stats
-       WHERE host = $1 AND time = $2
-       ORDER BY entity`,
+         sample.time, sample.host, sample.pool, sample.entity, sample.entity_type, sample.indent,
+         sample.capacity_alloc::float8 AS capacity_alloc,
+         sample.capacity_free::float8  AS capacity_free,
+         sample.read_ops_per_sec, sample.write_ops_per_sec, sample.read_bytes_per_sec, sample.write_bytes_per_sec,
+         sample.utilization_percent,
+         COALESCE(newest.state, sample.state) AS state
+       FROM zfs_stats AS sample
+       LEFT JOIN zfs_stats AS newest
+         ON newest.host = sample.host
+        AND newest.entity = sample.entity
+        AND newest.time = (SELECT max(time) FROM zfs_stats WHERE host = $1 AND time >= $2)
+       WHERE sample.host = $1 AND sample.time = $2
+       ORDER BY sample.entity`,
       [host, at]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);

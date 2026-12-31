@@ -8,6 +8,8 @@ interface MockZfsOverrides {
   __mockZfsPoolCount?: number;
   /** States by entity, such as `rust/raidz2-0/sdc`, for devices that are not online. */
   __mockZfsStates?: Record<string, string>;
+  /** Longer names for disks, by their demo name. */
+  __mockZfsNames?: Record<string, string>;
 }
 
 function overrides(): MockZfsOverrides {
@@ -17,6 +19,11 @@ function overrides(): MockZfsOverrides {
 function mockState(e: ZFSEntityDef): string | null {
   if (e.entityType === 'group') return null;
   return overrides().__mockZfsStates?.[e.entity] ?? (e.entity.includes('/@spares/') ? 'AVAIL' : 'ONLINE');
+}
+
+function mockEntityPath(entity: string): string {
+  const names = overrides().__mockZfsNames ?? {};
+  return entity.split('/').map((segment) => names[segment] ?? segment).join('/');
 }
 
 function mockEntities(): readonly ZFSEntityDef[] {
@@ -55,7 +62,7 @@ export function generateZFSSnapshot(time: Date): ZFSStatsRow[] {
       time: timeMs,
       host: e.host,
       pool: e.pool,
-      entity: e.entity,
+      entity: mockEntityPath(e.entity),
       entity_type: e.entityType,
       indent: e.indent,
       capacity_alloc: e.capacityAlloc,
