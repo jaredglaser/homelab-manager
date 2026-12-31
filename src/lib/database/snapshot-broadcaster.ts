@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
-import { connectPooledListener, listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import type { DatabaseClient } from '@/lib/clients/database-client';
+import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
 
 export type SnapshotCallback<T> = (snapshot: T) => void;
 
@@ -13,15 +14,18 @@ export interface SnapshotBroadcasterOptions<T> extends SnapshotBroadcasterDeps<T
   channels: readonly string[];
 }
 
-export async function getServerPool(): Promise<Pool> {
+async function getServerClient(): Promise<DatabaseClient> {
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { databaseConnectionManager } = await import('@/lib/clients/database-client');
-  const client = await databaseConnectionManager.getClient(loadDatabaseConfig());
-  return client.getPool();
+  return await databaseConnectionManager.getClient(loadDatabaseConfig());
+}
+
+export async function getServerPool(): Promise<Pool> {
+  return (await getServerClient()).getPool();
 }
 
 export async function connectServerListener(): Promise<ListenerConnection> {
-  return await connectPooledListener(await getServerPool());
+  return await (await getServerClient()).listen();
 }
 
 interface Subscription<T> {

@@ -30,7 +30,7 @@ beforeAll(async () => {
     .sign(privateKey);
   const port = freePort();
   baseUrl = `http://127.0.0.1:${port}`;
-  proc = Bun.spawn([process.execPath, `${import.meta.dir}/../index.ts`], {
+  proc = Bun.spawn([process.execPath, '--no-env-file', `${import.meta.dir}/../index.ts`], {
     env: {
       PATH: process.env.PATH ?? '',
       AGENT_PORT: String(port),
