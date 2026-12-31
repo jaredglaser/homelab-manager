@@ -1,5 +1,6 @@
-import { describe, expect, test, mock, beforeAll } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test, mock, beforeAll, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import type Dockerode from 'dockerode';
 import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
 import { zAgentStatsEvent, type AgentStatsEvent } from '../types/protocol';
 import { readUntil } from '../lib/test/sse-test-utils';
@@ -653,5 +654,123 @@ describe('handleStatsStream: container refresh', () => {
     } finally {
       globalThis.setInterval = realSetInterval;
     }
+  });
+});
+
+describe('handleStatsStream: broken container streams', () => {
+  const POLL_MS = 5_000;
+  let clock: number;
+  let nextPoll: PromiseWithResolvers<() => void>;
+  let restoreTimers: () => void;
+  let abort: AbortController;
+
+  beforeEach(() => {
+    clock = 1_000_000;
+    nextPoll = Promise.withResolvers();
+    abort = new AbortController();
+    const now = spyOn(Date, 'now').mockImplementation(() => clock);
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      nextPoll.resolve(callback);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    restoreTimers = () => {
+      now.mockRestore();
+      timeout.mockRestore();
+    };
+  });
+
+  afterEach(() => {
+    abort.abort();
+    restoreTimers();
+  });
+
+  /** Lets the poll loop run once, five seconds later, and waits until it sleeps again. */
+  async function poll(): Promise<void> {
+    const wake = await nextPoll.promise;
+    nextPoll = Promise.withResolvers();
+    clock += POLL_MS;
+    wake();
+    await nextPoll.promise;
+  }
+
+  function startStream(openStats: () => Promise<EventEmitter>) {
+    const docker = {
+      listContainers: mock(() => Promise.resolve([{ Id: 'c1', Names: ['/web'], Image: 'web:1' }])),
+      getContainer: () => ({ stats: openStats }),
+    };
+    const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
+    return { docker, response: handleStatsStream(docker as unknown as Dockerode, request) };
+  }
+
+  function recordedStreams() {
+    const opened: EventEmitter[] = [];
+    const open = () => {
+      const stream = new EventEmitter();
+      opened.push(stream);
+      return Promise.resolve(stream);
+    };
+    return { opened, open };
+  }
+
+  test('opens a broken stream again at the next poll and sends its stats', async () => {
+    const { opened, open } = recordedStreams();
+    const { response } = startStream(open);
+    await poll();
+
+    opened[0].emit('error', new Error('aborted'));
+    await poll();
+    expect(opened).toHaveLength(2);
+
+    opened[1].emit('data', Buffer.from(makeStatsJson() + '\n'));
+    restoreTimers();
+    expect(await readUntil(response, (text) => text.includes('"containerName":"web"'))).toContain('"cpuPercent"');
+  });
+
+  test('keeps one stream when the broken one ends late', async () => {
+    const { opened, open } = recordedStreams();
+    startStream(open);
+    await poll();
+    opened[0].emit('error', new Error('aborted'));
+    await poll();
+
+    opened[0].emit('end');
+    opened[0].emit('close');
+    for (let i = 0; i < 15; i++) await poll();
+
+    expect(opened).toHaveLength(2);
+  });
+
+  test('asks for one stream while Docker has not answered', async () => {
+    const openStats = mock(() => new Promise<EventEmitter>(() => {}));
+    const { docker } = startStream(openStats);
+    for (let i = 0; i < 15; i++) await poll();
+
+    expect(docker.listContainers).toHaveBeenCalledTimes(2);
+    expect(openStats).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits longer after each try while the stream keeps breaking, and starts over once it holds', async () => {
+    const { opened, open } = recordedStreams();
+    startStream(open);
+    await poll();
+
+    const triedAt: number[] = [];
+    const start = clock;
+    const pollAndNoteTry = async () => {
+      const before = opened.length;
+      await poll();
+      if (opened.length > before) triedAt.push((clock - start) / 1000);
+    };
+    while (triedAt.length < 6) {
+      opened.at(-1)?.emit('error', new Error('connect ECONNREFUSED'));
+      await pollAndNoteTry();
+    }
+    expect(triedAt).toEqual([5, 15, 35, 75, 135, 195]);
+
+    await poll();
+    opened.at(-1)?.emit('error', new Error('aborted'));
+    triedAt.length = 0;
+    await pollAndNoteTry();
+    expect(triedAt).toHaveLength(1);
   });
 });
