@@ -4,6 +4,8 @@ import { SharedListener, connectPooledListener, type ListenerConnection } from '
 import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import type { StreamingClient } from '../streaming/types';
 
+const PROBE_IDLE_CONNECTION_AFTER_MS = 10_000;
+
 export interface DatabaseConfig {
   host: string;
   port: number;
@@ -43,6 +45,10 @@ export class DatabaseClient implements StreamingClient {
       password: config.password,
       max: config.max || 10,
       connectionTimeoutMillis: 5000,
+      // A database machine that loses power closes no connection. The one that listens for changes only waits, so without
+      // these probes it stays open forever, and no change reaches the app until it restarts.
+      keepAlive: true,
+      keepAliveInitialDelayMillis: PROBE_IDLE_CONNECTION_AFTER_MS,
       ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
     });
     this.listener = new SharedListener(() => connectPooledListener(this.pool));

@@ -2,7 +2,10 @@ import type { Pool, PoolClient } from 'pg';
 
 export const QUERY_TIME_LIMIT_MS = 5_000;
 
-const noAnswer = (cause?: unknown) => new Error(`The database did not answer within ${QUERY_TIME_LIMIT_MS / 1000} seconds`, { cause });
+export const NO_ANSWER_CODE = 'DATABASE_NO_ANSWER';
+
+const noAnswer = (cause?: unknown) =>
+  Object.assign(new Error(`The database did not answer within ${QUERY_TIME_LIMIT_MS / 1000} seconds`, { cause }), { code: NO_ANSWER_CODE });
 
 /** Rejects after the time limit. The connection stays open, so the caller must close it. */
 export async function withTimeLimit<T>(answer: Promise<T>): Promise<T> {

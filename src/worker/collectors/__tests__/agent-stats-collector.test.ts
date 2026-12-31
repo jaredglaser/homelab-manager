@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import { AgentStatsCollector } from '../agent-stats-collector';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
@@ -415,7 +416,7 @@ describe('AgentStatsCollector: reconnection', () => {
   beforeEach(() => {
     mockDb = createMockDb();
     abortController = new AbortController();
-    timers = mockSetTimeout({ fireImmediately: true });
+    timers = mockSetTimeout({ fireImmediately: true, leaveRealMs: QUERY_TIME_LIMIT_MS });
   });
 
   afterEach(() => {

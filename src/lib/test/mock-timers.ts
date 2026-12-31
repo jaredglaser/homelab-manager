@@ -11,6 +11,8 @@ export interface CapturedTimer {
 export interface TimerMockOptions {
   fireImmediately?: boolean;
   onSchedule?: (timer: CapturedTimer) => void;
+  /** Timers with this delay stay real and are not recorded. */
+  leaveRealMs?: number;
 }
 
 export interface TimerMock {
@@ -30,12 +32,14 @@ function installTimerMock(
   clearKind: 'clearInterval' | 'clearTimeout',
   options: TimerMockOptions,
 ): TimerMock {
-  const { fireImmediately = false, onSchedule } = options;
+  const { fireImmediately = false, onSchedule, leaveRealMs } = options;
   const scheduled: CapturedTimer[] = [];
   let nextId = 1;
 
+  const realSet = globalThis[setKind];
   const setSpy = spyOn(globalThis, setKind).mockImplementation(
     ((fn: TimerHandler, delay?: number) => {
+      if (leaveRealMs !== undefined && delay === leaveRealMs) return realSet(fn as () => void, delay);
       const timer: CapturedTimer = {
         fn: typeof fn === 'function' ? (fn as () => void) : () => {},
         delayMs: delay ?? 0,

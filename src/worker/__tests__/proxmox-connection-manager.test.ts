@@ -306,6 +306,26 @@ describe('ProxmoxConnectionManager', () => {
       await loop;
     });
 
+    it('logs a listing that keeps failing once per outage', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      let fail = true;
+      const manager = new ProxmoxConnectionManager(
+        new AbortController().signal,
+        () => (fail ? Promise.reject(new Error('timeout exceeded')) : Promise.resolve([])),
+        () => { throw new Error('nothing to start'); },
+      );
+      for (const failing of [true, true, false, true, true]) {
+        fail = failing;
+        await manager.reconcile();
+      }
+      const logged = errorSpy.mock.calls;
+      errorSpy.mockRestore();
+
+      const line = ['[ProxmoxConnectionManager] listing Proxmox connections failed, trying again:', 'timeout exceeded'];
+      expect(logged).toEqual([line, line]);
+      await manager[Symbol.asyncDispose]();
+    });
+
     it('retries after 5 seconds when listing fails, then goes back to once a minute', async () => {
       let fail = true;
       let listed = 0;

@@ -4,7 +4,7 @@ import StackEditorForm from '@/components/stacks/StackEditorForm'
 import StacksLoadFailure from '@/components/stacks/StacksLoadFailure'
 import { getStackDetail } from '@/data/stacks/functions'
 import { STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys'
-import { retryUnlessRefused } from '@/lib/errors/tagged-server-error'
+import { isDatabaseAwayError, retryUnlessRefused } from '@/lib/errors/tagged-server-error'
 import { Spinner } from '@/components/ui/spinner';
 
 export const Route = createFileRoute('/stacks/$stackName')({
@@ -17,13 +17,14 @@ function StackEditorView() {
 
   const queryClient = useQueryClient()
 
-  const { data: detail, isLoading, isFetching, error, refetch } = useQuery({
+  const { data: detail, isLoading, isFetching, error, failureReason, refetch } = useQuery({
     queryKey: ['stack-detail', stackName],
     queryFn: () => getStackDetail({ data: { stackName } }),
     retry: retryUnlessRefused,
   })
 
-  if (isLoading) {
+  const databaseAway = isDatabaseAwayError(failureReason) ? failureReason : null
+  if (isLoading && !databaseAway) {
     return (
       <div className="flex items-center gap-2 text-sm opacity-70 py-8">
         <Spinner className="size-4" />
@@ -37,7 +38,8 @@ function StackEditorView() {
     void queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
   }
 
-  const failure = error && <StacksLoadFailure error={error} isChecking={isFetching} onCheckAgain={checkAgain} />
+  const shownError = databaseAway ?? error
+  const failure = shownError && <StacksLoadFailure error={shownError} isChecking={isFetching} onCheckAgain={checkAgain} />
 
   if (!detail) {
     return failure ?? <p className="text-sm opacity-70 py-8">Stack not found in repository.</p>

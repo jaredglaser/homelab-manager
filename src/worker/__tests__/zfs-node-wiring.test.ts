@@ -59,10 +59,14 @@ function row(id: number, name: string) {
   };
 }
 
-async function start() {
+async function start({ failedReads = 0 } = {}) {
   let rows = [row(1, 'pve1'), row(2, 'pve2')];
   const pool = {
-    query: (sql: string) => Promise.resolve(sql.includes('private_key_jwe FROM zfs_nodes') ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }),
+    query: (sql: string) => {
+      if (!sql.includes('private_key_jwe FROM zfs_nodes')) return Promise.resolve({ rows: [], rowCount: 0 });
+      if (failedReads-- > 0) return Promise.reject(new Error('timeout exceeded'));
+      return Promise.resolve({ rows, rowCount: rows.length });
+    },
   } as unknown as Pool;
   const transport = new FakeZfsTransport({ connectHangs: true });
   const connections: FakeListenerConnection[] = [];
@@ -98,6 +102,13 @@ describe('startZfsNodeCollection', () => {
     const s = await start();
 
     expect(s.connections[0].listened()).toEqual([`LISTEN ${ZFS_NODES_NOTIFY_CHANNEL}`]);
+    await waitForCondition(() => s.running('pve1') && s.running('pve2'));
+    await s.stop();
+  });
+
+  test('starts the collectors once the nodes can be read, when the first reads fail', async () => {
+    const s = await start({ failedReads: 2 });
+
     await waitForCondition(() => s.running('pve1') && s.running('pve2'));
     await s.stop();
   });

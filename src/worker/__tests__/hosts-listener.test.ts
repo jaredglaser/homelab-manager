@@ -96,21 +96,22 @@ describe('HostsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
-  it('logs and swallows an error thrown by the handler', async () => {
+  it('runs the handler again when it fails on a notify, until it works', async () => {
     const controller = new AbortController();
     const fake = fakeListenerConnection();
-    const handler = mock(() => {
-      throw new Error('reconcile failed');
-    });
-    const listener = new HostsListener(handler, controller.signal, undefined, () => Promise.resolve(fake.connection));
+    const payloads: (HostChangePayload | null)[] = [];
+    const listener = new HostsListener((payload) => {
+      payloads.push(payload);
+      if (payloads.length < 3) throw new Error('reconcile failed');
+    }, controller.signal, undefined, () => Promise.resolve(fake.connection));
     await listener.start();
 
-    fake.notify('managed_hosts_change', JSON.stringify({ op: 'remove', name: 'old' }));
-    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+    fake.notify('managed_hosts_change', JSON.stringify({ op: 'add', name: 'new' }));
+    await waitForCondition(() => payloads.length === 3);
 
-    expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed:', 'reconcile failed']);
-    expect(handler).toHaveBeenCalledTimes(1);
-    expect(delays).toEqual([]);
+    expect(payloads).toEqual([{ op: 'add', name: 'new' }, null, null]);
+    expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed, trying again:', 'reconcile failed']);
+    expect(delays).toEqual([500]);
     await listener[Symbol.asyncDispose]();
   });
 

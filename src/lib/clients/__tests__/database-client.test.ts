@@ -130,6 +130,11 @@ describe('DatabaseClient', () => {
   });
 
   describe('getPool()', () => {
+    it('probes idle connections within seconds, so that one to a machine that lost power is noticed', () => {
+      expect(new DatabaseClient(TEST_CONFIG)).toBeDefined();
+      expect(poolInstances.at(-1)?.config).toMatchObject({ keepAlive: true, keepAliveInitialDelayMillis: 10_000 });
+    });
+
     it('returns the pool when connected', async () => {
       const client = new DatabaseClient(TEST_CONFIG);
       await client.connect();

@@ -48,6 +48,7 @@ function renderCard(overrides: Partial<ProxmoxConnectionsCardViewProps> = {}) {
   const props: ProxmoxConnectionsCardViewProps = {
     connections: [saved],
     isLoading: false,
+    loadFailed: false,
     states: { connections: [state()] },
     onTest: mock(() => Promise.resolve(reached)),
     onSave: mock(() => Promise.resolve(null)),
@@ -434,6 +435,13 @@ describe('ProxmoxConnectionsCardView', () => {
 
     await waitFor(() => expect(props.onRemove).toHaveBeenCalledWith(saved))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('says that the list could not be loaded, and offers no Add, while the first load fails', () => {
+    renderCard({ connections: [], isLoading: true, loadFailed: true })
+    expect(screen.getByRole('alert').textContent).toBe('Could not load the Proxmox clusters. Trying again.')
+    expect(screen.queryByText('No Proxmox cluster added yet.')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add cluster' })).toBeNull()
   })
 
   it('says so when no cluster is added', () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
 import { createZfsNodeSchema } from '@/data/zfs/schemas';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
@@ -68,7 +69,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
         },
       },
       insertRows: async (rows) => {
-        if (insertFails()) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
+        if (insertFails()) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
         samples.push(rows);
         insertedAt.push(ticker.clock);
         ticker.clock += insertTakesMs;
@@ -98,7 +99,7 @@ async function captureBackoff(trigger: () => void): Promise<CapturedTimer> {
   const scheduled = new Promise<CapturedTimer>((resolve) => {
     resolveTimer = resolve;
   });
-  const mock: TimerMock = mockSetTimeout({ onSchedule: (timer) => resolveTimer(timer) });
+  const mock: TimerMock = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS, onSchedule: (timer) => resolveTimer(timer) });
   try {
     trigger();
     return await scheduled;
@@ -159,8 +160,8 @@ describe('ZfsNodeCollector', () => {
       await waitForCondition(() => h.samples.length >= 1);
       h.controller.abort();
       await run;
-      expect(errors.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples failed, skipping them until the database answers:', 'connect ECONNREFUSED 127.0.0.1:5432']]);
-      expect(infos.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples works again']]);
+      expect(errors.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] The database does not answer, so new data is lost until it is back: connect ECONNREFUSED 127.0.0.1:5432']]);
+      expect(infos.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] The database answers again']]);
     } finally {
       errors.mockRestore();
       infos.mockRestore();
@@ -243,6 +244,7 @@ describe('ZfsNodeCollector', () => {
     const scheduled: number[] = [];
     let onBackoff: (() => void) | null = null;
     timers = mockSetTimeout({
+      leaveRealMs: QUERY_TIME_LIMIT_MS,
       onSchedule: (timer) => {
         scheduled.push(timer.delayMs);
         onBackoff?.();
@@ -355,6 +357,7 @@ describe('ZfsNodeCollector', () => {
     const successesWhileHung = h.successes.length;
     const samplesWhileHung = h.samples.length;
     await h.steps(3);
+    await waitForCondition(() => h.ratedWhileFailed.at(-1)?.getTime() === h.samples.at(-1)?.[0].time.getTime());
 
     expect(session.statusCalls).toBe(1);
     expect(session.closed).toBe(false);
@@ -452,7 +455,7 @@ describe('ZfsNodeCollector', () => {
         return true;
       },
     });
-    timers = mockSetTimeout();
+    timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
     const h = harness(transport);
     const failed = h.nextFailure();
     const run = h.collector.run();
@@ -490,7 +493,7 @@ describe('ZfsNodeCollector', () => {
 
   test('tells a dead connection from a hung pool: no answer to the liveness check is unreachable', async () => {
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => null, responsive: false });
-    timers = mockSetTimeout();
+    timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
     const h = harness(transport);
     const failed = h.nextFailure();
     const run = h.collector.run();
@@ -728,7 +731,7 @@ describe('ZfsNodeCollector', () => {
 
   test('ends a session whose zpool_influxdb prints past the output cap', async () => {
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: () => 'x'.repeat(MAX_EXEC_OUTPUT_BYTES + 1) });
-    timers = mockSetTimeout();
+    timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
     const h = harness(transport);
     const failed = h.nextFailure();
     const run = h.collector.run();
@@ -741,7 +744,7 @@ describe('ZfsNodeCollector', () => {
 
   test('marks a node missing zpool_influxdb', async () => {
     const transport = new FakeZfsTransport({ influxExit: 127 });
-    timers = mockSetTimeout();
+    timers = mockSetTimeout({ leaveRealMs: QUERY_TIME_LIMIT_MS });
     const h = harness(transport);
     const failed = h.nextFailure();
     const run = h.collector.run();

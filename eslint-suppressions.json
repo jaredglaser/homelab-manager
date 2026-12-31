@@ -1656,9 +1656,6 @@
   "src/lib/auth/resolve-user.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
     }
   },
   "src/lib/auth/session-manager.ts": {

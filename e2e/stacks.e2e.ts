@@ -1,5 +1,5 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
-import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
+import { test, expect, acceptServerFns, overrideServerFn, rejectServerFn } from './fixtures';
 import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
 test('lists stacks grouped by host', async ({ page }) => {
@@ -145,4 +145,13 @@ test.describe('while the stacks repository is not in its folder', () => {
     await page.getByRole('button', { name: 'Deploy', exact: true }).click();
     await expect(page.locator('[data-sonner-toast]')).toHaveText(REFUSED);
   });
+});
+
+test('says that the database does not answer, and shows the stacks by itself once it does', async ({ page }) => {
+  await rejectServerFn(page, 'listStacks', { code: 'database_away', field: null, message: 'away' });
+  await page.goto('/stacks');
+  await expect(page.getByText('Could not load the stacks because the database does not answer. Trying again.', { exact: true })).toBeVisible();
+
+  await acceptServerFns(page);
+  await expect(page.getByText('Stacks Overview')).toBeVisible({ timeout: 10_000 });
 });

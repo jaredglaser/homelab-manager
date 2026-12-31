@@ -47,6 +47,7 @@ import {
   PROXMOX_ADMIN_ONLY,
   PROXMOX_COLLECTING,
   PROXMOX_FIELD_LABELS,
+  PROXMOX_LOAD_FAILED,
   PROXMOX_NO_CONNECTIONS,
   PROXMOX_SAVED_TOAST,
   PROXMOX_SAVE_FAILED,
@@ -73,6 +74,8 @@ export interface ProxmoxSaveRefusal {
 export interface ProxmoxConnectionsCardViewProps {
   connections: ProxmoxConnectionSummary[]
   isLoading: boolean
+  /** The list has not loaded yet and the last try failed. */
+  loadFailed: boolean
   states: ProxmoxStateMessage | null
   use12HourTime?: boolean
   onTest: (form: ProxmoxConnectionForm) => Promise<TestProxmoxConnectionResult>
@@ -106,6 +109,7 @@ type FormDialogTarget = { mode: 'add' } | { mode: 'edit'; connection: ProxmoxCon
 export function ProxmoxConnectionsCardView({
   connections,
   isLoading,
+  loadFailed,
   states,
   use12HourTime = false,
   onTest,
@@ -148,7 +152,9 @@ export function ProxmoxConnectionsCardView({
         )}
       </div>
       <div className="bg-card rounded-lg border border-border">
-        {isLoading ? (
+        {loadFailed ? (
+          <p role="alert" className="p-4 text-sm text-destructive">{PROXMOX_LOAD_FAILED}</p>
+        ) : isLoading ? (
           <div className="flex items-center gap-2 p-4">
             <Spinner className="size-4" />
           </div>
@@ -394,9 +400,11 @@ export function ProxmoxConnectionsCard() {
   const { general: { use12HourTime } } = useGeneralSettings()
   const queryClient = useQueryClient()
   const { showToast } = useToast()
-  const { data: connections = [], isLoading } = useQuery({
+  const { data: connections = [], isLoading, failureReason } = useQuery({
     queryKey: CONNECTIONS_QUERY_KEY,
     queryFn: () => listProxmoxConnections(),
+    // Only the first load goes on until it works. Saving waits for the reload after it, and would keep its dialog open that long.
+    retry: (failures) => failures < 3 || queryClient.getQueryData(CONNECTIONS_QUERY_KEY) === undefined,
   })
   const { state } = useMuxQuery(proxmoxStateChannel, {
     queryKey: PROXMOX_STATE_QUERY_KEY,
@@ -424,6 +432,7 @@ export function ProxmoxConnectionsCard() {
     <ProxmoxConnectionsCardView
       connections={connections}
       isLoading={isLoading}
+      loadFailed={isLoading && failureReason !== null}
       states={state}
       use12HourTime={use12HourTime}
       onTest={(form) => testProxmoxConnection({ data: form })}

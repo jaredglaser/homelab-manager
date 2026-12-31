@@ -27,6 +27,9 @@ export async function startZfsNodeCollection(
   );
   const listener = stack.use(new HostsListener((payload) => manager.reconcile(payload?.name), signal, ZFS_NODES_NOTIFY_CHANNEL, deps.connectListener));
   await listener.start();
-  await manager.reconcile();
+  await manager.reconcile().catch((err: unknown) => {
+    console.error('[Worker] Initial ZFS node reconcile failed, trying again:', err instanceof Error ? err.message : err);
+    listener.requestResync();
+  });
   return manager;
 }

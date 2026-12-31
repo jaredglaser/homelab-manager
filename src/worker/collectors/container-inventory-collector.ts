@@ -7,6 +7,7 @@ import type {
   InventoryUpdateContainer,
 } from '@/types/docker-inventory';
 import { zAgentContainerEvent } from '@homelab-manager/agent/types/protocol';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { DockerContainerEventRepository } from '@/lib/database/repositories/docker-container-event-repository';
 import type { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import { computeServiceKey } from '@/lib/utils/docker-hierarchy-builder';
@@ -58,6 +59,11 @@ interface CachedContainerState {
   eventType: 'upsert' | 'destroy';
   detailsFingerprint: string;
   imageDigest: string | null;
+  startedAt: number | null;
+}
+
+function startTime(startedAt: string | null): number | null {
+  return startedAt === null ? null : new Date(startedAt).getTime();
 }
 
 export class ContainerInventoryCollector extends BaseCollector {
@@ -77,6 +83,7 @@ export class ContainerInventoryCollector extends BaseCollector {
 
   /** In-memory cache of last-written (state, eventType) per containerId on this host. */
   private readonly stateCache = new Map<string, CachedContainerState>();
+  private hydrated = false;
   /** Not hydrated from the DB like stateCache: re-registering on restart is an idempotent upsert. */
   private readonly registeredContainers = new Set<string>();
   /** Pending write timers keyed by containerId, holding the latest snapshot per container. */
@@ -102,15 +109,14 @@ export class ContainerInventoryCollector extends BaseCollector {
     this.caCertPem = caCertPem ?? null;
   }
 
-  override async run(): Promise<void> {
-    await this.hydrateCache();
-    await super.run();
-  }
-
-  /** Populate the in-memory cache from the DB so restarts don't re-emit unchanged state. */
+  /**
+   * Populate the in-memory cache from the DB so restarts don't re-emit unchanged state. Rejects while the database is
+   * away, so that the cycle is retried: with an empty cache, containers that are gone would never be recorded as removed.
+   */
   private async hydrateCache(): Promise<void> {
     try {
-      const snapshot = await this.eventRepository.getCurrentSnapshot();
+      // This reads all events of all containers, which a slow disk may not finish within the time limit.
+      const snapshot = await this.useDatabase(() => this.eventRepository.getCurrentSnapshot(), { timeLimit: false });
       for (const row of snapshot) {
         if (row.host !== this.host.name) continue;
         const state = row.eventType === 'upsert' ? row.state : null;
@@ -118,14 +124,17 @@ export class ContainerInventoryCollector extends BaseCollector {
           ? computeDetailsFingerprint(row.ports, row.mounts)
           : computeDetailsFingerprint([], []);
         const imageDigest = row.eventType === 'upsert' ? row.imageDigest : null;
-        this.stateCache.set(row.containerId, { state, eventType: row.eventType, detailsFingerprint, imageDigest });
+        this.stateCache.set(row.containerId, { state, eventType: row.eventType, detailsFingerprint, imageDigest, startedAt: row.eventType === 'upsert' ? row.startedAt?.getTime() ?? null : null });
       }
     } catch (err) {
+      if (isDatabaseAway(err)) throw err;
       console.error(`[ContainerInventoryCollector] Failed to hydrate cache for ${this.host.name}:`, err);
     }
+    this.hydrated = true;
   }
 
   protected async collect(): Promise<void> {
+    if (!this.hydrated) await this.hydrateCache();
     const cycleAbort = new AbortController();
     this.collectAbort = cycleAbort;
     const onLifecycleAbort = () => cycleAbort.abort();
@@ -163,7 +172,7 @@ export class ContainerInventoryCollector extends BaseCollector {
       }
 
       if (cycleAbort.signal.aborted && !this.signal.aborted) {
-        throw this.reconnectError();
+        throw this.reconnectError(cycleAbort.signal.reason);
       }
     } catch (err) {
       // Drop pending flap-window timers so stale pre-error state doesn't fire after reconnect.
@@ -172,7 +181,7 @@ export class ContainerInventoryCollector extends BaseCollector {
       }
       this.pendingWrites.clear();
       // A read cut short by triggerReconnect() rejects with an AbortError, so report it as the reconnect it is.
-      if (cycleAbort.signal.aborted && !this.signal.aborted) throw this.reconnectError();
+      if (cycleAbort.signal.aborted && !this.signal.aborted) throw this.reconnectError(cycleAbort.signal.reason);
       throw err;
     } finally {
       // Otherwise a write that throws mid-stream leaves this cycle's agent connection open, one more per retry.
@@ -182,19 +191,20 @@ export class ContainerInventoryCollector extends BaseCollector {
     }
   }
 
-  private reconnectError(): Error {
+  private reconnectError(cause: unknown): unknown {
+    if (isDatabaseAway(cause)) return cause;
     return new Error(`[ContainerInventoryCollector] ${this.host.name} cycle aborted to force reconnect`);
   }
 
   /** Tears down the current cycle and reconnects; reconcileInit re-syncs state from the agent. */
-  private triggerReconnect(reason: string): void {
+  private triggerReconnect(reason: string, cause: unknown): void {
     // Drop pending flap-window timers; racing more stale writes ahead of the resync is pointless.
     for (const { timer } of this.pendingWrites.values()) {
       clearTimeout(timer);
     }
     this.pendingWrites.clear();
-    console.error(`[ContainerInventoryCollector] ${this.host.name} ${reason}; triggering reconnect to resync`);
-    this.collectAbort?.abort();
+    if (!isDatabaseAway(cause)) console.error(`[ContainerInventoryCollector] ${this.host.name} ${reason}; triggering reconnect to resync`, cause);
+    this.collectAbort?.abort(cause);
   }
 
   private async handleEvent(event: AgentContainerEvent): Promise<void> {
@@ -240,6 +250,7 @@ export class ContainerInventoryCollector extends BaseCollector {
     const cached = this.stateCache.get(container.id);
     return cached?.eventType === 'upsert'
       && cached.state === container.state
+      && cached.startedAt === startTime(container.startedAt)
       && cached.detailsFingerprint === computeDetailsFingerprint(container.ports, container.mounts)
       && (container.imageDigest === null || cached.imageDigest === container.imageDigest);
   }
@@ -258,8 +269,7 @@ export class ContainerInventoryCollector extends BaseCollector {
       this.pendingWrites.delete(container.id);
       if (this.isRecorded(container)) return;
       this.writeEvent(container, eventType).catch((err) => {
-        console.error(`[ContainerInventoryCollector] Write error for ${this.host.name}/${container.id}:`, err);
-        this.triggerReconnect(`DB write failed for ${container.id}`);
+        this.triggerReconnect(`DB write failed for ${container.id}`, err);
       });
     }, ContainerInventoryCollector.FLAP_WINDOW_MS);
 
@@ -277,8 +287,7 @@ export class ContainerInventoryCollector extends BaseCollector {
       const cached = this.stateCache.get(containerId);
       if (cached?.eventType === 'destroy') return;
       this.writeDestroyEvent(containerId).catch((err) => {
-        console.error(`[ContainerInventoryCollector] Destroy write error for ${this.host.name}/${containerId}:`, err);
-        this.triggerReconnect(`DB destroy-write failed for ${containerId}`);
+        this.triggerReconnect(`DB destroy-write failed for ${containerId}`, err);
       });
     }, ContainerInventoryCollector.FLAP_WINDOW_MS);
 
@@ -294,9 +303,10 @@ export class ContainerInventoryCollector extends BaseCollector {
     const labels = 'labels' in container ? container.labels : {};
     const serviceKey = computeServiceKey(labels, container.name);
     const detailsFingerprint = computeDetailsFingerprint(container.ports, container.mounts);
+    const startedAt = startTime(container.startedAt);
     const imageDigest = container.imageDigest ?? this.stateCache.get(container.id)?.imageDigest ?? null;
     try {
-      await this.eventRepository.insert({
+      await this.useDatabase(() => this.eventRepository.insert({
         at: new Date(),
         host: this.host.name,
         containerId: container.id,
@@ -309,14 +319,14 @@ export class ContainerInventoryCollector extends BaseCollector {
         ports: container.ports,
         mounts: container.mounts,
         serviceKey,
-        startedAt: container.startedAt ? new Date(container.startedAt) : null,
+        startedAt: startedAt === null ? null : new Date(startedAt),
         finishedAt: container.finishedAt ? new Date(container.finishedAt) : null,
         exitCode: container.exitCode,
-      });
-      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest });
+      }));
+      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest, startedAt });
       await this.registerContainerMetadata(container);
     } catch (err) {
-      console.error(`[ContainerInventoryCollector] DB error for ${this.host.name}/${container.id}:`, err);
+      if (!isDatabaseAway(err)) console.error(`[ContainerInventoryCollector] DB error for ${this.host.name}/${container.id}:`, err);
       throw err;
     }
   }
@@ -324,39 +334,42 @@ export class ContainerInventoryCollector extends BaseCollector {
   /**
    * Sole writer of service_key: only the inventory stream carries the labels
    * the label-derived key needs, and a second name-based writer would split
-   * the fan-out's join into two namespaces. A failure here must not throw:
-   * the event row is already written and the next reconcileInit or streaming
-   * upsert retries the registration.
+   * the fan-out's join into two namespaces. A failure here throws only
+   * while the database is away, which ends the cycle. After any other failure the event
+   * row is already written, and the next reconcileInit or streaming upsert retries the
+   * registration.
    */
   private async registerContainerMetadata(
     container: InventorySnapshotContainer | InventoryUpdateContainer,
   ): Promise<void> {
-    if (!this.metadataRepository || this.registeredContainers.has(container.id)) return;
+    const repository = this.metadataRepository;
+    if (!repository || this.registeredContainers.has(container.id)) return;
     const labels = 'labels' in container ? container.labels : {};
     const serviceKey = computeServiceKey(labels, container.name);
     try {
-      await this.metadataRepository.upsertEntityMetadataBatch([
+      await this.useDatabase(() => repository.upsertEntityMetadataBatch([
         { entity: `${this.host.name}/${container.id}`, key: 'name', value: container.name },
         { entity: `${this.host.name}/${container.id}`, key: 'image', value: container.image },
         { entity: `${this.host.name}/${container.id}`, key: 'service_key', value: serviceKey },
-      ]);
+      ]));
       this.registeredContainers.add(container.id);
     } catch (err) {
+      if (isDatabaseAway(err)) throw err;
       console.error(`[ContainerInventoryCollector] Metadata registration failed for ${this.host.name}/${container.id}:`, err);
     }
   }
 
   private async writeDestroyEvent(containerId: string): Promise<void> {
     try {
-      await this.eventRepository.insert({
+      await this.useDatabase(() => this.eventRepository.insert({
         at: new Date(),
         host: this.host.name,
         containerId,
         eventType: 'destroy',
-      });
-      this.stateCache.set(containerId, { state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []), imageDigest: null });
+      }));
+      this.stateCache.set(containerId, { state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []), imageDigest: null, startedAt: null });
     } catch (err) {
-      console.error(`[ContainerInventoryCollector] DB destroy error for ${this.host.name}/${containerId}:`, err);
+      if (!isDatabaseAway(err)) console.error(`[ContainerInventoryCollector] DB destroy error for ${this.host.name}/${containerId}:`, err);
       throw err;
     }
   }

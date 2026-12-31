@@ -1,4 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { QUERY_TIME_LIMIT_MS } from '@/lib/database/query-time-limit';
 import { ProxmoxRequestError, type ProxmoxClient } from '@/lib/clients/proxmox-client';
 import type { ProxmoxClusterSnapshot } from '@/types/proxmox';
 import type { ProxmoxCollectorStateWrite } from '@/lib/database/repositories/proxmox-state-repository';
@@ -272,7 +273,9 @@ describe('ProxmoxCollector', () => {
 
     beforeEach(() => {
       delays = [];
+      const realSetTimeout = globalThis.setTimeout;
       timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+        if (ms === QUERY_TIME_LIMIT_MS) return realSetTimeout(fn, ms);
         delays.push(ms ?? 0);
         queueMicrotask(fn);
         return 0 as unknown as ReturnType<typeof setTimeout>;

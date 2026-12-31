@@ -2,6 +2,7 @@ import { zAgentStatsEvent, type AgentStatsEvent } from '@homelab-manager/agent/t
 import { describeMismatch } from '@/lib/clients/agent-http';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
@@ -50,6 +51,7 @@ export class AgentStatsCollector extends BaseCollector {
   private readonly knownContainers = new Set<string>();
   private readonly skippedLoggedAt = new Map<string, number>();
   private pendingRows: NewDockerStat[] = [];
+  private flushing: Promise<void> | null = null;
 
   constructor(
     db: DatabaseClient,
@@ -75,16 +77,18 @@ export class AgentStatsCollector extends BaseCollector {
    * label-derived key the history fan-out joins on.
    */
   private async registerContainer(event: AgentStatsEvent): Promise<void> {
-    if (this.knownContainers.has(event.containerId)) return;
+    // During an outage each try waits for seconds, and the stats of all containers wait behind it.
+    if (this.knownContainers.has(event.containerId) || this.databaseAway) return;
 
     try {
       const entityPath = `${this.host.name}/${event.containerId}`;
-      await this.entityMetadataRepository.upsertEntityMetadataBatch([
+      await this.useDatabase(() => this.entityMetadataRepository.upsertEntityMetadataBatch([
         { entity: entityPath, key: 'name', value: event.containerName },
         { entity: entityPath, key: 'image', value: event.image },
-      ]);
+      ]));
       this.knownContainers.add(event.containerId);
     } catch (err) {
+      if (isDatabaseAway(err)) return;
       console.error(
         `[${this.name}] Failed to upsert entity metadata for ${event.containerId}:`,
         err instanceof Error ? err.message : err
@@ -115,6 +119,12 @@ export class AgentStatsCollector extends BaseCollector {
     return true;
   }
 
+  /** One INSERT at a time, so that an outage does not take every connection of the pool. */
+  private flush(): Promise<void> {
+    this.flushing ??= this.flushPendingRows().finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+
   /**
    * Drain pending rows in a single multi-row INSERT. Swaps the buffer before
    * awaiting so rows queued during the write land in the next flush. Errors
@@ -128,8 +138,9 @@ export class AgentStatsCollector extends BaseCollector {
 
     const t0 = performance.now();
     try {
-      await this.repository.insertDockerStats(rows);
+      await this.useDatabase(() => this.repository.insertDockerStats(rows));
     } catch (err) {
+      if (isDatabaseAway(err)) return;
       console.error(`[${this.name}] Failed to insert batch of ${rows.length} stats rows:`, err);
       return;
     }
@@ -155,7 +166,7 @@ export class AgentStatsCollector extends BaseCollector {
 
     // Interval flush (instead of per-event INSERTs) batches all rows that
     // arrive within the window, regardless of how the agent chunks them.
-    const flushTimer = setInterval(() => { void this.flushPendingRows(); }, FLUSH_INTERVAL_MS);
+    const flushTimer = setInterval(() => { void this.flush(); }, FLUSH_INTERVAL_MS);
 
     try {
       for await (const frame of stream) {
@@ -167,7 +178,8 @@ export class AgentStatsCollector extends BaseCollector {
       clearInterval(flushTimer);
       // Final drain so rows queued since the last interval survive stream end
       // and worker shutdown (abort).
-      await this.flushPendingRows();
+      await this.flushing;
+      await this.flush();
       this.debugLog(
         `[${this.name}] Stream ended (${statsReceived} stats received, aborted=${this.signal.aborted})`
       );

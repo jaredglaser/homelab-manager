@@ -153,7 +153,8 @@ async function main() {
       );
       await hostsListener.start();
       await hostManager.reconcile().catch((err: unknown) => {
-        console.error('[Worker] Initial host reconcile failed:', err instanceof Error ? err.message : err);
+        console.error('[Worker] Initial host reconcile failed, trying again:', err instanceof Error ? err.message : err);
+        hostsListener.requestResync();
       });
 
       const zfsNodes = await startZfsNodeCollection(db, keyring, shutdownController.signal, stack);

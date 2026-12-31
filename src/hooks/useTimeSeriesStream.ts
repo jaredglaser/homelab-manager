@@ -9,6 +9,7 @@ import type { RowAccessors } from './timeSeriesStream/types';
 
 const STALE_CHECK_INTERVAL_MS = 5000;
 const PRELOAD_TIMEOUT_MS = 8000;
+const PRELOAD_RETRY_MS = 5000;
 export const VISIBILITY_REFRESH_COOLDOWN_MS = 5000;
 const STALE_INITIAL_DATA_MS = 1500;
 const MAX_DROPPED_EVENTS = 50;
@@ -220,6 +221,13 @@ export function useTimeSeriesStream<TSchema extends z.ZodType<unknown[]>, TRow>(
     const id = setInterval(() => { doRefreshRef.current().catch(() => {}); }, refreshIntervalMs);
     return () => clearInterval(id);
   }, [refreshIntervalMs]);
+
+  // Without rows, such as on a ZFS page with no nodes, nothing else would clear the error once the server can load history again.
+  useEffect(() => {
+    if (!preloadError) return;
+    const id = setInterval(() => { void doRefreshRef.current(); }, PRELOAD_RETRY_MS);
+    return () => clearInterval(id);
+  }, [preloadError]);
 
   useVisibilityRefresh({
     onRefresh: () => { doRefreshRef.current().catch(() => {}); },
