@@ -3,6 +3,7 @@ import {
   createDeployToastGate,
   formatDeployOutcome,
   formatDriftResolutionOutcome,
+  MAX_MESSAGE_LENGTH,
   truncateDeployMessage,
 } from '@/lib/stacks/deploy-outcome-toast';
 
@@ -133,10 +134,10 @@ describe('formatDeployOutcome', () => {
     });
   });
 
-  test('shows the last non-empty line of a failed run, cut to 200 chars', () => {
+  test('shows the last non-empty line of a failed run, cut to the length limit', () => {
     const raw = 'Container app Pulling\n' + 'x'.repeat(250) + '\n\n  \n';
     const result = formatDeployOutcome({ host: 'alpha', stack: 'plex', action: 'deploy', status: 'failed', trigger: 'ui', message: raw });
-    expect(result?.message).toBe(`Deploy of alpha/plex failed: ...${'x'.repeat(197)}`);
+    expect(result?.message).toBe(`Deploy of alpha/plex failed: ...${'x'.repeat(MAX_MESSAGE_LENGTH - 3)}`);
   });
 
   test('shows the real error at the end of a compose pull log', () => {
@@ -170,19 +171,19 @@ describe('truncateDeployMessage', () => {
   test('keeps the end of a long last line behind an ellipsis, where the daemon puts the cause', () => {
     const raw = `Error response from daemon: ${'driver failed programming external connectivity, '.repeat(6)}Bind for 0.0.0.0:80 failed: port is already allocated`;
     const result = truncateDeployMessage(raw, 'failed');
-    expect(result).toHaveLength(200);
+    expect(result).toHaveLength(MAX_MESSAGE_LENGTH);
     expect(result.startsWith('...')).toBe(true);
     expect(result.endsWith('Bind for 0.0.0.0:80 failed: port is already allocated')).toBe(true);
   });
 
   test('keeps the head of a long first line for an outcome that is not failed', () => {
-    expect(truncateDeployMessage(`${'a'.repeat(150)}${'b'.repeat(150)}`, 'succeeded')).toBe(`${'a'.repeat(150)}${'b'.repeat(50)}`);
+    expect(truncateDeployMessage(`${'a'.repeat(150)}${'b'.repeat(150)}`, 'succeeded')).toBe(`${'a'.repeat(150)}${'b'.repeat(MAX_MESSAGE_LENGTH - 150)}`);
   });
 
   test('does not start a failed tail on half a surrogate pair', () => {
-    const raw = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(196)}`;
+    const raw = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`;
     const result = truncateDeployMessage(raw, 'failed');
-    expect(result).toBe(`...${'y'.repeat(196)}`.slice(0, 200));
+    expect(result).toBe(`...${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`);
     expect(result).not.toMatch(/[\udc00-\udfff]/);
   });
 
@@ -214,15 +215,14 @@ describe('truncateDeployMessage', () => {
     expect(truncateDeployMessage(raw)).toBe('badvaluehere');
   });
 
-  test('truncates to 200 chars', () => {
+  test('truncates to the length limit', () => {
     const result = truncateDeployMessage('x'.repeat(300));
-    expect(result).toHaveLength(200);
-    expect(result).toBe('x'.repeat(200));
+    expect(result).toBe('x'.repeat(MAX_MESSAGE_LENGTH));
   });
 
-  test('does not split a surrogate pair at the 200-char boundary', () => {
-    const raw = 'x'.repeat(199) + '\u{1F600}' + 'y'.repeat(10);
-    expect(truncateDeployMessage(raw)).toBe('x'.repeat(199));
+  test('does not split a surrogate pair at the length limit', () => {
+    const raw = 'x'.repeat(MAX_MESSAGE_LENGTH - 1) + '\u{1F600}' + 'y'.repeat(10);
+    expect(truncateDeployMessage(raw)).toBe('x'.repeat(MAX_MESSAGE_LENGTH - 1));
   });
 
   test('is idempotent for an already-truncated message', () => {

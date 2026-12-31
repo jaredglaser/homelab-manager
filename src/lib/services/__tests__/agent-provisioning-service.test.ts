@@ -504,14 +504,21 @@ describe('provisionHostTls', () => {
     expect(fetchCalls.filter((c) => c.url.endsWith('/tls/enroll'))).toHaveLength(2);
   });
 
-  it('refuses to store or poll when the agent returns no usable certificate', async () => {
+  it.each([
+    ['a certificate that is not one', jsonResponse({ certPem: 'not a pem' })],
+    ['no certificate', jsonResponse({ selfRestartScheduled: true })],
+    ['null', jsonResponse(null)],
+    ['a login page', new Response('<html>Sign in</html>')],
+  ])('refuses to store or poll when the agent returns %s', async (_label, enrollReply) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const { deps, storeCert } = makeDeps({
-      fetchResponses: [challengeResponse(), jsonResponse({ certPem: 'not a pem' })],
+      fetchResponses: [challengeResponse(), enrollReply],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
       /the agent returned no usable certificate/,
     );
     expect(storeCert).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 
   it('fails on a restart transport error that is not connection loss', async () => {
@@ -962,14 +969,20 @@ describe('provisionHostTls enrollment handshake', () => {
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
   });
 
-  it('fails with the challenge copy and never enrolls when the challenge carries no nonce', async () => {
+  it.each([
+    ['no nonce', jsonResponse({ expiresAt: Date.now() + 1000 })],
+    ['an empty nonce', jsonResponse({ nonce: '', expiresAt: Date.now() + 1000 })],
+    ['null', jsonResponse(null)],
+  ])('fails with the challenge copy and never enrolls when the challenge carries %s', async (_label, challengeReply) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const { deps, fetchCalls } = makeDeps({
-      fetchResponses: [jsonResponse({ expiresAt: Date.now() + 1000 })],
+      fetchResponses: [challengeReply],
     });
     await expect(provisionHostTls('myhost', 'http://myhost.lan:9090', deps)).rejects.toThrow(
       'Enrollment challenge: no usable challenge came back.',
     );
     expect(fetchCalls.some((c) => c.url.endsWith('/tls/enroll'))).toBe(false);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1206,7 +1219,8 @@ describe('provisionHostTls when something other than the agent answers', () => {
     const { deps } = makeDeps({
       fetchResponses: [challengeResponse(), jsonResponse({ error: 'boom', code: 'agent_not_answering' }, 502)],
     });
-    await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'unexpected_agent_response');
+    const err = await expectFailure(provisionHostTls('myhost', 'http://myhost.lan:9090', deps), 'unexpected_agent_response');
+    expect(err.message).toEndWith('boom');
   });
 
   it('leaves a network error to its own failure code', async () => {
