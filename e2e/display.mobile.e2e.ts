@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures';
+import { test, expect, zfsCharts } from './fixtures';
 
 type Labels = { text: string; left: number; right: number; width: number }[];
 type LabelWindow = Window & { timeLabels: Map<HTMLCanvasElement, Labels> };
@@ -84,7 +84,7 @@ test('the ZFS pools show on a phone, and the page scrolls on to the last chart',
   const pool = page.locator('[role="button"]').filter({ hasText: /^application/ }).first();
   await expect(pool).toBeInViewport({ ratio: 1 });
 
-  const lastChart = page.locator('canvas').last();
+  const lastChart = zfsCharts(page).last();
   await lastChart.scrollIntoViewIfNeeded();
   await expect(lastChart).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Pool I/O Speed')).not.toBeInViewport();
@@ -96,7 +96,7 @@ test('a finger scrolls the ZFS charts inside their part on a tablet', async ({ p
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 7;
   });
   await page.goto('/zfs');
-  await expect(page.locator('canvas')).toHaveCount(7);
+  await expect(zfsCharts(page)).toHaveCount(7);
 
   const client = await page.context().newCDPSession(page);
   const { x, y } = (await page.locator('#zfs-charts').boundingBox())!;

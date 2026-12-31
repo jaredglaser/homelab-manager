@@ -8,18 +8,17 @@ import { subscribeRafTicker, type TickCallback } from '@/lib/utils/raf-ticker';
 const ROOT_MARGIN = '100px';
 
 /**
- * Runs a requestAnimationFrame callback only while `targetRef` intersects the
- * viewport, pausing when off-screen to avoid perpetual 60fps work.
+ * Runs a callback on the shared motion clock only while `targetRef` intersects the
+ * viewport, pausing when off-screen.
  *
  * Callbacks run on a process-wide shared ticker rather than a per-mount loop.
- * Return true to hold full vsync rate. Returning nothing drops to its idle cadence.
  * Pass no callback for notification-only visibility tracking: no ticker subscription,
  * only onActiveChange flips. Both read the latest values on each transition.
  *
  * - `callback` is always called with the latest closure — callers can pass a
  *   freshly-created function each render without re-subscribing the observer.
- * - The effect re-runs on `targetRef` identity changes only, NOT on
- *   `targetRef.current` reassignment. Pass a ref to a stable DOM element.
+ * - The effect re-runs when the identity of `targetRef` changes or a callback is added or removed,
+ *   NOT on `targetRef.current` reassignment. Pass a ref to a stable DOM element.
  * - Falls back to an unconditional ticker subscription if `IntersectionObserver`
  *   setup throws (missing API, broken polyfill, detached node).
  * - If `callback` throws, this mount unsubscribes from the ticker but
@@ -30,6 +29,7 @@ export function useVisibleRAF(
   callback: TickCallback | undefined,
   onActiveChange?: (active: boolean) => void,
 ): void {
+  const hasCallback = callback !== undefined;
   const callbackRef = useRef(callback);
   callbackRef.current = callback;
   const onActiveChangeRef = useRef(onActiveChange);
@@ -65,18 +65,17 @@ export function useVisibleRAF(
 
     const tick: TickCallback = (ts) => {
       try {
-        return callbackRef.current?.(ts);
+        callbackRef.current?.(ts);
       } catch (err) {
         console.error('useVisibleRAF: callback threw, unsubscribing this mount from the rAF ticker.', err);
         stop();
-        return undefined;
       }
     };
 
     const start = () => {
       if (visible) return;
       visible = true;
-      if (callbackRef.current) unsubscribe = subscribeRafTicker(tick);
+      if (hasCallback) unsubscribe = subscribeRafTicker(tick);
     };
 
     // Environments without IntersectionObserver (older test shims): run unconditionally.
@@ -114,5 +113,5 @@ export function useVisibleRAF(
       start();
       return () => stop();
     }
-  }, [targetRef]);
+  }, [targetRef, hasCallback]);
 }

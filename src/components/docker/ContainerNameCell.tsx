@@ -48,7 +48,7 @@ function ContainerNameCell({
           >
             <div
               ref={pingRef}
-              className="absolute inset-0 rounded-full transition-opacity duration-200 opacity-0"
+              className="absolute inset-0 rounded-full opacity-0 will-change-[transform,opacity]"
               style={{ backgroundColor: indicatorColor }}
             />
             <div

@@ -88,15 +88,9 @@ type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, 
 
 /**
  * The smallest width of a column in pixels, and whether the column grows into free space.
- * A column with `meta.minWidth` grows. Metric columns have a fixed width instead: `meta.sizeFull`
- * with sparklines, `meta.sizeCompact` without.
  */
 function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, sparklinesVisible: boolean): { least: number; grows: boolean } {
-  const meta = col.columnDef.meta as {
-    minWidth?: number;
-    sizeCompact?: number;
-    sizeFull?: number;
-  } | undefined;
+  const meta = col.columnDef.meta;
   if (meta?.minWidth !== undefined) return { least: meta.minWidth, grows: true };
   if (meta?.sizeCompact !== undefined && meta?.sizeFull !== undefined) {
     return { least: sparklinesVisible ? meta.sizeFull : meta.sizeCompact, grows: false };
