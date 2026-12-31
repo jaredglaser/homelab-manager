@@ -119,6 +119,32 @@ describe('checkImageUpdate', () => {
     }
   });
 
+  test('a newer version than the one behind latest is not named', async () => {
+    const results = [
+      { name: '3.8.5', digest: 'sha256:beta' },
+      { name: 'latest', digest: 'sha256:stable' },
+      { name: '3.7.9', digest: 'sha256:stable' },
+      { name: '3.6.0', digest: 'sha256:old' },
+    ];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({ results, next: null })));
+    try {
+      expect((await checkImageUpdate('n8nio/n8n:3.6.0', {})).latestOverallTag).toBe('3.7.9');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  test('tags without a digest are not taken for latest', async () => {
+    const results = [{ name: '3.8.5' }, { name: 'latest' }, { name: '3.6.0' }];
+    const { restore } = withFetch(() => Promise.resolve(jsonResponse({ results, next: null })));
+    try {
+      expect((await checkImageUpdate('n8nio/n8n:3.6.0', {})).latestOverallTag).toBe('3.8.5');
+    } finally {
+      restore();
+    }
+  });
+
   test('up-to-date pin reports false with the same latest matching tag', async () => {
     const { restore } = withFetch(() =>
       Promise.resolve(jsonResponse({ results: [{ name: '2.0.0' }], next: null })),

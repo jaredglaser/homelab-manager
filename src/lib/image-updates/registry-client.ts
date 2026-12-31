@@ -138,7 +138,7 @@ function unknownImageError(registryName: string, image: string): RegistryCheckEr
 }
 
 interface TagPage {
-  results?: Array<{ name?: string }>;
+  results?: Array<{ name?: string; digest?: string }>;
   next?: string | null;
 }
 
@@ -157,9 +157,9 @@ function budgetedFetch(url: string, init: RequestInit, deadline: number, registr
   return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(remaining) });
 }
 
-async function fetchDockerHubTags(repo: string, deadline: number): Promise<string[]> {
+async function fetchDockerHubTags(repo: string, deadline: number): Promise<RegistryTags> {
   budgetRemaining(deadline, 'docker.io');
-  const tags: string[] = [];
+  const digests = new Map<string, string | undefined>();
   let url: string | null = DOCKER_HUB_API + '/repositories/' + repo + '/tags?page_size=100';
   for (let page = 0; page < DOCKER_HUB_MAX_PAGES && url; page++) {
     const response = await budgetedFetch(url, {}, deadline, 'docker.io');
@@ -172,7 +172,7 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<strin
     }
     const body = (await response.json()) as TagPage;
     for (const result of body.results ?? []) {
-      if (result.name) tags.push(result.name);
+      if (result.name) digests.set(result.name, result.digest);
     }
     const next = body.next ?? null;
     if (next && new URL(next).host !== DOCKER_HUB_HOST) {
@@ -180,7 +180,9 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<strin
     }
     url = next;
   }
-  return tags;
+  const tags = [...digests.keys()];
+  const latestDigest = digests.get('latest');
+  return { tags, sameAsLatest: latestDigest ? tags.filter((tag) => digests.get(tag) === latestDigest) : [] };
 }
 
 function nextLink(header: string | null, registry: string, baseHost: string): string | null {
@@ -200,7 +202,7 @@ function nextLink(header: string | null, registry: string, baseHost: string): st
   return next.toString();
 }
 
-async function fetchV2Tags(registry: string, repo: string, base: string, deadline: number): Promise<string[]> {
+async function fetchV2Tags(registry: string, repo: string, base: string, deadline: number): Promise<RegistryTags> {
   budgetRemaining(deadline, registry);
   const token = await getPullToken(registry, repo, base);
   const tags: string[] = [];
@@ -222,19 +224,25 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
     for (const tag of body.tags ?? []) tags.push(tag);
     url = nextLink(response.headers.get('link'), registry, baseHost);
   }
-  return tags;
+  return { tags, sameAsLatest: [] };
 }
 
 export interface TagListOptions {
   deadline?: number;
 }
 
-/** List tag names for a repository. Throws when the registry does not know the repository. */
+export interface RegistryTags {
+  tags: string[];
+  /** The tags that point to the same image as `latest`. Empty for registries other than Docker Hub, whose lists hold no digests. */
+  sameAsLatest: string[];
+}
+
+/** List the tags of a repository. Throws when the registry does not know the repository. */
 export async function listRegistryTags(
   registry: string,
   repo: string,
   options: TagListOptions = {},
-): Promise<string[]> {
+): Promise<RegistryTags> {
   const endpoints = registryEndpoints(registry);
   const deadline = options.deadline ?? Date.now() + TAG_LIST_BUDGET_MS;
   return endpoints.hubRepo ? fetchDockerHubTags(repo, deadline) : fetchV2Tags(registry, repo, endpoints.base, deadline);
@@ -426,14 +434,16 @@ export async function checkImageUpdateWithMeta(
   }
 
   let tags: string[];
+  let sameAsLatest: string[];
   try {
-    tags = await listRegistryTags(ref.registry, ref.repo);
+    ({ tags, sameAsLatest } = await listRegistryTags(ref.registry, ref.repo));
   } catch (err) {
     return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
   }
 
   let latestMatching: ParsedVersionTag | null = null;
-  const versions = tags.map(normalizeVersion).filter((version) => version !== null);
+  const parseVersions = (names: string[]) => names.map(normalizeVersion).filter((version) => version !== null);
+  const versions = parseVersions(tags);
   for (const candidate of versions) {
     if (matchesConstraint(candidate, constraint) && (!latestMatching || compareVersions(candidate, latestMatching) > 0)) latestMatching = candidate;
   }
@@ -470,7 +480,7 @@ export async function checkImageUpdateWithMeta(
     summary: {
       ...base,
       latestMatchingTag: latestMatching?.raw ?? null,
-      latestOverallTag: newestVersionLike(running, versions)?.raw ?? null,
+      latestOverallTag: newestVersionLike(running, versions, parseVersions(sameAsLatest))?.raw ?? null,
       updateAvailable,
       versionSource,
     },

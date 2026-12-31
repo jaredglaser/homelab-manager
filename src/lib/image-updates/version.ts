@@ -147,12 +147,37 @@ function numberFormat(version: ParsedVersionTag): string {
 const prereleaseChannel = (prerelease: string | null) =>
   (prerelease ?? '').toLowerCase().replace(/^((alpha|beta|rc|preview|pre)[\d.]*)+/, '').replace(/[\d.]+/g, '');
 
+/** Whether a version is newer than all that a tag covers. 1.32.0 is above `1.31`, and 1.31.11 is not. */
+function isAbove(version: ParsedVersionTag, tag: ParsedVersionTag): boolean {
+  const covered = tag.patch === null && version.major === tag.major && version.minor === tag.minor;
+  return !covered && compareVersions(version, tag) > 0;
+}
+
+/**
+ * The version a project calls `latest`, which newer versions must not go beyond. n8n gives its beta a normal number and
+ * Ubuntu its versions between two LTS releases, so only `latest` tells them apart. Null when the running tag is a
+ * pre-release or already above `latest`, because its user chose to be ahead. A tag like `1` is skipped: Uptime Kuma
+ * keeps `latest` on version 1 for old installs, although version 2 is stable.
+ */
+function latestVersionFor(running: ParsedVersionTag, sameAsLatest: ParsedVersionTag[]): ParsedVersionTag | null {
+  if (running.prerelease !== null) return null;
+  const latest = sameAsLatest
+    .filter((tag) => tag.variant === null && tag.prerelease === null && partCount(tag) > 1 && numberFormat(tag) === numberFormat(running))
+    .sort((a, b) => compareVersions(b, a) || partCount(b) - partCount(a))
+    .at(0);
+  return !latest || isAbove(running, latest) ? null : latest;
+}
+
 /**
  * The newest of a repository's tags that counts versions the way the running tag does, or null when there is none.
  * Repositories mix release numbers with dates (`2021.12.16`), build numbers (`385`) and the version of another
  * program in the image (`20.04.1`), and all of these would sort above the real newest release.
  */
-export function newestVersionLike(running: ParsedVersionTag, tags: ParsedVersionTag[]): ParsedVersionTag | null {
+export function newestVersionLike(
+  running: ParsedVersionTag,
+  tags: ParsedVersionTag[],
+  sameAsLatest: ParsedVersionTag[] = [],
+): ParsedVersionTag | null {
   // linuxserver.io numbers its builds (`1.2.3-ls134`). Another version with the same build number is a coincidence.
   if (running.variant !== null && /(^|-)ls\d+$/.test(running.variant)) return null;
 
@@ -175,7 +200,9 @@ export function newestVersionLike(running: ParsedVersionTag, tags: ParsedVersion
     || (dottedTagsOf(major).length > 1
       && (tagsOf(major).some((tag) => partCount(tag) === 1) || (running.major !== 0 && !startsAtZero(running.major))));
 
+  const latest = latestVersionFor(running, sameAsLatest);
   const isRelease = (tag: ParsedVersionTag) => {
+    if (latest !== null && isAbove(tag, latest)) return false;
     if (partCount(tag) === 1) return partCount(running) === 1 && onlyMajorTags;
     // linuxserver/radarr has a stray 5.14 beside 5.2.6. Jellyfin 12.4 is real, because all its 12.x releases have two numbers.
     const shorterThanItsMajor = partCount(tag) === 2 && partCount(running) !== 2 && dottedTagsOf(tag.major).some((other) => partCount(other) === 3);

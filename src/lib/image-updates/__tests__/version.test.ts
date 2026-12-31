@@ -178,8 +178,9 @@ describe('matchesConstraint', () => {
 });
 
 describe('newestVersionLike', () => {
-  const newest = (running: string, tags: string[]) =>
-    newestVersionLike(normalizeVersion(running)!, tags.map(normalizeVersion).filter((tag) => tag !== null))?.raw ?? null;
+  const parseAll = (tags: string[]) => tags.map(normalizeVersion).filter((tag) => tag !== null);
+  const newest = (running: string, tags: string[], sameAsLatest: string[] = []) =>
+    newestVersionLike(normalizeVersion(running)!, parseAll(tags), parseAll(sameAsLatest))?.raw ?? null;
 
   test.each<{ name: string; running: string; tags: string[]; expected: string | null }>([
     { name: 'a pinned version', running: 'v1.10.1', tags: ['v1.10.1', 'v1.11.0', 'v1.12.0'], expected: 'v1.12.0' },
@@ -213,6 +214,20 @@ describe('newestVersionLike', () => {
     { name: 'nothing related', running: '1.27-alpine', tags: ['1.28', 'latest'], expected: null },
   ])('picks $name', ({ running, tags, expected }) => {
     expect(newest(running, tags)).toBe(expected);
+  });
+
+  test.each<{ name: string; running: string; tags: string[]; latest: string[]; expected: string }>([
+    { name: 'no beta with a normal number', running: '3.6.0', tags: ['3.6.0', '3.7.9', '3.8.5'], latest: ['latest', '3.7', '3.7.9'], expected: '3.7.9' },
+    { name: 'no newer patch than an exact latest', running: '3.6.0', tags: ['3.6.0', '3.7.9', '3.7.10'], latest: ['3.7', '3.7.9'], expected: '3.7.9' },
+    { name: 'a patch that a two-number latest covers', running: '1.27.0', tags: ['1.27.0', '1.31.11', '1.32.0'], latest: ['1', '1.31'], expected: '1.31.11' },
+    { name: 'the same limit for a variant', running: '3.6.0-alpine', tags: ['3.6.0-alpine', '3.7.9-alpine', '3.8.5-alpine'], latest: ['3.7.9'], expected: '3.7.9-alpine' },
+    { name: 'a new major when latest only equals an old major tag', running: '1.23.0', tags: ['1.23.0', '2.0.0', '2.5.14'], latest: ['latest', '1'], expected: '2.5.14' },
+    { name: 'a newer version for a tag above latest', running: '3.8.4', tags: ['3.7.9', '3.8.4', '3.8.5'], latest: ['3.7.9'], expected: '3.8.5' },
+    { name: 'a newer pre-release for a pre-release', running: '3.0.0-beta.3', tags: ['3.0.0-beta.3', '3.0.0-beta.4'], latest: ['2.5.14'], expected: '3.0.0-beta.4' },
+    { name: 'a version when latest is a date', running: '1.10.1', tags: ['1.10.1', '1.12.0'], latest: ['20211216', '2021.12.16'], expected: '1.12.0' },
+    { name: 'a release when latest is a pre-release', running: '1.10.1', tags: ['1.10.1', '1.12.0'], latest: ['1.11.0-rc.1'], expected: '1.12.0' },
+  ])('picks $name', ({ running, tags, latest, expected }) => {
+    expect(newest(running, tags, latest)).toBe(expected);
   });
 });
 
