@@ -31,7 +31,7 @@ export default function StackDriftWarning({ stackId, item, header }: Readonly<St
   const minimizedNotice = useMinimizedNotice(`stack-drift/${stackId}`, item ? driftProblem(item) : '');
   return (
     <MinimizableNotice
-      notice={item ? { ...minimizedNotice, variant: 'warning', title: describeDrift(item) } : null}
+      notice={item ? { ...minimizedNotice, variant: 'warning', title: describeDrift(item), shortTitle: 'Out of sync' } : null}
       className="sideways:contents"
     >
       {header}
