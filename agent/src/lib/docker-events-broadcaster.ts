@@ -75,6 +75,9 @@ export async function resolveImageDigest(docker: Dockerode, imageRef: string): P
     const digest = await readImageDigest(docker, imageRef);
     // Docker may have answered before the pull or push that came in meanwhile.
     if (seen !== pullsAndPushes) return await resolveImageDigest(docker, imageRef);
+    // A pull or push during a lost connection sends no event. A read that began after it may have found the digest already.
+    const known = imageDigestCache.get(imageRef);
+    if (known) return known;
     imageDigestCache.set(imageRef, digest);
     return digest;
   } catch (err) {
