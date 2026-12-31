@@ -8,7 +8,7 @@ import { RoleGate } from '@/components/ui/role-gate'
 import { Settings2 } from 'lucide-react'
 import { useStackStatusContext } from '@/components/stacks/stacks-context'
 import { useToast } from '@/hooks/toastAtom'
-import { useCanWrite, useRoleAccess, useSession } from '@/hooks/useAuth'
+import { useCanWrite, useSession } from '@/hooks/useAuth'
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast'
 import {
   getDeployHistory,
@@ -24,7 +24,8 @@ import {
 } from '@/data/stacks/functions'
 import ComposeEditorLoader from '@/components/stacks/ComposeEditorLoader'
 import SignInAgainDialog from '@/components/auth/SignInAgainDialog'
-import { usePreviousUsersChanges } from '@/components/stacks/usePreviousUsersChanges'
+import { useReloadForOtherUser } from '@/components/stacks/useReloadForOtherUser'
+import { Spinner } from '@/components/ui/spinner'
 import VariablesPanel from '@/components/stacks/VariablesPanel'
 import DeployHistoryList from '@/components/stacks/DeployHistoryList'
 import StackContainersPanel from '@/components/stacks/StackContainersPanel'
@@ -92,16 +93,30 @@ function TabDirtyDot() {
   )
 }
 
+/** How long a stale-verdict confirmation stays valid for the confirming click. */
+const SKIP_UPDATE_CHECK_TTL_MS = 30_000
+
+/** Unsaved changes belong to the user who made them, so a different user gets the saved version from a new page load. */
+export default function StackEditorForm(props: Readonly<StackEditorFormProps>) {
+  const reloading = useReloadForOtherUser()
+  if (reloading) {
+    return (
+      <div className="flex items-center gap-2 text-sm opacity-70 py-8">
+        <Spinner className="size-4" />
+        <span>Loading {props.stackName}...</span>
+      </div>
+    )
+  }
+  return <StackEditor {...props} />
+}
+
 /**
  * Loaded stack editor. Owns the single react-hook-form instance backing the
  * compose draft and secret values; it is mounted with `key={stackName}` by the
  * route so switching stacks starts a clean form. A tab dot marks per-tab unsaved
  * state and `useBlocker` warns before navigation that would drop in-memory edits.
  */
-/** How long a stale-verdict confirmation stays valid for the confirming click. */
-const SKIP_UPDATE_CHECK_TTL_MS = 30_000
-
-export default function StackEditorForm({ stackName, detail }: Readonly<StackEditorFormProps>) {
+function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { statusMap, deployVersion } = useStackStatusContext()
@@ -150,9 +165,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   })
 
   const canWrite = useCanWrite()
-  const writeDenied = useRoleAccess('write').kind === 'denied'
-  if (writeDenied && panel === 'secrets') setPanel('compose')
-
+  // The move to the sign-in page is held back while the dialog asks for a sign-in. Other dialogs are hidden meanwhile, because only one may be open.
   const session = useSession()
   const blockedByEndedSignIn = blocker.status === 'blocked' && blocker.next.pathname === '/login'
   const signedInAgain = blockedByEndedSignIn && session.status === 'signed-in'
@@ -162,27 +175,6 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
     blocker.reset()
     muxConnection.reconnectNow()
   }, [signedInAgain, blocker])
-
-  const signedInUser = session.status === 'signed-in' ? session.user : null
-  const previousUsersChanges = usePreviousUsersChanges({ form, stackName, signedInUser, readOnly: writeDenied, composeDirty, secretsDirty })
-
-  const [dialogsUserId, setDialogsUserId] = useState<number | null>(null)
-  if (signedInUser && signedInUser.id !== dialogsUserId) {
-    setDialogsUserId(signedInUser.id)
-    // A dialog that the previous user left open must not come back for this one.
-    setSettingsDialogOpen(false)
-    setDeleteDialogOpen(false)
-    setPendingConfirmAction(null)
-  }
-
-  // Only one modal may be open. While the page has to ask for a sign-in, or ask a new user about the unsaved changes, its other dialogs are hidden.
-  const urgentDialogDue = blockedByEndedSignIn || previousUsersChanges.ask
-
-  function discardPreviousUsersChanges() {
-    // Turns off the browser's own "Leave site?" question. The reload also drops everything loaded for the previous user.
-    isDirtyRef.current = false
-    window.location.reload()
-  }
 
   const { data: history, isLoading: historyLoading } = useQuery({
     queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName],
@@ -566,7 +558,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         {/* Dialogs */}
         <StackSettingsDialog
           open={settingsDialogOpen}
-          hidden={urgentDialogDue}
+          hidden={blockedByEndedSignIn}
           currentHost={detail.host}
           currentAutoDeploy={detail.deployMode === 'auto'}
           availableHosts={availableHosts.length > 0 ? availableHosts : [detail.host]}
@@ -575,7 +567,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onClose={() => setSettingsDialogOpen(false)}
         />
         <DeleteStackDialog
-          open={deleteDialogOpen && !urgentDialogDue}
+          open={deleteDialogOpen && !blockedByEndedSignIn}
           onClose={() => setDeleteDialogOpen(false)}
           onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
           stackName={stackName}
@@ -596,18 +588,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
         />
         <ConfirmDialog
-          open={previousUsersChanges.ask}
-          title="Keep the unsaved changes?"
-          description={previousUsersChanges.question}
-          confirmLabel="Discard changes"
-          cancelLabel="Keep changes"
-          busy={false}
-          yieldToOtherModals
-          onConfirm={discardPreviousUsersChanges}
-          onClose={previousUsersChanges.keep}
-        />
-        <ConfirmDialog
-          open={pendingConfirmAction !== null && !urgentDialogDue}
+          open={pendingConfirmAction !== null && !blockedByEndedSignIn}
           title={confirmDialogCopy.title}
           description={confirmDialogCopy.description}
           confirmLabel={confirmDialogCopy.confirmLabel}

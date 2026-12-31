@@ -39,7 +39,7 @@ describe('sign-in window', () => {
     render(<SignInWindowPage signedIn />);
     expect(close).toHaveBeenCalled();
     expect(isMarkedSignInWindow()).toBe(false);
-    expect(screen.getByText('Close this window to go back to your changes.')).toBeDefined();
+    expect(screen.getByText('You can close this window.')).toBeDefined();
     expect(replace).not.toHaveBeenCalled();
   });
 

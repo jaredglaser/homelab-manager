@@ -23,7 +23,7 @@ export default function SignInWindowPage({ signedIn }: Readonly<Props>) {
     <div className="flex items-center justify-center min-h-dvh">
       <div className="flex flex-col items-center gap-4 p-8 rounded-xl bg-card shadow-lg w-full max-w-sm text-center">
         <h1 className="text-2xl font-semibold text-foreground">You&apos;re signed in</h1>
-        <p className="text-muted-foreground">Close this window to go back to your changes.</p>
+        <p className="text-muted-foreground">You can close this window.</p>
       </div>
     </div>
   );

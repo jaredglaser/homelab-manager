@@ -1,9 +1,9 @@
 import { describe, it, expect, mock, spyOn, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import { SESSION_QUERY_KEY, useSession, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { SECRETS_DENIED_COPY } from '@/components/stacks/StackEditorForm';
-import { render, renderHook, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useFormContext } from 'react-hook-form';
 import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -338,7 +338,7 @@ describe('StackEditorForm', () => {
     rerenderWith(detail);
 
     const dialog = screen.getByRole('alertdialog', { name: 'Your sign-in has ended' });
-    expect(within(dialog).getByText('Sign in again to continue. Your changes stay on this page.')).toBeDefined();
+    expect(within(dialog).getByText('Sign in again with the same account to keep your changes.')).toBeDefined();
     expect(resetSpy).not.toHaveBeenCalled();
 
     act(() => { seedSession('admin'); });
@@ -371,129 +371,56 @@ describe('StackEditorForm', () => {
     expect(proceedSpy).toHaveBeenCalledTimes(1);
   });
 
-  function signInAsSomeoneElse() {
-    queryClient.setQueryData<AuthUser>(SESSION_QUERY_KEY, { id: 43, email: 'bo@example.com', name: 'Bo', role: 'operator' });
-  }
-
-  it('asks a different user whether to keep the unsaved changes', async () => {
-    await renderForm();
-    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
-    act(signInAsSomeoneElse);
-
-    const dialog = await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
-    expect(within(dialog).getByText('They were made with a different account. Keep them to go on editing, or discard them to load the saved version.')).toBeDefined();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep changes' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
-  });
-
   function signIn(user: AuthUser) {
     act(() => { queryClient.setQueryData<AuthUser>(SESSION_QUERY_KEY, user); });
   }
-  const vera: AuthUser = { id: 44, email: 'vera@example.com', name: 'Vera', role: 'viewer' };
-  const carl: AuthUser = { id: 45, email: 'carl@example.com', name: 'Carl', role: 'operator' };
+  const alice: AuthUser = { id: 42, email: 'alice@example.com', name: 'Alice', role: 'admin' };
   function type(label: string, value: string) {
     act(() => { fireEvent.change(screen.getByLabelText(label), { target: { value } }); });
   }
 
-  it('removes typed secrets for a user who cannot see them and leaves the rest to the next one', async () => {
-    await renderForm();
+  async function renderWithUnsavedChanges() {
+    signIn(alice);
+    const rendered = await renderForm();
     type('compose-input', 'image: mine');
     fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
     type('secret-input', 'sekret');
+    return rendered;
+  }
 
-    signIn(vera);
-    const asked = await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
-    expect(within(asked).getByText("They were made with a different account, and your role can't save them. Keep them if someone else will sign in here to save them, or discard them to load the saved version. Unsaved secrets are removed either way, because your role can't see them.")).toBeDefined();
-    fireEvent.click(within(asked).getByRole('button', { name: 'Keep changes' }));
-    await waitFor(() => expect(screen.getAllByLabelText('unsaved changes')).toHaveLength(1));
-
-    signIn(carl);
-    await screen.findByText(/Keep them to go on editing/);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep changes' }));
-    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
-  });
-
-  it('removes typed secrets before a viewer answers, so leaving the question open keeps them from the next user', async () => {
-    await renderForm();
-    type('compose-input', 'image: mine');
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    type('secret-input', 'sekret');
-    signIn(vera);
-    await screen.findByRole('alertdialog', { name: 'Keep the unsaved changes?' });
-    expect(mockShowToast).not.toHaveBeenCalled();
-
-    signIn(carl);
-    await screen.findByText(/Keep them to go on editing/);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep changes' }));
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('');
-  });
-
-  it('removes typed secrets when the same user comes back with a role that cannot see them, and says so', async () => {
-    await renderForm();
-    type('compose-input', 'image: mine');
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    type('secret-input', 'sekret');
-    act(() => { seedSession('viewer'); });
-    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("Unsaved secrets were removed, because your role can't see them.", 'info'));
-    await waitFor(() => expect(screen.getAllByLabelText('unsaved changes')).toHaveLength(1));
-    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
-    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
-  });
-
-  it('closes a dialog that the previous user left open when someone else signs in', async () => {
-    await renderForm();
-    type('compose-input', 'image: mine');
-    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
-    expect(screen.queryAllByText('confirm-delete')).toHaveLength(1);
-    signIn(carl);
-    fireEvent.click(await screen.findByRole('button', { name: 'Keep changes' }));
-    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
-    expect(screen.queryAllByText('confirm-delete')).toHaveLength(0);
-  });
-
-  it('removes secrets without a question when they are the only unsaved change, and says so', async () => {
-    await renderForm();
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    type('secret-input', 'sekret');
-    signIn(vera);
-    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith("Unsaved secrets were removed, because your role can't see them.", 'info'));
-    await waitFor(() => expect(screen.queryAllByLabelText('unsaved changes')).toHaveLength(0));
-    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
-  });
-
-  it('loads the page again when a different user discards the changes', async () => {
+  it.each<[string, AuthUser]>([
+    ['a different user signs in', { id: 43, email: 'bo@example.com', name: 'Bo', role: 'operator' }],
+    ['a different user signs in with a role that cannot save', { id: 44, email: 'vera@example.com', name: 'Vera', role: 'viewer' }],
+    ['the same user comes back with a role that cannot save', { ...alice, role: 'viewer' }],
+  ])('drops the unsaved changes and loads the page again when %s', async (_case, user) => {
     const reload = spyOn(window.location, 'reload').mockImplementation(() => {});
-    await renderForm();
-    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
-    act(signInAsSomeoneElse);
+    const { rerenderWith } = await renderWithUnsavedChanges();
+    fireEvent.click(screen.getByRole('button', { name: 'action-delete' }));
+    act(endSession);
+    rerenderWith(detail);
+    expect(reload).not.toHaveBeenCalled();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard changes' }));
-    expect(reload).toHaveBeenCalledTimes(1);
-    expect(capturedBlockerOpts?.enableBeforeUnload?.()).toBe(false);
+    signIn(user);
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(screen.queryAllByLabelText(/-input$/)).toHaveLength(0);
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryAllByRole('alertdialog')).toHaveLength(0);
+    expect(mockShowToast).not.toHaveBeenCalled();
     reload.mockRestore();
   });
 
-  it('asks a different user nothing when the changes are their own', async () => {
-    await renderForm();
-    act(signInAsSomeoneElse);
-    const account = renderHook(() => useSession());
-    await waitFor(() => expect(account.result.current).toMatchObject({ user: { name: 'Bo' } }));
-    act(() => { fireEvent.change(screen.getByLabelText('compose-input'), { target: { value: 'image: mine' } }); });
-    expect(await screen.findByLabelText('unsaved changes')).toBeDefined();
-    expect(screen.queryByRole('alertdialog') === null).toBe(true);
-  });
-
-  it('leaves an open Secrets tab when the role can no longer see secrets', async () => {
-    await renderForm();
-    fireEvent.click(screen.getByRole('tab', { name: /Secrets/ }));
-    expect(screen.getByLabelText('secret-input')).toBeDefined();
-    act(() => { seedSession('viewer'); });
-    expect(await screen.findByLabelText('compose-input')).toBeDefined();
-    expect(screen.queryByLabelText('secret-input') === null).toBe(true);
+  it('keeps unsaved changes and secrets when the same user comes back with a role that can still save', async () => {
+    const reload = spyOn(window.location, 'reload').mockImplementation(() => {});
+    const { rerenderWith } = await renderWithUnsavedChanges();
+    act(endSession);
+    rerenderWith(detail);
+    signIn({ ...alice, role: 'operator' });
+    await waitFor(() => expect(screen.queryAllByRole('alertdialog')).toHaveLength(0));
+    expect(screen.getByLabelText<HTMLInputElement>('secret-input').value).toBe('sekret');
+    fireEvent.click(screen.getByRole('tab', { name: /Compose/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: mine');
+    expect(reload).not.toHaveBeenCalled();
+    reload.mockRestore();
   });
 
   it('deleting the stack navigates away and bypasses the guard', async () => {

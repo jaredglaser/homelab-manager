@@ -11,13 +11,14 @@ import { getStackVariableValues, setVariableValue, ensureVariablesExist } from '
 import { useSession } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/toastAtom';
 import VariableRow from '@/components/stacks/VariableRow';
-import { VARIABLE_VALUES_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { secretFieldName, type StackFormValues } from '@/components/stacks/stack-form';
 
 interface VariablesPanelProps {
   stackName: string;
   composeVariables: string[];
 }
+
+const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';
 
 /**
  * Secrets panel. Loads every variable value up front so the whole tab has one

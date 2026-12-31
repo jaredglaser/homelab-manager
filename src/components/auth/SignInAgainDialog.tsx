@@ -24,7 +24,7 @@ export default function SignInAgainDialog({ open, onDiscard }: Readonly<Props>) 
       <AlertDialogContent initialFocus={signInRef}>
         <SignInWatch />
         <AlertDialogTitle>Your sign-in has ended</AlertDialogTitle>
-        <AlertDialogDescription>Sign in again to continue. Your changes stay on this page.</AlertDialogDescription>
+        <AlertDialogDescription>Sign in again with the same account to keep your changes.</AlertDialogDescription>
         <AlertDialogFooter>
           <Button variant="neutral" onClick={onDiscard}>Discard changes</Button>
           <a
