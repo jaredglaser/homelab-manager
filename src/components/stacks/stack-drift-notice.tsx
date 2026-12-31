@@ -15,8 +15,8 @@ function describeDrift(item: RepoStackDriftItem): string {
 
 export function stackDriftNotice(item: RepoStackDriftItem): Notice {
   return {
-    // The hashes are part of the problem, so another edit on either side opens a minimized warning again.
-    problem: [item.kind, item.repoComposeHash, item.kind === 'content' ? item.agentComposeHash : ''].join(':'),
+    // Saving in the app changes the repo's file, which is still the same problem. Another edit on the host is a new one.
+    problem: item.kind === 'content' ? `content:${item.agentComposeHash}` : item.kind,
     severity: 'warning',
     title: describeDrift(item),
     shortTitle: 'Out of sync',

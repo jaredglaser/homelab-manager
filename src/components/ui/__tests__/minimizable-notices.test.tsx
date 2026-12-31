@@ -6,14 +6,16 @@ const full: Notice = { problem: 'full', severity: 'warning', title: 'The disk is
 const broken: Notice = { problem: 'broken', severity: 'error', title: 'The disk is broken.', shortTitle: 'Disk broken' };
 const old: Notice = { problem: 'old', severity: 'info', title: 'The disk is old.', shortTitle: 'Disk old' };
 
-const page = (place: string, ...notices: Notice[]) => (
+const page = (place: string, ...notices: Notice[]) => pageWith(place, notices);
+
+const pageWith = (place: string, notices: Notice[] | undefined) => (
   <MinimizableNotices place={place} notices={notices}>
     <NoticeToggle />
     <NoticePanel />
   </MinimizableNotices>
 );
 
-const toggle = () => screen.getByRole('button', { name: /^The disk/ });
+const toggle = () => screen.getByRole('button', { name: /^Disk/ });
 const shown = () => screen.queryAllByRole('alert').map((alert) => alert.querySelector('[data-slot="alert-title"]')?.textContent);
 const minimize = () => fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
 
@@ -36,7 +38,7 @@ describe('MinimizableNotices', () => {
     minimize();
     expect(toggle().textContent).toBe(broken.shortTitle);
     expect(toggle().className).toContain('bg-destructive');
-    expect(toggle().getAttribute('aria-label')).toBe([broken.title, full.title, old.title].join(' '));
+    expect(toggle().getAttribute('aria-label')).toBe([`${broken.shortTitle}.`, broken.title, full.title, old.title].join(' '));
   });
 
   it('stays minimized for that place until a new problem comes up, not when one is solved', () => {
@@ -51,6 +53,26 @@ describe('MinimizableNotices', () => {
     expect(shown()).toEqual([old.title]);
     rerender(page('kept', old, broken));
     expect(shown()).toEqual([broken.title, old.title]);
+  });
+
+  it('opens for a problem that was solved and comes back, not for one that was only loading', () => {
+    const { rerender } = render(page('back', full));
+    minimize();
+    rerender(pageWith('back', undefined));
+    rerender(page('back', full));
+    expect(shown()).toEqual([]);
+    rerender(page('back'));
+    rerender(page('back', full));
+    expect(shown()).toEqual([full.title]);
+  });
+
+  it('opens when a problem gets more severe, not when it gets less severe', () => {
+    const { rerender } = render(page('severity', full));
+    minimize();
+    rerender(page('severity', { ...full, severity: 'info' }));
+    expect(shown()).toEqual([]);
+    rerender(page('severity', { ...full, severity: 'error' }));
+    expect(shown()).toEqual([full.title]);
   });
 
   it('shows nothing without a notice', () => {

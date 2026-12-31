@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { renderHook } from '@testing-library/react';
 import { useKeyboardAttribute } from '@/hooks/useKeyboardAttribute';
 
@@ -45,11 +45,51 @@ describe('useKeyboardAttribute', () => {
     expect(keyboard()).toEqual(CLOSED);
   });
 
+  it('sees a text field that gets the focus after the page got lower, and undoes the push of the page', () => {
+    const scrollTo = spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    install({ touch: true });
+    resize({ height: 460 });
+    expect(scrollTo).not.toHaveBeenCalled();
+    field.focus();
+    expect(keyboard()).toEqual({ open: true, height: '460px' });
+    expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    scrollTo.mockRestore();
+  });
+
   it('sees the keyboard when the browser zooms in on the field', () => {
     install({ touch: true });
     field.focus();
     resize({ width: 312, height: 368, scale: 1.25 });
     expect(keyboard()).toEqual({ open: true, height: '460px' });
+  });
+
+  it('keeps the keyboard open while the phone turns, there and back', () => {
+    install({ touch: true });
+    field.focus();
+    resize({ height: 460 });
+    resize({ width: 800, height: 170 });
+    expect(keyboard()).toEqual({ open: true, height: '170px' });
+    resize({ width: 390, height: 460 });
+    expect(keyboard()).toEqual({ open: true, height: '460px' });
+    resize({ height: 800 });
+    expect(keyboard()).toEqual(CLOSED);
+  });
+
+  it('sees the keyboard close after the phone turned', () => {
+    install({ touch: true });
+    field.focus();
+    resize({ height: 460 });
+    resize({ width: 800, height: 170 });
+    resize({ height: 330 });
+    expect(keyboard()).toEqual(CLOSED);
+  });
+
+  it('sees the keyboard close during the turn', () => {
+    install({ touch: true });
+    field.focus();
+    resize({ height: 460 });
+    resize({ width: 800, height: 330 });
+    expect(keyboard()).toEqual(CLOSED);
   });
 
   it('ignores the address bar, a turned phone and a window that shrinks without a text field', () => {
@@ -76,6 +116,8 @@ describe('useKeyboardAttribute', () => {
     field.focus();
     resize({ height: 460 });
     unmount();
+    expect(keyboard()).toEqual(CLOSED);
+    resize({ height: 450 });
     expect(keyboard()).toEqual(CLOSED);
   });
 });

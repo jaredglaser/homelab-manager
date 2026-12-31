@@ -3,6 +3,10 @@ import { useEffect } from 'react';
 /** Smaller changes come from the browser's address bar, which slides in and out. */
 const SMALLEST_KEYBOARD = 120;
 
+/** After a turn, the old width is about the new height. A lower page still has the keyboard open. */
+const SHARE_ABOVE_KEYBOARD = 0.75;
+
+/** `.native-edit-context` is the field that Monaco, the compose editor, takes its text from. It is a plain div. */
 const isTextField = (element: Element | null) => element instanceof HTMLElement && element.matches('input, textarea, [contenteditable="true"], .native-edit-context');
 
 /** The size of the visible part of the page, as it would be without zoom. */
@@ -24,7 +28,13 @@ export function useKeyboardAttribute() {
     };
     const update = () => {
       const visible = visibleSize(viewport);
-      if (visible.width !== full.width || visible.height > full.height) full = visible;
+      const turned = visible.width !== full.width;
+      if (turned && root.hasAttribute('data-keyboard-open') && visible.height < full.width * SHARE_ABOVE_KEYBOARD) {
+        // The full height after the turn is unknown until the keyboard closes. This guess is high enough to count as open, and low enough that closing it goes past.
+        full = { width: visible.width, height: visible.height + 2 * SMALLEST_KEYBOARD };
+      } else if (turned || visible.height > full.height) {
+        full = visible;
+      }
       // A tap on a button takes the focus from the text field. The page must not move until the keyboard has closed, or the tap misses the button.
       const typing = root.hasAttribute('data-keyboard-open') || isTextField(document.activeElement);
       if (!typing || full.height - visible.height <= SMALLEST_KEYBOARD) {

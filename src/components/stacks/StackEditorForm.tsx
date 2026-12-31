@@ -222,6 +222,10 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   // This page only opens for a stack in the repo, so `untracked` comes from a scan made before the stack was added or moved to this host.
   const driftItem = scannedDrift?.kind === 'untracked' ? undefined : scannedDrift
 
+  // A host that could not be read says nothing about its stacks, so the warning may only be missing.
+  const driftUnknown = !driftReport || [...driftReport.scanErrors, ...driftReport.hostAnomalies].some(({ host }) => host === detail.host)
+  const driftNotices = driftItem ? [stackDriftNotice(driftItem)] : driftUnknown ? undefined : []
+
   function invalidateDeployAndStacks() {
     queryClient.invalidateQueries({ queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName] })
     queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
@@ -452,7 +456,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
 
   return (
     <FormProvider {...form}>
-      <MinimizableNotices place={`stack/${statusKey}`} notices={driftItem ? [stackDriftNotice(driftItem)] : []}>
+      <MinimizableNotices place={`stack/${statusKey}`} notices={driftNotices}>
         <ScreenPage>
           <ScreenPageHeader
             title={stackName}

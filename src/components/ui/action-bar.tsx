@@ -66,10 +66,11 @@ export function ActionBar({ actions, requires, disabled, status }: Readonly<Acti
       {actions.filter((action) => !inMenu(action)).map((action) => renderAction(action, 'max-sm:flex-1 max-sm:px-2'))}
       {menu.length > 0 && (
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
-          <PopoverTrigger render={<Button variant="ghost" size="icon-sm" className="text-foreground" aria-label="More actions" />}>
+          <PopoverTrigger render={<Button variant="ghost" size="icon-sm" className="relative text-foreground" aria-label="More actions" />}>
             <Ellipsis />
+            {isSideways && status && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary" />}
           </PopoverTrigger>
-          <PopoverContent align="end" className="flex max-w-60 flex-col gap-3">
+          <PopoverContent aria-label="More actions" align="end" className="flex max-w-60 flex-col gap-3">
             {isSideways && statusLine}
             {menu.map((action) => renderAction(action))}
           </PopoverContent>

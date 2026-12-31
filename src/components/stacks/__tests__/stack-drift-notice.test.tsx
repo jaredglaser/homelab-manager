@@ -71,11 +71,13 @@ describe('stackDriftNotice', () => {
     ]);
   });
 
-  it('opens a minimized warning when the file on the host changes again', () => {
+  it('opens a minimized warning when the file on the host changes again, not when the user saves', () => {
     const item = { ...contentItem, host: 'beta' };
     const { rerender } = renderWarning(item);
-    const toggle = screen.getByRole('button', { name: /^The compose file on beta/ });
+    const toggle = screen.getByRole('button', { name: /^Out of sync\. The compose file on beta/ });
     fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    rerender(page({ ...item, repoComposeHash: 'saved in the app' }));
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     rerender(page({ ...item, agentComposeHash: 'edited again' }));
     expect(toggle.getAttribute('aria-expanded')).toBe('true');

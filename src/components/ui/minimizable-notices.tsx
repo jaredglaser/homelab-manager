@@ -8,13 +8,13 @@ import { useMinimizedNotices } from '@/hooks/useMinimizedNotices';
 import { cn } from '@/lib/utils/cn';
 
 const SEVERITIES = {
-  error: { rank: 0, Icon: CircleX, open: 'text-destructive hover:bg-destructive/10', minimized: 'bg-destructive text-destructive-foreground hover:bg-destructive/90' },
-  warning: { rank: 1, Icon: TriangleAlert, open: 'text-warning hover:bg-warning/10', minimized: 'bg-warning text-warning-foreground dark:text-background hover:bg-warning/90' },
-  info: { rank: 2, Icon: Info, open: 'text-info hover:bg-info/10', minimized: 'bg-info text-primary-foreground hover:bg-info/90' },
+  error: { rank: 0, Icon: CircleX, open: 'text-destructive hover:bg-destructive/10', minimized: 'bg-destructive text-destructive-foreground dark:text-background hover:bg-destructive/90' },
+  warning: { rank: 1, Icon: TriangleAlert, open: 'text-warning hover:bg-warning/10', minimized: 'bg-warning text-foreground dark:text-background hover:bg-warning/90' },
+  info: { rank: 2, Icon: Info, open: 'text-info hover:bg-info/10', minimized: 'bg-info text-foreground dark:text-background hover:bg-info/90' },
 };
 
 export interface Notice {
-  /** Names the problem, and changes when the problem does. A new one opens the minimized notices again. */
+  /** Names the problem, and stays the same while it goes on. A new one opens the minimized notices again. */
   problem: string;
   severity: keyof typeof SEVERITIES;
   title: string;
@@ -43,15 +43,16 @@ function useNotices() {
 interface MinimizableNoticesProps {
   /** The browser remembers per place, such as one stack, that the user minimized the notices. */
   place: string;
-  notices: Notice[];
+  /** Undefined while the page can't tell yet, such as before the data is there. An empty list means that every problem is solved. */
+  notices: Notice[] | undefined;
   children: ReactNode;
 }
 
 /** Wraps the part of a page that holds both the NoticeToggle and the NoticePanel. Without a notice, neither shows. */
 function MinimizableNotices({ place, notices, children }: Readonly<MinimizableNoticesProps>) {
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { minimized, setMinimized } = useMinimizedNotices(place, notices.map(({ problem }) => problem));
-  const worstFirst = [...notices].sort((a, b) => SEVERITIES[a.severity].rank - SEVERITIES[b.severity].rank);
+  const { minimized, setMinimized } = useMinimizedNotices(place, notices?.map(({ problem, severity }) => ({ problem, rank: SEVERITIES[severity].rank })));
+  const worstFirst = [...(notices ?? [])].sort((a, b) => SEVERITIES[a.severity].rank - SEVERITIES[b.severity].rank);
   return (
     <NoticesContext value={{ notices: worstFirst, minimized, setMinimized, toggleRef }}>
       <Collapsible className="contents" open={!minimized} onOpenChange={(open) => setMinimized(!open)}>
@@ -78,7 +79,7 @@ function NoticeToggle() {
                 variant="ghost"
                 size="icon-sm"
                 className={minimized ? cn('w-auto gap-1.5 px-2.5 text-xs tracking-normal sideways:size-8 sideways:px-0', looks.minimized) : looks.open}
-                aria-label={titles.join(' ')}
+                aria-label={[`${notices[0].shortTitle}.`, ...titles].join(' ')}
               />
             }
           />
@@ -111,7 +112,7 @@ function NoticePanel() {
   );
   return (
     <CollapsibleContent>
-      <div className="mb-3 flex max-h-[40dvh] flex-col gap-2 overflow-y-auto sideways:mb-1">
+      <div className="mb-3 flex flex-col gap-2 sideways:mb-1">
         {notices.map(({ problem, severity, title, actions }, index) => (
           <Alert key={problem} variant={severity} className="flex shrink-0 flex-wrap items-center gap-3 sideways:py-1.5 sideways:text-xs">
             <AlertTitle className="line-clamp-none min-w-0 flex-1">{title}</AlertTitle>

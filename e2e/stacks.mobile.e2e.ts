@@ -150,6 +150,31 @@ for (const [name, viewport] of [['upright', { width: 390, height: 844 }], ['side
   });
 }
 
+for (const viewport of [{ width: 568, height: 320 }, { width: 360, height: 380 }]) {
+  test(`an open warning leaves room for the file at ${viewport.width} x ${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await overrideServerFn(page, 'scanDrift', DRIFT);
+    await page.goto('/stacks/plex');
+    await page.locator('.view-line').first().waitFor();
+    await expect(page.getByRole('button', { name: 'Minimize' })).toBeInViewport();
+    await expect(phoneBar(page).first()).toBeInViewport({ ratio: 1 });
+    expect((await boxes(page.locator('.monaco-editor').first()))[0].height).toBeGreaterThan(60);
+  });
+}
+
+test('the page keeps clear of the notch and the home bar', async ({ page }) => {
+  const cdp = await page.context().newCDPSession(page);
+  const [bar, title] = [phoneBar(page).first(), page.getByRole('heading', { name: 'plex' })];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+  await page.goto('/stacks/plex');
+  await expect(bar).toBeVisible();
+  expect((await boxes(bar))[0].bottom).toBeLessThanOrEqual(844 - 34);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 47, right: 47, bottom: 21 } });
+  await expect.poll(async () => (await boxes(title))[0].left).toBeGreaterThanOrEqual(47);
+});
+
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
@@ -182,7 +207,7 @@ test.describe('at 375 px', () => {
     await page.getByRole('button', { name: 'Minimize' }).tap();
     await expect(adopt).toBeHidden();
     await page.reload();
-    const toggle = page.getByRole('button', { name: /^The compose file on nas01/ });
+    const toggle = page.getByRole('button', { name: /^Out of sync\. The compose file on nas01/ });
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await toggle.tap();
     await expect(adopt).toBeVisible();
@@ -199,6 +224,10 @@ test.describe('at 375 px', () => {
     await page.keyboard.type('#');
     await expect(editor.locator('.cursor')).toBeInViewport({ ratio: 1 });
     expect((await boxes(editor))[0].bottom).toBeGreaterThan(440);
+    await page.setViewportSize({ width: 812, height: 170 });
+    await expect(page.getByRole('tab', { name: 'Compose' })).toBeHidden();
+    await expect(editor.locator('.cursor')).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 375, height: 460 });
     const save = page.getByRole('button', { name: 'Save & Commit' });
     await save.tap();
     await expect(save).toBeDisabled();

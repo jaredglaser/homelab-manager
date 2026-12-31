@@ -11,8 +11,8 @@ export async function openStackTab(page: Page, stack: string, tab: string): Prom
 }
 
 export const boxes = (locator: Locator) => locator.evaluateAll((all) => all.map((el) => {
-  const { left, right, top, bottom, width } = el.getBoundingClientRect();
-  return { left: Math.round(left), right: Math.round(right), top: Math.round(top), bottom: Math.round(bottom), width: Math.round(width) };
+  const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+  return { left: Math.round(left), right: Math.round(right), top: Math.round(top), bottom: Math.round(bottom), width: Math.round(width), height: Math.round(height) };
 }));
 
 export async function deployTimes(page: Page) {

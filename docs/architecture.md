@@ -423,16 +423,16 @@ Full stack management interface at `/stacks` (top-level navigation).
 
 ### Pages on Phones
 
-On a phone, the app should feel like an app: a page fills the screen and never scrolls as a whole. Only a list or an editor inside it scrolls. These shared parts do that. The stack page (`StackEditorForm`) uses all of them.
+On a phone, a page should feel like an app: it fills the screen, and only a list or an editor inside it scrolls. These shared parts do that. So far only the stack page (`StackEditorForm`) uses them.
 
 | Part | Purpose |
 |------|---------|
 | [`screen-page.tsx`](../src/components/ui/screen-page.tsx) | The page layout: header, notices, tabs, content and actions. Held sideways, all but the content and the notices share one row |
-| [`minimizable-notices.tsx`](../src/components/ui/minimizable-notices.tsx) | Notices that minimize into one button in the header. The button has the color, icon and short title of the most severe notice. The browser remembers it per place, and a new problem opens the notices again |
+| [`minimizable-notices.tsx`](../src/components/ui/minimizable-notices.tsx) | Notices that minimize into one button in the header. The button has the color, icon and short title of the most severe notice. The browser remembers it per place while the same problems go on. A new or more severe one, or one that was solved and comes back, opens the notices again |
 | [`action-bar.tsx`](../src/components/ui/action-bar.tsx) | The buttons for the whole page. The less used ones move into a "More actions" menu where there is little room |
-| [`useKeyboardAttribute.ts`](../src/hooks/useKeyboardAttribute.ts) | Notices that the on-screen keyboard is open, for the `typing:` variant. `ScreenPage` calls it |
+| [`useKeyboardAttribute.ts`](../src/hooks/useKeyboardAttribute.ts) | Detects that the on-screen keyboard is open, for the `typing:` variant. `ScreenPage` calls it |
 
-`App.css` has three Tailwind variants for them. `phone:` is a window under 640 px wide or under 480 px high, so a small window on a computer counts too. `sideways:` is a low window at least 576 px wide. `typing:` applies while the keyboard is open, and hides what the user doesn't need for typing.
+`App.css` has three Tailwind variants for them. `phone:` is a window under 640 px wide or under 480 px high, so a small window on a computer counts too. `sideways:` is a low window at least 560 px wide. `typing:` applies while the keyboard is open, and hides what the user doesn't need for typing.
 
 ### Image Update Checks ([`src/lib/image-updates/`](../src/lib/image-updates/))
 

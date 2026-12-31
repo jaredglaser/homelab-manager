@@ -45,7 +45,7 @@ export function useIsPhone(): boolean {
 
 /** Matches the `sideways:` variant in App.css. */
 export function useIsSideways(): boolean {
-  return useMediaQuery('(width >= 36rem) and (height < 30rem)');
+  return useMediaQuery('(width >= 35rem) and (height < 30rem)');
 }
 
 /** True below the `md` breakpoint: the header tab bar is collapsed into the drawer. */
