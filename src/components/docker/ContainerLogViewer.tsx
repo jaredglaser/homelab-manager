@@ -35,6 +35,10 @@ function computeThumbFromTerminal(terminal: TerminalType, trackHeight: number): 
   return { top, height, trackHeight };
 }
 
+function isSameThumb(a: ThumbState | null, b: ThumbState | null): boolean {
+  return a?.top === b?.top && a?.height === b?.height && a?.trackHeight === b?.trackHeight;
+}
+
 // Overlay scrollbar pinned to the visible right edge of the log viewer.
 // xterm.js v5's DOM renderer draws its own `.scrollbar.vertical` div inside
 // `.xterm-scrollable-element`, which moves with horizontal scroll. We hide
@@ -48,13 +52,14 @@ function CustomVerticalScrollbar({ terminal }: { terminal: TerminalType | null }
     const root = terminal?.element;
     if (!terminal || !root) return;
 
+    let shown: ThumbState | null | undefined;
+    // This runs for every log line. React keeps each setThumb call in memory until the next render,
+    // even one that changes nothing, so only a thumb that differs may reach setThumb.
     const update = () => {
       const next = computeThumbFromTerminal(terminal, root.clientHeight);
-      setThumb((prev) => {
-        if (!prev && !next) return prev;
-        if (prev && next && prev.top === next.top && prev.height === next.height && prev.trackHeight === next.trackHeight) return prev;
-        return next;
-      });
+      if (shown !== undefined && isSameThumb(shown, next)) return;
+      shown = next;
+      setThumb(next);
     };
 
     const scrollDisp = terminal.onScroll(update);

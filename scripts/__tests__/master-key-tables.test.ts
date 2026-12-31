@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import type { Pool } from 'pg';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { decryptValue, encryptValue } from '@/lib/crypto/encrypted-value';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
 import { ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
 import { TABLE_MIGRATIONS, ZFS_NODES, migrateAllTables, migrateTable } from '../master-key-tables';
@@ -19,6 +21,18 @@ const fixtures = {
 } as const;
 
 describe('migrate-master-key', () => {
+  test.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v1'])('does not print a key entered as %s', (name) => {
+    const key = Buffer.alloc(32, 0xaa).toString('base64');
+    const run = Bun.spawnSync([process.execPath, '--no-env-file', join(import.meta.dir, '../migrate-master-key.ts'), '--from', 'v1', '--to', 'v2'], {
+      // Nothing listens on port 1, so a run that gets past the key still reaches no database.
+      env: { PATH: process.env.PATH, POSTGRES_HOST: '127.0.0.1', POSTGRES_PORT: '1', MASTER_KEY_v2: key, [name]: key },
+    });
+    const output = run.stdout.toString() + run.stderr.toString();
+    expect(run.exitCode).toBe(1);
+    expect(output).toContain(`${SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name)} (ENOENT)`);
+    expect(output).not.toContain(key);
+  });
+
   test('re-encrypts each ZFS node key to the new kid, and the node repository still reads it', async () => {
     const v1 = await aesKey();
     const v2 = await aesKey();
