@@ -1113,9 +1113,6 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "react-hooks/incompatible-library": {
       "count": 1
     }
