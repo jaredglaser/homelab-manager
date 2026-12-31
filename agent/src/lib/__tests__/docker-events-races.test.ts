@@ -11,6 +11,7 @@ class FakeDocker {
   readonly reads: string[] = [];
   readonly failNext = new Map<string, number>();
   containerState = 'running';
+  repoDigests: string[] = [];
   private readonly held = new Map<string, Promise<unknown>>();
 
   hold(read: string): () => void {
@@ -19,8 +20,8 @@ class FakeDocker {
     return release;
   }
 
-  emit(action: string, id: string): void {
-    this.streams.at(-1)?.emit('data', Buffer.from(JSON.stringify({ Type: 'container', Action: action, Actor: { ID: id } }) + '\n'));
+  emit(action: string, id: string, type = 'container'): void {
+    this.streams.at(-1)?.emit('data', Buffer.from(JSON.stringify({ Type: type, Action: action, Actor: { ID: id } }) + '\n'));
   }
 
   /** Docker answers from the state at the time of the request, so a held read returns what was true then. */
@@ -44,7 +45,7 @@ class FakeDocker {
     getContainer: (id: string) => ({
       inspect: () => this.read(`container ${id}`, () => ({ Id: id, Name: `/${id}`, Image: `image of ${id}`, State: { Status: this.containerState } })),
     }),
-    getImage: (ref: string) => ({ inspect: () => this.read(ref, () => ({ RepoDigests: [] })) }),
+    getImage: (ref: string) => ({ inspect: () => this.read(ref, () => ({ RepoDigests: this.repoDigests })) }),
   } as unknown as Dockerode;
 }
 
@@ -70,11 +71,13 @@ describe('Docker changes while the agent reads Docker', () => {
   const idsOf = (event: BroadcasterEvent | undefined) =>
     event?.op === 'init' ? event.containers.map((c) => c.Id).sort((a, b) => a.localeCompare(b)) : event?.op;
 
-  async function currentIds() {
+  async function currentState() {
     const events: BroadcasterEvent[] = [];
     await subscribe(docker.client, (event) => events.push(event));
-    return idsOf(events[0]);
+    return events[0];
   }
+
+  const currentIds = async () => idsOf(await currentState());
 
   /** Loses the events stream and returns the reconnect timers, which the test fires itself. */
   function loseStream() {
@@ -175,6 +178,39 @@ describe('Docker changes while the agent reads Docker', () => {
     docker.emit('start', 'after');
     await waitForCondition(() => received.at(-1)?.op === 'upsert');
     expect(await currentIds()).toEqual(['after', 'kept']);
+  });
+
+  test.each([
+    { seen: 'known before the reconnect', name: 'known' },
+    { seen: 'first seen in the new list', name: 'listed' },
+    { seen: 'changed while the list is read', name: 'changed' },
+  ])('an image pulled while a reconnect lists keeps its new digest for a container $seen', async ({ name }) => {
+    if (name !== 'listed') docker.containers.add(name);
+    docker.containers.add('slow');
+    await subscribeToDocker();
+    docker.containers.add(name);
+    const lost = loseStream();
+    lost.restore();
+    const releaseList = docker.hold('container slow');
+    const imageReads = () => docker.reads.filter((r) => r === `image of ${name}`).length;
+    const readsBefore = imageReads();
+    const reconnected = lost.timers[0].fire();
+    await waitForCondition(() => imageReads() > readsBefore);
+    if (name === 'changed') {
+      docker.emit('die', name);
+      await waitForCondition(() => received.at(-1)?.op === 'upsert');
+    }
+
+    docker.repoDigests = ['app@sha256:pulled'];
+    const readsBeforePull = imageReads();
+    docker.emit('pull', 'app:1', 'image');
+    await waitForCondition(() => imageReads() > readsBeforePull);
+    releaseList();
+    await reconnected;
+
+    for (const list of [received.at(-1), await currentState()]) {
+      expect(list).toMatchObject({ op: 'init', containers: expect.arrayContaining([expect.objectContaining({ Id: name, imageDigest: 'sha256:pulled' })]) });
+    }
   });
 
   test('a failed inspect does not discard the result of the inspect before it', async () => {

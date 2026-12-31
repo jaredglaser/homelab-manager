@@ -336,7 +336,13 @@ function backoffDelay(failures: number): number {
   return Math.min(BACKOFF_BASE_MS * 2 ** failures, BACKOFF_CAP_MS);
 }
 
-function applyChange(eventAt: number, containerId: string, container: MinimalContainerInfo | null): void {
+/** A pull or push can change the digest of an image while a container that uses it is still being read. */
+function withNewestDigest(container: MinimalContainerInfo): MinimalContainerInfo {
+  return { ...container, imageDigest: imageDigestCache.get(container.ImageID) ?? container.imageDigest };
+}
+
+function applyChange(eventAt: number, containerId: string, read: MinimalContainerInfo | null): void {
+  const container = read && withNewestDigest(read);
   for (const list of state.openLists) {
     if (eventAt > list.startedAt) list.changes.set(containerId, container);
   }
@@ -366,7 +372,7 @@ async function refreshImagesNotFromRegistry(docker: Dockerode): Promise<void> {
     imageDigestCache.set(imageId, imageDigest);
     for (const known of state.containers.values()) {
       if (known.ImageID !== imageId) continue;
-      const container = { ...known, imageDigest };
+      const container = withNewestDigest(known);
       state.containers.set(container.Id, container);
       broadcastToAll({ op: 'upsert', container });
     }
@@ -380,8 +386,6 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
 
   if (eventType === 'image' && (action === 'pull' || action === 'push')) {
     pullsAndPushes++;
-    // The containers of a first listing are known only once it ends.
-    await state.starting;
     if (state.docker) await refreshImagesNotFromRegistry(state.docker);
     return;
   }
@@ -561,6 +565,7 @@ async function loadContainers(docker: Dockerode): Promise<boolean> {
       if (container) state.containers.set(id, container);
       else state.containers.delete(id);
     }
+    for (const [id, container] of state.containers) state.containers.set(id, withNewestDigest(container));
     for (const inspect of state.openInspects) {
       if (inspect.eventAt < list.startedAt) state.openInspects.delete(inspect);
     }

@@ -1850,10 +1850,10 @@ describe('resolveImageDigest', () => {
     send({ Type: 'image', Action: 'pull', Actor: { ID: 'app:1' } });
     await waitForCondition(() => inspectImage.mock.calls.length === 1);
     send({ Type: 'container', Action: 'start', Actor: { ID: 'idle-a' } });
-    await waitForCondition(() => received.length > 3);
+    await waitForCondition(() => received.some((e) => e.op === 'upsert' && e.container.imageDigest === TEST_DIGEST));
     unsub();
 
-    expect(received[3]).toMatchObject({ op: 'upsert', container: { imageDigest: TEST_DIGEST } });
+    expect(received.at(-1)).toMatchObject({ op: 'upsert', container: { Id: 'idle-a', imageDigest: TEST_DIGEST } });
   });
 
   test('a container removed while a pull of its image is looked at stays removed', async () => {
@@ -1902,11 +1902,9 @@ describe('resolveImageDigest', () => {
     image.mockResolvedValue({ RepoDigests });
     events.emit('data', Buffer.from(JSON.stringify({ Type: 'image', Action: 'pull', Actor: { ID: 'app:1' } }) + '\n'));
     late.resolve(null);
-    const unsub = await subscribed;
-    await waitForCondition(() => received.some((e) => e.op === 'upsert'));
-    unsub();
+    (await subscribed)();
 
-    expect(received.find((e) => e.op === 'upsert')).toMatchObject({ container: { Id: 'early', imageDigest: TEST_DIGEST } });
+    expect(received).toMatchObject([{ op: 'init', containers: [{ Id: 'early', imageDigest: TEST_DIGEST }, { Id: 'late' }] }]);
   });
 
   test('an answer that Docker gave before a pull ended is read again', async () => {
