@@ -291,4 +291,21 @@ describe('SnapshotBroadcaster', () => {
     expect(logged.some((line) => line.includes('[TestBroadcaster] Subscriber callback failed'))).toBe(true);
     await service.stop();
   });
+
+  it('tries a failed load again by itself until it works, logging the failure once', async () => {
+    const fake = fakeListenerConnection();
+    let loads = 0;
+    const service = broadcaster(
+      () => Promise.resolve(fake.connection),
+      () => (++loads < 4 ? Promise.reject(new Error('db down')) : Promise.resolve('loaded')),
+    );
+    const received: string[] = [];
+    service.subscribe((s) => received.push(s));
+    await waitForCondition(() => received.length === 1);
+
+    expect(received).toEqual(['loaded']);
+    expect(loads).toBe(4);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
 });

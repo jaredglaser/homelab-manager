@@ -2,6 +2,8 @@ import type { Pool } from 'pg';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
 
+const LOAD_RETRY_MS = 2_000;
+
 export type SnapshotCallback<T> = (snapshot: T) => void;
 
 export interface SnapshotBroadcasterDeps<T> {
@@ -36,12 +38,14 @@ interface Subscription<T> {
 
 /**
  * Sends each subscriber the current snapshot when it subscribes, and every subscriber a fresh one on each
- * NOTIFY and after each (re)LISTEN. Listens from the first subscribe until the last unsubscribe.
+ * NOTIFY and after each (re)LISTEN. A load that fails is tried again until one works. Listens from the first subscribe until the last unsubscribe.
  */
 export class SnapshotBroadcaster<T> {
   private readonly subscriptions = new Set<Subscription<T>>();
   private listening: AbortController | null = null;
   private loadSeq = 0;
+  private loadFailing = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly options: SnapshotBroadcasterOptions<T>) {}
 
@@ -84,6 +88,17 @@ export class SnapshotBroadcaster<T> {
   private stopListening(): void {
     this.listening?.abort();
     this.listening = null;
+    this.loadFailing = false;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  private retryLoad(): void {
+    if (this.listening === null) return;
+    this.retryTimer ??= setTimeout(() => {
+      this.retryTimer = null;
+      this.deliver(() => this.subscriptions);
+    }, LOAD_RETRY_MS);
   }
 
   /**
@@ -94,6 +109,7 @@ export class SnapshotBroadcaster<T> {
     const seq = ++this.loadSeq;
     void this.options.loadSnapshot().then(
       (snapshot) => {
+        this.loadFailing = false;
         for (const subscription of [...targets()]) {
           if (!this.subscriptions.has(subscription) || seq < subscription.delivered) continue;
           subscription.delivered = seq;
@@ -105,7 +121,9 @@ export class SnapshotBroadcaster<T> {
         }
       },
       (err: unknown) => {
-        console.error(`[${this.options.name}] Failed to load snapshot:`, err);
+        if (!this.loadFailing) console.error(`[${this.options.name}] Failed to load snapshot, trying again:`, err);
+        this.loadFailing = true;
+        this.retryLoad();
       },
     );
   }
