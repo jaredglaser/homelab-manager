@@ -4,6 +4,7 @@ import {
   compareVersions,
   constraintFromTag,
   matchesConstraint,
+  newestVersionLike,
   normalizeVersion,
   resolveRunningVersion,
 } from './version';
@@ -126,6 +127,12 @@ function decodeJwtExp(token: string): number | null {
   }
 }
 
+function unknownImageError(registryName: string, image: string): RegistryCheckError {
+  return new RegistryCheckError(
+    registryName + ' has no public image ' + image + ', so its update state cannot be checked. Check the image name in the compose file.',
+  );
+}
+
 interface TagPage {
   results?: Array<{ name?: string }>;
   next?: string | null;
@@ -152,7 +159,7 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<strin
   let url: string | null = DOCKER_HUB_API + '/repositories/' + repo + '/tags?page_size=100';
   for (let page = 0; page < TAG_LIST_MAX_PAGES && url; page++) {
     const response = await budgetedFetch(url, {}, deadline, 'docker.io');
-    if (response.status === 404) return tags;
+    if (response.status === 404) throw unknownImageError('Docker Hub', repo);
     if (!response.ok) {
       console.error('[image-updates] Docker Hub returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -199,7 +206,7 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = 'Bearer ' + token;
     const response = await budgetedFetch(url, { headers }, deadline, registry);
-    if (response.status === 404) return tags;
+    if (response.status === 404) throw unknownImageError('Registry ' + registry, repo);
     if (!response.ok) {
       console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -217,7 +224,7 @@ export interface TagListOptions {
   deadline?: number;
 }
 
-/** List tag names for a repository. Empty list means the repo (or its tags) does not exist. */
+/** List tag names for a repository. Throws when the registry does not know the repository. */
 export async function listRegistryTags(
   registry: string,
   repo: string,
@@ -236,8 +243,8 @@ export interface RemoteManifestCheck {
 
 /**
  * Current manifest state a registry serves for one tag, from a conditional
- * HEAD request. digest comes from the Docker-Content-Digest header (null when
- * the tag no longer exists). This is what a floating tag (`latest`) is
+ * HEAD request. digest comes from the Docker-Content-Digest header. Throws when
+ * the registry does not know the tag. This is what a floating tag (`latest`) is
  * compared against: a digest mismatch means the tag moved since the local
  * image was pulled. When ifNoneMatch carries the ETag from a previous check,
  * a 304 means the manifest is unchanged and no digest is returned.
@@ -274,7 +281,7 @@ async function headManifest(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 304) return { digest: null, etag: ifNoneMatch, notModified: true };
-  if (response.status === 404) return { digest: null, etag: null, notModified: false };
+  if (response.status === 404) throw unknownImageError('Registry ' + registry, repo + ':' + tag);
   if (!response.ok) {
     console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ':' + tag);
     throw new RegistryCheckError(
@@ -421,11 +428,8 @@ export async function checkImageUpdateWithMeta(
   }
 
   let latestMatching: ParsedVersionTag | null = null;
-  let latestOverall: ParsedVersionTag | null = null;
-  for (const tag of tags) {
-    const candidate = normalizeVersion(tag);
-    if (!candidate) continue;
-    if (!latestOverall || compareVersions(candidate, latestOverall) > 0) latestOverall = candidate;
+  const versions = tags.map(normalizeVersion).filter((version) => version !== null);
+  for (const candidate of versions) {
     if (matchesConstraint(candidate, constraint) && (!latestMatching || compareVersions(candidate, latestMatching) > 0)) latestMatching = candidate;
   }
 
@@ -433,21 +437,33 @@ export async function checkImageUpdateWithMeta(
   // alone flags the version the container already runs. The image's declared
   // version is used when it agrees with the axes the tag pins; otherwise the
   // tag guess stands and versionSource records the uncertainty.
+  const running = normalizeVersion(ref.tag);
   const { current, versionSource } = resolveRunningVersion(
     constraint,
     normalizeVersion(currentVersionFromLabels(labels) ?? ''),
-    normalizeVersion(ref.tag),
+    running,
   );
-  if (!current) return { summary: base, etag: null, digest: null };
+  if (!current || !running) return { summary: base, etag: null, digest: null };
   // No tag matching the constraint means there is nothing to update to, not
   // that the check is inconclusive.
-  const updateAvailable = latestMatching ? compareVersions(latestMatching, current) > 0 : false;
+  let updateAvailable = latestMatching ? compareVersions(latestMatching, current) > 0 : false;
+
+  // A tag like `1.27-alpine` reads as 1.27.0 when the image does not declare its version, so 1.27.5 looks newer
+  // even right after it was installed. The digest shows whether the container runs what the tag stands for now.
+  if (updateAvailable && versionSource === 'tag' && imageDigest && !ref.digest) {
+    try {
+      const remote = await checkRemoteManifest(ref.registry, ref.repo, ref.tag);
+      if (remote.digest === imageDigest) updateAvailable = false;
+    } catch (err) {
+      return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
+    }
+  }
 
   return {
     summary: {
       ...base,
       latestMatchingTag: latestMatching?.raw ?? null,
-      latestOverallTag: latestOverall?.raw ?? null,
+      latestOverallTag: newestVersionLike(running, versions)?.raw ?? null,
       updateAvailable,
       versionSource,
     },

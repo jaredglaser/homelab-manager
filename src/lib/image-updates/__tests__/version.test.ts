@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import type { ImageUpdateSummary } from '@/types/image-updates';
 import {
   compareVersions,
+  newerVersionOutsideTag,
+  newestVersionLike,
   constraintFromTag,
   matchesConstraint,
   normalizeVersion,
@@ -171,6 +174,61 @@ describe('matchesConstraint', () => {
   test('a candidate with a variant fails a variant-less constraint', () => {
     const c = constraintFromTag('2.3')!;
     expect(matchesConstraint(v('2.3.9-alpine'), c)).toBe(false);
+  });
+});
+
+describe('newestVersionLike', () => {
+  const newest = (running: string, tags: string[]) =>
+    newestVersionLike(normalizeVersion(running)!, tags.map(normalizeVersion).filter((tag) => tag !== null))?.raw ?? null;
+
+  test.each<{ name: string; running: string; tags: string[]; expected: string | null }>([
+    { name: 'a pinned version', running: 'v1.10.1', tags: ['v1.10.1', 'v1.11.0', 'v1.12.0'], expected: 'v1.12.0' },
+    { name: 'a major tag', running: '2', tags: ['2', '2.9.4', '3.0.1'], expected: '3.0.1' },
+    { name: 'the same variant only', running: '1.27-alpine', tags: ['1.27-alpine', '1.31.11', '1.31.11-alpine', '1.32.0-perl'], expected: '1.31.11-alpine' },
+    { name: 'no variant for a tag without one', running: '1.27', tags: ['1.27', '1.31.11-alpine'], expected: '1.27' },
+    { name: 'no pre-release for a stable tag', running: '1.10.1', tags: ['1.10.1', '1.12.0', '2.0.0-rc.1'], expected: '1.12.0' },
+    { name: 'a pre-release for a pre-release tag', running: '2.0.0-rc.1', tags: ['2.0.0-rc.1', '3.0.0-beta.2'], expected: '3.0.0-beta.2' },
+    { name: 'no date beside versions', running: '10.8.1', tags: ['10.8.1', '10.8.9', '2021.12.16', '20211216'], expected: '10.8.9' },
+    { name: 'no version beside dates', running: '2025.08.0', tags: ['v5.8.1', '2025.08.0'], expected: '2025.08.0' },
+    { name: 'a newer date for a date', running: '2025.12.0', tags: ['2025.12.0', '2026.01.0'], expected: '2026.01.0' },
+    { name: 'no build number for a version', running: '5.0.1', tags: ['5', '6', '113', '5.0.1', '5.3.2'], expected: '5.3.2' },
+    { name: 'no build number for a major tag', running: '5', tags: ['5', '113', '5.3.2'], expected: '5.3.2' },
+    { name: 'a major tag where the registry has only those', running: '40', tags: ['40', '41', '42'], expected: '42' },
+    { name: 'no base image version of the only tag of its major', running: '5.0.1', tags: ['5.0.1', '5.3.2', '14.3.9', '20.04.1'], expected: '5.3.2' },
+    { name: 'the first release of a new major', running: '5.0.1', tags: ['5.0.1', '6.0.0'], expected: '6.0.0' },
+    { name: 'no two-number tag of a major with three numbers', running: '4.7.5', tags: ['4.7.5', '5.0.3', '5.2.6', '5.14'], expected: '5.2.6' },
+    { name: 'two numbers where a project dropped the third', running: '10.11.11', tags: ['10.11.11', '12', '12.0', '12.4'], expected: '12.4' },
+    { name: 'the full tag of several equal ones', running: '2', tags: ['3', '3.0', '3.0.0'], expected: '3.0.0' },
+    { name: 'the spelling of the running tag, last', running: 'v1.10.1', tags: ['1.12.0', 'v1.12.0'], expected: 'v1.12.0' },
+    { name: 'the spelling of the running tag, first', running: 'v1.10.1', tags: ['v1.12.0', '1.12.0'], expected: 'v1.12.0' },
+    { name: 'nothing related', running: '1.27-alpine', tags: ['1.28', 'latest'], expected: null },
+  ])('picks $name', ({ running, tags, expected }) => {
+    expect(newest(running, tags)).toBe(expected);
+  });
+});
+
+describe('newerVersionOutsideTag', () => {
+  const pinned: ImageUpdateSummary = {
+    image: 'app:v1.10.1', currentTag: 'v1.10.1', latestMatchingTag: 'v1.10.1', latestOverallTag: 'v1.12.0', updateAvailable: false, sourceRepo: null, error: null,
+  };
+
+  test('names the newer version for a pinned tag and for a major tag', () => {
+    expect(newerVersionOutsideTag(pinned)).toBe('v1.12.0');
+    expect(newerVersionOutsideTag({ ...pinned, image: 'app:2', currentTag: '2', latestOverallTag: '3.0.1' })).toBe('3.0.1');
+  });
+
+  test.each<{ name: string; change: Partial<ImageUpdateSummary> }>([
+    { name: 'an update for the tag exists', change: { updateAvailable: true } },
+    { name: 'the check failed', change: { error: 'no answer' } },
+    { name: 'the check could not compare', change: { updateAvailable: null } },
+    { name: 'the tag is the newest version', change: { latestOverallTag: 'v1.10.1' } },
+    { name: 'the newest version is older', change: { latestOverallTag: 'v1.9.0' } },
+    { name: 'the tag moves to the newest version', change: { image: 'app:1', currentTag: '1' } },
+    { name: 'the tag is floating', change: { image: 'app:latest', currentTag: 'latest' } },
+    { name: 'the image is pinned by digest', change: { image: 'app:v1.10.1@sha256:abc' } },
+    { name: 'no newest version is known', change: { latestOverallTag: null } },
+  ])('names nothing when $name', ({ change }) => {
+    expect(newerVersionOutsideTag({ ...pinned, ...change })).toBeNull();
   });
 });
 

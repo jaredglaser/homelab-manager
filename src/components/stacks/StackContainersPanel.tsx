@@ -17,6 +17,7 @@ import ContainerTerminal from '@/components/docker/ContainerTerminal';
 import ShellSelect from '@/components/docker/ShellSelect';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import ImageUpdateDialog from '@/components/stacks/ImageUpdateDialog';
+import { newerVersionOutsideTag } from '@/lib/image-updates/version';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
 
 interface StackContainersPanelProps {
@@ -94,7 +95,8 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
       if (result.failed > 0) {
         toast.warning(`${checked} ${result.failed} could not be checked.${skippedNote}`);
       } else {
-        toast.success(`${checked} ${updates > 0 ? `Update available for ${updates}.` : 'No updates found.'}${skippedNote}`);
+        const newer = result.summaries.filter((summary) => newerVersionOutsideTag(summary) !== null).length;
+        toast.success(`${checked} ${updateNote(updates, newer, result.checked)}${skippedNote}`);
       }
     },
     onError: (err) => {
@@ -257,6 +259,14 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
   );
 }
 
+function updateNote(updates: number, newer: number, checked: number): string {
+  if (updates > 0) return `Update available for ${updates}.${newer > 0 ? ` A newer version exists for ${newer} more.` : ''}`;
+  if (newer === 0) return 'No updates found.';
+  return checked === 1
+    ? 'No update for its tag, but a newer version exists.'
+    : `No updates for their tags, but a newer version exists for ${newer}.`;
+}
+
 const ACTION_PAST: Record<ControlAction, string> = {
   start: 'started',
   stop: 'stopped',
@@ -369,13 +379,16 @@ function UpdateInfoButton({
   onOpen: () => void;
 }) {
   const updateAvailable = summary?.updateAvailable === true;
+  const newerVersion = newerVersionOutsideTag(summary);
   const label = summary?.error
     ? 'Update check failed'
     : updateAvailable
       ? summary.latestMatchingTag
         ? `Update available: ${summary.latestMatchingTag}`
         : 'Update available'
-      : 'Image versions';
+      : newerVersion !== null
+        ? `Newer version: ${newerVersion}`
+        : 'Image versions';
   return (
     <TooltipProvider>
       <Tooltip>

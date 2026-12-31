@@ -335,16 +335,34 @@ describe('ImageUpdateDialog', () => {
     );
   });
 
-  it('uses versionless copy when already up to date, never naming an out-of-constraint version', async () => {
+  it('names a version the tag does not move to, and says to change the tag', async () => {
+    renderDialog({ summary: { ...summary, updateAvailable: false, latestOverallTag: '3.0.0' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.getByText('Newer version: 3.0.0')).toBeDefined();
+    expect(screen.queryByText('Up to date')).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-footer"]')?.textContent ?? '').toContain(
+      '3.0.0 is out, but your tag 2 does not move to it. To use it, read its release notes, then change the tag in the compose file and deploy.',
+    );
+  });
+
+  it('shows only the update for the tag when both exist', async () => {
+    renderDialog({ summary: { ...summary, latestOverallTag: '3.0.0' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.getByText('Update available: 2.9.4')).toBeDefined();
+    expect(document.querySelector('[data-slot="dialog-content"]')?.textContent ?? '').not.toContain('3.0.0');
+  });
+
+  it('uses versionless copy when already up to date', async () => {
     mockGetImageChangelog.mockImplementation(async () => changelogResult());
     renderDialog({
-      summary: { ...summary, updateAvailable: false, latestMatchingTag: null, latestOverallTag: '3.0.0' },
+      summary: { ...summary, updateAvailable: false, latestMatchingTag: null, latestOverallTag: '2.9.4' },
     });
     await screen.findByText('v2.9.4');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
     expect(footer?.textContent ?? '').toContain("You're on the newest version matching your tag.");
-    expect(footer?.textContent ?? '').not.toContain('3.0.0');
+    expect(screen.getByText('Up to date')).toBeDefined();
+    expect(footer?.textContent ?? '').not.toContain('2.9.4');
     expect(footer?.textContent ?? '').not.toContain('to update');
   });
 

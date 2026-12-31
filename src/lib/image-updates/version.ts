@@ -1,6 +1,7 @@
 /** Version-tag parsing and constraint matching for image update checks. */
 import { compare as semverCompare, parse as semverParse, Range } from 'semver';
 import type { SemVer } from 'semver';
+import type { ImageUpdateSummary } from '@/types/image-updates';
 
 export interface ParsedVersionTag {
   major: number;
@@ -131,6 +132,51 @@ export function matchesConstraint(version: ParsedVersionTag, constraint: TagCons
 
 export function compareVersions(a: ParsedVersionTag, b: ParsedVersionTag): number {
   return semverCompare(a.semver, b.semver);
+}
+
+const isDateNumber = (version: ParsedVersionTag) => version.major >= 1000;
+
+const partCount = (version: ParsedVersionTag) => [version.major, version.minor, version.patch].filter((part) => part !== null).length;
+
+/**
+ * The newest of a repository's tags that counts versions the way the running tag does, or null when there is none.
+ * Repositories mix release numbers with dates (`2021.12.16`), build numbers (`385`) and the version of an old
+ * base image (`20.04.1`), and all of these would sort above the real newest release.
+ */
+export function newestVersionLike(running: ParsedVersionTag, tags: ParsedVersionTag[]): ParsedVersionTag | null {
+  const related = tags.filter((tag) =>
+    tag.variant === running.variant
+    && (tag.prerelease === null || running.prerelease !== null)
+    && isDateNumber(tag) === isDateNumber(running));
+  const dottedTagsOf = (major: number) => related.filter((tag) => tag.major === major && partCount(tag) > 1);
+  const onlyMajorTags = dottedTagsOf(running.major).length === 0;
+
+  const isRelease = (tag: ParsedVersionTag) => {
+    if (partCount(tag) === 1) return partCount(running) === 1 && onlyMajorTags;
+    const sameMajor = dottedTagsOf(tag.major);
+    // linuxserver/qbittorrent has one 14.3.9 and one 20.04.1 beside its 5.x releases. A real new major starts at 6.0.
+    const stray = !isDateNumber(tag) && tag.major !== running.major && tag.minor !== 0 && sameMajor.length === 1;
+    // linuxserver/radarr has a stray 5.14 beside 5.2.6. Jellyfin 12.4 is real, because all its 12.x releases have two numbers.
+    const shorterThanItsMajor = partCount(tag) === 2 && partCount(running) !== 2 && sameMajor.some((other) => partCount(other) === 3);
+    return !stray && !shorterThanItsMajor;
+  };
+  const startsLikeRunning = (tag: ParsedVersionTag) => Number(/^v/i.test(tag.raw) === /^v/i.test(running.raw));
+  return related.reduce<ParsedVersionTag | null>((newest, tag) => {
+    if (newest === null) return isRelease(tag) ? tag : null;
+    const order = compareVersions(tag, newest) || partCount(tag) - partCount(newest) || startsLikeRunning(tag) - startsLikeRunning(newest);
+    return order > 0 && isRelease(tag) ? tag : newest;
+  }, null);
+}
+
+/** The version to name when the image has no update for its tag, but the registry has a newer version that the tag does not move to. */
+export function newerVersionOutsideTag(summary: ImageUpdateSummary | null | undefined): string | null {
+  if (!summary?.currentTag || !summary.latestOverallTag) return null;
+  if (summary.error !== null || summary.updateAvailable !== false || summary.image.includes('@')) return null;
+  const constraint = constraintFromTag(summary.currentTag);
+  const running = normalizeVersion(summary.currentTag);
+  const newest = normalizeVersion(summary.latestOverallTag);
+  if (constraint === null || running === null || newest === null) return null;
+  return compareVersions(newest, running) > 0 && !matchesConstraint(newest, constraint) ? newest.raw : null;
 }
 
 /**

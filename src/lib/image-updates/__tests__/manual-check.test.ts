@@ -252,6 +252,19 @@ describe('runManualImageUpdateCheck', () => {
     ]);
   });
 
+  it('publishes a changed event when a version outside the tag comes out', async () => {
+    containerRows = [containerRow({ image: 'redis:7' })];
+    repoMock = createRepoMock([checkRow()]);
+    registryState.results.set('redis:7', {
+      summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: '8.0.0', updateAvailable: false, sourceRepo: null, error: null },
+      etag: null,
+    });
+    const run = await buildManualCheck();
+    await run('web', 'host1');
+
+    expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'redis:7' }]]);
+  });
+
   it('does not publish when the verdict is unchanged', async () => {
     containerRows = [containerRow({ image: 'redis:7' })];
     repoMock = createRepoMock([checkRow({ updateAvailable: false, latestMatchingTag: null })]);

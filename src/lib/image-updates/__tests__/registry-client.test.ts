@@ -352,16 +352,61 @@ describe('checkImageUpdate', () => {
     }
   });
 
-  test('missing repo (404) yields no tags and no update', async () => {
-    const { restore } = withFetch(() => Promise.resolve(jsonResponse({}, 404)));
+  test.each([
+    ['gone:7', 'Docker Hub has no public image library/gone, so its update state cannot be checked. Check the image name in the compose file.'],
+    ['ghcr.io/owner/gone:7', 'Registry ghcr.io has no public image owner/gone, so its update state cannot be checked. Check the image name in the compose file.'],
+    ['ghcr.io/owner/gone:latest', 'Registry ghcr.io has no public image owner/gone:latest, so its update state cannot be checked. Check the image name in the compose file.'],
+  ])('%s, unknown to its registry, could not be checked', async (image, error) => {
+    const { restore } = withFetch((url) => Promise.resolve(jsonResponse({}, String(url) === 'https://ghcr.io/v2/' ? 200 : 404)));
     try {
-      const summary = await checkImageUpdate('redis:7', {});
-      expect(summary.updateAvailable).toBe(false);
-      expect(summary.latestMatchingTag).toBeNull();
-      expect(summary.error).toBeNull();
+      const summary = await checkImageUpdate(image, {}, 'sha256:local');
+      expect(summary).toMatchObject({ error, updateAvailable: null });
     } finally {
       restore();
     }
+  });
+
+  describe('a tag like 1.27-alpine whose image does not declare its version', () => {
+    const TAGS = ['1.27-alpine', '1.27.5-alpine', '1.31.11-alpine', '1.32.0'];
+    const check = async (image: string, imageDigest: string | null, manifest: () => Response) => {
+      const { restore, fetchMock } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+        return Promise.resolve(target.includes('/manifests/') ? manifest() : jsonResponse({ tags: TAGS }));
+      });
+      try {
+        const summary = await checkImageUpdate(image, {}, imageDigest);
+        return { summary, manifestReads: fetchMock.mock.calls.filter(([url]) => String(url).includes('/manifests/')).length };
+      } finally {
+        restore();
+      }
+    };
+    const serves = (digest: string) => () => new Response(null, { status: 200, headers: { 'Docker-Content-Digest': digest } });
+
+    test('has no update once the container runs what the tag stands for', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:new', serves('sha256:new'));
+      expect(summary).toMatchObject({ updateAvailable: false, latestMatchingTag: '1.27.5-alpine', latestOverallTag: '1.31.11-alpine', error: null });
+    });
+
+    test('has an update while the container runs an older image', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:old', serves('sha256:new'));
+      expect(summary).toMatchObject({ updateAvailable: true, latestMatchingTag: '1.27.5-alpine', error: null });
+    });
+
+    test('could not be checked when the registry does not say what the tag stands for', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:old', () => new Response(null, { status: 500 }));
+      expect(summary.updateAvailable).toBeNull();
+      expect(summary.error).toContain('failed to read the digest for owner/web:1.27-alpine');
+    });
+
+    test.each([
+      ['an unknown local digest', 'ghcr.io/owner/web:1.27-alpine', null],
+      ['a digest pin', 'ghcr.io/owner/web:1.27-alpine@sha256:new', 'sha256:new'],
+    ])('keeps the comparison by number for %s', async (_, image, imageDigest) => {
+      const { summary, manifestReads } = await check(image, imageDigest, serves('sha256:new'));
+      expect(summary.updateAvailable).toBe(true);
+      expect(manifestReads).toBe(0);
+    });
   });
 
   test('prerelease tags are not recommended as updates for a stable pin', async () => {
@@ -724,15 +769,14 @@ describe('checkRemoteManifest', () => {
     }
   });
 
-  test('a vanished tag returns a null digest', async () => {
+  test('a tag the registry does not know is an error', async () => {
     const { restore } = withFetch((url) => {
       if (String(url) === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
       return Promise.resolve(new Response(null, { status: 404 }));
     });
     try {
-      const check = await checkRemoteManifest('ghcr.io', 'owner/app', 'latest');
-      expect(check.digest).toBeNull();
-      expect(check.notModified).toBe(false);
+      const failure = await checkRemoteManifest('ghcr.io', 'owner/app', 'latest').catch((err: unknown) => err);
+      expect(failure).toBeInstanceOf(RegistryCheckError);
     } finally {
       restore();
     }

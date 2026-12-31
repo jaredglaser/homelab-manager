@@ -73,6 +73,8 @@ export async function checkAndPersistImage(
     });
   }
   const changed = prior !== null
-    && (prior.updateAvailable !== summary.updateAvailable || prior.latestMatchingTag !== summary.latestMatchingTag);
+    && (prior.updateAvailable !== summary.updateAvailable
+      || prior.latestMatchingTag !== summary.latestMatchingTag
+      || prior.latestOverallTag !== summary.latestOverallTag);
   return { summary, changed };
 }

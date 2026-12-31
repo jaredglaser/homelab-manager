@@ -11,7 +11,7 @@ import Markdown from '@/components/shared/Markdown';
 import { isSafeHttpUrl } from '@/lib/url-safety';
 import { checkImageUpdates, getImageChangelog } from '@/data/stacks/functions';
 import { IMAGE_CHANGELOG_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
-import { constraintFromTag, matchesConstraint, normalizeVersion } from '@/lib/image-updates/version';
+import { constraintFromTag, matchesConstraint, newerVersionOutsideTag, normalizeVersion } from '@/lib/image-updates/version';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import type { StackContainer } from '@/types/stacks';
 
@@ -75,7 +75,8 @@ function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSumma
       : constraintFromTag(currentTag) === null ? `Floating tag (${currentTag})` : 'No version info';
     tone = 'muted';
   } else {
-    label = 'Up to date';
+    const newerVersion = newerVersionOutsideTag(summary);
+    label = newerVersion !== null ? `Newer version: ${newerVersion}` : 'Up to date';
     tone = 'muted';
   }
   return (
@@ -160,10 +161,11 @@ export default function ImageUpdateDialog({
       : releases;
 
   // The footer names a version only when the check confirms an update exists.
-  // Otherwise it stays versionless so it cannot contradict the badge above it,
-  // and never offers the out-of-constraint latestOverallTag.
+  // Without one it names only a version that the tag does not move to, and says
+  // to change the tag, because "Update images" cannot install that version.
   const imageBase = imageWithoutTag(container.image);
   const updateAvailable = summary?.updateAvailable === true;
+  const newerVersion = newerVersionOutsideTag(summary);
   // Hyphenated tokens (image names, tags like 2.11.7-alpine) must not split at
   // the hyphen when the footer wraps, so each one renders as an unbreakable span.
   const unbreakable = (value: string): ReactNode => <span className="whitespace-nowrap">{value}</span>;
@@ -177,9 +179,11 @@ export default function ImageUpdateDialog({
         ? <>The registry check can't compare versions for a digest pin. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
         : <>The registry check hasn't finished comparing versions yet. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
       : !summary.updateAvailable
-        ? constraint !== null
-          ? `You're on the newest version matching your tag.`
-          : <>You're on the newest published build of {unbreakable(imageBase)}.</>
+        ? newerVersion !== null
+          ? <>{unbreakable(newerVersion)} is out, but your tag {currentTag !== null && unbreakable(currentTag)} does not move to it. To use it, read its release notes, then change the tag in the compose file and deploy.</>
+          : constraint !== null
+            ? `You're on the newest version matching your tag.`
+            : <>You're on the newest published build of {unbreakable(imageBase)}.</>
         : constraint === null && currentTag !== null
           ? <>Click "Update images" in the stack action bar to pull the newest {unbreakable(currentTag)} build of {unbreakable(imageBase)}.</>
           : updateAvailable && summary.latestMatchingTag
