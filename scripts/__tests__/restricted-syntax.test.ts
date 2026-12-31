@@ -60,7 +60,7 @@ const sharedFor = (file: string) => {
   if (file.startsWith('e2e/')) return [...SOURCE_RESTRICTIONS, ...E2E_RESTRICTIONS];
   if (/^(?:src|server)\//.test(file)) return [...SOURCE_RESTRICTIONS, ...APP_RESTRICTIONS];
   if (file.startsWith('agent/src/')) return REPO_RESTRICTIONS;
-  return /^(?:scripts\/.*|(?:vite|playwright)\.config)\.ts$/.test(file) ? [...SOURCE_RESTRICTIONS, ...REPO_RESTRICTIONS] : [];
+  return /^(?:scripts\/.*|(?:vite|nitro|playwright)\.config)\.ts$/.test(file) ? [...SOURCE_RESTRICTIONS, ...REPO_RESTRICTIONS] : [];
 };
 
 // A later config block replaces the rule's options for its files, so it can drop a shared selector.
