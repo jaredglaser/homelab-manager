@@ -1,12 +1,13 @@
-import type { Client, Notification, Pool } from 'pg';
+import type { Notification, Pool } from 'pg';
 import { backoffDelayMs } from '@/lib/utils/backoff';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
+import { withTimeLimit } from '@/lib/database/query-time-limit';
 
 export interface ListenerConnection {
   query(sql: string): Promise<void>;
   onNotification(listener: (message: Notification) => void): void;
   onError(listener: (err: Error) => void): void;
-  /** Ends the connection. It must not go back to a pool, where it would keep its LISTENs. */
+  /** Ends the connection, or only leaves it while others share it. An ended one must not go back to a pool, where it would keep its LISTENs. */
   close(): void;
 }
 
@@ -21,7 +22,7 @@ export interface PgListenerOptions {
    * LISTEN stays in place.
    */
   onListening: () => void | Promise<void>;
-  /** Aborting ends the connection and stops reconnecting. */
+  /** Aborting closes the ListenerConnection and stops reconnecting. */
   signal: AbortSignal;
 }
 
@@ -42,9 +43,8 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-type ListenerClient = Pick<Client, 'query' | 'on' | 'removeAllListeners'>;
-
-function wrapClient(client: ListenerClient, end: () => void): ListenerConnection {
+export async function connectPooledListener(pool: Pick<Pool, 'connect'>): Promise<ListenerConnection> {
+  const client = await pool.connect();
   return {
     query: async (sql) => {
       await client.query(sql);
@@ -59,34 +59,108 @@ function wrapClient(client: ListenerClient, end: () => void): ListenerConnection
       client.removeAllListeners();
       // A terminated connection can emit a second error (57P01, then "Connection terminated unexpectedly"), and an unheard error crashes the process.
       client.on('error', ignore);
-      end();
+      client.release(true);
     },
   };
 }
 
-export async function connectPooledListener(pool: Pick<Pool, 'connect'>): Promise<ListenerConnection> {
-  const client = await pool.connect();
-  return wrapClient(client, () => client.release(true));
+interface SharedConnection {
+  opened: Promise<ListenerConnection>;
+  members: Set<Member>;
+  lastQuery: Promise<void>;
+  lost: Error | null;
+  ended: boolean;
 }
 
-/** For a process with no pool to listen from, such as the worker. `createClient` runs once per connect, since a pg Client cannot reconnect. */
-export async function connectClientListener(
-  createClient: () => ListenerClient & Pick<Client, 'connect' | 'end'>,
-): Promise<ListenerConnection> {
-  const client = createClient();
-  try {
-    await client.connect();
-  } catch (err) {
-    client.on('error', ignore);
-    client.end().catch(ignore);
-    throw err;
+interface Member {
+  onNotification: (message: Notification) => void;
+  onError: (err: Error) => void;
+}
+
+/**
+ * Gives every caller a ListenerConnection of its own that runs on one database connection. That connection opens for
+ * the first caller and ends when the last one closes. A LISTEN stays in place until then, so a caller also gets
+ * notifications of channels that others listen on.
+ */
+export class SharedListener {
+  private current: SharedConnection | null = null;
+
+  constructor(private readonly open: () => Promise<ListenerConnection>) {}
+
+  async connect(): Promise<ListenerConnection> {
+    const shared = (this.current ??= this.start());
+    const member: Member = { onNotification: ignore, onError: ignore };
+    shared.members.add(member);
+    const connection = await shared.opened;
+    return {
+      query: (sql) => {
+        // pg wants one query at a time on a client.
+        const query = shared.lastQuery.then(async () => {
+          if (shared.lost) throw shared.lost;
+          await withTimeLimit(connection.query(sql));
+        });
+        // A connection can go silent without an error event. Only an unanswered query shows it, so all callers reconnect.
+        shared.lastQuery = query.catch((err: unknown) => this.lose(shared, err instanceof Error ? err : new Error(String(err))));
+        return query;
+      },
+      onNotification: (listener) => {
+        member.onNotification = listener;
+      },
+      onError: (listener) => {
+        member.onError = listener;
+      },
+      close: () => {
+        shared.members.delete(member);
+        if (shared.members.size === 0) this.end(shared);
+      },
+    };
   }
-  return wrapClient(client, () => {
-    client.end().catch(ignore);
-  });
+
+  close(): void {
+    if (this.current) this.end(this.current);
+  }
+
+  private start(): SharedConnection {
+    const shared: SharedConnection = {
+      opened: this.open(),
+      members: new Set(),
+      lastQuery: Promise.resolve(),
+      lost: null,
+      ended: false,
+    };
+    shared.opened.then(
+      (connection) => {
+        connection.onNotification((message) => {
+          for (const member of [...shared.members]) member.onNotification(message);
+        });
+        connection.onError((err) => this.lose(shared, err));
+      },
+      () => this.forget(shared),
+    );
+    return shared;
+  }
+
+  private lose(shared: SharedConnection, err: Error): void {
+    this.forget(shared);
+    if (shared.lost) return;
+    shared.lost = err;
+    for (const member of [...shared.members]) member.onError(err);
+  }
+
+  /** The next connect() opens a new connection. */
+  private forget(shared: SharedConnection): void {
+    if (this.current === shared) this.current = null;
+  }
+
+  private end(shared: SharedConnection): void {
+    this.forget(shared);
+    if (shared.ended) return;
+    shared.ended = true;
+    shared.opened.then((connection) => connection.close(), ignore);
+  }
 }
 
-/** Holds one LISTEN connection on `channels` until `signal` aborts, reconnecting with backoff whenever it is lost. */
+/** Listens on `channels` until `signal` aborts, reconnecting with backoff whenever the connection is lost. */
 export function listenWithReconnect(options: PgListenerOptions): PgListener {
   const { signal } = options;
   let resolveFirst!: () => void;

@@ -99,7 +99,7 @@ mockModule<typeof DatabaseMiddleware>('@/middleware/database-middleware', (real)
 
 mockModule<typeof DatabaseClient>('@/lib/clients/database-client', (real) => ({
   ...real,
-  databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => db.pool }) },
+  databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => db.pool, listen: () => connectPooledListener(db.pool as never) }) },
 }));
 mockModule<typeof DatabaseConfig>('@/lib/config/database-config', (real) => ({
   ...real,
