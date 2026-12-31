@@ -16,6 +16,18 @@ interface ZFSEntityCellProps {
   state?: ZfsDeviceState | null;
 }
 
+const DISK_NAME_END_LENGTH = 16;
+
+/** Cut in the middle when it does not fit, because disks of one model differ only in the serial number at the end. */
+function DiskName({ name }: Readonly<{ name: string }>) {
+  return (
+    <span title={name} className="flex min-w-0 text-sm">
+      <span className="truncate">{name.slice(0, -DISK_NAME_END_LENGTH)}</span>
+      <span className="shrink-0">{name.slice(-DISK_NAME_END_LENGTH)}</span>
+    </span>
+  );
+}
+
 /**
  * Name cell for ZFS table rows. Renders an optional expand
  * chevron, the entity name (bold for hosts/pools), an optional chip badge,
@@ -50,7 +62,11 @@ const ZFSEntityCell = memo(function ZFSEntityCell({
       {entityType === 'host' && <Server size={18} />}
       <div className={cn('flex flex-1 items-center gap-x-2 gap-y-1 min-w-0', state?.tone !== 'ok' && 'flex-wrap')}>
         <div className="flex items-center gap-2 min-w-0">
-          <span className={cn('truncate', isBold ? 'font-bold' : 'text-sm', entityType === 'group' && 'text-muted-foreground')}>{name}</span>
+          {entityType === 'disk' ? (
+            <DiskName name={name} />
+          ) : (
+            <span title={name} className={cn('truncate', isBold ? 'font-bold' : 'text-sm', entityType === 'group' && 'text-muted-foreground')}>{name}</span>
+          )}
           {badge?.tooltip ? (
             <Tooltip>
               <TooltipTrigger render={chipEl!} />
