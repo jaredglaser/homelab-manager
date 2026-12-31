@@ -38,12 +38,14 @@ const envFileCheck = { sentHashes: ['abc'], hasValues: true };
 describe('AgentClient', () => {
   let client: AgentClient;
   let fetchMock: ReturnType<typeof mock>;
+  let signer: ReturnType<typeof mock<() => Promise<string>>>;
 
   beforeEach(() => {
     fetchMock = mock();
+    signer = mock(async () => 'mock-jwt');
     client = new AgentClient({
       agentUrl: 'http://agent:9090',
-      signer: async () => 'mock-jwt',
+      signer,
       timeoutMs: 5000,
       fetchFn: fetchMock as unknown as typeof fetch,
       caCertPem: null,
@@ -1458,7 +1460,7 @@ describe('AgentClient', () => {
       expect(errorSpy.mock.calls[0][0]).toContain(problem);
     });
 
-    it.each(Object.entries(CALLS))('%s ends when its own time limit passes', async (_name, { reply, limitMs }) => {
+    it.each(Object.entries(CALLS))('%s ends when its own time limit passes, with the idle limit of Bun off', async (_name, { reply, limitMs }) => {
       const limit = new AbortController();
       const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
       fetchMock.mockImplementation((_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
@@ -1470,6 +1472,7 @@ describe('AgentClient', () => {
       try {
         expect(await reply().catch((err: unknown) => err)).toMatchObject({ wasTimeout: true });
         expect(timeoutSpy.mock.calls).toEqual([[limitMs]]);
+        expect(fetchMock.mock.calls[0][1]).toMatchObject({ timeout: false });
         expect(fetchMock).toHaveBeenCalledTimes(1);
       } finally {
         timeoutSpy.mockRestore();
@@ -1570,6 +1573,49 @@ describe('AgentClient', () => {
 
           expect([name, thrown]).toMatchObject([name, { message: 'Agent request failed: no connection', wasUnreachable: true }]);
           expect(fetchMock).toHaveBeenCalledTimes(3);
+        }
+      });
+
+      it('signs a new token for every try', async () => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockClear();
+          for (const token of ['first', 'second', 'third']) signer.mockResolvedValueOnce(token);
+          await failureOf(reply, failing('ECONNREFUSED', 'no connection'));
+
+          const sent = fetchMock.mock.calls.map(([, init]) => (init as { headers: Record<string, string> }).headers.Authorization);
+          expect([name, sent]).toEqual([name, ['Bearer first', 'Bearer second', 'Bearer third']]);
+        }
+      });
+
+      const refuseToken = async () => agentResponse('Unauthorized', { status: 401 });
+
+      it('sends every call once more with a new token when the agent refuses the first one', async () => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockReset();
+          for (const token of ['expired', 'new']) signer.mockResolvedValueOnce(token);
+          fetchMock.mockImplementationOnce(refuseToken);
+          await failureOf(reply, async () => agentResponse('{}', { status: 409 }));
+
+          const sent = fetchMock.mock.calls.map(([, init]) => (init as { headers: Record<string, string> }).headers.Authorization);
+          expect([name, sent]).toEqual([name, ['Bearer expired', 'Bearer new']]);
+        }
+      });
+
+      it('fails every call after the second refused token, without a wait', async () => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockClear();
+
+          expect([name, await failureOf(reply, refuseToken)]).toMatchObject([name, { message: 'Agent returned 401: Unauthorized', statusCode: 401 }]);
+          expect(fetchMock).toHaveBeenCalledTimes(2);
+        }
+        expect(timers.delays).toEqual([]);
+      });
+
+      it('sends a call once when a 401 did not come from the agent', async () => {
+        for (const { reply } of Object.values(CALLS)) {
+          fetchMock.mockClear();
+          await failureOf(reply, async () => new Response('Unauthorized', { status: 401 }));
+          expect(fetchMock).toHaveBeenCalledTimes(1);
         }
       });
 
