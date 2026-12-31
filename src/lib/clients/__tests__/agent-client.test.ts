@@ -4,7 +4,7 @@ import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { AgentDeployResponse } from '@/lib/deploy/types';
 import { agentResponse } from '@/lib/test/agent-response';
-import { truncateDeployMessage } from '@/lib/stacks/deploy-outcome-toast';
+import { failedDeployReason } from '@/lib/stacks/deploy-outcome-toast';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
 function chunkedBody(chunks: Array<Uint8Array | Error>): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
@@ -1181,7 +1181,7 @@ describe('AgentClient', () => {
 
       const thrown = await failureOf(() => client.deploy(deployPayload));
 
-      expect(truncateDeployMessage(thrown.message, 'failed')).toBe(thrown.message);
+      expect(failedDeployReason(thrown.message, 'nas01')).toBe(thrown.message);
     });
 
     it('reads a JSON error envelope as not the agent, whatever its body says', async () => {
@@ -1639,7 +1639,7 @@ describe('AgentClient', () => {
     });
 
     it.each([UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, BROKEN_AGENT_ACTION_CONNECTION_MESSAGE])('fits the deploy toast whole: %s', (message) => {
-      expect(truncateDeployMessage(message, 'failed')).toBe(message);
+      expect(failedDeployReason(message, 'nas01')).toBe(message);
     });
   });
 

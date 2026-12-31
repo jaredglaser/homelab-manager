@@ -29,16 +29,84 @@ function stripControlCharacters(line: string): string {
     .join('');
 }
 
+const HTML_TAG = /<\/?(?:!doctype|html|head|title|meta|style|body|center|div|h[1-6]|hr|br|p|pre|span|a)\b[^>]*>/gi;
+const FULL_DOCKER_ID = /\b([0-9a-f]{12})[0-9a-f]{52}\b/g;
+const HAS_LETTER = /\p{L}/u;
+
+const IMAGE_BUILD_STEP = /^\s*Image (\S+) (Building|Built)\s*$/;
+
+const INTERRUPTED_PULL = /^\s*Image \S+ Interrupted\s*$/;
+
+const USED_PORT_ERRORS = [
+  // Another container has the port.
+  /Bind for \S*:(\d+) failed: port is already allocated/,
+  // A program outside Docker has it. The first wording is Docker 28 and later, the second comes from older versions.
+  /failed to bind host port (?:for )?(?:\[[^\]]*\]|[\d.]*):(\d+)\b.*address already in use/,
+  /listen (?:tcp|udp|sctp)[46]? (?:\[[^\]]*\]|[\d.]*):(\d+)\b.*address already in use/,
+];
+
+export const NO_READABLE_OUTPUT_REASON = 'Open this deploy in the history to see its output.';
+
+function buildRefusedReason(host: string): string {
+  return `Homelab Manager can't build images. Build it on ${host} yourself, then use its name with image: instead of build: in the compose file.`;
+}
+
+function usedPortReason(port: string, host: string): string {
+  return `Port ${port} is already in use on ${host}. Choose another port in the compose file, or stop what uses it, then deploy again.`;
+}
+
+/** The first line of a deploy message without control characters, at most MAX_MESSAGE_LENGTH characters. For a failed deploy use {@link failedDeployReason}. */
+export function truncateDeployMessage(message: string): string {
+  return headOf(stripControlCharacters(message.split(/\r\n?|\n/)[0] ?? ''));
+}
+
 /**
- * Summarises a deploy message on one line of at most MAX_MESSAGE_LENGTH chars. A failed run shows the last line that has text
- * once ANSI escapes and control characters are gone, keeping its end (daemon errors put the cause last) behind
- * "...". Any other outcome shows the first line, keeping its start. Neither cut splits a UTF-16 surrogate pair.
+ * One line that says why a deploy failed: our own text for an image that could not be built and for a used port, otherwise
+ * the last error of Docker, or the last line a person can read when there is none. The server shortens the message for the live
+ * update and the browser calls this again on the result, so a reason has to come back unchanged.
  */
-export function truncateDeployMessage(message: string, status?: DeployStatus): string {
-  const lines = message.split(/\r\n?|\n/);
-  if (status !== 'failed') return headOf(stripControlCharacters(lines[0] ?? ''));
-  const cleaned = lines.map((line) => stripControlCharacters(line.replace(ANSI_ESCAPE, '')));
-  return tailOf(cleaned.filter((line) => line.trim() !== '').at(-1) ?? '');
+export function failedDeployReason(message: string, host: string): string {
+  const lines = message.split(/\r\n?|\n/).map((line) => stripControlCharacters(line.replace(ANSI_ESCAPE, '')));
+  if (hasUnfinishedImageBuild(lines)) return buildRefusedReason(host);
+
+  const reason = lastError(withoutInterruptedPulls(lines).map(readableText).filter((line) => HAS_LETTER.test(line)));
+  if (reason === undefined) return NO_READABLE_OUTPUT_REASON;
+  const port = USED_PORT_ERRORS.map((pattern) => pattern.exec(reason)?.[1]).find((match) => match !== undefined);
+  return port === undefined ? tailOf(reason) : usedPortReason(port, host);
+}
+
+/**
+ * The socket proxy in front of Docker refuses builds, and the error that ends up in the output depends on how far the build
+ * got. So this looks for a build that Compose started and never reported as built, not for one error text.
+ */
+function hasUnfinishedImageBuild(lines: string[]): boolean {
+  const unfinished = new Set<string>();
+  for (const line of lines) {
+    const [, image, step] = IMAGE_BUILD_STEP.exec(line) ?? [];
+    if (step === 'Building') unfinished.add(image);
+    if (step === 'Built') unfinished.delete(image);
+  }
+  return unfinished.size > 0;
+}
+
+/**
+ * When one image cannot be pulled, Compose interrupts the other pulls and ends its output with "No such image" for each of
+ * them. Nothing is known to be wrong with those images, so these lines must not hide the error of the one that failed.
+ */
+function withoutInterruptedPulls(lines: string[]): string[] {
+  if (!lines.some((line) => INTERRUPTED_PULL.test(line))) return lines;
+  return lines.filter((line) => !line.includes('No such image: '));
+}
+
+/** An error of Docker can go on over several lines, and its last line alone can be a single word such as "denied". */
+function lastError(lines: string[]): string | undefined {
+  const start = lines.map((line) => line.startsWith('Error response from daemon:')).lastIndexOf(true);
+  if (start === -1) return lines.at(-1);
+  return lines.slice(start).reduce((error, line) => (error.endsWith(line) ? error : `${error} ${line}`));
+}
+
+function readableText(line: string): string {
+  return line.replace(HTML_TAG, ' ').replace(FULL_DOCKER_ID, '$1').replace(/\s+/g, ' ').trim();
 }
 
 function headOf(text: string): string {
@@ -51,10 +119,11 @@ function headOf(text: string): string {
 
 function tailOf(text: string): string {
   if (text.length <= MAX_MESSAGE_LENGTH) return text;
-  let start = text.length - (MAX_MESSAGE_LENGTH - 3);
+  const start = text.length - (MAX_MESSAGE_LENGTH - 3);
+  const nextWord = text.indexOf(' ', start - 1) + 1;
+  if (nextWord > 0) return `...${text.slice(nextWord)}`;
   const boundary = text.charCodeAt(start);
-  if (boundary >= 0xdc00 && boundary <= 0xdfff) start += 1;
-  return `...${text.slice(start)}`;
+  return `...${text.slice(boundary >= 0xdc00 && boundary <= 0xdfff ? start + 1 : start)}`;
 }
 
 function deployNoun(action: DeployAction, trigger: DeployTrigger): string {
@@ -92,8 +161,9 @@ export function formatDeployOutcome(evt: DeployOutcomeEvent): DeployOutcomeToast
     return { message: `${base} succeeded`, severity: 'success' };
   }
 
-  const detail = evt.message ? `: ${truncateDeployMessage(evt.message, evt.status)}` : '';
-  return { message: `${base} failed${detail}`, severity: 'error' };
+  if (!evt.message) return { message: `${base} failed`, severity: 'error' };
+  const reason = failedDeployReason(evt.message, evt.host);
+  return { message: `${base} failed${reason === NO_READABLE_OUTPUT_REASON ? '.' : ':'} ${reason}`, severity: 'error' };
 }
 
 /**
@@ -104,14 +174,18 @@ export function formatDeployOutcome(evt: DeployOutcomeEvent): DeployOutcomeToast
 export function formatDriftResolutionOutcome(
   host: string,
   stack: string,
-  result: Pick<StackDriftResolutionResult, 'recoveryCommitSha' | 'deployStatus'>,
+  result: Pick<StackDriftResolutionResult, 'recoveryCommitSha' | 'deployStatus' | 'deployLogs'>,
 ): DeployOutcomeToast {
   const archived = result.recoveryCommitSha
-    ? `. Host copy archived in ${result.recoveryCommitSha.slice(0, 7)}.`
+    ? `Host copy archived in ${result.recoveryCommitSha.slice(0, 7)}.`
     : '';
+  const withArchive = (message: string) => {
+    if (!archived) return message;
+    return `${message}${message.endsWith('.') ? '' : '.'} ${archived}`;
+  };
 
   if (!result.deployStatus) {
-    return { message: `Resolved drift for ${host}/${stack}${archived}`, severity: 'success' };
+    return { message: withArchive(`Resolved drift for ${host}/${stack}`), severity: 'success' };
   }
 
   const outcome = formatDeployOutcome({
@@ -120,11 +194,12 @@ export function formatDriftResolutionOutcome(
     action: 'deploy',
     status: result.deployStatus,
     trigger: 'ui',
+    message: result.deployLogs,
   });
   if (!outcome) {
-    return { message: `Drift resolution for ${host}/${stack} is still deploying${archived}`, severity: 'info' };
+    return { message: withArchive(`Drift resolution for ${host}/${stack} is still deploying`), severity: 'info' };
   }
-  return { message: `${outcome.message}${archived}`, severity: outcome.severity };
+  return { message: withArchive(outcome.message), severity: outcome.severity };
 }
 
 export interface DeployToastGate {
