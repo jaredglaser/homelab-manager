@@ -7,6 +7,12 @@
    color scheme via the data-color-scheme attribute, set before first paint by
    the inline script in __root.tsx and toggled at runtime by useColorMode. */
 @custom-variant dark (&:where([data-color-scheme="dark"], [data-color-scheme="dark"] *));
+/* A phone, upright or sideways, also with its keyboard open. Keep in sync with useIsPhone. */
+@custom-variant phone (@media (width < 40rem) or (height < 30rem));
+/* An upright phone with room for parts that stay on the screen while the page scrolls. */
+@custom-variant phone-tall (@media (22.5rem <= width < 40rem) and (height >= 30rem));
+/* A sideways phone with its keyboard open: only a few lines fit, so nothing stays on the screen. */
+@custom-variant phone-short (@media (height < 15rem));
 
 html {
   scrollbar-gutter: auto;

@@ -4,7 +4,8 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { createRef } from 'react';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormProvider, useForm } from 'react-hook-form';
 import type { saveComposeFile } from '@/data/stacks/functions';
@@ -78,7 +79,7 @@ async function renderComposeEditor(props?: Partial<{ stackName: string; content:
   const { default: ComposeEditor } = await import('../ComposeEditor');
   const stackName = props?.stackName ?? 'test-stack';
   const content = props?.content ?? 'image: nginx:latest';
-  const result = render(<ComposeEditor stackName={stackName} _saveCompose={saveComposeStub} />, {
+  const result = render(<ComposeEditor stackName={stackName} pageRef={createRef()} _saveCompose={saveComposeStub} />, {
     wrapper: createWrapper(content),
   });
   // Wait for monaco-setup dynamic import to resolve and Editor to render
@@ -120,7 +121,6 @@ describe('ComposeEditor component', () => {
   });
 
   it('shows "Unsaved changes" when editor content differs from original', async () => {
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     expect(screen.queryByText('Unsaved changes')).toBeNull();
 
@@ -131,7 +131,6 @@ describe('ComposeEditor component', () => {
   it('shows a viewer Save & Commit disabled with the role reason on a dirty draft, and a click saves nothing', async () => {
     seedSession('viewer');
     mockSaveCompose.mockClear();
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     act(() => { mockEditorOnChange?.('image: redis'); });
     await waitFor(() => expect(screen.getByText('Unsaved changes')).toBeDefined());
@@ -147,7 +146,6 @@ describe('ComposeEditor component', () => {
   it('lets an operator save a dirty draft', async () => {
     seedSession('operator');
     mockSaveCompose.mockClear();
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     act(() => { mockEditorOnChange?.('image: redis'); });
     const saveButton = screen.getByRole('button', { name: /save & commit/i });
@@ -157,7 +155,6 @@ describe('ComposeEditor component', () => {
   });
 
   it('enables save button when content is dirty', async () => {
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     const saveButton = screen.getByRole('button', { name: /save & commit/i });
     expect((saveButton as HTMLButtonElement).disabled).toBe(true);
@@ -167,7 +164,6 @@ describe('ComposeEditor component', () => {
   });
 
   it('treats an undefined editor change as empty content', async () => {
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     act(() => { mockEditorOnChange?.(undefined); });
     await waitFor(() => expect((screen.getByTestId('mock-editor') as HTMLTextAreaElement).value).toBe(''));
@@ -175,7 +171,6 @@ describe('ComposeEditor component', () => {
 
   it('refuses to save an emptied compose file and says why', async () => {
     mockSaveCompose.mockClear();
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     const saveButton = screen.getByRole<HTMLButtonElement>('button', { name: /save & commit/i });
 
@@ -202,7 +197,6 @@ describe('ComposeEditor component', () => {
     const toastSpy = spyOn(toast, 'error').mockImplementation(() => '');
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     mockSaveCompose.mockImplementationOnce(() => Promise.reject(refusal));
-    const { act } = await import('@testing-library/react');
     await renderComposeEditor({ content: 'image: nginx' });
     act(() => { mockEditorOnChange?.('image: redis'); });
     const saveButton = screen.getByRole<HTMLButtonElement>('button', { name: /save & commit/i });
@@ -215,16 +209,21 @@ describe('ComposeEditor component', () => {
     errorSpy.mockRestore();
   });
 
-  it('handleEditorMount stores the editor instance without error', async () => {
+  it('gives a phone the height of the text', async () => {
+    let onTextSize = () => {};
+    let textHeight = 900;
+    const fakeEditor = { getContentHeight: () => textHeight, onDidContentSizeChange: (listener: () => void) => { onTextSize = listener; } };
     await renderComposeEditor();
-    expect(mockEditorOnMount).toBeDefined();
-    const fakeEditor = { getModel: () => null };
-    expect(() => { mockEditorOnMount?.(fakeEditor); }).not.toThrow();
+    act(() => { mockEditorOnMount?.(fakeEditor); });
+    const box = screen.getByTestId('mock-editor').parentElement;
+    expect(box?.style.getPropertyValue('--text-height')).toBe('900px');
+    textHeight = 1200;
+    onTextSize();
+    expect(box?.style.getPropertyValue('--text-height')).toBe('1200px');
   });
 
   it('triggers save mutation and invalidates queries on success', async () => {
     mockSaveCompose.mockClear();
-    const { act } = await import('@testing-library/react');
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = mock(() => Promise.resolve());
@@ -234,7 +233,7 @@ describe('ComposeEditor component', () => {
     render(
       <QueryClientProvider client={queryClient}>
         <FormHarness defaultCompose="image: nginx">
-          <ComposeEditor stackName="test-stack" _saveCompose={saveComposeStub} />
+          <ComposeEditor stackName="test-stack" pageRef={createRef()} _saveCompose={saveComposeStub} />
         </FormHarness>
       </QueryClientProvider>,
     );
@@ -255,7 +254,6 @@ describe('ComposeEditor component', () => {
   });
 
   it('keeps edits made during a pending save dirty', async () => {
-    const { act } = await import('@testing-library/react');
     let resolveSave!: (v: { commitSha: string }) => void;
     const deferredSave = mock(() => new Promise<{ commitSha: string }>((res) => { resolveSave = res; }));
     const deferredStub = deferredSave as unknown as typeof saveComposeFile;
@@ -265,7 +263,7 @@ describe('ComposeEditor component', () => {
     render(
       <QueryClientProvider client={queryClient}>
         <FormHarness defaultCompose="image: nginx">
-          <ComposeEditor stackName="test-stack" _saveCompose={deferredStub} />
+          <ComposeEditor stackName="test-stack" pageRef={createRef()} _saveCompose={deferredStub} />
         </FormHarness>
       </QueryClientProvider>,
     );

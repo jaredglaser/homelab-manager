@@ -128,6 +128,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const { statusMap, deployVersion } = useStackStatusContext()
   const { showToast } = useToast()
 
+  const pageRef = useRef<HTMLDivElement>(null)
   const [panel, setPanel] = useState<Panel>('compose')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
@@ -450,7 +451,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
 
   return (
     <FormProvider {...form}>
-      <div className="flex flex-col h-full">
+      <div ref={pageRef} className="flex h-full flex-col phone:block phone:overflow-y-auto phone:scroll-pt-24 phone-tall:scroll-pt-34 phone-short:scroll-pt-0 phone-tall:scroll-pb-32">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3">
@@ -483,7 +484,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         )}
 
         {/* Tab bar */}
-        <div className="border-b border-border">
+        <div className="border-b border-border phone-tall:sticky phone-tall:top-0 phone-tall:z-20 phone-tall:h-10 phone-tall:bg-background">
           <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
             <TabsList className="max-sm:*:ring-inset">
               <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
@@ -503,10 +504,10 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         </div>
 
         {/* Tab content, scrollable */}
-        <div className="flex-1 overflow-y-auto themed-scrollbar">
+        <div className="flex-1 overflow-y-auto themed-scrollbar phone:overflow-visible">
           <div className="flex flex-col gap-4 py-4">
             {panel === 'compose' && (
-              <ComposeEditorLoader stackName={stackName} />
+              <ComposeEditorLoader stackName={stackName} pageRef={pageRef} />
             )}
             {panel === 'secrets' && (
               <VariablesPanel stackName={stackName} composeVariables={composeVars} envNames={detail.envNames} />
@@ -555,7 +556,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         </div>
 
         {/* Sticky Action Bar */}
-        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1">
+        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1 phone-tall:sticky phone-tall:bottom-0 phone-tall:z-10">
           <StackActionBar
             onDeploy={handleDeploy}
             onUpdate={handleUpdate}

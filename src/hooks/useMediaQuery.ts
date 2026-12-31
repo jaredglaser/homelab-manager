@@ -43,6 +43,11 @@ export function useIsCompactNav(): boolean {
   return useMediaQuery(`(max-width: ${NAV_BREAKPOINT - 1}px)`);
 }
 
+/** The `phone:` variant of App.css: a phone upright or sideways, also with its keyboard open. */
+export function useIsPhone(): boolean {
+  return useMediaQuery('(width < 40rem) or (height < 30rem)');
+}
+
 /**
  * True when the primary input is touch. Drives tap-to-open on menus that
  * otherwise open on hover, which a touch device can never satisfy.

@@ -45,8 +45,9 @@ export const Route = createRootRoute({
         content: 'same-origin',
       },
       {
+        // resizes-content makes an open keyboard shrink the page. By default the keyboard covers its lower half.
         name: 'viewport',
-        content: 'initial-scale=1, width=device-width, viewport-fit=cover',
+        content: 'initial-scale=1, width=device-width, viewport-fit=cover, interactive-widget=resizes-content',
       },
       {
         title: 'Homelab Manager',

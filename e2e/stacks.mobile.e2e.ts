@@ -149,3 +149,89 @@ test.describe('at 375 px', () => {
     }
   });
 });
+
+const STACK_WITH_LONG_FILE = {
+  name: 'plex', host: 'nas01', syncStatus: 'synced', deployMode: 'manual', lastDeployCommitSha: 'a1b2c3d', currentCommitSha: 'a1b2c3d', variableNames: [], envNames: [], icon: null,
+  composeContent: ['services:', ...Array.from({ length: 100 }, (_, i) => `  service${i}: { image: "nginx" }`)].join('\n'),
+};
+const DRIFT = {
+  items: [{ kind: 'content', host: 'nas01', stack: 'plex', repoComposeHash: 'a', agentComposeHash: 'b', latestDeployStatus: 'succeeded' }],
+  summary: { ghost: 0, untracked: 0, content: 1 }, scanErrors: [], hostAnomalies: [],
+};
+
+async function openLongFileWithWarning(page: Page) {
+  await overrideServerFn(page, 'getStackDetail', STACK_WITH_LONG_FILE);
+  await overrideServerFn(page, 'scanDrift', DRIFT);
+  await page.goto('/stacks/plex');
+  await expect(page.getByText('service1:')).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Adopt host version' })).toBeVisible();
+}
+
+async function swipeUp(page: Page, x: number, from: number, distance: number) {
+  const touch = await page.context().newCDPSession(page);
+  const steps = 10;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
+  for (let step = 1; step <= steps; step++) {
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: from - (distance * step) / steps }] });
+  }
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+/** The height in which a finger would hit the text of the editor and nothing on top of it. */
+const visibleEditorHeight = (page: Page) => page.locator('.monaco-editor').first().evaluate((el) => {
+  const { left, width } = el.getBoundingClientRect();
+  return Array.from({ length: innerHeight }, (_, y) => document.elementFromPoint(left + width / 2, y)).filter((hit) => hit && el.contains(hit)).length;
+});
+
+for (const { width, height, atLeast } of [
+  { width: 360, height: 640, atLeast: 240 },
+  { width: 390, height: 844, atLeast: 400 },
+  { width: 640, height: 360, atLeast: 120 },
+  { width: 844, height: 390, atLeast: 120 },
+]) {
+  test.describe(`a long compose file with a drift warning at ${width} x ${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('swipes on the page and on the text make room for the editor', async ({ page }) => {
+      await openLongFileWithWarning(page);
+      const title = page.getByText('docker-compose.yml');
+      await swipeUp(page, 100, (await boxes(title))[0].top, height * 0.3);
+      await expect.poll(() => visibleEditorHeight(page)).toBeGreaterThan(40);
+      const [editor] = await boxes(page.locator('.monaco-editor').first());
+      for (let swipe = 0; swipe < 3; swipe++) await swipeUp(page, width / 2, Math.max(editor.top, height * 0.6), height * 0.3);
+      await expect.poll(() => visibleEditorHeight(page)).toBeGreaterThanOrEqual(atLeast);
+      await expect(page.getByRole('button', { name: 'Save & Commit' })).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Adopt host version' })).not.toBeInViewport();
+    });
+  });
+}
+
+test.describe('typing in a long compose file', () => {
+  test.use({ viewport: { width: 360, height: 640 } });
+
+  test('changes the tapped line, and the cursor stays above the keyboard', async ({ page }) => {
+    await openLongFileWithWarning(page);
+    const line = page.locator('.view-line', { hasText: 'service60:' });
+    await line.evaluate((el) => { el.scrollIntoView({ block: 'center' }); });
+    await line.tap();
+    // An open keyboard makes the viewport this much smaller, because the viewport meta tag says resizes-content.
+    await page.setViewportSize({ width: 360, height: 350 });
+    const cursor = page.locator('.monaco-editor .cursor').first();
+    await expect(cursor).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('End');
+    for (let i = 0; i < 12; i++) await page.keyboard.press('Enter', { delay: 30 });
+    await page.keyboard.type('# note', { delay: 30 });
+    await expect(page.locator('.view-line', { hasText: '# note' })).toBeInViewport({ ratio: 1 });
+    await expect(cursor).toBeInViewport({ ratio: 1 });
+    expect(await visibleEditorHeight(page)).toBeGreaterThan(100);
+    const order = await page.locator('.view-line').evaluateAll((lines) => lines
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .map((el) => el.textContent.trim()).filter(Boolean));
+    expect(order[order.findIndex((text) => text.includes('note')) - 1]).toContain('service60:');
+  });
+});
+
+test('the page asks for an open keyboard to make it smaller', async ({ page }) => {
+  await page.goto('/stacks');
+  await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /interactive-widget=resizes-content/);
+});
