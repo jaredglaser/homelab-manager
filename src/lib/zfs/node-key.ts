@@ -1,4 +1,7 @@
-import { utils } from 'ssh2';
+import ssh2 from 'ssh2';
+
+// `bun dev` runs the server under Node, which cannot import `utils` from ssh2 by name.
+const { utils } = ssh2;
 
 export interface Ed25519KeyPair {
   privateKey: string;
