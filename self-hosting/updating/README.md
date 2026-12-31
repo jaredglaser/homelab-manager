@@ -1,6 +1,6 @@
 # Updating Homelab Manager
 
-These versions have their own steps. Follow that page instead of the steps below:
+If your update is in this list, follow its page instead of the steps below:
 
 - [From 0.3 to 0.4](0.3-to-0.4.md)
 
