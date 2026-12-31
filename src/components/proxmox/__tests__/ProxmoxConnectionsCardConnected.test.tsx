@@ -135,4 +135,46 @@ describe('ProxmoxConnectionsCard', () => {
       errorSpy.mockRestore()
     }
   })
+
+  const press = async (user: ReturnType<typeof setupUser>, action: 'Save' | 'Remove') => {
+    if (action === 'Save') return await editAndSave(user)
+    await user.click(await screen.findByRole('button', { name: 'Remove homelab' }))
+    const dialog = screen.getByRole('alertdialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    return dialog
+  }
+
+  it.each(['Save', 'Remove'] as const)('shows a failed %s while the list is still reloading', async (action) => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined)
+    saveAnswer = () => Promise.reject(new Error('boom'))
+    removeAnswer = () => Promise.reject(new Error('boom'))
+    const reload = Promise.withResolvers<ProxmoxConnectionSummary[]>()
+    list.mockResolvedValueOnce([saved]).mockReturnValueOnce(reload.promise)
+    try {
+      renderCard()
+      const dialog = await press(setupUser(), action)
+
+      expect(await within(dialog).findByRole('alert')).toBeDefined()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(queryClient.isFetching()).toBe(1)
+    } finally {
+      await act(async () => { reload.resolve([saved]); await reload.promise })
+      errorSpy.mockRestore()
+    }
+  })
+
+  it.each(['Save', 'Remove'] as const)('keeps the dialog open after a %s that worked until the list is reloaded', async (action) => {
+    const reload = Promise.withResolvers<ProxmoxConnectionSummary[]>()
+    list.mockResolvedValueOnce([saved]).mockReturnValueOnce(reload.promise)
+    renderCard()
+    const dialog = await press(setupUser(), action)
+
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    expect(dialog.isConnected).toBe(true)
+    expect(within(dialog).getByRole('button', { name: action }).querySelector('[data-slot="spinner"]')).not.toBeNull()
+
+    await act(async () => { reload.resolve([]); await reload.promise })
+    await waitFor(() => expect(dialog.isConnected).toBe(false))
+    expect(screen.queryByText('homelab')).toBeNull()
+  })
 })

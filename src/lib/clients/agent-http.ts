@@ -120,12 +120,17 @@ export function isMissingPinError(err: unknown): boolean {
 }
 
 /** Bun sets `code` on the error that fetch throws. Node, which runs the server under `bun dev`, sets it on that error's `cause`. */
-function fetchErrorCode(err: unknown): { code?: unknown; syscall?: unknown } {
+function fetchErrorCode(err: unknown): { code?: string; syscall?: string } {
   const cause = err instanceof Error ? err.cause : undefined;
-  return [err, cause].find((e) => e instanceof Error && 'code' in e) ?? {};
+  const found = [err, cause].find((e): e is Error & { code: unknown; syscall?: unknown } => e instanceof Error && 'code' in e);
+  if (found === undefined) return {};
+  return {
+    code: typeof found.code === 'string' ? found.code : undefined,
+    syscall: typeof found.syscall === 'string' ? found.syscall : undefined,
+  };
 }
 
-const CERTIFICATE_REJECTION_CODES: ReadonlySet<unknown> = new Set([
+const CERTIFICATE_REJECTION_CODES: ReadonlySet<string> = new Set([
   'DEPTH_ZERO_SELF_SIGNED_CERT',
   'SELF_SIGNED_CERT_IN_CHAIN',
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
@@ -140,7 +145,8 @@ const CERTIFICATE_REJECTION_CODES: ReadonlySet<unknown> = new Set([
 
 /** True when TLS verification refused the certificate the agent presented, read off the error's code and never its message. */
 export function isCertificateRejectionError(err: unknown): boolean {
-  return CERTIFICATE_REJECTION_CODES.has(fetchErrorCode(err).code);
+  const { code } = fetchErrorCode(err);
+  return code !== undefined && CERTIFICATE_REJECTION_CODES.has(code);
 }
 
 /** True when the server on a TLS port did not speak TLS, which is how an agent without a certificate answers. */
@@ -149,7 +155,7 @@ export function isTlsHandshakeError(err: unknown): boolean {
   return code === 'EPROTO' || code === 'ERR_SSL_WRONG_VERSION_NUMBER';
 }
 
-const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
+const NO_CONNECTION_CODES: ReadonlySet<string> = new Set([
   'ECONNREFUSED',
   'ENOTFOUND',
   'EAI_AGAIN',
@@ -163,7 +169,7 @@ const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
 /** True only when the agent cannot have received anything. Node also reports ETIMEDOUT when an open connection dies, and its syscall is then `read` or `write`. */
 export function isNoConnectionError(err: unknown): boolean {
   const { code, syscall } = fetchErrorCode(err);
-  return NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
+  return code !== undefined && NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
 }
 
 const CERTIFICATE_PROBE_TIMEOUT_MS = 5_000;

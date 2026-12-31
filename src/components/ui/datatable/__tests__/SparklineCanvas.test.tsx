@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, beforeEach, afterEach, type Mock } from 'bun:test';
-import { render, cleanup } from '@testing-library/react';
+import { act, render, cleanup } from '@testing-library/react';
+import { installMotionClock } from '@/lib/test/motion-clock';
 import SparklineCanvas from '../SparklineCanvas';
 
 interface TimeSeriesPoint {
@@ -60,10 +61,8 @@ describe('SparklineCanvas', () => {
   let originalDPR: number;
   let mockCtx: ReturnType<typeof makeMockContext>;
   let mockGradient: ReturnType<typeof makeMockGradient>;
-  let animateSpy: Mock<(...args: unknown[]) => { cancel: Mock<() => void> }>;
-  let animateCalls: Array<{ el: Element; args: unknown[]; cancel: Mock<() => void> }>;
-  let originalAnimate: typeof Element.prototype.animate;
-  let originalGetAnimations: typeof Element.prototype.getAnimations;
+  let clock: ReturnType<typeof installMotionClock>;
+  let originalObserver: typeof IntersectionObserver;
 
   beforeEach(() => {
     setCssColorVars('--chart-cpu', CPU_LINE, CPU_AREA_START, CPU_AREA_END);
@@ -82,28 +81,18 @@ describe('SparklineCanvas', () => {
       return null;
     }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
-    animateCalls = [];
-    animateSpy = mock(function (this: Element, ...args: unknown[]) {
-      const animation = { cancel: mock(() => {}) };
-      animateCalls.push({ el: this, args, cancel: animation.cancel });
-      return animation;
-    }) as unknown as Mock<(...args: unknown[]) => { cancel: Mock<() => void> }>;
-    originalAnimate = Element.prototype.animate;
-    Element.prototype.animate = animateSpy as unknown as typeof Element.prototype.animate;
-    originalGetAnimations = Element.prototype.getAnimations;
-    // Return this element's mocked animations so the cancel-before-restart path is observable
-    Element.prototype.getAnimations = mock(function (this: Element) {
-      return animateCalls.filter((c) => c.el === this) as unknown as Animation[];
-    }) as unknown as typeof Element.prototype.getAnimations;
+    clock = installMotionClock();
+    originalObserver = globalThis.IntersectionObserver;
+    // Without an observer the graph counts as visible.
+    // @ts-expect-error The hook handles a browser without this API.
+    globalThis.IntersectionObserver = undefined;
   });
 
   afterEach(() => {
     cleanup();
+    clock.restore();
+    globalThis.IntersectionObserver = originalObserver;
     HTMLCanvasElement.prototype.getContext = originalGetContext;
-    if (originalAnimate) Element.prototype.animate = originalAnimate;
-    else delete (Element.prototype as { animate?: unknown }).animate;
-    if (originalGetAnimations) Element.prototype.getAnimations = originalGetAnimations;
-    else delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
     Object.defineProperty(window, 'devicePixelRatio', { value: originalDPR, configurable: true });
     clearCssColorVars('--chart-cpu');
   });
@@ -112,9 +101,8 @@ describe('SparklineCanvas', () => {
     return (mockCtx.clearRect as Mock<typeof mockCtx.clearRect>).mock.calls.length;
   }
 
-  function animateCallsFor(container: HTMLElement, selector: string) {
-    const el = container.querySelector(selector);
-    return animateCalls.filter((c) => c.el === el);
+  function lastDot() {
+    return (mockCtx.arc.mock.calls as unknown as number[][]).at(-1)!;
   }
 
   it('renders a canvas element with correct width/height styles', () => {
@@ -161,12 +149,11 @@ describe('SparklineCanvas', () => {
     expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d', { alpha: true });
   });
 
-  it('handles empty data array without drawing paths or starting the slide', () => {
+  it('handles empty data array without drawing paths', () => {
     render(<SparklineCanvas data={[]} color="--chart-cpu" />);
 
     expect(mockCtx.clearRect).toHaveBeenCalled();
     expect(mockCtx.moveTo).not.toHaveBeenCalled();
-    expect(animateSpy).not.toHaveBeenCalled();
   });
 
   it('scales canvas dimensions by device pixel ratio', () => {
@@ -190,141 +177,87 @@ describe('SparklineCanvas', () => {
       { timestamp: now, value: 45 },
     ];
 
-    const { container } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
+    render(<SparklineCanvas data={data} color="--chart-cpu" />);
 
     expect(mockCtx.beginPath).toHaveBeenCalled();
     expect(mockCtx.moveTo).toHaveBeenCalled();
     expect(mockCtx.lineTo).toHaveBeenCalled();
     expect(mockCtx.fill).toHaveBeenCalled();
     expect(mockCtx.stroke).toHaveBeenCalled();
-    // The pulse dot is a DOM element, not canvas-drawn
+  });
+
+  it('draws no end dot when data is empty', () => {
+    render(<SparklineCanvas data={[]} color="--chart-cpu" />);
     expect(mockCtx.arc).not.toHaveBeenCalled();
-
-    const dot = container.querySelector('.sparkline-dot') as HTMLElement | null;
-    expect(dot).not.toBeNull();
-    expect(dot!.style.backgroundColor).toContain('255');
   });
 
-  it('omits the pulse dot when data is empty', () => {
-    const { container } = render(<SparklineCanvas data={[]} color="--chart-cpu" />);
-    expect(container.querySelector('.sparkline-dot')).toBeNull();
-  });
-
-  it('positions the pulse dot at the last data point after a draw', () => {
+  it('draws the end dot at the last data point', () => {
     const now = Date.now();
-    const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
+    render(<SparklineCanvas data={[{ timestamp: now - 15000, value: 20 }, { timestamp: now, value: 50 }]} color="--chart-cpu" />);
 
-    const { container } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
-
-    const dot = container.querySelector('.sparkline-dot') as HTMLElement;
-    expect(dot.style.left).not.toBe('-9999px');
-    expect(dot.style.left).toMatch(/px$/);
-    expect(dot.style.top).toMatch(/px$/);
+    const [x, y] = lastDot();
+    const lastLinePoint = (mockCtx.lineTo.mock.calls as unknown as number[][]).at(-1);
+    expect([x, y]).toEqual(lastLinePoint!);
   });
 
-  it('redraws only when the data array changes', () => {
+  it('slides to the left at each step between samples', () => {
+    render(<SparklineCanvas data={[{ timestamp: Date.now(), value: 50 }]} color="--chart-cpu" />);
+    const [atMount] = lastDot();
+    clock.step(5);
+    const [later] = lastDot();
+    clock.step(5);
+
+    expect(later).toBeLessThan(atMount);
+    expect(lastDot()[0]).toBeLessThan(later);
+  });
+
+  it('flashes the end dot when a sample arrives', () => {
+    const alphas: number[] = [];
+    mockCtx.arc = mock(() => { alphas.push(mockCtx.globalAlpha); });
     const now = Date.now();
-    const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
+    const { rerender } = render(<SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />);
+    clock.step(20);
+    const settled = alphas.at(-1)!;
 
-    const { rerender } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
-    const afterMount = clearRectCalls();
-    expect(afterMount).toBeGreaterThan(0);
-
-    rerender(<SparklineCanvas data={data} color="--chart-cpu" />);
-    expect(clearRectCalls()).toBe(afterMount);
-
-    const next: TimeSeriesPoint[] = [{ timestamp: now + 1000, value: 60 }];
-    rerender(<SparklineCanvas data={next} color="--chart-cpu" />);
-    expect(clearRectCalls()).toBe(afterMount + 1);
+    rerender(<SparklineCanvas data={[{ timestamp: now + 1000, value: 60 }]} color="--chart-cpu" />);
+    expect(alphas.at(-1)!).toBeGreaterThan(settled);
+    clock.step(20);
+    expect(alphas.at(-1)!).toBe(settled);
   });
 
-  it('restarts the compositor slide on each data draw', () => {
-    const now = Date.now();
-    const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
-
-    const { container, rerender } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
-
-    const stage = container.querySelector('.inset-0') as Element;
-    const slides = animateCallsFor(container, '.inset-0');
-    expect(slides.length).toBe(1);
-    // Default width 60, PADDING 2: the stage traverses the drawable width over the window
-    expect(slides[0].args[0]).toEqual([
-      { transform: 'translateX(0)' },
-      { transform: 'translateX(-56px)' },
-    ]);
-    expect(slides[0].args[1]).toEqual({
-      duration: 30000,
-      easing: 'linear',
-      fill: 'forwards',
-    });
-    expect(stage).not.toBeNull();
-
-    const next: TimeSeriesPoint[] = [{ timestamp: now + 1000, value: 60 }];
-    rerender(<SparklineCanvas data={next} color="--chart-cpu" />);
-
-    expect(animateCallsFor(container, '.inset-0').length).toBe(2);
-    expect(slides[0].cancel).toHaveBeenCalled();
-  });
-
-  it('redraws and restarts the slide after a width change', () => {
-    const now = Date.now();
-    const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
-
-    const { container, rerender } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
-    const mountDraws = clearRectCalls();
-    expect(animateCallsFor(container, '.inset-0').length).toBe(1);
-
-    // Same data reference: only the setup effect re-runs, which must redraw
-    // and re-anchor the slide at the new drawable width.
-    rerender(<SparklineCanvas data={data} color="--chart-cpu" width={120} />);
-
-    expect(clearRectCalls()).toBeGreaterThan(mountDraws);
-    const slides = animateCallsFor(container, '.inset-0');
-    expect(slides.length).toBe(2);
-    expect(slides[1].args[0]).toEqual([
-      { transform: 'translateX(0)' },
-      { transform: 'translateX(-116px)' },
-    ]);
-    expect(slides[0].cancel).toHaveBeenCalled();
-  });
-
-  it('cancels the slide when data becomes empty', () => {
-    const now = Date.now();
-    const { container, rerender } = render(
-      <SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />,
-    );
-    const slides = animateCallsFor(container, '.inset-0');
-    expect(slides.length).toBe(1);
-
-    rerender(<SparklineCanvas data={[]} color="--chart-cpu" />);
-
-    expect(slides[0].cancel).toHaveBeenCalled();
-    expect(animateCallsFor(container, '.inset-0').length).toBe(1);
-  });
-
-  it('cancels the slide animation on unmount', () => {
-    const now = Date.now();
-    const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
-
-    const { container, unmount } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
-    const slides = animateCallsFor(container, '.inset-0');
-    expect(slides.length).toBe(1);
-
-    unmount();
-    expect(slides[0].cancel).toHaveBeenCalled();
-  });
-
-  it('does not start the slide when prefers-reduced-motion is set', () => {
+  it('draws only on new data while the user asks for reduced motion', () => {
     const originalMatchMedia = window.matchMedia;
-    window.matchMedia = mock(() => ({ matches: true })) as unknown as typeof window.matchMedia;
+    const list = { matches: true, addEventListener: (_type: string, cb: () => void) => { onChange = cb; }, removeEventListener: () => {} };
+    let onChange = () => {};
+    window.matchMedia = (() => list) as unknown as typeof window.matchMedia;
     try {
       const now = Date.now();
-      const data: TimeSeriesPoint[] = [{ timestamp: now, value: 50 }];
-      render(<SparklineCanvas data={data} color="--chart-cpu" />);
-      expect(animateSpy).not.toHaveBeenCalled();
+      const { rerender } = render(<SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />);
+      const afterMount = clearRectCalls();
+      clock.step(5);
+      expect(clearRectCalls()).toBe(afterMount);
+
+      rerender(<SparklineCanvas data={[{ timestamp: now + 1000, value: 60 }]} color="--chart-cpu" />);
+      expect(clearRectCalls()).toBe(afterMount + 1);
+
+      list.matches = false;
+      act(() => { onChange(); });
+      clock.step(5);
+      expect(clearRectCalls()).toBeGreaterThan(afterMount + 1);
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+
+  it('redraws after a width change', () => {
+    const data: TimeSeriesPoint[] = [{ timestamp: Date.now(), value: 50 }];
+    const { rerender } = render(<SparklineCanvas data={data} color="--chart-cpu" />);
+    const mountDraws = clearRectCalls();
+
+    // Resizing a canvas clears it. The data is the same, so no data update redraws it.
+    rerender(<SparklineCanvas data={data} color="--chart-cpu" width={120} />);
+
+    expect(clearRectCalls()).toBeGreaterThan(mountDraws);
   });
 
   it('creates a linear gradient with area colors', () => {
@@ -383,40 +316,15 @@ describe('SparklineCanvas', () => {
       const { rerender } = render(<SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />);
       emit(false);
       const hiddenCalls = clearRectCalls();
-      const hiddenSlides = animateSpy.mock.calls.length;
       expect(hiddenCalls).toBeGreaterThan(0);
 
-      // Stats update while hidden: no canvas draw, no slide restart.
       rerender(<SparklineCanvas data={[{ timestamp: now + 1000, value: 60 }]} color="--chart-cpu" />);
       expect(clearRectCalls()).toBe(hiddenCalls);
-      expect(animateSpy.mock.calls.length).toBe(hiddenSlides);
 
-      // Becoming visible refreshes the stale snapshot and restarts slide + flash.
       emit(true);
       expect(clearRectCalls()).toBe(hiddenCalls + 1);
-      expect(animateSpy.mock.calls.length).toBe(hiddenSlides + 2);
     } finally {
       globalThis.IntersectionObserver = originalIO;
     }
-  });
-
-  it('keeps the dot mounted across updates and re-flashes it per sample', () => {
-    const now = Date.now();
-    const { container, rerender } = render(
-      <SparklineCanvas data={[{ timestamp: now, value: 50 }]} color="--chart-cpu" />,
-    );
-    const dot = container.querySelector('.sparkline-dot') as HTMLElement;
-    expect(dot).not.toBeNull();
-    expect(animateCallsFor(container, '.sparkline-dot').length).toBe(1);
-
-    rerender(<SparklineCanvas data={[{ timestamp: now + 1000, value: 60 }]} color="--chart-cpu" />);
-
-    // Same node: no remount, so the dot never vanishes between commit and draw.
-    expect(container.querySelector('.sparkline-dot')).toBe(dot);
-    const flashes = animateCallsFor(container, '.sparkline-dot');
-    expect(flashes.length).toBe(2);
-    expect(flashes[1].args[0]).toEqual([{ opacity: 0.9 }, { opacity: 0.45 }]);
-    expect(flashes[1].args[1]).toEqual({ duration: 600, easing: 'ease-out' });
-    expect(flashes[0].cancel).toHaveBeenCalled();
   });
 });

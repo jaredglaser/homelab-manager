@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
-import type { ContainerPort, ContainerMount } from '../types/protocol';
+import { z } from 'zod';
+import { NOT_FROM_REGISTRY, type ContainerPort, type ContainerMount } from '../types/protocol';
 
 const BACKOFF_BASE_MS = 500;
 const BACKOFF_CAP_MS = 32_000;
@@ -27,7 +28,7 @@ export interface MinimalContainerInfo {
   Names: string[];
   State: string;
   Image: string;
-  /** Manifest digest the image was pulled by (RepoDigests), null for locally built images. */
+  ImageID: string;
   imageDigest: string | null;
   Labels: Record<string, string>;
   StartedAt: string | null;
@@ -37,28 +38,83 @@ export interface MinimalContainerInfo {
   Mounts: ContainerMount[];
 }
 
+export const zImageOrigin = z.object({
+  RepoDigests: z.array(z.string()).nullish(),
+  Descriptor: z.unknown().optional(),
+  Identity: z.object({ Build: z.array(z.unknown()).nullish(), Pull: z.array(z.object({ Repository: z.string().optional() })).nullish() }).nullish(),
+});
+type ImageOrigin = z.infer<typeof zImageOrigin>;
+
+/** The repository of an image name, spelled as in Docker's `Identity`: `redis:7` is `docker.io/library/redis`, and a registry's port is left out. */
+function repositoryOf(image: string): string {
+  const name = image.replace(/@.*$/, '').replace(/:[^:/]+$/, '');
+  const slash = name.indexOf('/');
+  const first = name.slice(0, Math.max(slash, 0));
+  const hasRegistry = /[.:]/.test(first) || first === 'localhost';
+  const registry = hasRegistry ? first.replace(/:\d+$/, '').replace(/^index\.docker\.io$/, 'docker.io') : 'docker.io';
+  const path = hasRegistry ? name.slice(slash + 1) : name;
+  return registry === 'docker.io' && !path.includes('/') ? `docker.io/library/${path}` : `${registry}/${path}`;
+}
+
+/**
+ * Whether `image`, the name a container or compose file uses, was never pulled or pushed under that name. An image
+ * built as `redis:7` and pushed as `backup/redis` still counts, because a pull of `redis:7` would replace it.
+ */
+export function isNotFromRegistry(image: string, { RepoDigests, Descriptor, Identity }: ImageOrigin): boolean {
+  const repository = repositoryOf(image);
+  if (Identity) return !!Identity.Build?.length && !Identity.Pull?.some((pull) => pull.Repository === repository);
+  // Without the `Descriptor` check, a pulled image whose tag moved on in the containerd store of Docker 28 and 29.1 would count too.
+  return !Descriptor && !!RepoDigests && !RepoDigests.some((repoDigest) => repositoryOf(repoDigest) === repository);
+}
+
 /**
  * RepoDigests lives on the image inspect, not the container inspect, so each
  * container event would otherwise cost an extra Docker call. The cache is keyed
- * by the image ID (immutable per pull), never by the tag ref: a re-pulled
- * `latest` keeps its ref while the digest changes. A failed inspect is not
- * cached so the next event retries.
+ * by the image ID (immutable per pull), never by the tag ref alone: a re-pulled
+ * `latest` keeps its ref while the digest changes. The name is part of the key
+ * because one image can come from a registry under one name and not under
+ * another. A failed inspect is not cached so the next event retries.
  */
-const imageDigestCache = new Map<string, string | null>();
+const imageDigestCache = new Map<string, { imageId: string; image: string; digest: string | null }>();
+let pullsAndPushes = 0;
 
-export async function resolveImageDigest(docker: Dockerode, imageRef: string): Promise<string | null> {
-  if (imageDigestCache.has(imageRef)) return imageDigestCache.get(imageRef)!;
+const digestKey = (imageId: string, image: string) => `${imageId} ${image}`;
+
+async function readImageDigest(docker: Dockerode, imageId: string, image: string): Promise<string | null> {
+  const inspectData: ImageOrigin = await docker.getImage(imageId).inspect();
+  if (isNotFromRegistry(image, inspectData)) return NOT_FROM_REGISTRY;
+  // Docker's older image store can hold a different digest for each repository of one image.
+  const repository = repositoryOf(image);
+  const repoDigest = inspectData.RepoDigests?.find((entry) => repositoryOf(entry) === repository) ?? inspectData.RepoDigests?.[0];
+  return repoDigest ? repoDigest.slice(repoDigest.indexOf('@') + 1) || null : null;
+}
+
+export async function resolveImageDigest(docker: Dockerode, imageId: string, image: string): Promise<string | null> {
+  const key = digestKey(imageId, image);
+  const cached = imageDigestCache.get(key);
+  if (cached) return cached.digest;
+  const seen = pullsAndPushes;
   try {
-    const inspectData = await docker.getImage(imageRef).inspect();
-    const repoDigest = inspectData.RepoDigests?.[0];
-    const digest = repoDigest ? repoDigest.slice(repoDigest.indexOf('@') + 1) || null : null;
-    imageDigestCache.set(imageRef, digest);
+    const digest = await readImageDigest(docker, imageId, image);
+    // Docker may have answered before the pull or push that came in meanwhile.
+    if (seen !== pullsAndPushes) return await resolveImageDigest(docker, imageId, image);
+    // A pull or push during a lost connection sends no event. A read that began after it may have found the digest already.
+    const known = imageDigestCache.get(key)?.digest;
+    if (known) return known;
+    imageDigestCache.set(key, { imageId, image, digest });
     return digest;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`[DockerEventsBroadcaster] Image inspect failed for ${imageRef}:`, message);
+    logImageInspectFailure(imageId, err);
     return null;
   }
+}
+
+function logImageInspectFailure(imageRef: string, err: unknown): void {
+  console.error(`[DockerEventsBroadcaster] Image inspect failed for ${imageRef}:`, err instanceof Error ? err.message : String(err));
+}
+
+function isNotFound(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'statusCode' in err && err.statusCode === 404;
 }
 
 function normalizeTimestamp(value: string | null | undefined): string | null {
@@ -195,6 +251,7 @@ function buildFromInspect(inspectData: Dockerode.ContainerInspectInfo): MinimalC
     Names: [inspectData.Name],
     State: state,
     Image: inspectData.Config?.Image ?? '',
+    ImageID: inspectData.Image,
     imageDigest: null,
     Labels: inspectData.Config?.Labels ?? {},
     StartedAt: normalizeTimestamp(inspectData.State?.StartedAt),
@@ -211,6 +268,7 @@ function buildFromListEntry(c: Dockerode.ContainerInfo): MinimalContainerInfo {
     Names: c.Names,
     State: c.State,
     Image: c.Image,
+    ImageID: c.ImageID,
     imageDigest: null,
     Labels: c.Labels,
     StartedAt: null,
@@ -303,7 +361,13 @@ function backoffDelay(failures: number): number {
   return Math.min(BACKOFF_BASE_MS * 2 ** failures, BACKOFF_CAP_MS);
 }
 
-function applyChange(eventAt: number, containerId: string, container: MinimalContainerInfo | null): void {
+/** A pull or push can change the digest of an image while a container that uses it is still being read. */
+function withNewestDigest(container: MinimalContainerInfo): MinimalContainerInfo {
+  return { ...container, imageDigest: imageDigestCache.get(digestKey(container.ImageID, container.Image))?.digest ?? container.imageDigest };
+}
+
+function applyChange(eventAt: number, containerId: string, read: MinimalContainerInfo | null): void {
+  const container = read && withNewestDigest(read);
   for (const list of state.openLists) {
     if (eventAt > list.startedAt) list.changes.set(containerId, container);
   }
@@ -319,11 +383,37 @@ function applyChange(eventAt: number, containerId: string, container: MinimalCon
   }
 }
 
+/** Pulling or pushing the content a container already runs changes neither its image ID nor the container, so no container event follows. */
+async function refreshImagesNotFromRegistry(docker: Dockerode): Promise<void> {
+  await Promise.all([...imageDigestCache].map(async ([key, { imageId, image, digest }]) => {
+    if (digest !== NOT_FROM_REGISTRY) return;
+    const imageDigest = await readImageDigest(docker, imageId, image).catch((err: unknown) => {
+      // A rebuild can delete the image of a running container. The worker then keeps the digest it has.
+      if (isNotFound(err)) imageDigestCache.delete(key);
+      else logImageInspectFailure(imageId, err);
+      return null;
+    });
+    if (!imageDigest) return;
+    imageDigestCache.set(key, { imageId, image, digest: imageDigest });
+    for (const known of state.containers.values()) {
+      if (known.ImageID !== imageId || known.Image !== image) continue;
+      const container = withNewestDigest(known);
+      state.containers.set(container.Id, container);
+      broadcastToAll({ op: 'upsert', container });
+    }
+  }));
+}
+
 async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   const eventType = event.Type;
   const action = event.Action;
   const containerId = event.Actor?.ID ?? event.id;
 
+  if (eventType === 'image' && (action === 'pull' || action === 'push')) {
+    pullsAndPushes++;
+    if (state.docker) await refreshImagesNotFromRegistry(state.docker);
+    return;
+  }
   if (eventType !== 'container') return;
   if (!action || !RELEVANT_ACTIONS.has(action)) return;
   if (!containerId) return;
@@ -344,12 +434,12 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
   try {
     const inspectData = await docker.getContainer(containerId).inspect();
     const containerInfo = buildFromInspect(inspectData);
-    containerInfo.imageDigest = await resolveImageDigest(docker, inspectData.Image);
+    containerInfo.imageDigest = await resolveImageDigest(docker, containerInfo.ImageID, containerInfo.Image);
     if (!state.openInspects.has(inspect)) return;
     applyChange(eventAt, containerId, containerInfo);
   } catch (err: unknown) {
     if (!state.openInspects.has(inspect)) return;
-    if (typeof err === 'object' && err !== null && 'statusCode' in err && (err as { statusCode: number }).statusCode === 404) {
+    if (isNotFound(err)) {
       applyChange(eventAt, containerId, null);
     } else {
       // Treat non-404 errors as transient: do not update state or broadcast.
@@ -372,13 +462,15 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
  * that container with null timestamps/exit code, don't fail the whole init.
  */
 async function listAndEnrichContainers(docker: Dockerode): Promise<MinimalContainerInfo[]> {
+  // Images without a digest are read again. One of them may have been pulled or pushed while no event stream was open.
+  for (const [key, { digest }] of imageDigestCache) if (!digest) imageDigestCache.delete(key);
   const listed = (await docker.listContainers({ all: true })).filter((c) => !isHiddenContainer(c.Labels));
   const enriched = await Promise.all(
     listed.map(async (c): Promise<MinimalContainerInfo> => {
       try {
         const inspectData = await docker.getContainer(c.Id).inspect();
         const containerInfo = buildFromInspect(inspectData);
-        containerInfo.imageDigest = await resolveImageDigest(docker, inspectData.Image);
+        containerInfo.imageDigest = await resolveImageDigest(docker, containerInfo.ImageID, containerInfo.Image);
         return containerInfo;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -422,7 +514,7 @@ async function startEventsSubscription(docker: Dockerode, isReconnect = false): 
   try {
     // @types/dockerode 4.0.1 types getEvents() result as any; cast required to use Readable API
     const stream = await docker.getEvents({
-      filters: { type: ['container'] },
+      filters: { type: ['container', 'image'] },
     }) as unknown as Readable;
     if (generation !== state.generation) {
       stream.destroy?.();
@@ -498,6 +590,7 @@ async function loadContainers(docker: Dockerode): Promise<boolean> {
       if (container) state.containers.set(id, container);
       else state.containers.delete(id);
     }
+    for (const [id, container] of state.containers) state.containers.set(id, withNewestDigest(container));
     for (const inspect of state.openInspects) {
       if (inspect.eventAt < list.startedAt) state.openInspects.delete(inspect);
     }
