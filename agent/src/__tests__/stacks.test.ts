@@ -846,6 +846,23 @@ describe("the user's own .env file", () => {
       expect(readFileSync(composePath, 'utf-8')).toBe(compose);
     });
 
+    test.each([
+      ['with', true, 409, 'foreign_env_file'],
+      ['without', false, 500, 'stack_write_failed'],
+    ] as const)(`${route} %s values changes nothing when the agent cannot read .env`, async (_with, hasValues, status, code) => {
+      // Tests can run as root, which can read every file, so a folder stands in for a file without read permission.
+      mkdirSync(envPath);
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const response = await send({ envContent: hasValues ? "TZ='UTC'" : '', forceRecreate: true, envFileCheck: { sentHashes: [], hasValues } });
+      errorSpy.mockRestore();
+
+      expect(response.status).toBe(status);
+      expect((await readContractBody(response, zAgentRouteErrorBody)).code).toBe(code);
+      expect(successSpawn).not.toHaveBeenCalled();
+      expect(statSync(envPath).isDirectory()).toBe(true);
+      expect(readFileSync(composePath, 'utf-8')).toBe(GRAFANA_COMPOSE);
+    });
+
     test(`${route} without values keeps an .env that links to a file the agent can read`, async () => {
       const target = join(TEST_STACKS_DIR, 'shared.env');
       writeFileSync(target, OWN);

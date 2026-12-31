@@ -328,7 +328,13 @@ function hasForeignEnvFile(envPath: string, check: AgentEnvFileCheck | undefined
   if (!check || !lstatSync(envPath, { throwIfNoEntry: false })) return false;
   // The .env can be a link to a place on the host that the agent's container does not see.
   if (!existsSync(envPath)) return true;
-  return !check.sentHashes.includes(computeHash(readFileSync(envPath)));
+  try {
+    return !check.sentHashes.includes(computeHash(readFileSync(envPath)));
+  } catch (error) {
+    if (check.hasValues) return true;
+    // docker compose could not read the file either, and a forced recreate would remove the containers before it fails.
+    throw error;
+  }
 }
 
 /**
