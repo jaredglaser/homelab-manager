@@ -709,6 +709,7 @@ async function captureAgentCompose(
       files: [{ path: driftRecoveryPath(host, stack, capturedAt), content: composeContent }],
       message: `Archive ${host}/${stack} compose before ${resolution} of ${kind} drift (${capturedAt})`,
       author: SYSTEM_AUTHOR,
+      action: 'archive',
     }));
   } catch (err) {
     if (isStacksRepositoryMissing(err)) throw err;

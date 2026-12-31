@@ -3,9 +3,8 @@ import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type UnsavedSubject } from '@/lib/errors/server-fn-error-copy';
+import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { DRIFT_RECOVERY_DIR } from '@/lib/stacks/stack-repo-layout';
 
 /** Thrown when a requested file or path does not exist in the git tree. */
 export class FileNotFoundError extends Error {
@@ -73,6 +72,8 @@ export interface CommitPlan {
   filesToDelete?: string[];
   message: string;
   author: { name: string; email: string };
+  /** Picks the words the user sees when the commit is refused. Without it they are about saving a stack. */
+  action?: CommitAction;
 }
 
 /** Reads a file from the latest commit. Returns undefined when that commit has no such file. */
@@ -88,7 +89,7 @@ export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<C
 export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
   const parentCommit = await resolveHead(repoPath);
 
-  const { files, filesToDelete, message, author } = await callback(async (path) => {
+  const { files, filesToDelete, message, author, action = 'save' } = await callback(async (path) => {
     if (!parentCommit) return undefined;
     try {
       return await readFileFromRepo(repoPath, path, parentCommit);
@@ -98,7 +99,6 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
     }
   });
 
-  const unsaved = files.some(({ path }) => path.startsWith(`${DRIFT_RECOVERY_DIR}/`)) ? 'copy' : 'stack';
   const changes: TreeChanges = new Map();
   for (const path of filesToDelete ?? []) changes.set(path, null);
   for (const { path, content } of files) {
@@ -106,7 +106,7 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
     changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const treeOid = (await changeTree(repoPath, parentCommit, changes, unsaved)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  const treeOid = (await changeTree(repoPath, parentCommit, changes, action)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
 
   const commitOid = await git.writeCommit({
     fs,
@@ -233,13 +233,13 @@ async function changeTree(
   repoPath: string,
   oid: string | null,
   changes: TreeChanges,
-  unsaved: UnsavedSubject,
+  action: CommitAction,
   prefix = '',
 ): Promise<string | null> {
   const { tree } = oid
     ? await git.readTree({ fs, gitdir: repoPath, oid }).catch((err: unknown) => {
       if (err instanceof Errors.UnsafeFilepathError && err.data.filepath.includes('\\')) {
-        throw refusedPath(stacksNameUnsupportedMessage(prefix + err.data.filepath, unsaved));
+        throw refusedPath(stacksNameUnsupportedMessage(prefix + err.data.filepath, action));
       }
       throw err;
     })
@@ -247,7 +247,7 @@ async function changeTree(
   // isomorphic-git puts U+FFFD in place of bytes that are not valid UTF-8, as in names from old systems.
   // Any change in this folder writes all its names again. That would rename such a file, or lose one when two names become the same.
   const unsupported = tree.find((entry) => entry.path.includes('\uFFFD'));
-  if (unsupported) throw refusedPath(stacksNameUnsupportedMessage(prefix + unsupported.path, unsaved));
+  if (unsupported) throw refusedPath(stacksNameUnsupportedMessage(prefix + unsupported.path, action));
 
   const entries = new Map(tree.map((entry) => [entry.path, entry]));
   const folders = new Map<string, TreeChanges>();
@@ -265,7 +265,7 @@ async function changeTree(
       entries.delete(path);
     } else {
       const existing = entries.get(path);
-      if (existing && existing.type !== 'blob') throw refusedPath(stacksPathTakenMessage(prefix + path, unsaved));
+      if (existing && existing.type !== 'blob') throw refusedPath(stacksPathTakenMessage(prefix + path, action));
       // A symbolic link becomes a normal file here. If it stayed a link, git would take the saved text as the path it points to.
       const mode = existing?.mode === EXECUTABLE_MODE ? EXECUTABLE_MODE : '100644';
       entries.set(path, { path, oid: blob, mode, type: 'blob' });
@@ -276,9 +276,9 @@ async function changeTree(
     const existing = entries.get(name);
     if (existing && existing.type !== 'tree') {
       if ([...folderChanges.values()].every((blob) => blob === null)) continue;
-      throw refusedPath(stacksPathTakenMessage(prefix + name, unsaved));
+      throw refusedPath(stacksPathTakenMessage(prefix + name, action));
     }
-    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, unsaved, `${prefix}${name}/`);
+    const folderOid = await changeTree(repoPath, existing?.oid ?? null, folderChanges, action, `${prefix}${name}/`);
     if (folderOid) entries.set(name, { path: name, oid: folderOid, mode: '040000', type: 'tree' });
     else entries.delete(name);
   }

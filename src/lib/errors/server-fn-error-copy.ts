@@ -24,14 +24,21 @@ export const STACKS_REPOSITORY_MISSING_MESSAGE =
 
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
-export type UnsavedSubject = 'stack' | 'copy';
+const REFUSED_COMMIT = {
+  save: "The stack can't be saved",
+  settings: "The settings can't be saved",
+  delete: "The stack can't be deleted",
+  archive: "The copy can't be saved",
+};
 
-export function stacksPathTakenMessage(path: string, unsaved: UnsavedSubject): string {
-  return `The ${unsaved} can't be saved, because the stacks repository already has something else named "${path}". Rename or remove it with git, then try again.`;
+export type CommitAction = keyof typeof REFUSED_COMMIT;
+
+export function stacksPathTakenMessage(path: string, action: CommitAction): string {
+  return `${REFUSED_COMMIT[action]}, because the stacks repository already has something else named "${path}". Rename or remove it with git, then try again.`;
 }
 
-export function stacksNameUnsupportedMessage(path: string, unsaved: UnsavedSubject): string {
-  return `The ${unsaved} can't be saved, because the name "${path}" in the stacks repository has a character that isn't supported. Rename it with git, then try again.`;
+export function stacksNameUnsupportedMessage(path: string, action: CommitAction): string {
+  return `${REFUSED_COMMIT[action]}, because the name "${path}" in the stacks repository has a character that isn't supported. Rename it with git, then try again.`;
 }
 
 export function stalePendingHostRemovalFailedMessage(name: string): string {

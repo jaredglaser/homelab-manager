@@ -405,7 +405,7 @@ describe('commitFiles next to files it does not change', () => {
   ])('refuses to write %s over something else, and names what is there', async (path, taken) => {
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'overwrite', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksPathTakenMessage(taken, 'stack') });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksPathTakenMessage(taken, 'save') });
     expect(headEntries(repoPath)).toEqual(before);
   });
 
@@ -417,16 +417,15 @@ describe('commitFiles next to files it does not change', () => {
   });
 
   it.each([
-    ['plex/caf\xe9.txt', 'plex/docker-compose.yml', 'plex/caf\uFFFD.txt', 'stack'],
-    ['plex/a\\b.txt', 'plex/docker-compose.yml', 'plex/a\\b.txt', 'stack'],
-    ['\xe9/a.txt', 'plex/docker-compose.yml', '\uFFFD', 'stack'],
-    ['\xe9/a.txt', '.drift-recovery/alpha/plex/copy.yml', '\uFFFD', 'copy'],
-  ] as const)('refuses to rewrite the folder that holds %j, a name with an unsupported character, to save %s', async (oldName, path, shown, unsaved) => {
+    ['plex/caf\xe9.txt', 'plex/docker-compose.yml', 'plex/caf\uFFFD.txt'],
+    ['plex/a\\b.txt', 'plex/docker-compose.yml', 'plex/a\\b.txt'],
+    ['\xe9/a.txt', 'plex/docker-compose.yml', '\uFFFD'],
+  ])('refuses to rewrite the folder that holds %j, a name with an unsupported character, to save %s', async (oldName, path, shown) => {
     seedForeignFiles(repoPath, [], { [oldName]: '100644' });
     const seeded = await getLog(repoPath, 1);
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'save', author }));
 
-    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksNameUnsupportedMessage(shown, unsaved) });
+    expect(await attempt.catch((err: unknown) => err)).toMatchObject({ code: 'stacks_path_refused', message: stacksNameUnsupportedMessage(shown, 'save') });
     expect(await getLog(repoPath, 1)).toEqual(seeded);
   });
 

@@ -55,6 +55,7 @@ export async function updateManifest(options: UpdateManifestOptions): Promise<Sa
       files: [{ path: MANIFEST, content: serializeManifest(manifest) }],
       message: `Update manifest: ${options.stackName} on ${options.host}`,
       author: options.author,
+      action: 'settings',
     };
   });
 

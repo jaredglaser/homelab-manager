@@ -27,7 +27,7 @@ function stackDirPrefix(stackName: string): string {
 }
 
 /** Root of the drift-recovery archive. Leading dot keeps it out of the stack namespace: stack names cannot contain a dot, so `identifyChangedStacks` never matches it against the manifest and a push carrying an archive never triggers a deploy. */
-export const DRIFT_RECOVERY_DIR = '.drift-recovery';
+const DRIFT_RECOVERY_DIR = '.drift-recovery';
 
 function safeSegment(value: string): string {
   const replaced = value.replace(/[^a-zA-Z0-9_.-]/g, '_');
@@ -105,6 +105,7 @@ export function removeStackFromManifest(stackName: string): CommitCallback {
       filesToDelete: [stackDirPrefix(stackName)],
       message: `Remove stack: ${stackName}`,
       author: SYSTEM_AUTHOR,
+      action: 'delete',
     };
   };
 }
