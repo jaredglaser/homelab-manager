@@ -1,8 +1,8 @@
 name: Release Plan
 
 # Sets the "Release plan" status that says whether a PR belongs to the release
-# being worked on. One change can turn another PR's status, for example the last
-# merge frees the release PR, so every run sets it on all open PRs.
+# being worked on. A change to one PR can only turn its own status and that of
+# the release PR. A change to a milestone can turn all of them.
 on:
   # Runs main's copy of this workflow with a token that can write, also for
   # Dependabot. Never check out or run a PR's code here.
@@ -11,11 +11,6 @@ on:
   milestone:
     types: [created, opened, edited, closed, deleted]
   workflow_dispatch:
-    inputs:
-      released:
-        description: The tag of a release that was just published, to close its milestone
-        type: string
-        default: ''
 
 # Each run reads the newest state, so runs only have to take turns.
 concurrency:
@@ -26,37 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  close-milestone:
-    name: Close the released milestone
-    if: github.event_name == 'workflow_dispatch' && inputs.released
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          no-cache: true
-          bun-version-file: .bun-version
-
-      - name: Close the current milestone
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASED: ${{ inputs.released }}
-        run: bun scripts/release-plan.ts --close "$RELEASED"
-
   set-statuses:
     name: Set the release plan statuses
-    needs: [close-milestone]
-    if: ${{ !cancelled() && needs.close-milestone.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -76,7 +42,9 @@ jobs:
           no-cache: true
           bun-version-file: .bun-version
 
-      - name: Set the status on every open PR
+      - name: Set the statuses
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty for a milestone or a manual run, which look at every open PR.
+          CHANGED_PR: ${{ github.event.pull_request.number }}
         run: bun scripts/release-plan.ts

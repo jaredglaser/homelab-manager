@@ -1,157 +1,98 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  closeCurrentMilestone,
-  CONTEXT,
-  currentMilestone,
-  MAX_DESCRIPTION,
-  setStatuses,
-  statusOf,
-  type Milestone,
-  type PullRequest,
-  type Request,
-} from '../release-plan';
+import { CONTEXT, currentMilestone, setStatuses, statusOf, type Milestone, type PullRequest, type Request, type Status } from '../release-plan';
 
-const released: Milestone = { number: 1, title: 'Phones', state: 'closed', closed_issues: 4, description: null };
-const current: Milestone = { number: 2, title: 'Deploys', state: 'open', closed_issues: 1, description: null };
-const later: Milestone = { number: 3, title: 'Import', state: 'open', closed_issues: 0, description: null };
+const released: Milestone = { number: 1, title: 'Phones', state: 'closed' };
+const current: Milestone = { number: 2, title: 'Deploys', state: 'open' };
+const later: Milestone = { number: 3, title: 'Import', state: 'open' };
 
-function pr(number: number, milestone: Milestone | null, login = 'jared', ref = 'some-branch'): PullRequest {
-  return { number, milestone, user: { login }, head: { ref, sha: `sha${number}` } };
+function pr(number: number, milestone: Milestone | null, ref = 'some-branch'): PullRequest {
+  const repo = { full_name: 'o/r' };
+  return { number, milestone, head: { ref, sha: `sha${number}`, repo }, base: { repo } };
 }
-const releasePr = pr(90, null, 'release-manager[bot]', 'release-please--branches--main');
-const dependabotPr = pr(91, null, 'dependabot[bot]', 'dependabot/bun/zod');
+const releasePr = pr(90, null, 'release-please--branches--main');
 
-function stateOf(subject: PullRequest, others: PullRequest[], milestone: Milestone | null = current): string {
-  return statusOf(subject, [subject, ...others], milestone).state;
-}
-
-describe('currentMilestone', () => {
-  test('is the oldest open one, in any order, and null without one', () => {
-    expect(currentMilestone([later, current])).toBe(current);
-    expect(currentMilestone([current, later])).toBe(current);
-    expect(currentMilestone([])).toBeNull();
-  });
+test('the current release is the open milestone created first, in any order', () => {
+  expect(currentMilestone([later, current])).toBe(current);
+  expect(currentMilestone([current, later])).toBe(current);
+  expect(currentMilestone([])).toBeNull();
 });
 
-describe('statusOf', () => {
-  test('a PR may merge only in the current release', () => {
-    expect(stateOf(pr(1, current), [])).toBe('success');
-    expect(stateOf(pr(1, later), [])).toBe('pending');
-    expect(stateOf(pr(1, null), [])).toBe('failure');
-    expect(stateOf(pr(1, released), [])).toBe('failure');
-  });
-
-  test('a PR of the next release may merge once the current milestone is closed', () => {
-    expect(stateOf(pr(1, later), [], later)).toBe('success');
-  });
-
-  test('without an open milestone a PR fails and the release PR passes', () => {
-    expect(stateOf(pr(1, null), [], null)).toBe('failure');
-    expect(stateOf(pr(1, released), [], null)).toBe('failure');
-    expect(stateOf(releasePr, [], null)).toBe('success');
-  });
-
-  test('the release PR waits for the open PRs of the current release only', () => {
-    const waiting = statusOf(releasePr, [releasePr, pr(1, current), pr(2, later), pr(3, null)], current);
-    expect(waiting.state).toBe('pending');
-    expect(waiting.description).toContain('#1.');
-    expect(stateOf(releasePr, [pr(2, later), pr(3, null), dependabotPr])).toBe('success');
-  });
-
-  test('the release PR does not wait for itself when it is in the milestone', () => {
-    expect(stateOf({ ...releasePr, milestone: current }, [])).toBe('success');
-  });
-
-  test('a Dependabot PR waits only while the release is the next thing to merge', () => {
-    expect(stateOf(dependabotPr, [releasePr, pr(1, current)])).toBe('success');
-    expect(stateOf(dependabotPr, [releasePr])).toBe('pending');
-    expect(stateOf(dependabotPr, [])).toBe('success');
-    expect(stateOf(dependabotPr, [releasePr], { ...current, closed_issues: 0 })).toBe('success');
-    expect(stateOf(dependabotPr, [releasePr], null)).toBe('success');
-  });
-
-  test.each<[string, PullRequest, PullRequest[], Milestone | null, string]>([
-    ['current', pr(1, current), [], current, 'success: Part of the current release, "Deploys".'],
-    ['later', pr(1, later), [], current, 'pending: Merge this PR after the release "Deploys".'],
-    ['no milestone', pr(1, null), [], current, 'failure: Put this PR in a milestone. The current one is "Deploys".'],
-    ['none open', pr(1, null), [], null, 'failure: Create a milestone for the next release and put this PR in it.'],
-    ['released', pr(1, released), [], current, 'failure: "Phones" is already released. Move this PR to an open milestone.'],
-    ['release PR waits', releasePr, [pr(1, current), pr(2, current)], current, 'pending: Merge these first, or move them to the next milestone: #1, #2.'],
-    ['release PR ready', releasePr, [], current, 'success: No PR is missing from "Deploys".'],
-    ['release PR, none open', releasePr, [], null, 'success: No milestone is open, so no PR is missing.'],
-    ['Dependabot', dependabotPr, [], current, 'success: Dependency updates need no milestone.'],
-    ['Dependabot, release next', dependabotPr, [releasePr], current, 'pending: Merge this update after the release "Deploys".'],
-  ])('%s: the text says what to do', (_name, subject, others, milestone, expected) => {
-    const { state, description } = statusOf(subject, [subject, ...others], milestone);
-    expect(`${state}: ${description}`).toBe(expected);
-  });
-
-  test('every description fits the limit of GitHub', () => {
-    const long = { ...current, title: 'x'.repeat(200) };
-    const many = Array.from({ length: 30 }, (_, i) => pr(10_000 + i, long));
-    const descriptions = [
-      statusOf(releasePr, [releasePr, ...many], long),
-      statusOf(releasePr, [releasePr], long),
-      statusOf(dependabotPr, [dependabotPr, releasePr], long),
-      statusOf(pr(1, long), [], long),
-      statusOf(pr(1, later), [], long),
-      statusOf(pr(1, null), [], long),
-      statusOf(pr(1, { ...long, state: 'closed' }), [], long),
-    ].map((status) => status.description);
-    expect(descriptions.filter((d) => d.length > MAX_DESCRIPTION)).toEqual([]);
-    expect(descriptions[0]).toContain('and 25 more');
-  });
+test.each<[string, PullRequest, PullRequest[], Milestone | null, string]>([
+  ['current', pr(1, current), [], current, 'success: Part of the current release, "Deploys".'],
+  ['later', pr(1, later), [], current, 'pending: Merge this PR after the release "Deploys".'],
+  ['later, once the current milestone is closed', pr(1, later), [], later, 'success: Part of the current release, "Import".'],
+  ['no milestone', pr(1, null), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
+  ['closed milestone', pr(1, released), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
+  ['none open', pr(1, null), [], null, 'failure: Create a milestone for the next release and put this PR in it.'],
+  ['release PR waits', releasePr, [pr(1, current), pr(2, later), pr(3, current)], current, 'pending: Merge these first, or move them to the next milestone: #1, #3'],
+  ['release PR ready', releasePr, [pr(2, later), pr(3, null)], current, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
+  ['release PR in the milestone itself', { ...releasePr, milestone: current }, [], current, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
+  ['a fork cannot pass as the release PR', { ...releasePr, head: { ...releasePr.head, repo: { full_name: 'fork/r' } } }, [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
+  ['release PR, none open', releasePr, [pr(3, null)], null, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
+])('%s', (_name, subject, others, milestone, expected) => {
+  const { state, description } = statusOf(subject, [subject, ...others], milestone);
+  expect(`${state}: ${description}`).toBe(expected);
 });
 
-function fakeGitHub(milestones: Milestone[], prs: PullRequest[]) {
-  const writes: Array<{ method: string; path: string; body?: object }> = [];
-  const request: Request = async (method, path, body) => {
-    if (method !== 'GET') {
-      writes.push({ method, path, body });
-      return {};
-    }
-    const { pathname, searchParams } = new URL(path, 'https://github.test');
-    const end = Number(searchParams.get('page')) * 100;
-    return (pathname === '/milestones' ? milestones.filter((m) => m.state === searchParams.get('state')) : prs).slice(end - 100, end);
-  };
-  return { request, writes };
-}
+describe('setStatuses', () => {
+  function fakeGitHub(milestones: Milestone[], prs: PullRequest[], existing: Partial<Record<string, Status>> = {}) {
+    const writes: Array<{ method: string; path: string; body?: object }> = [];
+    const request: Request = async (method, path, body) => {
+      if (method !== 'GET') {
+        writes.push({ method, path, body });
+        return {};
+      }
+      const { pathname, searchParams } = new URL(path, 'https://github.test');
+      const sha = /^\/commits\/(.+)\/status$/.exec(pathname)?.[1];
+      if (sha) return { statuses: existing[sha] ? [{ ...existing[sha], context: CONTEXT }] : [] };
+      const end = Number(searchParams.get('page')) * 100;
+      return (pathname === '/milestones' ? milestones : prs).slice(end - 100, end);
+    };
+    return { request, writes };
+  }
 
-describe('talking to GitHub', () => {
-  test('sets the status on every open PR, past the first page too', async () => {
+  test('covers every open PR, past the first page too', async () => {
     const prs = Array.from({ length: 101 }, (_, i) => pr(i, current));
     const { request, writes } = fakeGitHub([later, current], prs);
-    await setStatuses(request, 'https://github.test/o/r', false);
+    await setStatuses(request, false);
     expect(writes).toHaveLength(101);
     expect(writes[100]).toEqual({
       method: 'POST',
       path: '/statuses/sha100',
-      body: { ...statusOf(prs[100], prs, current), context: CONTEXT, target_url: 'https://github.test/o/r/milestone/2' },
+      body: { ...statusOf(prs[100], prs, current), context: CONTEXT },
     });
+  });
+
+  test('a change to one PR looks at that PR and the release PR only', async () => {
+    const { request, writes } = fakeGitHub([current], [pr(1, current), pr(2, current), releasePr]);
+    await setStatuses(request, false, 2);
+    expect(writes.map((w) => w.path)).toEqual(['/statuses/sha2', '/statuses/sha90']);
+  });
+
+  test('writes only a status that changed', async () => {
+    const same = pr(1, current);
+    const moved = pr(2, later);
+    const success = statusOf(same, [], current);
+    const { request, writes } = fakeGitHub([current, later], [same, moved], { sha1: success, sha2: success });
+    await setStatuses(request, false);
+    expect(writes.map((w) => w.path)).toEqual(['/statuses/sha2']);
+  });
+
+  test('cuts a text to the length GitHub accepts and still sees it as unchanged', async () => {
+    const long = { ...current, title: 'x'.repeat(200) };
+    const first = fakeGitHub([long], [pr(1, long)]);
+    await setStatuses(first.request, false);
+    const written = first.writes[0].body as Status;
+    expect(written.description).toHaveLength(140);
+
+    const second = fakeGitHub([long], [pr(1, long)], { sha1: written });
+    await setStatuses(second.request, false);
+    expect(second.writes).toEqual([]);
   });
 
   test('a dry run writes nothing', async () => {
     const { request, writes } = fakeGitHub([current], [pr(1, current)]);
-    expect(await setStatuses(request, 'https://github.test/o/r', true)).toHaveLength(1);
+    expect(await setStatuses(request, true)).toHaveLength(1);
     expect(writes).toEqual([]);
-  });
-
-  test('closes the current milestone after a release and keeps its description', async () => {
-    const { request, writes } = fakeGitHub([later, { ...current, description: 'Checks' }], []);
-    await closeCurrentMilestone(request, 'v0.5.0');
-    expect(writes).toEqual([
-      { method: 'PATCH', path: '/milestones/2', body: { state: 'closed', description: 'Checks\n\nReleased as v0.5.0.' } },
-    ]);
-  });
-
-  test('closes nothing when the run is repeated or no milestone is open', async () => {
-    const done = { ...released, description: 'Released as v0.5.0.' };
-    const repeated = fakeGitHub([done, current], []);
-    await closeCurrentMilestone(repeated.request, 'v0.5.0');
-    expect(repeated.writes).toEqual([]);
-
-    const noneOpen = fakeGitHub([done], []);
-    await closeCurrentMilestone(noneOpen.request, 'v0.5.1');
-    expect(noneOpen.writes).toEqual([]);
   });
 });

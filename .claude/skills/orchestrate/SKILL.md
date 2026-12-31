@@ -61,10 +61,10 @@ A PR is approval-ready only when every acceptance criterion has a recorded resul
 ### Releases
 Work is planned into releases, so that they are frequent and each has a purpose. The maintainer decides when to release.
 - **One GitHub milestone per release is the list.** The orchestrator creates it, and the maintainer can change it. Its title is the theme, without a version, because release-please picks that. Its description holds the checks before the release (at least an update from the last release, and what the release notes must tell users to do). Do not keep a second list of its PRs.
-- **The open milestone that was created first is the current release.** A PR gets its milestone when its work starts. Give every open PR without one a milestone, except Dependabot's and the release PR.
+- **The open milestone that was created first is the current release.** A PR gets its milestone when its work starts. Give every open PR without one a milestone, Dependabot's included. Only the release PR stays without.
 - **Optional work never holds a release up.** What is not ready when the rest has merged moves to the next milestone. An urgent fix goes into the current one. If it cannot wait for the rest, move the rest to the next one.
 - **The release point is when the current milestone has no open PR.** Until the release is out, ask the maintainer to merge nothing else, Dependabot PRs included. Run the checks, and fix what fails in a PR of the current milestone. Then tell the maintainer that the release PR can be merged.
-- **PRs of a later release wait** until the current one is published. The release job then closes its milestone.
+- **PRs of a later release wait** until the current one is published. Close its milestone then, which makes the next one current. A milestone with only `ci` or `docs` PRs gets no release PR, so move its PRs to the next one and close it.
 - The `Release plan` status on each PR checks this, and its text says what to do (`scripts/release-plan.ts`).
 
 ## 2. Acceptance criteria (before any agent starts)
