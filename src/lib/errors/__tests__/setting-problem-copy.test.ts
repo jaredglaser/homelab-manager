@@ -14,16 +14,16 @@ describe('the texts about a setting that cannot work', () => {
 
   it('names the setting of a wrong key file', () => {
     expect(SETTING_PROBLEM_COPY.invalidMasterKeyFile('MASTER_KEY_FILE')).toBe(
-      'The file set in `MASTER_KEY_FILE` has no valid key, or the app cannot read it. If this is a new install, create a key with `openssl rand -base64 32`, save it in that file and run `docker compose up -d`. If you already used the app, put the old file back, because saved secrets can only be read with that key.',
+      'The file set in `MASTER_KEY_FILE` has no valid key, or the app cannot read it. If this is a new install, create a key with `openssl rand -base64 32` and save it in that file. If you already used the app, put the old file back, because saved secrets can only be read with that key. Then run `docker compose up -d --force-recreate`.',
     );
   });
 
   it.each([
-    [['OIDC_CLIENT_ID'], '`OIDC_CLIENT_ID`'],
-    [['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'], '`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI`'],
-  ])('lists the missing sign-in settings %p', (names, listed) => {
+    [['OIDC_CLIENT_ID'], '`OIDC_CLIENT_ID`. Add it'],
+    [['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'], '`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID` and `OIDC_REDIRECT_URI`. Add them'],
+  ])('lists the missing sign-in settings %p', (names, listedAndAdvice) => {
     expect(SETTING_PROBLEM_COPY.missingSignInSettings(names)).toBe(
-      `Sign-in is not set up. Missing in \`.env\`: ${listed}. Add them, or set \`AUTH_DISABLED=true\` to use the app without sign-in on a network you trust. Then run \`docker compose up -d\`.`,
+      `Sign-in is not set up. Missing in \`.env\`: ${listedAndAdvice}, or set \`AUTH_DISABLED=true\` to use the app without sign-in on a network you trust. Then run \`docker compose up -d\`.`,
     );
   });
 
