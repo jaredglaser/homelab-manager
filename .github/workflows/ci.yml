@@ -692,7 +692,7 @@ jobs:
           set -euo pipefail
           # Transient GitHub API failures (5xx, rate limits) must not lose the
           # release announcement; back off exponentially before giving up. Keep
-          # this copy in sync with the gh_retry sites in release-please.yml.
+          # this copy in sync with the gh_retry site in release-please.yml.
           gh_retry() {
             local attempt out
             for attempt in 1 2 3 4 5; do
