@@ -223,7 +223,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const driftItem = scannedDrift?.kind === 'untracked' ? undefined : scannedDrift
 
   // A host that could not be read says nothing about its stacks, so the warning may only be missing.
-  const driftUnknown = !driftReport || [...driftReport.scanErrors, ...driftReport.hostAnomalies].some(({ host }) => host === detail.host)
+  const driftUnknown = !canWrite || !driftReport || [...driftReport.scanErrors, ...driftReport.hostAnomalies].some(({ host }) => host === detail.host)
   const driftNotices = driftItem ? [stackDriftNotice(driftItem)] : driftUnknown ? undefined : []
 
   function invalidateDeployAndStacks() {

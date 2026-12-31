@@ -166,6 +166,7 @@ test('the page keeps clear of the notch and the home bar', async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
   const [bar, title] = [phoneBar(page).first(), page.getByRole('heading', { name: 'plex' })];
   await page.setViewportSize({ width: 390, height: 844 });
+  await overrideServerFn(page, 'getSession', { id: 7, email: 'admin@example.com', name: 'admin', role: 'admin' });
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
   await page.goto('/stacks/plex');
   await expect(bar).toBeVisible();
@@ -173,6 +174,10 @@ test('the page keeps clear of the notch and the home bar', async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 47, right: 47, bottom: 21 } });
   await expect.poll(async () => (await boxes(title))[0].left).toBeGreaterThanOrEqual(47);
+  const headerButtons = await boxes(page.locator('header button'));
+  expect(headerButtons).toHaveLength(3);
+  expect(Math.min(...headerButtons.map((box) => box.left))).toBeGreaterThanOrEqual(47);
+  expect(Math.max(...headerButtons.map((box) => box.right))).toBeLessThanOrEqual(844 - 47);
 });
 
 test.describe('at 375 px', () => {

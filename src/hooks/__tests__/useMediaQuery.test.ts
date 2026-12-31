@@ -128,10 +128,10 @@ describe('breakpoint hooks', () => {
     expect([...lists.keys()]).toEqual(['(max-width: 1023px)']);
   });
 
-  it('useIsCompactNav queries one pixel below the md breakpoint', () => {
+  it('useIsCompactNav queries one pixel below the md breakpoint and a phone held sideways', () => {
     installMatchMedia(() => false);
     renderHook(() => useIsCompactNav());
-    expect([...lists.keys()]).toEqual(['(max-width: 767px)']);
+    expect([...lists.keys()]).toEqual(['(max-width: 767px), (width < 64rem) and (height < 30rem)']);
   });
 
   it('useIsTouch queries hover and pointer capability', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MinimizableNotices, NoticePanel, NoticeToggle, type Notice } from '@/components/ui/minimizable-notices';
 
 const full: Notice = { problem: 'full', severity: 'warning', title: 'The disk is full.', shortTitle: 'Disk full', actions: <button type="button">Clean up</button> };
@@ -64,6 +64,22 @@ describe('MinimizableNotices', () => {
     rerender(page('back'));
     rerender(page('back', full));
     expect(shown()).toEqual([full.title]);
+  });
+
+  it('keeps what another tab minimized while this one has not seen the problem yet', () => {
+    const { rerender } = render(page('tabs', full));
+    minimize();
+    const key = 'homelab-layout/v1/notices/minimized';
+    const minimizedInOtherTab = localStorage.getItem(key)!;
+    rerender(page('tabs'));
+    expect(localStorage.getItem(key)).not.toBe(minimizedInOtherTab);
+    act(() => {
+      localStorage.setItem(key, minimizedInOtherTab);
+      window.dispatchEvent(new StorageEvent('storage', { key }));
+    });
+    expect(localStorage.getItem(key)).toBe(minimizedInOtherTab);
+    rerender(page('tabs', full));
+    expect(shown()).toEqual([]);
   });
 
   it('opens when a problem gets more severe, not when it gets less severe', () => {
