@@ -193,6 +193,13 @@ async function recordPocketId(page: Page, rec: Recorder): Promise<{ clientId: st
   const secret = (await page.getByTestId('created-client-secret').innerText()).trim();
   const clientId = new URL(page.url()).pathname.split('/').pop() ?? '';
   await rec.still('3-client-values', { x: 276, y: 250, width: 904, height: 392 });
+  const logoutUrl = page.getByPlaceholder('https://app.example.com/logout');
+  await rec.click(button(/^Advanced/), logoutUrl);
+  await logoutUrl.scrollIntoViewIfNeeded();
+  await rec.fill(logoutUrl, 'https://homelab.example.com/login');
+  await rec.click(button('Add').last(), button('Save'));
+  await rec.still('3-logout-url', { x: 276, y: 150, width: 904, height: 600 });
+  await rec.click(button('Save'), page.getByText('Changes saved').first());
   await rec.click(page.getByRole('tab', { name: /^Access/ }), button('Allow groups'));
   await rec.click(button('Allow groups'), dialog.getByText('homelab-admins').first());
   await rec.click(dialog.getByRole('checkbox'), dialog.getByRole('button', { name: 'Allow 1 group' }));

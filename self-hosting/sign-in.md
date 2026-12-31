@@ -102,13 +102,21 @@ For other people there are two more groups, which you create the same way: `home
    https://homelab.example.com/api/auth/callback
    ```
 
-4. Press **Create client**. The next page shows the **Client secret** once, and the **Client ID** below it. Keep the page open, or copy both now.
+4. Press **Create client**. The next page shows the **Client secret** once, and the **Client ID** below it. Copy both now, because you need them in [step 5](#5-turn-sign-in-on-in-the-dashboard).
 
    <img src="images/sign-in/3-client-values.png" width="700" alt="The client secret and the client ID on the client's page">
 
-5. Open **Access**, press **Allow groups** and allow `homelab-admins`, and any other group you made. Until you do, nobody can sign in.
+5. Scroll down on the same page and open **Advanced**. Under **Logout callback URLs**, enter this address with your dashboard's name, press **Add** and then **Save**. It brings you back to the dashboard after you log out.
 
-![Adding the client, copying its values and allowing the group](images/sign-in/3-add-client.gif)
+   ```text
+   https://homelab.example.com/login
+   ```
+
+   <img src="images/sign-in/3-logout-url.png" width="700" alt="The dashboard's address under Logout callback URLs, before saving">
+
+6. Open **Access**, press **Allow groups** and allow `homelab-admins`, and any other group you made. Until you do, nobody can sign in.
+
+![Adding the client, its logout address and the allowed group](images/sign-in/3-add-client.gif)
 
 ## 5. Turn sign-in on in the dashboard
 
@@ -170,3 +178,5 @@ Start with the message on the screen. If it doesn't help, look at `docker compos
 | "Sign-in failed because your sign-in provider refused this app" on the sign-in page | `OIDC_CLIENT_SECRET` is wrong. In Pocket ID, open the client from [step 4](#4-add-the-dashboard-to-pocket-id), then **Credentials**, press **Generate secret** and confirm in the window that opens. Put the new secret into the dashboard's `.env` and run `docker compose up -d` there. |
 | "The requested OAuth 2.0 Client does not exist" in Pocket ID | `OIDC_CLIENT_ID` is wrong. Copy the **Client ID** from the client's page, see [step 4](#4-add-the-dashboard-to-pocket-id), put it into the dashboard's `.env` and run `docker compose up -d` there. |
 | Pocket ID says that the `redirect_uri` is not registered for this client | `OIDC_REDIRECT_URI` and the callback URL in Pocket ID differ. The message shows the one from the dashboard's `.env`. Compare it letter by letter with the one in Pocket ID, `https://` included. After changing `.env`, run `docker compose up -d` in the dashboard's folder. |
+| "Sign out?" in Pocket ID after you pressed **Log out** | This is normal if you chose **Don't stay signed in** when you signed in. Press **Sign out**, and you are back at the dashboard. If you see "Signed out" instead, see the next row. |
+| "Signed out" in Pocket ID after you pressed **Log out**, and no way back to the dashboard | You are logged out, but the address under **Logout callback URLs** is missing or wrong. In Pocket ID, open the client and then **Advanced**. Add your dashboard's address with `/login` at the end, as in [step 4](#4-add-the-dashboard-to-pocket-id), and press **Save**. |
