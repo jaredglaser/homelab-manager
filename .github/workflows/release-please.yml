@@ -35,7 +35,7 @@ jobs:
       # history again and opens a wrong release PR. It opens none while a
       # merged release PR has the label "autorelease: pending". Only this job
       # removes that label, and only one run of this job is active at a time,
-      # so a release merged while release-please works cannot confuse it.
+      # so the label stays while another run of release-please is working.
       - name: Wait for the tag of the last release
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
