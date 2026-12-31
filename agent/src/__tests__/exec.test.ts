@@ -1,6 +1,6 @@
 import { describe, expect, test, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { Readable } from 'node:stream';
+import { Duplex, Readable } from 'node:stream';
 import type net from 'node:net';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 import { zAgentExecShellFrame } from '../types/protocol';
@@ -589,10 +589,17 @@ describe('handleExecSocket', () => {
   });
 
   test.each([
-    ['while the shell is looked for', 'probe', 0],
-    ['while the shell starts', 'start', 1],
-  ])('leaves no connection to Docker behind when the user leaves %s', async (_case, leavesDuring, startedStreams) => {
-    const { stream: execStream } = makeControllableStream();
+    ['is looked for', 'probe', []],
+    ['starts', 'start', ['exit\n']],
+  ])('leaves nothing behind in the container when the user leaves while the shell %s', async (_case, leavesDuring, sentToShell) => {
+    const written: string[] = [];
+    const socket = new Duplex({
+      read() {},
+      write(chunk: Buffer, _encoding, done) {
+        written.push(chunk.toString());
+        done();
+      },
+    });
     const ws = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN as number, data: { shell: 'auto', cols: 80, rows: 24 } };
     const leave = (step: string) => { if (step === leavesDuring) ws.readyState = WebSocket.CLOSED; };
     const container = {
@@ -607,13 +614,15 @@ describe('handleExecSocket', () => {
     };
     const startStream = mock(async () => {
       leave('start');
-      return { socket: execStream as unknown as net.Socket, initialBytes: Buffer.alloc(0) };
+      return { socket: socket as unknown as net.Socket, initialBytes: Buffer.alloc(0) };
     });
 
     await openTerminal(container, ws, startStream);
 
-    expect(startStream).toHaveBeenCalledTimes(startedStreams);
-    expect(execStream.destroyed).toBe(startedStreams === 1);
+    const started = sentToShell.length > 0;
+    expect(startStream).toHaveBeenCalledTimes(started ? 1 : 0);
+    if (started) await waitForCondition(() => socket.destroyed);
+    expect(written).toEqual(sentToShell);
     expect(ws.send).not.toHaveBeenCalled();
   });
 
