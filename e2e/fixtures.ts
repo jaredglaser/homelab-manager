@@ -96,3 +96,9 @@ export async function expectLiveTextUpdate(
 
 export const test = base;
 export { expect };
+
+/**
+ * The drawn ZFS charts, one element for each. A chart has two canvases, and the upper one never stops moving, so
+ * Playwright would wait forever for it to stand still. The first canvas doesn't move.
+ */
+export const zfsCharts = (page: Page) => page.locator('[data-slot=zfs-pool-chart] canvas:first-child');

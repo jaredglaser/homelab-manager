@@ -12,7 +12,8 @@ export interface ImageCheckOutcome {
  * Check one image against its registry and persist the verdict, mirroring the
  * scheduled refresher so manual and automatic checks produce identical rows:
  * a registry failure keeps the last good data and moves only the error
- * columns, while a DB write failure propagates to the caller.
+ * columns, while a DB write failure propagates to the caller. An image that
+ * did not come from a registry keeps no row, which would outlive a later pull.
  */
 export async function checkAndPersistImage(
   group: StackImageGroup,
@@ -54,19 +55,23 @@ export async function checkAndPersistImage(
     await repo.upsertFailure(group.host, group.stack, group.image, summary.error, now);
     return { summary, changed: false };
   }
-  await repo.upsertSuccess({
-    host: group.host,
-    stack: group.stack,
-    image: group.image,
-    currentTag: summary.currentTag,
-    latestMatchingTag: summary.latestMatchingTag,
-    latestOverallTag: summary.latestOverallTag,
-    updateAvailable: summary.updateAvailable,
-    sourceRepo: summary.sourceRepo,
-    etag,
-    manifestDigest: digest,
-    checkedAt: now,
-  });
+  if (summary.notFromRegistry) {
+    await repo.delete(group.host, group.stack, group.image);
+  } else {
+    await repo.upsertSuccess({
+      host: group.host,
+      stack: group.stack,
+      image: group.image,
+      currentTag: summary.currentTag,
+      latestMatchingTag: summary.latestMatchingTag,
+      latestOverallTag: summary.latestOverallTag,
+      updateAvailable: summary.updateAvailable,
+      sourceRepo: summary.sourceRepo,
+      etag,
+      manifestDigest: digest,
+      checkedAt: now,
+    });
+  }
   const changed = prior !== null
     && (prior.updateAvailable !== summary.updateAvailable || prior.latestMatchingTag !== summary.latestMatchingTag);
   return { summary, changed };

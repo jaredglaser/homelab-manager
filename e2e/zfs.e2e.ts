@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, expectLiveTextUpdate } from './fixtures';
+import { test, expect, expectLiveTextUpdate, zfsCharts } from './fixtures';
 
 test('renders the ZFS pool hierarchy', async ({ page }) => {
   await page.goto('/zfs');
@@ -41,7 +41,7 @@ async function openWithPools(page: Page, pools: number, size = { width: 1280, he
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = count;
   }, pools);
   await page.goto('/zfs');
-  await expect(page.locator('canvas')).toHaveCount(pools);
+  await expect(zfsCharts(page)).toHaveCount(pools);
 }
 
 async function heightOf(part: Locator): Promise<number> {
@@ -66,18 +66,18 @@ test('one to three pools keep their charts whole, and more take half of the spac
   for (const height of [700, 800]) {
     await page.setViewportSize({ width: 1280, height });
     await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(322, 0);
-    await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+    await expect(zfsCharts(page).last()).toBeInViewport({ ratio: 1 });
   }
 
   await page.evaluate(() => {
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 10;
   });
-  await expect(page.locator('canvas')).toHaveCount(10);
+  await expect(zfsCharts(page)).toHaveCount(10);
   await expect.poll(() => chartsShare(page)).toBeCloseTo(0.5, 2);
 
   await chartsPart(page).hover();
   await page.mouse.wheel(0, 5000);
-  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  await expect(zfsCharts(page).last()).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Pool I/O Speed')).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Utilization', { exact: true })).toBeInViewport({ ratio: 1 });
 });
@@ -116,13 +116,13 @@ test('the bar stays where it was left after a reload, a new pool and a smaller w
   expect(left).toBeCloseTo(0.18, 2);
 
   await page.reload();
-  await expect(page.locator('canvas')).toHaveCount(4);
+  await expect(zfsCharts(page)).toHaveCount(4);
   await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
 
   await page.evaluate(() => {
     (window as unknown as { __mockZfsPoolCount: number }).__mockZfsPoolCount = 5;
   });
-  await expect(page.locator('canvas')).toHaveCount(5);
+  await expect(zfsCharts(page)).toHaveCount(5);
   expect(await chartsShare(page)).toBeCloseTo(left, 2);
 
   await page.setViewportSize({ width: 1280, height: 1040 });
@@ -130,13 +130,13 @@ test('the bar stays where it was left after a reload, a new pool and a smaller w
   await page.setViewportSize({ width: 1280, height: 700 });
   await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(160, 0);
   await page.reload();
-  await expect(page.locator('canvas')).toHaveCount(4);
+  await expect(zfsCharts(page)).toHaveCount(4);
   await expect.poll(() => heightOf(chartsPart(page))).toBeCloseTo(160, 0);
 
   await page.setViewportSize({ width: 1280, height: 699 });
   await expect(chartsBar(page)).toHaveCount(0);
-  await page.locator('canvas').last().scrollIntoViewIfNeeded();
-  await expect(page.locator('canvas').last()).toBeInViewport({ ratio: 1 });
+  await zfsCharts(page).last().scrollIntoViewIfNeeded();
+  await expect(zfsCharts(page).last()).toBeInViewport({ ratio: 1 });
 
   await page.setViewportSize({ width: 1280, height: 1080 });
   await expect.poll(() => chartsShare(page)).toBeCloseTo(left, 2);
@@ -145,7 +145,7 @@ test('the bar stays where it was left after a reload, a new pool and a smaller w
 test('dragging the bar to the bottom closes the charts to their title until a drag or a double click', async ({ page }) => {
   await openWithPools(page, 4);
   const title = page.getByText('Pool I/O Speed');
-  const chart = page.locator('canvas').first();
+  const chart = zfsCharts(page).first();
 
   await dragBar(page, 600);
   await page.reload();

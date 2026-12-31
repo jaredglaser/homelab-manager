@@ -327,6 +327,7 @@ export interface ComposeFlowIO {
   /** Set on a streamed run, so a log line from the flow can name it. */
   readonly runId?: string;
   phase(phase: ComposePhase, timeoutMs?: number): void;
+  log(line: string): void;
   run(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
   /** Runs a process whose output the flow reads itself and must never reach the log (`compose config` prints resolved secrets). */
   runQuiet(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
@@ -339,9 +340,16 @@ export type ComposeFlowOutcome =
 export type ComposeFlow = (io: ComposeFlowIO) => Promise<ComposeFlowOutcome>;
 
 export function createBufferedIO(spawn: SpawnFn, context?: string): ComposeFlowIO {
+  let logged = '';
   return {
     phase: noop,
-    run: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
+    log: (line) => { logged += `${line}\n`; },
+    run: async (spec, timeoutMs) => {
+      const result = await runBuffered(spawn, spec, timeoutMs, undefined, context);
+      const stdout = logged + result.stdout;
+      logged = '';
+      return { ...result, stdout };
+    },
     runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
   };
 }
@@ -398,6 +406,7 @@ export class ComposeRun {
     const io: ComposeFlowIO = {
       runId: this.runId,
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
+      log: (line) => this.sink.write('stdout', new TextEncoder().encode(`${line}\n`)),
       run: async (spec, timeoutMs) => {
         const outcome = await runProcess(spawn, spec, timeoutMs, this.sink, this.limits, this.where());
         return { ...outcome, stdout: '', stderr: '' };

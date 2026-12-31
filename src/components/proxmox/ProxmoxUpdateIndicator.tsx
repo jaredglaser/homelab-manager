@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useAtomValue } from 'jotai'
 import { proxmoxLastUpdateAtom } from '@/hooks/settingsAtom'
+import { startPing } from '@/lib/utils/ping'
 import { cn } from '@/lib/utils/cn'
 
 const DOT_TONE_CLASS = {
@@ -9,14 +10,8 @@ const DOT_TONE_CLASS = {
   active: 'bg-indicator-active opacity-100',
   late: 'bg-indicator-late opacity-30',
 }
-const PING_TONE_CLASS = {
-  idle: 'bg-muted-foreground opacity-0',
-  pulsing: 'bg-indicator-active animate-ping opacity-75',
-  done: 'bg-indicator-active opacity-0',
-}
 const dotClass = (tone: keyof typeof DOT_TONE_CLASS) =>
   cn('absolute w-2 h-2 rounded-full transition-all duration-300', DOT_TONE_CLASS[tone])
-const pingClass = (tone: keyof typeof PING_TONE_CLASS) => cn('absolute w-2 h-2 rounded-full', PING_TONE_CLASS[tone])
 
 export function UpdateIndicator({ expectedInterval }: { expectedInterval: number }) {
   const lastUpdate = useAtomValue(proxmoxLastUpdateAtom)
@@ -25,31 +20,24 @@ export function UpdateIndicator({ expectedInterval }: { expectedInterval: number
 
   useEffect(() => {
     const dot = dotRef.current
-    const ping = pingRef.current
 
     if (lastUpdate === 0) {
       if (dot) { dot.className = dotClass('idle') }
-      if (ping) { ping.className = pingClass('idle') }
       return
     }
 
     // Reset to active state
     if (dot) { dot.className = dotClass('active') }
-    if (ping) { ping.className = pingClass('pulsing') }
-
-    const pulseTimer = setTimeout(() => {
-      if (ping) { ping.className = pingClass('done') }
-    }, 1000)
+    const stopPing = pingRef.current ? startPing(pingRef.current) : undefined
 
     // After twice the expected interval plus a 5s grace period, dim the dot to signal stale data
     const lateThreshold = expectedInterval * 2 + 5000
     const lateCheckTimer = setTimeout(() => {
       if (dot) { dot.className = dotClass('late') }
-      if (ping) { ping.className = pingClass('done') }
     }, lateThreshold)
 
     return () => {
-      clearTimeout(pulseTimer)
+      stopPing?.()
       clearTimeout(lateCheckTimer)
     }
   }, [lastUpdate, expectedInterval])
@@ -77,7 +65,7 @@ export function UpdateIndicator({ expectedInterval }: { expectedInterval: number
         />
         <div
           ref={pingRef}
-          className={pingClass('done')}
+          className="absolute w-2 h-2 rounded-full bg-indicator-active opacity-0 will-change-[transform,opacity]"
         />
       </TooltipTrigger>
       <TooltipContent side="bottom">{tooltipTitle}</TooltipContent>
