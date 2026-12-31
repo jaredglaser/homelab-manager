@@ -31,15 +31,14 @@ describe('useEChartTimeScroll', () => {
 
     globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
       const id = ++rafIdCounter;
-      rafCallbacks.push(cb as (time: number) => void);
+      rafCallbacks.push(cb);
       return id;
     };
     globalThis.cancelAnimationFrame = mock(() => {});
 
     ioInstances = [];
     originalIO = globalThis.IntersectionObserver;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const MockIO: any = class {
+    const MockIO = class {
       cb: IntersectionObserverCallback;
       observed: Element[] = [];
       root = null;
@@ -207,7 +206,7 @@ describe('useEChartTimeScroll', () => {
     const chartRef = { current: null };
     const targetRef = makeTargetRef();
 
-    const { result } = renderHook(() => useEChartTimeScroll(chartRef as AnyRef, 60_000, targetRef));
+    const { result } = renderHook(() => useEChartTimeScroll(chartRef, 60_000, targetRef));
     ioInstances[0].emit(targetRef.current, true);
     markReady(result, makeInstance(mock(() => {})));
 
@@ -290,7 +289,7 @@ describe('useEChartTimeScroll', () => {
     const targetRef = makeTargetRef();
 
     const { unmount } = renderHook(() =>
-      useEChartTimeScroll(chartRef as AnyRef, 60_000, targetRef),
+      useEChartTimeScroll(chartRef, 60_000, targetRef),
     );
     ioInstances[0].emit(targetRef.current, true);
 
