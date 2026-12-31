@@ -222,6 +222,9 @@ export async function hostAnswers(
   caCertPem: string | null,
   fetchFn: typeof fetch = globalThis.fetch,
 ): Promise<boolean> {
+  // A host has no address until its setup is finished. There is nothing to ask, and it may well be on.
+  if (agentUrl === '') return true;
+
   const deadline = AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS);
   try {
     await retry(() => agentFetch(`${agentUrl}/health`, {

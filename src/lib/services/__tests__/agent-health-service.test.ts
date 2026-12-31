@@ -285,6 +285,12 @@ describe('agent-health-service', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
+    it('does not call a host off whose setup was never finished', async () => {
+      const fetchFn = answering(healthBody, 200);
+      expect(await hostAnswers('', null, fetchFn)).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
     describe('with a limit that the test ends', () => {
       let limit: AbortController;
       let timeoutSpy: ReturnType<typeof spyOn<typeof AbortSignal, 'timeout'>>;
