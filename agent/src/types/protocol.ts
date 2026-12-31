@@ -91,7 +91,7 @@ const zText = z.string().refine((text) => !text.includes('\0'), 'Contains a NUL 
 /** Not `z.int()`, which stops at 2^53: cgroup v1 reports "no memory limit" as a number just under 2^63. */
 const zByteCount = z.number().refine((bytes) => Number.isInteger(bytes) && bytes >= 0 && bytes < 2 ** 63, 'Not a byte count');
 
-/** A default `data:` frame of GET /stats/stream. One the database refuses would fail the insert of every entry batched with it. */
+/** A default `data:` frame of GET /stats/stream. Entries are inserted in batches, so one value the database refuses would lose the whole batch. */
 export const zAgentStatsEvent = z.object({
   containerId: zText,
   containerName: zText,

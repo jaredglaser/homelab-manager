@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'fs';
 import { join } from 'path';
+import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { initBareRepo, commitFiles, listFilesInRepo, readFileFromRepo } from '@/lib/git/repo';
 import {
   MANIFEST,
   composePath,
   driftRecoveryPath,
-  stackFiles,
   serializeManifest,
   removeStackFromManifest,
 } from '@/lib/stacks/stack-repo-layout';
@@ -38,22 +38,6 @@ async function seedRepo(repoPath: string, files: Array<{ path: string; content: 
 describe('composePath', () => {
   it('builds the compose file path for a stack', () => {
     expect(composePath('plex')).toBe('plex/docker-compose.yml');
-  });
-});
-
-describe('stackFiles', () => {
-  it('returns only paths under the stack directory', () => {
-    const paths = ['plex/docker-compose.yml', 'plex/.env', 'traefik/docker-compose.yml', MANIFEST];
-    expect(stackFiles(paths, 'plex')).toEqual(['plex/docker-compose.yml', 'plex/.env']);
-  });
-
-  it('returns an empty array when the stack has no files', () => {
-    expect(stackFiles(['traefik/docker-compose.yml', MANIFEST], 'plex')).toEqual([]);
-  });
-
-  it('does not match a stack name that is a prefix of another stack name', () => {
-    // "plex" must not match files under "plex-backup/", only "plex/".
-    expect(stackFiles(['plex-backup/docker-compose.yml'], 'plex')).toEqual([]);
   });
 });
 
@@ -96,19 +80,35 @@ describe('removeStackFromManifest', () => {
     expect(commitSha.length).toBeGreaterThan(0);
   });
 
-  it('removes the stack entry and its files from the repo', async () => {
+  it('removes the stack entry and its files, but not its archives or a stack whose name starts the same', async () => {
     await seedRepo(repoPath, [
       { path: MANIFEST, content: MANIFEST_WITH_PLEX_AND_TRAEFIK },
       { path: 'plex/docker-compose.yml', content: 'services:\n  plex: {}' },
       { path: 'plex/.env', content: 'FOO=bar' },
+      { path: 'plex-backup/docker-compose.yml', content: 'services: {}' },
+      { path: driftRecoveryPath('alpha', 'plex', '2026-07-24T10:20:30.400Z'), content: 'services: {}' },
     ]);
 
     await commitFiles(repoPath, removeStackFromManifest('plex'));
 
-    expect(await listFilesInRepo(repoPath)).toEqual([MANIFEST]);
+    expect(await listFilesInRepo(repoPath)).toEqual([
+      '.drift-recovery/alpha/plex/2026-07-24T10-20-30-400Z-docker-compose.yml',
+      MANIFEST,
+      'plex-backup/docker-compose.yml',
+    ]);
     const updatedManifest = await readFileFromRepo(repoPath, MANIFEST);
     expect(updatedManifest).not.toContain('plex:');
     expect(updatedManifest).toContain('traefik:');
+  });
+
+  it('leaves a submodule or link that has the name of the stack', async () => {
+    await seedRepo(repoPath, [{ path: MANIFEST, content: MANIFEST_WITH_PLEX }]);
+    seedForeignFiles(repoPath, ['']);
+    const before = headEntries(repoPath);
+
+    for (const name of ['vendor', 'link']) await commitFiles(repoPath, removeStackFromManifest(name));
+
+    expect(headEntries(repoPath)).toEqual(before);
   });
 
   it('is idempotent when the stack is already absent from the manifest', async () => {
@@ -154,10 +154,5 @@ describe('driftRecoveryPath', () => {
     expect(driftRecoveryPath('alpha', '..', '2026-07-24T10:20:30.400Z')).toStartWith(
       '.drift-recovery/alpha/__/',
     );
-  });
-
-  it('stays outside every stack directory, so deleting a stack never sweeps its archives', () => {
-    const path = driftRecoveryPath('alpha', 'plex', '2026-07-24T10:20:30.400Z');
-    expect(stackFiles([path, composePath('plex')], 'plex')).toEqual([composePath('plex')]);
   });
 });

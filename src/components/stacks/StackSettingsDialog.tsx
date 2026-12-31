@@ -8,6 +8,8 @@ import { Switch } from '@/components/ui/switch';
 
 export interface StackSettingsDialogProps {
   open: boolean
+  /** Hides the open dialog for a more urgent one, without losing what was chosen in it. */
+  hidden?: boolean
   currentHost: string
   currentAutoDeploy: boolean
   availableHosts: string[]
@@ -19,6 +21,7 @@ export interface StackSettingsDialogProps {
 /** Settings dialog for changing host and deploy mode */
 export default function StackSettingsDialog({
   open,
+  hidden = false,
   currentHost,
   currentAutoDeploy,
   availableHosts,
@@ -44,7 +47,7 @@ export default function StackSettingsDialog({
   }
 
   return (
-    <Dialog open={open} busy={isLoading} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
+    <Dialog open={open && !hidden} busy={isLoading} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DialogContent>
         <DialogTitle>Stack Settings</DialogTitle>
         <DialogBody className="flex flex-col gap-4 pt-1">

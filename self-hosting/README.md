@@ -191,6 +191,9 @@ Step-by-step for a working login with [Pocket ID](https://github.com/pocket-id/p
 
 1. **Create the role groups.** In the Pocket ID admin UI, create user groups matching your role mapping (by default `homelab-admins`, `homelab-operators`, `homelab-viewers`; only the ones you need). Assign your user to the right group, e.g. `homelab-admins` for the admin role. Check each group's **Name**: Pocket ID fills it in from the friendly name with underscores (`homelab_admins`), and the dashboard needs `homelab-admins`.
 2. **Create an OIDC client** for the dashboard. Set its callback URL to your dashboard's callback: `http(s)://<dashboard-host>/api/auth/callback`. This exact value also goes into `OIDC_REDIRECT_URI`. A common mistake is pointing `OIDC_REDIRECT_URI` at the provider (e.g. an `/authorize` URL); it must point at the dashboard.
+
+   **Callback URL with `http://`:** from version 3.0.0 on, Pocket ID saves it but refuses the sign-in, unless the host is `localhost` or a loopback address such as `127.0.0.1`. The browser then ends on an error instead of the dashboard, and Pocket ID's log says `HTTP callback URL rejected`. Serve the dashboard over HTTPS (see [Reverse Proxy](#reverse-proxy)), or set `ALLOW_INSECURE_CALLBACK_URLS=true` in Pocket ID's own environment and recreate its container. The setting turns the check off for every app that signs in through that Pocket ID. Over plain HTTP, someone on your network could read the dashboard's session cookie and use it to act as you.
+
 3. **Allow your group on the client.** Pocket ID can restrict which user groups may use a client (new clients are restricted by default on recent versions). If your user's group is not allowed on the client, Pocket ID blocks the login with "You're not allowed to access this service." before the dashboard is ever involved. This client-access setting is separate from the role-mapping groups in step 1, even if you use the same group for both.
 4. **Copy the client ID and secret** into `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
 5. Set `OIDC_ISSUER_URL` to your Pocket ID base URL (e.g. `https://id.example.com`), then `docker compose up -d` and log in.
@@ -199,7 +202,7 @@ If login succeeds at the provider but the dashboard shows "You don't have access
 
 #### Provider with a private certificate
 
-If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the login fails and the web log says `unable to get local issuer certificate`. Give the web container the CA's root certificate:
+If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the sign-in page says that the certificate is not trusted. Give the web container the CA's root certificate:
 
 1. Save the root certificate as `oidc-ca.crt` next to `docker-compose.yml`. Caddy keeps its own at `/data/caddy/pki/authorities/local/root.crt` in its container.
 2. Create `docker-compose.override.yml` in the same directory. Compose reads it on its own:
@@ -344,8 +347,8 @@ Two separate credentials are involved, neither of which is an env var:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS. Example: `nas.lan:5000,registry.home.arpa` |
-| `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates (12 hours) |
+| `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
+| `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates, in milliseconds (12 hours). With an invalid value the scheduled checks don't run. When a check fails, the last good result stays |
 
 ### Rotating a host keypair
 
@@ -582,16 +585,16 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 ## Troubleshooting
 
-**Login always fails with `error=login_failed` in the URL**
-- The web container cannot complete the OIDC flow. Check `docker compose logs web` for the reason: usually missing `OIDC_*` variables, an unreachable `OIDC_ISSUER_URL`, or a wrong `OIDC_CLIENT_SECRET` (the secret is only validated at login time, not startup). For `unable to get local issuer certificate`, see [Provider with a private certificate](#provider-with-a-private-certificate).
+**The sign-in page says that sign-in failed**
+- The message names what to check. The full reason is in `docker compose logs web`, on the line with `Sign-in failed`. A wrong `OIDC_CLIENT_SECRET` only shows at sign-in, not at startup. For a certificate that is not trusted, see [Provider with a private certificate](#provider-with-a-private-certificate).
 
 **Provider says "You're not allowed to access this service" (Pocket ID)**
 - Your user's group is not allowed on the OIDC client in Pocket ID. Grant the group access on the client itself (or unrestrict the client). See step 3 of the [Pocket ID walkthrough](#setting-up-pocket-id).
 
 **Dashboard says "You don't have access to this application"**
-- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
+- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again. `docker compose logs web` lists the groups that arrived and the ones the app expects, on the line with `Sign-in refused`.
 
-**Pages load behind a reverse proxy, but show no data**
+**Pages load behind a reverse proxy, but say "Live data does not reach this page"**
 - The proxy does not pass WebSockets through. See [Reverse Proxy](#reverse-proxy).
 
 **Dashboard shows no data**

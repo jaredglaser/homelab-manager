@@ -60,7 +60,8 @@ graph TD
 The frontend reads stats from the database, not directly from Docker/ZFS APIs. This enables:
 - **Shared polling** - `StatsPollService` runs 1 query/sec per source, broadcasting results to every subscribed WebSocket topic
 - **Direct DB queries** with seq-based cursors - no intermediate cache layer
-- **Stale data detection** at both global (30+ second warning) and per-entity levels (amber highlighting for individual hosts/containers)
+- **Stale data detection** at both global (30+ second warning on the Docker and ZFS pages) and per-entity levels (amber highlighting for individual hosts/containers)
+- **One line for the live connection**: `LiveConnectionNotice` in `AppShell` says on every page that the WebSocket has not worked for 10 seconds ([`src/lib/mux/live-state.ts`](../src/lib/mux/live-state.ts)). A page reports only a failure of its own topic, and the stale warning stays away until the connection has worked for 10 seconds
 
 ## Data Streaming Pipeline
 
@@ -180,7 +181,7 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 
 **Architecture:**
 - Ed25519 JWT authentication (trusted public JWK loaded from `AGENT_TRUSTED_PUBKEY[_FILE]` at startup; per-request JWTs verified against it). JWTs carry `aud` set to the managed host name; the agent verifies it against the required `AGENT_HOST_NAME` so a token minted for another host is rejected
-- Optional TLS via `TLS_CERT_PATH` and `TLS_KEY_PATH`
+- Optional TLS via `TLS_CERT_PATH` and `TLS_KEY_PATH`, see [Agent TLS](#agent-tls)
 - Connects to Docker via `DOCKER_HOST` env var (socket proxy recommended)
 - Subprocess timeout (5 minutes) for `docker compose` operations
 - Every response, errors and SSE streams included, carries `X-Homelab-Agent: 1` (`AGENT_PROTOCOL_VERSION`, the wire protocol the agent speaks, which changes only on a breaking wire change and never carries the release version because unauthenticated responses send it too), set once in the central request handler ([`agent/src/lib/request-handler.ts`](../agent/src/lib/request-handler.ts)). The manager treats a failed response without it as an answer from something else, typically a reverse proxy's error page, and reports `agent_not_answering` instead of an agent failure. A proxy in front of an agent must pass the agent's response headers through, which is the default for nginx and Caddy. Agents older than 0.4.0 do not send it
@@ -216,6 +217,27 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 
 **Socket proxy setup:** Each Docker host needs a Docker socket proxy. We recommend [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) with `CONTAINERS=1`, `IMAGES=1`, `NETWORKS=1`, `VOLUMES=1`, `POST=1` permissions, but any compatible proxy will work. `ALLOW_LOGS=1` is required for container log streaming; without it the proxy returns 403 on `/containers/{id}/logs`.
 
+### Agent TLS
+
+Each agent gets its own self-signed certificate ([`agent/src/lib/tls-enroll.ts`](../agent/src/lib/tls-enroll.ts)). An admin starts the enrollment with **Verify connection** in the Add Docker host dialog, or with **Rotate TLS** on the host's row:
+
+1. The manager asks the agent for a random value that works only once (`GET /tls/challenge`).
+2. The manager signs that value, the host name, and the names and IP addresses for the certificate. It uses the private key that it holds for this host (see [Secrets and Keypairs](#secrets-and-keypairs)), and sends the signature to `POST /tls/enroll`.
+3. The agent checks the signature with the public key it trusts. Then it creates the certificate and a new private key for it, which never leaves the agent. It sends back the certificate.
+4. The agent restarts, because it chooses between HTTP and HTTPS only at startup.
+5. When the agent answers over HTTPS with the new certificate, the manager stores that certificate and changes the agent URL to https. From then on it accepts only this certificate for the host.
+
+As long as the agent has no certificate, such as the first time, the enrollment runs over plain HTTP, where others on the network can read the traffic. That is why its requests carry no token that someone could copy and use again. The manager also can't check who answers, so it trusts the certificate it receives. To make sure that it came from your agent, compare the fingerprint in the agent's log with the one that the key icon on the host's row shows.
+
+At startup, `TLS_CERT_PATH` and `TLS_KEY_PATH` decide what the agent serves. The agent stack from the Add Docker host dialog sets both. A change to the files has no effect until the agent restarts.
+
+- **Both set, certificate and key readable:** the agent serves HTTPS.
+- **Both set, certificate or key missing or unreadable** (such as on the first start): the agent serves plain HTTP and logs a warning, so that the manager can enroll a certificate. It answers only `/health`, `/auth/verify`, `/tls/challenge` and `/tls/enroll`. Any other request gets `403` with a valid token and `401` without one.
+- **Only one set:** the agent stops at startup.
+- **Neither set:** the agent serves its full API over plain HTTP. This is meant for development. The worker uses such an agent only with `WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
+
+If the manager loses the stored certificate, it refuses every https connection to that agent, also for a new enrollment. The agent must first go back to plain HTTP. See [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
+
 ### Agent Updates ([`agent/src/handover.ts`](../agent/src/handover.ts))
 
 Agent updates are manager-driven and manual only: the manager resolves the registry digest of its own agent image, the Hosts page flags hosts whose agent source differs, and an admin applies the update per host.
@@ -247,7 +269,7 @@ DeployRequest -> Validate -> Resolve Secrets -> Dispatch to Agent -> Record Resu
 ```
 
 - **Change detection:** Content hashing to skip no-op deploys
-- **Secret resolution:** Pluggable `SecretResolver` interface. Resolves `${SECRET:name}` variable references in compose files; values are stored JWE-encrypted in the `stack_secrets` table
+- **Secret resolution:** Pluggable `SecretResolver` interface. Finds every variable of the compose file with `parseVariables` ([`src/lib/stacks/parse-variables.ts`](../src/lib/stacks/parse-variables.ts)): `$NAME`, `${NAME}` in all its forms, and names listed under `environment` without a value. Values are stored JWE-encrypted in the `stack_secrets` table
 - **Concurrency control:** PostgreSQL partial unique index prevents concurrent deploys to the same stack+host. A git push blocked by an active deploy is persisted in `deploy_queue` (newest per stack+host wins) and dispatched once the active deploy reaches a terminal state, unless a newer commit already deployed successfully in the meantime; blocked UI deploys still get an immediate failed response that names the blocking deploy (awaiting approval, or in progress and for how long). The pipeline also broadcasts the `in_progress` transition on the stack-status channel, so the stack editor disables its actions while a pending or in-progress row exists instead of letting the click fail server-side. Image-update dispatch runs in the background: the trigger request returns `in_progress` as soon as the row is marked, because the agent call can hold for up to 16 minutes and a request held that long invites replay by proxies/browsers; the terminal outcome reaches clients through the stack-status channel (`triggerDeploy` is a POST server function for the same reason)
 - **Stuck-deploy recovery:** `startup-recovery.ts` fails stranded `in_progress` rows at boot; `DeployWatchdog` rescans on an interval (default 20-minute threshold via `DEPLOY_WATCHDOG_TIMEOUT_MINUTES`). The watchdog is the last line of defense only: a background image-update dispatch that crashes in-process fails its row immediately (status + NOTIFY + queue drain), so the user can retry right away instead of waiting out the threshold. The watchdog covers only a crashed server process, where nothing is left to fail the row
 - **Agent client:** HTTP wrapper for communicating with agents (deploy/teardown/restart)
@@ -375,7 +397,7 @@ stacks:
 
 At-rest encryption uses a versioned keyring of symmetric keys (base64, 256-bit) resolved at startup: `MASTER_KEY`/`MASTER_KEY_FILE` maps to KID `v1`, and `MASTER_KEY_<KID>` variants enroll additional keys for rotation (see the self-hosting guide's Master Key Rotation section).
 
-- **Stack secrets** (`stack_secrets` table): name/value pairs stored as JWE-encrypted blobs. The deploy pipeline resolves `${SECRET:name}` references in compose files before dispatching to agents ([`src/lib/crypto/encrypted-value.ts`](../src/lib/crypto/encrypted-value.ts))
+- **Stack secrets** (`stack_secrets` table): name/value pairs stored as JWE-encrypted blobs. The deploy pipeline writes the values of the variables a compose file names into the `.env` content it sends to the agent, quoted by the dotenv rules of Compose ([`src/lib/crypto/encrypted-value.ts`](../src/lib/crypto/encrypted-value.ts))
 - **Agent keypairs** (`agent_keypairs` table): per-host Ed25519 keypairs. The private JWK is stored JWE-encrypted. The public JWK is written to the wizard-generated .env at the Compose file step (the compose references it as `${AGENT_TRUSTED_PUBKEY}`), so the deployed agent trusts the manager from first boot ([`src/data/hosts/handlers.ts`](../src/data/hosts/handlers.ts)). The dev compose flow writes the JWK to `data/dev-agent-pubkey.json` and the agent loads it via `AGENT_TRUSTED_PUBKEY_FILE`. Each deploy request carries a short-lived JWT signed by the private key ([`src/lib/crypto/agent-jwt.ts`](../src/lib/crypto/agent-jwt.ts))
 - **ZFS node keys** (`zfs_nodes.private_key_jwe`): one OpenSSH ed25519 private key per node, JWE-encrypted. `bun run migrate-secrets` re-encrypts them with the other encrypted columns. The worker compares the decrypted key, not the ciphertext, so a rotation keeps running sessions
 - [`src/lib/crypto/master-key.ts`](../src/lib/crypto/master-key.ts) handles key resolution and exports the AES-GCM key object used by the JWE helpers

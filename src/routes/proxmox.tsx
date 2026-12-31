@@ -9,7 +9,7 @@ import ProxmoxHostView from '@/components/proxmox/ProxmoxHostView'
 import { IntervalToggle } from '@/components/proxmox/ProxmoxIntervalToggle'
 import { UpdateIndicator } from '@/components/proxmox/ProxmoxUpdateIndicator'
 import {
-  PROXMOX_LIVE_CONNECTION_LOST,
+  PROXMOX_NUMBERS_UNREADABLE,
   ProxmoxNoticeList,
   proxmoxDataExpected,
   proxmoxStateNotices,
@@ -121,13 +121,17 @@ function ProxmoxContent({ onOverviewChange }: Readonly<ProxmoxContentProps>) {
     onOverviewChange(overview)
   }, [overview, onOverviewChange])
 
+  // While the whole connection is down, LiveConnectionNotice says so at the top of the page.
+  const onlyThisStreamFailed = stream.error !== null && stream.isConnected
+
   const notices = useMemo(() => {
     let dataOnScreen: boolean | null = null
     if (overview !== null) dataOnScreen = true
     else if (preloadStatus === 'error' || (preloadStatus === 'success' && initialData.length === 0)) dataOnScreen = false
     const fromState = proxmoxStateNotices(collectorState, use12HourTime, dataOnScreen)
-    return stream.error ? [{ key: 'live-connection', text: PROXMOX_LIVE_CONNECTION_LOST }, ...fromState] : fromState
-  }, [collectorState, use12HourTime, overview, preloadStatus, initialData, stream.error])
+    const isSetUp = collectorState?.connections.length !== 0
+    return onlyThisStreamFailed && isSetUp ? [{ key: 'numbers', text: PROXMOX_NUMBERS_UNREADABLE }, ...fromState] : fromState
+  }, [collectorState, use12HourTime, overview, preloadStatus, initialData, onlyThisStreamFailed])
 
   return (
     <>
@@ -138,7 +142,7 @@ function ProxmoxContent({ onOverviewChange }: Readonly<ProxmoxContentProps>) {
           <ProxmoxHostView overview={overview} />
         </>
       )}
-      {!overview && !stream.error && (proxmoxDataExpected(collectorState) || preloadStatus === 'pending') && (
+      {!overview && !onlyThisStreamFailed && (proxmoxDataExpected(collectorState) || preloadStatus === 'pending') && (
         <div className="flex items-center gap-3 py-12">
           <Spinner className="size-5" />
           <p className="text-base">Loading Proxmox cluster data...</p>

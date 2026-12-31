@@ -4,6 +4,7 @@ import { settingsBroadcastService, userSettingsBroadcastService } from '@/lib/se
 import { stackStatusBroadcastService } from '@/lib/stacks/stack-status-broadcast-service';
 import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast-service';
 import { databaseConnectionManager } from '@/lib/clients/database-client';
+import { sessionWatch } from '@/lib/auth/session-watch';
 import { DeployWatchdog } from '@/lib/deploy/deploy-watchdog';
 import { retry } from '@/lib/utils/backoff';
 import type { ImageUpdateRefresher } from '@/lib/image-updates/update-refresher';
@@ -145,6 +146,7 @@ export function initServer(): void {
     try {
       deployWatchdog.stop();
       imageUpdateRefresher?.stop();
+      sessionWatch.stop();
       await statsPollService.stop();
       await settingsBroadcastService.stop();
       await userSettingsBroadcastService.stop();

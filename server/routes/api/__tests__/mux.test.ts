@@ -78,7 +78,10 @@ mockModule<typeof import('@/lib/stacks/stack-status-broadcast-service')>(
 
 mockModule<typeof import('@/lib/auth/ws-auth')>('@/lib/auth/ws-auth', (real) => ({
   ...real,
-  authenticateWsUpgrade: mockAuthenticate,
+  authenticateWsUpgrade: async () => {
+    const user = await mockAuthenticate();
+    return user ? { user, session: null } : null;
+  },
 }));
 
 mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({

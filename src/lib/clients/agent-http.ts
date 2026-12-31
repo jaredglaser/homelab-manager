@@ -119,7 +119,7 @@ export function isMissingPinError(err: unknown): boolean {
   return err instanceof AgentTlsPinMissingError;
 }
 
-/** Bun puts the code on the error that fetch throws, Node (`bun dev`) on its cause. */
+/** Bun sets `code` on the error that fetch throws. Node, which runs the server under `bun dev`, sets it on that error's `cause`. */
 function fetchErrorCode(err: unknown): { code?: unknown; syscall?: unknown } {
   const cause = err instanceof Error ? err.cause : undefined;
   return [err, cause].find((e) => e instanceof Error && 'code' in e) ?? {};
@@ -160,7 +160,7 @@ const NO_CONNECTION_CODES: ReadonlySet<unknown> = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
-/** True only when nothing can have arrived. Node also gives ETIMEDOUT for an open connection that died, with a read or write as its syscall. */
+/** True only when the agent cannot have received anything. Node also reports ETIMEDOUT when an open connection dies, and its syscall is then `read` or `write`. */
 export function isNoConnectionError(err: unknown): boolean {
   const { code, syscall } = fetchErrorCode(err);
   return NO_CONNECTION_CODES.has(code) && syscall !== 'read' && syscall !== 'write';
@@ -267,10 +267,9 @@ export function describeMismatch(error: z.ZodError): string {
   return `${issue.path.join('.') || 'the whole body'}: ${issue.message}`;
 }
 
-/** `problem` is for the server log only: it can hold the start of what arrived. */
+/** `problem` can quote the start of the reply, so it goes to the server log and is never shown to a user. */
 export type AgentReply<T> = { ok: true; data: T } | { ok: false; problem: string; timedOut: boolean; cut?: true };
 
-/** The way to read a success body an agent sent: nothing leaves here that was not checked against `contract`. */
 export async function readAgentReply<T>(response: Response, contract: z.ZodType<T>): Promise<AgentReply<T>> {
   let text: string;
   try {

@@ -1,6 +1,9 @@
 import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose';
 import { z } from 'zod';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
+import { errorCode, groupsFromClaim, loggedOAuthError } from '@/lib/auth/sign-in-log';
 import type { OidcTokens } from '@/lib/auth/types';
+import { isCertificateRejectionError } from '@/lib/clients/agent-http';
 
 // These payloads come from the OIDC provider over the network, so validate them like any
 // other untrusted input. Required fields must be strings; optional fields are parsed
@@ -23,10 +26,25 @@ const tokenResponseSchema = z.object({
 });
 
 const userinfoResponseSchema = z
-  .object({
-    groups: z.array(z.string()).catch([]),
-  })
-  .catch({ groups: [] });
+  .object({ groups: z.unknown() })
+  .catch({ groups: undefined });
+
+const tokenErrorSchema = z.object({ error: z.string() });
+
+// What a reverse proxy answers when the provider behind it is down.
+const GATEWAY_ERROR_STATUSES = new Set([502, 503, 504]);
+
+// RFC 6749 section 5.2. invalid_grant is left out: it is about this one sign-in, not about the client's settings.
+const CLIENT_REFUSED_ERRORS = new Set(['invalid_client', 'unauthorized_client']);
+
+// One deadline for all requests of a sign-in: the production server closes a GET after 10 seconds of silence, and the browser then shows its own error.
+const SIGN_IN_DEADLINE_MS = 7_000;
+
+function fetchFailureDetail(err: unknown): string {
+  if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) return 'no answer in time';
+  // Node's fetch, which serves the dev server, puts the code on the cause.
+  return errorCode(err) ?? (err instanceof Error ? errorCode(err.cause) : undefined) ?? 'no connection';
+}
 
 export interface OidcConfig {
   issuerUrl: string;
@@ -53,36 +71,47 @@ export class OidcClient {
   constructor(
     private readonly config: OidcConfig,
     fetchFn: typeof fetch = globalThis.fetch,
+    private readonly deadline: AbortSignal = AbortSignal.timeout(SIGN_IN_DEADLINE_MS),
   ) {
     this.fetchFn = fetchFn;
   }
 
-  private async fetchWithTimeout(
-    input: string,
-    init?: RequestInit,
-    timeoutMs = 10_000,
-  ): Promise<Response> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  /** Reads the whole answer, so a provider that stops halfway counts as not reached instead of as a bad answer. */
+  private async request(what: string, input: string, init?: RequestInit): Promise<Response> {
+    let response: Response;
+    let body: ArrayBuffer;
     try {
-      return await this.fetchFn(input, { ...init, signal: controller.signal });
-    } finally {
-      clearTimeout(timeoutId);
+      response = await this.fetchFn(input, { ...init, signal: this.deadline });
+      body = await response.arrayBuffer();
+    } catch (err) {
+      const untrusted =
+        isCertificateRejectionError(err) || (err instanceof Error && isCertificateRejectionError(err.cause));
+      throw new SignInFailure(
+        untrusted ? 'certificate_untrusted' : 'provider_unreachable',
+        `${what} failed: ${fetchFailureDetail(err)}`,
+      );
     }
+    if (GATEWAY_ERROR_STATUSES.has(response.status)) {
+      throw new SignInFailure('provider_unreachable', `${what} failed (HTTP ${response.status})`);
+    }
+    return new Response(body.byteLength > 0 ? body : null, { status: response.status });
   }
 
   async discoverEndpoints(): Promise<OidcEndpoints> {
     if (this.endpoints) return this.endpoints;
 
     const url = `${this.config.issuerUrl}/.well-known/openid-configuration`;
-    const response = await this.fetchWithTimeout(url);
+    const response = await this.request('OIDC discovery', url);
     if (!response.ok) {
-      throw new Error(`OIDC discovery failed (HTTP ${response.status})`);
+      throw new SignInFailure('provider_unreachable', `OIDC discovery failed (HTTP ${response.status})`);
     }
 
-    const parsed = discoveryResponseSchema.safeParse(await response.json());
+    const parsed = discoveryResponseSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) {
-      throw new Error('OIDC discovery response missing required fields (issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, jwks_uri)');
+      throw new SignInFailure(
+        'provider_unreachable',
+        'OIDC discovery response missing required fields (issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, jwks_uri)',
+      );
     }
     const body = parsed.data;
     // 'none' is never acceptable for ID tokens; RS256 is the OIDC Core default when the
@@ -137,7 +166,7 @@ export class OidcClient {
   async exchangeCode(code: string, codeVerifier: string): Promise<OidcTokens> {
     const endpoints = await this.discoverEndpoints();
 
-    const response = await this.fetchWithTimeout(endpoints.tokenEndpoint, {
+    const response = await this.request('OIDC token exchange', endpoints.tokenEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -151,13 +180,18 @@ export class OidcClient {
     });
 
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`OIDC token exchange failed (HTTP ${response.status}): ${body}`);
+      const refusal = tokenErrorSchema.safeParse(await response.json().catch(() => null)).data;
+      const refused = response.status === 401 || (refusal !== undefined && CLIENT_REFUSED_ERRORS.has(refusal.error));
+      const answer = refusal ? `: ${loggedOAuthError(refusal.error)}` : '';
+      throw new SignInFailure(
+        refused ? 'client_refused' : 'unexpected',
+        `OIDC token exchange failed (HTTP ${response.status})${answer}`,
+      );
     }
 
-    const parsed = tokenResponseSchema.safeParse(await response.json());
+    const parsed = tokenResponseSchema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) {
-      throw new Error('OIDC token response missing required fields (access_token, id_token)');
+      throw new SignInFailure('unexpected', 'OIDC token response missing required fields (access_token, id_token)');
     }
     return {
       accessToken: parsed.data.access_token,
@@ -169,7 +203,7 @@ export class OidcClient {
   async getUserGroups(accessToken: string): Promise<string[]> {
     const endpoints = await this.discoverEndpoints();
 
-    const response = await this.fetchWithTimeout(endpoints.userinfoEndpoint, {
+    const response = await this.request('Userinfo request', endpoints.userinfoEndpoint, {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
 
@@ -177,7 +211,23 @@ export class OidcClient {
       throw new Error(`Userinfo endpoint returned HTTP ${response.status}`);
     }
 
-    return userinfoResponseSchema.parse(await response.json()).groups;
+    // A parse error quotes the body, and a provider that signs its userinfo sends the claims as a JWT.
+    const body: unknown = await response.json().catch(() => {
+      throw new SignInFailure('unexpected', 'Userinfo response is not JSON');
+    });
+    return groupsFromClaim('userinfo', userinfoResponseSchema.parse(body).groups);
+  }
+
+  // jose reports a bad status and a body that is not JSON with the same generic code.
+  private async downloadSigningKeys(url: string, init: RequestInit): Promise<Response> {
+    const response = await this.request('OIDC signing key download', url, init);
+    if (response.status !== 200) {
+      throw new SignInFailure('unexpected', `OIDC signing key download failed (HTTP ${response.status})`);
+    }
+    await response.clone().json().catch(() => {
+      throw new SignInFailure('unexpected', 'OIDC signing key download failed: the answer is not JSON');
+    });
+    return response;
   }
 
   /**
@@ -188,8 +238,11 @@ export class OidcClient {
    */
   async verifyIdToken(idToken: string): Promise<Record<string, unknown>> {
     const endpoints = await this.discoverEndpoints();
+    if (!URL.canParse(endpoints.jwksUri)) {
+      throw new SignInFailure('unexpected', 'OIDC signing key download failed: jwks_uri is not a URL');
+    }
     this.jwks ??= createRemoteJWKSet(new URL(endpoints.jwksUri), {
-      [customFetch]: this.fetchFn,
+      [customFetch]: (url: string, init: RequestInit) => this.downloadSigningKeys(url, init),
     });
     const { payload } = await jwtVerify(idToken, this.jwks, {
       issuer: endpoints.issuer,

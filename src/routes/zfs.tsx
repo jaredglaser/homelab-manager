@@ -32,6 +32,8 @@ function ZFSPageContent() {
     staleTime: PRELOAD_STALE_TIME,
   })
 
+  const { data: nodes } = useZfsNodes()
+
   const stream = useTimeSeriesStream({
     channel: zfsStatsChannel,
     preloadFn,
@@ -41,12 +43,14 @@ function ZFSPageContent() {
     windowSeconds: 90,
     updateIntervalMs: general.updateIntervalMs,
     initialData,
+    expectsRows: (nodes ?? []).some((node) => node.state !== 'pending'),
   })
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
-  const { data: nodes } = useZfsNodes()
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
 
+  // A node without a pool on screen counts only once it has worked: the others have a notice of their own.
+  const expectsData = shown.latestByEntity.size > 0 || (nodes ?? []).some((node) => node.state === 'ok')
   const hasPools = shown.heldPools.length > 0 || live.rows.some((row) => row.entity_type === 'pool')
 
   return (
@@ -60,7 +64,7 @@ function ZFSPageContent() {
             hasData={stream.hasData}
             isConnected={stream.isConnected}
             error={stream.error}
-            isStale={stream.isStale}
+            isStale={stream.isStale && expectsData}
             nodeNotices={nodeNotices}
           />
         }

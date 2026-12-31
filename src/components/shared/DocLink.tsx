@@ -1,4 +1,5 @@
-const RUNBOOK_URL = 'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md'
+import { guideUrl } from '@/lib/guide-url'
+
 const LINK_CLASSES = 'text-info underline underline-offset-2 hover:opacity-80'
 
 /**
@@ -8,7 +9,7 @@ const LINK_CLASSES = 'text-info underline underline-offset-2 hover:opacity-80'
 export function DocLink({ anchor, children }: { anchor: string; children: React.ReactNode }) {
   return (
     <a
-      href={`${RUNBOOK_URL}#${anchor}`}
+      href={guideUrl(anchor)}
       target="_blank"
       rel="noopener noreferrer"
       className={LINK_CLASSES}

@@ -1638,12 +1638,12 @@
       "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/auth/__tests__/oidc-client.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 15
+      "count": 14
     },
     "@typescript-eslint/no-base-to-string": {
       "count": 8
@@ -1676,20 +1676,9 @@
       "count": 3
     }
   },
-  "src/lib/auth/callback-handler.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
-    }
-  },
   "src/lib/auth/logout-handler.ts": {
     "@typescript-eslint/return-await": {
-      "count": 6
+      "count": 4
     }
   },
   "src/lib/auth/oidc-secrets.ts": {
@@ -1708,6 +1697,11 @@
   "src/lib/auth/session-manager.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
+    }
+  },
+  "src/lib/auth/sign-in-log.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/lib/auth/ws-auth.ts": {
@@ -2019,7 +2013,7 @@
   },
   "src/lib/database/repositories/__tests__/session-repository.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 5
+      "count": 4
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -2168,7 +2162,7 @@
       "count": 1
     },
     "@typescript-eslint/no-explicit-any": {
-      "count": 45
+      "count": 43
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 110
@@ -2177,7 +2171,7 @@
       "count": 49
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 15
+      "count": 11
     }
   },
   "src/lib/deploy/__tests__/secret-resolver.test.ts": {
@@ -2342,11 +2336,6 @@
   },
   "src/lib/git/post-receive.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
-  "src/lib/git/repo.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },

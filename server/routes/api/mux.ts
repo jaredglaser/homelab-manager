@@ -4,9 +4,9 @@ import { zAgentLogLine, zLogErrorFrame } from '../../../agent/src/types/protocol
 import { agentFetch, describeMismatch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
 import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
-import type { AuthUser } from '../../../src/lib/auth/types';
+import { ROLE_VALUES, type AuthenticatedSession, type AuthUser } from '../../../src/lib/auth/types';
 import type { MuxDropPolicyConfig, MuxWriteQueue } from '../../../src/lib/mux/drop-policy';
-import { PING_INTERVAL_MS, RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS } from '../../../src/lib/mux/keepalive';
+import { PING_INTERVAL_MS, RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS, WS_CLOSE_UNAUTHORIZED } from '../../../src/lib/mux/keepalive';
 
 const LOGS_TOPIC_PREFIX = 'logs:';
 const STATS_TOPIC_PREFIX = 'stats:';
@@ -34,6 +34,7 @@ interface MuxSession {
   topics: Map<string, TopicStream>;
   pingTimer: ReturnType<typeof setInterval> | null;
   outbox: MuxWriteQueue;
+  stopSessionWatch: () => void;
 }
 
 const sessions = new Map<string, MuxSession>();
@@ -55,6 +56,7 @@ function teardownSession(peer: Peer): void {
   const session = sessions.get(peer.id);
   if (!session) return;
   sessions.delete(peer.id);
+  session.stopSessionWatch();
   if (session.pingTimer !== null) clearInterval(session.pingTimer);
   for (const topic of [...session.topics.keys()]) stopTopic(session, topic);
   session.outbox.dispose();
@@ -409,14 +411,14 @@ export function createMuxWsHandlers(deps: MuxWsDeps) {
   return {
     async open(peer: Peer) {
       openingPeers.add(peer.id);
-      let user: AuthUser | null;
+      let auth: AuthenticatedSession | null;
       try {
         const { authenticateWsUpgrade } = await import('../../../src/lib/auth/ws-auth');
-        user = await authenticateWsUpgrade(peer.request as unknown as Request);
-        if (!user) {
+        auth = await authenticateWsUpgrade(peer.request as unknown as Request);
+        if (!auth) {
           pendingMessages.delete(peer.id);
           openingPeers.delete(peer.id);
-          try { peer.close(1008, 'Unauthorized'); } catch { /* already closed */ }
+          try { peer.close(WS_CLOSE_UNAUTHORIZED, 'Unauthorized'); } catch { /* already closed */ }
           return;
         }
       } catch (err) {
@@ -428,10 +430,12 @@ export function createMuxWsHandlers(deps: MuxWsDeps) {
       }
 
       const { MuxWriteQueue, DEFAULT_MUX_DROP_POLICY } = await import('../../../src/lib/mux/drop-policy');
+      const { sessionWatch } = await import('../../../src/lib/auth/session-watch');
       const session: MuxSession = {
-        user,
+        user: auth.user,
         topics: new Map(),
         pingTimer: null,
+        stopSessionWatch: () => undefined,
         outbox: new MuxWriteQueue({
           send: (json) => {
             peer.send(json);
@@ -449,6 +453,12 @@ export function createMuxWsHandlers(deps: MuxWsDeps) {
       session.pingTimer = setInterval(() => {
         session.outbox.pushPing();
       }, PING_INTERVAL_MS);
+      if (auth.session) {
+        session.stopSessionWatch = sessionWatch.watch(auth.session, ROLE_VALUES, () => {
+          teardownSession(peer);
+          try { peer.close(WS_CLOSE_UNAUTHORIZED, 'Unauthorized'); } catch { /* already closed */ }
+        });
+      }
 
       const buffered = pendingMessages.get(peer.id);
       if (!buffered) return;
@@ -461,6 +471,7 @@ export function createMuxWsHandlers(deps: MuxWsDeps) {
     async message(peer: Peer, message: { text: () => string }) {
       const session = sessions.get(peer.id);
       if (!session) {
+        if (!openingPeers.has(peer.id)) return;
         const buffered = pendingMessages.get(peer.id) ?? [];
         if (buffered.length < MAX_PENDING_FRAMES) {
           buffered.push(message.text());

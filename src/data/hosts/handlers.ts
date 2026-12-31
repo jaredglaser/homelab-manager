@@ -584,7 +584,7 @@ async function runAgentUpdate(deps: UpdateAgentDeps, host: ManagedHost): Promise
     if (!reply.ok) {
       const status = `HTTP ${triggerResponse.status}`;
       const problem = `Could not read the reply to the update request: ${status}: ${reply.problem}`;
-      // A restarting agent can cut its own reply, and the checks below find out which image it runs.
+      // The update restarts the agent, which can cut this reply off. The checks below still find out which image it runs.
       if (!reply.cut && !carriesAgentIdentity(triggerResponse)) {
         return { healthy: false, code: 'agent_not_answering', message: status, answer: problem };
       }

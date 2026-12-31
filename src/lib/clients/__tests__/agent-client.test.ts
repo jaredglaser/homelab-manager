@@ -1401,7 +1401,7 @@ describe('AgentClient', () => {
 
   describe('every call', () => {
     const READS = ['getStackInventory', 'getStackCompose', 'health'];
-    // Keyed by every public method, so a new one fails the type check until its bad replies are tested here.
+    // The type lists every public method, so a new method fails the type check until it is added here.
     const CALLS: Record<keyof AgentClient, { reply: () => Promise<unknown>; limitMs: number }> = {
       deploy: { reply: () => client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', action: 'deploy' }), limitMs: 5000 },
       update: { reply: () => client.update({ stack: 'plex', composeContent: 'services: {}', envContent: '' }), limitMs: 960_000 },
@@ -1595,7 +1595,7 @@ describe('AgentClient', () => {
     });
   });
 
-  // Bodies as the agent source at tag v0.3.0 builds them, sent with no identity header.
+  // The bodies agent v0.3.0 sends. It does not send the identity header.
   describe.each<[string, object]>([
     ['an agent on v0.3.0', {}],
     ['a newer agent that sends more fields', { extra: { nested: [1] } }],

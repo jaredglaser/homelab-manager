@@ -1,6 +1,7 @@
-import { describe, it, expect, mock, afterEach, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, afterEach, beforeEach, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { buildStateCookie, generatePkcePair } from '@/lib/auth/login-handler';
+import { SignInFailure } from '@/lib/auth/sign-in-failure';
 import { mockModule } from '@/lib/test/mock-module';
 
 // Module mocks must be registered before importing the handler so its dynamic
@@ -96,7 +97,7 @@ describe('loginGetHandler', () => {
     expect(response.headers.get('Location')).toBe('/');
   });
 
-  it('redirects to /login?error=login_failed on unhandled error', async () => {
+  it('returns to the sign-in page when the OIDC settings do not load', async () => {
     delete process.env.AUTH_DISABLED;
     // Missing OIDC config causes loadAuthConfig to throw
     delete process.env.OIDC_ISSUER_URL;
@@ -107,7 +108,7 @@ describe('loginGetHandler', () => {
     try {
       const response = await loginGetHandler({ request: makeRequest('http://localhost/api/auth/login') });
       expect(response.status).toBe(302);
-      expect(response.headers.get('Location')).toBe('/login?error=login_failed');
+      expect(response.headers.get('Location')).toBe('/login?error=unexpected');
     } finally {
       console.error = originalConsoleError;
     }
@@ -142,6 +143,21 @@ describe('loginGetHandler', () => {
       expect(mockGetAuthorizationUrl).toHaveBeenCalledTimes(1);
       const [, , , prompt] = mockGetAuthorizationUrl.mock.calls[0] as [string, string, string, string | undefined];
       expect(prompt).toBe('login');
+    });
+
+    it('returns to the sign-in page with the reason when the provider does not answer', async () => {
+      setupEnv();
+      mockGetAuthorizationUrl.mockImplementation(() =>
+        Promise.reject(new SignInFailure('provider_unreachable', 'no answer')),
+      );
+      const logged = spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const response = await loginGetHandler({ request: makeRequest('http://localhost/api/auth/login') });
+        expect(response.status).toBe(302);
+        expect(response.headers.get('Location')).toBe('/login?error=provider_unreachable');
+      } finally {
+        logged.mockRestore();
+      }
     });
 
     it('sets Location header to the authorization URL returned by getAuthorizationUrl', async () => {
