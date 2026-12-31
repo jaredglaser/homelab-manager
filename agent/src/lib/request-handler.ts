@@ -2,6 +2,7 @@ import type { Server } from 'bun';
 import type { Duplex } from 'node:stream';
 import { AGENT_IDENTITY_HEADER, AGENT_PROTOCOL_VERSION } from '../types';
 import { AUTH_BYPASS_PATHS } from '../middleware';
+import { finishBeforeExit } from './shutdown';
 import { HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT, isAllowedOverPlainHttp, tlsErrorBody } from './tls-enroll';
 
 export interface ExecWebSocketData {
@@ -73,7 +74,8 @@ export function createFetchHandler(deps: AgentFetchDeps) {
       // Without this, Bun can cut a request over TLS after 10 silent seconds, while Docker is still working on it.
       if (isAction) server.timeout(request, 0);
       try {
-        return stamp((await deps.matchRoute(request, url)) ?? new Response('Not Found', { status: 404 }));
+        const answer = deps.matchRoute(request, url);
+        return stamp((await (request.method === 'POST' ? finishBeforeExit(Promise.resolve(answer)) : answer)) ?? new Response('Not Found', { status: 404 }));
       } finally {
         // The limit belongs to the connection, so one left lifted never closes after a manager that vanished.
         if (isAction) server.timeout(request, BUN_DEFAULT_IDLE_SECONDS);

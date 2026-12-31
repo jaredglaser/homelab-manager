@@ -17,6 +17,7 @@ import {
   type SpawnResult,
 } from '../lib/compose-run';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
+import { finishBeforeExit } from '../lib/shutdown';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
@@ -173,6 +174,7 @@ function streamRun(
       });
     },
   });
+  void finishBeforeExit(run.done);
   run.start(flow, spawn);
   return response;
 }
