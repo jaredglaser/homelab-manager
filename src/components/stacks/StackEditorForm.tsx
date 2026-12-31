@@ -214,9 +214,11 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const statusKey = `${detail.host}/${detail.name}`
   const containers = statusMap.get(statusKey)?.containers ?? []
   const activeDeploy = findActiveDeploy(history, detail.host)
-  const driftItem = canWrite
-    ? driftReport?.items.find((item) => item.host === detail.host && item.stack === detail.name) ?? null
-    : null
+  const scannedDrift = canWrite
+    ? driftReport?.items.find((item) => item.host === detail.host && item.stack === detail.name)
+    : undefined
+  // This page only opens for a stack in the repo, so `untracked` comes from a scan made before the stack was added.
+  const driftItem = scannedDrift?.kind === 'untracked' ? undefined : scannedDrift
 
   function invalidateDeployAndStacks() {
     queryClient.invalidateQueries({ queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName] })

@@ -1,7 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { StackDriftItem } from '@/types/stacks';
+import type { ComponentProps } from 'react';
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -13,7 +13,9 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
 
 const { default: StackDriftWarning } = await import('@/components/stacks/StackDriftWarning');
 
-const contentItem: StackDriftItem = {
+type Item = ComponentProps<typeof StackDriftWarning>['item'];
+
+const contentItem: Item = {
   kind: 'content',
   host: 'alpha',
   stack: 'plex',
@@ -22,7 +24,7 @@ const contentItem: StackDriftItem = {
   latestDeployStatus: 'succeeded',
 };
 
-const ghostItem: StackDriftItem = {
+const ghostItem: Item = {
   kind: 'ghost',
   host: 'alpha',
   stack: 'plex',
@@ -40,7 +42,7 @@ function createWrapper() {
   return { Wrapper, queryClient };
 }
 
-function renderWarning(item: StackDriftItem = contentItem) {
+function renderWarning(item: Item = contentItem) {
   const { Wrapper, queryClient } = createWrapper();
   return { ...render(<StackDriftWarning item={item} />, { wrapper: Wrapper }), queryClient };
 }

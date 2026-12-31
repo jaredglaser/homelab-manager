@@ -10,7 +10,8 @@ import { DASHBOARD_UNREACHABLE_MESSAGE, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTI
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { muxConnection } from '@/lib/mux/mux-connection';
 import type { AuthUser } from '@/lib/auth/types';
-import type { StackDetail, StackDeployRecord, DeployStatus } from '@/types/stacks';
+import { STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
+import type { StackDetail, StackDeployRecord, DeployStatus, StackDriftItem, StackDriftReport } from '@/types/stacks';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { DEPLOY_HISTORY_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
@@ -109,7 +110,7 @@ const mockDeleteStack = mock((_args: unknown): Promise<DeleteResult> => Promise.
 const mockUpdateSettings = mock((_args: unknown) => Promise.resolve({ commitSha: 'x' }));
 const mockResumeDeploy = mock((_args: unknown): Promise<{ deployId: number; status: DeployStatus; logs: string }> => Promise.resolve({ deployId: nextResumeDeployId++, status: 'succeeded', logs: '' }));
 const mockRejectDeploy = mock((_args: unknown) => Promise.resolve({ deployId: 1 }));
-const mockScanDrift = mock(() => Promise.resolve({
+const mockScanDrift = mock((): Promise<StackDriftReport> => Promise.resolve({
   items: [],
   summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
   scanErrors: [],
@@ -252,6 +253,35 @@ describe('StackEditorForm', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-deploy' })); });
 
     await waitFor(() => expect(mockScanDrift).toHaveBeenCalledTimes(2));
+  });
+
+  describe('drift warning', () => {
+    const target = { host: 'host1', stack: 'web' };
+    const hashes = { repoComposeHash: 'repo-hash', agentComposeHash: 'agent-hash' };
+
+    async function renderWithDrift(item: StackDriftItem) {
+      mockScanDrift.mockImplementationOnce(() => Promise.resolve({
+        items: [item],
+        summary: { total: 1, ghost: 0, untracked: 0, content: 0, [item.kind]: 1 },
+        scanErrors: [],
+        hostAnomalies: [],
+      }));
+      const { queryClient } = await renderForm();
+      await waitFor(() => expect(queryClient.getQueryData<StackDriftReport>(STACK_DRIFT_QUERY_KEY)?.items).toEqual([item]));
+    }
+
+    it.each<[StackDriftItem, string]>([
+      [{ kind: 'content', ...target, ...hashes, latestDeployStatus: 'succeeded' }, 'Redeploy repo version'],
+      [{ kind: 'ghost', ...target, repoComposeHash: 'repo-hash', latestDeployStatus: 'succeeded' }, 'Redeploy from repo'],
+    ])('shows drift of a stack the repo holds: %j', async (item, resolution) => {
+      await renderWithDrift(item);
+      expect(await screen.findByRole('button', { name: resolution })).toBeDefined();
+    });
+
+    it('leaves out untracked, which a scan from before the stack was added still reports', async () => {
+      await renderWithDrift({ kind: 'untracked', ...target, agentComposeHash: 'agent-hash' });
+      expect(screen.queryByRole('button', { name: 'Adopt into repo' })).toBeNull();
+    });
   });
 
   it('renders the header and all four tabs', async () => {
