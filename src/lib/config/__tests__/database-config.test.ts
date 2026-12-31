@@ -58,6 +58,11 @@ describe('loadDatabaseConfig', () => {
     expect(config.max).toBe(25);
   });
 
+  it('opens at least two connections, because the listeners hold one', () => {
+    process.env.POSTGRES_POOL_SIZE = '1';
+    expect(loadDatabaseConfig().max).toBe(2);
+  });
+
   describe('POSTGRES_SSL_REJECT_UNAUTHORIZED', () => {
     it('defaults to true when unset', () => {
       const config = loadDatabaseConfig();

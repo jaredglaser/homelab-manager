@@ -1,4 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { connectPooledListener } from '@/lib/database/pg-listener';
 import { EventEmitter } from 'node:events';
 import { DockerInventoryBroadcastService, rowToInventory, notifyPayloadToInventory } from '../docker-inventory-broadcast-service';
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
@@ -387,7 +388,7 @@ describe('DockerInventoryBroadcastService with its default database wiring', () 
       eventType: 'destroy',
     };
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
     }));
     void mock.module('@/lib/database/repositories/docker-container-event-repository', () => ({
       DockerContainerEventRepository: class {

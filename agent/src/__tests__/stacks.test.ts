@@ -978,6 +978,46 @@ describe("the user's own .env file", () => {
   }
 });
 
+describe("a variable named like one of the agent's own", () => {
+  const originalHostname = process.env.HOSTNAME;
+
+  beforeEach(() => {
+    process.env.HOSTNAME = 'agent-host';
+    mkdirSync(join(TEST_STACKS_DIR, 'plex'), { recursive: true });
+    writeFileSync(join(TEST_STACKS_DIR, 'plex', 'docker-compose.yml'), 'services: {}');
+    writeFileSync(join(TEST_STACKS_DIR, 'plex', '.env'), "HOSTNAME='mine'");
+  });
+
+  afterEach(() => {
+    if (originalHostname === undefined) delete process.env.HOSTNAME;
+    else process.env.HOSTNAME = originalHostname;
+  });
+
+  const files = { stack: 'plex', composeContent: 'services:\n  a:\n    container_name: a', envContent: "HOSTNAME='mine'" };
+  const post = (body: unknown) => new Request('http://localhost/stacks', { method: 'POST', body: JSON.stringify(body) });
+  const control = { stack: 'plex', scope: 'stack' };
+
+  test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
+    ['deploy', 1, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 3, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['update', 3, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
+    ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
+    ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
+    ['start', 1, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
+    ['stop', 1, (spawn) => handleStackStop(post(control), TEST_STACKS_DIR, spawn)],
+    ['status', 1, (spawn) => handleStackStatus(TEST_STACKS_DIR, spawn)],
+  ])("%s does not pass the agent's value to docker", async (_action, commands, run) => {
+    const envs: Record<string, string>[] = [];
+    const spawn = mock((options: { env: Record<string, string> }) => {
+      envs.push(options.env);
+      return { exited: Promise.resolve(0), stdout: emptyStream(), stderr: emptyStream() };
+    });
+    expect((await run(spawn as unknown as SpawnFn)).status).toBe(200);
+    expect(envs).toHaveLength(commands);
+    expect(envs.filter((env) => 'HOSTNAME' in env)).toEqual([]);
+  });
+});
+
 describe('handleStackTeardown', () => {
   test('returns 400 for invalid JSON body', async () => {
     const request = new Request('http://localhost/stacks/teardown', {
@@ -1876,6 +1916,20 @@ describe('handleStackDeploy: force recreate', () => {
     const upCall = spawnCalls.find(c => c.cmd.includes('up'));
     expect(upCall).toBeDefined();
     expect(upCall!.cmd).toContain('--force-recreate');
+  });
+
+  test("reads the container names with the stack's folder as project directory, where .env is", async () => {
+    const commands: string[][] = [];
+    const spawn = mock((options: { cmd: string[] }) => {
+      commands.push(options.cmd);
+      return { exited: Promise.resolve(0), stdout: emptyStream(), stderr: emptyStream() };
+    });
+    const request = new Request('http://localhost/stacks/deploy', {
+      method: 'POST',
+      body: JSON.stringify({ stack: 'myapp', composeContent: 'services: {}', forceRecreate: true }),
+    });
+    await handleStackDeploy(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
+    expect(commands[0].slice(-3)).toEqual(['--project-directory', join(TEST_STACKS_DIR, 'myapp'), 'config']);
   });
 
   test('uses resolved container names from docker compose config when force recreating', async () => {

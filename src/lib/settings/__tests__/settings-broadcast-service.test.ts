@@ -1,4 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { connectPooledListener } from '@/lib/database/pg-listener';
 import { EventEmitter } from 'node:events';
 import { SettingsBroadcastService, type SettingsBroadcastServiceDeps } from '../settings-broadcast-service';
 import type { SettingsWireMessage } from '@/types/settings';
@@ -170,7 +171,7 @@ describe('SettingsBroadcastService with its default database wiring', () => {
     const pool = { connect: mock(() => Promise.resolve(poolClient)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
     }));
     mockModule<typeof import('@/lib/database/repositories/settings-repository')>('@/lib/database/repositories/settings-repository', (real) => ({
       ...real,

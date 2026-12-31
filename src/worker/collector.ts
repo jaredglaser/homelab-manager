@@ -115,7 +115,7 @@ async function main() {
       const keypairs = new AgentKeypairsRepository(db.getPool(), keyring);
 
       const proxmox = await startProxmoxCollection(
-        db, dbConfig, workerConfig, keyring, proxmoxStateStore, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
+        db, workerConfig, keyring, proxmoxStateStore, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
       );
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
       const tlsCerts = new AgentTlsCertificatesRepository(db.getPool());
@@ -147,7 +147,6 @@ async function main() {
       // through the manager's promise chain.
       const hostsListener = stack.use(
         new HostsListener(
-          dbConfig,
           () => hostManager.reconcile(),
           shutdownController.signal,
         ),
@@ -157,7 +156,7 @@ async function main() {
         console.error('[Worker] Initial host reconcile failed:', err instanceof Error ? err.message : err);
       });
 
-      const zfsNodes = await startZfsNodeCollection(db, dbConfig, keyring, shutdownController.signal, stack);
+      const zfsNodes = await startZfsNodeCollection(db, keyring, shutdownController.signal, stack);
 
       // Worker stays alive even with zero collectors initially: a host added
       // through the wizard later will spin up its collectors via the listener.
@@ -175,7 +174,6 @@ async function main() {
       // collectors also pick up new settings.
       const settingsListener = stack.use(
         new SettingsListener(
-          dbConfig,
           settingsRepo,
           [
             SETTINGS_KEYS.developer.dockerDebugLogging,

@@ -66,6 +66,8 @@ export const agentEnvSpecs = {
   HLM_UPDATE_TARGET_IMAGE: { setBy: 'updater', ...optional },
   HLM_UPDATE_CONTAINER: { setBy: 'updater', default: 'hlm-agent', parse: textOrEmpty },
   HLM_UPDATE_AGENT_PORT: { setBy: 'updater', default: '9090', parse: (raw: string | undefined, fallback: string) => Number(raw ?? fallback) },
+  DOCKER_CONFIG: { setBy: 'system', ...optional },
+  NO_PROXY: { setBy: 'system', ...optional },
   TMPDIR: { setBy: 'system', default: '/tmp', parse: textOrEmpty },
 } satisfies Record<string, EnvSpec>;
 

@@ -1,15 +1,13 @@
-import { Client } from 'pg';
-import { connectionConfig, type DatabaseConfig } from '@/lib/clients/database-client';
 import {
   HOSTS_NOTIFY_CHANNEL,
   type HostChangePayload,
 } from '@/lib/database/repositories/host-repository';
 import {
-  connectClientListener,
   listenWithReconnect,
   type ListenerConnection,
   type PgListener,
 } from '@/lib/database/pg-listener';
+import { connectServerListener } from '@/lib/database/snapshot-broadcaster';
 
 export type HostChangeHandler = (payload: HostChangePayload | null) => void | Promise<void>;
 
@@ -32,12 +30,10 @@ export class HostsListener implements AsyncDisposable {
   private listener: PgListener | null = null;
 
   constructor(
-    dbConfig: DatabaseConfig,
     private readonly onChange: HostChangeHandler,
     private readonly signal: AbortSignal,
     private readonly channel: string = HOSTS_NOTIFY_CHANNEL,
-    private readonly connect: () => Promise<ListenerConnection> = () =>
-      connectClientListener(() => new Client(connectionConfig(dbConfig))),
+    private readonly connect: () => Promise<ListenerConnection> = connectServerListener,
   ) {}
 
   /**

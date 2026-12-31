@@ -1,10 +1,19 @@
 import { describe, it, expect } from 'bun:test';
 import {
+  hostNotAnsweringMessage,
   missingAgentKeypairError,
   missingAgentKeypairMessage,
   UNREADABLE_AGENT_ACTION_REPLY_MESSAGE,
   UNREADABLE_AGENT_REPLY_MESSAGE,
 } from '../agent-messages';
+
+describe('hostNotAnsweringMessage', () => {
+  it('says that nothing was started and what to check', () => {
+    expect(hostNotAnsweringMessage('nas01')).toBe(
+      'nas01 is not answering, so nothing was started. Check that it is on, then try again.',
+    );
+  });
+});
 
 describe('missingAgentKeypairMessage', () => {
   it('names the host and the two controls that fix it', () => {

@@ -1,4 +1,5 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
+import { formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast';
 import { test, expect, overrideServerFn, rejectServerFn } from './fixtures';
 import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
@@ -71,6 +72,20 @@ test('at 768 px the ports wrap before the image or the name of a container is cu
   expect((await boxes(page.getByText('registry.example.com')))[0].width).toBeGreaterThanOrEqual(48);
 });
 
+for (const [name, output] of [
+  ['an image that has to be built', ' Image traefik-app Building\nError response from daemon: <html><body><h1>403 Forbidden</h1>\nRequest forbidden by administrative rules.\n</body></html>\n'],
+  ['a used port', 'Error response from daemon: failed to set up container networking: Bind for 0.0.0.0:3001 failed: port is already allocated'],
+  ['output that nobody can read', '<html><body>\n</body></html>'],
+]) {
+  test(`a failed deploy names its reason once: ${name}`, async ({ page }) => {
+    await page.addInitScript((value) => { Object.assign(globalThis, { __mockFailedDeployOutput: value }); }, output);
+    await page.goto('/stacks/traefik');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+    const failed = formatDeployOutcome({ host: 'nas01', stack: 'traefik', action: 'deploy', trigger: 'ui', status: 'failed', message: output });
+    await expect(page.locator('[data-sonner-toast]')).toHaveText([failed?.message ?? '']);
+  });
+}
+
 test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
   let started = 0;
   page.on('request', (request) => {
@@ -93,6 +108,42 @@ test('a teardown starts only after its dialog is confirmed', async ({ page }) =>
   await dialog.getByRole('button', { name: 'Teardown', exact: true }).click();
   await expect(page.locator('[data-sonner-toast]')).toHaveText('Teardown of nas01/traefik succeeded');
   expect(started).toBe(1);
+});
+
+test.describe('when the host does not answer', () => {
+  const NOT_ANSWERING = 'nas01 is not answering, so nothing was started. Check that it is on, then try again.';
+
+  test.beforeEach(async ({ page }) => {
+    await overrideServerFn(page, 'triggerDeploy', { deployId: 9001, status: 'failed', logs: NOT_ANSWERING });
+  });
+
+  for (const [button, noun] of [['Deploy', 'Deploy'], ['Update images', 'Image update'], ['Teardown', 'Teardown']]) {
+    test(`${button} says so once`, async ({ page }) => {
+      await page.goto('/stacks/traefik');
+      await page.getByRole('button', { name: button, exact: true }).click();
+      if (button === 'Teardown') await page.getByRole('alertdialog').getByRole('button', { name: button, exact: true }).click();
+      await expect(page.locator('[data-sonner-toast]')).toHaveText(`${noun} of nas01/traefik failed: ${NOT_ANSWERING}`);
+    });
+  }
+
+  test('the Deploys tab keeps the reason', async ({ page }) => {
+    await overrideServerFn(page, 'getDeployHistory', [{
+      id: 9001,
+      stack: 'traefik',
+      host: 'nas01',
+      commitSha: 'c0ffee1',
+      envHash: '',
+      status: 'failed',
+      trigger: 'git_push',
+      action: 'deploy',
+      forceRecreate: false,
+      logs: NOT_ANSWERING,
+      createdAt: '2026-01-01T12:00:00.000Z',
+    }]);
+    await openStackTab(page, 'traefik', 'Deploys');
+    await page.getByText('Failed', { exact: true }).click();
+    await expect(page.getByText(NOT_ANSWERING, { exact: true })).toBeVisible();
+  });
 });
 
 test.describe('while the stacks repository is not in its folder', () => {

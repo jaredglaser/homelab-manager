@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
@@ -15,6 +15,8 @@ import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { STACKS_ACTION_REFUSED_MESSAGE, stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
+import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
+import * as agentHealth from '@/lib/services/agent-health-service';
 
 const AGENT_COMPOSE = 'services:\n  plex:\n    image: plex:host-only\n';
 const REPO_COMPOSE = 'services:\n  plex:\n    image: plex:repo\n';
@@ -117,8 +119,10 @@ describe('resolveStackDriftItem', () => {
   let loadGitConfigSpy: ReturnType<typeof spyOn>;
   let createDeployPipelineSpy: ReturnType<typeof spyOn>;
   let executeMock: ReturnType<typeof mock>;
+  let hostAnswersSpy: Mock<typeof agentHealth.hostAnswers>;
 
   beforeEach(async () => {
+    hostAnswersSpy = spyOn(agentHealth, 'hostAnswers').mockResolvedValue(true);
     events = [];
     inventory = [];
     inventoryErrors = [];
@@ -160,6 +164,7 @@ describe('resolveStackDriftItem', () => {
   });
 
   afterEach(() => {
+    hostAnswersSpy.mockRestore();
     loadGitConfigSpy.mockRestore();
     createDeployPipelineSpy.mockRestore();
     rmSync(testDir, { recursive: true, force: true });
@@ -168,6 +173,26 @@ describe('resolveStackDriftItem', () => {
   async function recoveryFiles(): Promise<string[]> {
     return (await listFilesInRepo(repoPath)).filter((path) => path.startsWith('.drift-recovery/'));
   }
+
+  test.each([
+    ['ghost', 'trust_repo'],
+    ['ghost', 'trust_agent'],
+    ['untracked', 'trust_agent'],
+    ['untracked', 'remove'],
+    ['content', 'trust_repo'],
+    ['content', 'trust_agent'],
+  ] as const)('changes nothing for %s drift with %s when the host does not answer', async (kind, resolution) => {
+    hostAnswersSpy.mockResolvedValue(false);
+    const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+
+    const failure: unknown = await resolveStackDriftItem({ host: 'alpha', stack: 'plex', kind, resolution })
+      .catch((err: unknown) => err);
+
+    expect(failure).toEqual(new Error(hostNotAnsweringMessage('alpha')));
+    expect(hostAnswersSpy.mock.calls.map(([url]) => url)).toEqual(['http://alpha:3001']);
+    expect(events).toEqual([]);
+    expect((await getLog(repoPath, 1))[0].oid).toBe(headSha);
+  });
 
   describe('every way to commit', () => {
     const PLEX_COMPOSE = composePath('plex');
@@ -241,6 +266,7 @@ describe('resolveStackDriftItem', () => {
         commitSha: null,
         deployId: 42,
         deployStatus: 'succeeded',
+        deployLogs: 'deployed plex',
       });
       const [request] = executeMock.mock.calls[0] as [DeployRequest];
       expect(request.action).toBe('deploy');
@@ -474,7 +500,7 @@ describe('resolveStackDriftItem', () => {
 
       expect(events).toEqual(['inventory', 'compose', 'deploy']);
       expect(result.recoveryCommitSha).toBeString();
-      expect(result.deployId).toBe(42);
+      expect(result).toMatchObject({ deployId: 42, deployLogs: 'deployed plex' });
 
       const archived = await recoveryFiles();
       expect(archived).toHaveLength(1);

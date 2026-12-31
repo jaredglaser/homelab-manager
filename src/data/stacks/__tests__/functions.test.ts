@@ -113,6 +113,7 @@ const mockResolveStackDriftItem = mock((input: { host: string; stack: string; ki
     commitSha: null,
     deployId: null,
     deployStatus: null,
+    deployLogs: null,
   }),
 );
 

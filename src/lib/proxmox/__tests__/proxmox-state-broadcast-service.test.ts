@@ -1,4 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { connectPooledListener } from '@/lib/database/pg-listener';
 import { ProxmoxStateBroadcastService, type ProxmoxStateSnapshot } from '../proxmox-state-broadcast-service';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -140,7 +141,7 @@ describe('proxmoxStateBroadcastService', () => {
     const pool = { connect: mock(() => Promise.resolve(client)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
     }));
     void mock.module('@/lib/database/repositories/proxmox-state-repository', () => ({
       PROXMOX_STATE_NOTIFY_CHANNEL: 'proxmox_state_change',
