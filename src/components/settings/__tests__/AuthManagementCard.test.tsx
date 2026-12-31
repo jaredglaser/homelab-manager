@@ -336,6 +336,7 @@ describe('AuthManagementCard', () => {
       }
     }
     const generateButton = () => screen.getByRole('button', { name: 'Generate' }) as HTMLButtonElement
+    const backdrop = () => document.querySelector('[data-slot="dialog-backdrop"]')!
 
     async function openDialog(user: TestUser) {
       renderCard()
@@ -529,7 +530,7 @@ describe('AuthManagementCard', () => {
       expect(screen.queryAllByText('test-token-abc123').length).toBe(0)
     })
 
-    it('closes with Escape and forgets the token', async () => {
+    it('keeps the new token shown on Escape and on a click beside the dialog', async () => {
       const user = setupUser()
       await openDialog(user)
       await user.type(screen.getByLabelText('Token label'), 'My token')
@@ -537,10 +538,17 @@ describe('AuthManagementCard', () => {
       await screen.findByText('test-token-abc123')
 
       await user.keyboard('{Escape}')
+      expect(screen.getByRole('dialog').textContent).toContain('test-token-abc123')
+
+      await user.click(backdrop())
+      expect(screen.getByRole('dialog').textContent).toContain('test-token-abc123')
+    })
+
+    it('closes with a click beside the dialog before a token exists', async () => {
+      const user = setupUser()
+      await openDialog(user)
+      await user.click(backdrop())
       await waitFor(() => expect(screen.queryAllByRole('dialog').length).toBe(0))
-      await user.click(screen.getByText('Generate Token'))
-      expect(screen.queryAllByText('test-token-abc123').length).toBe(0)
-      expect(screen.getByLabelText('Token label')).toBeDefined()
     })
 
     it('closes with Escape and starts the next dialog with an empty label', async () => {

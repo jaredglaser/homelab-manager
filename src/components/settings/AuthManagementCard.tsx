@@ -287,7 +287,16 @@ export function GenerateTokenDialog({ open, onClose, onGenerate, isGenerating, n
   }
 
   return (
-    <Dialog open={open} busy={busy} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
+    <Dialog
+      open={open}
+      busy={busy}
+      onOpenChange={(isOpen, details) => {
+        if (isOpen) return
+        // The server never shows this token again, so only Done may close the dialog.
+        if (newToken) details.cancel()
+        else handleClose()
+      }}
+    >
       <DialogContent>
         <DialogTitle>Generate Git Token</DialogTitle>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void handleGenerate(event) }}>
