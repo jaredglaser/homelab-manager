@@ -52,5 +52,11 @@ export const lineInTheMiddle = (page: Page) => page.locator('.monaco-editor').fi
   return `${visible[Math.floor(visible.length / 2)].textContent.trim().split(':')[0]}:`;
 });
 
+/** False for a line off the screen or behind the toolbar or the buttons. */
+export const isUncovered = (line: Locator) => line.evaluate((el) => {
+  const { left, top, height } = el.getBoundingClientRect();
+  return el.contains(document.elementFromPoint(left + 2, top + height / 2));
+});
+
 /** The first line of the long file is "services:", so service0 is on line 2. */
 export const lineNumberOf = (service: string) => Number(service.replace(/\D/g, '')) + 2;

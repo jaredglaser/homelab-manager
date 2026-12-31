@@ -31,7 +31,12 @@ export function useEditorScrollsPage(
       if (Math.abs(scrollTop - hiddenAbove()) < 1) return;
       page.scrollTop += box.getBoundingClientRect().top - page.getBoundingClientRect().top + scrollTop;
     };
+
+    // A tablet held sideways gets here when its keyboard opens. Until then the editor scrolled by itself, and the page has to show the same lines.
+    const scrolledBefore = instance.getScrollTop();
     setHeights();
+    instance.layout();
+    followEditor(scrolledBefore);
     followPage();
 
     // Monaco listens for touches on the document and cancels the browser's scrolling there.
@@ -70,6 +75,8 @@ export function useEditorScrollsPage(
         frame = requestAnimationFrame(() => container.querySelector('.cursor')?.scrollIntoView({ block: 'nearest' }));
       });
     };
+
+    if (instance.hasTextFocus()) showCursor();
 
     let pageHeight = page.clientHeight;
     const pageResized = new ResizeObserver(() => {

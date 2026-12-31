@@ -23,7 +23,7 @@ afterEach(() => {
   frames.mockRestore();
 });
 
-function setup(enabled = true) {
+function setup({ enabled = true, scrolledBefore = 0, focused = false } = {}) {
   const page = document.createElement('div');
   const box = document.createElement('div');
   const container = document.createElement('div');
@@ -32,7 +32,7 @@ function setup(enabled = true) {
   container.querySelector('.cursor')!.scrollIntoView = showsCursor;
   let height = 600;
   Object.defineProperty(page, 'clientHeight', { get: () => height });
-  const state = { focused: true, contentHeight: 5000, moveCursor: () => {}, changeText: () => {}, scrollEditor: (scroll: { scrollTopChanged: boolean; scrollTop: number }) => { expect.unreachable(`nobody listens to ${scroll.scrollTop}`); } };
+  const state = { focused, contentHeight: 5000, moveCursor: () => {}, changeText: () => {}, scrollEditor: (scroll: { scrollTopChanged: boolean; scrollTop: number }) => { expect.unreachable(`nobody listens to ${scroll.scrollTop}`); } };
   const listen = () => ({ dispose: () => {} });
   const setPosition = mock();
   const setSelection = mock();
@@ -48,6 +48,7 @@ function setup(enabled = true) {
     getContentHeight: () => state.contentHeight,
     onDidContentSizeChange: (listener: () => void) => { state.changeText = listener; return listen(); },
     onDidScrollChange: (listener: typeof state.scrollEditor) => { state.scrollEditor = listener; return listen(); },
+    getScrollTop: () => scrolledBefore,
     setScrollTop: () => {},
     layout: () => {},
     getPosition: () => ({ lineNumber: 1, column: 1 }),
@@ -59,7 +60,7 @@ function setup(enabled = true) {
   return {
     state, page, showsCursor,
     height: (part: 'text' | 'drawn') => box.style.getPropertyValue(`--${part}-height`),
-     setPosition, setSelection, rerender,
+    setPosition, setSelection, rerender,
     press: (pointerType: string, detail = 1) => {
       container.dispatchEvent(new PointerEvent('pointerdown', { pointerType }));
       const mousedown = new MouseEvent('mousedown', { detail, cancelable: true });
@@ -90,6 +91,13 @@ describe('useEditorScrollsPage', () => {
     expect(page.scrollTop).toBe(700);
   });
 
+  it('shows the lines and the cursor the editor showed before the window became a phone', () => {
+    const { page, showsCursor, rerender } = setup({ enabled: false, scrolledBefore: 700, focused: true });
+    rerender({ enabled: true });
+    expect(page.scrollTop).toBe(700);
+    expect(showsCursor).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the page where it is when a click focuses the editor', () => {
     const { page, press, setPosition } = setup();
     page.scrollTop = 500;
@@ -110,6 +118,7 @@ describe('useEditorScrollsPage', () => {
 
   it('shows the cursor when it moves and when the keyboard opens, but not when the keyboard closes', () => {
     const { state, resizePage, showsCursor } = setup();
+    state.focused = true;
     state.moveCursor();
     expect(showsCursor).toHaveBeenCalledTimes(1);
     resizePage(300);
@@ -120,7 +129,6 @@ describe('useEditorScrollsPage', () => {
 
   it('leaves the page alone while the editor has no focus', () => {
     const { state, resizePage, showsCursor } = setup();
-    state.focused = false;
     state.moveCursor();
     resizePage(300);
     expect(showsCursor).not.toHaveBeenCalled();
@@ -128,6 +136,7 @@ describe('useEditorScrollsPage', () => {
 
   it('stops when the window is no longer a phone', () => {
     const { state, press, setPosition, showsCursor, resizePage, rerender } = setup();
+    state.focused = true;
     rerender({ enabled: false });
     press('touch');
     state.moveCursor();
