@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { initBareRepo, commitFiles, getLog, diffCommits } from '@/lib/git/repo';
 
@@ -130,5 +131,17 @@ describe('diffCommits', () => {
     const changed = await diffCommits(repoPath, sha2, sha1);
     expect(changed).toContain('traefik/docker-compose.yml');
     expect(changed).not.toContain('manifest.yaml');
+  });
+
+  it('detects a change next to a file with a backslash in its name, and in that file', async () => {
+    const author = { name: 'test', email: 'test@test.com' };
+    await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'v1' }], message: 'initial', author }));
+    seedForeignFiles(repoPath, [], { 'root\\file.txt': '100644', 'arr/docker-compose.yml': '100644' });
+    const [seeded, initial] = await getLog(repoPath);
+    seedForeignFiles(repoPath, [], { 'arr/a\\b.txt': '100644' });
+    const [latest] = await getLog(repoPath);
+
+    expect(await diffCommits(repoPath, initial.oid, seeded.oid)).toEqual(['arr/docker-compose.yml', 'root\\file.txt']);
+    expect(await diffCommits(repoPath, seeded.oid, latest.oid)).toEqual(['arr/a\\b.txt']);
   });
 });

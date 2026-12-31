@@ -6,6 +6,7 @@ import { stacksNameUnsupportedMessage, stacksPathTakenMessage } from '@/lib/erro
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
+  FileNotFoundError,
   initBareRepo,
   readFileFromRepo,
   listFilesInRepo,
@@ -71,6 +72,17 @@ describe('readFileFromRepo', () => {
 
   it('should throw for non-existent file', async () => {
     await expect(readFileFromRepo(repoPath, 'nonexistent.txt')).rejects.toThrow();
+  });
+
+  it.each(['a\\b.txt', '...', 'plex/a\\b.txt', 'a\\b/c.txt'])('reads and lists every file next to %j, a name that only Windows refuses', async (oddName) => {
+    seedForeignFiles(repoPath, ['plex'], { [oddName]: '100644' });
+
+    expect(await readFileFromRepo(repoPath, 'manifest.yaml')).toContain('stacks:');
+    expect(await readFileFromRepo(repoPath, 'plex/docker-compose.yml')).toContain('plexinc/pms-docker');
+    expect(await readFileFromRepo(repoPath, oddName)).toBe('extra\n');
+    expect(await readFileFromRepo(repoPath, 'plex/nonexistent.txt').catch((err: unknown) => err)).toBeInstanceOf(FileNotFoundError);
+    const files = [...headEntries(repoPath).keys()].filter((path) => path !== 'plex/vendor');
+    expect((await listFilesInRepo(repoPath)).sort()).toEqual(files.sort());
   });
 });
 

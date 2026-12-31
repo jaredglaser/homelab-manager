@@ -1,8 +1,10 @@
 import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
+import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -143,6 +145,34 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   return commitOid;
 }
 
+/** Names that git itself never accepts for a file or folder. */
+const RESERVED_NAMES = new Set(['.', '..', '.git']);
+
+/**
+ * Lists the folder, or the root folder of the commit, that has this ID.
+ * isomorphic-git refuses a whole folder when one name in it would be a problem on Windows, such as `a\b` or `...`.
+ * Git itself stores such names, and nothing here writes them to a disk, so git lists the folder then.
+ */
+async function readFolder(repoPath: string, oid: string): Promise<TreeEntry[]> {
+  try {
+    return (await git.readTree({ fs, gitdir: repoPath, oid })).tree;
+  } catch (err) {
+    if (!(err instanceof Errors.UnsafeFilepathError)) throw err;
+    const entries = await listWithGit(repoPath, oid);
+    if (entries.some((entry) => RESERVED_NAMES.has(entry.path.toLowerCase()))) throw err;
+    return entries;
+  }
+}
+
+async function listWithGit(repoPath: string, oid: string): Promise<TreeEntry[]> {
+  const { stdout } = await promisify(execFile)('git', ['--git-dir', repoPath, 'ls-tree', '-z', oid], { maxBuffer: Infinity });
+  return stdout.split('\0').slice(0, -1).map((line) => {
+    const tab = line.indexOf('\t');
+    const [mode, type, entryOid] = line.slice(0, tab).split(' ');
+    return { mode, type: type === 'tree' || type === 'commit' ? type : 'blob', oid: entryOid, path: line.slice(tab + 1) };
+  });
+}
+
 /**
  * Read a file's content from the repo at a given ref.
  * Note: `git.resolveRef` accepts both symbolic refs (e.g., 'HEAD', 'refs/heads/main')
@@ -154,7 +184,7 @@ export async function readFileFromRepo(
   ref: string = 'HEAD',
 ): Promise<string> {
   const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
-  const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
+  const tree = await readFolder(repoPath, commitOid);
 
   const parts = filePath.split('/');
   let currentTree = tree;
@@ -165,8 +195,7 @@ export async function readFileFromRepo(
     if (!entry) {
       throw new FileNotFoundError(filePath);
     }
-    const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-    currentTree = subtree.tree;
+    currentTree = await readFolder(repoPath, entry.oid);
   }
 
   // Read the file blob
@@ -189,7 +218,7 @@ export async function listFilesInRepo(
   ref: string = 'HEAD',
 ): Promise<string[]> {
   const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
-  const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
+  const tree = await readFolder(repoPath, commitOid);
 
   const allFiles = await collectFilePaths(repoPath, tree, '');
 
@@ -214,8 +243,8 @@ async function collectFilePaths(
     if (entry.type === 'blob') {
       paths.push(fullPath);
     } else if (entry.type === 'tree') {
-      const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-      const subPaths = await collectFilePaths(repoPath, subtree.tree, fullPath);
+      const subtree = await readFolder(repoPath, entry.oid);
+      const subPaths = await collectFilePaths(repoPath, subtree, fullPath);
       paths.push(...subPaths);
     }
   }
@@ -328,11 +357,11 @@ export async function diffCommits(
   const fromCommit = await git.readCommit({ fs, gitdir: repoPath, oid: fromOid });
   const toCommit = await git.readCommit({ fs, gitdir: repoPath, oid: toOid });
 
-  const fromTree = await git.readTree({ fs, gitdir: repoPath, oid: fromCommit.commit.tree });
-  const toTree = await git.readTree({ fs, gitdir: repoPath, oid: toCommit.commit.tree });
+  const fromTree = await readFolder(repoPath, fromCommit.commit.tree);
+  const toTree = await readFolder(repoPath, toCommit.commit.tree);
 
-  const fromFiles = await flattenTree(repoPath, fromTree.tree, '');
-  const toFiles = await flattenTree(repoPath, toTree.tree, '');
+  const fromFiles = await flattenTree(repoPath, fromTree, '');
+  const toFiles = await flattenTree(repoPath, toTree, '');
 
   const changed: string[] = [];
 
@@ -367,8 +396,8 @@ async function flattenTree(
     if (entry.type === 'blob') {
       result.set(fullPath, entry.oid);
     } else if (entry.type === 'tree') {
-      const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-      const subFiles = await flattenTree(repoPath, subtree.tree, fullPath);
+      const subtree = await readFolder(repoPath, entry.oid);
+      const subFiles = await flattenTree(repoPath, subtree, fullPath);
       for (const [k, v] of subFiles) {
         result.set(k, v);
       }
