@@ -141,7 +141,7 @@ describe('Proxmox page, worker state', () => {
     expect(screen.getByText('homelab')).toBeTruthy();
 
     sendState([connection({ state: 'collecting' })]);
-    await waitFor(() => expect(screen.queryByText(/Can't reach Proxmox/) === null).toBe(true));
+    await waitFor(() => expect(screen.queryByText(/Can't reach Proxmox/)).toBeNull());
     expect(screen.getByText('web-vm')).toBeTruthy();
     expect(fakeMux.subscriptionCount('proxmox-state')).toBe(1);
   });
@@ -152,7 +152,7 @@ describe('Proxmox page, worker state', () => {
     renderPage();
     sendState([connection({ state: 'unreachable' })]);
     expect(await screen.findByText('Loading Proxmox cluster data...')).toBeTruthy();
-    expect(screen.queryByText(/Can't reach Proxmox/) === null).toBe(true);
+    expect(screen.queryByText(/Can't reach Proxmox/)).toBeNull();
 
     open();
     expect(await screen.findByText("Can't reach Proxmox at pve.lan:8006. Showing the last data, from 10:42 AM.")).toBeTruthy();
@@ -163,7 +163,7 @@ describe('Proxmox page, worker state', () => {
     renderPage();
     sendState([connection({ state: 'unreachable' })]);
     expect(await screen.findByText("Can't reach Proxmox at pve.lan:8006.")).toBeTruthy();
-    expect(screen.queryByText(/Showing the last data/) === null).toBe(true);
+    expect(screen.queryByText(/Showing the last data/)).toBeNull();
   });
 
   it('writes the time in 24-hour form when the user has turned 12-hour time off', () => {
