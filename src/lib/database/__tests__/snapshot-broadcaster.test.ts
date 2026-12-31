@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, jest, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, mock, spyOn } from 'bun:test';
 import { SnapshotBroadcaster } from '@/lib/database/snapshot-broadcaster';
 import type { ConnectListener } from '@/lib/database/pg-listener';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -297,12 +297,17 @@ describe('SnapshotBroadcaster', () => {
     jest.useFakeTimers();
     try {
       const fake = fakeListenerConnection();
-      const service = broadcaster(fake.connect, () => Promise.reject(new Error('db down')));
+      const load = mock(() => Promise.reject<string>(new Error('db down')));
+      const service = broadcaster(fake.connect, load);
       const leave = service.subscribe(() => undefined);
       while (errorSpy.mock.calls.length === 0) await Promise.resolve();
-      expect(jest.getTimerCount()).toBe(1);
       leave();
-      expect(jest.getTimerCount()).toBe(0);
+      jest.advanceTimersByTime(1_000);
+      service.subscribe(() => undefined);
+      while (load.mock.calls.length < 2) await Promise.resolve();
+      jest.advanceTimersByTime(1_500);
+      expect(load).toHaveBeenCalledTimes(2);
+      await service.stop();
     } finally {
       jest.useRealTimers();
     }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, jest } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, spyOn } from 'bun:test';
 import type * as AuthFunctions from '@/data/auth.functions';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { mockModule } from '@/lib/test/mock-module';
@@ -61,5 +61,17 @@ describe('LiveConnectionNotice', () => {
     wait();
     expect(muxConnection.live.getSettled()).toBe('unreached');
     expect(screen.queryByRole('alert')).toBeNull();
+
+    const reconnect = spyOn(muxConnection, 'reconnectNow').mockImplementation(() => {});
+    await act(async () => {
+      seedSession('admin');
+      await Promise.resolve();
+      jest.advanceTimersByTime(100);
+    });
+    expect(reconnect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    wait();
+    expect(screen.getByRole('alert').textContent).toBe(LIVE_CONNECTION_UNREACHED);
+    reconnect.mockRestore();
   });
 });

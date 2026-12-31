@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { AgentStatsCollector } from '../agent-stats-collector';
+import type { DatabaseClient } from '@/lib/clients/database-client';
+import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
@@ -375,15 +377,15 @@ describe('AgentStatsCollector', () => {
   it('tries the name of one container only during an outage, so the stats of the others do not wait behind it', async () => {
     const events = ['a', 'b', 'c'].map((containerId) => ({ ...sampleAgentEvent, containerId }));
     const collector = new AgentStatsCollector(
-      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController, fixedStream(events),
+      mockDb.db as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, async () => 'test-token', abortController, fixedStream(events),
     );
     mockDb.patchRepository(collector);
     const upsert = mock(() => Promise.reject(Object.assign(new Error('away'), { code: 'ECONNREFUSED' })));
-    (collector as any).entityMetadataRepository.upsertEntityMetadataBatch = upsert;
+    collector['entityMetadataRepository'].upsertEntityMetadataBatch = upsert;
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
     const infoSpy = spyOn(console, 'info').mockImplementation(() => {});
 
-    await (collector as any).collect();
+    await collector['collect']();
 
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(mockDb.insertedRows.flat()).toHaveLength(3);
@@ -392,9 +394,9 @@ describe('AgentStatsCollector', () => {
   });
 
   it('writes one batch at a time, and the last one before the cycle ends', async () => {
-    const stream = Promise.withResolvers<void>();
+    const stream = Promise.withResolvers<undefined>();
     const collector = new AgentStatsCollector(
-      mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController,
+      mockDb.db as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, async () => 'test-token', abortController,
       (async function* () {
         yield sampleAgentEvent;
         await stream.promise;
@@ -402,29 +404,29 @@ describe('AgentStatsCollector', () => {
       }) as unknown as StreamConnector,
     );
     mockDb.patchRepository(collector);
-    const writes: ReturnType<typeof Promise.withResolvers<void>>[] = [];
-    (collector as any).repository.insertDockerStats = () => {
-      const write = Promise.withResolvers<void>();
+    const writes: ReturnType<typeof Promise.withResolvers<undefined>>[] = [];
+    collector['repository'].insertDockerStats = () => {
+      const write = Promise.withResolvers<undefined>();
       writes.push(write);
       return write.promise;
     };
     const firstRowQueued = watchFirstPush(collector);
     const intervals = mockSetInterval();
     try {
-      const cycle = (collector as any).collect();
+      const cycle = collector['collect']();
       await firstRowQueued;
       const [interval] = intervals.pending;
       void intervals.fire(interval);
-      (collector as any).pendingRows.push({});
+      collector['pendingRows'].push({} as NewDockerStat);
       void intervals.fire(interval);
       expect(writes).toHaveLength(1);
 
-      stream.resolve();
-      await waitForCondition(() => (collector as any).pendingRows.length === 2);
+      stream.resolve(undefined);
+      await waitForCondition(() => collector['pendingRows'].length === 2);
       expect(writes).toHaveLength(1);
-      writes[0].resolve();
+      writes[0].resolve(undefined);
       await waitForCondition(() => writes.length === 2);
-      writes[1].resolve();
+      writes[1].resolve(undefined);
       await cycle;
     } finally {
       intervals.restore();

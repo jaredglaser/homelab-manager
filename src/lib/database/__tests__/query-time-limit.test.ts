@@ -55,7 +55,7 @@ describe('queryWithTimeLimit', () => {
 describe('timeLimitedPool', () => {
   function limited(answer: (sql: string) => Promise<unknown>) {
     const release = mock<(destroy?: boolean) => void>();
-    const query = mock((sql: string, _values?: unknown[]) => answer(sql));
+    const query = mock<(sql: string, values?: unknown[]) => Promise<unknown>>((sql) => answer(sql));
     const client = Object.assign(new EventEmitter(), { release, query });
     const pool = timeLimitedPool({ connect: () => Promise.resolve(client) } as unknown as Pool);
     return { pool, query, release };

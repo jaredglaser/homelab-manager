@@ -19,6 +19,9 @@ import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
 import { SettingsListener } from './settings-listener';
 
+/** Docker kills a container that has not stopped after 10 seconds. */
+const SHUTDOWN_LIMIT_MS = 8_000;
+
 function handleSettingChange(
   getCollectors: () => BaseCollector[],
   key: string,
@@ -99,6 +102,11 @@ async function main() {
     const shutdown = () => {
       console.info('[Worker] Shutdown signal received, aborting collectors...');
       shutdownController.abort(new DOMException('Shutdown', 'AbortError'));
+      // A last write to a database that does not answer can take longer than Docker waits.
+      setTimeout(() => {
+        console.error(`[Worker] Not finished after ${SHUTDOWN_LIMIT_MS / 1000} seconds, exiting anyway`);
+        process.exit(1);
+      }, SHUTDOWN_LIMIT_MS).unref();
     };
     process.on('SIGTERM', shutdown);
     process.on('SIGINT', shutdown);
@@ -235,6 +243,8 @@ async function main() {
     await databaseConnectionManager.closeAll();
 
     console.info('[Worker] Shutdown complete');
+    // Connections to a database machine that lost power never finish closing, and would keep the process alive.
+    process.exit(0);
   } catch (err) {
     console.error('[Worker] Fatal error:', err);
     process.exit(1);

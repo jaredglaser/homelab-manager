@@ -41,7 +41,7 @@ export interface PgListener {
   requestResync: () => void;
 }
 
-const BACKOFF = { baseMs: 500, capMs: 30_000 };
+const BACKOFF = { baseMs: 500, capMs: 5_000 };
 
 const ignore = () => undefined;
 

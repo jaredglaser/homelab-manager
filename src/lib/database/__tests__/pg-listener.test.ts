@@ -174,7 +174,7 @@ describe('listenWithReconnect', () => {
     await done;
   });
 
-  it('logs one error for an outage, backs off to at most 30 s, and one line once it listens again', async () => {
+  it('logs one error for an outage, backs off to at most 5 s, and one line once it listens again', async () => {
     const warnSpy = spyOn(console, 'warn').mockImplementation(() => undefined);
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     let attempts = 0;
@@ -194,8 +194,8 @@ describe('listenWithReconnect', () => {
       ]);
       expect(warnSpy).not.toHaveBeenCalled();
       expect(infoSpy.mock.calls).toEqual([['[TestListener] Listening again after the database came back']]);
-      expect(Math.max(...delays)).toBe(30_000);
-      expect(delays.slice(0, 7)).toEqual([500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
+      expect(Math.max(...delays)).toBe(5_000);
+      expect(delays.slice(0, 7)).toEqual([500, 1000, 2000, 4000, 5000, 5000, 5000]);
       expect(delays).toHaveLength(20);
     } finally {
       warnSpy.mockRestore();
@@ -302,9 +302,9 @@ describe('listenWithReconnect', () => {
     });
     const { controller, resyncs, requestResync, done } = start(async (handlers) => {
       attempts++;
-      if (attempts === 1) return connections[0].connect(handlers);
+      if (attempts === 1) return await connections[0].connect(handlers);
       await reconnected;
-      return connections[1].connect(handlers);
+      return await connections[1].connect(handlers);
     });
     await waitForCondition(() => resyncs() === 1);
     requestResync();

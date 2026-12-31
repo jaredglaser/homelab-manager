@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { ContainerInventoryCollector } from '../container-inventory-collector';
 import type { DockerContainerEventRepository, NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
+import type { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { ManagedHostInfo } from '../container-inventory-collector';
 import type { DockerContainerEventRow } from '@/lib/database/repositories/docker-container-event-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
@@ -385,10 +386,10 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     const collector = new ContainerInventoryCollector(
       HOST, async () => 'tok', repo, abortController,
       fixedStream([{ op: 'init', containers: [makeContainer(), makeContainer({ id: 'def456' })] }]),
-      { upsertEntityMetadataBatch: upsert } as any,
+      { upsertEntityMetadataBatch: upsert } as unknown as EntityMetadataRepository,
     );
 
-    expect(String(await (collector as any).collect().catch((err: unknown) => err))).toContain('away');
+    expect(String(await collector['collect']().catch((err: unknown) => err))).toContain('away');
     expect(upsert).toHaveBeenCalledTimes(1);
     errorSpy.mockRestore();
   });

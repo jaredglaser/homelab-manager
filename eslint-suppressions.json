@@ -3195,11 +3195,6 @@
       "count": 1
     }
   },
-  "src/worker/__tests__/hosts-listener.test.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/worker/__tests__/proxmox-connection-manager.test.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -3228,11 +3223,6 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "src/worker/__tests__/settings-listener.test.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
