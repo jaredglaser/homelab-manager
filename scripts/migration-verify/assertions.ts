@@ -1821,6 +1821,19 @@ export async function assertAgentTlsCertificates(pool: Pool, checks: Checks): Pr
   );
 }
 
+/** Removing a host deletes only its row, so this cascade is what deletes its private key. */
+export async function assertAgentKeypairs(pool: Pool, checks: Checks): Promise<void> {
+  const host = 'keypair-cascade-host';
+  await pool.query(`INSERT INTO managed_hosts (name, agent_url) VALUES ($1, 'http://localhost:9090')`, [host]);
+  await pool.query(`INSERT INTO agent_keypairs (host_name, private_jwk_jwe, public_jwk) VALUES ($1, 'jwe', '{}')`, [host]);
+  await pool.query('DELETE FROM managed_hosts WHERE name = $1', [host]);
+  checks.equal(
+    'deleting the host deletes its keypair row',
+    await count(pool, 'SELECT count(*) FROM agent_keypairs WHERE host_name = $1', [host]),
+    0
+  );
+}
+
 export async function assertReadInvariantConstraints(pool: Pool, checks: Checks): Promise<void> {
   for (const [table, column] of [['managed_hosts', 'status'], ['entity_metadata', 'value']]) {
     const info = await selectRow<{ is_nullable: string }>(
@@ -2142,14 +2155,19 @@ export async function assertCompressedProxmoxChunk(pool: Pool, checks: Checks): 
 
 const NOTIFY_TIMEOUT_MS = 5000;
 
-/** The page learns of a new worker state only through this NOTIFY, so a write that sends none leaves it stale. */
-export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Promise<void> {
+interface NotificationProbe {
+  payloads: string[];
+  /** Resolves true once `count` notifications have arrived in all, false when they do not come in time. */
+  next: (count: number) => Promise<boolean>;
+}
+
+async function withNotifications(pool: Pool, channel: string, run: (probe: NotificationProbe) => Promise<void>): Promise<void> {
   const listener = await pool.connect();
   const payloads: string[] = [];
   let wake: (() => void) | null = null;
-  // eslint-disable-next-line local/shared-pg-listener -- a one-shot check that the trigger sends its NOTIFY, with nothing to resync
+  // eslint-disable-next-line local/shared-pg-listener -- a one-shot check that a trigger sends its NOTIFY, with nothing to resync
   listener.on('notification', (msg) => {
-    if (msg.channel !== 'proxmox_state_change') return;
+    if (msg.channel !== channel) return;
     payloads.push(msg.payload ?? '');
     wake?.();
   });
@@ -2164,7 +2182,17 @@ export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Prom
   });
   try {
     // eslint-disable-next-line local/shared-pg-listener -- the same one-shot trigger check
-    await listener.query('LISTEN proxmox_state_change');
+    await listener.query(`LISTEN ${channel}`);
+    await run({ payloads, next });
+  } finally {
+    await listener.query(`UNLISTEN ${channel}`).catch(() => undefined);
+    listener.release();
+  }
+}
+
+/** The page learns of a new worker state only through this NOTIFY, so a write that sends none leaves it stale. */
+export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Promise<void> {
+  await withNotifications(pool, 'proxmox_state_change', async ({ payloads, next }) => {
     await pool.query(
       `INSERT INTO proxmox_collector_state (connection_id, host, port, state)
        VALUES ($1, 'ci-notify.lan', 8006, 'unreachable')`,
@@ -2180,10 +2208,36 @@ export async function assertProxmoxStateNotify(pool: Pool, checks: Checks): Prom
       [...new Set(payloads)],
       [PROXMOX_STATE_PROBE_ID]
     );
-  } finally {
-    await listener.query('UNLISTEN proxmox_state_change').catch(() => undefined);
-    listener.release();
-  }
+  });
+}
+
+/** Without these notifications a terminal stays open after sign-out until the next regular check of `SessionWatch`. */
+export async function assertSessionNotify(pool: Pool, checks: Checks): Promise<void> {
+  const signIn = (role: string) => pool.query(
+    `INSERT INTO users (oidc_subject, email, role) VALUES ('ci-session-notify', 'ci-session-notify@example.com', $1)
+     ON CONFLICT (oidc_subject) DO UPDATE SET role = EXCLUDED.role`,
+    [role]
+  );
+  const addSession = (id: string) => pool.query(
+    `INSERT INTO sessions (id, user_id, expires_at)
+     SELECT $1, id, now() + interval '1 hour' FROM users WHERE oidc_subject = 'ci-session-notify'`,
+    [id]
+  );
+  await withNotifications(pool, 'session_change', async ({ payloads, next }) => {
+    await signIn('operator');
+    await addSession('ci-session-1');
+    await addSession('ci-session-2');
+    await signIn('operator');
+    await pool.query("UPDATE sessions SET expires_at = now() + interval '1 minute' WHERE id = 'ci-session-1'");
+    checks.equal('a new session end time sends session_change', await next(1), true);
+    checks.equal('a new session and a sign-in with the same role send no session_change', payloads.length, 1);
+    await signIn('viewer');
+    checks.equal('a changed role sends session_change', await next(2), true);
+    await pool.query("DELETE FROM sessions WHERE id = 'ci-session-1'");
+    checks.equal('a deleted session sends session_change', await next(3), true);
+    await pool.query("DELETE FROM users WHERE oidc_subject = 'ci-session-notify'");
+    checks.equal('a deleted user with a session sends session_change', await next(4), true);
+  });
 }
 
 /** The page lists saved connections, reading an unreported one as collecting, and a removed one's late state write is cleared. */

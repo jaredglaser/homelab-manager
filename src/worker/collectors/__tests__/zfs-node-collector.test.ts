@@ -41,6 +41,7 @@ const NODE = {
 function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, insertFails: () => boolean = () => false) {
   const ticker = new ManualTicker();
   const samples: NewZFSStat[][] = [];
+  const insertedAt: number[] = [];
   const failures: [ZfsNodeFailure, string | null | undefined][] = [];
   const successes: (Date | null)[] = [];
   const ratedWhileFailed: Date[] = [];
@@ -69,6 +70,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
       insertRows: async (rows) => {
         if (insertFails()) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
         samples.push(rows);
+        insertedAt.push(ticker.clock);
         ticker.clock += insertTakesMs;
       },
       now: ticker.now,
@@ -83,7 +85,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
   const steps = async (count: number) => {
     for (let i = 0; i < count; i++) await step();
   };
-  return { ticker, samples, failures, successes, ratedWhileFailed, controller, collector, step, steps, nextFailure };
+  return { ticker, samples, insertedAt, failures, successes, ratedWhileFailed, controller, collector, step, steps, nextFailure };
 }
 
 function pool(rows: NewZFSStat[], name = 'tank'): NewZFSStat | undefined {
@@ -112,7 +114,7 @@ describe('ZfsNodeCollector', () => {
     timers = null;
   });
 
-  test('asks zpool_influxdb once a second and writes rates, leaving the first sample blank', async () => {
+  test('asks zpool_influxdb once a second and writes rates at the worker\'s clock, leaving the first sample blank', async () => {
     let ops = 0;
     const transport = new FakeZfsTransport({ status: OK(TANK_STATUS), influx: (request) => poolLine('tank', request + 1, (ops += 10)) });
     const h = harness(transport);
@@ -124,6 +126,7 @@ describe('ZfsNodeCollector', () => {
 
     expect(pool(h.samples[0])?.readOpsPerSec).toBeNull();
     expect(pool(h.samples[1])).toMatchObject({ host: 'pve1', entity: 'tank', readOpsPerSec: 10, readBytesPerSec: 40960 });
+    expect(h.samples.map((rows) => [...new Set(rows.map((row) => row.time.getTime()))])).toEqual(h.insertedAt.map((at) => [at]));
     expect(transport.sessions).toHaveLength(1);
     expect(h.successes.length).toBeGreaterThanOrEqual(1);
     expect(transport.sessions[0].closed).toBe(true);
@@ -748,14 +751,24 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures[0]).toEqual(['influxdb_missing', null]);
   });
 
-  test('marks a refused key and retries it slowly, so the node\'s auth log is not flooded', async () => {
-    const transport = new FakeZfsTransport({ connectError: new ZfsSshError('key_refused', 'All configured authentication methods failed') });
+  test('marks a refused key, tries again by itself after 5 minutes and collects once the key is accepted', async () => {
+    const transport = new FakeZfsTransport({
+      connectError: new ZfsSshError('key_refused', 'All configured authentication methods failed'),
+      status: OK(TANK_STATUS),
+      influx: (request) => poolLine('tank', request + 1, request),
+    });
     const h = harness(transport);
     const failed = h.nextFailure();
     const timer = await captureBackoff(() => void h.collector.run());
     await failed;
     expect(h.failures[0]).toEqual(['key_refused', null]);
-    expect(timer.delayMs).toBe(ZFS_SLOW_RETRY_MS);
+    expect(timer.delayMs).toBe(5 * 60 * 1000);
+    expect(transport.sessions).toHaveLength(0);
+
+    transport.behaviour.connectError = null;
+    void timer.fn();
+    await h.steps(2);
+    await waitForCondition(() => h.samples.length >= 1);
     h.controller.abort();
   });
 

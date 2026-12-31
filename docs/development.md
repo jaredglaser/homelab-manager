@@ -2,10 +2,31 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) (package manager and runtime)
-- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) v2+
-- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see the self-hosting guide)
-- *(Optional)* A Proxmox VE cluster with an API token for monitoring
+- [Git](https://git-scm.com)
+- [Bun](https://bun.sh) (package manager and runtime), in the version that [`.bun-version`](../.bun-version) names. Its installer needs `curl` and `unzip`
+- [Node.js](https://nodejs.org) 22.12 or newer. We recommend installing it with [nvm](https://github.com/nvm-sh/nvm), see [Clone the Repository and Install Bun and Node.js](#clone-the-repository-and-install-bun-and-nodejs). `bun dev` starts the development server Vite, which runs on Node. Without Node, every page answers with a 500 error
+- [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) 2.24 or newer
+- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see [ZFS Monitoring](../self-hosting/README.md#zfs-monitoring) in the self-hosting guide)
+- *(Optional)* A Proxmox VE cluster with an API token for monitoring (see [Proxmox VE Monitoring](../self-hosting/README.md#proxmox-ve-monitoring) in the self-hosting guide)
+
+### Clone the Repository and Install Bun and Node.js
+
+Run every command in this guide from the project root, unless the guide says otherwise. First clone the repository, then install Bun and nvm:
+
+```bash
+git clone https://github.com/jaredglaser/homelab-manager.git
+cd homelab-manager
+curl -fsSL https://bun.sh/install | bash -s "bun-v$(cat .bun-version)"
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+```
+
+The last command comes from the [nvm README](https://github.com/nvm-sh/nvm#install--update-script), which always shows the newest version. If you already have Node.js 22.12 or newer, you don't need nvm.
+
+Open a new terminal, so that it finds `bun` and `nvm`. Go back to the project root and install the current long-term support (LTS) version of Node.js:
+
+```bash
+nvm install --lts
+```
 
 ## Environment Setup
 
@@ -14,13 +35,14 @@ A `.env` file is required. To protect it from being lost during `git clean` or w
 ```bash
 mkdir -p ~/.config/homelab-manager
 cp .env.example ~/.config/homelab-manager/.env
-ln ~/.config/homelab-manager/.env .env   # hardlink (same filesystem only)
-# or: ln -s ~/.config/homelab-manager/.env .env
+ln -s ~/.config/homelab-manager/.env .env
 ```
+
+If you can't create a symbolic link, use a hard link (`ln` without `-s`). Then always edit `~/.config/homelab-manager/.env`, not the `.env` in the project root. Some editors, and `sed -i`, save a file by replacing it with a new one. That breaks a hard link, and `bun dev` keeps reading the old copy. After such an edit, link the file again with `ln -f ~/.config/homelab-manager/.env .env`, which replaces the `.env` in the project root.
 
 The `dev:local:*` scripts also pass `--env-file ~/.config/homelab-manager/.env` to compose so interpolation works even if the repo-side link is missing. Host-side `bun dev` still reads `.env` from the project root, so keep the link in place.
 
-Edit `~/.config/homelab-manager/.env` with your values.
+Continue with the [Full Development Setup](#full-development-setup), or with [Manual (No Docker)](#manual-no-docker) if you don't want to use Docker. Each one says which values to set.
 
 ## Full Development Setup
 
@@ -28,52 +50,19 @@ This sets up everything: Docker monitoring, stack management, secrets, and sampl
 
 ### Step 1: Configure `.env`
 
-Edit your `.env` with these values:
+The values that you copied from [`.env.example`](../.env.example) already fit this setup, except `MASTER_KEY`, which is empty. The app encrypts stored secrets and keys with it. Create a key:
 
-```env
-# PostgreSQL
-POSTGRES_DB="homelab"
-POSTGRES_USER="homelab"
-POSTGRES_PASSWORD="changeme"
-POSTGRES_PORT="5432"
-POSTGRES_POOL_SIZE="10"
-
-# Worker: enable Docker collection
-WORKER_DOCKER_ENABLED="true"
-WORKER_COLLECTION_INTERVAL_MS="1000"
-
-# Web server
-WEB_PORT="3000"
-
-# Docker Stack Management / Git stacks repo
-GIT_REPOS_DIR="./data/repos"
-
-# Master encryption key for stack secrets and per-agent keypairs.
-# Generate with: openssl rand -base64 32
-MASTER_KEY="<generated>"
-
-# Local-dev-only seeder: provisions a "localhost" managed host and dev keypair on first run.
-HOMELAB_DEV_SEED="true"
-
-# Compose profiles for direct `docker compose` invocations only. The dev:local:*
-# scripts pass --profile management --profile oidc explicitly, which overrides
-# this variable, so it cannot be used to opt out of Pocket ID (see docs/dev-oidc.md).
-COMPOSE_PROFILES="management"
+```bash
+openssl rand -base64 32
 ```
 
-#### Extra registries for image update checks
-
-Stack image update checks only query registries on a built-in allowlist: docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io, and lscr.io. To check images hosted on another registry, add its hostname to `IMAGE_UPDATE_EXTRA_REGISTRIES` in `.env` (comma-separated hostnames with an optional port):
+Open `~/.config/homelab-manager/.env` and put the output between the quotes:
 
 ```env
-IMAGE_UPDATE_EXTRA_REGISTRIES="nas.lan:5000,registry.home.arpa"
+MASTER_KEY="<output of the command>"
 ```
 
-Entries must be HTTPS-reachable because the registry token flow requires it. A malformed entry does not fail startup: image update checks refuse to run and every check reports the error until the variable is fixed.
-
-#### Scheduled image update refresher
-
-A server-side refresher re-checks every stack image against its registry on a schedule and persists the result in `image_update_checks` (one row per host, stack, and image), so the stacks panel shows update state without waiting for a live registry call. The interval comes from `IMAGE_UPDATE_REFRESH_INTERVAL_MS` in `.env` (milliseconds, default `43200000` = 12 hours). The schedule is wall-clock anchored to the newest `checked_at`, so server restarts do not reset it, and a boot with stale rows runs one catch-up check; a boot whose startup fails retries with backoff instead of staying down. A malformed value makes the refresher fail at startup, and panel reads fall back to the default interval. When a check fails, the row keeps its last known good tags and only the error columns move.
+To run without the local login server Pocket ID, see [Opting out](dev-oidc.md#opting-out). You can't add the sample containers of [Step 3](#step-3-add-sample-containers-via-the-stacks-repo) then, because git access needs sign-in.
 
 ### Step 2: Start the Dev Stack
 
@@ -83,44 +72,45 @@ bun run setup              # Installs homelab-manager and agent
 # Terminal 1: Start all Docker services
 bun run dev:local:up
 
-# Terminal 2: Run web app locally with HMR
+# Terminal 2: When dev:local:up has ended, run the web app locally with HMR
 bun dev
 ```
 
-This starts:
+The last part of `dev:local:up` is the seeder, a script that creates test users in Pocket ID, the local login server. If the seeder fails, the whole command fails. Fix the problem it reports, then run only the seeder again with `bun run dev:local:seed`.
+
+`dev:local:up` starts:
 - **PostgreSQL**: database
 - **Worker**: background stats collector (generates a dev Ed25519 keypair for `localhost` on first run via `HOMELAB_DEV_SEED=true`)
 - **Socket proxy**: safe Docker API access
-- **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`)
-- **Pocket ID + seeder**: local OIDC provider with dev users and one-time login URLs (always started; the `dev:local:*` scripts pass `--profile oidc` explicitly, see [docs/dev-oidc.md](dev-oidc.md))
+- **Agent**: sidecar that streams container stats and handles deploys (reads the public JWK from `data/dev-agent-pubkey.json`). It uses plain HTTP on purpose, see [Agent TLS](architecture.md#agent-tls)
+- **Pocket ID and its seeder**: a local login server (OIDC provider) with test users and one-time login links, described in [Local OIDC Development](dev-oidc.md). They turn login on in the app
+
+The worker never connects to Docker directly. It gets the stats from the agent, and the agent reaches Docker through the socket proxy.
+
+To sign in:
+
+1. Open the file `data/dev-oidc-logins.txt` (see [Output files](dev-oidc.md#output-files)), and open the `dev-admin` link from it in your browser.
+2. Press **Sign in**. Pocket ID asks if you want to stay signed in. Either answer works here.
+3. Pocket ID offers to add a passkey. Press **Skip for now**, and again in the dialog that opens.
+4. Open http://localhost:3000 and press **Sign in**.
+5. Pocket ID lists the data that the app gets. Press **Continue to Homelab Manager (dev)**.
+
+Each link works only once. To get new links, run `bun run dev:local:seed`.
 
 ### Step 3: Add Sample Containers via the Stacks Repo
 
-The stacks feature uses an in-app git repo to store Docker Compose files. Clone it and add some sample containers so the dashboard has data to display:
+The stacks feature uses an in-app git repo to store Docker Compose files. In this step you clone it and add some sample containers, so the dashboard has data to display.
 
-**Docker monitoring:** The local compose file seeds a localhost agent (via `HOMELAB_DEV_SEED=true`, which generates a dev Ed25519 keypair and writes the public JWK to `data/dev-agent-pubkey.json` for the agent to read) that reaches Docker through a socket proxy on the internal `agent-internal` network. The worker subscribes to the agent's SSE streams; it does not connect to Docker directly. No host port is needed for the Docker socket.
+You need a Git token to clone the stacks repo. Sign in to the app as `dev-admin`, open **Settings**, find **Auth Management** and press **Generate Token**. Enter any label, press **Generate** and copy the token, because the app shows it only once.
 
-#### Rotating the Dev Agent Keypair
-
-Development-only. Self-hosters follow the procedure in [self-hosting/README.md](../self-hosting/README.md#rotating-a-host-keypair) instead: they edit the agent's `AGENT_TRUSTED_PUBKEY` env var on the host machine, not a file inside this repo.
-
-Rotating a host's keypair (the key icon on its row under Docker hosts on the Hosts page, or the SQL below) updates only the database. The agent keeps trusting the old key from `data/dev-agent-pubkey.json` and the worker keeps signing with the key it loaded at startup, so stats, inventory, logs, and deploys all fail with 401 until both are resynced:
-
-```bash
-docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
-docker restart hlm-agent homelab-worker-local
-```
-
-This assumes the default dev seed values: host name `localhost` (`DEV_HOST_NAME`), pubkey path `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and Postgres user/database `homelab`/`homelab` from `.env`. Adjust the command if you overrode any of them.
-
-Cloning requires a per-user git token. Log in as `dev-admin` using a one-time URL from `data/dev-oidc-logins.txt` (see [docs/dev-oidc.md](dev-oidc.md)), then generate a token under **Settings → Auth Management → Generate Git Token**. When git prompts for credentials, enter any username and the token as the password (keeping the token out of shell history and `.git/config`):
+Then clone the repo with the following commands. When Git asks for a username, enter anything. When it asks for a password, paste the token. Don't put the token in the URL, because it would then be saved in your shell history and in `.git/config`.
 
 ```bash
 git clone http://localhost:3000/api/git/stacks ~/stacks
 cd ~/stacks
 ```
 
-Create a sample stack with lightweight containers:
+Stay in `~/stacks` and create a sample stack with lightweight containers:
 
 ```bash
 mkdir samples
@@ -147,34 +137,32 @@ services:
 EOF
 ```
 
-Update the manifest and push:
+Open `manifest.yaml` (see [Manifest Format](git-stacks-repo.md#manifest-format)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. If you remove one, the app no longer manages it, but its containers keep running.
 
-```bash
-cat > manifest.yaml << 'EOF'
+```yaml
 stacks:
   samples:
     host: localhost
     autoDeploy: false
-EOF
+```
+
+Then push:
+
+```bash
 git add -A
 git commit -m "Add sample containers stack"
 git push
 ```
 
-The stack should now appear on the **Stacks** tab. To actually start the sample containers, deploy the stack from the UI or run the compose file directly:
-
-```bash
-docker compose -f ~/stacks/samples/docker-compose.yml up -d
-```
+The containers of the stack don't run yet: `autoDeploy` is `false`, so the deploy waits for your approval. To start them, hover over **Stacks** in the top navigation and open `samples` from the menu. Then go to **Deploys** and press **Approve**. Until this first deploy, the **Stacks** page shows the warning "Agent inventory looks wrong". You can ignore it.
 
 ### Step 4: Verify Everything Works
 
 1. Open http://localhost:3000
-2. The **Docker** page should show running containers with live CPU/memory stats
-3. The **Stacks** tab should appear in the top navigation (between Docker and ZFS)
-4. The **Stacks** page should list the `samples` stack
+2. The **Docker** page should show running containers with live CPU/memory stats. The row of a new container can have an amber background for up to a minute. It means that no recent stats have arrived yet, because the agent looks for new containers once a minute
+3. The **Stacks** menu in the top navigation, between **Docker** and **ZFS**, should list the `samples` stack
 
-If stats aren't flowing, check the worker logs:
+If stats aren't flowing, go back to the project root and check the worker logs:
 
 ```bash
 bun run dev:local:logs:worker
@@ -184,6 +172,7 @@ bun run dev:local:logs:worker
 
 ```bash
 bun run dev:local:up           # Start all services
+bun run dev:local:seed         # Write new login links for the test users, without a restart
 bun run dev:local:down         # Stop all services
 bun run dev:local:restart      # Recreate containers (picks up .env changes)
 bun run dev:local:rebuild      # Rebuild images (layer cache, pulls base image updates) and restart
@@ -196,7 +185,24 @@ bun run dev:local:logs:db      # Postgres logs only
 bun run dev:local:logs:pocketid # Pocket ID logs only
 ```
 
-If the sample containers were started standalone, stop them with `docker compose -f ~/stacks/samples/docker-compose.yml down`.
+If you set this up when it still used Pocket ID 2, see [Updating from Pocket ID 2](dev-oidc.md#updating-from-pocket-id-2).
+
+### Rotating the Dev Agent Keypair
+
+This is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
+
+To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`, and the worker still uses the key it loaded at startup. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart both:
+
+```bash
+rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
+docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
+docker restart hlm-agent homelab-worker-local
+```
+
+These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), key file `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and `homelab` as Postgres user and database. If you changed one of them in `.env`, change the commands too. Two of them must also match [`docker-compose.local.yml`](../docker-compose.local.yml):
+
+- `DEV_HOST_NAME` must equal the agent's `AGENT_HOST_NAME`.
+- If you moved the key file, change the agent's `AGENT_TRUSTED_PUBKEY_FILE` and the volume that holds the file.
 
 ---
 
@@ -210,13 +216,22 @@ Stack compose files are stored in an in-app bare git repo served at `http://loca
 
 ### Manual (No Docker)
 
-Requires an external TimescaleDB instance:
+This runs the web app and the worker without Docker. You need your own PostgreSQL 16 server with the [TimescaleDB](https://github.com/timescale/timescaledb) extension. Do the [Environment Setup](#environment-setup) first. Then set these values in `.env`:
+
+- `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER` and `POSTGRES_PASSWORD`: the address and login of your database. The database must exist, and the user must be allowed to create the extension in it.
+- `MASTER_KEY`: a new key, see [Step 1](#step-1-configure-env).
 
 ```bash
 bun run setup           # Installs homelab-manager and agent
-bun dev                 # Start dev server (port 3000)
-bun worker              # Start background worker (separate terminal)
+
+# Terminal 1: Start the worker first. It also creates the database tables
+bun worker
+
+# Terminal 2: Run the web app on port 3000
+bun dev
 ```
+
+Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Docker Stack Management](../self-hosting/README.md#docker-stack-management) in the self-hosting guide.
 
 ---
 
@@ -286,9 +301,9 @@ bun run test:e2e:ui     # Playwright UI mode
 
 Two targets share the handlers in [`src/lib/mock`](../src/lib/mock/): `demo` (the `VITE_DEMO_MODE`
 build, smoke-tested) and `app` (the real non-demo build with `VITE_ENABLE_MSW`,
-deep flows). Specs live in `e2e/`; `*.demo.e2e.ts` run on `demo`, all other
+deep flows). Specs live in [`e2e/`](../e2e/); `*.demo.e2e.ts` run on `demo`, all other
 `*.e2e.ts` on `app`, and `*.mobile.e2e.ts` run on the dedicated `mobile`
-Playwright project (layout checks at phone sizes: the shell chrome and the stack page). The
+Playwright project in [`playwright.config.ts`](../playwright.config.ts) (layout checks at phone sizes: the shell chrome and the stack page). The
 `.e2e.ts` suffix is deliberate: `bun test` collects
 `*.spec.ts`, and Playwright's `test()` throws when bun's runner loads it. Tests
 reshape individual responses per scenario with `overrideServerFn` (see
@@ -307,7 +322,7 @@ Playwright's browser must be available; in a fresh checkout run
 
 ### End-to-End Auth (real server + Pocket ID)
 
-The MSW lane cannot emit a real HttpOnly Set-Cookie, so the session cookie
+The [MSW lane](#end-to-end-playwright--msw) cannot emit a real HttpOnly Set-Cookie, so the session cookie
 contract (name, attributes, Max-Age against `SESSION_TTL_HOURS`, the single-name
 read on https, logout deleting the server-side session row) is verified by a
 separate lane that builds the real Nitro app and runs it against a real Pocket ID
@@ -350,39 +365,6 @@ bun run typecheck:all       # Both
 bun run build           # Production build (runs typecheck first)
 ```
 
-## TLS Setup (Agent Communication)
-
-The manager provisions a per-host self-signed certificate automatically. It asks
-for a single-use nonce (`GET /tls/challenge`), signs that nonce together with the
-host name and the SAN list using the host key, and posts the signature to
-`POST /tls/enroll`, where the agent verifies it against its trusted public key and
-generates the keypair itself. The manager pins the returned public certificate as
-the trust anchor for that host and rewrites the host's agent URL to https. The
-handshake carries no bearer token, because for a host with no certificate it runs
-over plain HTTP, where a token would be readable and replayable by any observer. The wizard-generated agent stack sets `TLS_CERT_PATH` and
-`TLS_KEY_PATH` to the certificate files under the stacks mount, and the agent
-serves HTTPS with them. Use Rotate TLS on the host's row on the Hosts page to
-rotate a certificate.
-
-Without a readable certificate the agent serves plain HTTP with a warning in its
-logs, so the manager can reach it to enroll one. In that state the plain-HTTP
-surface is restricted to `/health`, `/auth/verify`, `/tls/challenge` and
-`/tls/enroll`, and every other endpoint is refused (`403` for an authenticated
-request, `401` otherwise), because over plaintext the bearer-token auth is
-defeated by any network observer. An agent with no readable certificate serves that surface
-whether it is a first boot or a host whose certificates were removed, so the
-manager can enroll a replacement. A half-configured pair, one of
-`TLS_CERT_PATH`/`TLS_KEY_PATH` without the other, stops the agent at startup.
-
-Agents with no `TLS_CERT_PATH`/`TLS_KEY_PATH` at all keep the full API over
-plain HTTP, which is the intentional development setup (the dev compose does
-not set the TLS paths), and the worker only talks to such agents when
-`WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
-
-If the manager loses its pinned certificate record, enrollment over the existing
-https URL cannot succeed, because the manager cannot verify the agent it is
-enrolling with. The recovery steps are in the Self-Hosting Guide:
-[Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
 ## Editor Setup (Zed)
 
 MCP servers are the one piece Zed configures at the user level (`~/.config/zed/settings.json`) rather than per project. To match the repo's Playwright MCP setup (`.mcp.json`, used by Claude Code. Note that the file is gitignored and not committed, so it may not exist in a fresh clone), add:

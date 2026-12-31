@@ -3,6 +3,7 @@ import type { ColumnDef, ExpandedState } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import { Spinner } from '@/components/ui/spinner';
 import { useDockerSettings, useGeneralSettings } from '@/hooks/useSettings';
+import { hasRunningContainer } from '@/hooks/useDockerInventory';
 import { StaleDataAlert } from '@/components/ui/datatable/StaleDataAlert';
 import { DataTable, type MetricGroup } from '@/components/ui/datatable/DataTable';
 import { metricColumn, nameColumn } from '@/components/ui/datatable/columns';
@@ -19,6 +20,7 @@ import {
   attachStatsToHierarchy,
   buildDockerInventoryHierarchy,
   rowToDockerStats,
+  shortContainerId,
 } from '@/lib/utils/docker-hierarchy-builder';
 import ContainerDetailPanel from '@/components/docker/ContainerDetailPanel';
 import { buildContainerChartData } from '@/hooks/useContainerChartData';
@@ -28,7 +30,7 @@ import ContainerSubTable from '@/components/docker/ContainerSubTable';
 
 export const DOCKER_ENTITY_ICONS_QUERY_KEY = ['docker-entity-icons'] as const;
 
-export type DockerEntityIconsMap = Record<string, { iconSlug: string | null; serviceKeyEntity: string }>;
+export type DockerEntityIconsMap = Partial<Record<string, { iconSlug: string | null; serviceKeyEntity: string }>>;
 
 const METRIC_GROUPS: MetricGroup[] = [
   { label: 'CPU/Mem', columnIds: ['cpu', 'memory'] },
@@ -72,6 +74,8 @@ interface ContainerTableProps {
   isConnected: boolean;
   error: Error | null;
   isStale: boolean;
+  /** `host/containerId` keys that stopped reporting. Their last rows stay in `rows` for the charts. */
+  staleEntities: ReadonlySet<string>;
   entityIcons: DockerEntityIconsMap;
   onIconChange: (serviceKeyEntity: string, iconSlug: string | null) => Promise<void>;
 }
@@ -94,6 +98,7 @@ export default function ContainerTable({
   isConnected,
   error,
   isStale,
+  staleEntities,
   entityIcons,
   onIconChange,
 }: Readonly<ContainerTableProps>) {
@@ -114,9 +119,9 @@ export default function ContainerTable({
 
     for (const row of latestByEntity.values()) {
       const entityId = `${row.host}/${row.container_id}`;
-      const name = row.container_name || row.container_id.substring(0, 12);
-      const meta = entityIcons?.[entityId];
-      const stat = rowToDockerStats(row, meta?.iconSlug ?? null, meta?.serviceKeyEntity ?? `${row.host}/${name}`);
+      if (staleEntities.has(entityId)) continue;
+      const name = row.container_name || shortContainerId(row.container_id);
+      const stat = rowToDockerStats(row, entityIcons[entityId]?.serviceKeyEntity ?? `${row.host}/${name}`);
 
       const prevStat = prev.get(entityId);
       const reuse = prevStat?.timestamp.getTime() === stat.timestamp.getTime();
@@ -125,7 +130,7 @@ export default function ContainerTable({
 
     prevStatsRef.current = next;
     return next;
-  }, [latestByEntity, entityIcons]);
+  }, [latestByEntity, staleEntities, entityIcons]);
 
   const prevChartDataRef = useRef<Map<string, DockerStatsRow[]>>(new Map());
 
@@ -184,14 +189,14 @@ export default function ContainerTable({
             ? prev
             : { chartData, ...buildContainerChartData(chartData) };
         nextArtifacts.set(c.id, artifacts);
-        return { ...c, ...artifacts };
+        return { ...c, ...artifacts, iconSlug: entityIcons[c.id]?.iconSlug };
       });
       return { ...hostRow, children: enrichedChildren };
     });
 
     chartArtifactsRef.current = nextArtifacts;
     return data;
-  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId]);
+  }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId, entityIcons]);
 
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};
@@ -418,8 +423,8 @@ export default function ContainerTable({
     [columns, renderContainerDetail, rowAttributes, isContainerExpanded, toggleContainerExpanded],
   );
 
-  // Loading / error states
-  if (error && !hasData) {
+  // Loading / error states. While the connection is down, LiveConnectionNotice speaks for every page.
+  if (error && !hasData && isConnected) {
     return (
       <div className="w-full">
         <div className="p-2">
@@ -431,7 +436,7 @@ export default function ContainerTable({
     );
   }
 
-  if (inventoryError && inventory.size === 0) {
+  if (inventoryError && inventory.size === 0 && isInventoryConnected) {
     return (
       <div className="w-full">
         <div className="p-2">
@@ -458,7 +463,7 @@ export default function ContainerTable({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 w-full">
-      <StaleDataAlert isStale={isStale} />
+      <StaleDataAlert isStale={isStale && hasRunningContainer(inventory)} />
       <DataTable
         data={tableData}
         columns={columns}

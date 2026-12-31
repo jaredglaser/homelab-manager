@@ -104,15 +104,15 @@ test('a confirm shows its error between a long text and its buttons', async ({ p
   await expectMainButtonFillsItsLine(dialog);
 });
 
-const BUSY_CONFIRMS = {
-  'Remove host': { path: '/hosts', trigger: 'Remove homeserver', stalls: 'removeHost', press: 'Remove', staysOpen: false },
-  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', staysOpen: false },
-  'Remove Proxmox cluster': { path: '/hosts', trigger: 'Remove homelab', stalls: 'removeProxmoxConnection', press: 'Remove', staysOpen: false },
-  'Delete variable': { path: '/stacks/plex', trigger: 'Delete variable', stalls: 'deleteVariable', press: 'Delete', staysOpen: true },
+const BUSY_CONFIRMS: Record<string, { path: string; trigger: string; stalls: string; press: string; keepsCommands?: boolean }> = {
+  'Remove host': { path: '/hosts', trigger: 'Remove homeserver', stalls: 'removeHost', press: 'Remove' },
+  'Remove ZFS node': { path: '/hosts', trigger: 'Remove nas01', stalls: 'removeZfsNode', press: 'Remove', keepsCommands: true },
+  'Remove Proxmox cluster': { path: '/hosts', trigger: 'Remove homelab', stalls: 'removeProxmoxConnection', press: 'Remove' },
+  'Delete variable': { path: '/stacks/plex', trigger: 'Delete variable', stalls: 'deleteVariable', press: 'Delete' },
 };
 
-for (const [name, { path, trigger, stalls, press, staysOpen }] of Object.entries(BUSY_CONFIRMS)) {
-  test(`${name}: the keyboard stays in the dialog while it is busy, and works again after a failure`, async ({ page }) => {
+for (const [name, { path, trigger, stalls, press, keepsCommands }] of Object.entries(BUSY_CONFIRMS)) {
+  test(`${name}: the keyboard stays in the dialog while it is busy, a failure shows in it, and a second try works`, async ({ page }) => {
     await overrideServerFn(page, 'getStackVariableValues', { OLD_TOKEN: 'x' });
     await page.goto(path);
     if (path !== '/hosts') await page.getByRole('tab', { name: 'Secrets' }).click();
@@ -133,33 +133,39 @@ for (const [name, { path, trigger, stalls, press, staysOpen }] of Object.entries
     await expect(confirm).toBeDisabled();
     for (const key of ['Tab', 'Shift+Tab', 'Escape']) {
       await page.keyboard.press(key);
+      if (keepsCommands) await tabToConfirm();
       await expect(confirm).toBeFocused();
     }
     await page.keyboard.down('Enter');
 
     await fail('refused');
-    if (staysOpen) {
-      await expect(dialog.getByRole('alert')).toBeVisible();
-      await expect(confirm).toBeFocused();
-      const presses = await confirm.evaluateHandle((el) => {
-        const seen: Event[] = [];
-        el.addEventListener('click', (event) => seen.push(event));
-        return seen;
-      });
-      await page.keyboard.down('Enter');
-      await page.keyboard.up('Enter');
-      expect(await presses.evaluate((seen) => seen.length)).toBe(0);
-    } else {
-      await expect(dialog).toBeHidden();
-      await expect(opener).toBeFocused();
+    await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expectMainButtonFillsItsLine(dialog);
+    await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
+    await expect(confirm).toBeFocused();
+    const presses = await confirm.evaluateHandle((el) => {
+      const seen: Event[] = [];
+      el.addEventListener('click', (event) => seen.push(event));
+      return seen;
+    });
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await presses.evaluate((seen) => seen.length)).toBe(0);
+    const succeed = await stallServerFn(page, stalls);
+    await page.keyboard.press('Enter');
+    await expect(confirm).toBeDisabled();
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await expect(confirm).toBeFocused();
+    await succeed({ success: true, removed: true });
+    if (keepsCommands) {
+      const close = dialog.getByRole('button', { name: 'Close' });
+      await expect(close).toBeFocused();
+      await expect(dialog.getByTestId('zfs-removal-commands')).toBeVisible();
+      await expectMainButtonFillsItsLine(dialog);
       await page.keyboard.up('Enter');
       await page.keyboard.press('Enter');
-      await tabToConfirm();
     }
-    await stallServerFn(page, stalls);
-    await page.keyboard.press(staysOpen ? 'Enter' : 'Space');
-    await expect(confirm).toBeDisabled();
-    await expect(confirm).toBeFocused();
+    await expect(dialog).toBeHidden();
   });
 }
 

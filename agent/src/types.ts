@@ -185,7 +185,7 @@ export const zAgentErrorBody = z.object({
 });
 export type AgentErrorBody = z.infer<typeof zAgentErrorBody>;
 
-/** Like `zAgentRouteErrorBodyFromAnyAgent`, for the TLS codes. */
+/** Accepts a missing or unknown code, which an older or newer agent may send. */
 export const zAgentErrorBodyFromAnyAgent = zAgentErrorBody.extend({
   code: zAgentErrorBody.shape.code.optional().catch(undefined),
 });

@@ -4,7 +4,7 @@ import type { HostRepository, ManagedHost } from '@/lib/database/repositories/ho
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
-import { extractVariableReferences } from '@/lib/deploy/secret-resolver';
+import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
@@ -37,8 +37,6 @@ interface PipelineDeps {
   runDetached?: (fn: () => Promise<void>) => void;
   /** Fires after a successful update dispatch so panel update state converges. Tests record the call. */
   onUpdateSuccess?: (stack: string, host: string, completedAt: number) => void;
-  /** Fires after a successful deploy or teardown so cached update summaries cannot outlive the container set. */
-  onDeploySuccess?: (stack: string, host: string) => void;
 }
 
 /** By now the containers are gone, so the refusal's own "nothing was changed" would be false. */
@@ -60,7 +58,6 @@ export class DeployPipeline {
   private readonly stackRepoWriter: StackRepoWriter;
   private readonly runDetached: PipelineDeps['runDetached'];
   private readonly onUpdateSuccess: PipelineDeps['onUpdateSuccess'];
-  private readonly onDeploySuccess: PipelineDeps['onDeploySuccess'];
 
   constructor(deps: PipelineDeps) {
     this.deployRepo = deps.deployRepo;
@@ -71,7 +68,6 @@ export class DeployPipeline {
     this.stackRepoWriter = deps.stackRepoWriter;
     this.runDetached = deps.runDetached;
     this.onUpdateSuccess = deps.onUpdateSuccess;
-    this.onDeploySuccess = deps.onDeploySuccess;
   }
 
   /**
@@ -472,11 +468,16 @@ export class DeployPipeline {
   private async resolveEnv(request: DeployRequest): Promise<string> {
     if (request.action !== 'deploy' && request.action !== 'update') return '';
 
-    const variables = extractVariableReferences(request.composeContent);
-    if (variables.length === 0) return request.envContent;
+    const names = parseEnvNames(request.composeContent);
+    if (names.length === 0) return request.envContent;
 
-    const secrets = await this.secretResolver.resolve(request.stack, variables);
-    return buildEnvContent(request.envContent, secrets);
+    const secrets = await this.secretResolver.resolve(request.stack, names);
+    // The Secrets tab stores an empty value for every name it shows, so "not set" and "set to empty" look the same here.
+    // For a name in braces, empty is written to .env. Without that line `${NAME?message}` fails and `${NAME-x}` becomes x.
+    // Any other name is left out when empty. Otherwise `- NAME` would give the container an empty variable instead of none.
+    const braced = parseBracedNames(request.composeContent);
+    const written = Object.entries(secrets).filter(([name, value]) => value !== '' || braced.has(name));
+    return buildEnvContent(request.envContent, Object.fromEntries(written));
   }
 
   private async dispatch(
@@ -568,13 +569,6 @@ export class DeployPipeline {
         console.error(`[Pipeline] Failed to schedule the post-update check for "${request.stack}" on "${host.name}":`, err);
       }
     }
-    if (treatAsSuccess && (request.action === 'deploy' || request.action === 'teardown') && this.onDeploySuccess !== undefined) {
-      try {
-        this.onDeploySuccess(request.stack, host.name);
-      } catch (err) {
-        console.error(`[Pipeline] Failed to invalidate cached update state for "${request.stack}" on "${host.name}":`, err);
-      }
-    }
     if (treatAsSuccess && request.postSuccess === 'removeFromManifest') {
       try {
         await this.removeFromManifest(request.stack, deployId);
@@ -648,44 +642,28 @@ function formatElapsed(since: Date): string {
   return `${Math.floor(seconds / 60)}m`;
 }
 
+const ENV_ESCAPES: Record<string, string> = {
+  '\\': '\\\\',
+  '"': '\\"',
+  $: '\\$',
+  '\n': '\\n',
+  '\r': '\\r',
+};
+
 /**
- * Merge existing env content with resolved secrets.
- * Secrets are appended to the env content. Existing keys in envContent
- * are NOT overridden by secrets (explicit env takes precedence).
+ * Values are in single quotes where possible, because Compose is not always the only reader of the file. In double quotes
+ * a dollar sign needs a backslash. Compose removes that backslash again, but the dotenv packages that apps use keep it
+ * and return a wrong value. Double quotes are used only for a value that Compose cannot read in single quotes (with an
+ * apostrophe, or a backslash at its end) or that has line breaks, which are written as \n to keep one line per name.
  */
+function quoteEnvValue(value: string): string {
+  const text = value.replaceAll('\0', '');
+  if (!/['\n\r]|\\$/.test(text)) return `'${text}'`;
+  return `"${text.replaceAll(/[\\"$\n\r]/g, (char) => ENV_ESCAPES[char])}"`;
+}
+
+/** `existingEnv` is `.env` text that came with the deploy request. It goes last, because Compose uses the last line of a repeated name and the request is more specific than a stored value. */
 function buildEnvContent(existingEnv: string, secrets: Record<string, string>): string {
-  const rawLines = existingEnv ? existingEnv.split('\n').filter(l => l.trim()) : [];
-
-  // Sanitize each existing env line to strip embedded control characters.
-  // Comment lines and lines without '=' are passed through untouched.
-  const lines = rawLines.map(line => {
-    if (line.startsWith('#') || !line.includes('=')) return line;
-    const eqIdx = line.indexOf('=');
-    const key = line.slice(0, eqIdx).trim();
-    const rawValue = line.slice(eqIdx + 1);
-    // Strip trailing CR/LF before checking quotes so values like FOO="bar"\r
-    // still get their outer quotes stripped (intentional trailing spaces preserved).
-    const valueForQuoteCheck = rawValue.replace(/[\r\n]+$/, '');
-    const hasMatchingQuotes =
-      (valueForQuoteCheck.startsWith("'") && valueForQuoteCheck.endsWith("'")) ||
-      (valueForQuoteCheck.startsWith('"') && valueForQuoteCheck.endsWith('"'));
-    const unquoted = hasMatchingQuotes ? valueForQuoteCheck.slice(1, -1) : valueForQuoteCheck;
-    const sanitized = unquoted.replaceAll(/[\r\n\0]/g, '').replaceAll("'", "'\\''");
-    return `${key}='${sanitized}'`;
-  });
-
-  const existingKeys = new Set(
-    lines
-      .filter(l => l.includes('=') && !l.startsWith('#'))
-      .map(l => l.split('=')[0].trim())
-  );
-
-  for (const [key, value] of Object.entries(secrets)) {
-    if (!existingKeys.has(key)) {
-      const sanitized = value.replaceAll(/[\r\n\0]/g, '').replaceAll("'", "'\\''");
-      lines.push(`${key}='${sanitized}'`);
-    }
-  }
-
-  return lines.join('\n');
+  const lines = Object.entries(secrets).map(([name, value]) => `${name}=${quoteEnvValue(value)}`);
+  return [...lines, existingEnv].filter(Boolean).join('\n');
 }

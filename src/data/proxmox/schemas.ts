@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import {
+  PROXMOX_ADDRESS_REQUIRED,
+  PROXMOX_INVALID_ADDRESS,
+  PROXMOX_INVALID_PORT,
+  PROXMOX_INVALID_TOKEN,
+  PROXMOX_INVALID_TOKEN_ID,
+  PROXMOX_IPV6_NEEDS_BRACKETS,
+  PROXMOX_SECRET_MISSING,
+  PROXMOX_SECRET_REQUIRED,
+} from '@/lib/errors/proxmox-connection-copy';
 
 export const getHistoricalProxmoxStatsSchema = z.object({
   seconds: z.number().int().positive().optional().default(120),
@@ -11,20 +21,14 @@ const TOKEN_PATTERN = /^[\x21-\x7E]+$/;
 const TOKEN_ID_PATTERN = /^[^\s:/]+@[A-Za-z][A-Za-z0-9.\-_]+![A-Za-z][A-Za-z0-9.\-_]+$/;
 const BARE_IPV6_PATTERN = /^[0-9A-Fa-f]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*$/;
 
-export function isValidProxmoxAddress(address: string): boolean {
-  return address.length <= 253 && ADDRESS_PATTERN.test(address);
+function addressProblem(address: string): string | null {
+  if (address === '') return PROXMOX_ADDRESS_REQUIRED;
+  if (address.length <= 253 && ADDRESS_PATTERN.test(address)) return null;
+  return BARE_IPV6_PATTERN.test(address) ? PROXMOX_IPV6_NEEDS_BRACKETS : PROXMOX_INVALID_ADDRESS;
 }
 
-export function isValidProxmoxToken(token: string): boolean {
+function isValidToken(token: string): boolean {
   return token.length <= 256 && TOKEN_PATTERN.test(token);
-}
-
-export function isValidProxmoxTokenId(tokenId: string): boolean {
-  return isValidProxmoxToken(tokenId) && TOKEN_ID_PATTERN.test(tokenId);
-}
-
-export function isBareIpv6Address(address: string): boolean {
-  return BARE_IPV6_PATTERN.test(address);
 }
 
 interface SecretTarget {
@@ -39,16 +43,19 @@ export function storedSecretStillApplies(stored: SecretTarget, next: SecretTarge
 }
 
 const connectionFields = {
-  address: z.string().trim().refine(isValidProxmoxAddress),
-  port: z.number().int().min(1).max(65535),
-  tokenId: z.string().refine(isValidProxmoxTokenId),
+  address: z.string().trim().superRefine((address, ctx) => {
+    const problem = addressProblem(address);
+    if (problem !== null) ctx.addIssue({ code: 'custom', message: problem });
+  }),
+  port: z.number({ error: PROXMOX_INVALID_PORT }).int(PROXMOX_INVALID_PORT).min(1, PROXMOX_INVALID_PORT).max(65535, PROXMOX_INVALID_PORT),
+  tokenId: z.string().refine((tokenId) => isValidToken(tokenId) && TOKEN_ID_PATTERN.test(tokenId), PROXMOX_INVALID_TOKEN_ID),
   /** Empty keeps the stored secret of connection `id`. */
-  tokenSecret: z.string().refine((secret) => secret === '' || isValidProxmoxToken(secret)),
+  tokenSecret: z.string().refine((secret) => secret === '' || isValidToken(secret), PROXMOX_INVALID_TOKEN),
   allowSelfSignedCerts: z.boolean(),
 };
 
 const secretGivenOrStored = {
-  error: 'A new connection needs a token secret',
+  error: PROXMOX_SECRET_MISSING,
   path: ['tokenSecret'],
 };
 
@@ -62,6 +69,27 @@ export const testProxmoxConnectionSchema = z.object({
   id: z.number().int().positive().optional(),
   ...connectionFields,
 }).refine((data) => data.id !== undefined || data.tokenSecret !== '', secretGivenOrStored);
+
+const connectionFormSchema = z.object({
+  ...connectionFields,
+  port: z.string().trim().regex(/^\d+$/, PROXMOX_INVALID_PORT).transform(Number).pipe(connectionFields.port),
+  tokenId: z.string().trim().pipe(connectionFields.tokenId),
+  tokenSecret: z.string().trim().pipe(connectionFields.tokenSecret),
+});
+
+/** The Add and Edit form: every field is text, and the port becomes the number the server receives. `stored` is the connection being edited. */
+export function proxmoxConnectionFormSchema(stored: SecretTarget | null) {
+  return connectionFormSchema.refine(
+    (data) => data.tokenSecret !== '' || (stored !== null && storedSecretStillApplies(stored, data)),
+    {
+      error: stored === null ? PROXMOX_SECRET_MISSING : PROXMOX_SECRET_REQUIRED,
+      path: ['tokenSecret'],
+    },
+  );
+}
+
+export type ProxmoxConnectionFormValues = z.input<typeof connectionFormSchema>;
+export type ProxmoxConnectionFormOutput = z.output<typeof connectionFormSchema>;
 
 export const removeProxmoxConnectionSchema = z.object({ id: z.number().int().positive() });
 

@@ -11,12 +11,11 @@ import { tlsFailureGuidance, type TlsFailureGuidance } from '@/lib/errors/tls-fa
 import {
   HOST_CREATE_FAILED_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
-  HOST_REMOVE_FAILED_MESSAGE,
   HOST_UPDATE_FAILED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
+  removalFailureMessage,
   serverFailureCopy,
-  serverFnErrorMessage,
   stalePendingHostRemovalFailedMessage,
   type ServerFailureCopy,
 } from '@/lib/errors/server-fn-error-copy'
@@ -156,9 +155,6 @@ export default function DockerHostsCard() {
       void queryClient.invalidateQueries({ queryKey: AGENTS_INVENTORY_QUERY_KEY })
       showToast('Host removed', 'success')
     },
-    onError: (err: unknown) => {
-      showToast(serverFnErrorMessage(err, HOST_REMOVE_FAILED_MESSAGE), 'error')
-    },
   })
 
   const updateMutation = useMutation({
@@ -254,7 +250,7 @@ export default function DockerHostsCard() {
       provisionError={provisionError}
       pendingHost={pendingHost}
       onVerify={verify}
-      onRemove={(hostId) => removeMutation.mutateAsync(hostId).then(() => undefined, () => undefined)}
+      onRemove={(host) => removeMutation.mutateAsync(host.id).then(() => null, (err: unknown) => removalFailureMessage(err, host.name))}
       removingHostId={removeMutation.isPending ? removeMutation.variables : null}
       onUpdate={(hostId, name, agentUrl) =>
         updateMutation.mutateAsync({ hostId, name, agentUrl }).then(() => null, (err: unknown) => {

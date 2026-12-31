@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { createFileRoute, Outlet } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useStackStatus } from '@/hooks/useStackStatus'
-import { useImageUpdateAlerts } from '@/hooks/useImageUpdateAlerts'
+import { useImageUpdateRefetch } from '@/hooks/useImageUpdateRefetch'
 import { StackStatusContext } from '@/components/stacks/stacks-context'
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
 
@@ -14,7 +14,7 @@ export const Route = createFileRoute('/stacks')({
 function StacksLayout() {
   const queryClient = useQueryClient()
   const { statusMap, deployVersion } = useStackStatus()
-  useImageUpdateAlerts()
+  useImageUpdateRefetch()
 
   // Invalidate stacks list when a deploy completes (replaces 10s polling)
   useEffect(() => {

@@ -56,6 +56,8 @@ class FakeDatabase {
     },
     connect: () => Promise.resolve({
       query: (sql: string, params: unknown[] = []) => this.pool.query(sql, params),
+      on: () => undefined,
+      off: () => undefined,
       release: () => { this.released++; },
     }),
   };
@@ -502,6 +504,27 @@ describe('removeProxmoxConnection', () => {
     expect(db.notifies).toEqual([['proxmox_connections_change', '1'], ['proxmox_connections_change', '1']]);
     expect(await remove({ id: 1 })).toEqual({ removed: false });
     expect(db.notifies).toHaveLength(2);
+  });
+
+  it('tells the browser the change was not saved when the database fails', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    db.pool.query = () => Promise.reject(new Error('connect ECONNREFUSED'));
+    expect(await remove({ id: 1 }).catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
+    errorSpy.mockRestore();
+  });
+
+  it('rolls back and tells the worker nothing when the recorded state cannot be deleted', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    await save(form);
+    const query = db.pool.query;
+    db.pool.query = (sql, params) => (sql.startsWith('DELETE FROM proxmox_collector_state') ? Promise.reject(new Error('refused')) : query(sql, params));
+    const [notified, released, before] = [db.notifies.length, db.released, db.statements.length];
+    expect(await remove({ id: 1 }).catch((err: unknown) => err)).toMatchObject({ code: 'change_not_saved' });
+    expect(db.statements.slice(before).at(0)).toBe('BEGIN');
+    expect(db.statements.at(-1)).toBe('ROLLBACK');
+    expect(db.notifies).toHaveLength(notified);
+    expect(db.released).toBe(released + 1);
+    errorSpy.mockRestore();
   });
 });
 

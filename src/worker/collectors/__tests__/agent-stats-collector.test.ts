@@ -125,7 +125,6 @@ describe('AgentStatsCollector', () => {
     expect(row.networkTxBytesPerSec).toBe(512);
     expect(row.blockReadBytesPerSec).toBe(2048);
     expect(row.blockWriteBytesPerSec).toBe(1024);
-    expect(row.time).toEqual(new Date('2026-03-13T12:00:00.000Z'));
   });
 
   it('connects with the configured agent URL, path, and signer', async () => {
@@ -239,11 +238,11 @@ describe('AgentStatsCollector', () => {
 
   it('accepts what an agent on v0.3.0 sends: nanoseconds, the cgroup v1 "no limit" and fields added later', async () => {
     const rows = await rowsCollectedFrom([
-      { ...sampleAgentEvent, timestamp: '2026-03-13T12:00:00.123456789Z', memoryLimit: Number('9223372036854771712'), added: true },
-      { ...sampleAgentEvent, timestamp: '2026-03-13T13:00:00.5+01:00' },
+      { ...sampleAgentEvent, containerName: 'plex', timestamp: '2026-03-13T12:00:00.123456789Z', memoryLimit: Number('9223372036854771712'), added: true },
+      { ...sampleAgentEvent, containerName: 'sonarr', timestamp: '2026-03-13T13:00:00.5+01:00' },
     ]);
 
-    expect(rows.map((row) => row.time.toISOString())).toEqual(['2026-03-13T12:00:00.123Z', '2026-03-13T12:00:00.500Z']);
+    expect(rows.map((row) => row.containerName)).toEqual(['plex', 'sonarr']);
   });
 
   it('survives a failed batch insert without throwing', async () => {

@@ -6,7 +6,7 @@ import ContainerTable, { DOCKER_ENTITY_ICONS_QUERY_KEY } from '@/components/dock
 import PageStatusBar from '@/components/PageStatusBar'
 import DockerStatusSummary from '@/components/docker/DockerStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
-import { useDockerInventory } from '@/hooks/useDockerInventory'
+import { hasRunningContainer, useDockerInventory } from '@/hooks/useDockerInventory'
 import { getDockerEntityIcons, updateContainerIcon, clearContainerIcon } from '@/data/docker/functions'
 import { useDockerSettings, useGeneralSettings } from '@/hooks/useSettings'
 import { PRELOAD_STALE_TIME, dockerPreloadQueryKey, dockerStatsWindowSeconds, preloadDockerStats } from '@/lib/constants/preload-queries'
@@ -88,6 +88,8 @@ function DockerContainersPage() {
     [qc],
   )
 
+  const { inventory, isConnected: isInventoryConnected, error: inventoryError } = useDockerInventory()
+
   const stream = useTimeSeriesStream({
     channel: dockerStatsChannel,
     preloadFn,
@@ -98,10 +100,9 @@ function DockerContainersPage() {
     updateIntervalMs: general.updateIntervalMs,
     refreshIntervalMs: 60_000,
     initialData,
+    expectsRows: hasRunningContainer(inventory),
     debug: developer.streamDebugLogging,
   })
-
-  const { inventory, isConnected: isInventoryConnected, error: inventoryError } = useDockerInventory()
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -116,6 +117,7 @@ function DockerContainersPage() {
         isConnected={stream.isConnected}
         error={stream.error}
         isStale={stream.isStale}
+        staleEntities={stream.staleEntities}
         entityIcons={entityIcons ?? {}}
         onIconChange={handleIconChange}
       />

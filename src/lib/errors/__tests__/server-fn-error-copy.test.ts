@@ -3,7 +3,6 @@ import {
   COMPOSE_SAVE_FAILED_MESSAGE,
   DASHBOARD_UNREACHABLE_MESSAGE,
   HOST_NAME_TAKEN_MESSAGE,
-  HOST_REMOVE_FAILED_MESSAGE,
   STACK_DELETE_FAILED_MESSAGE,
   STACK_NAME_TAKEN_MESSAGE,
   STACKS_ACTION_REFUSED_MESSAGE,
@@ -11,7 +10,10 @@ import {
   UNNAMED_VALUE_REJECTED_MESSAGE,
   isHostGone,
   isHostRemovalNoOp,
+  removalFailureMessage,
   serverFailureCopy,
+  stacksNameUnsupportedMessage,
+  stacksPathTakenMessage,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
 import { TaggedServerError, taggedServerErrorAdapter } from '@/lib/errors/tagged-server-error';
@@ -115,6 +117,30 @@ describe('serverFailureCopy', () => {
     expect(serverFailureCopy(new TypeError('Failed to fetch'), { labels, fallback: FALLBACK }).message).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
   });
 
+  it('names what is in the way when a stack cannot be written, instead of the fallback', () => {
+    const refusal = new TaggedServerError('stacks_path_refused', stacksPathTakenMessage('plex', 'save'));
+    expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
+      message: 'The stack can\'t be saved, because the stacks repository already has something else named "plex". Rename or remove it with git, then try again.',
+      field: null,
+    });
+  });
+
+  it.each([
+    ['save', "The stack can't be saved, because "],
+    ['settings', "The settings can't be saved, because "],
+    ['delete', "The stack can't be deleted, because "],
+    ['archive', "The copy can't be saved, because "],
+  ] as const)('says what could not be done when a commit for %s is refused', (action, start) => {
+    expect(stacksPathTakenMessage('plex', action)).toStartWith(start);
+    expect(stacksNameUnsupportedMessage('plex', action)).toStartWith(start);
+  });
+
+  it('pins the words for a file name with a character that is not supported', () => {
+    expect(stacksNameUnsupportedMessage('plex/caf\uFFFD.txt', 'save')).toBe(
+      'The stack can\'t be saved, because the name "plex/caf\uFFFD.txt" in the stacks repository has a character that isn\'t supported. Rename it with git, then try again.',
+    );
+  });
+
   it('pins the compose save copy', () => {
     expect(COMPOSE_SAVE_FAILED_MESSAGE).toBe('The compose file could not be saved. Try again.');
   });
@@ -139,8 +165,16 @@ describe('missing stacks repository', () => {
 });
 
 describe('host removal refusals', () => {
-  it('pins the removal failure copy', () => {
-    expect(HOST_REMOVE_FAILED_MESSAGE).toBe('The host could not be removed. Try again.');
+  it('blames the save only when the server says the change was not saved', () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(removalFailureMessage(new TaggedServerError('change_not_saved', 'reworded'), 'ghost')).toBe(
+      'ghost could not be removed, because the dashboard could not save the change. Check the server logs, then try again.',
+    );
+    const unexplained = 'ghost could not be removed. Reload the page, then try again. If it fails again, check the server logs.';
+    expect(removalFailureMessage(new Error('Unauthorized'), 'ghost')).toBe(unexplained);
+    expect(removalFailureMessage(new TaggedServerError('invalid_input', 'reworded', 'hostId'), 'ghost')).toBe(unexplained);
+    expect(removalFailureMessage(new TypeError('Failed to fetch'), 'ghost')).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
+    errorSpy.mockRestore();
   });
 
   it('reads a gone host from the code, whatever the message says', () => {

@@ -1,10 +1,13 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Controller, useForm, useWatch } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Pencil, Plus, Server, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Field, useFocusRefusedField } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -24,7 +27,13 @@ import {
   type SaveProxmoxConnectionResult,
   type TestProxmoxConnectionResult,
 } from '@/data/proxmox/functions'
-import { isValidProxmoxToken, storedSecretStillApplies } from '@/data/proxmox/schemas'
+import {
+  proxmoxConnectionFormSchema,
+  storedSecretStillApplies,
+  type ProxmoxConnectionFormOutput,
+  type ProxmoxConnectionFormValues,
+} from '@/data/proxmox/schemas'
+import { removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
 import { useToast } from '@/hooks/toastAtom'
 import { useGeneralSettings } from '@/hooks/useSettings'
 import { useMuxQuery } from '@/lib/mux/use-mux-channel'
@@ -38,31 +47,27 @@ import {
   PROXMOX_ADMIN_ONLY,
   PROXMOX_COLLECTING,
   PROXMOX_FIELD_LABELS,
-  PROXMOX_INVALID_PORT,
-  PROXMOX_INVALID_TOKEN,
   PROXMOX_NO_CONNECTIONS,
   PROXMOX_SAVED_TOAST,
   PROXMOX_SAVE_FAILED,
   PROXMOX_SECRET_KEPT_HINT,
-  PROXMOX_SECRET_REQUIRED,
   PROXMOX_TEST_FAILED,
-  proxmoxAddressError,
-  proxmoxRemoveFailed,
+  proxmoxRefusedField,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
-  proxmoxTokenIdError,
 } from '@/lib/errors/proxmox-connection-copy'
 import type { ProxmoxCollectorStateView, ProxmoxConnectionSummary } from '@/types/proxmox'
 
-export interface ProxmoxConnectionForm {
+export interface ProxmoxConnectionForm extends ProxmoxConnectionFormOutput {
   id?: number
   name?: string
-  address: string
-  port: number
-  tokenId: string
-  tokenSecret: string
-  allowSelfSignedCerts: boolean
+}
+
+export interface ProxmoxSaveRefusal {
+  message: string
+  /** Set only when the message belongs under that field rather than in the red box. */
+  field: ReturnType<typeof proxmoxRefusedField>
 }
 
 export interface ProxmoxConnectionsCardViewProps {
@@ -71,9 +76,10 @@ export interface ProxmoxConnectionsCardViewProps {
   states: ProxmoxStateMessage | null
   use12HourTime?: boolean
   onTest: (form: ProxmoxConnectionForm) => Promise<TestProxmoxConnectionResult>
-  /** Resolves to an error message to show in the form, or null once saved. */
-  onSave: (form: ProxmoxConnectionForm) => Promise<string | null>
-  onRemove: (connection: ProxmoxConnectionSummary) => Promise<void>
+  /** Resolves to the refusal to show in the form, or null once saved. */
+  onSave: (form: ProxmoxConnectionForm) => Promise<ProxmoxSaveRefusal | null>
+  /** Resolves to an error message to show in the Remove dialog, or null once removed. */
+  onRemove: (connection: ProxmoxConnectionSummary) => Promise<string | null>
 }
 
 /** The worker's own state for a connection, which can differ from what Test connection saw from the web server. */
@@ -108,15 +114,23 @@ export function ProxmoxConnectionsCardView({
 }: Readonly<ProxmoxConnectionsCardViewProps>) {
   const [formTarget, setFormTarget] = useState<FormDialogTarget | null>(null)
   const [removeTarget, setRemoveTarget] = useState<ProxmoxConnectionSummary | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
   const stateById = new Map((states?.connections ?? []).map((s) => [s.connectionId, s]))
+
+  function closeRemoveDialog() {
+    setRemoveTarget(null)
+    setRemoveError(null)
+  }
 
   async function confirmRemove() {
     if (!removeTarget || removing) return
     setRemoving(true)
+    setRemoveError(null)
     try {
-      await onRemove(removeTarget)
-      setRemoveTarget(null)
+      const failure = await onRemove(removeTarget)
+      if (failure === null) closeRemoveDialog()
+      else setRemoveError(failure)
     } finally {
       setRemoving(false)
     }
@@ -196,10 +210,11 @@ export function ProxmoxConnectionsCardView({
         open={removeTarget !== null}
         title="Remove Proxmox cluster"
         description={proxmoxRemoveQuestion(removeTarget?.name ?? '')}
+        error={removeError}
         confirmLabel="Remove"
         busy={removing}
         onConfirm={() => { void confirmRemove() }}
-        onClose={() => setRemoveTarget(null)}
+        onClose={closeRemoveDialog}
       />
     </section>
   )
@@ -221,124 +236,148 @@ interface TestOutcome {
 
 function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<ProxmoxConnectionDialogProps>) {
   const existing = target?.mode === 'edit' ? target.connection : null
-  const [address, setAddress] = useState(existing?.address ?? '')
-  const [port, setPort] = useState(String(existing?.port ?? 8006))
-  const [tokenId, setTokenId] = useState(existing?.tokenId ?? '')
-  const [tokenSecret, setTokenSecret] = useState('')
-  const [allowSelfSigned, setAllowSelfSigned] = useState(existing?.allowSelfSignedCerts ?? true)
+  const form = useForm<ProxmoxConnectionFormValues, unknown, ProxmoxConnectionFormOutput>({
+    mode: 'onTouched',
+    resolver: zodResolver(proxmoxConnectionFormSchema(existing)),
+    defaultValues: {
+      address: existing?.address ?? '',
+      port: String(existing?.port ?? 8006),
+      tokenId: existing?.tokenId ?? '',
+      tokenSecret: '',
+      allowSelfSignedCerts: existing?.allowSelfSignedCerts ?? true,
+    },
+  })
+  const { errors } = form.formState
   const [outcome, setOutcome] = useState<TestOutcome | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'test' | 'save' | null>(null)
+  useFocusRefusedField(form, busy !== null)
 
-  const trimmedAddress = address.trim()
-  const portNumber = /^\d+$/.test(port) ? Number(port) : Number.NaN
-  const addressError = proxmoxAddressError(trimmedAddress)
-  const portError = port !== '' && !(portNumber >= 1 && portNumber <= 65535) ? PROXMOX_INVALID_PORT : null
-  const tokenIdError = proxmoxTokenIdError(tokenId)
+  const resultRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { resultRef.current?.scrollIntoView({ block: 'nearest' }) }, [outcome, saveError])
+
+  const [address, port, tokenId] = useWatch({ control: form.control, name: ['address', 'port', 'tokenId'] })
   const keepsStoredSecret = existing !== null &&
-    storedSecretStillApplies(existing, { address: trimmedAddress, port: portNumber, tokenId })
-  let secretError: string | null = null
-  if (tokenSecret !== '' && !isValidProxmoxToken(tokenSecret)) secretError = PROXMOX_INVALID_TOKEN
-  else if (tokenSecret === '' && existing !== null && !keepsStoredSecret) secretError = PROXMOX_SECRET_REQUIRED
-  const complete = trimmedAddress !== '' && port !== '' && tokenId !== '' && (keepsStoredSecret || tokenSecret !== '')
-  const valid = complete && !addressError && !portError && !tokenIdError && !secretError
+    storedSecretStillApplies(existing, { address: address.trim(), port: Number(port), tokenId: tokenId.trim() })
 
-  const form = (): ProxmoxConnectionForm => ({
-    ...(existing ? { id: existing.id } : {}),
-    address: trimmedAddress,
-    port: portNumber,
-    tokenId,
-    tokenSecret,
-    allowSelfSignedCerts: allowSelfSigned,
-  })
-
-  const edited = <T,>(set: (value: T) => void) => (value: T) => {
-    set(value)
+  function clearResults() {
     setOutcome(null)
     setSaveError(null)
   }
 
-  async function runTest() {
-    if (!valid || busy) return
-    setBusy('test')
-    setSaveError(null)
+  const onSecretTargetChange = () => {
+    clearResults()
+    if (existing) void form.trigger('tokenSecret')
+  }
+  const onSecretChange = () => {
+    clearResults()
+    // A request for the secret can show before the field was ever left, and until then typing does not check it again.
+    if (form.getFieldState('tokenSecret').invalid) void form.trigger('tokenSecret')
+  }
+
+  async function runTest(values: ProxmoxConnectionFormOutput) {
     try {
-      const result = await onTest(form())
-      setOutcome({
-        ok: result.ok,
-        message: proxmoxTestMessage(result, trimmedAddress, portNumber),
-        clusterName: result.ok ? result.clusterName : null,
-      })
+      const result = await onTest({ ...(existing ? { id: existing.id } : {}), ...values })
+      const message = proxmoxTestMessage(result, values.address, values.port)
+      const field = result.ok ? null : proxmoxRefusedField(result.code)
+      if (field) {
+        setOutcome(null)
+        form.setError(field, { type: 'server', message })
+      } else {
+        setOutcome({ ok: result.ok, message, clusterName: result.ok ? result.clusterName : null })
+      }
     } catch (err) {
       console.error('[proxmox] Test connection failed:', err)
       setOutcome({ ok: false, message: PROXMOX_TEST_FAILED, clusterName: null })
-    } finally {
-      setBusy(null)
     }
   }
 
-  async function submit() {
-    if (!valid || busy) return
-    setBusy('save')
+  async function save(values: ProxmoxConnectionFormOutput) {
+    let name = outcome?.clusterName
+    if (!name && existing !== null) {
+      name = existing.address === values.address && existing.port === values.port ? existing.name : values.address
+    }
+    const refusal = await onSave({ ...(existing ? { id: existing.id } : {}), ...values, ...(name ? { name } : {}) })
+    if (refusal === null) onClose()
+    else if (refusal.field) form.setError(refusal.field, { type: 'server', message: refusal.message })
+    else setSaveError(refusal.message)
+  }
+
+  const press = (kind: 'test' | 'save') => form.handleSubmit(async (values) => {
+    if (busy) return
+    setBusy(kind)
+    setSaveError(null)
     try {
-      let name = outcome?.clusterName
-      if (!name && existing !== null) {
-        name = existing.address === trimmedAddress && existing.port === portNumber ? existing.name : trimmedAddress
-      }
-      const error = await onSave({ ...form(), ...(name ? { name } : {}) })
-      if (error === null) onClose()
-      else setSaveError(error)
+      await (kind === 'test' ? runTest(values) : save(values))
     } finally {
       setBusy(null)
     }
-  }
+  })
 
   return (
     <Dialog open={target !== null} busy={busy !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent>
         <DialogTitle>{existing ? 'Edit Proxmox cluster' : 'Add Proxmox cluster'}</DialogTitle>
-        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { void press('save')(event) }}>
           <DialogBody className="flex flex-col gap-4 pt-1">
-            <Field id="proxmox-address" label={PROXMOX_FIELD_LABELS.address} error={addressError}>
-              <Input id="proxmox-address" value={address} disabled={busy !== null} autoComplete="off" placeholder="pve.lan"
-                onChange={(e) => edited(setAddress)(e.target.value)} aria-invalid={addressError !== null || undefined} />
+            <Field id="proxmox-address" label={PROXMOX_FIELD_LABELS.address} error={errors.address?.message}>
+              {(control) => (
+                <Input {...control} disabled={busy !== null} autoComplete="off" placeholder="pve.lan"
+                  {...form.register('address', { onChange: onSecretTargetChange })} />
+              )}
             </Field>
-            <Field id="proxmox-port" label={PROXMOX_FIELD_LABELS.port} error={portError}>
-              <Input id="proxmox-port" value={port} inputMode="numeric" disabled={busy !== null}
-                onChange={(e) => edited(setPort)(e.target.value.trim())} aria-invalid={portError !== null || undefined} />
+            <Field id="proxmox-port" label={PROXMOX_FIELD_LABELS.port} error={errors.port?.message}>
+              {(control) => (
+                <Input {...control} inputMode="numeric" disabled={busy !== null}
+                  {...form.register('port', { onChange: onSecretTargetChange })} />
+              )}
             </Field>
-            <Field id="proxmox-token-id" label={PROXMOX_FIELD_LABELS.tokenId} error={tokenIdError}>
-              <Input id="proxmox-token-id" value={tokenId} disabled={busy !== null} autoComplete="off" placeholder="root@pam!homelab-manager"
-                onChange={(e) => edited(setTokenId)(e.target.value.trim())} aria-invalid={tokenIdError !== null || undefined} />
+            <Field id="proxmox-token-id" label={PROXMOX_FIELD_LABELS.tokenId} error={errors.tokenId?.message}>
+              {(control) => (
+                <Input {...control} disabled={busy !== null} autoComplete="off" placeholder="root@pam!homelab-manager"
+                  {...form.register('tokenId', { onChange: onSecretTargetChange })} />
+              )}
             </Field>
-            <Field id="proxmox-token-secret" label={PROXMOX_FIELD_LABELS.tokenSecret} error={secretError}
-              hint={keepsStoredSecret ? PROXMOX_SECRET_KEPT_HINT : null}>
-              <Input id="proxmox-token-secret" type="password" value={tokenSecret} disabled={busy !== null} autoComplete="new-password"
-                onChange={(e) => edited(setTokenSecret)(e.target.value.trim())} aria-invalid={secretError !== null || undefined} />
+            <Field id="proxmox-token-secret" label={PROXMOX_FIELD_LABELS.tokenSecret} error={errors.tokenSecret?.message}
+              hint={keepsStoredSecret ? PROXMOX_SECRET_KEPT_HINT : undefined}>
+              {(control) => (
+                <Input {...control} type="password" disabled={busy !== null} autoComplete="new-password"
+                  {...form.register('tokenSecret', { onChange: onSecretChange })} />
+              )}
             </Field>
             <div className="flex justify-between items-center">
               <Label>{PROXMOX_FIELD_LABELS.allowSelfSigned}</Label>
-              <Switch aria-label={PROXMOX_FIELD_LABELS.allowSelfSigned} checked={allowSelfSigned}
-                disabled={busy !== null} onCheckedChange={(checked) => edited(setAllowSelfSigned)(checked)} />
+              <Controller
+                control={form.control}
+                name="allowSelfSignedCerts"
+                render={({ field }) => (
+                  <Switch aria-label={PROXMOX_FIELD_LABELS.allowSelfSigned} checked={field.value}
+                    disabled={busy !== null} onCheckedChange={(checked) => { field.onChange(checked); clearResults() }} />
+                )}
+              />
             </div>
-            {outcome && (
-              <Alert variant={outcome.ok ? 'success' : 'error'}>
-                <AlertDescription>{outcome.message}</AlertDescription>
-              </Alert>
-            )}
-            {saveError && (
-              <Alert variant="error">
-                <AlertDescription>{saveError}</AlertDescription>
-              </Alert>
+            {(outcome || saveError) && (
+              <div ref={resultRef} className="flex flex-col gap-4">
+                {outcome && (
+                  <Alert variant={outcome.ok ? 'success' : 'error'}>
+                    <AlertDescription>{outcome.message}</AlertDescription>
+                  </Alert>
+                )}
+                {saveError && (
+                  <Alert variant="error">
+                    <AlertDescription>{saveError}</AlertDescription>
+                  </Alert>
+                )}
+              </div>
             )}
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="neutral" onClick={onClose}>Cancel</Button>
-            <Button type="button" variant="outline" disabled={!valid} onClick={() => { void runTest() }}>
+            <Button type="button" variant="outline" onClick={() => { void press('test')() }}>
               {busy === 'test' && <Spinner className="size-4" />}
               Test connection
             </Button>
-            <Button type="submit" disabled={!valid}>
+            <Button type="submit">
               {busy === 'save' && <Spinner className="size-4" />}
               Save
             </Button>
@@ -346,23 +385,6 @@ function ProxmoxConnectionDialog({ target, onTest, onSave, onClose }: Readonly<P
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-function Field({ id, label, error, hint = null, children }: Readonly<{
-  id: string
-  label: string
-  error: string | null
-  hint?: string | null
-  children: ReactNode
-}>) {
-  return (
-    <div className="flex flex-col gap-1">
-      <Label htmlFor={id}>{label}</Label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      {error && <p className="text-xs text-destructive">{error}</p>}
-    </div>
   )
 }
 
@@ -401,20 +423,20 @@ export function ProxmoxConnectionsCard() {
       onSave={async (form) => {
         try {
           const result = await saveMutation.mutateAsync(form)
-          if (!result.ok) return proxmoxSaveFailure(result, form.address)
+          if (!result.ok) return { message: proxmoxSaveFailure(result, form.address), field: proxmoxRefusedField(result.code) }
           showToast(PROXMOX_SAVED_TOAST, 'success')
           return null
         } catch (err) {
           console.error('[proxmox] Saving the connection failed:', err)
-          return PROXMOX_SAVE_FAILED
+          return { message: PROXMOX_SAVE_FAILED, field: null }
         }
       }}
       onRemove={async (connection) => {
         try {
           await removeMutation.mutateAsync(connection.id)
+          return null
         } catch (err) {
-          console.error('[proxmox] Removing the connection failed:', err)
-          showToast(proxmoxRemoveFailed(connection.name), 'error')
+          return removalFailureMessage(err, connection.name)
         }
       }}
     />

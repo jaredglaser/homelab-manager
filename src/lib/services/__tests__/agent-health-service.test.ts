@@ -451,7 +451,7 @@ describe('agent-health-service', () => {
       return { result, logged };
     }
 
-    // As the agent source at tag v0.3.0 builds it.
+    // The body agent v0.3.0 sends.
     const V030_INFO = {
       status: 'healthy',
       agentVersion: '0.3.0',

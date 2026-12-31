@@ -22,18 +22,6 @@ const customLogger = {
 
 const isDev = process.env.NODE_ENV !== 'production'
 
-function buildAliases(): Record<string, string> {
-  // Demo and e2e modes no longer swap server-function modules at build time;
-  // MSW intercepts the real RPC/WS network calls instead (see src/lib/mock).
-  // monaco-worker-manager imports a deep monaco-editor subpath that the exports map refuses to resolve.
-  return {
-    '@': fileURLToPath(new URL('./src', import.meta.url)),
-    'monaco-editor/esm/vs/editor/editor.worker.js': fileURLToPath(
-      new URL('./node_modules/monaco-editor/esm/vs/editor/editor.worker.js', import.meta.url),
-    ),
-  }
-}
-
 export default defineConfig(({ mode }) => {
   // Not process.env: the app reads these through import.meta.env, and Vite never
   // copies .env values into process.env, so the two sides would disagree.
@@ -47,7 +35,13 @@ export default defineConfig(({ mode }) => {
     customLogger,
     base: env.VITE_BASE_PATH || '/',
     resolve: {
-      alias: buildAliases(),
+      tsconfigPaths: true,
+      alias: {
+        // monaco-worker-manager imports a deep monaco-editor subpath that the exports map refuses to resolve.
+        'monaco-editor/esm/vs/editor/editor.worker.js': fileURLToPath(
+          new URL('./node_modules/monaco-editor/esm/vs/editor/editor.worker.js', import.meta.url),
+        ),
+      },
     },
     plugins: [
       // Ahead of nitro: its dev middleware answers /mockServiceWorker.js with a 404 first.
@@ -77,7 +71,8 @@ export default defineConfig(({ mode }) => {
       external: ['undici'],
     },
     optimizeDeps: {
-      exclude: ['@tanstack/start-server-core'],
+      // ssh2 loads a compiled .node file, and the dev server exits when it pre-bundles one.
+      exclude: ['@tanstack/start-server-core', 'ssh2'],
       // Pre-bundle MSW so demo/e2e mode does not trigger a mid-session dep
       // re-optimization (which invalidates in-flight module hashes and 404s
       // already-loaded dynamic imports). MSW is lazy-loaded, so without this Vite

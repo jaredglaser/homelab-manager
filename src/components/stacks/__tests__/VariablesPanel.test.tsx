@@ -1,10 +1,11 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
-import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormProvider, useForm } from 'react-hook-form';
 import type { StackFormValues } from '@/components/stacks/stack-form';
+import { queryClient } from '@/lib/query-client';
 import { mockModule } from '@/lib/test/mock-module';
 import { setupUser } from '@/lib/test/user-event';
 
@@ -47,10 +48,10 @@ function createWrapper() {
   };
 }
 
-async function renderPanel(stackName = 'mystack', composeVariables: string[] = []) {
+async function renderPanel(stackName = 'mystack', composeVariables: string[] = [], envNames = composeVariables) {
   const { default: VariablesPanel } = await import('../VariablesPanel');
   return render(
-    <VariablesPanel stackName={stackName} composeVariables={composeVariables} />,
+    <VariablesPanel stackName={stackName} composeVariables={composeVariables} envNames={envNames} />,
     { wrapper: createWrapper() },
   );
 }
@@ -142,6 +143,19 @@ describe('VariablesPanel', () => {
     expect(dbInput.type).toBe('password');
   });
 
+  it('masks revealed values as soon as the sign-in ends, and keeps them masked after the next one', async () => {
+    await renderPanel();
+    fireEvent.click(await screen.findByLabelText('Reveal all values'));
+    const input = screen.getByLabelText<HTMLInputElement>('DB_URL value');
+    expect(input.type).toBe('text');
+
+    act(() => { queryClient.setQueryData(SESSION_QUERY_KEY, null); });
+    await waitFor(() => expect(input.type).toBe('password'));
+    act(() => { seedSession('admin'); });
+    expect(await screen.findByLabelText('Reveal all values')).toBeDefined();
+    expect(input.type).toBe('password');
+  });
+
   it('shows a viewer Save changes disabled with the role reason on an edited field, and a click writes nothing', async () => {
     seedSession('viewer');
     mockGetValues.mockImplementation(() => Promise.resolve({ API_KEY: 'original-value' }));
@@ -179,6 +193,77 @@ describe('VariablesPanel', () => {
     });
     // After save the field rebaselines to clean, disabling the button again.
     await waitFor(() => expect((saveBtn as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  function pasteInto(field: HTMLElement, text: string) {
+    fireEvent.paste(field, { clipboardData: { getData: () => text } });
+  }
+
+  it('keeps the line breaks of a pasted value, in a field that stays masked until revealed', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'old' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('KEY value').value).toBe('old'));
+
+    const input = screen.getByLabelText<HTMLInputElement>('KEY value');
+    input.setSelectionRange(0, 3);
+    pasteInto(input, 'BEGIN\r\nabc\r\nEND\r\n');
+
+    const area = await waitFor(() => {
+      const field = screen.getByLabelText<HTMLTextAreaElement>('KEY value');
+      expect(field.tagName).toBe('TEXTAREA');
+      return field;
+    });
+    expect(area.value).toBe('BEGIN\nabc\nEND\n');
+    expect(area.className).toContain('text-security');
+    fireEvent.click(screen.getByLabelText('Reveal all values'));
+    expect(area.className).not.toContain('text-security');
+
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(mockSetSecret).toHaveBeenCalledWith({
+      data: { stackName: 'mystack', variableName: 'KEY', value: 'BEGIN\nabc\nEND\n' },
+    }));
+  });
+
+  it('inserts pasted lines at the cursor', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'ad' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('KEY value').value).toBe('ad'));
+    const input = screen.getByLabelText<HTMLInputElement>('KEY value');
+    input.setSelectionRange(1, 1);
+    pasteInto(input, 'b\nc');
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('ab\ncd'));
+    const area = screen.getByLabelText<HTMLTextAreaElement>('KEY value');
+    expect(document.activeElement).toBe(area);
+    expect([area.selectionStart, area.selectionEnd]).toEqual([4, 4]);
+  });
+
+  it('leaves a pasted single line to the browser, also with a line break at its end', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: '' }));
+    await renderPanel();
+    const input = await screen.findByLabelText('KEY value');
+    pasteInto(input, 'token\n');
+    expect(screen.getByLabelText('KEY value').tagName).toBe('INPUT');
+    expect(screen.getByRole('button', { name: /save changes/i }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('shows a stored value with several lines as it is, without marking it changed', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'a\nb' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('a\nb'));
+    expect(screen.getByRole('button', { name: /save changes/i }).hasAttribute('disabled')).toBe(true);
+  });
+
+  it('keeps the tall field and its focus when a stored value with several lines is typed over', async () => {
+    const user = setupUser();
+    mockGetValues.mockImplementation(() => Promise.resolve({ KEY: 'a\nb' }));
+    await renderPanel();
+    await waitFor(() => expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('a\nb'));
+    const area = screen.getByLabelText('KEY value');
+    await user.clear(area);
+    await user.type(area, 'hello');
+    expect(screen.getByLabelText<HTMLTextAreaElement>('KEY value').value).toBe('hello');
+    expect(screen.getByLabelText('KEY value')).toBe(area);
+    expect(document.activeElement).toBe(area);
   });
 
   it('only writes the edited rows on Save changes', async () => {
@@ -226,6 +311,14 @@ describe('VariablesPanel', () => {
 
     const deleteBtn = screen.getByLabelText('Delete variable');
     expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('blocks deleting a value the file uses only as $${NAME}, and stores no empty value for such a name', async () => {
+    mockGetValues.mockImplementation(() => Promise.resolve({ ESCAPED: 'v' }));
+    await renderPanel('mystack', [], ['ESCAPED', 'NOT_STORED']);
+    await waitFor(() => expect(screen.getByText('ESCAPED')).toBeDefined());
+    expect(screen.getByLabelText<HTMLButtonElement>('Delete variable').disabled).toBe(true);
+    expect(mockEnsureVariablesExist).not.toHaveBeenCalled();
   });
 
   it('delete button is enabled when variable is not referenced in compose', async () => {

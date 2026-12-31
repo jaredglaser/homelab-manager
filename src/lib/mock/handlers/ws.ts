@@ -14,6 +14,7 @@ import { generateZFSSnapshot } from '@/lib/mock/generators/zfs';
 import { generateProxmoxSnapshot } from '@/lib/mock/generators/proxmox';
 import { DOCKER_ENTITIES, PROXMOX_HOST } from '@/lib/mock/entities';
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
+import { PING_INTERVAL_MS } from '@/lib/mux/keepalive';
 import { parseStatsTopic, type StatsTopicSource } from '@/lib/mux/protocol';
 import { readOverride } from '@/lib/mock/handlers/server-functions';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
@@ -74,11 +75,13 @@ export function statsTickFrame(topic: string, tick: number, time: Date): string 
 /**
  * Test hooks an e2e init script seeds before the page loads: `__mockProxmoxState` replaces the worker's
  * recorded connections, and a topic in `__mockMuxTopicErrors` answers with a retrying error frame.
+ * While `__mockMuxDown` is true every socket is closed without an answer.
  * The mock sets `__mockMux` to the page's current socket, for frames and a lost connection in the middle of a test.
  */
 interface MockMuxOverrides {
   __mockProxmoxState?: ProxmoxCollectorStateView[];
   __mockMuxTopicErrors?: string[];
+  __mockMuxDown?: boolean;
   __mockMux?: { emit: (topic: string, kind: string, payload: unknown) => void; close: () => void };
 }
 
@@ -111,11 +114,16 @@ function demoSettingsWhere(keep: (key: string) => boolean): Record<string, strin
 }
 
 export function createConnectionHandler({ client }: { client: MuxMockClient }): void {
+  if (mockOverrides().__mockMuxDown) {
+    client.close?.();
+    return;
+  }
   mockOverrides().__mockMux = {
     emit: (topic, kind, payload) => client.send(eventFrame(topic, kind, payload)),
     close: () => client.close?.(),
   };
   const topicCleanups = new Map<string, () => void>();
+  const pingTimer = setInterval(() => client.send(JSON.stringify({ type: 'ping' })), PING_INTERVAL_MS);
   const stopTopic = (topic: string) => {
     const cleanup = topicCleanups.get(topic);
     if (cleanup !== undefined) {
@@ -227,6 +235,7 @@ export function createConnectionHandler({ client }: { client: MuxMockClient }): 
   });
 
   client.addEventListener('close', () => {
+    clearInterval(pingTimer);
     for (const topic of [...topicCleanups.keys()]) stopTopic(topic);
   });
 }

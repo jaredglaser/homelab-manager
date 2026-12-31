@@ -223,6 +223,8 @@ window.PLAN = {
   function obj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
   function take(src) {
     if (!obj(src)) return;
+    // The database returns frozen objects, and a write to one is dropped without an error.
+    src = JSON.parse(JSON.stringify(src));
     if (obj(src.dec)) state.dec = src.dec; if (obj(src.words)) state.words = src.words; if (obj(src.edges)) state.edges = src.edges;
     if (Array.isArray(src.mine)) state.mine = src.mine.filter(function (x) { return typeof x === 'string'; }).slice(0, 50);
     if (typeof src.overall === 'string') state.overall = src.overall;

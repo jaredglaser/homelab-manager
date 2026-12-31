@@ -8,15 +8,18 @@ import {
 } from '@/lib/constants/preload-queries'
 import Header from '@/components/header'
 import Toasts from '@/components/Toasts'
+import { LiveConnectionNotice } from '@/components/shared/LiveConnectionNotice'
 import { useSettingsSync } from '@/hooks/useSettingsSync'
 import { useDockerSettings } from '@/hooks/useSettings'
 import { useLightPaletteEffect } from '@/hooks/useLightPaletteEffect'
 import { queryClient } from '@/lib/query-client'
 import { useAuth } from '@/hooks/useAuth'
+import { useSessionCheckOnRefusal } from '@/hooks/useSessionCheckOnRefusal'
 import { Spinner } from '@/components/ui/spinner';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const { loading, user, authEnabled } = useAuth()
+  useSessionCheckOnRefusal()
   useSettingsSync()
   useLightPaletteEffect()
   const { docker } = useDockerSettings()
@@ -42,7 +45,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
+      <div className="flex items-center justify-center min-h-dvh">
         <Spinner />
       </div>
     )
@@ -50,8 +53,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex flex-col h-screen overflow-hidden">
+      <div className="flex flex-col h-dvh overflow-hidden">
         <Header user={user} />
+        <LiveConnectionNotice />
         <div className="flex-1 flex flex-col min-h-0 [view-transition-name:page-content]">
           {children}
         </div>

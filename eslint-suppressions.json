@@ -218,6 +218,11 @@
       "count": 1
     }
   },
+  "agent/src/lib/env.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
   "agent/src/lib/jwt-auth.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 2
@@ -647,9 +652,6 @@
     }
   },
   "src/components/docker/ContainerTable.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 7
-    },
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     },
@@ -1188,7 +1190,7 @@
   },
   "src/components/zfs-nodes/ZfsNodesCard.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 1
     }
   },
   "src/components/zfs-nodes/__tests__/ZfsNodesCard.test.tsx": {
@@ -1412,17 +1414,14 @@
     "@typescript-eslint/no-this-alias": {
       "count": 1
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 10
+      "count": 8
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
-  "src/hooks/__tests__/useImageUpdateAlerts.test.tsx": {
+  "src/hooks/__tests__/useImageUpdateRefetch.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     }
@@ -1636,12 +1635,12 @@
       "count": 4
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/auth/__tests__/oidc-client.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 15
+      "count": 14
     },
     "@typescript-eslint/no-base-to-string": {
       "count": 8
@@ -1674,20 +1673,9 @@
       "count": 3
     }
   },
-  "src/lib/auth/callback-handler.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
-    }
-  },
   "src/lib/auth/logout-handler.ts": {
     "@typescript-eslint/return-await": {
-      "count": 6
+      "count": 4
     }
   },
   "src/lib/auth/oidc-secrets.ts": {
@@ -1706,6 +1694,11 @@
   "src/lib/auth/session-manager.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
+    }
+  },
+  "src/lib/auth/sign-in-log.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
+      "count": 2
     }
   },
   "src/lib/auth/ws-auth.ts": {
@@ -2017,7 +2010,7 @@
   },
   "src/lib/database/repositories/__tests__/session-repository.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 5
+      "count": 4
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -2166,7 +2159,7 @@
       "count": 1
     },
     "@typescript-eslint/no-explicit-any": {
-      "count": 45
+      "count": 43
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 110
@@ -2175,7 +2168,7 @@
       "count": 49
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 15
+      "count": 11
     }
   },
   "src/lib/deploy/__tests__/secret-resolver.test.ts": {
@@ -2343,11 +2336,6 @@
       "count": 1
     }
   },
-  "src/lib/git/repo.ts": {
-    "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    }
-  },
   "src/lib/health/__tests__/health-handler.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
@@ -2448,11 +2436,6 @@
       "count": 1
     }
   },
-  "src/lib/image-updates/refresher-config.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/lib/image-updates/registry-client.ts": {
     "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 4
@@ -2535,6 +2518,11 @@
   },
   "src/lib/mock/generators/stacks.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
+      "count": 1
+    }
+  },
+  "src/lib/mock/generators/zfs.ts": {
+    "@typescript-eslint/no-unsafe-type-assertion": {
       "count": 1
     }
   },

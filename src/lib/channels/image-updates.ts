@@ -8,23 +8,12 @@ const zImageUpdateChanged = z.object({
   stack: z.string(),
   host: z.string(),
   image: z.string(),
-  update_available: z.boolean().nullable(),
-  latest_matching_tag: z.string().nullable(),
-  checked_at: z.string(),
 });
 
 export type ImageUpdateWireMessage = z.infer<typeof zImageUpdateChanged>;
 
-export function toImageUpdateWireMessage(event: ImageUpdateChangedEvent, checkedAt = new Date().toISOString()): ImageUpdateWireMessage {
-  return {
-    type: 'updates_changed' as const,
-    stack: event.stack,
-    host: event.host,
-    image: event.image,
-    update_available: event.updateAvailable,
-    latest_matching_tag: event.latestMatchingTag,
-    checked_at: checkedAt,
-  };
+export function toImageUpdateWireMessage(event: ImageUpdateChangedEvent): ImageUpdateWireMessage {
+  return { type: 'updates_changed', ...event };
 }
 
 export const imageUpdatesChannel: MuxChannel<typeof zImageUpdateChanged, ImageUpdateWireMessage> = {

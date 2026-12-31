@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { z } from 'zod';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
-import { mockSetInterval } from '@/lib/test/mock-timers';
+import { mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 
 const fakeMux = new FakeMuxConnection();
 mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection', (real) => ({
@@ -627,6 +627,19 @@ describe('useTimeSeriesStream periodic refresh', () => {
     expect(preloadFn.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('forgets a failed preload once a refresh works, also when that brings no rows', async () => {
+    const consoleError = spyOn(console, 'error').mockImplementation(() => {});
+    let works = false;
+    const preloadFn = () => works ? Promise.resolve<TestRow[]>([]) : Promise.reject(new Error('Failed to fetch'));
+    const { result } = renderHook(() => useTimeSeriesStream({ channel: testChannel, preloadFn, ...defaultOpts }));
+    await waitFor(() => { expect(result.current.error?.message).toBe('Failed to fetch'); });
+
+    works = true;
+    act(() => { fakeMux.setStatus({ connected: true, error: null }); });
+    await waitFor(() => { expect(result.current.error).toBeNull(); });
+    consoleError.mockRestore();
+  });
+
   it('doRefresh silently ignores errors', async () => {
     let callCount = 0;
     const preloadFn = mock(() => {
@@ -655,6 +668,171 @@ describe('useTimeSeriesStream periodic refresh', () => {
     await act(async () => { refreshTick.fn(); });
     expect(callCount).toBeGreaterThanOrEqual(2);
     expect(result.current.rows.length).toBeGreaterThan(0);
+  });
+});
+
+describe('useTimeSeriesStream entities that stop reporting', () => {
+  let intervals: TimerMock;
+  let restoreNow: () => void;
+  let now: number;
+
+  beforeEach(() => {
+    now = 1_700_000_000_000;
+    const nowSpy = spyOn(Date, 'now').mockImplementation(() => now);
+    restoreNow = () => { nowSpy.mockRestore(); };
+    intervals = mockSetInterval();
+  });
+  afterEach(() => {
+    intervals.restore();
+    restoreNow();
+  });
+
+  const rowNow = (entity: string, ageMs = 0): TestRow => {
+    const time = Date.now() - ageMs;
+    return { key: `${entity}-${time}`, time, entity };
+  };
+
+  function renderStream(initialData: TestRow[], history: () => TestRow[] = () => [], updateIntervalMs = 1000) {
+    const preloadFn = () => Promise.resolve(history());
+    return renderHook(() =>
+      useTimeSeriesStream({
+        channel: testChannel,
+        preloadFn,
+        initialData,
+        ...defaultOpts,
+        windowSeconds: 70,
+        refreshIntervalMs: 60_000,
+        updateIntervalMs,
+      })
+    ).result;
+  }
+
+  /** Moves the clock in 1s steps, with one live frame per step for the entities still reporting. */
+  async function run(seconds: number, reporting: string[], clockAheadMs = 0) {
+    for (let i = 0; i < seconds; i++) {
+      await act(async () => {
+        now += 1000;
+        if (reporting.length > 0) fakeMux.emit(TOPIC, 'data', reporting.map((e) => rowNow(e, clockAheadMs)));
+        for (const timer of intervals.pending) {
+          if (now % timer.delayMs === 0) void timer.fn();
+        }
+      });
+    }
+  }
+
+  it('marks only the entity that went quiet, and clears it with its next row', async () => {
+    const result = renderStream([rowNow('a'), rowNow('b')]);
+    await run(5, ['a', 'b']);
+    await run(25, ['b']);
+    expect([...result.current.staleEntities]).toEqual([]);
+
+    await run(12, ['b']);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(false);
+    expect(result.current.rows.some((r) => r.entity === 'a')).toBe(true);
+
+    await run(1, ['a', 'b']);
+    expect([...result.current.staleEntities]).toEqual([]);
+  });
+
+  it('clears a returning entity only when its new rows are shown', async () => {
+    const seed = [rowNow('a')];
+    const result = renderStream(seed, () => [], 20_000);
+    await run(1, ['a']);
+    await run(40, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+
+    // The clock starts 20s past a minute, so the buffer flushes at 40s and next at 60s.
+    const shown = result.current.rows;
+    await run(18, ['a']);
+    expect(result.current.rows).toBe(shown);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+
+    await run(1, ['a']);
+    expect(result.current.rows.length).toBeGreaterThan(shown.length);
+    expect([...result.current.staleEntities]).toEqual([]);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it('keeps a reporting entity normal when the buffer flushes less often than every 30s', async () => {
+    const result = renderStream([rowNow('a')], () => [], 60_000);
+    for (let i = 0; i < 70; i++) {
+      await run(1, ['a']);
+      expect([...result.current.staleEntities]).toEqual([]);
+    }
+  });
+
+  it('stays stale through the periodic refresh when that only brings old rows', async () => {
+    const seed = [rowNow('a')];
+    const result = renderStream(seed, () => seed.map((r) => ({ ...r, key: 'bucket', time: r.time - 345 })));
+    await run(42, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+
+    await run(20, []);
+    expect(result.current.rows.map((r) => r.key)).toContain('bucket');
+    expect([...result.current.staleEntities]).toEqual(['a']);
+    expect(result.current.isStale).toBe(true);
+  });
+
+  it('stays stale through a refresh with old rows when the browser clock runs a minute behind the row times', async () => {
+    const seed = [rowNow('a', -60_000)];
+    const result = renderStream(seed, () => seed.map((r) => ({ ...r, key: 'bucket', time: r.time - 345 })));
+    await run(39, []);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+
+    // Past the refresh at 40s, before the next staleness check at 45s.
+    await run(2, []);
+    expect(result.current.rows.map((r) => r.key)).toContain('bucket');
+    expect([...result.current.staleEntities]).toEqual(['a']);
+  });
+
+  it('marks an entity whose history was already old when the page opened', async () => {
+    const seed = [rowNow('a', 50_000), rowNow('b')];
+    const result = renderStream(seed, () => seed);
+    await run(7, ['b']);
+    expect([...result.current.staleEntities]).toEqual(['a']);
+  });
+
+  it('counts the 30 seconds from the first host, and again from the next one after that was removed', async () => {
+    const { result, rerender } = renderHook(({ expectsRows }: { expectsRows: boolean }) =>
+      useTimeSeriesStream({ channel: testChannel, preloadFn: () => Promise.resolve([]), ...defaultOpts, windowSeconds: 70, expectsRows }),
+    { initialProps: { expectsRows: false } });
+    await run(60, []);
+    expect(result.current.isStale).toBe(false);
+
+    rerender({ expectsRows: true });
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+    await run(8, []);
+    expect(result.current.isStale).toBe(true);
+    await run(2, ['a']);
+
+    rerender({ expectsRows: false });
+    await run(60, []);
+    rerender({ expectsRows: true });
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it('turns stale 30 seconds after the page opened when no row ever came', async () => {
+    const result = renderStream([]);
+    await run(28, []);
+    expect(result.current.isStale).toBe(false);
+    await run(12, []);
+    expect(result.current.isStale).toBe(true);
+    await run(2, ['a']);
+    expect(result.current.isStale).toBe(false);
+  });
+
+  it('marks nothing when the browser clock runs a minute ahead of the row times', async () => {
+    const seed = [rowNow('a', 60_000)];
+    const result = renderStream(seed, () => seed);
+    for (let i = 0; i < 45; i++) {
+      await run(1, ['a'], 60_000);
+      expect([...result.current.staleEntities]).toEqual([]);
+    }
   });
 });
 

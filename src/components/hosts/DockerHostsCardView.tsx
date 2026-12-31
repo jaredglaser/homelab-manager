@@ -47,7 +47,8 @@ export interface DockerHostsCardViewProps {
   pendingHost: PendingHostState | null
   onCreateHost: (name: string, capabilities: { docker: boolean }) => Promise<ServerFailureCopy | null>
   onVerify: (hostId: number, agentUrl: string) => Promise<ServerFailureCopy | null>
-  onRemove: (hostId: number) => Promise<void>
+  /** Resolves to an error message to show in the Remove dialog, or null once removed. */
+  onRemove: (host: { id: number; name: string }) => Promise<string | null>
   removingHostId: number | null
   onUpdate: (hostId: number, name: string, agentUrl: string) => Promise<ServerFailureCopy | null>
   isUpdating: boolean
@@ -196,6 +197,7 @@ export function DockerHostsCardView({
   onCancelPlaintextEnrollment,
 }: Readonly<DockerHostsCardViewProps>) {
   const [removeTarget, setRemoveTarget] = useState<AgentInventoryEntry | null>(null)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [editTarget, setEditTarget] = useState<AgentInventoryEntry | null>(null)
   const [keypairTarget, setKeypairTarget] = useState<AgentInventoryEntry | null>(null)
   const agentImageTag = getAgentImageTag()
@@ -206,10 +208,17 @@ export function DockerHostsCardView({
     channel.unreported.length > 0
   const outOfDateCount = agents.filter((agent) => agent.agentOutOfDate).length
 
+  function closeRemoveDialog() {
+    setRemoveTarget(null)
+    setRemoveError(null)
+  }
+
   async function handleRemoveConfirm() {
     if (!removeTarget) return
-    await onRemove(removeTarget.id)
-    setRemoveTarget(null)
+    setRemoveError(null)
+    const failure = await onRemove(removeTarget)
+    if (failure === null) closeRemoveDialog()
+    else setRemoveError(failure)
   }
 
   async function handleEditConfirm(hostId: number, name: string, agentUrl: string) {
@@ -322,9 +331,10 @@ export function DockerHostsCardView({
       <RemoveDialog
         open={removeTarget !== null}
         hostName={removeTarget?.name ?? ''}
+        error={removeError}
         isRemoving={removingHostId !== null}
         onConfirm={() => { void handleRemoveConfirm() }}
-        onClose={() => setRemoveTarget(null)}
+        onClose={closeRemoveDialog}
       />
 
       <PlaintextEnrollDialog

@@ -18,7 +18,7 @@ const node = (name: string, state: ZfsNodeSummary['state']): ZfsNodeSummary => (
 })
 
 mock.module('@/data/zfs/functions', () => ({
-  listZfsNodes: () => Promise.resolve([node('pve1', 'ok'), node('pve2', 'unreachable'), node('pve3', 'influxdb_missing')]),
+  listZfsNodes: () => Promise.resolve([node('pve1', 'ok'), node('pve2', 'unreachable'), node('pve3', 'key_refused')]),
 }))
 
 describe('useZfsNodeNotices', () => {
@@ -28,10 +28,10 @@ describe('useZfsNodeNotices', () => {
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
     const { result } = renderHook(() => useZfsNodeNotices(), { wrapper })
     await waitFor(() => expect(result.current.size).toBe(2))
-    const noticeOf = (summary: ZfsNodeSummary) => zfsNodeNotice(summary, () => '') ?? ''
+    const noticeOf = (summary: ZfsNodeSummary) => zfsNodeNotice(summary, () => '', 'zfs-page') ?? ''
     expect([...result.current.entries()]).toEqual([
       ['pve2', noticeOf(node('pve2', 'unreachable'))],
-      ['pve3', noticeOf(node('pve3', 'influxdb_missing'))],
+      ['pve3', noticeOf(node('pve3', 'key_refused'))],
     ])
   })
 })

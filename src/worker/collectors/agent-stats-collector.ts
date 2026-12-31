@@ -23,7 +23,8 @@ const SKIPPED_ENTRY_LOG_INTERVAL_MS = 60_000;
 /** Maps an AgentStatsEvent to a NewDockerStat */
 function toNewDockerStat(event: AgentStatsEvent, hostName: string): NewDockerStat {
   return {
-    time: new Date(event.timestamp),
+    // The worker's clock, as in the ZFS and Proxmox rows, because the poll and the charts compare times across hosts.
+    time: new Date(),
     host: hostName,
     containerId: event.containerId,
     containerName: event.containerName,
