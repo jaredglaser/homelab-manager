@@ -69,6 +69,10 @@ services:
     container_name: homelab-worker-local
     mem_limit: 512m
     command: bun src/worker/collector.ts
+    # Bun would read .env itself, but a symbolic link to a file outside the checkout leads nowhere in the container.
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - .:/app
       - node_modules:/app/node_modules
@@ -181,6 +185,8 @@ services:
   pocket-id-seeder:
     image: curlimages/curl:latest
     container_name: hlm-pocket-id-seeder
+    # The image's own user cannot write to the checkout on Linux.
+    user: "0:0"
     entrypoint: ["/bin/sh"]
     command: ["/scripts/seed-pocketid.sh"]
     volumes:

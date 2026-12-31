@@ -181,7 +181,7 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 
 **Architecture:**
 - Ed25519 JWT authentication (trusted public JWK loaded from `AGENT_TRUSTED_PUBKEY[_FILE]` at startup; per-request JWTs verified against it). JWTs carry `aud` set to the managed host name; the agent verifies it against the required `AGENT_HOST_NAME` so a token minted for another host is rejected
-- Optional TLS via `TLS_CERT_PATH` and `TLS_KEY_PATH`
+- Optional TLS via `TLS_CERT_PATH` and `TLS_KEY_PATH`, see [Agent TLS](#agent-tls)
 - Connects to Docker via `DOCKER_HOST` env var (socket proxy recommended)
 - Subprocess timeout (5 minutes) for `docker compose` operations
 - Every response, errors and SSE streams included, carries `X-Homelab-Agent: 1` (`AGENT_PROTOCOL_VERSION`, the wire protocol the agent speaks, which changes only on a breaking wire change and never carries the release version because unauthenticated responses send it too), set once in the central request handler ([`agent/src/lib/request-handler.ts`](../agent/src/lib/request-handler.ts)). The manager treats a failed response without it as an answer from something else, typically a reverse proxy's error page, and reports `agent_not_answering` instead of an agent failure. A proxy in front of an agent must pass the agent's response headers through, which is the default for nginx and Caddy. Agents older than 0.4.0 do not send it
@@ -216,6 +216,27 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 **Streamed compose output:** the six compose POST routes (`deploy`, `update`, `teardown`, `restart`, `start`, `stop`) answer with JSON unless the request's `Accept` header lists `text/event-stream`. Then, once the request is validated and its files are written, the agent opens an SSE stream of named events: `start` (run id, action, stack), `phase` (`prepare`, `pull`, `up`, `down`, `restart`, `start` or `stop`, with its timeout except for `prepare`, which runs several processes), `line` (one output line from stdout or stderr, cut at 4096 characters), and a final `result` (status, exit code, timeout and failed phase, plus how many lines past the 8 MiB per-run cap, charged per serialized frame, were dropped and, only when some were, a `tail` of the newest dropped lines, at most 100 and 32 KiB serialized, so the end of the output is not lost). Each frame after `start` carries a `seq` that rises by one. The schemas are in [`agent/src/types/protocol.ts`](../agent/src/types/protocol.ts). The run is owned by an in-memory registry ([`agent/src/lib/compose-run.ts`](../agent/src/lib/compose-run.ts)), not by the request: a client that disconnects leaves compose running, and finished runs keep their result and last lines for 10 minutes (20 runs at most). Validation, size, path and file-write errors stay JSON with the same statuses as before.
 
 **Socket proxy setup:** Each Docker host needs a Docker socket proxy. We recommend [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) with `CONTAINERS=1`, `IMAGES=1`, `NETWORKS=1`, `VOLUMES=1`, `POST=1` permissions, but any compatible proxy will work. `ALLOW_LOGS=1` is required for container log streaming; without it the proxy returns 403 on `/containers/{id}/logs`.
+
+### Agent TLS
+
+Each agent gets its own self-signed certificate ([`agent/src/lib/tls-enroll.ts`](../agent/src/lib/tls-enroll.ts)). An admin starts the enrollment with **Verify connection** in the Add Docker host dialog, or with **Rotate TLS** on the host's row:
+
+1. The manager asks the agent for a random value that works only once (`GET /tls/challenge`).
+2. The manager signs that value, the host name, and the names and IP addresses for the certificate. It uses the private key that it holds for this host (see [Secrets and Keypairs](#secrets-and-keypairs)), and sends the signature to `POST /tls/enroll`.
+3. The agent checks the signature with the public key it trusts. Then it creates the certificate and a new private key for it, which never leaves the agent. It sends back the certificate.
+4. The agent restarts, because it chooses between HTTP and HTTPS only at startup.
+5. When the agent answers over HTTPS with the new certificate, the manager stores that certificate and changes the agent URL to https. From then on it accepts only this certificate for the host.
+
+As long as the agent has no certificate, such as the first time, the enrollment runs over plain HTTP, where others on the network can read the traffic. That is why its requests carry no token that someone could copy and use again. The manager also can't check who answers, so it trusts the certificate it receives. To make sure that it came from your agent, compare the fingerprint in the agent's log with the one that the key icon on the host's row shows.
+
+At startup, `TLS_CERT_PATH` and `TLS_KEY_PATH` decide what the agent serves. The agent stack from the Add Docker host dialog sets both. A change to the files has no effect until the agent restarts.
+
+- **Both set, certificate and key readable:** the agent serves HTTPS.
+- **Both set, certificate or key missing or unreadable** (such as on the first start): the agent serves plain HTTP and logs a warning, so that the manager can enroll a certificate. It answers only `/health`, `/auth/verify`, `/tls/challenge` and `/tls/enroll`. Any other request gets `403` with a valid token and `401` without one.
+- **Only one set:** the agent stops at startup.
+- **Neither set:** the agent serves its full API over plain HTTP. This is meant for development. The worker uses such an agent only with `WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
+
+If the manager loses the stored certificate, it refuses every https connection to that agent, also for a new enrollment. The agent must first go back to plain HTTP. See [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
 
 ### Agent Updates ([`agent/src/handover.ts`](../agent/src/handover.ts))
 
