@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQueries, useQuery, type Query } from '@tanstack/react-query'
 import { listZfsNodes } from '@/data/zfs/functions'
-import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state'
+import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary, type ZfsNoticePlace } from '@/lib/zfs/node-state'
 import type { ZFSStatsRow } from '@/types/zfs'
 import { useGeneralSettings } from '@/hooks/useSettings'
 
@@ -18,17 +18,17 @@ export function useZfsNodes() {
   })
 }
 
-export function useZfsNodeNoticeFormatter(): (node: ZfsNodeSummary) => string | null {
+export function useZfsNodeNoticeFormatter(place: ZfsNoticePlace): (node: ZfsNodeSummary) => string | null {
   const { general } = useGeneralSettings()
   return useMemo(
-    () => (node: ZfsNodeSummary) => zfsNodeNotice(node, (ms) => formatNoticeTime(ms, general.use12HourTime)),
-    [general.use12HourTime],
+    () => (node: ZfsNodeSummary) => zfsNodeNotice(node, (ms) => formatNoticeTime(ms, general.use12HourTime), place),
+    [general.use12HourTime, place],
   )
 }
 
 export function useZfsNodeNotices(): ReadonlyMap<string, string> {
   const { data } = useZfsNodes()
-  const format = useZfsNodeNoticeFormatter()
+  const format = useZfsNodeNoticeFormatter('zfs-page')
   return useMemo(() => {
     const notices = new Map<string, string>()
     for (const node of data ?? []) {
