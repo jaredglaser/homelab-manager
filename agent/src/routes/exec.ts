@@ -329,7 +329,9 @@ export async function handleExecSocket(
   const rows = Number.isFinite(ws.data.rows) ? Math.max(1, Math.min(ws.data.rows, 500)) : 24;
 
   const container = docker.getContainer(containerId);
-  // Bun does not throw when sending to a closed WebSocket, and its close handler can only clean up a stream that is already on ws.data. Without these checks, a user who leaves while the shell is looked for leaves a shell and a Docker connection behind.
+  // The WebSocket's close handler can only clean up a stream that is already on
+  // ws.data. A user who leaves before that needs these checks, or a shell and
+  // a Docker connection stay behind.
   const userLeft = () => ws.readyState !== WebSocket.OPEN;
   const shell = await probeShell(container, preferredShell);
   if (userLeft()) return;
@@ -355,7 +357,8 @@ export async function handleExecSocket(
     // causing dockerode's hijack callback to hang forever.
     const { socket, initialBytes } = await startStream(dockerHost, dockerPort, exec.id);
     if (userLeft()) {
-      socket.destroy();
+      // A shell keeps running when its connection closes, so tell it to exit first.
+      socket.end('exit\n', () => socket.destroy());
       return;
     }
     const stream: Duplex = socket;
