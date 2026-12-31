@@ -22,7 +22,7 @@ export function carriesAgentIdentity(response: Response): boolean {
   return response.headers.has(AGENT_IDENTITY_HEADER);
 }
 
-/** Null when the agent itself sent the response. Otherwise something else answered at its address, such as a reverse proxy. */
+/** Null when the response has the agent's header. Without it, something else answered, such as a reverse proxy, or the agent is v0.3.0 or older. */
 export async function readNotAnsweringFailure(response: Response, bodyTimeoutMs = NOT_ANSWERING_BODY_TIMEOUT_MS): Promise<NotAnsweringFailure | null> {
   if (carriesAgentIdentity(response)) return null;
   const detail = `HTTP ${response.status}`;

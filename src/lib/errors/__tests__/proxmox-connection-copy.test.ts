@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import {
+  PROXMOX_ADDRESS_REQUIRED,
   PROXMOX_ADMIN_ONLY,
   PROXMOX_CERTIFICATE_REFUSED_TEST,
   PROXMOX_COLLECTING,
@@ -11,6 +12,7 @@ import {
   PROXMOX_INVALID_TOKEN_ID,
   PROXMOX_IPV6_NEEDS_BRACKETS,
   PROXMOX_LIMIT_REACHED,
+  PROXMOX_SECRET_MISSING,
   PROXMOX_SECRET_REQUIRED,
   PROXMOX_NO_CONNECTIONS,
   PROXMOX_SAVED_TOAST,
@@ -18,12 +20,11 @@ import {
   PROXMOX_SECRET_KEPT_HINT,
   PROXMOX_TEST_FAILED,
   PROXMOX_TOKEN_REJECTED_TEST,
-  proxmoxAddressError,
   proxmoxAddressTaken,
+  proxmoxRefusedField,
   proxmoxRemoveQuestion,
   proxmoxSaveFailure,
   proxmoxTestMessage,
-  proxmoxTokenIdError,
   proxmoxUnreachable,
 } from '../proxmox-connection-copy'
 
@@ -60,6 +61,8 @@ describe('Proxmox connection copy', () => {
     expect(proxmoxSaveFailure({ ok: false, code: 'not_found' }, 'pve.lan')).toBe(PROXMOX_CONNECTION_GONE)
     expect(PROXMOX_NO_CONNECTIONS).toBe('No Proxmox cluster added yet.')
     expect(PROXMOX_COLLECTING).toBe('Collecting')
+    expect(PROXMOX_ADDRESS_REQUIRED).toBe('Enter the host name or IP address of your Proxmox server.')
+    expect(PROXMOX_SECRET_MISSING).toBe('Enter the token secret. Proxmox shows it only once, when you create the token.')
     expect(PROXMOX_INVALID_ADDRESS).toBe('Enter a host name or IP address, without https:// or a port.')
     expect(PROXMOX_INVALID_PORT).toBe('Enter a port from 1 to 65535.')
     expect(PROXMOX_INVALID_TOKEN).toBe('Use only letters, digits and symbols, with no spaces.')
@@ -78,38 +81,14 @@ describe('Proxmox connection copy', () => {
   })
 
   it.each([
-    ['', null],
-    ['pve.lan', null],
-    ['[fd00::10]', null],
-    ['fd00::10', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
-    ['::ffff:10.0.0.5', 'Put an IPv6 address in square brackets, for example [fd00::10].'],
-    ['pve.lan:8006', 'Enter a host name or IP address, without https:// or a port.'],
-    ['https://pve.lan', 'Enter a host name or IP address, without https:// or a port.'],
-  ])('words the address %p as %p', (address, error) => {
-    expect(proxmoxAddressError(address)).toBe(error)
-  })
-
-  it.each([
-    ['', null],
-    ['root@pam!homelab-manager', null],
-    ['svc.mon@pve!t_1', null],
-    ['root@pam', PROXMOX_INVALID_TOKEN_ID],
-    ['root!homelab', PROXMOX_INVALID_TOKEN_ID],
-    ['root@pam!', PROXMOX_INVALID_TOKEN_ID],
-    ['root@pam!1token', PROXMOX_INVALID_TOKEN_ID],
-    ['ro ot@pam!t', PROXMOX_INVALID_TOKEN_ID],
-    ['jane@corp.com@authentik!hlm', null],
-    ['ops!team@ldap!hlm', null],
-    ['root@pve-2.lab_x!a.b-c_d', null],
-    ['root@p!hlm', PROXMOX_INVALID_TOKEN_ID],
-    ['root@pam!h', PROXMOX_INVALID_TOKEN_ID],
-    ['root@1pam!hlm', PROXMOX_INVALID_TOKEN_ID],
-    ['a:b@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
-    ['a/b@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
-    ['root@pam!hlm!x', PROXMOX_INVALID_TOKEN_ID],
-    ['root@pa+m!hlm', PROXMOX_INVALID_TOKEN_ID],
-    ['jäne@pam!hlm', PROXMOX_INVALID_TOKEN_ID],
-  ])('checks the token ID %p against Proxmox\'s token ID grammar', (tokenId, error) => {
-    expect(proxmoxTokenIdError(tokenId)).toBe(error)
+    ['address_taken', 'address'],
+    ['secret_required', 'tokenSecret'],
+    ['limit_reached', null],
+    ['not_found', null],
+    ['unreachable', null],
+    ['token_rejected', null],
+    ['certificate_refused', null],
+  ] as const)('puts the refusal %s under the field %p', (code, field) => {
+    expect(proxmoxRefusedField(code)).toBe(field)
   })
 })

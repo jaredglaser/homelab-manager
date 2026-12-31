@@ -42,8 +42,86 @@ test('offers no second cluster, keeps the stored secret on an edit, and asks for
   await expect(dialog.getByText('Stored encrypted. Leave blank to keep the current secret.', { exact: true })).toBeVisible();
   await dialog.getByLabel('Port').fill('8007');
   await expect(dialog.getByText('Enter the token secret again, because the address, port or token ID changed.', { exact: true })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByLabel('Port').fill('8006');
+  await expect(dialog.getByText('Stored encrypted. Leave blank to keep the current secret.', { exact: true })).toBeVisible();
 });
+
+const EMPTY_FORM_MESSAGES = [
+  'Enter the host name or IP address of your Proxmox server.',
+  'Enter a port from 1 to 65535.',
+  'Enter the token ID as user@realm!token, for example root@pam!homelab-manager.',
+  'Enter the token secret. Proxmox shows it only once, when you create the token.',
+];
+
+for (const press of ['Save', 'Test connection']) {
+  test(`${press} on an empty form names every missing field and puts the cursor in Address`, async ({ page }) => {
+    const section = await openProxmoxClusters(page, 'admin', 'none');
+    await section.getByRole('button', { name: 'Add cluster' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Port').fill('');
+    await dialog.getByRole('button', { name: press }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText(EMPTY_FORM_MESSAGES);
+    await expect(dialog.getByLabel('Address')).toBeFocused();
+  });
+}
+
+for (const [code, label, message] of [
+  ['address_taken', 'Address', 'A Proxmox connection to pve.lan already exists.'],
+  ['secret_required', 'Token secret', 'Enter the token secret again, because the address, port or token ID changed.'],
+] as const) {
+  test(`puts a save refused with ${code} under ${label}, with the cursor there`, async ({ page }) => {
+    await overrideServerFn(page, 'saveProxmoxConnection', { ok: false, code });
+    const section = await openProxmoxClusters(page, 'admin', 'none');
+    const dialog = await fillNewCluster(page, section);
+    await dialog.getByRole('button', { name: 'Save' }).click();
+
+    await expect(dialog.getByRole('alert')).toHaveText([message]);
+    await expect(dialog.getByLabel(label, { exact: true })).toHaveAccessibleDescription(message);
+    await expect(dialog.getByLabel(label, { exact: true })).toBeFocused();
+  });
+}
+
+for (const [width, height] of [[375, 812], [360, 640], [320, 640]] as const) {
+  test.describe(`at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('scrolls the fields and keeps the buttons in view with every error showing', async ({ page }) => {
+      const section = await openProxmoxClusters(page, 'admin', 'none');
+      await section.getByRole('button', { name: 'Add cluster' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Port').fill('');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog.getByRole('alert')).toHaveText(EMPTY_FORM_MESSAGES);
+
+      const body = dialog.locator('[data-slot="dialog-body"]');
+      expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      const expectButtonsInView = async () => {
+        for (const name of ['Cancel', 'Test connection', 'Save']) {
+          await expect(dialog.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+        }
+      };
+      await expectButtonsInView();
+      for (const target of [...await dialog.getByRole('alert').all(), dialog.getByRole('switch')]) {
+        await target.scrollIntoViewIfNeeded();
+        await expect(target).toBeInViewport({ ratio: 1 });
+      }
+      await expectButtonsInView();
+    });
+
+    for (const code of ['unreachable', 'token_rejected', 'certificate_refused']) {
+      test(`shows the whole message of a test that ended ${code}`, async ({ page }) => {
+        await overrideServerFn(page, 'testProxmoxConnection', { ok: false, code });
+        const section = await openProxmoxClusters(page, 'admin', 'none');
+        const dialog = await fillNewCluster(page, section);
+        await dialog.getByRole('button', { name: 'Test connection' }).click();
+
+        await expect(dialog.locator('[data-slot="alert"]')).toBeInViewport({ ratio: 1 });
+        await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport({ ratio: 1 });
+      });
+    }
+  });
+}
 
 test('reports the cluster Test connection reached, then saves with the accepted toast', async ({ page }) => {
   const section = await openProxmoxClusters(page, 'admin', 'none');

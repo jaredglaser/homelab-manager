@@ -1190,7 +1190,7 @@
   },
   "src/components/zfs-nodes/ZfsNodesCard.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
+      "count": 1
     }
   },
   "src/components/zfs-nodes/__tests__/ZfsNodesCard.test.tsx": {
