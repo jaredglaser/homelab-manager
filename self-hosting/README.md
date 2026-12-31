@@ -708,9 +708,11 @@ Homelab Manager 0.4 reads ZFS and Proxmox in a new way, so you add both again af
 8. Add your Proxmox cluster on the **Hosts** page with **Add cluster**. Use the values of the `PROXMOX_*` lines in the app's `.env`.
 9. Delete the `PROXMOX_*`, `WORKER_PROXMOX_ENABLED` and `WORKER_ZFS_ENABLED` lines from that `.env`. They no longer do anything.
 
+New guides show how to open the app over HTTPS and how to sign in: [HTTPS with Caddy](https-with-caddy.md) and [Set up sign-in with Pocket ID](sign-in.md). The update needs neither.
+
 #### Turn on HTTPS for an old agent
 
-Do this after the agent runs 0.4.
+This is the connection between the app and the agent, not the address you open in the browser. Do it after the agent runs 0.4.
 
 1. Open `docker-compose.yml` in the agent's directory. If these two lines are missing under `environment:` of the `agent` service, add them and run `docker compose up -d`:
 
