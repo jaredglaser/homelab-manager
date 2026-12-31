@@ -44,8 +44,8 @@ async function openPool(): Promise<Pool> {
   return client.getPool();
 }
 
-async function recoverDeploys(repo: DeployRepository): Promise<void> {
-  const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
+async function finishRemovals(repo: DeployRepository): Promise<void> {
+  const { finishInterruptedRemovals } = await import('@/lib/deploy/startup-recovery');
   const { createStackRepoWriter } = await import('@/lib/deploy/stack-repo-writer');
   const { FileNotFoundError, readFileFromRepo } = await import('@/lib/git/repo');
   const { openStacksRepository } = await import('@/lib/git/stacks-repository');
@@ -58,14 +58,14 @@ async function recoverDeploys(repo: DeployRepository): Promise<void> {
         const content = await readFileFromRepo(await openStacksRepository(), MANIFEST);
         return new Set(Object.keys(parseManifest(content).stacks));
       } catch (err) {
-        // Any other failure must stop the sweep: an empty answer marks interrupted removals as done.
+        // Any other failure must stop here: an empty answer marks interrupted removals as done.
         if (!(err instanceof FileNotFoundError)) throw err;
         return new Set();
       }
     },
   };
 
-  await performStartupRecovery(repo, manifestReader, createStackRepoWriter());
+  await finishInterruptedRemovals(repo, manifestReader, createStackRepoWriter());
 }
 
 async function hashGitTokens(pool: Pool): Promise<void> {
@@ -111,6 +111,7 @@ async function startImageUpdateRefresher(pool: Pool): Promise<void> {
 
 async function startDatabaseWork(): Promise<void> {
   const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
+  const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
   const { recoverInterruptedAgentUpdates, recoverInterruptedTlsEnrollments } = await import('@/data/hosts/handlers');
 
@@ -121,7 +122,8 @@ async function startDatabaseWork(): Promise<void> {
 
   deployWatchdog.start(deploys);
   await Promise.all([
-    untilItWorks('Deploy recovery', () => recoverDeploys(deploys)),
+    untilItWorks('Deploy recovery', () => performStartupRecovery(deploys)),
+    untilItWorks('Finishing interrupted stack removals', () => finishRemovals(deploys)),
     untilItWorks('Agent update recovery', () => recoverInterruptedAgentUpdates(hosts, processStartedAt)),
     untilItWorks('Certificate enrollment recovery', () => recoverInterruptedTlsEnrollments(hosts, processStartedAt)),
     untilItWorks('Git token hash backfill', () => hashGitTokens(pool)),

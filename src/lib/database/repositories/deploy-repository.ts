@@ -405,8 +405,9 @@ export class DeployRepository {
    * with the uptime of this process, so that a deploy it started itself is kept and only the database's clock counts.
    */
   async recoverStuckDeploys(logMessage: string, uptimeSeconds: number): Promise<StuckDeployRow[]> {
-    // Only a git push can wait for approval, and that must survive a restart. Any other pending deploy
-    // was cut off in the moment before it started, and would block its stack for good.
+    // A git push that waits for approval must survive a restart. Any other pending deploy was cut off in the moment
+    // before it started, and would block its stack for good. A pending push with Auto Deploy on was cut off in the
+    // same way, but looks like one that waits: it holds back later pushes until someone approves or rejects it.
     const result = await this.pool.query<StuckDeployQueryRow>(
       `UPDATE deploy_history
        SET status = 'failed', logs = $1
