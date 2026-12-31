@@ -160,7 +160,7 @@ export class SharedListener {
   }
 }
 
-/** Listens on `channels` until `signal` aborts, reconnecting with backoff whenever it is lost. */
+/** Listens on `channels` until `signal` aborts, reconnecting with backoff whenever the connection is lost. */
 export function listenWithReconnect(options: PgListenerOptions): PgListener {
   const { signal } = options;
   let resolveFirst!: () => void;
