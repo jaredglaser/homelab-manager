@@ -18,7 +18,7 @@ import {
 } from '../lib/compose-run';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
-import { stackProcess } from '../lib/stack-process';
+import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import { agentEnv } from '../env';
 import {
@@ -236,7 +236,7 @@ async function runComposeControl(
   const cmdArgs = subcommand === 'start' ? ['up', '-d'] : [subcommand];
   if (parsed.scope === 'service') cmdArgs.push(parsed.service);
 
-  const spec = stackProcess(parsed.stack, stackDir)(['docker', 'compose', '-f', composePath, ...cmdArgs]);
+  const spec = (await stackProcess(parsed.stack, stackDir, spawn))(['docker', 'compose', '-f', composePath, ...cmdArgs]);
   return await respondToRun(
     request,
     registry,
@@ -411,7 +411,7 @@ async function prepareForceRecreate(
   composeContent: string,
   stack: string,
   stackDir: string,
-  inStack: ReturnType<typeof stackProcess>,
+  inStack: StackProcess,
 ): Promise<void> {
   io.phase('prepare');
   // When force recreate is enabled, remove any containers with explicit
@@ -484,7 +484,7 @@ export async function handleStackDeploy(
   if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const inStack = stackProcess(parsed.stack, stackDir);
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
     if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
@@ -506,8 +506,8 @@ interface PullPlan {
 
 const PULL_EVERYTHING: PullPlan = { services: null, notFromRegistry: [] };
 
-async function planPull(io: ComposeFlowIO, stack: string, composePath: string, inStack: ReturnType<typeof stackProcess>): Promise<PullPlan> {
-  const read = async <T>(what: string, cmd: Parameters<typeof inStack>[0], schema: z.ZodType<T>, log: (message: string) => void): Promise<T | null> => {
+async function planPull(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<PullPlan> {
+  const read = async <T>(what: string, cmd: DockerCommand, schema: z.ZodType<T>, log: (message: string) => void): Promise<T | null> => {
     const result = await io.runQuiet(inStack(cmd), PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'update', stack, what, result, PREPARE_TIMEOUT_MS, log);
     return result.exitCode === 0 ? schema.parse(JSON.parse(result.stdout)) : null;
@@ -558,7 +558,7 @@ export async function handleStackUpdate(
   if (writeError) return writeError;
 
   const composePath = join(stackDir, 'docker-compose.yml');
-  const inStack = stackProcess(parsed.stack, stackDir);
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
     const plan = await planPull(io, parsed.stack, composePath, inStack);
@@ -636,7 +636,7 @@ export async function handleStackTeardown(
     );
   }
 
-  const spec = stackProcess(body.stack, stackDir)(['docker', 'compose', '-f', composePath, 'down']);
+  const spec = (await stackProcess(body.stack, stackDir, spawn))(['docker', 'compose', '-f', composePath, 'down']);
   return await respondToRun(
     request,
     registry,
@@ -720,7 +720,7 @@ async function collectStackStatus(
   const composePath = join(stackDir, 'docker-compose.yml');
 
   const effectiveMs = timeoutMs ?? COMPOSE_TIMEOUT_MS;
-  const spec = stackProcess(stackName, stackDir)(['docker', 'compose', '-f', composePath, 'ps', '--format', 'json']);
+  const spec = (await stackProcess(stackName, stackDir, spawn))(['docker', 'compose', '-f', composePath, 'ps', '--format', 'json']);
   const result = await runBuffered(spawn, spec, effectiveMs);
 
   if (result.timedOut) {
