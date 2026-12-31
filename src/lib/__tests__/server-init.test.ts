@@ -39,6 +39,11 @@ await mock.module('@/lib/image-updates/update-refresher', () => ({
   },
 }));
 
+const cleanups: Array<() => void | Promise<void>> = [];
+await mock.module('@/lib/server-shutdown', () => ({
+  onShutdown: (cleanup: () => void | Promise<void>) => void cleanups.push(cleanup),
+}));
+
 const { default: startPlugin } = await import('../../../server/plugins/background-services');
 const pageWindow = globalThis.window;
 
@@ -72,5 +77,15 @@ describe('background services plugin', () => {
       ['[Server] The start of the background work failed, trying again in 2 seconds: connect ECONNREFUSED'],
       ['[Server] Agent update recovery failed, trying again in 2 seconds: relation "managed_hosts" does not exist'],
     ]);
+  });
+
+  it('stops its services at a shutdown', async () => {
+    await import('@/lib/server-init');
+    const { statsPollService } = await import('@/lib/database/subscription-service');
+    const stop = spyOn(statsPollService, 'stop').mockImplementation(() => Promise.resolve());
+    expect(cleanups).toHaveLength(1);
+    await cleanups[0]?.();
+    expect(stop).toHaveBeenCalledTimes(1);
+    stop.mockRestore();
   });
 });
