@@ -176,7 +176,7 @@ On by default. Configure an OIDC provider (designed and tested with [Pocket ID](
 | `AUTH_DISABLED` | unset (auth required) | Set to `true` (or `1`/`yes`/`on`) to disable OIDC login for all routes and the `/api/mux` WebSocket |
 | `OIDC_ISSUER_URL` | - | OIDC issuer URL, used for discovery (e.g. `https://id.example.com`) |
 | `OIDC_CLIENT_ID` | - | OIDC client ID registered with your provider |
-| `OIDC_CLIENT_SECRET` | - | OIDC client secret. Not validated at startup; a missing or wrong secret surfaces as a failed login attempt, so test a login after changing it. |
+| `OIDC_CLIENT_SECRET` | - | OIDC client secret. A wrong secret only shows as a failed login, so test a login after changing it. A public client in Pocket ID has no secret: enter any text here. |
 | `OIDC_REDIRECT_URI` | - | Callback URL pointing at **this dashboard**, always ending in `/api/auth/callback` (e.g. `https://homelab.example.com/api/auth/callback`). This is not a URL on your OIDC provider. It must exactly match the callback URL registered in the provider. |
 | `SESSION_TTL_HOURS` | `8` | Session cookie lifetime |
 | `OIDC_ROLE_ADMIN` | `homelab-admins` | OIDC group claim that maps to the `admin` role |

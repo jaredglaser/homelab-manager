@@ -28,7 +28,7 @@ export function signInSettingProblems(): string[] {
   if (isAuthDisabled()) return [];
 
   const problems: string[] = [];
-  const missing = (['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'] as const).filter((name) => !serverEnv[name]);
+  const missing = (['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_REDIRECT_URI'] as const).filter((name) => !serverEnv[name]?.trim());
   if (missing.length > 0) problems.push(SETTING_PROBLEM_COPY.missingSignInSettings(missing));
 
   for (const name of ['OIDC_ISSUER_URL', 'OIDC_REDIRECT_URI'] as const) {

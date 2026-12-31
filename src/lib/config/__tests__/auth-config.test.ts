@@ -188,6 +188,7 @@ describe('signInSettingProblems', () => {
     }
     process.env.OIDC_ISSUER_URL = 'https://id.example.com';
     process.env.OIDC_CLIENT_ID = 'homelab-manager';
+    process.env.OIDC_CLIENT_SECRET = 'client-secret';
     process.env.OIDC_REDIRECT_URI = 'http://192.168.1.10:3000/api/auth/callback';
   });
 
@@ -203,6 +204,12 @@ describe('signInSettingProblems', () => {
     process.env.OIDC_CLIENT_ID = '';
     delete process.env.OIDC_REDIRECT_URI;
     expect(signInSettingProblems()).toEqual([SETTING_PROBLEM_COPY.missingSignInSettings(['OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'])]);
+  });
+
+  it.each([undefined, '', ' '])('names the client secret when it is %p, because every sign-in needs one', (secret) => {
+    delete process.env.OIDC_CLIENT_SECRET;
+    if (secret !== undefined) process.env.OIDC_CLIENT_SECRET = secret;
+    expect(signInSettingProblems()).toEqual([SETTING_PROBLEM_COPY.missingSignInSettings(['OIDC_CLIENT_SECRET'])]);
   });
 
   it.each(['OIDC_ISSUER_URL', 'OIDC_REDIRECT_URI'])('names %s when it has no http:// or https://', (name) => {
