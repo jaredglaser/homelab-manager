@@ -548,14 +548,15 @@ describe('tls-enroll', () => {
       expect(resolveTlsStartup(undefined, '/k.pem', allReadable).mode).toBe('fatal');
     });
 
-    it('falls back to restricted plain HTTP, naming the paths, when the certificate is unreadable', () => {
+    it('falls back to restricted plain HTTP, naming the settings and not their values, when the certificate is unreadable', () => {
       // There is no marker file: a host whose certificates were removed is
       // treated like a first boot, so the manager can re-enroll it.
       const decision = resolveTlsStartup('/c.pem', '/k.pem', nothingReadable);
       expect(decision.mode).toBe('http');
       if (decision.mode === 'http') {
         expect(decision.restricted).toBe(true);
-        expect(decision.warning).toContain("'/c.pem' / '/k.pem'");
+        expect(decision.warning).toMatch(/TLS_CERT_PATH.*TLS_KEY_PATH/);
+        expect(decision.warning).not.toMatch(/\/[ck]\.pem/);
         expect(decision.warning).toContain('enroll');
       }
     });

@@ -74,7 +74,12 @@ describe('loadMasterKeyring', () => {
     await expect(loadMasterKeyring()).rejects.toThrow(/32 bytes/);
   });
 
-
+  it.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v2'])('does not repeat a key entered as %s in the error', async (name) => {
+    process.env[name] = KEY_A;
+    const error = await loadMasterKeyring().catch((err: unknown) => err);
+    expect(Bun.inspect(error)).toContain(`Cannot read the file set in ${name} (ENOENT).`);
+    expect(Bun.inspect(error)).not.toContain(KEY_A);
+  });
 
   it('loads multiple keys and selects the lexicographically last KID as active', async () => {
     process.env.MASTER_KEY = KEY_A;       // KID "v1"

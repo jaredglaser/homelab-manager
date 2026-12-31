@@ -122,7 +122,7 @@ function collectKeySources(): KeySource[] {
       const kid = fileMatch[1];
       // Avoid re-registering "v1" if MASTER_KEY_FILE was already picked up above.
       if (kid !== LEGACY_KID || !legacy) {
-        sources.push({ name, isFile: true, kid, read: () => readFileSync(value.trim(), 'utf-8').trim() });
+        sources.push({ name, isFile: true, kid, read: () => readKeyFile(name, value.trim()) });
       }
       continue;
     }
@@ -145,13 +145,27 @@ function collectKeySources(): KeySource[] {
 function legacyKeySource(): KeySource | null {
   const filePath = serverEnv.MASTER_KEY_FILE;
   if (filePath) {
-    return { name: 'MASTER_KEY_FILE', isFile: true, kid: LEGACY_KID, read: () => readFileSync(filePath, 'utf-8').trim() };
+    return { name: 'MASTER_KEY_FILE', isFile: true, kid: LEGACY_KID, read: () => readKeyFile('MASTER_KEY_FILE', filePath) };
   }
   const fromEnv = serverEnv.MASTER_KEY?.trim();
   if (fromEnv) {
     return { name: 'MASTER_KEY', isFile: false, kid: LEGACY_KID, read: () => fromEnv };
   }
   return null;
+}
+
+/**
+ * Someone may enter the key itself where the path belongs. The error of `readFileSync` repeats the path, and errors
+ * end up in the log, so this one names only the setting and the error code.
+ */
+function readKeyFile(name: string, path: string): string {
+  try {
+    return readFileSync(path, 'utf-8').trim();
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown error';
+    // eslint-disable-next-line preserve-caught-error -- a cause is logged with the error, and this one repeats the path
+    throw new Error(`Cannot read the file set in ${name} (${code}).`);
+  }
 }
 
 function decodeRawKey(base64: string, kid: Kid): Uint8Array<ArrayBuffer> {

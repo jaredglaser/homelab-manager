@@ -68,6 +68,17 @@ async function loadKey(kid: string): Promise<CryptoKey> {
   );
 }
 
+/** Leaves the path out of the error, because someone may have entered the key itself there. */
+function readKeyFile(name: string, path: string): string {
+  try {
+    return readFileSync(path, 'utf-8').trim();
+  } catch (err) {
+    const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown error';
+    // eslint-disable-next-line preserve-caught-error -- a cause is logged with the error, and this one repeats the path
+    throw new Error(`Cannot read the file set in ${name} (${code}).`);
+  }
+}
+
 function readKeyBase64(kid: string): string {
   // MASTER_KEY_FILE_<KID> takes priority over MASTER_KEY_<KID>
   const fileSuffix = `MASTER_KEY_FILE_${kid}`;
@@ -77,7 +88,7 @@ function readKeyBase64(kid: string): string {
   if (kid === 'v1') {
     const legacyFile = process.env.MASTER_KEY_FILE;
     if (legacyFile && legacyFile.length > 0) {
-      return readFileSync(legacyFile, 'utf-8').trim();
+      return readKeyFile('MASTER_KEY_FILE', legacyFile);
     }
     const legacyKey = process.env.MASTER_KEY;
     if (legacyKey && legacyKey.trim().length > 0) {
@@ -87,7 +98,7 @@ function readKeyBase64(kid: string): string {
 
   const fileEnv = process.env[fileSuffix];
   if (fileEnv && fileEnv.length > 0) {
-    return readFileSync(fileEnv, 'utf-8').trim();
+    return readKeyFile(fileSuffix, fileEnv);
   }
 
   const keyEnv = process.env[keySuffix];

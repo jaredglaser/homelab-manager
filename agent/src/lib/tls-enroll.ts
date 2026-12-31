@@ -97,7 +97,7 @@ export function resolveTlsStartup(
     mode: 'http',
     restricted: true,
     warning:
-      `TLS certificate or key is missing or unreadable: '${certPath}' / '${keyPath}'. Serving HTTP so the manager can enroll a certificate, with the API restricted to the enrollment endpoints until one is enrolled.`,
+      'The file set in TLS_CERT_PATH or the one set in TLS_KEY_PATH is missing or unreadable. Serving HTTP so the manager can enroll a certificate, with the API restricted to the enrollment endpoints until one is enrolled.',
   };
 }
 
