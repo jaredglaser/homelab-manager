@@ -121,7 +121,7 @@ A ZFS node is its own kind of host, stored in `zfs_nodes` (address, port, user, 
 
 **Entities:** `zfs_stats.host` is the node name and `entity` is `pool/...` with `@group` segments, so two cluster nodes with a pool named `rpool` stay apart (`pve1/rpool`, `pve2/rpool` on the page). A node with no pools writes one `host` row per sample.
 
-**States:** each row carries the `state` zpool printed (`ONLINE`, `DEGRADED`, ...), and [`device-state.ts`](../src/lib/zfs/device-state.ts) turns it into the chip and the banner of the ZFS page. It comes from `zpool_influxdb`, except that only `zpool status` tells a suspended pool. Spares report `AVAIL` or `INUSE`, which show no chip. The rollups have no state, so history older than a day has none.
+**States:** each row carries the `state` zpool printed (`ONLINE`, `DEGRADED`, ...), and [`device-state.ts`](../src/lib/zfs/device-state.ts) turns it into the chip and the banner of the ZFS page. It comes from `zpool_influxdb`, except that only `zpool status` tells a suspended pool. Spares report `AVAIL` or `INUSE`, which show no chip. The rollups have no state column.
 
 ## Proxmox Data Model
 
