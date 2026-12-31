@@ -3,6 +3,7 @@ import {
   zAgentHealthCheckResponseFromAnyAgent,
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
+import { retry } from '@/lib/utils/backoff';
 import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
@@ -40,6 +41,8 @@ export type AgentHealthResult =
     };
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
+
+const HOST_ANSWER_RETRY_MS = 500;
 
 const MAX_UNHEALTHY_BODY_BYTES = 4096;
 
@@ -203,8 +206,14 @@ export async function checkAgentHealth(
   }
 }
 
+/** An error that only a server that was reached can cause, or a missing certificate, which stops the request before it is sent. */
+function isTlsProblem(err: unknown): boolean {
+  return isMissingPinError(err) || isTlsHandshakeError(err) || isCertificateRejectionError(err);
+}
+
 /**
- * Asks the host for any reply at all. An agent that reports itself unhealthy, a refused certificate and a missing one
+ * Asks the host for any reply at all, and keeps asking for 5 seconds, because an agent that restarts refuses connections
+ * for a moment. An agent that reports itself unhealthy, a refused certificate and a missing one
  * all count as answering, so the action goes on and fails with the message that names the real problem.
  */
 export async function hostAnswers(
@@ -213,14 +222,23 @@ export async function hostAnswers(
   caCertPem: string | null,
   fetchFn: typeof fetch = globalThis.fetch,
 ): Promise<boolean> {
+  const deadline = AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS);
   try {
-    await agentFetch(`${agentUrl}/health`, {
-      signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS),
+    await retry(() => agentFetch(`${agentUrl}/health`, {
+      signal: deadline,
       redirect: 'manual',
-    }, { caCertPem }, fetchFn);
+      // A firewall can silently drop an idle connection. A request that reused it would get no answer from a host that is on.
+      keepalive: false,
+    }, { caCertPem }, fetchFn), {
+      maxAttempts: Infinity,
+      baseMs: HOST_ANSWER_RETRY_MS,
+      capMs: HOST_ANSWER_RETRY_MS,
+      isRetryable: (err) => !deadline.aborted && !isTlsProblem(err),
+      signal: deadline,
+    });
     return true;
   } catch (err) {
-    return isMissingPinError(err) || isTlsHandshakeError(err) || isCertificateRejectionError(err);
+    return isTlsProblem(err);
   }
 }
 

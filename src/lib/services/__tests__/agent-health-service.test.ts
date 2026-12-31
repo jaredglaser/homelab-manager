@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, it, expect, mock, spyOn } from 'bun:test';
 import { checkAgentHealth, hostAnswers } from '../agent-health-service';
 
 // Use dependency injection (fetchFn parameter) instead of global fetch mock
@@ -285,26 +285,71 @@ describe('agent-health-service', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
-    it.each(['ConnectionRefused', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EHOSTUNREACH'])('finds no answer on %s', async (code) => {
-      expect(await hostAnswers(URL, PIN, failingWith(code))).toBe(false);
-    });
+    describe('with a limit that the test ends', () => {
+      let limit: AbortController;
+      let timeoutSpy: ReturnType<typeof spyOn<typeof AbortSignal, 'timeout'>>;
+      let sleepSpy: ReturnType<typeof spyOn<typeof globalThis, 'setTimeout'>>;
 
-    it('stops waiting after 5 seconds', async () => {
-      const limit = new AbortController();
-      const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
-      try {
+      beforeEach(() => {
+        limit = new AbortController();
+        timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+        sleepSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+          queueMicrotask(fn);
+          return 0;
+        }) as unknown as typeof setTimeout);
+      });
+
+      afterEach(() => {
+        timeoutSpy.mockRestore();
+        sleepSpy.mockRestore();
+      });
+
+      it.each(['ConnectionRefused', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EHOSTUNREACH'])(
+        'asks again after %s until the 5 seconds are over',
+        async (code) => {
+          let asked = 0;
+          const fetchFn = mock(() => {
+            asked++;
+            if (asked === 4) limit.abort();
+            return Promise.reject(Object.assign(new Error('fetch failed'), { code }));
+          }) as unknown as typeof fetch;
+
+          expect(await hostAnswers(URL, PIN, fetchFn)).toBe(false);
+          expect(timeoutSpy.mock.calls).toEqual([[5000]]);
+          expect(fetchFn).toHaveBeenCalledTimes(4);
+        },
+      );
+
+      it('finds an agent that comes back from a restart in that time', async () => {
+        let asked = 0;
+        const fetchFn = mock(() => {
+          asked++;
+          return asked < 3
+            ? Promise.reject(Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }))
+            : Promise.resolve(new Response(healthBody));
+        }) as unknown as typeof fetch;
+
+        expect(await hostAnswers(URL, PIN, fetchFn)).toBe(true);
+        expect(fetchFn).toHaveBeenCalledTimes(3);
+      });
+
+      it('gives up on a host that says nothing when the 5 seconds are over', async () => {
         const silent = mock((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
           init.signal?.addEventListener('abort', () => reject(new DOMException('The operation timed out.', 'TimeoutError')));
         })) as unknown as typeof fetch;
 
         const answer = hostAnswers(URL, PIN, silent);
-        expect(timeoutSpy).toHaveBeenCalledWith(5000);
         limit.abort();
 
         expect(await answer).toBe(false);
-      } finally {
-        timeoutSpy.mockRestore();
-      }
+        expect(silent).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('does not reuse an open connection', async () => {
+      const fetchFn = answering(healthBody, 200);
+      await hostAnswers(URL, PIN, fetchFn);
+      expect(fetchFn).toHaveBeenCalledWith(`${URL}/health`, expect.objectContaining({ keepalive: false }));
     });
   });
 
