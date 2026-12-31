@@ -54,6 +54,11 @@ function rowToSummary(row: ImageUpdateCheckRow): ImageUpdateSummary {
   };
 }
 
+/** The stored answer is about an image the containers no longer run, for example after a `docker compose pull` on the host. */
+function checkedOtherImage(row: ImageUpdateCheckRow, group: StackImageGroup): boolean {
+  return row.manifestDigest !== null && group.imageDigest !== null && row.manifestDigest !== group.imageDigest;
+}
+
 export async function getImageUpdateSummaries(stack: string, host: string): Promise<ImageUpdateSummary[]> {
   const containers = await loadStackContainers(stack, host);
   const groups = groupStackContainersByImage(containers);
@@ -84,7 +89,10 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
   // An image that did not come from a registry never uses its row, which may hold the check of another image with that name.
   const serveable = (group: StackImageGroup) => {
     const row = rowsByImage.get(group.image);
-    return row !== undefined && row.checkedAt.getTime() > freshCutoff && group.imageDigest !== NOT_FROM_REGISTRY;
+    return row !== undefined
+      && row.checkedAt.getTime() > freshCutoff
+      && group.imageDigest !== NOT_FROM_REGISTRY
+      && !checkedOtherImage(row, group);
   };
   const persistedGroups = groups.filter(serveable);
   const liveGroups = groups.filter((group) => !serveable(group));
@@ -119,7 +127,7 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
 
   // Write-through is best effort. A failed persist must not break the read.
   try {
-    for (const { summary, etag, digest } of results) {
+    for (const [index, { summary, etag, digest }] of results.entries()) {
       if (summary.notFromRegistry) {
         await checkRepo.delete(host, stack, summary.image);
       } else if (summary.error !== null) {
@@ -135,7 +143,7 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
           updateAvailable: summary.updateAvailable,
           sourceRepo: summary.sourceRepo,
           etag,
-          manifestDigest: digest,
+          manifestDigest: liveGroups[index].imageDigest ?? digest,
           checkedAt: now,
         });
       }

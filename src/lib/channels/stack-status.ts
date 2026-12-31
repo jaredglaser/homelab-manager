@@ -30,6 +30,7 @@ const zStackContainer = z.object({
   name: z.string(),
   status: z.string(),
   image: z.string(),
+  imageDigest: z.string().nullable().default(null),
   service: z.string().nullable(),
   ports: z.array(zStackContainerPort).default([]),
   mounts: z.array(zStackContainerMount).default([]),

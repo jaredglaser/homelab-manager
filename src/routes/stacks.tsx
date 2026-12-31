@@ -14,7 +14,7 @@ export const Route = createFileRoute('/stacks')({
 function StacksLayout() {
   const queryClient = useQueryClient()
   const { statusMap, deployVersion } = useStackStatus()
-  useImageUpdateRefetch()
+  useImageUpdateRefetch(statusMap)
 
   // Invalidate stacks list when a deploy completes (replaces 10s polling)
   useEffect(() => {
