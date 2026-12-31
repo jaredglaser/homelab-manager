@@ -10,7 +10,8 @@ import {
   createExpandedRowModel,
 } from '@tanstack/react-table';
 
-/** The layout keys a column may carry. A column with `minWidth` grows into free space; a metric column has a fixed `sizeFull` or `sizeCompact` width instead. */
+/** The layout keys a column may carry. A column with `minWidth` grows into free space. A metric column has a fixed
+ *  width instead: `sizeFull` with sparklines, `sizeCompact` without. */
 export interface DataTableColumnMeta {
   minWidth?: number;
   sizeCompact?: number;
