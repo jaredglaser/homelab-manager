@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import SparklineCell from '@/components/ui/datatable/SparklineCell';
+import { useSparklinesFit } from '@/components/ui/datatable/layout-context';
 import { abbreviateUnit } from '@/lib/utils/abbreviate-unit';
 
 
@@ -8,7 +9,7 @@ interface MetricCellProps {
   value: string;
   /** The unit (e.g., "%", "MiB/s", "Kbps") */
   unit: string;
-  /** Whether sparklines are visible */
+  /** Whether sparklines are turned on. They still show only in a table wide enough for them. */
   showSparklines: boolean;
   /** Whether to abbreviate unit labels */
   useAbbreviatedUnits: boolean;
@@ -38,6 +39,7 @@ export const MetricCell = memo(function MetricCell({
   hasDecimals = false,
   isStale = false,
 }: Readonly<MetricCellProps>) {
+  const sparklinesVisible = useSparklinesFit() && showSparklines;
 
   // Reserve minimum space to prevent layout shift on typical values,
   // but allow growth for larger numbers (e.g., 5+ digit ops/s)
@@ -52,14 +54,13 @@ export const MetricCell = memo(function MetricCell({
   const dataSparkline = sparklineData?.length && sparklineColor && sparklineKey
     ? <SparklineCell data={sparklineData} color={sparklineColor} seriesKey={sparklineKey} />
     : null;
-  const sparklineElement = showSparklines
+  const sparklineElement = sparklinesVisible
     ? sparkline ?? dataSparkline
     : null;
 
-  // Reserve space for sparkline when enabled (even if not passed) to keep columns aligned
-  // SparklineCanvas dimensions: width=60px, height=24px, hidden on smaller screens via lg:block
-  const sparklinePlaceholder = showSparklines && !sparklineElement ? (
-    <div className="hidden min-[1428px]:block shrink-0" style={{ width: 60, height: 24 }} />
+  // Rows without a sparkline leave the same space free, so their numbers line up with rows that have one
+  const sparklinePlaceholder = sparklinesVisible && !sparklineElement ? (
+    <div className="shrink-0" style={{ width: 60, height: 24 }} />
   ) : null;
 
   const staleClass = isStale ? 'opacity-50 saturate-50' : '';

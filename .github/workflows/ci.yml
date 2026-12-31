@@ -440,7 +440,7 @@ jobs:
           persist-credentials: false
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -545,6 +545,7 @@ jobs:
           # agent line: the minor line pre-1.0 (a 0.x minor may break the protocol), the major line after.
           build-args: |
             VITE_AGENT_IMAGE_TAG=${{ steps.agent-channel.outputs.tag }}
+            VITE_GUIDE_REF=${{ github.ref_name }}
           tags: ${{ steps.meta-web.outputs.tags }}
           labels: ${{ steps.meta-web.outputs.labels }}
           cache-from: type=gha
@@ -634,7 +635,7 @@ jobs:
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: .output/public
           # Must stay per-attempt and match the deploy step: deploy-pages requires exactly one match.

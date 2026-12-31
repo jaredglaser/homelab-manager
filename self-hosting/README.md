@@ -316,7 +316,93 @@ Then select **I ran it, connect**. The dashboard reads the host key without logg
 
 **When a node's host key changes**, the app reads nothing from it and the node shows a notice on the Hosts and ZFS pages. It retries every 5 minutes, so a node that comes back with the confirmed key collects again on its own. If you reinstalled the node, run the setup script again (its last line prints the new fingerprint) and select **Confirm new key** on the node's row. If you did not, something may be impersonating the node: do not confirm.
 
-**Remove a node** from its row. Collection stops at once and its stored history is kept. To revoke the key on the node, run `userdel hlm` there.
+**Remove a node** from its row. Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal. The dialog shows the same ones, and keeps them on screen after the removal until you close it:
+
+```sh
+sh <<'HLM_REMOVE'
+{
+# homelab-manager: removes what the setup script installed. Run as root.
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+[ "$(id -u)" -eq 0 ] ||
+  fail 'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on'\
+' Ubuntu), then paste it again.'
+case "$(getent passwd hlm)" in
+  ''|*:/usr/local/libexec/homelab-manager/zfs-read) ;;
+  *) fail 'The user hlm does not have the shell the setup script gives it, so nothing was removed.
+If hlm belongs to something else, leave it. If its shell was changed after the setup, run:
+    usermod --shell /usr/local/libexec/homelab-manager/zfs-read hlm
+Then paste this again.' ;;
+esac
+
+# Deletes a file, and one a stopped setup left beside it, only if it holds the setup script's text.
+remove_ours() {
+  for file in "$1" "$1.new"; do
+    if grep -qsF "$2" "$file"; then rm -f "$file"; fi
+  done
+}
+
+# The key goes first, so the app cannot connect again.
+remove_ours /var/lib/hlm/.ssh/authorized_keys \
+  'command="/usr/local/libexec/homelab-manager/zfs-read"'
+
+# End the app's login session, then delete the user. No other process is ended.
+if getent passwd hlm >/dev/null; then
+  loginctl terminate-user hlm 2>/dev/null || true
+fi
+tries=0
+while getent passwd hlm >/dev/null; do
+  code=0
+  why=$(userdel hlm 2>&1) || code=$?
+  [ "$code" -ne 0 ] || break
+  if [ "$code" -ne 8 ]; then
+    echo "$why" >&2
+    fail 'The user hlm was not deleted, for the reason above. Fix it, then paste this again.'
+  fi
+  tries=$((tries + 1))
+  if [ "$tries" -ge 22 ]; then
+    echo "$why" >&2
+    fail 'A process still uses hlm, so the user was not deleted. It may be a read of a pool that'\
+' hangs, so check zpool status. Once the process has ended, paste this again.'
+  fi
+  sleep 1
+done
+
+remove_ours /etc/ssh/sshd_config.d/homelab-manager-hlm.conf 'Installed by homelab-manager.'
+remove_ours /usr/local/libexec/homelab-manager/zfs-read 'Installed by homelab-manager.'
+rmdir /usr/local/libexec/homelab-manager /var/lib/hlm/.ssh /var/lib/hlm 2>/dev/null || true
+for path in /usr/local/libexec/homelab-manager /var/lib/hlm \
+  /etc/ssh/sshd_config.d/homelab-manager-hlm.conf; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    echo "$path was left, because it is in use or its content is not from the setup script." >&2
+  fi
+done
+
+# A stopped sshd reads its settings when it starts, so only a running one is reloaded.
+reload_sshd() {
+  for unit in ssh sshd; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      sshd -t && systemctl reload "$unit"
+      return
+    fi
+  done
+  echo 'If sshd is running, reload it to drop the hlm settings.' >&2
+}
+reload_sshd ||
+  fail 'The hlm user and its files were removed, but sshd was not reloaded, for the reason above.'\
+' Fix it, then reload sshd.'
+
+echo "The app's access was removed from this node."
+} </dev/null
+HLM_REMOVE
+```
+
+They delete the key, end the app's open connection, and remove the `hlm` user, the dispatcher and the sshd settings file, then reload sshd. Other SSH connections and processes in containers are left alone. They change nothing if the `hlm` user is not the one the setup script created, and they leave and name what the script did not write. `/usr/local/libexec` stays too, even when it is empty. If a step cannot be done safely, they stop and say what to do.
 
 ### Proxmox VE Monitoring
 
@@ -649,7 +735,7 @@ If provisioning reports that the agent did not serve the new certificate over HT
 
 **ZFS node shows no pools**
 - Check that the node's host key is confirmed and that its notice on the Hosts page does not name a problem.
-- "refused the app's key": run the setup script on the node again. Running it again is safe and replaces the key line.
+- "refused the app's key": run the setup script on the node, then press **Check** on its row on the Hosts page. Without that, the app tries again by itself every 5 minutes. Running the script again is safe and replaces the key line.
 - "missing zpool_influxdb": update `zfsutils-linux`. The dispatcher looks for it at `/bin/zpool_influxdb` and `/usr/lib/zfs-linux/zpool_influxdb`.
 - "stopped answering ZFS reads": a pool may be suspended or a disk hanging. Check `zpool status` on the node. The worker keeps the session and waits for the answer, writing no samples until it arrives.
 

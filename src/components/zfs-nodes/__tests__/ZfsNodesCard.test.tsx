@@ -5,8 +5,9 @@ import { VIEWER_DENIED_COPY } from '@/hooks/useAuth'
 import { findOpenTooltip, seedSession } from '@/lib/test/session'
 import { withSlowFade } from '@/lib/test/slow-fade'
 import { setupUser } from '@/lib/test/user-event'
-import type { ZfsNodeSummary } from '@/lib/zfs/node-state'
+import type { ZfsNodeSummary, ZfsNoticePlace } from '@/lib/zfs/node-state'
 import { connectedMessage, formatNoticeTime, hostKeyConfirmPrompt, hostKeyWhereToFind, setupScriptIntro, zfsNodeNotice } from '@/lib/zfs/node-state'
+import { buildRemovalCommands } from '@/lib/zfs/node-setup-script'
 import { WRAP_LINES_LABEL } from '@/components/shared/CodeBlock'
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom'
 import { zfsNodeFormSchema, type ZfsNodeFormValues } from '@/data/zfs/schemas'
@@ -21,8 +22,8 @@ const NODE_REMOVED = 'This node was removed. Close this window and add it again.
 const UNREACHABLE = noticeText({ name: 'pve1', port: 22, state: 'unreachable', lastSuccessAt: null })
 const CHECK_FAILED = "Couldn't check the node. Reload the page and try again."
 
-function noticeText(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>): string {
-  const notice = zfsNodeNotice(node, (ms) => formatNoticeTime(ms, DEFAULT_SETTINGS.general.use12HourTime))
+function noticeText(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>, place: ZfsNoticePlace = 'hosts-row'): string {
+  const notice = zfsNodeNotice(node, (ms) => formatNoticeTime(ms, DEFAULT_SETTINGS.general.use12HourTime), place)
   return (notice ?? '').replaceAll('`', '')
 }
 
@@ -257,7 +258,7 @@ describe('ZfsNodesCard', () => {
     await user.click(screen.getByText('Next'))
     await user.click(await screen.findByText('I ran it, connect'))
     await user.click(await screen.findByText('Confirm'))
-    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }))
+    expect((await screen.findByTestId('zfs-node-verify-failure')).textContent).toBe(noticeText({ name: 'pve1', port: 22, state: failure, lastSuccessAt: null }, 'dialog'))
   })
 
   it('goes Back from a failed connect to the same setup script, and offers no Back on a node opened from its row', async () => {
@@ -408,14 +409,36 @@ describe('ZfsNodesCard', () => {
     }
   })
 
-  it('checks a node again and shows the result on its row', async () => {
-    nodes = [makeNode({ state: 'unreachable' })]
-    verifyResult = { ok: false, failure: 'unreachable', fingerprint: null }
+  it.each([
+    ['the same failure, with last data', 'unreachable', lastData],
+    ['the same failure, with no data yet', 'unreachable', null],
+    ['a new failure, with last data', 'key_refused', lastData],
+  ] as const)('shows a failed Check as the one line of the row: %s', async (_label, failure, lastSuccessAt) => {
+    nodes = [makeNode({ state: 'unreachable', lastSuccessAt })]
+    verifyResult = { ok: false, failure, fingerprint: null }
     await renderCard()
     const user = setupUser()
-    await user.click(await screen.findByLabelText('Check pve1 again'))
+    expect((await screen.findByTestId('zfs-node-notice-pve1')).textContent).toBe(noticeText(nodes[0]))
+    await user.click(screen.getByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(row).findByRole('status')).textContent).toBe(noticeText(makeNode({ state: failure, lastSuccessAt })))
+    expect(screen.queryByTestId('zfs-node-notice-pve1')).toBeNull()
+  })
+
+  it('shows the result of a second Check in place of the first', async () => {
+    nodes = [makeNode({ state: 'unreachable' })]
+    await renderCard()
+    const user = setupUser()
+    const statusText = () => within(screen.getByTestId('zfs-node-row-pve1')).getByRole('status').textContent
+    await screen.findByText('Unreachable')
+    for (const failure of ['unreachable', 'key_refused'] as const) {
+      verifyResult = { ok: false, failure, fingerprint: null }
+      await user.click(screen.getByLabelText('Check pve1 again'))
+      await waitFor(() => expect(statusText()).toBe(noticeText(makeNode({ state: failure }))))
+    }
+    verifyResult = { ok: true, pools: ['tank'] }
+    await user.click(screen.getByLabelText('Check pve1 again'))
+    await waitFor(() => expect(statusText()).toBe(connectedMessage('pve1', ['tank'])))
   })
 
   it('opens empty again after a node was added, and ends the connect step with Done alone', async () => {
@@ -463,14 +486,14 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Check pve1 again'))
     const row = screen.getByTestId('zfs-node-row-pve1')
-    expect((await within(row).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(row).findByRole('status')).textContent).toBe(noticeText(makeNode({ state: 'unreachable' })))
 
     const rowText = () => screen.getByTestId('zfs-node-row-pve1').textContent
     const statusLine = () => within(screen.getByTestId('zfs-node-row-pve1')).queryByRole('status')
 
     await waitFor(() => expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2))
     await poll()
-    expect(statusLine()?.textContent).toBe(UNREACHABLE)
+    expect(statusLine()?.textContent).toBe(noticeText(makeNode({ state: 'unreachable' })))
 
     nodes = [makeNode({ state: 'ok' })]
     await poll()
@@ -527,7 +550,7 @@ describe('ZfsNodesCard', () => {
     hanging.add('listZfsNodes')
     const user = setupUser()
     await user.click(check)
-    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(UNREACHABLE)
+    expect((await within(screen.getByTestId('zfs-node-row-pve1')).findByRole('status')).textContent).toBe(noticeText(nodes[0]))
     await waitFor(() => expect((screen.getByLabelText('Check pve1 again') as HTMLButtonElement).disabled).toBe(false))
     expect(calls.filter((call) => call.fn === 'listZfsNodes')).toHaveLength(2)
   })
@@ -576,12 +599,33 @@ describe('ZfsNodesCard', () => {
     const user = setupUser()
     await user.click(await screen.findByLabelText('Remove pve1'))
     expect(screen.getByRole('alertdialog', { name: 'Remove ZFS node' })).toBeDefined()
-    const description = screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === "Remove pve1? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run userdel hlm there.")
-    expect(within(description).getByText('userdel hlm').tagName).toBe('CODE')
-    expect(within(description).getByLabelText('Copy userdel hlm')).toBeDefined()
+    expect(screen.getByText("Remove pve1? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:")).toBeDefined()
+    expect(screen.getByTestId('zfs-removal-commands').textContent).toBe(buildRemovalCommands())
+    const writeText = mock(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, writable: true, configurable: true })
+    await user.click(screen.getByRole('button', { name: 'Copy removal commands' }))
+    expect(writeText).toHaveBeenCalledWith(buildRemovalCommands())
     await user.click(screen.getByText('Remove'))
     await waitFor(() => expect(calls.some((call) => call.fn === 'removeZfsNode')).toBe(true))
     expect(calls.find((call) => call.fn === 'removeZfsNode')?.data).toEqual({ id: 1 })
+  })
+
+  it('keeps the removal commands on screen after the node is gone, until Close', async () => {
+    nodes = [makeNode()]
+    await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByLabelText('Remove pve1'))
+    nodes = []
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText("pve1 was removed. To remove the app's access from the node as well, run these commands there as root:")).toBeDefined()
+    await screen.findByText('No ZFS nodes yet. Add one to read its pools over SSH.')
+    expect(screen.getByTestId('zfs-removal-commands').textContent).toBe(buildRemovalCommands())
+    expect(within(screen.getByRole('alertdialog')).queryByRole('button', { name: 'Cancel' })).toBeNull()
+    const close = screen.getByRole('button', { name: 'Close' })
+    expect(document.activeElement).toBe(close)
+    await user.click(close)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(calls.filter((call) => call.fn === 'removeZfsNode')).toHaveLength(1)
   })
 
   it('lets a viewer read the nodes but not add, confirm or remove them', async () => {
@@ -653,7 +697,7 @@ describe('ZfsNodesCard', () => {
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(CHECK_FAILED, 'error'))
   })
 
-  it('keeps the remove dialog open with the failure, clears it for another node, and closes once a try works', async () => {
+  it('keeps the remove dialog open with the failure, clears it for another node, and asks anew after a try worked', async () => {
     failing.add('removeZfsNode')
     nodes = [makeNode(), makeNode({ id: 2, name: 'pve2' })]
     await renderCard()
@@ -672,7 +716,10 @@ describe('ZfsNodesCard', () => {
     await within(screen.getByRole('alertdialog')).findByRole('alert')
     failing.clear()
     await remove()
+    await user.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    await user.click(screen.getByLabelText('Remove pve1'))
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeDefined()
     expect(showToast).not.toHaveBeenCalled()
   })
 
