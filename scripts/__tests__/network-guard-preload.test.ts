@@ -5,8 +5,9 @@ const root = join(import.meta.dir, '..', '..');
 const fixtures = join(import.meta.dir, 'fixtures');
 
 async function runFixture(cwd: string, fixture: string) {
-  const proc = Bun.spawn([process.execPath, 'test', '--isolate', join(fixtures, fixture)], {
+  const proc = Bun.spawn([process.execPath, '--no-env-file', 'test', '--isolate', join(fixtures, fixture)], {
     cwd,
+    env: { PATH: process.env.PATH },
     stdout: 'pipe',
     stderr: 'pipe',
   });

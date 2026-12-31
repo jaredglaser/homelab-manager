@@ -7,6 +7,10 @@ export const UNREADABLE_AGENT_ACTION_REPLY_MESSAGE =
 export const BROKEN_AGENT_ACTION_CONNECTION_MESSAGE =
   'The connection to the agent broke before it answered, so the action may or may not have run. Check the container or stack before trying again.';
 
+export function hostNotAnsweringMessage(hostName: string): string {
+  return `${hostName} is not answering, so nothing was started. Check that it is on, then try again.`;
+}
+
 /** One wording for every site that can find no keypair for a host: the keypair dialog and remove-and-re-add are the only fixes. */
 export function missingAgentKeypairMessage(hostName: string): string {
   return `The manager has no keypair for host "${hostName}", so it cannot sign requests to it. `

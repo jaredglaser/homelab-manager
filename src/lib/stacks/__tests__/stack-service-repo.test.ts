@@ -6,6 +6,7 @@ import type { DeployRecord } from '@/lib/deploy/types';
 import type { DeployPipeline } from '@/lib/deploy/pipeline';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { StackManifest } from '@/lib/git/manifest';
+import * as agentHealth from '@/lib/services/agent-health-service';
 import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
@@ -180,7 +181,10 @@ describe('stack-service repo-backed operations', () => {
     }));
   }
 
+  let hostAnswersSpy: Mock<typeof agentHealth.hostAnswers>;
+
   beforeEach(async () => {
+    hostAnswersSpy = spyOn(agentHealth, 'hostAnswers').mockResolvedValue(true);
     latestDeploys = [];
     deployHistory = [];
     latestDeploysError = null;
@@ -209,6 +213,7 @@ describe('stack-service repo-backed operations', () => {
   });
 
   afterEach(() => {
+    hostAnswersSpy.mockRestore();
     loadGitConfigSpy.mockRestore();
     rmSync(testDir, { recursive: true, force: true });
   });

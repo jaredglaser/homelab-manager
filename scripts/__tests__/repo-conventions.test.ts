@@ -20,6 +20,13 @@ function misplacedTests(files: string[], source: (path: string) => string): stri
     ]);
 }
 
+const STARTS_BUN_WITH_DOT_ENV =
+  /(?:[[(]\s*process\.execPath|\b(?:spawn(?:Sync)?|execFile(?:Sync)?)\(\s*\[?\s*['"]bun['"]|\bcmd:\s*\[\s*['"]bun['"])\s*,(?!\s*\[?\s*['"]--no-env-file['"])/;
+
+function testsStartingBunWithDotEnv(files: string[], source: (path: string) => string): string[] {
+  return files.filter((path) => BUN_TEST_FILE.test(path) && STARTS_BUN_WITH_DOT_ENV.test(source(path)));
+}
+
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const KEPT_FOLDERS = new Set(['__tests__', '__snapshots__']);
 
@@ -151,6 +158,37 @@ describe('test layout', () => {
     expect(misplacedTests(Object.keys(sources), (path) => sources[path])).toEqual([
       'src/lib/foo.test.ts is not in a __tests__ folder',
       'src/lib/__tests__/bar.test.tsx does not import bun:test',
+    ]);
+  });
+});
+
+describe('Bun processes started by tests', () => {
+  test('none of them loads the .env of the checkout', () => {
+    expect(
+      testsStartingBunWithDotEnv(ON_DISK, read),
+      "Bun loads .env by itself, so the process could change the developer's database. Pass '--no-env-file' as the first argument, and an env with only what the process needs",
+    ).toEqual([]);
+  });
+
+  test('names a test that starts Bun without the flag', () => {
+    // Filled in below, because written out they would make this file fail the test above.
+    const [execPath, byName] = ['process.execPath', "'bun'"];
+    const sources: Record<string, string> = {
+      'scripts/__tests__/exec-path.test.ts': `Bun.spawnSync([${execPath}, script], { env });`,
+      'scripts/__tests__/by-name.test.ts': `spawn([${byName}, 'test']);`,
+      'scripts/__tests__/node-style.test.ts': `spawnSync(${execPath}, [script]);`,
+      'scripts/__tests__/node-style-by-name.test.ts': `spawnSync(${byName}, [script]);`,
+      'scripts/__tests__/cmd-option.test.ts': `Bun.spawn({ cmd: [${byName}, script] });`,
+      'scripts/__tests__/node-style-with-flag.test.ts': `spawnSync(${execPath}, ['--no-env-file', script], { env });`,
+      'scripts/__tests__/with-flag.test.ts': `Bun.spawn([${execPath}, '--no-env-file', script], { env });`,
+      'scripts/__tests__/not-started.test.ts': "expect(cmd).toEqual(['bun', 'src/handover.ts']);",
+    };
+    expect(testsStartingBunWithDotEnv(Object.keys(sources), (path) => sources[path])).toEqual([
+      'scripts/__tests__/exec-path.test.ts',
+      'scripts/__tests__/by-name.test.ts',
+      'scripts/__tests__/node-style.test.ts',
+      'scripts/__tests__/node-style-by-name.test.ts',
+      'scripts/__tests__/cmd-option.test.ts',
     ]);
   });
 });
