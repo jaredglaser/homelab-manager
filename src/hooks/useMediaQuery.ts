@@ -49,8 +49,8 @@ export function useIsSideways(): boolean {
 }
 
 /**
- * True where the header's tab bar does not fit and collapses into the drawer: below the `md` breakpoint,
- * and on a phone held sideways, where the notch takes up to 124 px of the width.
+ * True where the header's tab bar does not fit and collapses into the drawer: below
+ * `NAV_BREAKPOINT`, and on a phone held sideways, where the notch takes up to 124 px of the width.
  */
 export function useIsCompactNav(): boolean {
   return useMediaQuery(`(max-width: ${NAV_BREAKPOINT - 1}px), (width < 64rem) and (height < 30rem)`);

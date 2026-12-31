@@ -180,6 +180,20 @@ test('the page keeps clear of the notch and the home bar', async ({ page }) => {
   expect(Math.max(...headerButtons.map((box) => box.right))).toBeLessThanOrEqual(844 - 47);
 });
 
+for (const [width, navigation] of [[820, 'the menu button'], [896, 'tabs']] as const) {
+  test(`the header fits with ${navigation} at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1180 });
+    await overrideServerFn(page, 'getSession', { id: 7, email: 'admin@example.com', name: 'admin', role: 'admin' });
+    await page.goto('/stacks/plex');
+    await expect(page.getByRole('button', { name: 'Open navigation menu' })).toHaveCount(navigation === 'tabs' ? 0 : 1);
+    await expect(page.locator('header button')).toHaveCount(navigation === 'tabs' ? 2 : 3);
+    const [header] = await boxes(page.getByRole('navigation', { name: 'Main navigation' }));
+    const buttons = await boxes(page.locator('header button'));
+    expect(header.right).toBeLessThanOrEqual(width);
+    expect(Math.max(...buttons.map((box) => box.right))).toBeLessThanOrEqual(header.right);
+  });
+}
+
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
