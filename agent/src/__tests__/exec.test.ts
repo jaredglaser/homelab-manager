@@ -281,7 +281,7 @@ describe('startExecRawTcp', () => {
     expect(initialBytes.toString()).toBe('hello-payload');
   });
 
-  test('rejects on non-101 response', async () => {
+  test('rejects with the status of a non-101 response', async () => {
     const fakeSocket = makeFakeSocket();
     const connectFn = mock(() => fakeSocket as unknown as net.Socket);
 
@@ -290,7 +290,7 @@ describe('startExecRawTcp', () => {
     fakeSocket.emit('connect');
     fakeSocket.emit('data', Buffer.from('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n'));
 
-    await expect(promise).rejects.toThrow(/404/);
+    await expect(promise).rejects.toMatchObject({ statusCode: 404 });
   });
 
   test('rejects when server closes connection before sending 101', async () => {
@@ -689,15 +689,18 @@ describe('handleExecSocket', () => {
     expect(ws.send).not.toHaveBeenCalled();
   });
 
-  test('closes ws with 1011 when startStream rejects', async () => {
+  test.each([
+    ['connection refused', new Error('connection refused'), EXEC_CLOSE_REASON.startFailed],
+    ['the container stopped after the check', dockerError(409, 'Conflict'), EXEC_CLOSE_REASON.containerNotRunning],
+  ])('closes ws with 1011 when startStream rejects: %s', async (_case, error, reason) => {
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
     const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
-    const failingStartStream = mock(async () => { throw new Error('connection refused'); });
+    const failingStartStream = mock(async () => { throw error; });
 
     await handleExecSocket(mockDocker as any, 'docker', 2375, 'container1', mockWs as any, failingStartStream);
 
-    expect(mockWs.close).toHaveBeenCalledWith(1011, EXEC_CLOSE_REASON.startFailed);
+    expect(mockWs.close).toHaveBeenCalledWith(1011, reason);
   });
 
   test('destroys exec socket and returns early when ws.send throws on shell announcement', async () => {

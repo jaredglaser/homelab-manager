@@ -119,7 +119,8 @@ export async function startExecRawTcp(
       }
       const status = Number(match[1]);
       if (status !== 101) {
-        onError(new Error(`Expected 101 Switching Protocols, got ${status}: ${headerStr}`));
+        const error = new Error(`Expected 101 Switching Protocols, got ${status}: ${headerStr}`);
+        onError(Object.assign(error, { statusCode: status }));
         return;
       }
       resolved = true;
