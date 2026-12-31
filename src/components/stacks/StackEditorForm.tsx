@@ -54,10 +54,16 @@ function findActiveDeploy(records: StackDeployRecord[] | undefined, host: string
   return null
 }
 
-type ConfirmableDeployAction = { action: 'deploy' | 'update'; forceRecreate?: boolean }
 type DeployMutationParams = { action: 'deploy' | 'teardown' | 'update'; forceRecreate?: boolean }
 
-function getUnsavedChangesConfirmCopy({ action, forceRecreate }: ConfirmableDeployAction) {
+function getConfirmCopy({ action, forceRecreate }: DeployMutationParams, { name, host }: StackDetail) {
+  if (action === 'teardown') {
+    return {
+      title: `Tear down ${name}?`,
+      description: `This stops and removes the containers of this stack on ${host}. The compose file, the secrets and named volumes stay. Deploy brings the stack back.`,
+      confirmLabel: 'Teardown',
+    }
+  }
   if (forceRecreate) {
     return {
       title: 'Recreate with unsaved changes?',
@@ -125,7 +131,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const [panel, setPanel] = useState<Panel>('compose')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
-  const [pendingConfirmAction, setPendingConfirmAction] = useState<ConfirmableDeployAction | null>(null)
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<DeployMutationParams | null>(null)
   // Set (with a timestamp) when a pre-update check finds the verdict moved; the
   // confirming click consumes it to dispatch instead of re-running the check.
   // Timestamped so an abandoned confirmation cannot silently dispatch a much
@@ -339,13 +345,14 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
       if (pendingConfirmAction.action === 'update') {
         runUpdateCheckGate()
       } else {
+        skipUpdateCheckRef.current = null
         deployMutation.mutate(pendingConfirmAction)
       }
     }
     setPendingConfirmAction(null)
   }
 
-  const confirmDialogCopy = getUnsavedChangesConfirmCopy(pendingConfirmAction ?? { action: 'deploy' })
+  const confirmDialogCopy = getConfirmCopy(pendingConfirmAction ?? { action: 'deploy' }, detail)
 
   const deleteMutation = useMutation({
     mutationFn: (teardown: boolean) =>
@@ -443,14 +450,16 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
     <FormProvider {...form}>
       <div className="flex flex-col h-full">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3">
-          <div className="flex items-center gap-3">
-            <h2 className="text-xl">{stackName}</h2>
-            <span className="text-xs opacity-50">{detail.host}</span>
-            <span className="text-xs opacity-50">&middot;</span>
-            <span className="text-xs opacity-50">
-              {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
-            </span>
+        <div className="flex items-center justify-between gap-3 pb-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+            <h2 className="text-xl truncate">{stackName}</h2>
+            <div className="flex min-w-0 items-center gap-3 text-xs opacity-50">
+              <span className="truncate">{detail.host}</span>
+              <span>&middot;</span>
+              <span className="whitespace-nowrap">
+                {detail.deployMode === 'auto' ? 'Auto Deploy' : 'Manual Deploy'}
+              </span>
+            </div>
           </div>
           <Button
             requires="write"
@@ -472,21 +481,21 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         )}
 
         {/* Tab bar */}
-        <div className="flex items-center gap-3 border-b border-border">
-          <Tabs value={panel} onValueChange={(value) => setPanel(value as Panel)}>
-            <TabsList>
-              <TabsTrigger value="compose" className="py-2">
+        <div className="border-b border-border">
+          <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
+            <TabsList className="max-sm:*:ring-inset">
+              <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
                 Compose{composeDirty && <TabDirtyDot />}
               </TabsTrigger>
               <RoleGate requires="write" deniedReason={SECRETS_DENIED_COPY}>
                 {(blocked) => (
-                  <TabsTrigger value="secrets" className="py-2" disabled={blocked}>
+                  <TabsTrigger value="secrets" className="py-2 max-sm:px-1.5" disabled={blocked}>
                     Secrets{secretsDirty && <TabDirtyDot />}
                   </TabsTrigger>
                 )}
               </RoleGate>
-              <TabsTrigger value="containers" className="py-2">Containers</TabsTrigger>
-              <TabsTrigger value="deploys" className="py-2">Deploys</TabsTrigger>
+              <TabsTrigger value="containers" className="py-2 max-sm:px-1.5">Containers</TabsTrigger>
+              <TabsTrigger value="deploys" className="py-2 max-sm:px-1.5">Deploys</TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
@@ -544,11 +553,11 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         </div>
 
         {/* Sticky Action Bar */}
-        <div className="shrink-0 border-t border-border bg-background px-1 py-3">
+        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1">
           <StackActionBar
             onDeploy={handleDeploy}
             onUpdate={handleUpdate}
-            onTeardown={() => deployMutation.mutate({ action: 'teardown' })}
+            onTeardown={() => setPendingConfirmAction({ action: 'teardown' })}
             onDelete={() => setDeleteDialogOpen(true)}
             isDeploying={deployMutation.isPending}
             activeDeploy={activeDeploy}
