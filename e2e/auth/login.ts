@@ -31,7 +31,7 @@ function apiKey(): string {
 
 async function mintOneTimeToken(oidc: OidcInfo, who: LaneUser): Promise<string> {
   const res = await fetch(
-    `${oidc.issuerUrl}/api/users/${oidc.users[who].userId}/one-time-access-token`,
+    `${oidc.issuerUrl}/api/admin/users/${oidc.users[who].userId}/one-time-access-token`,
     {
       method: 'POST',
       headers: { 'X-API-Key': apiKey(), 'Content-Type': 'application/json' },
@@ -51,10 +51,12 @@ async function runOidcLogin(
   const oidc = readOidc();
   const token = await mintOneTimeToken(oidc, who);
 
-  // /lc redirects to a page that POSTs the token, and moving on before that POST lands races the OIDC interaction into an error.
-  const tokenPosted = page.waitForResponse((r) => r.url().includes('/api/one-time-access-token/'));
   await page.goto(`${oidc.issuerUrl}/lc/${token}`);
-  await tokenPosted;
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  // Without this answer, Pocket ID can sign the user out again right after the first sign-in to the app.
+  const kept = page.waitForResponse((r) => r.url().endsWith('/api/sessions/current/remember'));
+  await page.getByRole('button', { name: 'Stay signed in', exact: true }).click();
+  await kept;
 
   const callbackPromise = page.waitForResponse((r) => r.url().includes('/api/auth/callback'));
   await page.goto(`${baseURL}/api/auth/login`);

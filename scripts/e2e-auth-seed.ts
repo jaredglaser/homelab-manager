@@ -23,7 +23,7 @@ if (!API_KEY) {
   process.exit(1);
 }
 
-const api = `${POCKET_ID_URL}/api`;
+const api = `${POCKET_ID_URL}/api/admin`;
 const headers = { 'X-API-Key': API_KEY, 'Content-Type': 'application/json' };
 
 async function req<T = null>(method: string, path: string, body?: unknown): Promise<T> {
@@ -97,13 +97,13 @@ async function ensureClient(): Promise<string> {
     logoutCallbackURLs: LOGOUT_URLS,
     isPublic: false,
   };
-  const exists = rows(await req<Listing>('GET', '/oidc/clients')).some((c) => c.id === CLIENT_ID);
+  const exists = rows(await req<Listing>('GET', '/clients')).some((c) => c.id === CLIENT_ID);
   if (exists) {
-    await req('PUT', `/oidc/clients/${CLIENT_ID}`, payload);
+    await req('PUT', `/clients/${CLIENT_ID}`, payload);
   } else {
-    await req('POST', '/oidc/clients', { id: CLIENT_ID, ...payload });
+    await req('POST', '/clients', { id: CLIENT_ID, ...payload });
   }
-  return (await req<{ secret: string }>('POST', `/oidc/clients/${CLIENT_ID}/secrets`, {})).secret;
+  return (await req<{ secret: string }>('POST', `/clients/${CLIENT_ID}/secrets`, {})).secret;
 }
 
 await waitForHealth();

@@ -90,9 +90,10 @@ The worker never connects to Docker directly. It gets the stats from the agent, 
 To sign in:
 
 1. Open the file `data/dev-oidc-logins.txt` (see [Output files](dev-oidc.md#output-files)), and open the `dev-admin` link from it in your browser.
-2. Pocket ID offers to set up a passkey. Press **Skip for now** and confirm.
-3. Open http://localhost:3000 and press **Sign in**.
-4. Allow Pocket ID to share your data with the app.
+2. Press **Sign in**. Pocket ID asks if you want to stay signed in. Either answer works here.
+3. Pocket ID offers to add a passkey. Press **Skip for now**, and again in the dialog that opens.
+4. Open http://localhost:3000 and press **Sign in**.
+5. Allow Pocket ID to share your data with the app.
 
 Each link works only once. To get new links, run `bun run dev:local:seed`.
 
@@ -183,6 +184,8 @@ bun run dev:local:logs:agent   # Agent logs only
 bun run dev:local:logs:db      # Postgres logs only
 bun run dev:local:logs:pocketid # Pocket ID logs only
 ```
+
+If you set this up when it still used Pocket ID 2, see [Updating from Pocket ID 2](dev-oidc.md#updating-from-pocket-id-2).
 
 ### Rotating the Dev Agent Keypair
 

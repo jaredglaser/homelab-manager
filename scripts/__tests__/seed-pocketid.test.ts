@@ -23,9 +23,10 @@ beforeEach(async () => {
   pocketId = createServer((request, response) => {
     const route = `${request.method} ${request.url}`;
     let body: object = { id: 'some-id', data: [] };
-    if (route === 'GET /api/oidc/clients' && clientExists) body = { data: [{ id: 'homelab-manager-dev' }] };
-    if (route === 'POST /api/oidc/clients') clientExists = true;
-    if (route === 'GET /api/oidc/clients/homelab-manager-dev') body = { credentials: { secrets: knownSecrets } };
+    if (!request.url?.startsWith('/api/admin/')) response.statusCode = 404;
+    if (route === 'GET /api/admin/clients' && clientExists) body = { data: [{ id: 'homelab-manager-dev' }] };
+    if (route === 'POST /api/admin/clients') clientExists = true;
+    if (route === 'GET /api/admin/clients/homelab-manager-dev') body = { credentials: { secrets: knownSecrets } };
     if (route.endsWith('/secrets')) {
       const secret = `pid_cs_${++secretsCreated}-secret`;
       knownSecrets.push({ prefix: secret.slice(0, 11) });
