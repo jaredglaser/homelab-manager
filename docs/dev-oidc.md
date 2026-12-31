@@ -1,6 +1,6 @@
 # Local OIDC Development
 
-`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance on port 1411, together with the other [development containers](development.md#step-2-start-the-dev-stack). Then it runs the seeder, the script [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh). You can also run only the seeder, with `bun run dev:local:seed`. The seeder:
+`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) 3 instance on port 1411, together with the other [development containers](development.md#step-2-start-the-dev-stack). Then it runs the seeder, the script [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh). You can also run only the seeder, with `bun run dev:local:seed`. The seeder:
 
 - Creates three user groups: `homelab-admins`, `homelab-operators`, `homelab-viewers`
 - Creates three dev users: `dev-admin`, `dev-operator`, `dev-viewer`
@@ -25,7 +25,7 @@ dev-viewer (role: viewer):
   http://localhost:1411/lc/<token>
 ```
 
-Open any URL in a browser to log in as that user. Each token is single-use. Once consumed, logging out and back in uses Pocket ID's normal passkey login at `http://localhost:1411`.
+A link signs you in to Pocket ID as that user. To get into the app, follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2. Each link works once. After you log out, sign in with the passkey that you added in Pocket ID. If you skipped that, [get new links](#refreshing-login-tokens).
 
 ## Dev users and roles
 
@@ -53,7 +53,21 @@ This runs the seeder again and replaces the links in `data/dev-oidc-logins.txt`.
 bun run dev:local:wipe
 ```
 
-This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid-data`). The next `dev:local:up` will re-seed from scratch.
+This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid3-data`). It keeps an [old volume of Pocket ID 2](#updating-from-pocket-id-2). The next `dev:local:up` will re-seed from scratch.
+
+## Updating from Pocket ID 2
+
+This setup used Pocket ID 2 before. You ran it then if `docker volume ls` shows `homelab-manager_pocketid-data`. In that case, update your copy of the code and run `bun run dev:local:up` once. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Your stacks, hosts and stats stay. These things change:
+
+- The test users have new IDs, so the app treats them as new users. Their display settings start from the defaults, and the old users stay in the list under **Settings**.
+- Passkeys that you added are gone. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2 again, with the new links in `data/dev-oidc-logins.txt`.
+- A browser that is still signed in to the app stays signed in as the old user. Press **Log out** first. That ends on a page of Pocket ID, so open http://localhost:3000 again yourself.
+
+The old data stays in the volume `homelab-manager_pocketid-data`, so an older branch still works. Run `bun run dev:local:up` each time you switch between such a branch and a newer one. When you no longer need the old data, delete it:
+
+```bash
+docker volume rm homelab-manager_pocketid-data
+```
 
 ## Opting out
 

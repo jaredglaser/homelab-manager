@@ -16,7 +16,7 @@ set -eu
 WORKSPACE_DIR=$(dirname "${OUTPUT_ENV_FILE}")
 OWNER=$(stat -c '%u:%g' "${WORKSPACE_DIR}")
 
-API="${POCKET_ID_URL}/api"
+API="${POCKET_ID_URL}/api/admin"
 AUTH_HEADER="X-API-Key: ${POCKET_ID_API_KEY}"
 
 log() { printf '[seed-pocketid] %s\n' "$1" >&2; }
@@ -123,7 +123,7 @@ log "Step 3: ensuring OIDC client..."
 CLIENT_ID="homelab-manager-dev"
 CLIENT_SECRET=""
 
-resp=$(curl -sSf -H "${AUTH_HEADER}" "${API}/oidc/clients")
+resp=$(curl -sSf -H "${AUTH_HEADER}" "${API}/clients")
 existing_id=$(printf '%s' "$resp" | grep -o "\"id\"[[:space:]]*:[[:space:]]*\"${CLIENT_ID}\"" | head -1)
 
 # Derive the logout redirect URI from the callback URL origin
@@ -133,20 +133,20 @@ APP_LOGOUT_URL="${APP_ORIGIN}/login"
 if [ -z "$existing_id" ]; then
   log "  creating OIDC client '${CLIENT_ID}'"
   curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
-    -X POST "${API}/oidc/clients" \
+    -X POST "${API}/clients" \
     -d "{\"id\":\"${CLIENT_ID}\",\"name\":\"Homelab Manager (dev)\",\"callbackURLs\":[\"${APP_CALLBACK_URL}\"],\"logoutCallbackURLs\":[\"${APP_LOGOUT_URL}\"],\"isPublic\":false}" \
     > /dev/null
 else
   log "  OIDC client '${CLIENT_ID}' already exists"
   curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
-    -X PUT "${API}/oidc/clients/${CLIENT_ID}" \
+    -X PUT "${API}/clients/${CLIENT_ID}" \
     -d "{\"name\":\"Homelab Manager (dev)\",\"callbackURLs\":[\"${APP_CALLBACK_URL}\"],\"logoutCallbackURLs\":[\"${APP_LOGOUT_URL}\"],\"isPublic\":false}" \
     > /dev/null
   if [ -f "${OUTPUT_ENV_FILE}" ]; then
     CLIENT_SECRET=$(sed -n 's/^OIDC_CLIENT_SECRET=//p' "${OUTPUT_ENV_FILE}")
   fi
   # Another checkout can have wiped the shared Pocket ID since, which leaves an old secret here.
-  client=$(curl -sSf -H "${AUTH_HEADER}" "${API}/oidc/clients/${CLIENT_ID}")
+  client=$(curl -sSf -H "${AUTH_HEADER}" "${API}/clients/${CLIENT_ID}")
   prefixes=$(printf '%s' "${client}" | grep -o '"prefix":"[^"]\{1,\}"' | cut -d'"' -f4)
   known=""
   for prefix in ${prefixes}; do
@@ -160,9 +160,15 @@ fi
 
 # Pocket ID shows a secret only when it creates one, so a run that never saved it needs a new one.
 if [ -z "$CLIENT_SECRET" ]; then
+  # Pocket ID refuses a 21st secret for a client, and it lists the oldest one first.
+  secrets=$(curl -sSf -H "${AUTH_HEADER}" "${API}/clients/${CLIENT_ID}/secrets")
+  if [ "$(printf '%s' "${secrets}" | grep -o '"id"' | wc -l)" -ge 20 ]; then
+    log "  deleting the oldest client secret, because Pocket ID keeps at most 20"
+    curl -sSf -H "${AUTH_HEADER}" -X DELETE "${API}/clients/${CLIENT_ID}/secrets/$(get_first_id "${secrets}")"
+  fi
   log "  creating a client secret. If bun dev is running, start it again to use it"
   secret_resp=$(curl -sSf -H "${AUTH_HEADER}" -H 'Content-Type: application/json' \
-    -X POST "${API}/oidc/clients/${CLIENT_ID}/secrets" \
+    -X POST "${API}/clients/${CLIENT_ID}/secrets" \
     -d '{}')
   CLIENT_SECRET=$(get_field "$secret_resp" "secret")
   if [ -z "$CLIENT_SECRET" ]; then
