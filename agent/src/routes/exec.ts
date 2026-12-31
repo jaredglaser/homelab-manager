@@ -174,12 +174,12 @@ function containerFailure(err: unknown): string | null {
  * `preferred` comes from the query string, so only names in
  * `ALLOWED_EXPLICIT_SHELLS` ever reach `container.exec`.
  *
- * @param isClosed - true once the user has closed the terminal, which ends the wait
+ * @param userLeft - true once the user has closed the terminal, which ends the wait
  */
 export async function probeShell(
   container: Dockerode.Container,
   preferred: string,
-  isClosed: () => boolean,
+  userLeft: () => boolean,
 ): Promise<ShellProbe> {
   if (preferred !== 'auto' && !ALLOWED_EXPLICIT_SHELLS.has(preferred)) {
     return { failure: EXEC_CLOSE_REASON.startFailed };
@@ -206,7 +206,7 @@ export async function probeShell(
       // Judging it before it has ended would skip a shell that works, so this
       // waits as long as Docker says it runs and the user keeps the terminal open.
       let state = await exec.inspect();
-      while (state.Running && !isClosed()) {
+      while (state.Running && !userLeft()) {
         await new Promise<void>((r) => setTimeout(r, 50));
         state = await exec.inspect();
       }
@@ -332,13 +332,12 @@ interface ExecSocketData {
   rows: number;
   execStream?: Duplex;
   execInstance?: ExecInstance;
-  /** Set once the user has closed the terminal. */
-  closed?: boolean;
 }
 
 interface WsHandle {
   send(data: Buffer | string): void;
   close(code: number, reason: string): void;
+  readonly readyState: number;
   data: ExecSocketData;
 }
 
@@ -381,9 +380,10 @@ export async function handleExecSocket(
   const rows = Number.isFinite(ws.data.rows) ? Math.max(1, Math.min(ws.data.rows, 500)) : 24;
 
   const container = docker.getContainer(containerId);
-  const closedByUser = () => ws.data.closed === true;
-  const probe = await probeShell(container, preferredShell, closedByUser);
-  if (closedByUser()) return;
+  // Bun does not throw when sending to a closed WebSocket, and its close handler can only clean up a stream that is already on ws.data. Without these checks, a user who leaves while the shell is looked for leaves a shell and a Docker connection behind.
+  const userLeft = () => ws.readyState !== WebSocket.OPEN;
+  const probe = await probeShell(container, preferredShell, userLeft);
+  if (userLeft()) return;
 
   if ('failure' in probe) {
     ws.close(1011, probe.failure);
@@ -406,7 +406,7 @@ export async function handleExecSocket(
     // because Bun's node:http fires 'response' for 101 instead of 'upgrade',
     // causing dockerode's hijack callback to hang forever.
     const { socket, initialBytes } = await startStream(dockerHost, dockerPort, exec.id);
-    if (closedByUser()) {
+    if (userLeft()) {
       socket.destroy();
       return;
     }
@@ -436,7 +436,7 @@ export async function handleExecSocket(
     let hadOutput = initialBytes.length > 0;
 
     const closeWithReason = async () => {
-      if (closed || closedByUser()) return;
+      if (closed || userLeft()) return;
       closed = true;
       const { code, reason } = await closeAfterStreamEnd(exec, hadOutput);
       try { ws.close(code, reason); } catch { /* already closed */ }
