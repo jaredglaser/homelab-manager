@@ -36,7 +36,7 @@ const VARIANT_VOCABULARY = new Set([
   'alpine', 'slim', 'bookworm', 'bullseye', 'buster', 'stretch', 'trixie',
   'jammy', 'noble', 'focal',
   'arm64', 'armv7', 'armhf', 'aarch64', 'amd64', 'arm', 'x86_64', 'x64', '386',
-  'riscv64', 'ppc64le', 's390x',
+  'riscv64', 'ppc64le', 's390x', 'rootless',
 ]);
 const VARIANT_PATTERNS = [/^alpine3\.\d+$/];
 
@@ -134,31 +134,52 @@ export function compareVersions(a: ParsedVersionTag, b: ParsedVersionTag): numbe
   return semverCompare(a.semver, b.semver);
 }
 
-const isDateNumber = (version: ParsedVersionTag) => version.major >= 1000;
-
 const partCount = (version: ParsedVersionTag) => [version.major, version.minor, version.patch].filter((part) => part !== null).length;
+
+/** Tells versions (`2.3.1`) from years (`2021.12.16`), dates (`240915`, `20220121`) and versions that end in a date (`26.12.20261215`). */
+function numberFormat(version: ParsedVersionTag): string {
+  const majorDigits = version.major < 1000 ? 0 : String(version.major).length;
+  const endsInDate = (version.patch ?? version.minor ?? 0) >= 1_000_000;
+  return `${majorDigits}/${endsInDate}`;
+}
+
+/** What is left of a pre-release without its number. Empty for `beta.4` and `rc.1`, which both lead to the release. `develop` and `nightly` are builds of their own. */
+const prereleaseChannel = (prerelease: string | null) =>
+  (prerelease ?? '').toLowerCase().replace(/^((alpha|beta|rc|preview|pre)[\d.]*)+/, '').replace(/[\d.]+/g, '');
 
 /**
  * The newest of a repository's tags that counts versions the way the running tag does, or null when there is none.
- * Repositories mix release numbers with dates (`2021.12.16`), build numbers (`385`) and the version of an old
- * base image (`20.04.1`), and all of these would sort above the real newest release.
+ * Repositories mix release numbers with dates (`2021.12.16`), build numbers (`385`) and the version of another
+ * program in the image (`20.04.1`), and all of these would sort above the real newest release.
  */
 export function newestVersionLike(running: ParsedVersionTag, tags: ParsedVersionTag[]): ParsedVersionTag | null {
+  // linuxserver.io numbers its builds (`1.2.3-ls134`). Another version with the same build number is a coincidence.
+  if (running.variant !== null && /(^|-)ls\d+$/.test(running.variant)) return null;
+
   const related = tags.filter((tag) =>
     tag.variant === running.variant
     && (tag.prerelease === null || running.prerelease !== null)
-    && isDateNumber(tag) === isDateNumber(running));
-  const dottedTagsOf = (major: number) => related.filter((tag) => tag.major === major && partCount(tag) > 1);
+    && prereleaseChannel(tag.prerelease) === prereleaseChannel(running.prerelease)
+    && numberFormat(tag) === numberFormat(running));
+  const tagsOf = (major: number) => related.filter((tag) => tag.major === major);
+  const dottedTagsOf = (major: number) => tagsOf(major).filter((tag) => partCount(tag) > 1);
+  const startsAtZero = (major: number) => dottedTagsOf(major).some((tag) => tag.minor === 0);
   const onlyMajorTags = dottedTagsOf(running.major).length === 0;
+
+  // A real new major starts at 6.0 or has a tag 6. linuxserver/calibre-web has neither for the 5.29 to 5.33 beside its 0.6
+  // releases. Docker Hub's list leaves out old tags, so where the 5.0 of the running major is missing too, a second
+  // release is enough. That still leaves out the only 14.3.9 of linuxserver/qbittorrent.
+  const isRealMajor = (major: number) =>
+    major === running.major
+    || startsAtZero(major)
+    || (dottedTagsOf(major).length > 1
+      && (tagsOf(major).some((tag) => partCount(tag) === 1) || (running.major !== 0 && !startsAtZero(running.major))));
 
   const isRelease = (tag: ParsedVersionTag) => {
     if (partCount(tag) === 1) return partCount(running) === 1 && onlyMajorTags;
-    const sameMajor = dottedTagsOf(tag.major);
-    // linuxserver/qbittorrent has one 14.3.9 and one 20.04.1 beside its 5.x releases. A real new major starts at 6.0.
-    const stray = !isDateNumber(tag) && tag.major !== running.major && tag.minor !== 0 && sameMajor.length === 1;
     // linuxserver/radarr has a stray 5.14 beside 5.2.6. Jellyfin 12.4 is real, because all its 12.x releases have two numbers.
-    const shorterThanItsMajor = partCount(tag) === 2 && partCount(running) !== 2 && sameMajor.some((other) => partCount(other) === 3);
-    return !stray && !shorterThanItsMajor;
+    const shorterThanItsMajor = partCount(tag) === 2 && partCount(running) !== 2 && dottedTagsOf(tag.major).some((other) => partCount(other) === 3);
+    return !shorterThanItsMajor && (running.major >= 1000 || isRealMajor(tag.major));
   };
   const startsLikeRunning = (tag: ParsedVersionTag) => Number(/^v/i.test(tag.raw) === /^v/i.test(running.raw));
   return related.reduce<ParsedVersionTag | null>((newest, tag) => {

@@ -186,7 +186,7 @@ describe('checkImageUpdate', () => {
       if (target.startsWith('https://ghcr.io/token')) {
         return Promise.resolve(jsonResponse({ token: 'tok' }));
       }
-      return Promise.resolve(jsonResponse({ tags: ['1.0.0', '1.0.5', '1.1.0'] }));
+      return Promise.resolve(jsonResponse({ tags: ['1.0', '1.0.0', '1.0.5', '1.1.0'] }));
     });
     try {
       const summary = await checkImageUpdate('ghcr.io/owner/dance:1.0', {});
@@ -366,6 +366,49 @@ describe('checkImageUpdate', () => {
     }
   });
 
+  test.each([401, 403, 404])('an image whose token a registry refuses with %i is unknown to it', async (status) => {
+    const { restore } = withFetch((url) => Promise.resolve(String(url) === 'https://ghcr.io/v2/'
+      ? new Response(null, { status: 401, headers: { 'WWW-Authenticate': `Bearer realm="https://ghcr.io/token${status}"` } })
+      : jsonResponse({}, status)));
+    try {
+      expect((await checkImageUpdate(`ghcr.io/owner/private${status}:1.0`, {})).error).toStartWith(`Registry ghcr.io has no public image owner/private${status}`);
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([
+    { name: 'gone from the registry could not be checked', status: 404, expected: { updateAvailable: null, latestOverallTag: null } },
+    { name: 'left out of a cut list is checked', status: 200, expected: { updateAvailable: false, latestOverallTag: '2.0.0', error: null } },
+  ])('a version tag that is $name', async ({ status, expected }) => {
+    const { restore, fetchMock } = withFetch((url) => {
+      const target = String(url);
+      if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+      return Promise.resolve(target.includes('/manifests/') ? new Response(null, { status }) : jsonResponse({ tags: ['2.0.0'] }));
+    });
+    try {
+      expect(await checkImageUpdate('ghcr.io/owner/app:1.0.0', {})).toMatchObject(expected);
+      expect(fetchMock.mock.calls.map(([url]) => String(url)).at(-1)).toBe('https://ghcr.io/v2/owner/app/manifests/1.0.0');
+    } finally {
+      restore();
+    }
+  });
+
+  test('a registry that sends the oldest tags first is read to the last page', async () => {
+    const { restore } = withFetch((url) => {
+      const target = String(url);
+      if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+      const page = Number(new URL(target).searchParams.get('last') ?? '0') + 1;
+      const headers: Record<string, string> = page < 12 ? { Link: `</v2/owner/long/tags/list?last=${page}>; rel="next"` } : {};
+      return Promise.resolve(new Response(JSON.stringify({ tags: [`${page}.0.0`] }), { headers }));
+    });
+    try {
+      expect((await checkImageUpdate('ghcr.io/owner/long:1.0.0', {})).latestOverallTag).toBe('12.0.0');
+    } finally {
+      restore();
+    }
+  });
+
   describe('a tag like 1.27-alpine whose image does not declare its version', () => {
     const TAGS = ['1.27-alpine', '1.27.5-alpine', '1.31.11-alpine', '1.32.0'];
     const check = async (image: string, imageDigest: string | null, manifest: () => Response) => {
@@ -539,7 +582,7 @@ describe('checkImageUpdate', () => {
       if (target.includes('last=')) {
         return Promise.resolve(jsonResponse({ tags: ['1.2.0'] }));
       }
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0', '1.1.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1', '1.0.0', '1.1.0'] }), {
         status: 200,
         headers: { Link: '</v2/owner/app/tags/list?n=1000&last=1.1.0>; rel="next"' },
       }));
@@ -559,7 +602,7 @@ describe('checkImageUpdate', () => {
       const target = String(url);
       if (target.endsWith('/v2/')) return Promise.resolve(new Response(null, { status: 200 }));
       if (target.includes('last=')) return Promise.resolve(jsonResponse({ tags: ['1.2.0'] }));
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.1.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1', '1.1.0'] }), {
         status: 200,
         headers: { Link: '<https://ghcr.io/v2/owner/app/tags/list?n=1000&last=1.1.0>; rel="next"' },
       }));
@@ -577,7 +620,7 @@ describe('checkImageUpdate', () => {
     const { restore, fetchMock } = withFetch((url) => {
       const target = String(url);
       if (target.endsWith('/v2/')) return Promise.resolve(new Response(null, { status: 200 }));
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0', '1'] }), {
         status: 200,
         headers: { Link: '</v2/owner/app/tags/list?last=1.0.0>; rel="prev"' },
       }));

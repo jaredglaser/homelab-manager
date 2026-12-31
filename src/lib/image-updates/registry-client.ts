@@ -15,7 +15,7 @@ import type { ImageUpdateSummary } from '@/types/image-updates';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const TAG_LIST_BUDGET_MS = 15_000;
-const TAG_LIST_MAX_PAGES = 10;
+const DOCKER_HUB_MAX_PAGES = 10;
 const TAG_LIST_PAGE_SIZE = 1000;
 const DOCKER_HUB_API = 'https://hub.docker.com/v2';
 const DOCKER_HUB_HOST = 'hub.docker.com';
@@ -93,6 +93,7 @@ async function getPullToken(registry: string, repo: string, base: string): Promi
   if (service) tokenUrl.searchParams.set('service', service);
   tokenUrl.searchParams.set('scope', scope);
   const tokenResponse = await fetch(tokenUrl, { redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (saysUnknownImage(tokenResponse)) throw unknownImageError('Registry ' + registry, repo);
   if (!tokenResponse.ok) {
     console.error('[image-updates] registry ' + registry + ' token endpoint returned ' + tokenResponse.status);
     throw new RegistryCheckError(
@@ -127,6 +128,9 @@ function decodeJwtExp(token: string): number | null {
   }
 }
 
+/** Docker Hub answers 401 and ghcr.io 403 for an image that does not exist, the same as for a private one. */
+const saysUnknownImage = (response: Response) => [401, 403, 404].includes(response.status);
+
 function unknownImageError(registryName: string, image: string): RegistryCheckError {
   return new RegistryCheckError(
     registryName + ' has no public image ' + image + ', so its update state cannot be checked. Check the image name in the compose file.',
@@ -157,9 +161,9 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<strin
   budgetRemaining(deadline, 'docker.io');
   const tags: string[] = [];
   let url: string | null = DOCKER_HUB_API + '/repositories/' + repo + '/tags?page_size=100';
-  for (let page = 0; page < TAG_LIST_MAX_PAGES && url; page++) {
+  for (let page = 0; page < DOCKER_HUB_MAX_PAGES && url; page++) {
     const response = await budgetedFetch(url, {}, deadline, 'docker.io');
-    if (response.status === 404) throw unknownImageError('Docker Hub', repo);
+    if (saysUnknownImage(response)) throw unknownImageError('Docker Hub', repo);
     if (!response.ok) {
       console.error('[image-updates] Docker Hub returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -202,11 +206,12 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
   const tags: string[] = [];
   const baseHost = new URL(base).host;
   let url: string | null = base + '/v2/' + repo + '/tags/list?n=' + TAG_LIST_PAGE_SIZE;
-  for (let page = 0; page < TAG_LIST_MAX_PAGES && url; page++) {
+  // These registries send the oldest tags first, so a list that is cut short lacks the newest version.
+  while (url) {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = 'Bearer ' + token;
     const response = await budgetedFetch(url, { headers }, deadline, registry);
-    if (response.status === 404) throw unknownImageError('Registry ' + registry, repo);
+    if (saysUnknownImage(response)) throw unknownImageError('Registry ' + registry, repo);
     if (!response.ok) {
       console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -281,7 +286,7 @@ async function headManifest(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 304) return { digest: null, etag: ifNoneMatch, notModified: true };
-  if (response.status === 404) throw unknownImageError('Registry ' + registry, repo + ':' + tag);
+  if (saysUnknownImage(response)) throw unknownImageError('Registry ' + registry, repo + ':' + tag);
   if (!response.ok) {
     console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ':' + tag);
     throw new RegistryCheckError(
@@ -450,10 +455,12 @@ export async function checkImageUpdateWithMeta(
 
   // A tag like `1.27-alpine` reads as 1.27.0 when the image does not declare its version, so 1.27.5 looks newer
   // even right after it was installed. The digest shows whether the container runs what the tag stands for now.
-  if (updateAvailable && versionSource === 'tag' && imageDigest && !ref.digest) {
+  const mayBeInstalled = updateAvailable && versionSource === 'tag' && imageDigest !== null;
+  // A tag missing from the list may still exist, because Docker Hub's list leaves out old tags. The registry knows.
+  if (!ref.digest && (mayBeInstalled || !tags.includes(ref.tag))) {
     try {
       const remote = await checkRemoteManifest(ref.registry, ref.repo, ref.tag);
-      if (remote.digest === imageDigest) updateAvailable = false;
+      if (mayBeInstalled && remote.digest === imageDigest) updateAvailable = false;
     } catch (err) {
       return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
     }

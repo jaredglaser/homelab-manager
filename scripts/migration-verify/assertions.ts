@@ -1759,7 +1759,7 @@ export async function assertImageUpdateCheckExpansion(pool: Pool, checks: Checks
   checks.equal('image_update_checks rows for images no stack runs were dropped', orphans.length, 0);
 }
 
-/** The migration's SQL runs again here, because it is already applied before seed() once it is part of the base. */
+/** Once 059 is on main it runs before the test rows exist, so its SQL runs again here. */
 export async function assertStoredNewestTagsCleared(pool: Pool, checks: Checks, clearSql: string): Promise<void> {
   await pool.query(clearSql);
   const named = await selectColumn<string>(pool, 'SELECT latest_overall_tag FROM image_update_checks WHERE latest_overall_tag IS NOT NULL');
