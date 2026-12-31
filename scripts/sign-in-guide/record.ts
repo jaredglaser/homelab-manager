@@ -156,9 +156,9 @@ async function recordPocketId(page: Page, rec: Recorder): Promise<{ clientId: st
   await button('Create admin account').waitFor();
   await rec.settle();
   await rec.frame(1.5);
-  await rec.fill(page.getByLabel('First name'), 'Alex');
-  await rec.fill(page.getByLabel('Username'), 'alex');
-  await rec.fill(page.getByLabel('Email address'), 'alex@example.com');
+  await rec.fill(page.getByLabel('First name'), 'Admin');
+  await rec.fill(page.getByLabel('Username'), 'admin');
+  await rec.fill(page.getByLabel('Email address'), 'admin@example.com');
   await rec.click(button('Create admin account'), page.getByText('Which features do you want to enable?'));
   await rec.click(button('Continue'), button('Add passkey'));
   await rec.click(button('Add passkey'), page.getByText('Add a backup passkey'));
@@ -175,7 +175,7 @@ async function recordPocketId(page: Page, rec: Recorder): Promise<{ clientId: st
   await rec.still('2-group-name', { x: 640, y: 10, width: 545, height: 280 });
   await rec.click(dialog.getByRole('button', { name: 'Add group' }), page.getByRole('tab', { name: /^Members/ }));
   await rec.click(page.getByRole('tab', { name: /^Members/ }), button('Add members'));
-  await rec.click(button('Add members'), dialog.getByText('alex@example.com'));
+  await rec.click(button('Add members'), dialog.getByText('admin@example.com'));
   await rec.click(dialog.getByRole('checkbox'), dialog.getByRole('button', { name: 'Add 1 member' }));
   await rec.click(dialog.getByRole('button', { name: 'Add 1 member' }), page.getByText('1 member', { exact: true }));
   await rec.frame(3);
