@@ -1380,6 +1380,7 @@ describe('AgentClient', () => {
       }
       expect(thrown).toBeInstanceOf(AgentClientError);
       expect((thrown as AgentClientError).wasTimeout).toBe(true);
+      expect((thrown as AgentClientError).message).toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
       expect((thrown as AgentClientError).statusCode).toBeUndefined();
       expect(fetchMock.mock.calls).toHaveLength(1);
       expect(timers.delays).toEqual([]);

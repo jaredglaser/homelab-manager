@@ -100,6 +100,14 @@ export class ComposeProgress {
     return waiting === undefined ? null : { image: imageName(waiting), started: false };
   }
 
+  /**
+   * True while Docker works on an image without naming any layer. A repeated download of an image that has build
+   * attestations can stay like this to the end, because Docker sees that the attestation is there and hides every layer.
+   */
+  hidesLayers(): boolean {
+    return this.imageWithoutLayers() !== undefined;
+  }
+
   private imageWithoutLayers(): string | undefined {
     const known = new Set([...this.layers.values()].map((layer) => layer.image));
     return [...this.items].find(([id, item]) => id.startsWith(IMAGE_PREFIX) && item.text === 'Pulling' && !known.has(id))?.[0];

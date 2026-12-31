@@ -278,9 +278,9 @@ export class AgentClient {
       const cause = err instanceof Error ? err.message : String(err);
       const wasTimeout = isTimeoutError(err);
       const lostConnection = !wasTimeout && !isMissingPinError(err) && !isCertificateRejectionError(err) && !isTlsHandshakeError(err);
-      if (lostConnection && init.method !== 'GET' && !isNoConnectionError(err)) {
+      if (init.method !== 'GET' && (wasTimeout || (lostConnection && !isNoConnectionError(err)))) {
         console.error(`[AgentClient] The connection broke before the reply to ${init.method} ${url}: ${cause}`);
-        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url);
+        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url, wasTimeout);
       }
       throw new AgentClientError(`Agent request failed: ${cause}`, undefined, url, wasTimeout, undefined, lostConnection);
     }

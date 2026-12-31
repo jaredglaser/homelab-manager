@@ -774,6 +774,16 @@ describe('runProcess fault handling', () => {
     expect(outcome).toEqual({ exitCode: 137, timedOut: true, readError: undefined, outputIncomplete: true });
   });
 
+  test.each(['before the process starts', 'while the process runs'])('stops a process whose signal is aborted %s', async (when) => {
+    const { proc, signals } = stubborn({ exitsOn: 'sigkill' });
+    const stop = new AbortController();
+    if (when === 'before the process starts') stop.abort();
+    const pending = runProcess(spawnOf(proc), { cmd: ['x'], signal: stop.signal }, undefined, new BufferedSink(), limits);
+    stop.abort();
+    expect(await pending).toEqual({ exitCode: 137, timedOut: false, readError: undefined, outputIncomplete: true });
+    expect(signals).toEqual([undefined, 9]);
+  });
+
   test('SIGKILL follows SIGTERM after exactly 5000 ms by default', async () => {
     const real = globalThis.setTimeout;
     const delays: (number | undefined)[] = [];

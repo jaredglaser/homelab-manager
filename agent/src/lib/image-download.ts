@@ -5,7 +5,13 @@ import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from './compose-run';
 export const STANDSTILL_MS = 120_000;
 const CHECK_EVERY_MS = 5_000;
 
-const BROKEN_CONNECTION = /unexpected EOF|short read|connection reset|broken pipe|i\/o timeout|TLS handshake timeout|Client\.Timeout|http2:/i;
+/** With two minutes for each, a download that Docker shows nothing about goes on for half an hour before it is started from zero. */
+const MAX_HIDDEN_TRIES = 15;
+/** Docker deletes the unfinished layers and the attestation of a download a few seconds after it ended. */
+const FORGET_DOWNLOAD_MS = 10_000;
+
+const NO_CONNECTION = /dial tcp/i;
+const BROKEN_CONNECTION = /blobs\/.*timeout awaiting response headers|unexpected EOF|short read|connection reset|broken pipe|i\/o timeout|TLS handshake timeout|Client\.Timeout|http2:/i;
 
 /** Every download that runs on this host for the app. */
 const running = new Set<Download>();
@@ -38,8 +44,17 @@ function stuckMessage(image: string): string {
  * Another try follows the first standstill, and every standstill or broken connection of a try that got further than the
  * ones before it. A try that was still waiting for its turn is also repeated, because the socket proxy cuts a connection
  * that stays silent for ten minutes.
+ *
+ * While Docker hides the layers, nobody can tell a frozen download from one that moves. Starting it again fixes a frozen
+ * one and costs nothing otherwise, because Docker goes on where it was. After many such tries the download starts from
+ * zero, where Docker shows the layers again and the rules above hold.
  */
-export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
+export async function downloadImages(
+  io: ComposeFlowIO,
+  pull: ProcessSpec,
+  pause: (ms: number) => Promise<unknown> = Bun.sleep,
+): Promise<ProcessOutcome> {
+  let hiddenTries = 0;
   const reached = new Map<string, number>();
   for (let attempt = 1; ; attempt++) {
     const download = new Download();
@@ -60,11 +75,23 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
     const failed = outcome.exitCode !== 0 && !outcome.readError;
     const stuck = failed ? download.stuckImage : null;
     const further = progress.gotFurther(reached);
+    const broken = failed && stuck === null && BROKEN_CONNECTION.test(progress.error) && !NO_CONNECTION.test(progress.error);
+    if ((stuck !== null || broken) && !further && progress.hidesLayers()) {
+      hiddenTries++;
+      if (hiddenTries === 1) io.log('Docker shows no progress for this download. Starting it again where it stopped.');
+      if (hiddenTries > MAX_HIDDEN_TRIES) {
+        hiddenTries = 0;
+        io.log('Docker still shows no progress. Starting the download from zero.');
+        await pause(FORGET_DOWNLOAD_MS);
+      }
+      continue;
+    }
+    hiddenTries = 0;
     if (stuck !== null && (further || attempt === 1)) {
       io.log(`The download of ${stuck} stopped moving. Starting it again.`);
       continue;
     }
-    if (failed && stuck === null && (further || download.waitsForTurn) && BROKEN_CONNECTION.test(progress.error)) {
+    if (broken && (further || download.waitsForTurn)) {
       // No pause, because Docker deletes the unfinished layers a few seconds after a failed download and would start them again.
       io.log(`The connection broke during the download (${progress.error.split('\n')[0]}). Trying again.`);
       continue;

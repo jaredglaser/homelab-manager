@@ -13,6 +13,8 @@ interface Try {
   bytes: (current: number, image?: string) => void;
   waiting: (image?: string) => void;
   extracting: () => void;
+  /** Reports the image and none of its layers. */
+  hidden: () => void;
   end: (exitCode: number, error?: string) => void;
 }
 
@@ -53,12 +55,14 @@ function start() {
         bytes: (current, image = 'big:1') => { layer('Downloading', current, image); },
         waiting: (image = 'big:1') => { layer('Pulling fs layer', 0, image); },
         extracting: () => { layer('Extracting', 1, 'big:1'); },
+        hidden: () => { progress.read(JSON.stringify({ id: 'Image big:1', status: 'Working', text: 'Pulling' })); },
         end,
       });
       return promise;
     },
   };
-  return { tries, log, done: downloadImages(io, PULL) };
+  const pauses: number[] = [];
+  return { tries, log, pauses, done: downloadImages(io, PULL, async (ms) => { pauses.push(ms); }) };
 }
 
 const STUCK = 'stderr: The download of big:1 stopped moving and a restart did not help, so the deploy was ended. Your containers were not changed. Deploy again to try again.';
@@ -197,5 +201,61 @@ describe('a broken connection', () => {
     expect(await done).toMatchObject({ exitCode: 1 });
     expect(tries).toHaveLength(1);
     expect(log).toEqual(['stderr: toomanyrequests: You have reached your pull rate limit']);
+  });
+});
+
+describe('a download whose layers Docker hides', () => {
+  const NO_PROGRESS = 'stdout: Docker shows no progress for this download. Starting it again where it stopped.';
+  const FROM_ZERO = 'stdout: Docker still shows no progress. Starting the download from zero.';
+
+  test('is started again every two minutes until it is done', async () => {
+    const { tries, log, pauses, done } = start();
+    for (let i = 0; i < 10; i++) {
+      tries[i].hidden();
+      await wait(STANDSTILL_MS + 5_000);
+    }
+    tries[10].end(0);
+    expect(await done).toMatchObject({ exitCode: 0 });
+    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual([NO_PROGRESS]);
+    expect(pauses).toEqual([]);
+  });
+
+  test('is started again when its connection breaks', async () => {
+    const { tries, done } = start();
+    for (const error of [EOF, 'Get "https://registry/v2/big/blobs/sha256:1": net/http: timeout awaiting response headers']) {
+      tries.at(-1)?.hidden();
+      tries.at(-1)?.end(1, error);
+      await settle();
+    }
+    expect(tries).toHaveLength(3);
+    tries[2].end(0);
+    await done;
+  });
+
+  test('starts from zero after 15 tries, where Docker shows the layers again', async () => {
+    const { tries, log, pauses, done } = start();
+    for (let i = 0; i < 16; i++) {
+      tries[i].hidden();
+      tries[i].end(1, EOF);
+      await settle();
+    }
+    expect(pauses).toEqual([10_000]);
+    expect(log).toEqual([NO_PROGRESS, FROM_ZERO]);
+
+    tries[16].hidden();
+    tries[16].waiting();
+    tries[16].end(1, EOF);
+    expect(await done).toMatchObject({ exitCode: 1 });
+  });
+
+  test.each([
+    'Get "https://registry/v2/": dial tcp 10.0.0.1:443: i/o timeout',
+    'Get "https://registry/v2/big/manifests/1": net/http: timeout awaiting response headers',
+  ])('ends at once when the registry does not answer: %s', async (error) => {
+    const { tries, done } = start();
+    tries[0].hidden();
+    tries[0].end(1, error);
+    expect(await done).toMatchObject({ exitCode: 1 });
+    expect(tries).toHaveLength(1);
   });
 });
