@@ -41,6 +41,7 @@ mockModule<typeof import('@/lib/database/repositories/deploy-repository')>('@/li
 
 const MANAGED_HOSTS = [
   { name: 'alpha', agentUrl: 'http://alpha:3001', capabilities: { docker: true } },
+  { name: 'delta', agentUrl: 'http://delta:3001', capabilities: { docker: true } },
   { name: 'gamma', agentUrl: 'http://gamma:3001', capabilities: { docker: false } },
 ];
 
@@ -295,6 +296,27 @@ describe('resolveStackDriftItem', () => {
       expect(await readFileFromRepo(repoPath, composePath('grafana'))).toBe(AGENT_COMPOSE);
       expect(await readFileFromRepo(repoPath, MANIFEST)).toContain('grafana');
       expect(await recoveryFiles()).toEqual([]);
+    });
+
+    test.each([
+      ['another compose file', AGENT_COMPOSE],
+      ['the same compose file', REPO_COMPOSE],
+    ])('trust_agent refuses a name the repo has on another host, when this host runs %s', async (_what, composeContent) => {
+      inventory = [{ name: 'plex', hasComposeFile: true, composeHash: await hashOf(composeContent) }];
+      composeResponse = () => Promise.resolve({ stack: 'plex', composeContent, composeHash: 'agent-hash' });
+      const manifestBefore = await readFileFromRepo(repoPath, MANIFEST);
+      const { resolveStackDriftItem } = await import('@/lib/stacks/stack-service');
+
+      const failure = await resolveStackDriftItem({ host: 'delta', stack: 'plex', kind: 'untracked', resolution: 'trust_agent' }).catch((err: unknown) => err);
+
+      expect(failure).toEqual(
+        new Error('The repository already has a stack named plex, on alpha. Adopting this one would replace its file. Nothing was changed.'),
+      );
+
+      expect(events).toEqual(['inventory', 'compose']);
+      expect((await getLog(repoPath, 1))[0].oid).toBe(headSha);
+      expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe(REPO_COMPOSE);
+      expect(await readFileFromRepo(repoPath, MANIFEST)).toBe(manifestBefore);
     });
 
     test('remove archives the host compose before tearing the stack down', async () => {

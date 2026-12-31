@@ -57,10 +57,10 @@ Authentication is on by default and must be configured before the dashboard is u
 OIDC_ISSUER_URL=https://id.example.com
 OIDC_CLIENT_ID=homelab-manager
 OIDC_CLIENT_SECRET=your-client-secret
-OIDC_REDIRECT_URI=http://<your-server-ip>:3000/api/auth/callback
+OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 ```
 
-The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. Follow the [Pocket ID setup walkthrough](#setting-up-pocket-id) below before your first login; skipping the group setup locks you out at a "denied" page.
+The dashboard is designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), a lightweight OIDC/passkey provider built for homelabs, but works with any OIDC issuer. [Set up sign-in with Pocket ID](sign-in.md) shows every step with pictures, including the names and HTTPS it needs. Do it before your first login; skipping the group setup locks you out at a "denied" page.
 
 **Path B: no login, trusted network only.** Explicitly opt out of authentication:
 
@@ -187,10 +187,12 @@ Roles come from the provider's `groups` claim (the app requests the `openid prof
 
 #### Setting up Pocket ID
 
-Step-by-step for a working login with [Pocket ID](https://github.com/pocket-id/pocket-id). The same shape applies to other providers.
+New to Pocket ID? [Set up sign-in with Pocket ID](sign-in.md) shows every step with pictures. This is the short version, and the same shape applies to other providers.
 
 1. **Create the role groups.** In the Pocket ID admin UI, create user groups matching your role mapping (by default `homelab-admins`, `homelab-operators`, `homelab-viewers`; only the ones you need). Assign your user to the right group, e.g. `homelab-admins` for the admin role. Check each group's **Name**: Pocket ID fills it in from the friendly name with underscores (`homelab_admins`), and the dashboard needs `homelab-admins`.
 2. **Create an OIDC client** for the dashboard. Set its callback URL to your dashboard's callback: `http(s)://<dashboard-host>/api/auth/callback`. This exact value also goes into `OIDC_REDIRECT_URI`. A common mistake is pointing `OIDC_REDIRECT_URI` at the provider (e.g. an `/authorize` URL); it must point at the dashboard.
+
+   Also add `http(s)://<dashboard-host>/login` as a logout callback URL. In Pocket ID, the field is under **Advanced** on the client's page. Without it, **Log out** ends on a page of the provider instead of Homelab Manager. Other providers may call it a post-logout redirect URI.
 
    **Callback URL with `http://`:** from version 3.0.0 on, Pocket ID saves it but refuses the sign-in, unless the host is `localhost` or a loopback address such as `127.0.0.1`. The browser then ends on an error instead of the dashboard, and Pocket ID's log says `HTTP callback URL rejected`. Serve the dashboard over HTTPS (see [Reverse Proxy](#reverse-proxy)), or set `ALLOW_INSECURE_CALLBACK_URLS=true` in Pocket ID's own environment and recreate its container. The setting turns the check off for every app that signs in through that Pocket ID. Over plain HTTP, someone on your network could read the dashboard's session cookie and use it to act as you.
 
@@ -220,7 +222,7 @@ If your provider's certificate comes from your own CA, such as Caddy's `tls inte
 
 ### Reverse Proxy
 
-Any reverse proxy works. [Caddy](https://caddyserver.com/docs/) is a popular homelab choice - refer to its docs for setup. Four dashboard-specific requirements:
+Any reverse proxy works. We recommend [Caddy](https://caddyserver.com/docs/), and [HTTPS with Caddy](https-with-caddy.md) shows how to set it up. Four dashboard-specific requirements:
 
 - **Serve over HTTPS if you can.** The session cookie is only marked `Secure` when `OIDC_REDIRECT_URI` starts with `https://`, so an https reverse proxy plus an https redirect URI keeps the session cookie off plaintext connections.
 - **Pass WebSockets through.** All live data uses one long-lived WebSocket at `/api/mux`. If the proxy does not upgrade it, pages load but show no data.
@@ -280,7 +282,7 @@ These variables are set on each **agent** container (not on the dashboard or wor
 | `AGENT_TRUSTED_PUBKEY_FILE` | - | Path to a file that holds the public key. It wins when both are set. Example: `/run/secrets/agent-pubkey.json` |
 | `AGENT_PORT` | `9090` | Port the agent listens on. |
 | `DOCKER_HOST` | - | Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it. Example: `tcp://socket-proxy:2375` |
-| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
+| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when the dashboard sets up TLS. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
 | `TLS_KEY_PATH` | - | Where the agent reads the certificate's key. Set both paths or neither: with only one, the agent stops at startup. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/key.pem` |
 | `AGENT_IMAGE` | - | The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it. Example: `ghcr.io/jaredglaser/homelab-manager-agent:latest` |
 | `AGENT_CONTAINER_NAME` | `hlm-agent` | The agent's own container name, used when it updates itself. Change it only if you renamed the container. |

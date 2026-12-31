@@ -34,7 +34,7 @@ export const agentEnvSpecs = {
     ...operator,
     ...optional,
     example: '/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem',
-    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there.',
+    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when the dashboard sets up TLS.',
   },
   TLS_KEY_PATH: {
     ...operator,

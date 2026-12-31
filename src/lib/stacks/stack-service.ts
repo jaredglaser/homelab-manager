@@ -21,7 +21,7 @@ import { AgentClientError, type AgentClient, type StackControlRequest } from '@/
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
-import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
+import { adoptWouldReplaceMessage, isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
 import { readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
 import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
 import { parseManifest } from '@/lib/git/manifest';
@@ -740,7 +740,9 @@ async function adoptAgentCompose(
   return commitToStacksRepository(async (readCommittedFile) => {
     const manifestContent = await readCommittedFile(MANIFEST);
     const manifest = manifestContent ? parseManifest(manifestContent) : { stacks: {} };
-    manifest.stacks[stack] = manifest.stacks[stack] ?? { host, autoDeploy: false };
+    const entry = manifest.stacks[stack] ?? { host, autoDeploy: false };
+    if (entry.host !== host) throw new Error(adoptWouldReplaceMessage(stack, entry.host));
+    manifest.stacks[stack] = entry;
 
     return {
       files: [

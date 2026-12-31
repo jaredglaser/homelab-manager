@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
 
 export const DEPLOY_ACTION_VALUES = ['deploy', 'teardown', 'update'] as const;
 export type DeployAction = (typeof DEPLOY_ACTION_VALUES)[number];
@@ -111,6 +112,7 @@ export interface AgentDeployPayload {
   stack: string;
   composeContent: string;
   envContent: string;
+  envFileCheck: AgentEnvFileCheck;
   action: DeployAction;
   forceRecreate?: boolean;
 }
@@ -119,6 +121,7 @@ export interface AgentUpdatePayload {
   stack: string;
   composeContent: string;
   envContent: string;
+  envFileCheck: AgentEnvFileCheck;
 }
 
 export interface AgentDeployResponse {

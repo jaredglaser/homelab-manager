@@ -2,15 +2,15 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockModule } from '@/lib/test/mock-module';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { StackSummary } from '@/types/stacks';
+import type { StackDriftReport, StackSummary } from '@/types/stacks';
 
 const mockNavigate = mock(() => {});
 const mockCreateStack = mock(() => Promise.resolve({}));
-const mockScanDrift = mock(() => Promise.resolve({
+const mockScanDrift = mock((): Promise<StackDriftReport> => Promise.resolve({
   items: [],
   summary: { total: 0, ghost: 0, untracked: 0, content: 0 },
   scanErrors: [],
@@ -193,6 +193,46 @@ describe('StacksOverview', () => {
         params: { stackName: 'new-app' },
       }),
     );
+  });
+
+  describe('creating a stack that the host already has', () => {
+    const scanBeforeCreate: StackDriftReport = {
+      items: [{ kind: 'untracked', host: 'server-1', stack: 'new-app', agentComposeHash: 'agent-hash' }],
+      summary: { total: 1, ghost: 0, untracked: 1, content: 0 },
+      scanErrors: [],
+      hostAnomalies: [],
+    };
+
+    function createNewApp() {
+      fireEvent.click(screen.getByRole('button', { name: /New stack/i }));
+      fireEvent.change(screen.getByLabelText('Stack Name'), { target: { value: 'new-app' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Stack' }));
+    }
+
+    it('drops it from the untracked list', async () => {
+      mockScanDrift.mockImplementationOnce(() => Promise.resolve(scanBeforeCreate));
+      render(<StacksOverview {...listProps} />, { wrapper: createWrapper() });
+      await screen.findByText('server-1/new-app');
+
+      createNewApp();
+
+      await waitFor(() => expect(screen.queryByText('server-1/new-app')).toBeNull());
+    });
+
+    it('scans again when the first scan is still running, and ignores that one', async () => {
+      const firstScan = Promise.withResolvers<StackDriftReport>();
+      mockScanDrift.mockImplementationOnce(() => firstScan.promise);
+      render(<StacksOverview {...listProps} />, { wrapper: createWrapper() });
+
+      createNewApp();
+      await waitFor(() => expect(mockScanDrift).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        firstScan.resolve(scanBeforeCreate);
+        await firstScan.promise;
+      });
+
+      expect(screen.queryByText('server-1/new-app')).toBeNull();
+    });
   });
 
   it('counts stacks and running containers per host', () => {
