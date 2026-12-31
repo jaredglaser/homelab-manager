@@ -62,7 +62,7 @@
     "test:e2e:auth:run": "playwright test --config=playwright.auth.config.ts"
   },
   "dependencies": {
-    "@base-ui/react": "1.9.0",
+    "@base-ui/react": "1.10.0",
     "@fontsource/inter": "5.3.2",
     "@hookform/resolvers": "7.0.27",
     "@monaco-editor/react": "4.7.0",
@@ -85,14 +85,14 @@
     "jose": "6.3.1",
     "jotai": "3.1.1",
     "js-yaml": "5.6.1",
-    "lucide-react": "1.93.0",
+    "lucide-react": "1.96.0",
     "monaco-editor": "0.58.0",
     "monaco-yaml": "5.5.1",
     "nitro": "npm:nitro-nightly@3.0.1-20260402-182549-a5a3389c",
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-hook-form": "7.93.0",
+    "react-hook-form": "7.94.0",
     "react-resizable-panels": "4.28.0",
     "semver": "7.8.6",
     "simplex-noise": "4.0.3",
@@ -122,7 +122,7 @@
     "@types/semver": "7.8.0",
     "@types/ssh2": "1.15.6",
     "@typescript/native": "npm:typescript@7.0.2",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "cross-env": "10.1.0",
     "eslint": "10.17.0",
     "eslint-plugin-better-tailwindcss": "4.12.0",
@@ -132,8 +132,8 @@
     "msw": "3.0.13",
     "seroval": "1.9.5",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "8.76.0",
+    "typescript-eslint": "8.77.0",
     "undici": "8.14.1",
-    "vite": "8.4.5"
+    "vite": "8.4.6"
   }
 }
