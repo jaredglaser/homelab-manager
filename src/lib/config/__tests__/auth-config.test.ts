@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, spyOn } from 'bun:test';
-import { loadAuthConfig, isAuthDisabled, enforceAuthConfig } from '@/lib/config/auth-config';
+import { loadAuthConfig, isAuthDisabled, enforceAuthConfig, signInSettingProblems } from '@/lib/config/auth-config';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
 
 describe('loadAuthConfig', () => {
   const originalEnv = { ...process.env };
@@ -165,11 +166,6 @@ describe('enforceAuthConfig', () => {
     expect(() => enforceAuthConfig()).toThrow(/AUTH_ENABLED was replaced by AUTH_DISABLED/);
   });
 
-  it('throws on an unrecognized AUTH_DISABLED value, naming it and the accepted values', () => {
-    process.env.AUTH_DISABLED = 'truee';
-    expect(() => enforceAuthConfig()).toThrow(/"truee".*true\/1\/yes\/on.*false\/0\/no\/off/s);
-  });
-
   it('warns without throwing when auth is disabled', () => {
     process.env.AUTH_DISABLED = 'true';
     expect(() => enforceAuthConfig()).not.toThrow();
@@ -177,20 +173,67 @@ describe('enforceAuthConfig', () => {
     expect(String(warnSpy.mock.calls[0][0])).toContain('AUTHENTICATION IS DISABLED');
   });
 
-  it('passes without warning when auth is required and OIDC config is complete', () => {
-    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
-    process.env.OIDC_CLIENT_ID = 'homelab-manager';
-    process.env.OIDC_REDIRECT_URI = 'http://localhost:3000/api/auth/callback';
-
+  it('does not warn when auth is required', () => {
     expect(() => enforceAuthConfig()).not.toThrow();
     expect(warnSpy).not.toHaveBeenCalled();
   });
+});
 
-  it('throws with the AUTH_DISABLED hint when auth is required but OIDC config is incomplete', () => {
-    process.env.OIDC_ISSUER_URL = 'https://pocketid.example.com';
+describe('signInSettingProblems', () => {
+  const originalEnv = { ...process.env };
 
-    expect(() => enforceAuthConfig()).toThrow(
-      /Authentication is required by default.*OIDC configuration incomplete.*Set AUTH_DISABLED=true/s,
-    );
+  beforeEach(() => {
+    for (const name of Object.keys(process.env)) {
+      if (/^(AUTH_|OIDC_|SESSION_)/.test(name)) delete process.env[name];
+    }
+    process.env.OIDC_ISSUER_URL = 'https://id.example.com';
+    process.env.OIDC_CLIENT_ID = 'homelab-manager';
+    process.env.OIDC_REDIRECT_URI = 'http://192.168.1.10:3000/api/auth/callback';
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  it('finds none when sign-in is set up', () => {
+    expect(signInSettingProblems()).toEqual([]);
+  });
+
+  it('names only the settings that are missing, an empty one included', () => {
+    process.env.OIDC_CLIENT_ID = '';
+    delete process.env.OIDC_REDIRECT_URI;
+    expect(signInSettingProblems()).toEqual([SETTING_PROBLEM_COPY.missingSignInSettings(['OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'])]);
+  });
+
+  it.each(['OIDC_ISSUER_URL', 'OIDC_REDIRECT_URI'])('names %s when it has no http:// or https://', (name) => {
+    process.env[name] = 'id.example.com:8443/callback';
+    expect(signInSettingProblems()).toEqual([SETTING_PROBLEM_COPY.addressWithoutHttp(name)]);
+  });
+
+  it.each(['HTTPS://id.example.com', ' https://id.example.com'])('accepts %p, which fetch accepts too', (address) => {
+    process.env.OIDC_ISSUER_URL = address;
+    expect(signInSettingProblems()).toEqual([]);
+  });
+
+  it('reports an unknown AUTH_DISABLED alone, because it decides whether the other settings count', () => {
+    process.env.AUTH_DISABLED = 'ture';
+    delete process.env.OIDC_CLIENT_ID;
+    expect(signInSettingProblems()).toEqual([SETTING_PROBLEM_COPY.unknownAuthDisabled]);
+  });
+
+  it('checks no other setting when sign-in is turned off', () => {
+    process.env.AUTH_DISABLED = 'true';
+    process.env.OIDC_ISSUER_URL = 'id.example.com';
+    process.env.SESSION_TTL_HOURS = 'soon';
+    expect(signInSettingProblems()).toEqual([]);
+  });
+
+  it('names a session length and a role group that cannot work', () => {
+    process.env.SESSION_TTL_HOURS = 'soon';
+    process.env.OIDC_ROLE_VIEWER = ' ';
+    expect(signInSettingProblems()).toEqual([
+      SETTING_PROBLEM_COPY.invalidSessionTtl,
+      SETTING_PROBLEM_COPY.emptyRoleGroup('OIDC_ROLE_VIEWER'),
+    ]);
   });
 });

@@ -1,5 +1,6 @@
 import type { AuthConfig } from '@/lib/auth/types';
 import { serverEnv } from '@/lib/config/env';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
 
 const TRUTHY_VALUES = new Set(['true', '1', 'yes', 'on']);
 const FALSY_VALUES = new Set(['false', '0', 'no', 'off']);
@@ -13,21 +14,44 @@ function normalizedAuthDisabled(): string | undefined {
  * Returns true only when AUTH_DISABLED is set to a truthy value (true/1/yes/on,
  * case-insensitive). Unset, empty, falsy, or mistyped values keep auth on, so
  * a typo fails closed instead of silently serving every request as a
- * synthetic admin. enforceAuthConfig() rejects unrecognized values at startup.
+ * synthetic admin. signInSettingProblems() reports unrecognized values.
  */
 export function isAuthDisabled(): boolean {
   const value = normalizedAuthDisabled();
   return value !== undefined && TRUTHY_VALUES.has(value);
 }
 
-/**
- * Startup validation of the auth opt-out, called from initServer(). Throws on:
- * - the removed AUTH_ENABLED variable (replaced by AUTH_DISABLED)
- * - unrecognized AUTH_DISABLED values
- * - auth required but the OIDC configuration does not load
- *
- * When auth is disabled, logs a prominent warning instead of throwing.
- */
+/** One text for each sign-in setting that cannot work. With sign-in turned off, the others are not checked. */
+export function signInSettingProblems(): string[] {
+  const value = normalizedAuthDisabled();
+  if (value && !TRUTHY_VALUES.has(value) && !FALSY_VALUES.has(value)) return [SETTING_PROBLEM_COPY.unknownAuthDisabled];
+  if (isAuthDisabled()) return [];
+
+  const problems: string[] = [];
+  const missing = (['OIDC_ISSUER_URL', 'OIDC_CLIENT_ID', 'OIDC_REDIRECT_URI'] as const).filter((name) => !serverEnv[name]);
+  if (missing.length > 0) problems.push(SETTING_PROBLEM_COPY.missingSignInSettings(missing));
+
+  for (const name of ['OIDC_ISSUER_URL', 'OIDC_REDIRECT_URI'] as const) {
+    const address = serverEnv[name];
+    if (address && !/^\s*https?:/i.test(address)) problems.push(SETTING_PROBLEM_COPY.addressWithoutHttp(name));
+  }
+
+  if (!hasValidSessionTtl()) problems.push(SETTING_PROBLEM_COPY.invalidSessionTtl);
+  for (const name of ['OIDC_ROLE_ADMIN', 'OIDC_ROLE_OPERATOR', 'OIDC_ROLE_VIEWER'] as const) {
+    if (!serverEnv[name]) problems.push(SETTING_PROBLEM_COPY.emptyRoleGroup(name));
+  }
+  return problems;
+}
+
+function hasValidSessionTtl(): boolean {
+  try {
+    return serverEnv.SESSION_TTL_HOURS > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Called from initServer(). The settings that signInSettingProblems() checks never get this far. */
 export function enforceAuthConfig(): void {
   if (serverEnv.AUTH_ENABLED !== undefined) {
     throw new Error(
@@ -37,34 +61,10 @@ export function enforceAuthConfig(): void {
     );
   }
 
-  const value = normalizedAuthDisabled();
-  if (
-    value !== undefined &&
-    value !== '' &&
-    !TRUTHY_VALUES.has(value) &&
-    !FALSY_VALUES.has(value)
-  ) {
-    throw new Error(
-      `AUTH_DISABLED is set to "${serverEnv.AUTH_DISABLED}", which is not a recognized value. ` +
-        'Accepted values: true/1/yes/on to disable authentication, false/0/no/off (or unset) to require it.'
-    );
-  }
-
   if (isAuthDisabled()) {
     console.warn(
       '[Auth] AUTHENTICATION IS DISABLED (AUTH_DISABLED=true). Every request runs as a ' +
         'synthetic admin. Keep the dashboard on a trusted network.'
-    );
-    return;
-  }
-
-  try {
-    loadAuthConfig();
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `Authentication is required by default but the OIDC configuration is not usable: ${reason}. ` +
-        'Set AUTH_DISABLED=true to run without login on a trusted network.'
     );
   }
 }

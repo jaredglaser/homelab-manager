@@ -169,7 +169,7 @@ All configuration is done via environment variables in your `.env` file. The com
 
 ### Authentication (OIDC)
 
-On by default. Configure an OIDC provider (designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), but works with any OIDC issuer), or set `AUTH_DISABLED=true` to opt out on a trusted network. The opt-out is deliberate: an unrecognized `AUTH_DISABLED` value or the removed legacy `AUTH_ENABLED` variable fails startup instead of silently opening the app. With auth disabled, every request runs as a synthetic admin and the dashboard relies on network isolation (see the warning above).
+On by default. Configure an OIDC provider (designed and tested with [Pocket ID](https://github.com/pocket-id/pocket-id), but works with any OIDC issuer), or set `AUTH_DISABLED=true` to opt out on a trusted network. The opt-out is deliberate: with an unrecognized `AUTH_DISABLED` value the app does not start, and its page names the setting. With auth disabled, every request runs as a synthetic admin and the dashboard relies on network isolation (see the warning above).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -595,7 +595,7 @@ If you mount your own folder instead of the volume, mount the folder that contai
 
 ## Health Monitoring
 
-The web service exposes an unauthenticated `GET /api/health` endpoint that verifies database reachability: `200 {"status":"ok","database":true}` when healthy, `503` otherwise. The compose file uses it for the `web` service's Docker healthcheck, and it is the right target for an external uptime monitor (e.g. Uptime Kuma). Neither the healthcheck nor `/api/health` reflects migration state - on first start the web container can report healthy while the worker is still applying migrations (see Quick Start).
+The web service exposes an unauthenticated `GET /api/health` endpoint that verifies database reachability: `200 {"status":"ok","database":true}` when healthy, `503` otherwise. It also answers `503` while a setting in `.env` cannot work. The dashboard's page and `docker compose logs web` then name the setting. The compose file uses it for the `web` service's Docker healthcheck, and it is the right target for an external uptime monitor (e.g. Uptime Kuma). Neither the healthcheck nor `/api/health` reflects migration state - on first start the web container can report healthy while the worker is still applying migrations (see Quick Start).
 
 ```bash
 curl http://<your-server-ip>:3000/api/health

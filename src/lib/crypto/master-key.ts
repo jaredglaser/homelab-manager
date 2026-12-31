@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only';
 import { readFileSync } from 'node:fs';
 import { masterKeyEntries, serverEnv } from '@/lib/config/env';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
 
 export type Kid = string;
 
@@ -28,9 +29,9 @@ const LEGACY_KID: Kid = 'v1';
  * removing the old env var, only the new key remains.
  */
 export async function loadMasterKeyring(): Promise<MasterKeyring> {
-  const entries = collectKeyEntries();
+  const sources = collectKeySources();
 
-  if (entries.length === 0) {
+  if (sources.length === 0) {
     throw new Error(
       'MASTER_KEY(_<KID>) or MASTER_KEY_FILE(_<KID>) environment variable must be set. ' +
         'Generate a key with: openssl rand -base64 32',
@@ -38,7 +39,7 @@ export async function loadMasterKeyring(): Promise<MasterKeyring> {
   }
 
   const loaded = await Promise.all(
-    entries.map(async ({ kid, raw }) => ({ kid, key: await importRawKey(raw, kid) })),
+    sources.map(async ({ kid, read }) => ({ kid, key: await importRawKey(read(), kid) })),
   );
 
   const keys = new Map<Kid, CryptoKey>(loaded.map(({ kid, key }) => [kid, key]));
@@ -72,15 +73,40 @@ function compareKids(a: Kid, b: Kid): number {
   return 0;
 }
 
-/** Parse all key env vars and return { kid, raw } pairs. */
-function collectKeyEntries(): Array<{ kid: Kid; raw: string }> {
-  const entries: Array<{ kid: Kid; raw: string }> = [];
+interface KeySource {
+  /** The variable that holds the key or the path of its file. */
+  name: string;
+  isFile: boolean;
+  kid: Kid;
+  read: () => string;
+}
+
+/** One text for each key variable that does not lead to a valid key, or one about MASTER_KEY when none is set. */
+export function masterKeyProblems(): string[] {
+  const sources = collectKeySources();
+  if (sources.length === 0) return [SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY')];
+  return sources
+    .filter((source) => !hasValidKey(source))
+    .map(({ name, isFile }) =>
+      isFile ? SETTING_PROBLEM_COPY.invalidMasterKeyFile(name) : SETTING_PROBLEM_COPY.invalidMasterKey(name),
+    );
+}
+
+function hasValidKey(source: KeySource): boolean {
+  try {
+    decodeRawKey(source.read(), source.kid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function collectKeySources(): KeySource[] {
+  const sources: KeySource[] = [];
 
   // Legacy single-key pattern: MASTER_KEY / MASTER_KEY_FILE → KID "v1"
-  const legacyRaw = readLegacyKey();
-  if (legacyRaw !== null) {
-    entries.push({ kid: LEGACY_KID, raw: legacyRaw });
-  }
+  const legacy = legacyKeySource();
+  if (legacy) sources.push(legacy);
 
   // Multi-key pattern: MASTER_KEY_<KID> / MASTER_KEY_FILE_<KID>
   for (const [name, value] of masterKeyEntries()) {
@@ -93,8 +119,8 @@ function collectKeyEntries(): Array<{ kid: Kid; raw: string }> {
     if (fileMatch) {
       const kid = fileMatch[1];
       // Avoid re-registering "v1" if MASTER_KEY_FILE was already picked up above.
-      if (kid !== LEGACY_KID || legacyRaw === null) {
-        entries.push({ kid, raw: readFileSync(value.trim(), 'utf-8').trim() });
+      if (kid !== LEGACY_KID || !legacy) {
+        sources.push({ name, isFile: true, kid, read: () => readFileSync(value.trim(), 'utf-8').trim() });
       }
       continue;
     }
@@ -103,30 +129,30 @@ function collectKeyEntries(): Array<{ kid: Kid; raw: string }> {
     if (keyMatch) {
       const kid = keyMatch[1];
       // Skip if MASTER_KEY_FILE_<KID> was already collected for this KID.
-      const alreadyHaveKid = entries.some((e) => e.kid === kid);
+      const alreadyHaveKid = sources.some((source) => source.kid === kid);
       if (!alreadyHaveKid) {
-        entries.push({ kid, raw: value.trim() });
+        sources.push({ name, isFile: false, kid, read: () => value.trim() });
       }
     }
   }
 
-  return entries;
+  return sources;
 }
 
-/** Read the legacy MASTER_KEY / MASTER_KEY_FILE env vars. Returns null if neither is set. */
-function readLegacyKey(): string | null {
+/** The legacy MASTER_KEY_FILE / MASTER_KEY env vars. Null if neither is set. */
+function legacyKeySource(): KeySource | null {
   const filePath = serverEnv.MASTER_KEY_FILE;
-  if (filePath && filePath.length > 0) {
-    return readFileSync(filePath, 'utf-8').trim();
+  if (filePath) {
+    return { name: 'MASTER_KEY_FILE', isFile: true, kid: LEGACY_KID, read: () => readFileSync(filePath, 'utf-8').trim() };
   }
-  const fromEnv = serverEnv.MASTER_KEY;
-  if (fromEnv && fromEnv.trim().length > 0) {
-    return fromEnv.trim();
+  const fromEnv = serverEnv.MASTER_KEY?.trim();
+  if (fromEnv) {
+    return { name: 'MASTER_KEY', isFile: false, kid: LEGACY_KID, read: () => fromEnv };
   }
   return null;
 }
 
-async function importRawKey(base64: string, kid: Kid): Promise<CryptoKey> {
+function decodeRawKey(base64: string, kid: Kid): Uint8Array<ArrayBuffer> {
   const bytes = Uint8Array.from(Buffer.from(base64, 'base64'));
   if (bytes.byteLength !== 32) {
     throw new Error(
@@ -134,9 +160,13 @@ async function importRawKey(base64: string, kid: Kid): Promise<CryptoKey> {
         `Generate with: openssl rand -base64 32`,
     );
   }
+  return bytes;
+}
+
+async function importRawKey(base64: string, kid: Kid): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     'raw',
-    bytes,
+    decodeRawKey(base64, kid),
     { name: 'AES-GCM', length: 256 },
     false,
     ['encrypt', 'decrypt'],

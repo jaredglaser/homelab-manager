@@ -3,7 +3,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { loadMasterKeyring } from '../master-key';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
+import { loadMasterKeyring, masterKeyProblems } from '../master-key';
 
 // Stable 32-byte key fixtures (different bytes so cross-key decryption fails predictably).
 const KEY_A = Buffer.alloc(32, 0xaa).toString('base64');
@@ -184,5 +185,54 @@ describe('loadMasterKeyring', () => {
     delete process.env.MASTER_KEY_v1;
     const nonVersionOnly = await loadMasterKeyring();
     expect(nonVersionOnly.activeKid).toBe('beta');
+  });
+});
+
+describe('masterKeyProblems', () => {
+  const originalEnv = { ...process.env };
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), 'hlm-master-key-'));
+    for (const k of Object.keys(process.env)) {
+      if (k.startsWith('MASTER_KEY')) delete process.env[k];
+    }
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('finds none with a valid key, a valid key file or several valid keys', () => {
+    process.env.MASTER_KEY = KEY_A;
+    expect(masterKeyProblems()).toEqual([]);
+    process.env.MASTER_KEY_FILE_v2 = join(tmpDir, 'v2.key');
+    writeFileSync(process.env.MASTER_KEY_FILE_v2, `${KEY_B}\n`);
+    process.env.MASTER_KEY_v3 = KEY_C;
+    expect(masterKeyProblems()).toEqual([]);
+  });
+
+  it.each([undefined, '', '  ', 'changeme'])('names MASTER_KEY when it is %p', (value) => {
+    if (value !== undefined) process.env.MASTER_KEY = value;
+    expect(masterKeyProblems()).toEqual([SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY')]);
+  });
+
+  it('names a wrong key of a rotation, and not the valid key beside it', () => {
+    process.env.MASTER_KEY = KEY_A;
+    process.env.MASTER_KEY_v2 = 'changeme';
+    expect(masterKeyProblems()).toEqual([SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY_v2')]);
+  });
+
+  it.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v2'])('names %s when its file is missing, a folder or holds no valid key', (name) => {
+    const file = join(tmpDir, 'master.key');
+    const problem = [SETTING_PROBLEM_COPY.invalidMasterKeyFile(name)];
+    process.env[name] = file;
+    expect(masterKeyProblems()).toEqual(problem);
+    process.env[name] = tmpDir;
+    expect(masterKeyProblems()).toEqual(problem);
+    process.env[name] = file;
+    writeFileSync(file, 'changeme');
+    expect(masterKeyProblems()).toEqual(problem);
   });
 });
