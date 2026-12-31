@@ -1,5 +1,6 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
+import type * as databaseClientModule from '../database-client';
 import { DatabaseClient, databaseConnectionManager, type DatabaseConfig } from '../database-client';
 
 /**
@@ -35,6 +36,8 @@ class MockPool {
     return {
       query: this._queryFn,
       release: this._releaseFn,
+      on: () => undefined,
+      removeAllListeners: () => undefined,
     };
   }
 
@@ -92,6 +95,11 @@ describe('DatabaseClient', () => {
   it('uses default max of 10 when not specified', () => {
     new DatabaseClient(TEST_CONFIG);
     expect(poolInstances[0].config.max).toBe(10);
+  });
+
+  it('gives up on a connection attempt after 5 seconds', () => {
+    new DatabaseClient(TEST_CONFIG);
+    expect(poolInstances[0].config).toMatchObject({ connectionTimeoutMillis: 5000 });
   });
 
   it('uses custom max when specified', () => {
@@ -244,6 +252,51 @@ describe('DatabaseConnectionManager', () => {
         MockPool.prototype.connect = originalConnect;
         console.error = originalError;
       }
+    });
+  });
+
+  describe('one pool per web server', () => {
+    it('opens one pool for callers that ask while the first connection is still being made', async () => {
+      const clients = await Promise.all([1, 2, 3, 4].map(() => databaseConnectionManager.getClient(TEST_CONFIG)));
+
+      expect(new Set(clients).size).toBe(1);
+      expect(poolInstances).toHaveLength(1);
+    });
+
+    it('opens one new pool when several callers find the old one closed', async () => {
+      await (await databaseConnectionManager.getClient(TEST_CONFIG)).close();
+      const clients = await Promise.all([1, 2, 3].map(() => databaseConnectionManager.getClient(TEST_CONFIG)));
+
+      expect(new Set(clients).size).toBe(1);
+      expect(poolInstances).toHaveLength(2);
+    });
+
+    it('shares the pool between the two copies of this module in the production build', async () => {
+      const copyPath = '../database-client?second-copy';
+      const copy = (await import(copyPath)) as typeof databaseClientModule;
+      expect(copy.DatabaseClient).not.toBe(DatabaseClient);
+
+      const first = await databaseConnectionManager.getClient(TEST_CONFIG);
+      expect(await copy.databaseConnectionManager.getClient(TEST_CONFIG)).toBe(first);
+      expect(poolInstances).toHaveLength(1);
+    });
+
+    it('ends the pool once when both copies shut down at the same time', async () => {
+      await databaseConnectionManager.getClient(TEST_CONFIG);
+      await Promise.all([databaseConnectionManager.closeAll(), databaseConnectionManager.closeAll()]);
+
+      expect(poolInstances[0]._endFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('runs every listener on one connection, which closing the client gives back', async () => {
+      const client = await databaseConnectionManager.getClient(TEST_CONFIG);
+      const checkedOutBefore = poolInstances[0]._connectFn.mock.calls.length;
+      poolInstances[0]._releaseFn.mockClear();
+      await Promise.all([client.listen(), client.listen(), client.listen()]);
+      expect(poolInstances[0]._connectFn.mock.calls.length - checkedOutBefore).toBe(1);
+
+      await client.close();
+      expect(poolInstances[0]._releaseFn.mock.calls).toEqual([[true]]);
     });
   });
 

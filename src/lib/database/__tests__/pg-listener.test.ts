@@ -1,8 +1,8 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { Client, Pool, PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import {
-  connectClientListener,
+  SharedListener,
   connectPooledListener,
   listenWithReconnect,
   type PgListenerOptions,
@@ -540,47 +540,104 @@ describe('connectPooledListener', () => {
   });
 });
 
-describe('connectClientListener', () => {
-  function client(connect: () => Promise<void> = () => Promise.resolve()) {
-    const c = Object.assign(new EventEmitter(), {
-      connect: mock(connect),
-      query: mock(() => Promise.resolve({ rows: [] })),
-      end: mock(() => Promise.resolve()),
+describe('SharedListener', () => {
+  function setup() {
+    const opened: FakeListenerConnection[] = [];
+    const shared = new SharedListener(() => {
+      const fake = fakeListenerConnection();
+      opened.push(fake);
+      return Promise.resolve(fake.connection);
     });
-    return { c, typed: c as unknown as Client };
+    return { opened, shared };
   }
 
-  it('connects, listens on the client, and ends it on close while absorbing the errors it still emits', async () => {
-    const { c, typed } = client();
-    const connection = await connectClientListener(() => typed);
-    await connection.query('LISTEN alpha_change');
+  it('opens one connection for callers that connect at the same time, and ends it with the last one', async () => {
+    const { opened, shared } = setup();
+    const [first, second] = await Promise.all([shared.connect(), shared.connect()]);
+    first.close();
+    await Promise.resolve();
+    expect(opened).toHaveLength(1);
+    expect(opened[0].close).not.toHaveBeenCalled();
+
+    second.close();
+    await waitForCondition(() => opened[0].close.mock.calls.length === 1);
+    await shared.connect();
+    expect(opened).toHaveLength(2);
+  });
+
+  it('stops passing notifications to a caller that closed', async () => {
+    const { opened, shared } = setup();
+    const seen: string[] = [];
+    const [first, second] = await Promise.all([shared.connect(), shared.connect()]);
+    first.onNotification(() => seen.push('first'));
+    second.onNotification(() => seen.push('second'));
+    opened[0].notify('alpha_change');
+    first.close();
+    opened[0].notify('alpha_change');
+
+    expect(seen).toEqual(['first', 'second', 'second']);
+  });
+
+  it('tells every caller when the connection is lost, and gives the callers that come back a new one', async () => {
+    const { opened, shared } = setup();
+    const seen: string[] = [];
+    const connections = await Promise.all([shared.connect(), shared.connect()]);
+    connections.forEach((connection, i) => connection.onError((err) => seen.push(`${i} ${err.message}`)));
+    opened[0].fail(new Error('gone'));
+    const again = await Promise.all([shared.connect(), shared.connect()]);
+    for (const connection of connections) connection.close();
+    await waitForCondition(() => opened[0].close.mock.calls.length === 1);
+
+    expect(seen).toEqual(['0 gone', '1 gone']);
+    expect(opened).toHaveLength(2);
+    expect(opened[1].close).not.toHaveBeenCalled();
+    for (const connection of again) connection.close();
+  });
+
+  it('runs one query at a time', async () => {
+    const { opened, shared } = setup();
+    const [first, second] = await Promise.all([shared.connect(), shared.connect()]);
+    let finishFirst!: () => void;
+    opened[0].query.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }));
+    const one = first.query('LISTEN alpha_change');
+    const two = second.query('LISTEN beta_change');
+    await waitForCondition(() => opened[0].query.mock.calls.length > 0);
+    expect(opened[0].listened()).toEqual(['LISTEN alpha_change']);
+
+    finishFirst();
+    await Promise.all([one, two]);
+    expect(opened[0].listened()).toEqual(['LISTEN alpha_change', 'LISTEN beta_change']);
+  });
+
+  it('opens a new connection after a query failed', async () => {
+    const { opened, shared } = setup();
+    const connection = await shared.connect();
+    opened[0].query.mockImplementationOnce(() => Promise.reject(new Error('query failed')));
+    expect(await connection.query('LISTEN alpha_change').catch(String)).toBe('Error: query failed');
     connection.close();
-    c.emit('error', new Error('Connection terminated unexpectedly'));
+    await shared.connect();
 
-    expect(c.connect).toHaveBeenCalledTimes(1);
-    expect(c.query).toHaveBeenCalledWith('LISTEN alpha_change');
-    expect(c.end).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveLength(2);
   });
 
-  it('ends a client whose connect fails and passes the failure on', async () => {
-    const { c, typed } = client(() => Promise.reject(new Error('ECONNREFUSED')));
+  it('opens a new connection after the first could not be opened', async () => {
+    const fake = fakeListenerConnection();
+    const open = mock(() => Promise.resolve(fake.connection));
+    open.mockImplementationOnce(() => Promise.reject(new Error('ECONNREFUSED')));
+    const shared = new SharedListener(open);
+    expect(await Promise.all([shared.connect(), shared.connect()]).catch(String)).toBe('Error: ECONNREFUSED');
 
-    expect(await connectClientListener(() => typed).then(() => 'connected', (err: unknown) => String(err))).toBe('Error: ECONNREFUSED');
-    expect(c.end).toHaveBeenCalledTimes(1);
-    c.emit('error', new Error('late'));
+    await shared.connect();
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
-  it('builds a new client on every connect, so a reconnect never reuses an ended one', async () => {
-    const built: ReturnType<typeof client>[] = [];
-    const createClient = () => {
-      const next = client();
-      built.push(next);
-      return next.typed;
-    };
-    (await connectClientListener(createClient)).close();
-    await connectClientListener(createClient);
+  it('ends the connection once on close, even while callers still hold it', async () => {
+    const { opened, shared } = setup();
+    const connection = await shared.connect();
+    shared.close();
+    connection.close();
+    await waitForCondition(() => opened[0].close.mock.calls.length > 0);
 
-    expect(built).toHaveLength(2);
-    expect(built.map(({ c }) => c.connect.mock.calls.length)).toEqual([1, 1]);
+    expect(opened[0].close).toHaveBeenCalledTimes(1);
   });
 });

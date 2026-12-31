@@ -1,12 +1,10 @@
-import { Client } from 'pg';
-import { connectionConfig, type DatabaseConfig } from '@/lib/clients/database-client';
 import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import {
-  connectClientListener,
   listenWithReconnect,
   type ListenerConnection,
   type PgListener,
 } from '@/lib/database/pg-listener';
+import { connectServerListener } from '@/lib/database/snapshot-broadcaster';
 
 export type SettingChangeHandler = (key: string, value: string | null) => void;
 
@@ -35,13 +33,11 @@ export class SettingsListener implements AsyncDisposable {
   private reads: Promise<void> = Promise.resolve();
 
   constructor(
-    dbConfig: DatabaseConfig,
     private readonly settingsRepo: SettingsRepository,
     private readonly watchKeys: readonly string[],
     private readonly onChange: SettingChangeHandler,
     private readonly signal: AbortSignal,
-    private readonly connect: () => Promise<ListenerConnection> = () =>
-      connectClientListener(() => new Client(connectionConfig(dbConfig))),
+    private readonly connect: () => Promise<ListenerConnection> = connectServerListener,
   ) {}
 
   /**

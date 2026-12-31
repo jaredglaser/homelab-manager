@@ -1,19 +1,8 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { Client } from 'pg';
-import type { DatabaseConfig } from '@/lib/clients/database-client';
 import type { HostChangePayload } from '@/lib/database/repositories/host-repository';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { HostsListener } from '../hosts-listener';
-
-const dbConfig: DatabaseConfig = {
-  host: 'localhost',
-  port: 5432,
-  database: 'test',
-  user: 'test',
-  password: 'test',
-  sslRejectUnauthorized: true,
-};
 
 let delays: number[];
 let timeoutSpy: { mockRestore: () => void };
@@ -43,7 +32,6 @@ function setup(connect?: () => Promise<FakeListenerConnection['connection']>, ch
   const connections: FakeListenerConnection[] = [];
   let attempts = 0;
   const listener = new HostsListener(
-    dbConfig,
     (payload) => {
       changes.push(payload);
     },
@@ -97,7 +85,7 @@ describe('HostsListener', () => {
     const handler = mock(() => {
       throw new Error('reconcile failed');
     });
-    const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(fake.connection));
+    const listener = new HostsListener(handler, controller.signal, undefined, () => Promise.resolve(fake.connection));
     await listener.start();
 
     fake.notify('managed_hosts_change', JSON.stringify({ op: 'remove', name: 'old' }));
@@ -119,7 +107,7 @@ describe('HostsListener', () => {
       payloads.push(payload);
       if (payloads.length === 1) throw new Error('Could not list the managed hosts: timeout');
     });
-    const listener = new HostsListener(dbConfig, handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
+    const listener = new HostsListener(handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
     await listener.start();
 
     connections[0].fail();
@@ -209,32 +197,5 @@ describe('HostsListener', () => {
     controller.abort();
     expect(connections[0].close).toHaveBeenCalledTimes(1);
     await listener[Symbol.asyncDispose]();
-  });
-
-  it('connects with the configured SSL settings and a 5 s connect timeout', async () => {
-    timeoutSpy.mockRestore();
-    const seen: unknown[] = [];
-    const timeouts: unknown[] = [];
-    const connectSpy = spyOn(Client.prototype, 'connect').mockImplementation(function (
-      this: { connectionParameters: { ssl: unknown }; _connectionTimeoutMillis: unknown },
-    ) {
-      seen.push(this.connectionParameters.ssl);
-      timeouts.push(this._connectionTimeoutMillis);
-      return Promise.reject(new Error('ECONNREFUSED'));
-    } as never);
-    try {
-      for (const config of [{ ...dbConfig, ssl: true, sslRejectUnauthorized: false }, dbConfig]) {
-        const listener = new HostsListener(config, () => undefined, new AbortController().signal);
-        await listener.start().catch(() => undefined);
-        await listener[Symbol.asyncDispose]();
-      }
-    } finally {
-      connectSpy.mockRestore();
-    }
-
-    expect(seen).toHaveLength(2);
-    expect(seen[0]).toEqual({ rejectUnauthorized: false });
-    expect(seen[1]).toBeFalsy();
-    expect(timeouts).toEqual([5000, 5000]);
   });
 });
