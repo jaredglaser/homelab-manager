@@ -342,7 +342,7 @@ describe('ProxmoxConnectionsCardView', () => {
   })
 
   it.each([
-    ['Port', '8007', 'pve.lan'],
+    ['Port', '8007', 'homelab'],
     ['Address', 'pve2.lan', 'pve2.lan'],
     ['Token ID (user@realm!token)', 'Root@pam!hlm', 'homelab'],
   ])('asks for the secret again once the %s changes, and sends nothing until it is given', async (label, value, name) => {
