@@ -113,6 +113,7 @@ mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository'
   },
 }));
 
+mockModule<typeof import('@/lib/services/agent-health-service')>('@/lib/services/agent-health-service', (real) => ({ ...real, hostAnswers: () => Promise.resolve(true) }));
 mockModule<typeof import('@/lib/crypto/agent-jwt')>('@/lib/crypto/agent-jwt', (real) => ({ ...real,  signAgentJwt: () => Promise.resolve('jwt') }));
 mockModule<typeof import('@/lib/crypto/master-key')>('@/lib/crypto/master-key', (real) => ({ ...real,  loadMasterKeyring: () => Promise.resolve({}) }));
 
