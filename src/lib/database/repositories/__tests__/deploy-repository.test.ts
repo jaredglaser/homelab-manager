@@ -312,7 +312,7 @@ describe('DeployRepository', () => {
     mock.pushResult([{ env_hash: 'h1' }, { env_hash: 'h2' }]);
     expect(await repo.getSentEnvHashes('plex', 'homeserver')).toEqual(['h1', 'h2']);
     expect(mock.queries[0].sql).not.toContain('status');
-    expect(mock.queries[0].sql).toContain("NOT IN ('', $3)");
+    expect(mock.queries[0].sql).toContain("WHERE stack = $1 AND host = $2 AND env_hash NOT IN ('', $3)");
     expect(mock.queries[0].params).toEqual(['plex', 'homeserver', computeHash('')]);
   });
 

@@ -14,7 +14,7 @@ import {
 import { KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
 import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, existsSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, existsSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readContractBody } from '../lib/test/read-contract-body';
 
@@ -830,6 +830,31 @@ describe("the user's own .env file", () => {
       expect(successSpawn).not.toHaveBeenCalled();
       expect(readFileSync(envPath, 'utf-8')).toBe(OWN);
       expect(readFileSync(composePath, 'utf-8')).toBe(GRAFANA_COMPOSE);
+    });
+
+    test.each([
+      ['with values changes no file', "TZ='UTC'", true, 409, GRAFANA_COMPOSE],
+      ['without values changes only the compose file', '', false, 200, PLEX_COMPOSE],
+    ])(`${route} %s when .env links to a file the agent cannot see`, async (_what, envContent, hasValues, status, compose) => {
+      const target = join(TEST_STACKS_DIR, 'only-on-the-host.env');
+      symlinkSync(target, envPath);
+      const response = await send({ envContent, envFileCheck: { sentHashes: [], hasValues } });
+
+      expect(response.status).toBe(status);
+      expect(readlinkSync(envPath)).toBe(target);
+      expect(existsSync(target)).toBe(false);
+      expect(readFileSync(composePath, 'utf-8')).toBe(compose);
+    });
+
+    test(`${route} without values keeps an .env that links to a file the agent can read`, async () => {
+      const target = join(TEST_STACKS_DIR, 'shared.env');
+      writeFileSync(target, OWN);
+      symlinkSync(target, envPath);
+      const response = await send({ envContent: '', envFileCheck: { sentHashes: [], hasValues: false } });
+
+      expect(response.status).toBe(200);
+      expect(readlinkSync(envPath)).toBe(target);
+      expect(readFileSync(target, 'utf-8')).toBe(OWN);
     });
 
     test.each([

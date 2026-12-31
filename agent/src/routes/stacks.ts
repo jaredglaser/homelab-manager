@@ -1,4 +1,4 @@
-import { Dirent, mkdirSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
+import { Dirent, mkdirSync, existsSync, lstatSync, readdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, relative } from 'node:path';
 import { routeErrorBody } from '../lib/error-body';
@@ -325,7 +325,9 @@ function writeFileWithMode(path: string, content: string, mode: number): void {
 }
 
 function hasForeignEnvFile(envPath: string, check: AgentEnvFileCheck | undefined): boolean {
-  if (!check || !existsSync(envPath)) return false;
+  if (!check || !lstatSync(envPath, { throwIfNoEntry: false })) return false;
+  // The .env can be a link to a place on the host that the agent's container does not see.
+  if (!existsSync(envPath)) return true;
   return !check.sentHashes.includes(computeHash(readFileSync(envPath)));
 }
 
