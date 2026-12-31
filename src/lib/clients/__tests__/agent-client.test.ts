@@ -33,6 +33,8 @@ function smallChunks(bytes: Uint8Array, size: number): ReadableStream<Uint8Array
   return chunkedBody(pieces).body;
 }
 
+const envFileCheck = { sentHashes: ['abc'], hasValues: true };
+
 describe('AgentClient', () => {
   let client: AgentClient;
   let fetchMock: ReturnType<typeof mock>;
@@ -60,7 +62,7 @@ describe('AgentClient', () => {
       const result = await client.deploy({
         stack: 'plex',
         composeContent: 'version: "3"',
-        envContent: 'KEY=val',
+        envContent: 'KEY=val', envFileCheck,
         action: 'deploy',
       });
 
@@ -86,7 +88,7 @@ describe('AgentClient', () => {
       await expect(client.deploy({
         stack: 'plex',
         composeContent: 'version: "3"',
-        envContent: '',
+        envContent: '', envFileCheck,
         action: 'deploy',
       })).rejects.toThrow(AgentClientError);
     });
@@ -101,7 +103,7 @@ describe('AgentClient', () => {
         await client.deploy({
           stack: 'plex',
           composeContent: 'version: "3"',
-          envContent: '',
+          envContent: '', envFileCheck,
           action: 'deploy',
         });
       } catch (err) {
@@ -126,7 +128,7 @@ describe('AgentClient', () => {
         await client.deploy({
           stack: 'plex',
           composeContent: 'version: "3"',
-          envContent: '',
+          envContent: '', envFileCheck,
           action: 'deploy',
         });
       } catch (err) {
@@ -148,7 +150,7 @@ describe('AgentClient', () => {
         await client.deploy({
           stack: 'plex',
           composeContent: 'version: "3"',
-          envContent: '',
+          envContent: '', envFileCheck,
           action: 'deploy',
         });
       } catch (err) {
@@ -370,12 +372,12 @@ describe('AgentClient', () => {
         errorSpy.mockRestore();
       });
 
-      const deployPayload = { stack: 'plex', composeContent: 'version: "3"', envContent: '', action: 'deploy' as const };
+      const deployPayload = { stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck, action: 'deploy' as const };
       const finalLine = 'Error response from daemon: pull access denied for foo/bar, repository does not exist or may require authorization';
       const pullLog = [...Array.from({ length: 400 }, (_, i) => ` Container app-${String(i).padStart(3, '0')}  Pulling fs layer sha256:${'a'.repeat(24)}`), finalLine].join('\n');
       const calls: Array<[string, () => Promise<AgentDeployResponse>, string]> = [
         ['deploy', () => client.deploy(deployPayload), '/stacks/deploy'],
-        ['update', () => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '' }), '/stacks/update'],
+        ['update', () => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck }), '/stacks/update'],
         ['teardown', () => client.teardown('plex'), '/stacks/teardown'],
         ['restart', () => client.restart({ stack: 'plex', scope: 'stack' }), '/stacks/restart'],
         ['start', () => client.start({ stack: 'plex', scope: 'stack' }), '/stacks/start'],
@@ -562,7 +564,7 @@ describe('AgentClient', () => {
       await expect(client.deploy({
         stack: 'plex',
         composeContent: 'version: "3"',
-        envContent: '',
+        envContent: '', envFileCheck,
         action: 'deploy',
       })).rejects.toThrow(/redirect/);
     });
@@ -572,7 +574,7 @@ describe('AgentClient', () => {
         agentResponse(JSON.stringify({ status: 'success', stdout: 'ok', stderr: '' }), { status: 200 })
       );
 
-      await client.deploy({ stack: 'plex', composeContent: 'version: "3"', envContent: '', action: 'deploy' });
+      await client.deploy({ stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck, action: 'deploy' });
 
       const [, options] = fetchMock.mock.calls[0];
       expect(options.redirect).toBe('manual');
@@ -591,7 +593,7 @@ describe('AgentClient', () => {
       const result = await client.update({
         stack: 'plex',
         composeContent: 'version: "3"',
-        envContent: 'KEY=val',
+        envContent: 'KEY=val', envFileCheck,
       });
 
       expect(result.success).toBe(true);
@@ -601,7 +603,7 @@ describe('AgentClient', () => {
       expect(url).toBe('http://agent:9090/stacks/update');
       expect(options.method).toBe('POST');
       const body = JSON.parse(options.body);
-      expect(body).toEqual({ stack: 'plex', composeContent: 'version: "3"', envContent: 'KEY=val' });
+      expect(body).toEqual({ stack: 'plex', composeContent: 'version: "3"', envContent: 'KEY=val', envFileCheck });
       expect(body.forceRecreate).toBeUndefined();
     });
 
@@ -610,7 +612,7 @@ describe('AgentClient', () => {
 
       let thrown: unknown;
       try {
-        await client.update({ stack: 'plex', composeContent: 'x', envContent: '' });
+        await client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck });
       } catch (err) {
         thrown = err;
       }
@@ -628,7 +630,7 @@ describe('AgentClient', () => {
 
       let thrown: unknown;
       try {
-        await client.update({ stack: 'plex', composeContent: 'x', envContent: '' });
+        await client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck });
       } catch (err) {
         thrown = err;
       }
@@ -641,7 +643,7 @@ describe('AgentClient', () => {
 
       let thrown: unknown;
       try {
-        await client.update({ stack: 'plex', composeContent: 'x', envContent: '' });
+        await client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck });
       } catch (err) {
         thrown = err;
       }
@@ -656,7 +658,7 @@ describe('AgentClient', () => {
         agentResponse(JSON.stringify({ status: 'success', stdout: 'ok', stderr: '' }), { status: 200 })
       );
 
-      await client.update({ stack: 'plex', composeContent: 'x', envContent: '' });
+      await client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck });
 
       expect(abortSpy).toHaveBeenCalledWith(960_000);
       abortSpy.mockRestore();
@@ -1007,10 +1009,10 @@ describe('AgentClient', () => {
 
     const NOT_ANSWERING = (status: number) =>
       `Something other than the agent answered (HTTP ${status}). Check that the agent URL points at the agent and that any proxy in front of it is running, then try again.`;
-    const deployPayload = { stack: 'plex', composeContent: 'version: "3"', envContent: '', action: 'deploy' as const };
+    const deployPayload = { stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck, action: 'deploy' as const };
     const composeCalls: Array<[string, () => Promise<AgentDeployResponse>]> = [
       ['deploy', () => client.deploy(deployPayload)],
-      ['update', () => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '' })],
+      ['update', () => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck })],
       ['teardown', () => client.teardown('plex')],
       ['restart', () => client.restart({ stack: 'plex', scope: 'stack' })],
       ['start', () => client.start({ stack: 'plex', scope: 'stack' })],
@@ -1209,7 +1211,7 @@ describe('AgentClient', () => {
     it('does not call a header-less 404 on update an agent that predates image updates', async () => {
       fetchMock.mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
 
-      const thrown = await failureOf(() => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '' }));
+      const thrown = await failureOf(() => client.update({ stack: 'plex', composeContent: 'version: "3"', envContent: '', envFileCheck }));
 
       expect(thrown.code).toBe('agent_not_answering');
       expect(thrown.message).toBe(NOT_ANSWERING(404));
@@ -1304,7 +1306,7 @@ describe('AgentClient', () => {
     const deployPayload = {
       stack: 'plex',
       composeContent: 'version: "3"',
-      envContent: '',
+      envContent: '', envFileCheck,
       action: 'deploy' as const,
     };
 
@@ -1403,8 +1405,8 @@ describe('AgentClient', () => {
     const READS = ['getStackInventory', 'getStackCompose', 'health'];
     // The type lists every public method, so a new method fails the type check until it is added here.
     const CALLS: Record<keyof AgentClient, { reply: () => Promise<unknown>; limitMs: number }> = {
-      deploy: { reply: () => client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', action: 'deploy' }), limitMs: 5000 },
-      update: { reply: () => client.update({ stack: 'plex', composeContent: 'services: {}', envContent: '' }), limitMs: 960_000 },
+      deploy: { reply: () => client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', envFileCheck, action: 'deploy' }), limitMs: 5000 },
+      update: { reply: () => client.update({ stack: 'plex', composeContent: 'services: {}', envContent: '', envFileCheck }), limitMs: 960_000 },
       teardown: { reply: () => client.teardown('plex'), limitMs: 5000 },
       start: { reply: () => client.start({ stack: 'plex', scope: 'stack' }), limitMs: 60_000 },
       stop: { reply: () => client.stop({ stack: 'plex', scope: 'stack' }), limitMs: 60_000 },
@@ -1477,7 +1479,7 @@ describe('AgentClient', () => {
     it('marks a body cut off by the time limit as a timeout and does not send the action again', async () => {
       fetchMock.mockImplementation(async () => agentResponse(chunkedBody([new DOMException('The operation timed out.', 'TimeoutError')]).body));
 
-      expect(await client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', action: 'deploy' }).catch((err: unknown) => err))
+      expect(await client.deploy({ stack: 'plex', composeContent: 'services: {}', envContent: '', envFileCheck, action: 'deploy' }).catch((err: unknown) => err))
         .toMatchObject({ message: UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, wasTimeout: true });
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
@@ -1488,7 +1490,7 @@ describe('AgentClient', () => {
       ['a stack action', () => client.teardown('plex'), { status: 'done', stdout: '', stderr: '' }, 'status: '],
       ['a container action', () => client.stopContainer('abc'), { status: 'ok' }, 'status: '],
       ['a container restart', () => client.restartContainer('abc'), { status: 'ok' }, 'status: '],
-      ['an exit code too large to be a number', () => client.deploy({ stack: 'plex', composeContent: '', envContent: '', action: 'deploy' }), '{"status":"success","stdout":"","stderr":"","exitCode":1e999}', 'exitCode: '],
+      ['an exit code too large to be a number', () => client.deploy({ stack: 'plex', composeContent: '', envContent: '', envFileCheck, action: 'deploy' }), '{"status":"success","stdout":"","stderr":"","exitCode":1e999}', 'exitCode: '],
     ])('names the first wrong field of %s in the log', async (_label, call, body, field) => {
       fetchMock.mockResolvedValueOnce(agentResponse(typeof body === 'string' ? body : JSON.stringify(body)));
 

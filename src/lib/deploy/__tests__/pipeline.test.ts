@@ -5,7 +5,9 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { DeployRecord, DeployRequest, ManagedHost, SecretResolver } from '@/lib/deploy/types';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
-import type { AgentClient } from '@/lib/clients/agent-client';
+import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
+import { computeHash } from '@/lib/deploy/change-detection';
+import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 
 const defaultPendingRecord = {
   id: 42,
@@ -35,6 +37,8 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     insertDeploy: mock().mockResolvedValue(1),
     insertDeployIfNoActive: mock().mockResolvedValue(1),
     updateStatus: mock().mockResolvedValue(undefined),
+    recordSentEnv: mock().mockResolvedValue(undefined),
+    getSentEnvHashes: mock().mockResolvedValue([]),
     clearPostSuccess: mock().mockResolvedValue(undefined),
     claimPending: mock().mockResolvedValue(true),
     getById: mock().mockResolvedValue(defaultPendingRecord),
@@ -724,6 +728,82 @@ describe('DeployPipeline', () => {
       });
     });
 
+    describe("the user's own .env file", () => {
+      const COMPOSE = 'services:\n  a:\n    image: ${A?missing}\n    environment:\n      - B=${B}';
+
+      function pipelineFor(agent: AgentClient, secrets: Record<string, string>): DeployPipeline {
+        return new DeployPipeline({
+          deployRepo,
+          hostsRepo,
+          agentClientFactory: mock().mockReturnValue(agent),
+          secretResolver: { resolve: () => Promise.resolve(secrets) },
+          tokenResolver: async () => async () => 'mock-jwt',
+          stackRepoWriter: createMockStackRepoWriter(),
+          runDetached: detachCollector(),
+        });
+      }
+
+      function requestFor(action: 'deploy' | 'update', trigger: DeployRequest['trigger'] = 'ui'): DeployRequest {
+        const { stack, host, commitSha } = testRequest;
+        return { stack, host, commitSha, trigger, autoApproved: true, action, composeContent: COMPOSE, envContent: '' };
+      }
+
+      for (const action of ['deploy', 'update'] as const) {
+        it.each([
+          ['every variable is empty', { A: '', B: '' }, "A=''\nB=''", false],
+          ['nothing is stored', {}, '', false],
+          ['one variable has a value', { A: '', B: 'b' }, "A=''\nB='b'", true],
+        ])(`${action} tells the agent whether there are values when %s`, async (_when, secrets, envContent, hasValues) => {
+          deployRepo = createMockDeployRepo({ getSentEnvHashes: mock().mockResolvedValue(['earlier', 'this']) });
+          const agent = createMockAgentClient();
+          await pipelineFor(agent, secrets).execute(requestFor(action));
+          await drainDetached();
+
+          expect(agent[action]).toHaveBeenCalledWith(
+            expect.objectContaining({ envContent, envFileCheck: { sentHashes: ['earlier', 'this'], hasValues } }),
+          );
+          expect(deployRepo.getSentEnvHashes).toHaveBeenCalledWith('plex', 'homeserver');
+        });
+
+        it(`${action} says what to do when the host has an .env file the app did not write`, async () => {
+          const refusal = new AgentClientError('Agent returned 409: raw', 409, 'http://agent:9090', false, 'foreign_env_file');
+          const agent = createMockAgentClient();
+          (agent[action] as ReturnType<typeof mock>).mockRejectedValue(refusal);
+          await pipelineFor(agent, { A: 'a' }).execute(requestFor(action));
+          await drainDetached();
+
+          const message = foreignEnvFileMessage('homeserver');
+          expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(1, 'failed', message);
+          expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('plex', 'homeserver', expect.objectContaining({ status: 'failed', message }));
+        });
+      }
+
+      it.each([
+        ['a rollback', 1, (p: DeployPipeline) => p.execute(requestFor('deploy', 'manual_rollback'))],
+        ['an approved deploy, whose secrets may have changed while it waited', 42, (p: DeployPipeline) => p.resumePending(42, testHost, requestFor('deploy'))],
+      ])('records what is sent before the agent gets it, for %s', async (_what, deployId, run) => {
+        const order: string[] = [];
+        deployRepo = createMockDeployRepo({
+          recordSentEnv: mock(async (id: number, hash: string) => { order.push(`record ${id} ${hash}`); }),
+          getSentEnvHashes: mock(async () => { order.push('read'); return []; }),
+        });
+        const agent = createMockAgentClient();
+        (agent.deploy as ReturnType<typeof mock>).mockImplementation(async () => { order.push('send'); return { success: true, logs: '' }; });
+        await run(pipelineFor(agent, { A: 'a' }));
+
+        expect(order).toEqual([`record ${deployId} ${computeHash("A='a'")}`, 'read', 'send']);
+      });
+
+      it('sends nothing when the hash cannot be recorded', async () => {
+        deployRepo = createMockDeployRepo({ recordSentEnv: mock().mockRejectedValue(new Error('database gone')) });
+        const agent = createMockAgentClient();
+        const result = await pipelineFor(agent, { A: 'a' }).execute(requestFor('deploy'));
+
+        expect(result).toMatchObject({ status: 'failed', logs: 'database gone' });
+        expect(agent.deploy).not.toHaveBeenCalled();
+      });
+    });
+
     it('keeps a value out of the log and the recorded failure when the dispatch fails', async () => {
       const consoleError = spyOn(console, 'error').mockImplementation(() => {});
       const agent = createMockAgentClient(true);
@@ -1237,6 +1317,7 @@ describe('DeployPipeline', () => {
         stack: 'plex',
         composeContent: testUpdateRequest.composeContent,
         envContent: '',
+        envFileCheck: { sentHashes: [], hasValues: false },
       });
       expect(mockAgent.deploy).not.toHaveBeenCalled();
     });

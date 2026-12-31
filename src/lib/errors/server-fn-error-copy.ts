@@ -41,6 +41,10 @@ export function stacksNameUnsupportedMessage(path: string, action: CommitAction)
   return `${REFUSED_COMMIT[action]}, because the name "${path}" in the stacks repository has a character that isn't supported. Rename it with git, then try again.`;
 }
 
+export function adoptWouldReplaceMessage(stack: string, host: string): string {
+  return `The repository already has a stack named ${stack}, on ${host}. Adopting this one would replace its file. Nothing was changed.`;
+}
+
 export function stalePendingHostRemovalFailedMessage(name: string): string {
   return `The old pending host "${name}" could not be removed. Remove it from the host list.`;
 }
