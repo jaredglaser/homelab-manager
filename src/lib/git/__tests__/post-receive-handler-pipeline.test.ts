@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateKeyPair } from 'jose';
@@ -85,8 +85,8 @@ describe('processPostReceive (pipeline paths)', () => {
   let insertDeployIfNoActiveSpy: ReturnType<typeof spyOn>;
   let getLatestSuccessfulSpy: ReturnType<typeof spyOn>;
   let updateStatusSpy: ReturnType<typeof spyOn>;
-  let recordSentEnvSpy: ReturnType<typeof spyOn>;
-  let getSentEnvHashesSpy: ReturnType<typeof spyOn>;
+  let recordSentEnvSpy: Mock<DeployRepository['recordSentEnv']>;
+  let getSentEnvHashesSpy: Mock<DeployRepository['getSentEnvHashes']>;
   let dequeueDeploySpy: ReturnType<typeof spyOn>;
   let notifyStackChangeSpy: ReturnType<typeof spyOn>;
   let findByNameSpy: ReturnType<typeof spyOn>;
