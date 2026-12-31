@@ -15,9 +15,9 @@ import type {
   StackDriftScanError,
 } from '@/types/stacks';
 import type { DeployAction, DeployRecord, DeployRequest, DeployStatus } from '@/lib/deploy/types';
-import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
+import { hostNotAnsweringMessage, missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { AgentClientError, type AgentClient, type StackControlRequest } from '@/lib/clients/agent-client';
+import { AgentClientError, type AgentClient, type AgentClientConfig, type StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import { tagDatabaseAway } from '@/lib/database/database-away';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
@@ -451,14 +451,13 @@ async function dispatchControlAction(
 }
 
 /**
- * Build an AgentClient for a host, signing requests with that host's Ed25519
+ * What an AgentClient needs to reach a host, signing requests with that host's Ed25519
  * private key decrypted from `agent_keypairs` via the master keyring.
  */
-async function getAgentClientForHost(host: string): Promise<AgentClient> {
+async function getAgentConnection(host: string): Promise<AgentClientConfig> {
   const { databaseConnectionManager } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
-  const { AgentClient } = await import('@/lib/clients/agent-client');
   const { AgentKeypairsRepository } = await import('@/lib/database/repositories/agent-keypairs-repository');
   const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
   const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
@@ -488,7 +487,20 @@ async function getAgentClientForHost(host: string): Promise<AgentClient> {
       err instanceof Error ? err.message : err,
     );
   }
-  return new AgentClient({ agentUrl: managedHost.agentUrl, signer, caCertPem });
+  return { agentUrl: managedHost.agentUrl, signer, caCertPem };
+}
+
+async function getAgentClientForHost(host: string): Promise<AgentClient> {
+  const { AgentClient } = await import('@/lib/clients/agent-client');
+  return new AgentClient(await getAgentConnection(host));
+}
+
+async function getAnsweringAgentClient(host: string): Promise<AgentClient> {
+  const { AgentClient } = await import('@/lib/clients/agent-client');
+  const { hostAnswers } = await import('@/lib/services/agent-health-service');
+  const connection = await getAgentConnection(host);
+  if (!(await hostAnswers(connection.agentUrl, connection.caCertPem))) throw new Error(hostNotAnsweringMessage(host));
+  return new AgentClient(connection);
 }
 
 export async function controlStackForHost(
@@ -817,7 +829,7 @@ export async function resolveStackDriftItem(input: {
   }
 
   await openStacksRepository();
-  const agent = await getAgentClientForHost(host);
+  const agent = await getAnsweringAgentClient(host);
   const current = await rescanDriftItem(agent, host, stack);
 
   if (!current) {
