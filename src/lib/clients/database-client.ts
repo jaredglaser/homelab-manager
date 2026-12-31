@@ -1,5 +1,7 @@
 import '@tanstack/react-start/server-only';
-import { Pool, type ClientConfig, type PoolConfig } from 'pg';
+import { Pool } from 'pg';
+import { SharedListener, connectPooledListener, type ListenerConnection } from '@/lib/database/pg-listener';
+import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import type { StreamingClient } from '../streaming/types';
 
 export interface DatabaseConfig {
@@ -19,19 +21,6 @@ export interface DatabaseConfig {
   sslRejectUnauthorized: boolean;
 }
 
-/** Connection settings for one connection, shared by the pool and the worker's own listener connections. */
-export function connectionConfig(config: DatabaseConfig): ClientConfig {
-  return {
-    host: config.host,
-    port: config.port,
-    database: config.database,
-    user: config.user,
-    password: config.password,
-    connectionTimeoutMillis: 5000,
-    ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
-  };
-}
-
 /**
  * Database client wrapper implementing StreamingClient interface
  * Provides connection pooling via pg.Pool
@@ -39,14 +28,24 @@ export function connectionConfig(config: DatabaseConfig): ClientConfig {
 export class DatabaseClient implements StreamingClient {
   readonly id: string;
   private pool: Pool;
+  private readonly listener: SharedListener;
   private connected: boolean = false;
+  private closing: Promise<void> | null = null;
 
   constructor(config: DatabaseConfig) {
     this.id = `postgres://${config.user}@${config.host}:${config.port}/${config.database}`;
 
-    const poolConfig: PoolConfig = { ...connectionConfig(config), max: config.max || 10 };
-
-    this.pool = new Pool(poolConfig);
+    this.pool = new Pool({
+      host: config.host,
+      port: config.port,
+      database: config.database,
+      user: config.user,
+      password: config.password,
+      max: config.max || 10,
+      connectionTimeoutMillis: 5000,
+      ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
+    });
+    this.listener = new SharedListener(() => connectPooledListener(this.pool));
 
     // Without a handler pg throws the error. The pool drops the dead client and opens a new
     // one on the next checkout, so the client stays usable and holders of the pool keep it.
@@ -60,9 +59,10 @@ export class DatabaseClient implements StreamingClient {
    */
   async connect(): Promise<void> {
     try {
-      const client = await this.pool.connect();
-      await client.query('SELECT 1');
-      client.release();
+      // Every caller waits for this first query, so one that never settles would block the whole process.
+      await queryWithTimeLimit(this.pool, async (client) => {
+        await client.query('SELECT 1');
+      });
       this.connected = true;
     } catch (err) {
       this.connected = false;
@@ -81,11 +81,23 @@ export class DatabaseClient implements StreamingClient {
     return this.pool;
   }
 
+  /** For LISTEN. All callers share one connection of the pool. */
+  listen(): Promise<ListenerConnection> {
+    return this.listener.connect();
+  }
+
   isConnected(): boolean {
     return this.connected;
   }
 
-  async close(): Promise<void> {
+  /** Both bundles of the web server call this on shutdown, and a pool can only be ended once. */
+  close(): Promise<void> {
+    this.closing ??= this.end();
+    return this.closing;
+  }
+
+  private async end(): Promise<void> {
+    this.listener.close();
     await this.pool.end();
     this.connected = false;
   }
@@ -96,35 +108,41 @@ export class DatabaseClient implements StreamingClient {
  * Manages connection pooling and lifecycle
  */
 class DatabaseConnectionManager {
-  private connections = new Map<string, DatabaseClient>();
+  private connections = new Map<string, Promise<DatabaseClient>>();
 
   /**
    * Get or create a database client for the given config
-   * Reuses existing connections when possible
+   * Reuses existing connections when possible. Callers that arrive while the first connection is being made wait
+   * for it, so they do not each open a pool.
    */
   async getClient(config: DatabaseConfig): Promise<DatabaseClient> {
     const key = `${config.host}:${config.port}/${config.database}`;
 
-    let client = this.connections.get(key);
-
-    if (!client || !client.isConnected()) {
-      if (client) {
-        this.connections.delete(key);
-        await client.close().catch(() => {});
-      }
-      const fresh = new DatabaseClient(config);
-      try {
-        await fresh.connect();
-      } catch (err) {
-        // connect() failed (DB still down): end the just-built pool so a
-        // failing 1s poll tick doesn't leak a Pool on every retry.
-        await fresh.close().catch(() => {});
-        throw err;
-      }
-      this.connections.set(key, fresh);
-      client = fresh;
+    const existing = this.connections.get(key);
+    if (existing) {
+      const client = await existing;
+      if (client.isConnected()) return client;
+      if (this.connections.get(key) === existing) this.connections.delete(key);
+      return await this.getClient(config);
     }
 
+    const opening = this.open(config).catch((err: unknown) => {
+      this.connections.delete(key);
+      throw err;
+    });
+    this.connections.set(key, opening);
+    return await opening;
+  }
+
+  private async open(config: DatabaseConfig): Promise<DatabaseClient> {
+    const client = new DatabaseClient(config);
+    try {
+      await client.connect();
+    } catch (err) {
+      // The database is still down. Without this, every retry would leave a pool behind.
+      await client.close().catch(() => {});
+      throw err;
+    }
     return client;
   }
 
@@ -132,7 +150,7 @@ class DatabaseConnectionManager {
    * Close a specific connection
    */
   async closeConnection(id: string): Promise<void> {
-    const client = this.connections.get(id);
+    const client = await this.connections.get(id);
     if (client) {
       await client.close();
       this.connections.delete(id);
@@ -143,11 +161,16 @@ class DatabaseConnectionManager {
    * Close all connections
    */
   async closeAll(): Promise<void> {
-    const promises = Array.from(this.connections.values()).map(c => c.close());
-    await Promise.all(promises);
+    const opened = await Promise.allSettled(this.connections.values());
+    await Promise.all(opened.filter((result) => result.status === 'fulfilled').map(({ value }) => value.close()));
     this.connections.clear();
   }
 }
 
-// Singleton instance
-export const databaseConnectionManager = new DatabaseConnectionManager();
+declare global {
+  // Global, because the build puts this module into two bundles of the web server. With a manager in each, the web
+  // server would open two pools and use up to twice POSTGRES_POOL_SIZE connections.
+  var databaseConnectionManager: DatabaseConnectionManager | undefined;
+}
+
+export const databaseConnectionManager = (globalThis.databaseConnectionManager ??= new DatabaseConnectionManager());

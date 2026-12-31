@@ -2,6 +2,19 @@ import type { Pool, PoolClient } from 'pg';
 
 export const QUERY_TIME_LIMIT_MS = 5_000;
 
+const noAnswer = (cause?: unknown) => new Error(`The database did not answer within ${QUERY_TIME_LIMIT_MS / 1000} seconds`, { cause });
+
+/** Rejects after the time limit. The connection stays open, so the caller must close it. */
+export async function withTimeLimit<T>(answer: Promise<T>): Promise<T> {
+  const expired = Promise.withResolvers<never>();
+  const timer = setTimeout(() => expired.reject(noAnswer()), QUERY_TIME_LIMIT_MS);
+  try {
+    return await Promise.race([answer, expired.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * For queries that must fail instead of hang. When the database machine or the network is gone, a query on an open
  * connection can wait for many minutes and keeps one connection of the pool busy. After the time limit, this closes
@@ -28,7 +41,7 @@ export async function queryWithTimeLimit<T>(
     }
     return result;
   } catch (err) {
-    if (timeout.signal.aborted) throw new Error(`The database did not answer within ${QUERY_TIME_LIMIT_MS / 1000} seconds`, { cause: err });
+    if (timeout.signal.aborted) throw noAnswer(err);
     client.release(true);
     throw err;
   } finally {

@@ -193,7 +193,7 @@ await import('../../../src/lib/server-init');
 const { stackStatusBroadcastService } = await import('../../../src/lib/stacks/stack-status-broadcast-service');
 ```
 
-A new Postgres LISTEN goes through `listenWithReconnect` (`src/lib/database/pg-listener.ts`), or `SnapshotBroadcaster` (`src/lib/database/snapshot-broadcaster.ts`) when every NOTIFY means "send the current snapshot again". Per-topic wire schemas live in `src/lib/channels/` (shared by the server adapters and the client hooks so they cannot drift). Other hand-written API routes: `git.$` (git HTTP smart protocol) and `health` (unauthenticated DB-reachability probe for Docker healthchecks and uptime monitors, handler in `src/lib/health/`).
+A new Postgres LISTEN goes through `listenWithReconnect` (`src/lib/database/pg-listener.ts`), or `SnapshotBroadcaster` (`src/lib/database/snapshot-broadcaster.ts`) when every NOTIFY means "send the current snapshot again". All listeners of a process share one connection (`connectServerListener`), and each process has one pool. Per-topic wire schemas live in `src/lib/channels/` (shared by the server adapters and the client hooks so they cannot drift). Other hand-written API routes: `git.$` (git HTTP smart protocol) and `health` (unauthenticated DB-reachability probe for Docker healthchecks and uptime monitors, handler in `src/lib/health/`).
 
 ### Shared DataTable (`src/components/ui/datatable/`)
 
