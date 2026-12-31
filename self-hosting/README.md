@@ -650,7 +650,7 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
-Every update needs a [backup](#backup-and-restore) first. The steps are in [Updating Homelab Manager](updating/README.md). If you run 0.3, start with [From 0.3 to 0.4](updating/0.3-to-0.4.md).
+If you run 0.3, follow [From 0.3 to 0.4](updating/0.3-to-0.4.md). For every other update, see [Updating Homelab Manager](updating/README.md).
 
 ## Troubleshooting
 

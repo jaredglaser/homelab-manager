@@ -1,28 +1,26 @@
 # Updating Homelab Manager
 
-Some versions need extra steps. If your update is in this list, start with its page. It tells you when to do the steps below.
+These versions have their own steps. Follow that page instead of the steps below:
 
 - [From 0.3 to 0.4](0.3-to-0.4.md)
 
-## Steps for every update
+## Steps for every other update
 
-[Back up](../README.md#backup-and-restore) first. The new version changes the database when it starts, and there is no way back to the old version without a backup.
+Run the commands in the app's directory.
 
-Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update. With `HLM_IMAGE_TAG=main`, skip this check.
+1. Look up what changed on the [releases page](https://github.com/jaredglaser/homelab-manager/releases).
+2. [Back up](../README.md#backup-and-restore). You can only go back to the old version with a backup.
+3. Keep a copy of your compose file, because the next step replaces it.
 
-Keep your compose file, because the download replaces it:
+   ```bash
+   cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
+   ```
 
-```bash
-cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
-```
+4. Download the new compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If that version is not on the releases page yet, wait until it is there. If `.env` sets `HLM_IMAGE_TAG`, use the file of that tag instead, see [Image tags](../README.md#image-tags).
+5. If you changed the old compose file, make the same changes in the new one.
+6. Start the new version.
 
-Then download the new version's compose file with the command from that step. If you set `HLM_IMAGE_TAG`, use the file of that tag, see [Image tags](../README.md#image-tags). Repeat the changes you made to the old file, such as a `MASTER_KEY_v2` line. Then pull the images and recreate the containers:
-
-```bash
-docker compose pull
-docker compose up -d
-```
-
-The worker applies any pending database migrations when it starts, so it must come up as part of every update.
-
-New versions are cut automatically: release-please keeps a standing release PR from the merged PR titles and merging it tags `vX.Y.Z`, publishes these images, and opens a GitHub Release with generated notes. See the [GitHub Releases page](https://github.com/jaredglaser/homelab-manager/releases) or [CHANGELOG.md](../../CHANGELOG.md) for what changed in each version.
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
