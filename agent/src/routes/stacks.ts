@@ -18,7 +18,7 @@ import {
 } from '../lib/compose-run';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
-import type { ComposeAction, ComposePhase } from '../types/protocol';
+import { IMAGE_BUILD_REFUSED, type ComposeAction, type ComposePhase } from '../types/protocol';
 import { agentEnv } from '../env';
 import { wholeEnv } from '../lib/env';
 import {
@@ -215,6 +215,61 @@ function singlePhaseFlow(
   return (io) => execPhase(io, stack, phase, label, spec, timeoutMs);
 }
 
+const zBuildConfig = z.object({
+  name: z.string(),
+  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional(), pull_policy: z.string().optional() })).default({}),
+});
+
+/**
+ * Stops a run before Docker changes anything when one of its services needs an image build. A service with `build:` needs
+ * none when its image is on the host or can be downloaded. The runs also pass `--no-build`, but Compose then notices a
+ * missing image only after it created the network and began to replace containers.
+ *
+ * @returns Null when the run can go on, also when the check itself fails.
+ */
+async function refuseImageBuild(
+  io: ComposeFlowIO,
+  stack: string,
+  composePath: string,
+  context: Omit<ProcessSpec, 'cmd'>,
+  pullTimeoutMs: number,
+  service?: string,
+): Promise<ComposeFlowOutcome | null> {
+  const compose = ['docker', 'compose', '-f', composePath];
+  const isMissing = async (image: string): Promise<boolean> => {
+    const result = await io.runQuiet({ ...context, cmd: ['docker', 'image', 'inspect', '--', image] }, PREPARE_TIMEOUT_MS);
+    return result.exitCode !== 0 && /no such image/i.test(result.stderr);
+  };
+  try {
+    const config = await io.runQuiet({ ...context, cmd: [...compose, 'config', '--format', 'json', ...(service ? [service] : [])] }, PREPARE_TIMEOUT_MS);
+    if (config.exitCode !== 0) return null;
+    const { name: project, services } = zBuildConfig.parse(JSON.parse(config.stdout));
+
+    const mustBuild: string[] = [];
+    for (const [name, { image, build, pull_policy }] of Object.entries(services)) {
+      if (!build) continue;
+      const imageName = image ?? `${project}-${name}`;
+      if (pull_policy !== 'build') {
+        if (!(await isMissing(imageName))) continue;
+        if (image && pull_policy !== 'never') {
+          io.phase('pull', pullTimeoutMs);
+          const pull = await io.runQuiet({ ...context, cmd: [...compose, 'pull', '--', name] }, pullTimeoutMs);
+          for (const line of `${pull.stdout}\n${pull.stderr}`.split('\n')) if (line.trim()) io.log(line);
+          if (!(await isMissing(image))) continue;
+        }
+      }
+      mustBuild.push(imageName);
+    }
+    if (mustBuild.length === 0) return null;
+    for (const image of mustBuild) io.log(`Image ${image} would have to be built.`);
+    return { kind: 'finished', phase: 'prepare', timeoutMs: PREPARE_TIMEOUT_MS, result: io.refuse(IMAGE_BUILD_REFUSED) };
+  } catch {
+    // The error is left out because it can quote the config, which holds resolved secrets.
+    console.error(`Failed to look for images that ${stack} would have to build, so docker compose decides`);
+    return null;
+  }
+}
+
 async function runComposeControl(
   subcommand: 'start' | 'stop' | 'restart',
   request: Request,
@@ -233,7 +288,7 @@ async function runComposeControl(
     return Response.json(routeErrorBody('stack_not_found', { stack: parsed.stack }), { status: 404 });
   }
 
-  const cmdArgs = subcommand === 'start' ? ['up', '-d'] : [subcommand];
+  const cmdArgs = subcommand === 'start' ? ['up', '-d', '--no-build'] : [subcommand];
   const cmd = ['docker', 'compose', '-f', composePath, ...cmdArgs];
   if (parsed.scope === 'service') cmd.push(parsed.service);
 
@@ -243,7 +298,12 @@ async function runComposeControl(
     registry,
     spawn,
     { action: subcommand, stack: parsed.stack },
-    singlePhaseFlow(parsed.stack, subcommand, `docker compose ${subcommand}`, spec, timeoutMs),
+    async (io) => {
+      const refusal = subcommand === 'start'
+        ? await refuseImageBuild(io, parsed.stack, composePath, { cwd: spec.cwd, env: spec.env }, timeoutMs, parsed.scope === 'service' ? parsed.service : undefined)
+        : null;
+      return refusal ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, spec, timeoutMs);
+    },
   );
 }
 
@@ -494,8 +554,10 @@ export async function handleStackDeploy(
   const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
 
   const flow: ComposeFlow = async (io) => {
+    const refusal = await refuseImageBuild(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv }, timeoutMs);
+    if (refusal) return refusal;
     if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, composeEnv);
-    const cmd = ['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans'];
+    const cmd = ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'];
     if (parsed.forceRecreate) cmd.push('--force-recreate');
     return await execPhase(io, parsed.stack, 'up', 'docker compose', { cmd, cwd: stackDir, env: composeEnv }, timeoutMs);
   };
@@ -569,6 +631,8 @@ export async function handleStackUpdate(
   const composeEnv = { ...wholeEnv(), COMPOSE_PROJECT_NAME: parsed.stack };
 
   const flow: ComposeFlow = async (io) => {
+    const refusal = await refuseImageBuild(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv }, pullTimeoutMs);
+    if (refusal) return refusal;
     const plan = await planPull(io, parsed.stack, composePath, { cwd: stackDir, env: composeEnv });
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
@@ -580,7 +644,7 @@ export async function handleStackUpdate(
     if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
 
     const up = await execPhase(io, parsed.stack, 'up', 'docker compose', {
-      cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans'],
+      cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'],
       cwd: stackDir,
       env: composeEnv,
     }, timeoutMs);

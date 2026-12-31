@@ -433,6 +433,15 @@ Two separate credentials are involved, neither of which is an env var:
 >
 > **Stacks directory:** the agent writes stack files to `${HLM_STACKS_DIR}` on the host (default `/opt/homelab-manager/stacks`). It must be a path on the host, so that the files survive when the agent container is recreated. The agent runs as a non-root user. Before the agent starts, the generated compose runs a one-shot `stacks-dir-init` service. If the agent user can't read and write the directory, it takes ownership. A directory the agent can already use is left as is. If the agent logs "Stacks directory is not writable" (for example on NFS with root_squash), run `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks` on the host. Deploy both generated files from the same wizard session. A compose from one run with an .env from another points the agent at a key no manager will sign with.
 
+Homelab Manager doesn't build images. It deploys a service with `build:` only if its image is already on the host or can be downloaded. If you need builds, [open an issue](https://github.com/jaredglaser/homelab-manager/issues).
+
+An agent of 0.4.0 or older that tried to build an image left a container named `buildx_buildkit_default` on the host. If you have one and don't use it for your own builds, remove it on that host:
+
+```bash
+docker rm -f buildx_buildkit_default
+docker volume rm buildx_buildkit_default_state
+```
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
