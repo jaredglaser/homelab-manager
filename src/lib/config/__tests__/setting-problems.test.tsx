@@ -58,7 +58,7 @@ describe('while a setting cannot work', () => {
   ])('refuses %s %p', async (path, init) => {
     const response = await answer(path, init);
     expect(response?.status).toBe(503);
-    expect(await response?.text()).toBe(`${SETTING_PROBLEMS_HEADING}\n\n${SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY')}\n`);
+    expect(await response?.text()).toBe(`${SETTING_PROBLEMS_HEADING}\n\n${SETTING_PROBLEM_COPY.invalidMasterKey('MASTER_KEY').replaceAll('`', '')}\n`);
     expect(renderHere).not.toHaveBeenCalled();
     expect(fetchFromApp).not.toHaveBeenCalled();
   });

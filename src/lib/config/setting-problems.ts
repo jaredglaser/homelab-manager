@@ -28,7 +28,7 @@ export function logSettingProblems(): void {
 const HEADERS = { 'Cache-Control': 'no-store' };
 
 const refusal = (problems: string[]) =>
-  new Response(`${[SETTING_PROBLEMS_HEADING, ...problems].join('\n\n')}\n`, { status: 503, headers: HEADERS });
+  new Response(`${[SETTING_PROBLEMS_HEADING, ...problems].join('\n\n').replaceAll('`', '')}\n`, { status: 503, headers: HEADERS });
 
 /**
  * Answers every request while a setting cannot work, and returns null once all of them can. The app itself only
