@@ -22,6 +22,9 @@
 - A breaking change must show as `type(scope)!: summary` or a `BREAKING CHANGE: ...` line in the PR body. Prose such as "Breaking changes" or `## Breaking changes` is invisible to release-please and under-versions the release.
 - CI keeps one Version impact comment per PR (`.github/workflows/pr-version-impact.yml`) showing the bump release-please will apply, and the PR Title Lint check in the same workflow blocks merge when the title does not parse or uses a non-standard type.
 
+**Release plan:**
+- Give every PR a GitHub milestone when you open it. Each milestone is one release, and the open one created first is the current release. The `Release plan` status (`.github/workflows/release-plan.yml`) holds a PR of a later release, and holds the release PR until the current milestone has no open PR. Dependabot PRs need no milestone.
+
 **PR stacks:**
 - Work through stacked PRs linearly (main→PR1→PR2→PR3→…); never skip steps when rebasing; propagate lower-stack changes upward.
 - Always target the correct base branch; never target `main` for a mid-stack PR.

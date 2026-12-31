@@ -60,11 +60,12 @@ A PR is approval-ready only when every acceptance criterion has a recorded resul
 
 ### Releases
 Work is planned into releases, so that they are frequent and each has a purpose. The maintainer decides when to release.
-- **One GitHub milestone per release is the list.** Its title is the theme. Its description holds the checks before the release (at least an update from the last release, and what the release notes must tell users to do). Do not keep a second list of its PRs.
-- **The oldest open milestone is the current release.** A PR gets its milestone when its work starts.
-- **The current milestone holds only what the release needs.** Optional work sits in the next one and moves over once it is ready to approve. An urgent fix goes into the current one. If it cannot wait for the rest, move the rest to the next one.
-- **The release point is when the current milestone has no open PR.** Merge nothing else until the release is out, Dependabot PRs included. Run its checks, then tell the maintainer that the release PR can be merged.
-- **PRs of a later release wait** until the current one is published. Then close its milestone.
+- **One GitHub milestone per release is the list.** The orchestrator creates it, and the maintainer can change it. Its title is the theme, without a version, because release-please picks that. Its description holds the checks before the release (at least an update from the last release, and what the release notes must tell users to do). Do not keep a second list of its PRs.
+- **The open milestone that was created first is the current release.** A PR gets its milestone when its work starts. Give every open PR without one a milestone, except Dependabot's and the release PR.
+- **Optional work never holds a release up.** What is not ready when the rest has merged moves to the next milestone. An urgent fix goes into the current one. If it cannot wait for the rest, move the rest to the next one.
+- **The release point is when the current milestone has no open PR.** Until the release is out, ask the maintainer to merge nothing else, Dependabot PRs included. Run the checks, and fix what fails in a PR of the current milestone. Then tell the maintainer that the release PR can be merged.
+- **PRs of a later release wait** until the current one is published. The release job then closes its milestone.
+- The `Release plan` status on each PR checks this, and its text says what to do (`scripts/release-plan.ts`).
 
 ## 2. Acceptance criteria (before any agent starts)
 Criteria come from a plan page the maintainer answers before any agent starts. The orchestrator publishes one per PR or task with the `plan-page` skill. The agent that will do the work does not write its own.
@@ -167,7 +168,7 @@ The maintainer reviews the evidence, not a summary of it.
 - Relay each agent report as a short summary: state, what changed and open risks. Its questions go on the decisions page.
 - **Decisions page:** every open decision goes on one page per session, never in the question tool or in chat with options. Copy `decisions.html`, fill `Q` (never reuse an id; `rec:1` marks the recommendation), set its `<title>` to `<repo> decisions`, and publish it with `capabilities: {db: {}, user: {}}`. Add questions, or republish after a restart, to the same file. Answered ones stay until the wrap-up; an empty `pick` is unanswered. Chat names each question in one line. Copy answers (`ArtifactData` `list`, collection `answers`; a chat answer is also `set` on `answers/<id>`) word for word, dated, into the criteria file.
 - Propose a change to the cloud environment, such as an allowed host, with the environment tool. Repo settings such as rulesets cannot be changed from the session: give the maintainer the steps.
-- The maintainer reviews everything at once at the end. Get all PRs approval-ready, then send one wrap-up. For each PR the wrap-up leads with the criteria that are `fail` or `not run`, then links the evidence.
+- The maintainer reviews one release at a time. Get its PRs approval-ready, then send one wrap-up per release. For each PR the wrap-up leads with the criteria that are `fail` or `not run`, then links the evidence.
 
 ## 9. Records (handoff, criteria, evidence)
 Session records live in the records repo named by `HLM_RECORDS_REPO`, not in this repo. Only the session holding the orchestrator role writes to it. Agents write to their meta folders and the orchestrator copies what belongs in the records.
@@ -185,7 +186,7 @@ designs/                          design plans and the decisions made on them
 - The first line of `handoff.md` is the status line: `ACTIVE: <session URL>, since <date>` or `IDLE`.
 - Run `git pull --ff-only` before every write. Commit straight to `main` and push. If the pull shows that another session changed `handoff.md` while this one holds the role, stop and tell the maintainer.
 - Keep `handoff.md` current throughout, so a new session can resume without the old context. It carries the task, the merge order within the current release, the decisions page's link (open questions live only there), each PR's tier, head commit, criteria and current results, and links to the evidence.
-- At the wrap-up, copy `handoff.md` to `archive/`, then set its status line to `IDLE`.
+- When the orchestrator's work ends, copy `handoff.md` to `archive/`, then set its status line to `IDLE`.
 - Questions and findings go to the maintainer in the session first. For a decision, a follow-up or an environment problem that is still open when the session ends, open an issue in the records repo from its matching template and link it from `handoff.md`.
 - Check `designs/` for a plan that covers the work before writing criteria for it.
 - Never put secrets in the records.
