@@ -1,10 +1,12 @@
-import type { AgentClient } from '@/lib/clients/agent-client';
+import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
+import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
 import type { DeployRepository, InsertDeployParams, QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository, ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
 import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
+import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
@@ -43,6 +45,17 @@ interface PipelineDeps {
 function manifestDeleteFailure(err: unknown): string {
   if (isStacksRepositoryMissing(err)) return STACKS_REPOSITORY_MISSING_MESSAGE;
   return err instanceof Error ? err.message : String(err);
+}
+
+function dispatchFailureMessage(err: unknown, host: string): string {
+  if (err instanceof AgentClientError && err.code === 'foreign_env_file') return foreignEnvFileMessage(host);
+  return err instanceof Error ? err.message : String(err);
+}
+
+interface ResolvedEnv {
+  content: string;
+  /** False when every variable is empty. `content` can still name them. */
+  hasValues: boolean;
 }
 
 /**
@@ -85,11 +98,11 @@ export class DeployPipeline {
     // 2. Change detection (skip for teardown -- always execute those)
     let composeHash = '';
     let envHash = '';
-    const resolvedEnvContent = await this.resolveEnv(request);
+    const resolvedEnv = await this.resolveEnv(request);
 
     if (request.action === 'deploy' && request.trigger !== 'manual_rollback') {
       const previousDeploy = await this.deployRepo.getLatestSuccessful(request.stack, request.host);
-      const changeResult = detectChanges(request.composeContent, resolvedEnvContent, previousDeploy);
+      const changeResult = detectChanges(request.composeContent, resolvedEnv.content, previousDeploy);
       composeHash = changeResult.composeHash;
       envHash = changeResult.envHash;
 
@@ -166,7 +179,7 @@ export class DeployPipeline {
       // Hashes must match the deploy path exactly: a later identical deploy
       // detects no_change against this row via getLatestSuccessful.
       composeHash = computeHash(request.composeContent);
-      envHash = computeHash(resolvedEnvContent);
+      envHash = computeHash(resolvedEnv.content);
     }
 
     const insertParams = {
@@ -229,10 +242,10 @@ export class DeployPipeline {
     // index. Acknowledge immediately and let the terminal outcome reach clients
     // through the stack-status channel.
     if (request.action === 'update') {
-      this.dispatchDetached(host, request, resolvedEnvContent, deployId);
+      this.dispatchDetached(host, request, resolvedEnv, deployId);
       return { status: 'in_progress', logs: 'Image update started', deployId };
     }
-    return this.dispatch(host, request, resolvedEnvContent, deployId);
+    return this.dispatch(host, request, resolvedEnv, deployId);
   }
 
   /**
@@ -246,9 +259,9 @@ export class DeployPipeline {
     }
     await this.notifyInProgress(request, deployId);
 
-    let resolvedEnvContent: string;
+    let resolvedEnv: ResolvedEnv;
     try {
-      resolvedEnvContent = await this.resolveEnv(request);
+      resolvedEnv = await this.resolveEnv(request);
     } catch (err) {
       const errorMsg = `Secret resolution failed: ${err instanceof Error ? err.message : String(err)}`;
       console.error(errorMsg, err);
@@ -273,10 +286,10 @@ export class DeployPipeline {
     }
 
     if (request.action === 'update') {
-      this.dispatchDetached(host, request, resolvedEnvContent, deployId);
+      this.dispatchDetached(host, request, resolvedEnv, deployId);
       return { status: 'in_progress', logs: 'Image update started', deployId };
     }
-    return this.dispatch(host, request, resolvedEnvContent, deployId);
+    return this.dispatch(host, request, resolvedEnv, deployId);
   }
 
   /** Fire-and-forget dispatch. dispatch() records expected failures itself.
@@ -285,11 +298,11 @@ export class DeployPipeline {
   private dispatchDetached(
     host: ManagedHost,
     request: DeployRequest,
-    envContent: string,
+    env: ResolvedEnv,
     deployId: number,
   ): void {
     const run = () =>
-      this.dispatch(host, request, envContent, deployId)
+      this.dispatch(host, request, env, deployId)
         .then(() => undefined)
         .catch(async (err: unknown) => {
           console.error(
@@ -465,11 +478,11 @@ export class DeployPipeline {
     }
   }
 
-  private async resolveEnv(request: DeployRequest): Promise<string> {
-    if (request.action !== 'deploy' && request.action !== 'update') return '';
+  private async resolveEnv(request: DeployRequest): Promise<ResolvedEnv> {
+    if (request.action !== 'deploy' && request.action !== 'update') return { content: '', hasValues: false };
 
     const names = parseEnvNames(request.composeContent);
-    if (names.length === 0) return request.envContent;
+    if (names.length === 0) return { content: request.envContent, hasValues: request.envContent !== '' };
 
     const secrets = await this.secretResolver.resolve(request.stack, names);
     // The Secrets tab stores an empty value for every name it shows, so "not set" and "set to empty" look the same here.
@@ -477,13 +490,23 @@ export class DeployPipeline {
     // Any other name is left out when empty. Otherwise `- NAME` would give the container an empty variable instead of none.
     const braced = parseBracedNames(request.composeContent);
     const written = Object.entries(secrets).filter(([name, value]) => value !== '' || braced.has(name));
-    return buildEnvContent(request.envContent, Object.fromEntries(written));
+    return {
+      content: buildEnvContent(request.envContent, Object.fromEntries(written)),
+      hasValues: request.envContent !== '' || written.some(([, value]) => value !== ''),
+    };
+  }
+
+  /** Records the hash before the agent gets the content. Otherwise a crash after the agent wrote the file would make the next deploy take it for the user's own. */
+  private async prepareEnv(request: DeployRequest, env: ResolvedEnv, deployId: number): Promise<{ envContent: string; envFileCheck: AgentEnvFileCheck }> {
+    await this.deployRepo.recordSentEnv(deployId, computeHash(env.content));
+    const sentHashes = await this.deployRepo.getSentEnvHashes(request.stack, request.host);
+    return { envContent: env.content, envFileCheck: { sentHashes, hasValues: env.hasValues } };
   }
 
   private async dispatch(
     host: ManagedHost,
     request: DeployRequest,
-    envContent: string,
+    env: ResolvedEnv,
     deployId: number,
   ): Promise<PipelineResult> {
     let result;
@@ -496,7 +519,7 @@ export class DeployPipeline {
           result = await agent.deploy({
             stack: request.stack,
             composeContent: request.composeContent,
-            envContent,
+            ...(await this.prepareEnv(request, env, deployId)),
             action: 'deploy',
             forceRecreate: request.forceRecreate,
           });
@@ -508,7 +531,7 @@ export class DeployPipeline {
           result = await agent.update({
             stack: request.stack,
             composeContent: request.composeContent,
-            envContent,
+            ...(await this.prepareEnv(request, env, deployId)),
           });
           break;
         default: {
@@ -517,7 +540,7 @@ export class DeployPipeline {
         }
       }
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = dispatchFailureMessage(err, host.name);
       console.error(`Deploy dispatch failed for stack "${request.stack}" on host "${host.name}":`, err);
       try {
         await this.deployRepo.updateStatus(deployId, 'failed', errorMsg);

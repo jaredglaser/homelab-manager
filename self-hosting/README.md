@@ -280,7 +280,7 @@ These variables are set on each **agent** container (not on the dashboard or wor
 | `AGENT_TRUSTED_PUBKEY_FILE` | - | Path to a file that holds the public key. It wins when both are set. Example: `/run/secrets/agent-pubkey.json` |
 | `AGENT_PORT` | `9090` | Port the agent listens on. |
 | `DOCKER_HOST` | - | Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it. Example: `tcp://socket-proxy:2375` |
-| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the manager writes the certificate there. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
+| `TLS_CERT_PATH` | - | Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when the dashboard sets up TLS. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem` |
 | `TLS_KEY_PATH` | - | Where the agent reads the certificate's key. Set both paths or neither: with only one, the agent stops at startup. Example: `/opt/homelab-manager/stacks/hlm-agent-tls/key.pem` |
 | `AGENT_IMAGE` | - | The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it. Example: `ghcr.io/jaredglaser/homelab-manager-agent:latest` |
 | `AGENT_CONTAINER_NAME` | `hlm-agent` | The agent's own container name, used when it updates itself. Change it only if you renamed the container. |
