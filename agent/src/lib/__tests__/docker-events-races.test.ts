@@ -209,7 +209,8 @@ describe('Docker changes while the agent reads Docker', () => {
     await reconnected;
 
     for (const list of [received.at(-1), await currentState()]) {
-      expect(list).toMatchObject({ op: 'init', containers: expect.arrayContaining([expect.objectContaining({ Id: name, imageDigest: 'sha256:pulled' })]) });
+      const container = list?.op === 'init' ? list.containers.find((c) => c.Id === name) : undefined;
+      expect(container?.imageDigest).toBe('sha256:pulled');
     }
   });
 
