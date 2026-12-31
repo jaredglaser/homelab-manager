@@ -70,6 +70,7 @@ export interface StackDriftResolutionResult {
   commitSha: string | null;
   deployId: number | null;
   deployStatus: DeployStatus | null;
+  deployLogs: string | null;
 }
 
 /** Summary of a stack as shown in the list view */
