@@ -25,6 +25,9 @@ export const EXEC_CLOSE_REASON = {
   shellExited: 'Shell exited',
 } as const;
 
+/** The app offers no Reconnect button for this close code. */
+const RETRY_IS_USELESS = 1008;
+
 export function missingShellReason(preferred: string): string {
   return preferred === 'auto'
     ? "This container has no bash, sh or ash, so a terminal can't open in it."
@@ -345,8 +348,8 @@ interface WsHandle {
  * Open a TTY exec session inside a container and wire it to a WebSocket.
  *
  * Reads `ws.data.{ shell, cols, rows }`. If `shell` is `'auto'`, probes
- * bash/sh/ash in order. Closes the socket with 1011 and the reason if no shell
- * can start.
+ * bash/sh/ash in order. Closes the socket with the reason if no shell can
+ * start.
  *
  * On success:
  * - Starts a TTY exec with the resolved shell.
@@ -388,7 +391,7 @@ export async function handleExecSocket(
   if (userLeft()) return;
 
   if ('failure' in probe) {
-    ws.close(1011, probe.failure);
+    ws.close(probe.failure === missingShellReason(preferredShell) ? RETRY_IS_USELESS : 1011, probe.failure);
     return;
   }
   const { shell } = probe;

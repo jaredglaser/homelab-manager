@@ -438,6 +438,19 @@ Two separate credentials are involved, neither of which is an env var:
 | `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
 | `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates, in milliseconds (12 hours). With an invalid value the scheduled checks don't run. When a check fails, the last good result stays |
 
+### Socket proxy settings on older hosts
+
+Hosts added before 0.4.1 are missing two settings of the socket proxy. Without them, a terminal nobody types in closes after 10 minutes, and the proxy's log grows by about 2.4 MB a day. Add the marked lines to `socket-proxy` in the agent's `docker-compose.yml`, then run `docker compose up -d`:
+
+```yaml
+  socket-proxy:
+    environment:
+      TIMEOUT_CLIENT: 0 # add
+      TIMEOUT_SERVER: 0 # add
+    logging: # add
+      driver: local # add
+```
+
 ### Rotating a host keypair
 
 Use the key icon on the host's row under **Docker hosts** on the **Hosts** page, then **Rotate keypair** (the button arms on the first press, then press it again to confirm). The dialog shows the new public JWK. Copy it into the agent's `AGENT_TRUSTED_PUBKEY` (or `AGENT_TRUSTED_PUBKEY_FILE`) in that machine's `.env` and recreate the agent container. Until you do, every authenticated call to that agent fails with 401: the dashboard signs with the new key immediately, and the agent still trusts the old one. The dialog stays open with the new key until you close it.

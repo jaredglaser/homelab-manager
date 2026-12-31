@@ -378,14 +378,14 @@ describe('handleExecSocket', () => {
     return handleExecSocket({ getContainer: () => container } as unknown as SocketArgs[0], 'docker', 2375, 'abc123', ws as SocketArgs[4], startStream as SocketArgs[5]);
   }
 
-  test('closes with 1011 when no shell found', async () => {
+  test('closes with the code that offers no Reconnect when the container has no shell', async () => {
     const container = makeMockContainer({ probeExitCode: { bash: 127, sh: 127, ash: 127 } });
     const mockDocker = { getContainer: mock(() => container) };
     const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'auto', cols: 80, rows: 24 } };
 
     await handleExecSocket(mockDocker as any, 'docker', 2375, 'abc123', mockWs as any);
 
-    expect(mockWs.close).toHaveBeenCalledWith(1011, missingShellReason('auto'));
+    expect(mockWs.close).toHaveBeenCalledWith(1008, missingShellReason('auto'));
   });
 
   /** Build a TTY-mode container whose exec returns the supplied stream from startStream. */

@@ -3,8 +3,8 @@ import type { Terminal } from '@xterm/xterm';
 import { zAgentExecShellFrame } from '@homelab-manager/agent/types/protocol';
 import { apiUrl } from '@/lib/utils/api-url';
 
-/** The close code the server sends when the user's role no longer allows a terminal. */
-const POLICY_VIOLATION = 1008;
+/** The close code for refusals that a new try can't change: a role without terminal access, or a container without a shell. */
+const RETRY_IS_USELESS = 1008;
 
 interface UseContainerTerminalOptions {
   containerId: string;
@@ -114,7 +114,7 @@ export function useContainerTerminal({
       if (event.code === 1000 || event.code === 1001) {
         setSessionEnded(true);
       } else {
-        setCanReconnect(event.code !== POLICY_VIOLATION);
+        setCanReconnect(event.code !== RETRY_IS_USELESS);
         setError(new Error(event.reason || 'Terminal session closed unexpectedly'));
       }
     };
