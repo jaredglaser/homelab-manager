@@ -1,8 +1,8 @@
 // Remakes the pictures in self-hosting/sign-in.md: bun scripts/sign-in-guide/record.ts [folder]
-// Run it when the sign-in pages of the dashboard or of Pocket ID change, or the files printed in the guides.
+// Run it when the sign-in pages of Homelab Manager or of Pocket ID change, or the files printed in the guides.
 // It takes those files from the blocks below a `<!-- file: ... -->` line, so keep these lines in the guides.
 // Needs Docker, ffmpeg, certutil (libnss3-tools) and Playwright's Chromium, or another one in CHROMIUM_PATH.
-// HLM_IMAGE_TAG picks the dashboard's image (default main), RECORD_PORT the local port (default 18443).
+// HLM_IMAGE_TAG picks Homelab Manager's image (default main), RECORD_PORT the local port (default 18443).
 import { $ } from 'bun';
 import { chromium, type Locator, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -71,13 +71,13 @@ ${shared}`);
     ports: !reset []
     networks:
       homelab-network: {}
-      shared: { aliases: [dashboard.internal] }
+      shared: { aliases: [homelab-manager.internal] }
 ${shared}`);
-  const caddyfile = swap(swap(guideFile('caddy/conf/Caddyfile'), 'host.docker.internal:1411', 'pocket.internal:1411'), 'host.docker.internal:3000', 'dashboard.internal:3000');
+  const caddyfile = swap(swap(guideFile('caddy/conf/Caddyfile'), 'host.docker.internal:1411', 'pocket.internal:1411'), 'host.docker.internal:3000', 'homelab-manager.internal:3000');
   await Bun.write(join(work, 'caddy/conf/Caddyfile'), caddyfile);
 }
 
-async function writeDashboardEnv(clientId: string, secret: string) {
+async function writeHomelabManagerEnv(clientId: string, secret: string) {
   const oidc = swap(swap(guideFile('homelab-manager/.env'), 'paste-the-client-id-here', clientId), 'paste-the-client-secret-here', secret);
   await Bun.write(
     join(work, 'homelab-manager/.env'),
@@ -242,7 +242,7 @@ async function record() {
     env: { PATH: process.env.PATH ?? '', HOME: work },
     args: [`--host-resolver-rules=MAP *.example.com:443 127.0.0.1:${port}`, '--proxy-server=direct://'],
   });
-  await writeDashboardEnv('later', 'later');
+  await writeHomelabManagerEnv('later', 'later');
   const database = compose('homelab-manager', 'up', '-d', '--wait', 'postgres', 'worker');
   try {
     const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, colorScheme: 'light', locale: 'en-US' });
@@ -257,7 +257,7 @@ async function record() {
     try {
       const { clientId, secret } = await recordPocketId(page, rec);
       await database;
-      await writeDashboardEnv(clientId, secret);
+      await writeHomelabManagerEnv(clientId, secret);
       await compose('homelab-manager', 'up', '-d', '--wait', 'web');
       await context.clearCookies();
       await recordSignIn(page, rec);

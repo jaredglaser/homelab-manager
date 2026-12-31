@@ -1,8 +1,8 @@
 # HTTPS with Caddy
 
-[Caddy](https://caddyserver.com) is a small web server that gets and renews certificates on its own. In this guide it answers for two names, `https://id.example.com` for Pocket ID and `https://homelab.example.com` for the dashboard, and passes each request on to the right port on your server.
+[Caddy](https://caddyserver.com) is a small web server that gets and renews certificates on its own. In this guide it answers for two names, `https://id.example.com` for Pocket ID and `https://homelab.example.com` for Homelab Manager, and passes each request on to the right port on your server.
 
-You need HTTPS because passkeys only work with it, and [Pocket ID](sign-in.md) signs you in with passkeys. If you already run a reverse proxy, add the two names there instead and see [what the dashboard needs from a proxy](README.md#reverse-proxy).
+You need HTTPS because passkeys only work with it, and [Pocket ID](sign-in.md) signs you in with passkeys. If you already run a reverse proxy, add the two names there instead and see [what Homelab Manager needs from a proxy](README.md#reverse-proxy).
 
 There are two ways to get certificates:
 
@@ -84,7 +84,7 @@ homelab.example.com {
 }
 ```
 
-`host.docker.internal` is your server, seen from inside the container. `1411` is Pocket ID's port and `3000` the dashboard's, or your `WEB_PORT`.
+`host.docker.internal` is your server, seen from inside the container. `1411` is Pocket ID's port and `3000` is Homelab Manager's, or your `WEB_PORT`.
 
 Continue with [a domain you own](#a-domain-you-own) or [Caddy's own certificates](#caddys-own-certificates).
 
@@ -165,7 +165,7 @@ Caddy signs its own certificates, and your devices only trust them once they kno
 
    Restart the browser afterwards. Your browser must open the names without a warning: clicking a warning away is not enough for passkeys. We haven't tried this on phones.
 
-3. The dashboard must trust the certificate too, because it talks to Pocket ID itself. If you don't have the dashboard's folder yet, do steps 1 and 2 of the [Quick Start](README.md#quick-start) first. Copy `root.crt` to the dashboard's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
+3. Homelab Manager must trust the certificate too, because it talks to Pocket ID itself. If you don't have Homelab Manager's folder yet, do steps 1 and 2 of the [Quick Start](README.md#quick-start) first. Copy `root.crt` to Homelab Manager's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
 
    <!-- file: homelab-manager/docker-compose.override.yml -->
    ```yaml
@@ -177,9 +177,9 @@ Caddy signs its own certificates, and your devices only trust them once they kno
          - ./oidc-ca.crt:/etc/ssl/oidc-ca.crt:ro
    ```
 
-   If the dashboard already runs, run `docker compose up -d` in its folder.
+   If Homelab Manager already runs, run `docker compose up -d` in its folder.
 
-Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again. After replacing `oidc-ca.crt`, run `docker compose restart web` in the dashboard's folder, because the dashboard reads it only when it starts.
+Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again. After replacing `oidc-ca.crt`, run `docker compose restart web` in Homelab Manager's folder, because the app reads the file only when it starts.
 
 To update Caddy later, run `docker compose pull` and then `docker compose up -d`.
 
@@ -195,4 +195,4 @@ Run these commands in Caddy's folder. After changing the Caddyfile, reload it wi
 | `API token '' appears invalid` | The token doesn't reach Caddy. Check `caddy/.env` and the `environment:` lines, then run `docker compose up -d`. |
 | `expected 1 zone, got 0` or `timed out waiting for record to fully propagate` | Your own DNS server answers for the domain. Add the line `tls_resolvers 1.1.1.1` below `acme_dns` in the Caddyfile and reload it. |
 | `address already in use` or `port is already allocated` for port 80 or 443 | Another program or container uses the port, often another reverse proxy. Use that one instead, or stop it and run `docker compose up -d` again. |
-| The browser shows error 502 | Nothing answers on port `1411` or `3000`. That is normal until Pocket ID and the dashboard run. Afterwards, check with `docker compose ps` in their folders that they run, and compare the ports in the Caddyfile. |
+| The browser shows error 502 | Nothing answers on port `1411` or `3000`. That is normal until Pocket ID and Homelab Manager run. Afterwards, check with `docker compose ps` in their folders that they run, and compare the ports in the Caddyfile. |
