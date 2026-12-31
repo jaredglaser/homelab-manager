@@ -414,7 +414,7 @@ Removing a cluster stops its collection within a few seconds. The stats already 
 
 > **Proxmox API token:** Create one via **Datacenter > Permissions > API Tokens**. The token needs `PVEAuditor` role (read-only) on `/` for cluster overview data. A token with **Privilege Separation** has no access until you give the role to the token itself: **Datacenter > Permissions > Add > API Token Permission**, with path `/`. The token's user needs the role on `/` too, unless it is `root@pam`.
 
-> **Upgrading from `PROXMOX_*` variables:** the worker no longer reads `PROXMOX_HOST`, `PROXMOX_PORT`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_ALLOW_SELF_SIGNED` or `WORKER_PROXMOX_ENABLED`. After upgrading, add your cluster on the Hosts page, under Proxmox clusters, with the same address `PROXMOX_HOST` had, so its history continues, then remove those lines from your `.env`.
+> **`PROXMOX_*` variables** in `.env` are no longer read. See [Updating from 0.3](#updating-from-03).
 
 ### Docker Stack Management
 
@@ -648,6 +648,8 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
+If you run 0.3, follow [Updating from 0.3](#updating-from-03). It tells you when to do the steps here.
+
 [Back up](#backup-and-restore) first. The new version changes the database when it starts, and there is no way back to the old version without a backup.
 
 Check that the version in step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start) is on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). It appears there once its images are published. Until then, wait with the update. With `HLM_IMAGE_TAG=main`, skip this check.
@@ -668,6 +670,60 @@ docker compose up -d
 The worker applies any pending database migrations when it starts, so it must come up as part of every update.
 
 New versions are cut automatically: release-please keeps a standing release PR from the merged PR titles and merging it tags `vX.Y.Z`, publishes these images, and opens a GitHub Release with generated notes. See the [GitHub Releases page](https://github.com/jaredglaser/homelab-manager/releases) or [CHANGELOG.md](../CHANGELOG.md) for what changed in each version.
+
+### Updating from 0.3
+
+Homelab Manager 0.4 reads ZFS and Proxmox in a new way, so you add both again after the update. It also needs new agents, so update the app and every agent in one go.
+
+**What you lose**
+
+- ZFS and Proxmox history older than about 6 hours. Docker history stays.
+- Display settings, such as the 12-hour clock and decimal places. Everyone starts from the defaults and now has their own.
+
+**Before the update**
+
+1. If you use ZFS, run `zfs version` on each ZFS machine. Homelab Manager now needs OpenZFS 2.3 or later, which comes with Proxmox VE 9. It can't read older versions.
+2. If you changed the compose file to keep `git-repos` in your own folder or on a network share, check that it is mounted. If it isn't, the app starts with no stacks. In that case, mount it and follow [Start over](#start-over).
+3. If a reverse proxy or script uses the container names `homelab-web`, `homelab-worker` or `homelab-db`, change it. The new names are `<project>-web-1`, `<project>-worker-1` and `<project>-postgres-1`, where `<project>` is the name of the app's directory. Your proxy must also pass the Host header through, see [Reverse Proxy](#reverse-proxy).
+
+**Update**
+
+4. If `HLM_IMAGE_TAG` in the app's `.env` is `0.3` or `0.3.0`, change it to `0.4`. Then back up and update the app with the steps under [Updating](#updating).
+5. Update the agent on every Docker host. In the agent's directory on that host, set this line in `.env`:
+
+   ```env
+   AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.4
+   ```
+
+   Then run `docker compose up -d` there. Don't use **Update agent** for this step. It leaves the old version in `.env`, so 0.3 can come back later.
+
+   If the agent on a machine was only for ZFS, it no longer starts. Run `docker compose down` in its directory instead, and remove the host on the **Hosts** page.
+6. On the **Hosts** page, look at the address of each Docker host. If one starts with `http://`, the app shows no new data from it until you [turn on HTTPS](#turn-on-https-for-an-old-agent).
+
+**Add ZFS and Proxmox again**
+
+7. Add each ZFS machine on the **Hosts** page with **Add ZFS node**. See [ZFS Monitoring](#zfs-monitoring).
+8. Add your Proxmox cluster on the **Hosts** page with **Add cluster**. Use the values of the `PROXMOX_*` lines in the app's `.env`.
+9. Delete the `PROXMOX_*`, `WORKER_PROXMOX_ENABLED` and `WORKER_ZFS_ENABLED` lines from that `.env`. They no longer do anything.
+
+#### Turn on HTTPS for an old agent
+
+Do this after the agent runs 0.4.
+
+1. Open `docker-compose.yml` in the agent's directory. If these two lines are missing under `environment:` of the `agent` service, add them and run `docker compose up -d`:
+
+   ```yaml
+   TLS_CERT_PATH: /opt/homelab-manager/stacks/hlm-agent-tls/cert.pem
+   TLS_KEY_PATH: /opt/homelab-manager/stacks/hlm-agent-tls/key.pem
+   ```
+
+2. Let the agent write its files. If you changed `HLM_STACKS_DIR` in the agent's `.env`, use that path at the end:
+
+   ```bash
+   chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks
+   ```
+
+3. On the **Hosts** page, press **Rotate TLS** (the shield) on the host's row, then **Enroll over plain HTTP**. The question also talks about removed certificate files. Ignore that part, because this agent never had any. After about a minute the address starts with `https://`.
 
 ## Troubleshooting
 
