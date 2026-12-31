@@ -22,7 +22,7 @@ describe('root document head', () => {
 });
 
 describe('root layout', () => {
-  it.each(['/login', '/denied'])('renders %s without the app shell, so no live connection is opened or reported there', (path) => {
+  it.each(['/login', '/denied', '/sign-in-window'])('renders %s without the app shell, so no live connection is opened or reported there', (path) => {
     pathname = path;
     render(<RootLayout />);
     expect(screen.getByText('page')).toBeDefined();

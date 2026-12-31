@@ -27,7 +27,7 @@ export function metricColumn<TRow extends RowData>(opts: {
   sparklineColor?: string;
   getIsStale?: (row: TRow) => boolean;
   hasDecimals?: boolean;
-  /** Whether sparklines are visible (default: derived from sparklineColor presence) */
+  /** Whether sparklines are turned on (default: on if there is a sparklineColor). They still show only in a table wide enough for them. */
   showSparklines?: boolean;
   /** Whether to abbreviate unit labels (default: false) */
   useAbbreviatedUnits?: boolean;
@@ -102,7 +102,7 @@ export function nameColumn<TRow extends RowData>(opts: {
       );
     }),
     size: opts.size,
-    meta: { flex: 'minmax(200px, 1fr)' },
+    meta: { minWidth: 200 },
   };
 }
 

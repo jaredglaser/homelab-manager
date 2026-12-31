@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { createSseStream, type SseEmitter } from '../lib/sse-stream';
 import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
+import type { AgentStatsEvent } from '../types/protocol';
 
 const DEFAULT_REFRESH_INTERVAL_MS = 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
@@ -12,22 +13,6 @@ export interface StatsStreamOptions {
   pollIntervalMs?: number;
   /** Close the stream after this many consecutive refresh failures (default: 10). */
   maxConsecutiveFailures?: number;
-}
-
-/** Flat computed metrics matching the worker's AgentStatsEvent interface. */
-export interface ComputedStats {
-  containerId: string;
-  containerName: string;
-  image: string;
-  cpuPercent: number;
-  memoryUsage: number;
-  memoryLimit: number;
-  memoryPercent: number;
-  networkRxBytesPerSec: number;
-  networkTxBytesPerSec: number;
-  blockReadBytesPerSec: number;
-  blockWriteBytesPerSec: number;
-  timestamp: string;
 }
 
 /** Tracked state from the previous stats frame for rate calculations. */
@@ -86,7 +71,7 @@ export function computeMetrics(
   image: string,
   stats: Record<string, any>,
   prevFrames: Map<string, PreviousFrame>,
-): ComputedStats | null {
+): AgentStatsEvent | null {
   // A zero-sentinel read means Docker has no sample yet. Emitting it would plant
   // a year-1 row whose min(time) then drives multi-year aggregate backfills.
   if (stats.read === ZERO_TIMESTAMP) return null;

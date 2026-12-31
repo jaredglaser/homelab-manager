@@ -54,6 +54,7 @@ import {
   assertRateRollupMatchesRaw,
   assertCompressedProxmoxChunk,
   assertProxmoxStateNotify,
+  assertSessionNotify,
   assertProxmoxConnections,
   assertProxmoxConnectionWrites,
   assertProxmoxConcurrentEdit,
@@ -163,6 +164,7 @@ async function runFresh(): Promise<void> {
     await assertZfsNodeVerify(pool, checks);
     await assertZfsLastSample(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
+    await assertSessionNotify(pool, checks);
     // The concurrent-edit check counts lock waiters in the database, so a scheduled job waiting on a lock would read as the edit.
     await stopBackgroundJobs(pool);
     await assertProxmoxConnections(pool, checks);
@@ -261,6 +263,7 @@ async function runUpgrade(): Promise<void> {
     if (added.includes(ZFS_LEGACY.migration)) {
       await assertZfsLegacyEntities(pool, checks);
     }
+    await assertSessionNotify(pool, checks);
     await assertRateRollupMatchesRaw(pool, checks);
     await assertProxmoxStateNotify(pool, checks);
     await assertDeployedSince(pool, checks);

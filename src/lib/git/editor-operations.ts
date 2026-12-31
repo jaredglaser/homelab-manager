@@ -39,8 +39,8 @@ interface UpdateManifestOptions {
  * Add or update a stack entry in the manifest and commit.
  */
 export async function updateManifest(options: UpdateManifestOptions): Promise<SaveResult> {
-  const commitSha = await commitToStacksRepository((existingFiles) => {
-    const manifestContent = existingFiles.get(MANIFEST);
+  const commitSha = await commitToStacksRepository(async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     if (manifestContent === undefined) {
       throw new FileNotFoundError(MANIFEST);
     }
@@ -55,6 +55,7 @@ export async function updateManifest(options: UpdateManifestOptions): Promise<Sa
       files: [{ path: MANIFEST, content: serializeManifest(manifest) }],
       message: `Update manifest: ${options.stackName} on ${options.host}`,
       author: options.author,
+      action: 'settings',
     };
   });
 

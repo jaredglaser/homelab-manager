@@ -38,10 +38,14 @@ export async function changeStacksRepository<T>(change: (repoPath: string, recor
 
 export async function commitToStacksRepository(callback: CommitCallback): Promise<string> {
   return await changeStacksRepository(async (repoPath, recordedId) => {
-    const commitSha = await commitFiles(repoPath, callback);
-    // isomorphic-git creates missing folders, so a commit into an empty mount point reports success.
-    await requireRepository(repoPath, recordedId);
-    return commitSha;
+    try {
+      return await commitFiles(repoPath, callback);
+    } finally {
+      // The disk or network share that holds the repository can be unmounted during a commit. isomorphic-git creates every
+      // folder that is missing, so it then writes into an empty mount point and reports success. Without this check,
+      // the user would believe that the change was saved.
+      await requireRepository(repoPath, recordedId);
+    }
   });
 }
 
@@ -118,7 +122,7 @@ async function readIfPresent(path: string): Promise<string | null> {
   try {
     return await readFile(path, 'utf8');
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
     throw err;
   }
 }

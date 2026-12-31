@@ -11,6 +11,7 @@ import type * as ProxmoxFunctions from '@/data/proxmox/functions'
 import type * as ToastAtom from '@/hooks/toastAtom'
 import type * as MuxConnection from '@/lib/mux/mux-connection'
 import { removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
+import { proxmoxAddressTaken } from '@/lib/errors/proxmox-connection-copy'
 import type { SaveProxmoxConnectionResult } from '@/data/proxmox/connection-handlers'
 import type { ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -87,7 +88,8 @@ describe('ProxmoxConnectionsCard', () => {
     const user = setupUser()
     const dialog = await editAndSave(user)
 
-    expect(await within(dialog).findByText('A Proxmox connection to pve.lan already exists.')).toBeDefined()
+    const refusal = await within(dialog).findByText(proxmoxAddressTaken('pve.lan'))
+    expect(within(dialog).getByLabelText('Address').getAttribute('aria-describedby')).toBe(refusal.id)
     expect(showToast).not.toHaveBeenCalled()
   })
 

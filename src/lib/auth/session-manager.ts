@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthenticatedSession } from '@/lib/auth/types';
 import type { SessionRepository } from '@/lib/database/repositories/session-repository';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 
@@ -41,23 +41,24 @@ export class SessionManager {
     return rawToken;
   }
 
-  async validateSession(rawToken: string): Promise<AuthUser | null> {
+  async validateSession(rawToken: string): Promise<AuthenticatedSession | null> {
     const hashedId = createHash('sha256').update(rawToken).digest('hex');
     const result = await this.deps.sessionRepo.findById(hashedId);
-    return result?.user ?? null;
+    if (!result) return null;
+    return { user: result.user, session: { id: result.session.id, remainingMs: result.remainingMs } };
   }
 
   async revokeSession(hashedId: string): Promise<void> {
     await this.deps.sessionRepo.deleteById(hashedId);
   }
 
-  /** Returns the stored id_token for RP-initiated logout (id_token_hint), or null if unavailable. */
-  async getIdToken(hashedId: string): Promise<string | null> {
-    const result = await this.deps.sessionRepo.findById(hashedId);
-    if (!result?.session.encryptedOidc) return null;
+  /** Deletes the session and returns its id_token for the provider's logout URL. Returns null if there was no session or its id_token cannot be read. Rejects when the deletion fails. */
+  async signOut(hashedId: string): Promise<string | null> {
+    const encryptedOidc = await this.deps.sessionRepo.deleteById(hashedId);
+    if (!encryptedOidc) return null;
     try {
       const { decryptValue } = await import('@/lib/crypto/encrypted-value');
-      const plain = await decryptValue(result.session.encryptedOidc, this.deps.keyring);
+      const plain = await decryptValue(encryptedOidc, this.deps.keyring);
       const tokens = JSON.parse(plain) as { idToken?: string };
       return typeof tokens.idToken === 'string' ? tokens.idToken : null;
     } catch (err) {

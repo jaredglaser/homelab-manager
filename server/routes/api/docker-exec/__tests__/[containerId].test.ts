@@ -11,7 +11,10 @@ const mockAuthenticateWsUpgrade = mock(async (): Promise<AuthUser | null> => aut
 
 mockModule<typeof import('@/lib/auth/ws-auth')>('@/lib/auth/ws-auth', (real) => ({
   ...real,
-  authenticateWsUpgrade: mockAuthenticateWsUpgrade,
+  authenticateWsUpgrade: async () => {
+    const user = await mockAuthenticateWsUpgrade();
+    return user ? { user, session: null } : null;
+  },
 }));
 
 function authUser(role: AuthUser['role']): AuthUser {
@@ -116,6 +119,7 @@ const handler: HandlerHooks = exported({} as unknown).crossws;
 interface FakePeer {
   id: string;
   request: { url: string };
+  context: { session: null };
   send: ReturnType<typeof mock>;
   close: ReturnType<typeof mock>;
 }
@@ -129,6 +133,7 @@ function makePeer(opts: { url: string; id?: string }): FakePeer {
   return {
     id: opts.id ?? 'peer-1',
     request: { url: opts.url },
+    context: { session: null },
     send: mock(() => {}),
     close: mock(() => {}),
   };

@@ -8,9 +8,11 @@ export interface LogoutHandlerDeps {
    */
   getOidcLogoutUrl(idTokenHint?: string): Promise<string | null>;
   sessionManager: {
-    getIdToken(hashedId: string): Promise<string | null>;
-    revokeSession(hashedId: string): Promise<void>;
+    /** Deletes the session and returns its id_token, or null if it has none that can be read. Rejects when the deletion fails. */
+    signOut(hashedId: string): Promise<string | null>;
   };
+  /** Called when signOut failed. The response removes the cookie either way, so the user cannot try again. */
+  deleteSessionLater(hashedId: string): void;
   isSecure: boolean;
 }
 
@@ -31,11 +33,9 @@ export async function handleLogout(
   if (!token) {
     console.info('[auth/logout] Logout requested without an active session cookie');
   } else {
+    const hashedId = createHash('sha256').update(token).digest('hex');
     try {
-      const hashedId = createHash('sha256').update(token).digest('hex');
-      // Fetch id_token before revoking: needed as id_token_hint for RP-initiated logout.
-      const idToken = await deps.sessionManager.getIdToken(hashedId);
-      await deps.sessionManager.revokeSession(hashedId);
+      const idToken = await deps.sessionManager.signOut(hashedId);
 
       try {
         oidcLogoutUrl = await deps.getOidcLogoutUrl(idToken ?? undefined);
@@ -43,10 +43,8 @@ export async function handleLogout(
         console.error('[auth/logout] Failed to build OIDC logout URL:', err);
       }
     } catch (err) {
-      console.error(
-        '[auth/logout] Session revocation failed (entry may remain active until TTL):',
-        err,
-      );
+      console.error('[auth/logout] Could not delete the session, trying again until it is deleted:', err);
+      deps.deleteSessionLater(hashedId);
     }
   }
 
@@ -83,15 +81,15 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
   const token = parseSessionCookie(cookieHeader, isSecure);
 
   // Build session manager lazily: only connect to the DB when there's an active session to revoke.
-  const getSessionManager = async () => {
-    const { buildSessionManager } = await import('@/lib/auth/session-manager');
-    return buildSessionManager();
+  const sessionManager = {
+    signOut: async (hashedId: string) => {
+      const { buildSessionManager } = await import('@/lib/auth/session-manager');
+      return (await buildSessionManager()).signOut(hashedId);
+    },
   };
 
-  const sessionManager = {
-    getIdToken: async (hashedId: string) => (await getSessionManager()).getIdToken(hashedId),
-    revokeSession: async (hashedId: string) => (await getSessionManager()).revokeSession(hashedId),
-  };
+  const { pendingSignOuts } = await import('@/lib/auth/pending-sign-outs');
+  const deleteSessionLater = (hashedId: string) => pendingSignOuts.add(hashedId);
 
   const getOidcLogoutUrl = async (idTokenHint?: string): Promise<string | null> => {
     const { OidcClient } = await import('@/lib/auth/oidc-client');
@@ -106,7 +104,7 @@ export async function logoutWithCookie(cookieHeader: string): Promise<Response> 
     return oidc.getLogoutUrl(`${new URL(config.redirectUri).origin}/login`, idTokenHint);
   };
 
-  return handleLogout({ getOidcLogoutUrl, sessionManager, isSecure }, token);
+  return handleLogout({ getOidcLogoutUrl, sessionManager, deleteSessionLater, isSecure }, token);
 }
 
 export async function logoutGetHandler({ request }: { request: Request }): Promise<Response> {

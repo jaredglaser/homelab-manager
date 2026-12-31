@@ -29,6 +29,7 @@ import {
   zfsNodeNotice,
   type ZfsNodeFailure,
   type ZfsNodeSummary,
+  type ZfsNoticePlace,
 } from '@/lib/zfs/node-state'
 
 export const ZFS_NODE_NAME_TAKEN_MESSAGE = 'A ZFS node with this name already exists. Pick another name.'
@@ -36,10 +37,10 @@ export const ZFS_NODE_REMOVED_MESSAGE = 'This node was removed. Close this windo
 export const ZFS_NODE_ADD_FAILED_MESSAGE = "Couldn't add the node. Reload the page and try again."
 export const ZFS_NODE_CHECK_FAILED_MESSAGE = "Couldn't check the node. Reload the page and try again."
 
-export function zfsProbeFailureMessage(node: Pick<ZfsNodeSummary, 'name' | 'port'>, failure: ZfsNodeFailure | 'not_found' | 'not_confirmed'): string {
+export function zfsProbeFailureMessage(node: Pick<ZfsNodeSummary, 'name' | 'port'>, failure: ZfsNodeFailure | 'not_found' | 'not_confirmed', place: ZfsNoticePlace): string {
   if (failure === 'not_found') return ZFS_NODE_REMOVED_MESSAGE
   const state = failure === 'not_confirmed' ? 'pending' : failure
-  return zfsNodeNotice({ name: node.name, port: node.port, state, lastSuccessAt: null }, () => '') ?? ''
+  return zfsNodeNotice({ name: node.name, port: node.port, state, lastSuccessAt: null }, () => '', place) ?? ''
 }
 
 const ZFS_NODE_FORM_DEFAULTS: ZfsNodeFormValues = { name: '', address: '', port: '22', allowedFrom: '' }
@@ -276,10 +277,10 @@ function VerifyStep({ node, scan, verify, callError, confirming, onScan, onConfi
     body = <p role="status" className="text-sm text-success" data-testid="zfs-node-connected">{connectedMessage(node.name, verify.pools)}</p>
     primary = <Button onClick={onClose}>Done</Button>
   } else if (verify && !verify.ok) {
-    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, verify.failure)} /></AlertDescription></Alert>
+    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, verify.failure, 'dialog')} /></AlertDescription></Alert>
     primary = connect('Try again')
   } else if (scan && !scan.ok) {
-    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, scan.failure)} /></AlertDescription></Alert>
+    body = <Alert variant="warning"><AlertDescription data-testid="zfs-node-verify-failure"><CommandText text={zfsProbeFailureMessage(node, scan.failure, 'dialog')} /></AlertDescription></Alert>
     primary = connect('Try again')
   } else if (scan?.ok) {
     primary = <Button onClick={() => onConfirm(scan.fingerprint)}>{scan.confirmed ? 'Connect' : 'Confirm'}</Button>

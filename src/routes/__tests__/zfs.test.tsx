@@ -86,7 +86,7 @@ describe('ZFS page, node wiring', () => {
     history = [poolRow('pve1')];
     renderPage();
 
-    expect(await screen.findByText(zfsNodeNotice(nodes[0], () => '')!)).toBeTruthy();
+    expect(await screen.findByText(zfsNodeNotice(nodes[0], () => '', 'zfs-page')!)).toBeTruthy();
     expect(await screen.findByText(ZFS_NODE_PENDING_MESSAGE)).toBeTruthy();
     expect((await screen.findByText('hosts')).parentElement?.textContent).toBe('2 hosts');
   });

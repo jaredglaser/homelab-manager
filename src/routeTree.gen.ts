@@ -16,6 +16,7 @@ import { Route as HostsRouteImport } from './routes/hosts'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ProxmoxRouteImport } from './routes/proxmox'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as SignInWindowRouteImport } from './routes/sign-in-window'
 import { Route as StacksRouteImport } from './routes/stacks'
 import { Route as ZfsRouteImport } from './routes/zfs'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
@@ -60,6 +61,11 @@ const ProxmoxRoute = ProxmoxRouteImport.update({
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignInWindowRoute = SignInWindowRouteImport.update({
+  id: '/sign-in-window',
+  path: '/sign-in-window',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StacksRoute = StacksRouteImport.update({
@@ -121,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/proxmox': typeof ProxmoxRoute
   '/settings': typeof SettingsRoute
+  '/sign-in-window': typeof SignInWindowRoute
   '/stacks': typeof StacksRouteWithChildren
   '/zfs': typeof ZfsRoute
   '/api/health': typeof ApiHealthRoute
@@ -140,6 +147,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/proxmox': typeof ProxmoxRoute
   '/settings': typeof SettingsRoute
+  '/sign-in-window': typeof SignInWindowRoute
   '/zfs': typeof ZfsRoute
   '/api/health': typeof ApiHealthRoute
   '/docker/$containerId': typeof DockerContainerIdRoute
@@ -159,6 +167,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/proxmox': typeof ProxmoxRoute
   '/settings': typeof SettingsRoute
+  '/sign-in-window': typeof SignInWindowRoute
   '/stacks': typeof StacksRouteWithChildren
   '/zfs': typeof ZfsRoute
   '/api/health': typeof ApiHealthRoute
@@ -180,6 +189,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/proxmox'
     | '/settings'
+    | '/sign-in-window'
     | '/stacks'
     | '/zfs'
     | '/api/health'
@@ -199,6 +209,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/proxmox'
     | '/settings'
+    | '/sign-in-window'
     | '/zfs'
     | '/api/health'
     | '/docker/$containerId'
@@ -217,6 +228,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/proxmox'
     | '/settings'
+    | '/sign-in-window'
     | '/stacks'
     | '/zfs'
     | '/api/health'
@@ -237,6 +249,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ProxmoxRoute: typeof ProxmoxRoute
   SettingsRoute: typeof SettingsRoute
+  SignInWindowRoute: typeof SignInWindowRoute
   StacksRoute: typeof StacksRouteWithChildren
   ZfsRoute: typeof ZfsRoute
   ApiHealthRoute: typeof ApiHealthRoute
@@ -295,6 +308,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/settings'
       preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-in-window': {
+      id: '/sign-in-window'
+      path: '/sign-in-window'
+      fullPath: '/sign-in-window'
+      preLoaderRoute: typeof SignInWindowRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/stacks': {
@@ -402,6 +422,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ProxmoxRoute: ProxmoxRoute,
   SettingsRoute: SettingsRoute,
+  SignInWindowRoute: SignInWindowRoute,
   StacksRoute: StacksRouteWithChildren,
   ZfsRoute: ZfsRoute,
   ApiHealthRoute: ApiHealthRoute,
