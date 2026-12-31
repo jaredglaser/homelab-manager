@@ -8,16 +8,22 @@ on:
 permissions:
   contents: read
 
+# One run at a time, and every run waits its turn. release-please opens a wrong
+# release PR when it works while another run tags a release and relabels its PR.
+# Without `queue: max` a newer run cancels the waiting one, which could be the
+# run that tags a release.
+concurrency:
+  group: release-please
+  queue: max
+
 jobs:
   release-pr:
     name: Maintain the Release PR
     runs-on: ubuntu-latest
-    # Serialize release-PR maintenance so rapid pushes never race to open
-    # duplicate release PRs. The tag job keeps no group: a canceled run there
-    # would lose a release.
-    concurrency:
-      group: release-pr-maintenance
-      cancel-in-progress: false
+    # release-please needs the tag to know where the last release ended. A manual
+    # run skips the tag job, and this job still runs.
+    needs: [tag]
+    if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
     steps:
       # App token so the Release PR triggers workflows: a GITHUB_TOKEN-created
       # PR reports no checks and the ruleset can never merge it.
@@ -30,35 +36,6 @@ jobs:
           permission-contents: write
           permission-issues: write
           permission-pull-requests: write
-
-      # Without the tag of the last release, release-please counts the whole
-      # history again and opens a wrong release PR. It opens none while a
-      # merged release PR has the label "autorelease: pending". Only this job
-      # removes that label, and only one run of this job is active at a time,
-      # so the label stays while another run of release-please is working.
-      - name: Wait for the tag of the last release
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          set -euo pipefail
-          API="repos/${GITHUB_REPOSITORY}"
-          mark_release_as_tagged() {
-            VERSION="$(gh api "$API/contents/version.txt?ref=main" -H 'Accept: application/vnd.github.raw' | tr -d '[:space:]')" || return 1
-            TAG_SHA="$(gh api "$API/commits/tags/v$VERSION" --jq .sha)" || return 1
-            PR_NUMBER="$(gh api "$API/commits/$TAG_SHA/pulls" --jq 'first(.[] | select(.merged_at != null and ([.labels[].name] | index("autorelease: pending"))) | .number)')" || return 1
-            [ -n "$PR_NUMBER" ] || return 0
-            gh api -X POST "$API/issues/$PR_NUMBER/labels" -f 'labels[]=autorelease: tagged' >/dev/null || return 1
-            gh api -X DELETE "$API/issues/$PR_NUMBER/labels/autorelease:%20pending" >/dev/null || return 1
-          }
-          for _ in $(seq 60); do
-            if mark_release_as_tagged; then
-              echo "v$VERSION is tagged"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error::Gave up after 10 minutes: v${VERSION:-?} has no tag yet, or GitHub's API failed (see above). Rerun the job \"Tag the merged release\" of the push that merged the release PR, then rerun this one."
-          exit 1
 
       - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
@@ -76,6 +53,8 @@ jobs:
     permissions:
       contents: write
       actions: write
+      issues: write
+      pull-requests: write
 
     steps:
       - name: Checkout code
@@ -91,8 +70,9 @@ jobs:
         run: |
           set -euo pipefail
           # Transient GitHub API failures (5xx, rate limits) must not skip a
-          # release step; back off exponentially before giving up. Keep this
-          # copy in sync with the gh_retry site in ci.yml's release job.
+          # release step; back off exponentially before giving up. Identical
+          # copies live in the other gh_retry sites (tag step above / relabel
+          # step below / ci.yml release job); a copy edited alone drifts.
           gh_retry() {
             local attempt out
             for attempt in 1 2 3 4 5; do
@@ -139,3 +119,46 @@ jobs:
           # A GITHUB_TOKEN tag push triggers no workflows, so dispatch the
           # build explicitly; ci.yml creates the Release after images push.
           gh workflow run ci.yml --ref "$TAG"
+
+      - name: Relabel the merged Release PR
+        # Runs only when the tagging step succeeded, which includes its
+        # "already dispatched" early exit on reruns: the label may only assert
+        # a tag that actually exists. A tagging failure leaves the pending
+        # label in place, so release-please keeps blocking loudly until the
+        # job is fixed and rerun.
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Transient GitHub API failures (5xx, rate limits) must not skip a
+          # release step; back off exponentially before giving up. Identical
+          # copies live in the other gh_retry sites (tag step above / relabel
+          # step below / ci.yml release job); a copy edited alone drifts.
+          gh_retry() {
+            local attempt out
+            for attempt in 1 2 3 4 5; do
+              if out="$("$@" 2>&1)"; then
+                printf '%s' "$out"
+                return 0
+              fi
+              [ "$attempt" -eq 5 ] || sleep $((2 ** attempt))
+            done
+            printf '%s' "$out" >&2
+            return 1
+          }
+          # skip-github-release never flips this label, and a still-pending
+          # merged Release PR blocks the next one from being opened. An API
+          # error after retries fails the job so the stuck label is visible;
+          # a no-match is a normal state (non-release pushes, already
+          # relabeled PRs) and only logs.
+          if ! PR_NUMBER="$(gh_retry gh api "repos/${GITHUB_REPOSITORY}/commits/$AFTER_SHA/pulls" --jq 'first(.[] | select(.merged_at != null and ([.labels[].name] | index("autorelease: pending"))) | .number)')"; then
+            echo "GitHub API error looking up the merged Release PR after retries" >&2
+            exit 1
+          fi
+          if [ -n "$PR_NUMBER" ]; then
+            gh_retry gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label "autorelease: tagged" --remove-label "autorelease: pending" || { echo "GitHub API error relabeling the Release PR after retries" >&2; exit 1; }
+          else
+            echo "no merged Release PR with the pending label for $AFTER_SHA" >&2
+          fi
