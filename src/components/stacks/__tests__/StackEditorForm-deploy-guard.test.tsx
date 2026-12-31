@@ -46,7 +46,7 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
   hostAnomalies: [],
   })),
   getStackDetail: mock(() => Promise.resolve(null)),
-  checkImageUpdates: mock(() => Promise.resolve({ summaries: [], checked: 0, changed: 0, failed: 0 })),
+  checkImageUpdates: mock(() => Promise.resolve({ summaries: [], checked: 0, failed: 0 })),
 }));
 
 const detail: StackDetail = {
@@ -59,6 +59,7 @@ const detail: StackDetail = {
   lastDeployCommitSha: null,
   currentCommitSha: 'abc',
   variableNames: [],
+  envNames: [],
 };
 
 async function renderForm() {

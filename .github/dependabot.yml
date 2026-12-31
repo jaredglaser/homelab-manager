@@ -5,8 +5,9 @@ updates:
     schedule:
       interval: "weekly"
     cooldown:
-      semver-patch-days: 7
-      semver-minor-days: 14
+      # Patch and minor versions must wait equally long. TanStack Start pins an exact TanStack Router
+      # version, and one release is often a patch of Start and a minor of the router.
+      default-days: 7
       semver-major-days: 30
     ignore:
       # Moves with .bun-version. The bun-version guard test fails a types-only bump.

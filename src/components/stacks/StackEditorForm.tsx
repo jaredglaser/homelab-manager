@@ -8,7 +8,7 @@ import { RoleGate } from '@/components/ui/role-gate'
 import { Settings2 } from 'lucide-react'
 import { useStackStatusContext } from '@/components/stacks/stacks-context'
 import { useToast } from '@/hooks/toastAtom'
-import { useCanWrite } from '@/hooks/useAuth'
+import { useCanWrite, useSession } from '@/hooks/useAuth'
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast'
 import {
   getDeployHistory,
@@ -23,6 +23,9 @@ import {
   checkImageUpdates,
 } from '@/data/stacks/functions'
 import ComposeEditorLoader from '@/components/stacks/ComposeEditorLoader'
+import SignInAgainDialog from '@/components/auth/SignInAgainDialog'
+import { useReloadForOtherUser } from '@/components/stacks/useReloadForOtherUser'
+import { Spinner } from '@/components/ui/spinner'
 import VariablesPanel from '@/components/stacks/VariablesPanel'
 import DeployHistoryList from '@/components/stacks/DeployHistoryList'
 import StackContainersPanel from '@/components/stacks/StackContainersPanel'
@@ -33,6 +36,7 @@ import StackDriftWarning from '@/components/stacks/StackDriftWarning'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { STACKS_QUERY_KEY, DEPLOY_HISTORY_QUERY_KEY, STACK_DRIFT_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { isStacksRepositoryMissing, serverFnErrorMessage, STACK_DELETE_FAILED_MESSAGE, STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy'
+import { muxConnection } from '@/lib/mux/mux-connection'
 import type { StackDetail, StackDeployRecord } from '@/types/stacks'
 import type { ImageUpdateSummary } from '@/types/image-updates'
 import type { StackFormValues } from '@/components/stacks/stack-form'
@@ -89,16 +93,30 @@ function TabDirtyDot() {
   )
 }
 
+/** How long a stale-verdict confirmation stays valid for the confirming click. */
+const SKIP_UPDATE_CHECK_TTL_MS = 30_000
+
+/** Unsaved changes belong to the user who made them, so a different user gets the saved version from a new page load. */
+export default function StackEditorForm(props: Readonly<StackEditorFormProps>) {
+  const reloading = useReloadForOtherUser()
+  if (reloading) {
+    return (
+      <div className="flex items-center gap-2 text-sm opacity-70 py-8">
+        <Spinner className="size-4" />
+        <span>Loading {props.stackName}...</span>
+      </div>
+    )
+  }
+  return <StackEditor {...props} />
+}
+
 /**
  * Loaded stack editor. Owns the single react-hook-form instance backing the
  * compose draft and secret values; it is mounted with `key={stackName}` by the
  * route so switching stacks starts a clean form. A tab dot marks per-tab unsaved
  * state and `useBlocker` warns before navigation that would drop in-memory edits.
  */
-/** How long a stale-verdict confirmation stays valid for the confirming click. */
-const SKIP_UPDATE_CHECK_TTL_MS = 30_000
-
-export default function StackEditorForm({ stackName, detail }: Readonly<StackEditorFormProps>) {
+function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { statusMap, deployVersion } = useStackStatusContext()
@@ -147,6 +165,16 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
   })
 
   const canWrite = useCanWrite()
+  // The move to the sign-in page is held back while the dialog asks for a sign-in. Other dialogs are hidden meanwhile, because only one may be open.
+  const session = useSession()
+  const blockedByEndedSignIn = blocker.status === 'blocked' && blocker.next.pathname === '/login'
+  const signedInAgain = blockedByEndedSignIn && session.status === 'signed-in'
+  useEffect(() => {
+    if (!signedInAgain) return
+    // Cancels the blocked move to the sign-in page, because the user is signed in and can save here.
+    blocker.reset()
+    muxConnection.reconnectNow()
+  }, [signedInAgain, blocker])
 
   const { data: history, isLoading: historyLoading } = useQuery({
     queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName],
@@ -470,7 +498,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
               <ComposeEditorLoader stackName={stackName} />
             )}
             {panel === 'secrets' && (
-              <VariablesPanel stackName={stackName} composeVariables={composeVars} />
+              <VariablesPanel stackName={stackName} composeVariables={composeVars} envNames={detail.envNames} />
             )}
             {panel === 'containers' && (
               <StackContainersPanel
@@ -530,6 +558,7 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
         {/* Dialogs */}
         <StackSettingsDialog
           open={settingsDialogOpen}
+          hidden={blockedByEndedSignIn}
           currentHost={detail.host}
           currentAutoDeploy={detail.deployMode === 'auto'}
           availableHosts={availableHosts.length > 0 ? availableHosts : [detail.host]}
@@ -538,14 +567,14 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onClose={() => setSettingsDialogOpen(false)}
         />
         <DeleteStackDialog
-          open={deleteDialogOpen}
+          open={deleteDialogOpen && !blockedByEndedSignIn}
           onClose={() => setDeleteDialogOpen(false)}
           onConfirm={(teardown) => deleteCheckMutation.mutate(teardown)}
           stackName={stackName}
           isLoading={deleteCheckMutation.isPending || deleteMutation.isPending}
         />
         <ConfirmDialog
-          open={blocker.status === 'blocked'}
+          open={blocker.status === 'blocked' && !blockedByEndedSignIn}
           title="Unsaved changes"
           description="You have unsaved changes that will be lost if you leave. Save them first, or discard to continue."
           confirmLabel="Discard changes"
@@ -554,8 +583,12 @@ export default function StackEditorForm({ stackName, detail }: Readonly<StackEdi
           onConfirm={() => { if (blocker.status === 'blocked') blocker.proceed() }}
           onClose={() => { if (blocker.status === 'blocked') blocker.reset() }}
         />
+        <SignInAgainDialog
+          open={blockedByEndedSignIn && !signedInAgain}
+          onDiscard={() => { if (blocker.status === 'blocked') blocker.proceed() }}
+        />
         <ConfirmDialog
-          open={pendingConfirmAction !== null}
+          open={pendingConfirmAction !== null && !blockedByEndedSignIn}
           title={confirmDialogCopy.title}
           description={confirmDialogCopy.description}
           confirmLabel={confirmDialogCopy.confirmLabel}

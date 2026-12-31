@@ -1,6 +1,10 @@
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { handleContainerRestart, handleContainerStart, handleContainerStop } from '../routes/containers';
 import { waitForCondition } from '../lib/test/wait-for-condition';
+import { zAgentContainerControlResponse, zAgentContainerRestartResponse } from '../types';
+import { readContractBody } from '../lib/test/read-contract-body';
+
+const inspect = () => Promise.resolve({ Id: 'a'.repeat(64) });
 
 // Restarting the agent's own container kills the agent process, so the restart
 // endpoint must answer before the swap instead of awaiting it.
@@ -16,12 +20,36 @@ describe('handleContainerRestart', () => {
     process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
     try {
       const restart = mock(() => new Promise<void>(() => {})); // never settles: the swap is in flight
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'hlm-agent', {} as Request);
       expect(response.status).toBe(202);
+      expect(await readContractBody(response, zAgentContainerRestartResponse)).toEqual({ started: true });
       // The background restart is kicked off before the response resolves, not awaited.
       expect(docker.getContainer).toHaveBeenCalledWith('hlm-agent');
       expect(restart).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  const lookupError = "[containers] Could not look up the agent's own container 'hlm-agent':,docker busy";
+
+  test.each([
+    ['answers first when the agent is named by its ID', () => Promise.resolve({ Id: 'a'.repeat(64) }), 202, ''],
+    ['awaits the restart of another container', () => Promise.resolve({ Id: 'b'.repeat(64) }), 200, ''],
+    ['awaits the restart when no container has the agent name', () => Promise.reject(Object.assign(new Error('no such container'), { statusCode: 404 })), 200, ''],
+    ['awaits the restart when its own container cannot be looked up', () => Promise.reject(new Error('docker busy')), 200, lookupError],
+  ])('%s', async (_name, inspect, status, logged) => {
+    using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const restart = mock(() => Promise.resolve());
+    const docker = { getContainer: mock((id: string) => (id === 'hlm-agent' ? { inspect } : { restart })) };
+    process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
+    try {
+      const response = await handleContainerRestart(docker as never, 'a'.repeat(64), {} as Request);
+      expect(response.status).toBe(status);
+      expect(restart).toHaveBeenCalledTimes(1);
+      expect(docker.getContainer).toHaveBeenLastCalledWith('a'.repeat(64));
+      expect(errorSpy.mock.calls.join()).toBe(logged);
     } finally {
       cleanup();
     }
@@ -31,9 +59,10 @@ describe('handleContainerRestart', () => {
     process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
     try {
       const restart = mock(() => Promise.resolve());
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'some-other-container', {} as Request);
       expect(response.status).toBe(200);
+      expect(await readContractBody(response, zAgentContainerRestartResponse)).toEqual({ status: 'success' });
       expect(restart).toHaveBeenCalledTimes(1);
     } finally {
       cleanup();
@@ -44,7 +73,7 @@ describe('handleContainerRestart', () => {
     delete process.env.AGENT_CONTAINER_NAME;
     try {
       const restart = mock(() => new Promise<void>(() => {}));
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'hlm-agent', {} as Request);
       expect(response.status).toBe(202);
       expect(restart).toHaveBeenCalledTimes(1);
@@ -57,7 +86,7 @@ describe('handleContainerRestart', () => {
     process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
     try {
       const restart = mock(() => Promise.reject(new Error('docker daemon down')));
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'hlm-agent', {} as Request);
       expect(response.status).toBe(202);
       // The rejection is caught inside controlContainer and by the background call's .catch.
@@ -80,7 +109,7 @@ describe('container control error mapping and wrappers', () => {
     process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
     try {
       const restart = mock(() => Promise.reject(Object.assign(new Error('no such container'), { statusCode: 404 })));
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'ghost-container', {} as Request);
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: 'Container not found: ghost-container', code: 'container_not_found' });
@@ -93,7 +122,7 @@ describe('container control error mapping and wrappers', () => {
     process.env.AGENT_CONTAINER_NAME = 'hlm-agent';
     try {
       const restart = mock(() => Promise.reject(Object.assign(new Error('container already restarting'), { statusCode: 304 })));
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'some-other-container', {} as Request);
       expect(response.status).toBe(409);
       expect(await response.json()).toEqual({ error: 'container already restarting', code: 'container_state_unchanged' });
@@ -107,7 +136,7 @@ describe('container control error mapping and wrappers', () => {
     const docker = { getContainer: mock(() => ({ start })) };
     const response = await handleContainerStart(docker as never, 'web', {} as Request);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'success' });
+    expect(await readContractBody(response, zAgentContainerControlResponse)).toEqual({ status: 'success' });
     expect(docker.getContainer).toHaveBeenCalledWith('web');
   });
 
@@ -116,7 +145,7 @@ describe('container control error mapping and wrappers', () => {
     const docker = { getContainer: mock(() => ({ stop })) };
     const response = await handleContainerStop(docker as never, 'web', {} as Request);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ status: 'success' });
+    expect(await readContractBody(response, zAgentContainerControlResponse)).toEqual({ status: 'success' });
     expect(docker.getContainer).toHaveBeenCalledWith('web');
   });
 
@@ -130,7 +159,7 @@ describe('container control error mapping and wrappers', () => {
       const boom = new Error('disk on fire');
       Object.defineProperty(boom, 'message', { get() { throw new TypeError('unreadable message'); } });
       const restart = mock(() => Promise.reject(boom));
-      const docker = { getContainer: mock(() => ({ restart })) };
+      const docker = { getContainer: mock(() => ({ restart, inspect })) };
       const response = await handleContainerRestart(docker as never, 'hlm-agent', {} as Request);
       expect(response.status).toBe(202);
       await waitForCondition(() => seen.length > 0, { timeoutMs: 2000 });

@@ -202,7 +202,7 @@ If login succeeds at the provider but the dashboard shows "You don't have access
 
 #### Provider with a private certificate
 
-If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the login fails and the web log says `unable to get local issuer certificate`. Give the web container the CA's root certificate:
+If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the sign-in page says that the certificate is not trusted. Give the web container the CA's root certificate:
 
 1. Save the root certificate as `oidc-ca.crt` next to `docker-compose.yml`. Caddy keeps its own at `/data/caddy/pki/authorities/local/root.crt` in its container.
 2. Create `docker-compose.override.yml` in the same directory. Compose reads it on its own:
@@ -316,7 +316,93 @@ Then select **I ran it, connect**. The dashboard reads the host key without logg
 
 **When a node's host key changes**, the app reads nothing from it and the node shows a notice on the Hosts and ZFS pages. It retries every 5 minutes, so a node that comes back with the confirmed key collects again on its own. If you reinstalled the node, run the setup script again (its last line prints the new fingerprint) and select **Confirm new key** on the node's row. If you did not, something may be impersonating the node: do not confirm.
 
-**Remove a node** from its row. Collection stops at once and its stored history is kept. To revoke the key on the node, run `userdel hlm` there.
+**Remove a node** from its row. Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal. The dialog shows the same ones, and keeps them on screen after the removal until you close it:
+
+```sh
+sh <<'HLM_REMOVE'
+{
+# homelab-manager: removes what the setup script installed. Run as root.
+set -eu
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
+fail() {
+  echo "$1" >&2
+  exit 1
+}
+[ "$(id -u)" -eq 0 ] ||
+  fail 'Run this as root. Switch to root with su -, or sudo -i where root has no password (as on'\
+' Ubuntu), then paste it again.'
+case "$(getent passwd hlm)" in
+  ''|*:/usr/local/libexec/homelab-manager/zfs-read) ;;
+  *) fail 'The user hlm does not have the shell the setup script gives it, so nothing was removed.
+If hlm belongs to something else, leave it. If its shell was changed after the setup, run:
+    usermod --shell /usr/local/libexec/homelab-manager/zfs-read hlm
+Then paste this again.' ;;
+esac
+
+# Deletes a file, and one a stopped setup left beside it, only if it holds the setup script's text.
+remove_ours() {
+  for file in "$1" "$1.new"; do
+    if grep -qsF "$2" "$file"; then rm -f "$file"; fi
+  done
+}
+
+# The key goes first, so the app cannot connect again.
+remove_ours /var/lib/hlm/.ssh/authorized_keys \
+  'command="/usr/local/libexec/homelab-manager/zfs-read"'
+
+# End the app's login session, then delete the user. No other process is ended.
+if getent passwd hlm >/dev/null; then
+  loginctl terminate-user hlm 2>/dev/null || true
+fi
+tries=0
+while getent passwd hlm >/dev/null; do
+  code=0
+  why=$(userdel hlm 2>&1) || code=$?
+  [ "$code" -ne 0 ] || break
+  if [ "$code" -ne 8 ]; then
+    echo "$why" >&2
+    fail 'The user hlm was not deleted, for the reason above. Fix it, then paste this again.'
+  fi
+  tries=$((tries + 1))
+  if [ "$tries" -ge 22 ]; then
+    echo "$why" >&2
+    fail 'A process still uses hlm, so the user was not deleted. It may be a read of a pool that'\
+' hangs, so check zpool status. Once the process has ended, paste this again.'
+  fi
+  sleep 1
+done
+
+remove_ours /etc/ssh/sshd_config.d/homelab-manager-hlm.conf 'Installed by homelab-manager.'
+remove_ours /usr/local/libexec/homelab-manager/zfs-read 'Installed by homelab-manager.'
+rmdir /usr/local/libexec/homelab-manager /var/lib/hlm/.ssh /var/lib/hlm 2>/dev/null || true
+for path in /usr/local/libexec/homelab-manager /var/lib/hlm \
+  /etc/ssh/sshd_config.d/homelab-manager-hlm.conf; do
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    echo "$path was left, because it is in use or its content is not from the setup script." >&2
+  fi
+done
+
+# A stopped sshd reads its settings when it starts, so only a running one is reloaded.
+reload_sshd() {
+  for unit in ssh sshd; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      sshd -t && systemctl reload "$unit"
+      return
+    fi
+  done
+  echo 'If sshd is running, reload it to drop the hlm settings.' >&2
+}
+reload_sshd ||
+  fail 'The hlm user and its files were removed, but sshd was not reloaded, for the reason above.'\
+' Fix it, then reload sshd.'
+
+echo "The app's access was removed from this node."
+} </dev/null
+HLM_REMOVE
+```
+
+They delete the key, end the app's open connection, and remove the `hlm` user, the dispatcher and the sshd settings file, then reload sshd. Other SSH connections and processes in containers are left alone. They change nothing if the `hlm` user is not the one the setup script created, and they leave and name what the script did not write. `/usr/local/libexec` stays too, even when it is empty. If a step cannot be done safely, they stop and say what to do.
 
 ### Proxmox VE Monitoring
 
@@ -347,8 +433,8 @@ Two separate credentials are involved, neither of which is an env var:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS. Example: `nas.lan:5000,registry.home.arpa` |
-| `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates (12 hours) |
+| `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
+| `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates, in milliseconds (12 hours). With an invalid value the scheduled checks don't run. When a check fails, the last good result stays |
 
 ### Rotating a host keypair
 
@@ -585,14 +671,14 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 ## Troubleshooting
 
-**Login always fails with `error=login_failed` in the URL**
-- The web container cannot complete the OIDC flow. Check `docker compose logs web` for the reason: usually missing `OIDC_*` variables, an unreachable `OIDC_ISSUER_URL`, or a wrong `OIDC_CLIENT_SECRET` (the secret is only validated at login time, not startup). For `unable to get local issuer certificate`, see [Provider with a private certificate](#provider-with-a-private-certificate).
+**The sign-in page says that sign-in failed**
+- The message names what to check. The full reason is in `docker compose logs web`, on the line with `Sign-in failed`. A wrong `OIDC_CLIENT_SECRET` only shows at sign-in, not at startup. For a certificate that is not trusted, see [Provider with a private certificate](#provider-with-a-private-certificate).
 
 **Provider says "You're not allowed to access this service" (Pocket ID)**
 - Your user's group is not allowed on the OIDC client in Pocket ID. Grant the group access on the client itself (or unrestrict the client). See step 3 of the [Pocket ID walkthrough](#setting-up-pocket-id).
 
 **Dashboard says "You don't have access to this application"**
-- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
+- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again. `docker compose logs web` lists the groups that arrived and the ones the app expects, on the line with `Sign-in refused`.
 
 **Pages load behind a reverse proxy, but say "Live data does not reach this page"**
 - The proxy does not pass WebSockets through. See [Reverse Proxy](#reverse-proxy).
@@ -649,7 +735,7 @@ If provisioning reports that the agent did not serve the new certificate over HT
 
 **ZFS node shows no pools**
 - Check that the node's host key is confirmed and that its notice on the Hosts page does not name a problem.
-- "refused the app's key": run the setup script on the node again. Running it again is safe and replaces the key line.
+- "refused the app's key": run the setup script on the node, then press **Check** on its row on the Hosts page. Without that, the app tries again by itself every 5 minutes. Running the script again is safe and replaces the key line.
 - "missing zpool_influxdb": update `zfsutils-linux`. The dispatcher looks for it at `/bin/zpool_influxdb` and `/usr/lib/zfs-linux/zpool_influxdb`.
 - "stopped answering ZFS reads": a pool may be suspended or a disk hanging. Check `zpool status` on the node. The worker keeps the session and waits for the answer, writing no samples until it arrives.
 

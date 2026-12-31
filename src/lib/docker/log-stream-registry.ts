@@ -31,8 +31,6 @@ export interface SubscribeOptions {
 /** A `final` end left a message that stays until the logs are shown or opened again. */
 type StreamEnd = 'none' | 'silent' | 'final';
 
-type LogPayload = { lines: LogLine[] } | LogLine;
-
 class LogStream {
   private readonly subscribers = new Set<LogStreamSubscriber>();
   private buffer: LogLine[] = [];
@@ -89,8 +87,8 @@ class LogStream {
         this.showLines([]);
         return;
       case 'data': {
-        const data = frame.payload as LogPayload | null;
-        if (data) this.showLines('lines' in data ? data.lines : [data]);
+        const line = frame.payload as LogLine | null;
+        if (line) this.showLines([line]);
         return;
       }
       case 'dropped':

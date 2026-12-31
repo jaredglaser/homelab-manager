@@ -53,3 +53,9 @@ test('every strict rule is an error in every tracked TypeScript file', () => {
   );
   expect(notErrors).toEqual([]);
 });
+
+test('an unchecked cast is an error in the production code of the app and the agent', () => {
+  const production = files.filter((file) => /^(src|server|agent\/src)\//.test(file) && !/\/__tests__\/|^(src|agent\/src)\/lib\/test\//.test(file));
+  expect(production).toContain('src/lib/clients/agent-client.ts');
+  expect(production.filter((file) => configs[files.indexOf(file)]?.rules?.['@typescript-eslint/no-unsafe-type-assertion']?.[0] !== 2)).toEqual([]);
+});

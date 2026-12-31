@@ -1,7 +1,5 @@
 import '@tanstack/react-start/server-only';
-// The dev server cannot resolve the @homelab-manager/agent alias, and it loads this file for every page.
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import { envEntriesStartingWith, optional, readEnv, text, type EnvFileEntry, type EnvSpec } from '../../../agent/src/lib/env';
+import { envEntriesStartingWith, optional, readEnv, text, type EnvFileEntry, type EnvSpec } from '@homelab-manager/agent/lib/env';
 
 const operator = { setBy: 'operator', active: true } as const;
 const operatorCommented = { setBy: 'operator' } as const;

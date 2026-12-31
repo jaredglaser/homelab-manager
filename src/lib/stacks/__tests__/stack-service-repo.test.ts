@@ -10,7 +10,7 @@ import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
 import { initBareRepo, commitFiles, readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
-import { MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
+import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
@@ -18,7 +18,10 @@ import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy
 import { openStacksRepository } from '@/lib/git/stacks-repository';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
+import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
+import { hostFailureMessage } from '@/lib/errors/host-failure-copy';
+import { AgentTlsPinMissingError } from '@/lib/clients/agent-http';
 
 const PLEX_COMPOSE = 'services:\n  plex:\n    image: plex:repo\n';
 
@@ -30,6 +33,7 @@ let managedHosts: ManagedHost[] = [];
 let inventoryByHost = new Map<string, AgentStackInventoryEntry[]>();
 let inventoryErrorsByHost = new Map<string, AgentStackInventoryError[]>();
 let unreachableHosts = new Set<string>();
+const fetchFailures = new Map<string, () => Promise<Response>>();
 let silentHosts = new Map<string, () => Promise<never>>();
 let silentKeyLookups = new Set<string>();
 let hostList: () => Promise<ManagedHost[]> = () => Promise.resolve(managedHosts);
@@ -60,15 +64,24 @@ mockModule<typeof import('@/lib/database/repositories/host-repository')>('@/lib/
   },
 }));
 
-mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => ({ ...real, 
+mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-client', (real) => {
+  // Once the mock is installed, `real.AgentClient` is the mock itself, so the original is kept here.
+  const RealAgentClient = real.AgentClient;
+  return { ...real,
   AgentClient: class {
     getStackInventory: (signal?: AbortSignal) => Promise<{
       stacks: AgentStackInventoryEntry[];
       errors: AgentStackInventoryError[];
     }>;
 
-    constructor(opts: { agentUrl: string }) {
+    constructor(opts: ConstructorParameters<typeof RealAgentClient>[0]) {
       const host = managedHosts.find((h) => h.agentUrl === opts.agentUrl)?.name ?? '';
+      const fetchFailure = fetchFailures.get(host);
+      if (fetchFailure) {
+        const client = new RealAgentClient({ ...opts, fetchFn: mock(fetchFailure) as unknown as typeof fetch });
+        this.getStackInventory = (signal) => client.getStackInventory(signal);
+        return;
+      }
       this.getStackInventory = (signal) => {
         inventoryCalls.push({ host, signal });
         const silent = silentHosts.get(host);
@@ -87,7 +100,8 @@ mockModule<typeof import('@/lib/clients/agent-client')>('@/lib/clients/agent-cli
       };
     }
   },
-}));
+};
+});
 
 mockModule<typeof import('@/lib/database/repositories/agent-keypairs-repository')>('@/lib/database/repositories/agent-keypairs-repository', (real) => ({ ...real, 
   AgentKeypairsRepository: class {
@@ -175,6 +189,7 @@ describe('stack-service repo-backed operations', () => {
     inventoryByHost = new Map();
     inventoryErrorsByHost = new Map();
     unreachableHosts = new Set();
+    fetchFailures.clear();
     silentHosts = new Map();
     silentKeyLookups = new Set();
     hostList = () => Promise.resolve(managedHosts);
@@ -585,6 +600,99 @@ describe('stack-service repo-backed operations', () => {
       errorSpy.mockRestore();
     });
 
+    async function scanWithFetch(fetchFailure: () => Promise<Response>, loggedMessage: string) {
+      managedHosts = [host('alpha', true)];
+      await seed({});
+      fetchFailures.set('alpha', fetchFailure);
+      using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const timers = mockSetTimeout({ fireImmediately: true });
+
+      try {
+        const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+        const { scanErrors } = await scanStackDrift();
+        const logged = errorSpy.mock.calls.map(([line, cause]: unknown[]) => [line, cause instanceof Error ? cause.message : cause]);
+        expect(logged).toContainEqual(['[StackService] drift scan failed for host "alpha":', loggedMessage]);
+        return scanErrors;
+      } finally {
+        timers.restore();
+      }
+    }
+
+    const scanWithFetchFailing = (cause: Error) => scanWithFetch(() => Promise.reject(cause), `Agent request failed: ${cause.message}`);
+
+    test.each([
+      ['its body read gives up first', 3000],
+      ['the scan runs out of time first', 8000],
+    ])('says what happened when something that is not the agent holds its body open and %s', async (_name, expiresFirst) => {
+      const { DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
+      const message = expiresFirst === 8000 ? DRIFT_SCAN_NO_ANSWER_MESSAGE : hostFailureMessage('agent_not_answering', 'HTTP 401');
+      const timedOut = new DOMException('The operation timed out.', 'TimeoutError');
+      const timers = new Map<number, AbortController>();
+      using timeoutSpy = spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const timer = new AbortController();
+        timers.set(ms, timer);
+        if (ms === 3000) queueMicrotask(() => timers.get(expiresFirst)?.abort(timedOut));
+        return timer.signal;
+      });
+
+      const errors = await scanWithFetch(
+        () => Promise.resolve(new Response(new ReadableStream(), { status: 401 })),
+        expiresFirst === 8000 ? 'no answer within 8 seconds' : message,
+      );
+
+      expect(timeoutSpy).toHaveBeenCalledWith(3000);
+      expect(errors).toEqual([{ host: 'alpha', message }]);
+    });
+
+    test('says what to check when a host refuses the connection, and logs the raw error', async () => {
+      expect(await scanWithFetchFailing(Object.assign(new TypeError('Unable to connect'), { code: 'ConnectionRefused' }))).toEqual([{
+        host: 'alpha',
+        message: 'The agent could not be reached. Check that its container is running and that its address on the Hosts page is right, then press Refresh.',
+      }]);
+    });
+
+    test.each([
+      ['its certificate was rejected', Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' })],
+      ['it does not answer with TLS', Object.assign(new Error('The TLS handshake failed'), { code: 'EPROTO' })],
+      ['it has no pinned certificate', new AgentTlsPinMissingError()],
+    ])('does not call a host unreachable when %s', async (_name, cause) => {
+      expect(await scanWithFetchFailing(cause)).toEqual([{ host: 'alpha', message: `Agent request failed: ${cause.message}` }]);
+    });
+
+    test('does not ask a host whose setup is not finished, and reports none of its stacks as drift', async () => {
+      managedHosts = [{ ...host('alpha', true), status: 'pending' }];
+      await seed({ plex: { host: 'alpha', autoDeploy: false } }, [{ path: composePath('plex'), content: PLEX_COMPOSE }]);
+      unreachableHosts.add('alpha');
+      using errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+      const pending = await scanStackDrift();
+
+      expect(pending).toMatchObject({
+        items: [],
+        hostAnomalies: [],
+        scanErrors: [{ host: 'alpha', message: 'Setup of this host is not finished. Choose Finish setup on the Hosts page, then press Refresh.' }],
+      });
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      unreachableHosts.clear();
+      managedHosts = [host('alpha', true)];
+      inventoryByHost.set('alpha', [{ name: 'sonarr', hasComposeFile: true, composeHash: 'h' }]);
+      expect(await scanStackDrift()).toMatchObject({ items: [{ kind: 'untracked', stack: 'sonarr' }], scanErrors: [] });
+    });
+
+    test('lists an unfinished host on a new install, where the scan creates the stacks repository', async () => {
+      managedHosts = [{ ...host('alpha', true), status: 'pending' }];
+
+      const { scanStackDrift } = await import('@/lib/stacks/stack-service');
+
+      expect(await scanStackDrift()).toMatchObject({
+        items: [],
+        scanErrors: [{ host: 'alpha', message: DRIFT_HOST_SETUP_UNFINISHED_MESSAGE }],
+      });
+      expect(existsSync(join(repoPath, 'HEAD'))).toBe(true);
+    });
+
     describe('time limit', () => {
       const TIMED_OUT = new DOMException('The operation timed out.', 'TimeoutError');
       let deadline: AbortController;
@@ -610,7 +718,7 @@ describe('stack-service repo-backed operations', () => {
       test('pins the sentence for a host that did not answer', async () => {
         const { DRIFT_SCAN_NO_ANSWER_MESSAGE } = await import('@/lib/stacks/stack-service');
         expect(DRIFT_SCAN_NO_ANSWER_MESSAGE).toBe(
-          'No answer within 8 seconds. Check that the agent on this host is running, then press Refresh.',
+          'The agent did not answer in time. Check that its container is running on the host, then press Refresh.',
         );
       });
 

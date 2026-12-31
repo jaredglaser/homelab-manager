@@ -1,4 +1,5 @@
-import { describe, it, expect, mock, afterEach } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { describe, it, expect, mock, spyOn, afterEach } from 'bun:test';
 import {
   handleLogout,
   logoutGetHandler,
@@ -7,6 +8,7 @@ import {
 } from '@/lib/auth/logout-handler';
 import { buildClearSessionCookie } from '@/lib/auth/session-cookie';
 import { mockModule } from '@/lib/test/mock-module';
+import { pendingSignOuts } from '@/lib/auth/pending-sign-outs';
 
 // mock.module intercepts dynamic imports inside logoutGetHandler.
 const mockIsAuthDisabled = mock(() => false);
@@ -25,11 +27,9 @@ mockModule<typeof import('@/lib/config/auth-config')>('@/lib/config/auth-config'
   loadAuthConfig: mockLoadAuthConfig,
 }));
 
-const mockGetIdToken = mock(async (_: string) => null as string | null);
-const mockRevokeSession = mock(async (_: string) => {});
+const mockSignOut = mock(async (_: string) => null as string | null);
 const mockBuildSessionManager = mock(async () => ({
-  getIdToken: mockGetIdToken,
-  revokeSession: mockRevokeSession,
+  signOut: mockSignOut,
 }));
 
 mockModule<typeof import('@/lib/auth/session-manager')>('@/lib/auth/session-manager', (real) => ({ ...real, 
@@ -58,9 +58,9 @@ function makeDeps(overrides?: Partial<LogoutHandlerDeps>): LogoutHandlerDeps {
         'https://pocketid.example.com/end-session?post_logout_redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Flogin',
     ),
     sessionManager: {
-      getIdToken: mock(async () => 'id-token-value'),
-      revokeSession: mock(async () => {}),
+      signOut: mock(async () => 'id-token-value'),
     },
+    deleteSessionLater: mock(),
     isSecure: false,
     ...overrides,
   };
@@ -100,8 +100,7 @@ describe('handleLogout', () => {
       const deps = makeDeps();
       await silenceConsole(() => handleLogout(deps, null));
 
-      expect(deps.sessionManager.revokeSession).not.toHaveBeenCalled();
-      expect(deps.sessionManager.getIdToken).not.toHaveBeenCalled();
+      expect(deps.sessionManager.signOut).not.toHaveBeenCalled();
     });
   });
 
@@ -119,16 +118,13 @@ describe('handleLogout', () => {
       );
     });
 
-    it('revokes the session before building the logout URL', async () => {
+    it('deletes the session before building the logout URL', async () => {
       const callOrder: string[] = [];
       const deps = makeDeps({
         sessionManager: {
-          getIdToken: mock(async () => {
-            callOrder.push('getIdToken');
+          signOut: mock(async () => {
+            callOrder.push('signOut');
             return 'id-token-value';
-          }),
-          revokeSession: mock(async () => {
-            callOrder.push('revokeSession');
           }),
         },
         getOidcLogoutUrl: mock(async () => {
@@ -139,7 +135,9 @@ describe('handleLogout', () => {
 
       await handleLogout(deps, 'raw-session-token');
 
-      expect(callOrder).toEqual(['getIdToken', 'revokeSession', 'getOidcLogoutUrl']);
+      expect(callOrder).toEqual(['signOut', 'getOidcLogoutUrl']);
+      expect(deps.getOidcLogoutUrl).toHaveBeenCalledWith('id-token-value');
+      expect(deps.deleteSessionLater).not.toHaveBeenCalled();
     });
   });
 
@@ -158,15 +156,11 @@ describe('handleLogout', () => {
     });
   });
 
-  // ----------------------------------------------------------------
-  // revokeSession throws (outer catch)
-  // ----------------------------------------------------------------
-  describe('revokeSession throws', () => {
-    it('still redirects to /login?prompt=login', async () => {
+  describe('the session cannot be deleted', () => {
+    it('deletes the session later and redirects to /login?prompt=login without asking the provider', async () => {
       const deps = makeDeps({
         sessionManager: {
-          getIdToken: mock(async () => 'id-token-value'),
-          revokeSession: mock(async () => {
+          signOut: mock(async () => {
             throw new Error('DB connection lost');
           }),
         },
@@ -176,23 +170,9 @@ describe('handleLogout', () => {
 
       expect(response.status).toBe(302);
       expect(response.headers.get('Location')).toBe('/login?prompt=login');
-    });
-
-    it('does not call getOidcLogoutUrl after revocation failure', async () => {
-      const getOidcLogoutUrl = mock(async () => 'https://example.com/end-session');
-      const deps = makeDeps({
-        getOidcLogoutUrl,
-        sessionManager: {
-          getIdToken: mock(async () => null),
-          revokeSession: mock(async () => {
-            throw new Error('DB connection lost');
-          }),
-        },
-      });
-
-      await silenceConsole(() => handleLogout(deps, 'raw-session-token'));
-
-      expect(getOidcLogoutUrl).not.toHaveBeenCalled();
+      const hashedId = createHash('sha256').update('raw-session-token').digest('hex');
+      expect(deps.deleteSessionLater).toHaveBeenCalledWith(hashedId);
+      expect(deps.getOidcLogoutUrl).not.toHaveBeenCalled();
     });
   });
 
@@ -252,8 +232,7 @@ describe('logoutGetHandler', () => {
     mockIsAuthDisabled.mockReset();
     mockIsSecureCookie.mockReset();
     mockLoadAuthConfig.mockReset();
-    mockGetIdToken.mockReset();
-    mockRevokeSession.mockReset();
+    mockSignOut.mockReset();
     mockGetLogoutUrl.mockReset();
   });
 
@@ -290,7 +269,7 @@ describe('logoutGetHandler', () => {
       sessionTtlHours: 8,
       roleMapping: { admin: 'homelab-admins', operator: 'homelab-operators', viewer: 'homelab-viewers' },
     }));
-    mockGetIdToken.mockImplementation(async () => 'id-tok');
+    mockSignOut.mockImplementation(async () => 'id-tok');
     mockGetLogoutUrl.mockImplementation(async () => 'https://pocketid.example.com/end-session?foo=bar');
 
     // logoutWithCookie accepts the cookie string directly, bypassing the Happy-DOM
@@ -300,7 +279,27 @@ describe('logoutGetHandler', () => {
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toContain('pocketid.example.com/end-session');
     expect(mockGetLogoutUrl).toHaveBeenCalledWith('http://localhost:3000/login', 'id-tok');
-    expect(mockRevokeSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes the session later when it cannot be deleted now', async () => {
+    mockLoadAuthConfig.mockImplementation(() => ({
+      issuerUrl: 'https://pocketid.example.com',
+      clientId: 'homelab-manager',
+      redirectUri: 'http://localhost:3000/api/auth/callback',
+      sessionTtlHours: 8,
+      roleMapping: { admin: 'homelab-admins', operator: 'homelab-operators', viewer: 'homelab-viewers' },
+    }));
+    mockSignOut.mockImplementation(async () => {
+      throw new Error('DB connection lost');
+    });
+    const deleteLater = spyOn(pendingSignOuts, 'add').mockImplementation(() => undefined);
+
+    await silenceConsole(() => logoutWithCookie('session=rawtoken123'));
+
+    const hashedId = createHash('sha256').update('rawtoken123').digest('hex');
+    expect(deleteLater).toHaveBeenCalledWith(hashedId);
+    deleteLater.mockRestore();
   });
 
   it('accepts the session token under the __Host-session cookie name', async () => {
@@ -312,13 +311,13 @@ describe('logoutGetHandler', () => {
       sessionTtlHours: 8,
       roleMapping: { admin: 'homelab-admins', operator: 'homelab-operators', viewer: 'homelab-viewers' },
     }));
-    mockGetIdToken.mockImplementation(async () => 'id-tok');
+    mockSignOut.mockImplementation(async () => 'id-tok');
     mockGetLogoutUrl.mockImplementation(async () => null);
 
     const response = await logoutWithCookie('__Host-session=rawtoken456');
 
     expect(response.status).toBe(302);
-    expect(mockRevokeSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
   });
 
   it('still revokes the session when OIDC_REDIRECT_URI is not a URL', async () => {
@@ -333,7 +332,7 @@ describe('logoutGetHandler', () => {
 
     const response = await silenceConsole(() => logoutWithCookie('session=rawtoken789'));
 
-    expect(mockRevokeSession).toHaveBeenCalledTimes(1);
+    expect(mockSignOut).toHaveBeenCalledTimes(1);
     expect(response.headers.get('Location')).toBe('/login?prompt=login');
   });
 

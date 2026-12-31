@@ -31,7 +31,7 @@ const UNRESOLVED: AgentImageInfo = { image: null, tag: null };
 // and every later /info awaits that same promise instead of retrying.
 const INSPECT_TIMEOUT_MS = 5000;
 
-async function inspectWithTimeout(docker: Dockerode, containerName: string) {
+export async function inspectWithTimeout(docker: Dockerode, containerName: string) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([

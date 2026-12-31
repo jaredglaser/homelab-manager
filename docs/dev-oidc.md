@@ -1,12 +1,12 @@
 # Local OIDC Development
 
-`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) instance (port 1411) alongside the standard postgres and worker containers. After Pocket ID is healthy, the `pocket-id-seeder` container runs [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh), which:
+`bun run dev:local:up` starts a local [Pocket ID](https://github.com/pocket-id/pocket-id) 3 instance on port 1411, together with the other [development containers](development.md#step-2-start-the-dev-stack). Then it runs the seeder, the script [`scripts/dev/seed-pocketid.sh`](../scripts/dev/seed-pocketid.sh). You can also run only the seeder, with `bun run dev:local:seed`. The seeder:
 
 - Creates three user groups: `homelab-admins`, `homelab-operators`, `homelab-viewers`
 - Creates three dev users: `dev-admin`, `dev-operator`, `dev-viewer`
 - Registers an OIDC client (`homelab-manager-dev`) with the correct callback and logout URLs
-- Rotates the client secret
-- Writes two output files (see below)
+- Creates a client secret, the password that the app uses with Pocket ID. If `.env.development.local` already holds one that Pocket ID knows, the seeder keeps it
+- Writes two [output files](#output-files), which belong to the user who owns the project folder
 
 ## Output files
 
@@ -25,7 +25,7 @@ dev-viewer (role: viewer):
   http://localhost:1411/lc/<token>
 ```
 
-Open any URL in a browser to log in as that user. Each token is single-use. Once consumed, logging out and back in uses Pocket ID's normal passkey login at `http://localhost:1411`.
+A link signs you in to Pocket ID as that user. To get into the app, follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2. Each link works once. After you log out, sign in with the passkey that you added in Pocket ID. If you skipped that, [get new links](#refreshing-login-tokens).
 
 ## Dev users and roles
 
@@ -42,10 +42,10 @@ Role mapping is controlled by `OIDC_ROLE_ADMIN`, `OIDC_ROLE_OPERATOR`, and `OIDC
 Login tokens expire or get consumed. To generate new ones:
 
 ```bash
-bun run dev:local:restart
+bun run dev:local:seed
 ```
 
-This recreates the seeder container, which runs the seed script again and overwrites `data/dev-oidc-logins.txt` with fresh tokens.
+This runs the seeder again and replaces the links in `data/dev-oidc-logins.txt`.
 
 ## Cleaning up
 
@@ -53,16 +53,41 @@ This recreates the seeder container, which runs the seed script again and overwr
 bun run dev:local:wipe
 ```
 
-This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid-data`). The next `dev:local:up` will re-seed from scratch.
+This stops all containers and deletes all volumes, including the Pocket ID data volume (`pocketid3-data`). It keeps an [old volume of Pocket ID 2](#updating-from-pocket-id-2). The next `dev:local:up` will re-seed from scratch.
+
+## Updating from Pocket ID 2
+
+This setup used Pocket ID 2 before. If `docker volume ls` shows `homelab-manager_pocketid-data`, you ran it then, and these steps bring you to Pocket ID 3:
+
+1. Stop `bun dev`, update your copy of the code, and run `bun run setup`.
+2. Run `bun run dev:local:up`. Pocket ID 3 starts empty, in a data volume of its own, and the seeder creates the test users again. Then start `bun dev` again.
+3. If your browser is still signed in to the app, open the account menu at the top right and press **Log out**. That ends on a page of Pocket ID.
+4. Follow the [sign-in steps](development.md#step-2-start-the-dev-stack) at the end of Step 2, with the new links in `data/dev-oidc-logins.txt`.
+
+Your stacks, hosts and stats stay. These things change:
+
+- The test users have new IDs, so the app treats them as new users. Their display settings start from the defaults, and the old users stay in the list under **Settings**.
+- Passkeys that you added are gone.
+
+The old data stays in the volume `homelab-manager_pocketid-data`, so an older branch still works. Repeat the steps above each time you switch between such a branch and a newer one. When you no longer need the old data, delete it. An older branch then starts with an empty Pocket ID 2.
+
+```bash
+docker volume rm homelab-manager_pocketid-data
+```
 
 ## Opting out
 
-> **Environment variables:** `POCKET_ID_API_KEY` and `POCKET_ID_ENCRYPTION_KEY` are consumed by [`docker-compose.local.yml`](../docker-compose.local.yml) from `~/.config/homelab-manager/.env`, which the standard [Environment Setup](development.md#environment-setup) already populates from [`.env.example`](../.env.example) (dev placeholders included). They only matter when Pocket ID actually runs. The opting-out flow below never starts it.
+> **Environment variables:** `POCKET_ID_API_KEY` and `POCKET_ID_ENCRYPTION_KEY` are consumed by [`docker-compose.local.yml`](../docker-compose.local.yml) from `~/.config/homelab-manager/.env`, which the standard [Environment Setup](development.md#environment-setup) already populates from [`.env.example`](../.env.example) (dev placeholders included). They only matter when Pocket ID runs, so you don't need them if you opt out.
 
-The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, invoke docker compose directly with only the management profile:
+The `dev:local:*` scripts pass `--profile management --profile oidc` explicitly, which overrides `COMPOSE_PROFILES` from `.env`, so editing that variable cannot skip Pocket ID. To run without it, follow [Step 2](development.md#step-2-start-the-dev-stack) of the development guide, but replace `bun run dev:local:up` with these commands:
 
 ```bash
+mkdir -p data   # otherwise Docker creates it as root, and on Linux bun dev cannot write to it
 docker compose --env-file ~/.config/homelab-manager/.env -f docker-compose.local.yml --profile management up -d --build
 ```
 
-Keep `AUTH_DISABLED=true` in your `.env` (the dev template default) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.
+To apply a change to `.env`, run these commands again. Every `dev:local:*` script that starts containers also starts Pocket ID and turns sign-in on again.
+
+Keep `AUTH_DISABLED=true` in your `.env` (the default in [`.env.example`](../.env.example)) so the app starts without OIDC, and delete `.env.development.local` if a previous seeder run created it (it sets `AUTH_DISABLED=false`, which `bun dev` would still pick up). `bun run dev:local:wipe` also removes it.
+
+You don't need to sign in then, so skip the sign-in steps. Also skip [Step 3](development.md#step-3-add-sample-containers-via-the-stacks-repo), because git access needs sign-in. The `samples` stack in [Step 4](development.md#step-4-verify-everything-works) is then missing too.

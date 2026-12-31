@@ -16,7 +16,7 @@ export interface DeployOutcomeToast {
   severity: ToastSeverity;
 }
 
-const MAX_MESSAGE_LENGTH = 200;
+export const MAX_MESSAGE_LENGTH = 240;
 
 const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
 
@@ -30,7 +30,7 @@ function stripControlCharacters(line: string): string {
 }
 
 /**
- * Summarises a deploy message on one line of at most 200 chars. A failed run shows the last line that has text
+ * Summarises a deploy message on one line of at most MAX_MESSAGE_LENGTH chars. A failed run shows the last line that has text
  * once ANSI escapes and control characters are gone, keeping its end (daemon errors put the cause last) behind
  * "...". Any other outcome shows the first line, keeping its start. Neither cut splits a UTF-16 surrogate pair.
  */

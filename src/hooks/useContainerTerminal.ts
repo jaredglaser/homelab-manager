@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Terminal } from '@xterm/xterm';
+import { zAgentExecShellFrame } from '@homelab-manager/agent/types/protocol';
 import { apiUrl } from '@/lib/utils/api-url';
 
 interface UseContainerTerminalOptions {
@@ -90,11 +91,11 @@ export function useContainerTerminal({
       // written to the terminal: a stray text frame is a protocol bug, not
       // user-visible output.
       try {
-        const msg = JSON.parse(event.data as string) as { type?: string; name?: string };
-        if (msg.type === 'shell' && typeof msg.name === 'string') {
-          setResolvedShell(msg.name);
-        } else if (msg.type) {
-          console.warn('[useContainerTerminal] unknown control frame type:', msg.type);
+        const frame = zAgentExecShellFrame.safeParse(JSON.parse(String(event.data)));
+        if (frame.success) {
+          setResolvedShell(frame.data.name);
+        } else {
+          console.warn('[useContainerTerminal] unknown control frame:', event.data);
         }
       } catch {
         // Non-JSON text frame; ignore.

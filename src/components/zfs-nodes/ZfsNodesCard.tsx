@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { HardDrive, KeyRound, Plus, RefreshCw, ScrollText, Trash2 } from 'lucide-react'
-import { getZfsNodeSetupScript, removeZfsNode, verifyZfsNode } from '@/data/zfs/functions'
+import { getZfsNodeSetupScript, removeZfsNode, verifyZfsNode, type VerifyZfsNodeResult } from '@/data/zfs/functions'
 import { ZFS_NODES_QUERY_KEY, useZfsNodeNoticeFormatter, useZfsNodes } from '@/hooks/useZfsNodes'
 import { useToast } from '@/hooks/toastAtom'
 import { removalFailureMessage, serverFnErrorMessage } from '@/lib/errors/server-fn-error-copy'
-import { connectedMessage, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state'
+import { connectedMessage, showsLastData, type ZfsNodeState, type ZfsNodeSummary } from '@/lib/zfs/node-state'
+import { buildRemovalCommands } from '@/lib/zfs/node-setup-script'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { CodeBlock } from '@/components/shared/CodeBlock'
 import { CommandText } from '@/components/shared/CommandText'
 import { AddZfsNodeDialog, SETUP_SCRIPT_DIALOG_CLASS, SetupScript, ZFS_NODE_CHECK_FAILED_MESSAGE, ZFS_NODE_REMOVED_MESSAGE, zfsProbeFailureMessage } from '@/components/zfs-nodes/AddZfsNodeDialog'
 
@@ -34,7 +36,7 @@ export const ZFS_NODES_REFRESH_FAILED_MESSAGE = "Couldn't refresh the ZFS node l
 
 /** A Check result holds only while the node keeps the state and last read the list showed right after the check's own refetch. */
 interface CheckFeedback {
-  text: string
+  result: VerifyZfsNodeResult
   seen: Pick<ZfsNodeSummary, 'state' | 'lastSuccessAt'> | null
 }
 
@@ -43,8 +45,22 @@ function outlived(entry: CheckFeedback, node: ZfsNodeSummary | undefined): boole
   return entry.seen !== null && (node.state !== entry.seen.state || node.lastSuccessAt !== entry.seen.lastSuccessAt)
 }
 
+const REMOVAL_COMMANDS = buildRemovalCommands()
+
 export function removeZfsNodeMessage(name: string): string {
-  return `Remove ${name}? Collection stops at once and its stored history is kept. To revoke the app's key on the node, run \`userdel hlm\` there.`
+  return `Remove ${name}? Collection stops at once and its stored history is kept. To remove the app's access from the node as well, run these commands there as root after the removal:`
+}
+
+export function zfsNodeRemovedMessage(name: string): string {
+  return `${name} was removed. To remove the app's access from the node as well, run these commands there as root:`
+}
+
+/** A failure reads as the row's notice would, so it can stand in its place and still name the time of the last data. */
+function checkResultText(node: ZfsNodeSummary, result: VerifyZfsNodeResult, formatNotice: (node: ZfsNodeSummary) => string | null): string | null {
+  if (result.ok) return connectedMessage(node.name, result.pools)
+  const { failure } = result
+  if (failure === 'not_found' || failure === 'not_confirmed') return zfsProbeFailureMessage(node, failure, 'hosts-row')
+  return formatNotice({ ...node, state: failure, lastSuccessAt: showsLastData(node) ? node.lastSuccessAt : null })
 }
 
 function NodeRow({
@@ -140,18 +156,21 @@ function SetupScriptDialog({ node, onClose }: { node: ZfsNodeSummary | null; onC
   )
 }
 
-function RemoveNodeDialog({ node, error, removing, onConfirm, onClose }: { node: ZfsNodeSummary | null; error: string | null; removing: boolean; onConfirm: () => void; onClose: () => void }) {
+function RemoveNodeDialog({ node, error, removing, removed, onConfirm, onClose }: { node: ZfsNodeSummary | null; error: string | null; removing: boolean; removed: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
     <ConfirmDialog
       open={node !== null}
       title="Remove ZFS node"
-      description={node ? <CommandText text={removeZfsNodeMessage(node.name)} /> : ''}
+      description={node ? (removed ? zfsNodeRemovedMessage : removeZfsNodeMessage)(node.name) : ''}
       error={error}
       confirmLabel="Remove"
       busy={removing}
+      done={removed}
       onConfirm={onConfirm}
       onClose={onClose}
-    />
+    >
+      <CodeBlock title="Removal commands" copyLabel="removal commands" text={REMOVAL_COMMANDS} testId="zfs-removal-commands" />
+    </ConfirmDialog>
   )
 }
 
@@ -160,11 +179,12 @@ export default function ZfsNodesCard() {
   const { showToast } = useToast()
   const { data, isLoading, isError } = useZfsNodes()
   const nodes = data ?? []
-  const formatNotice = useZfsNodeNoticeFormatter()
+  const formatNotice = useZfsNodeNoticeFormatter('hosts-row')
   const [adding, setAdding] = useState(false)
   const [confirming, setConfirming] = useState<ZfsNodeSummary | null>(null)
   const [scriptFor, setScriptFor] = useState<ZfsNodeSummary | null>(null)
   const [removing, setRemoving] = useState<ZfsNodeSummary | null>(null)
+  const [removed, setRemoved] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Record<number, CheckFeedback>>({})
   const staleFeedback = Object.keys(feedback).map(Number).filter((id) => outlived(feedback[id], nodes.find((node) => node.id === id)))
@@ -177,13 +197,13 @@ export default function ZfsNodesCard() {
   const check = useMutation({
     mutationFn: (node: ZfsNodeSummary) => verifyZfsNode({ data: { id: node.id } }),
     onSuccess: (result, node) => {
-      const entry: CheckFeedback = { text: result.ok ? connectedMessage(node.name, result.pools) : zfsProbeFailureMessage(node, result.failure), seen: null }
+      const entry: CheckFeedback = { result, seen: null }
       setFeedback((prev) => ({ ...prev, [node.id]: entry }))
       void queryClient.refetchQueries({ queryKey: ZFS_NODES_QUERY_KEY }).then(() => {
         const listed = queryClient.getQueryData<ZfsNodeSummary[]>(ZFS_NODES_QUERY_KEY)?.find((candidate) => candidate.id === node.id)
         setFeedback((prev) => {
           if (prev[node.id] !== entry || !listed) return prev
-          return { ...prev, [node.id]: { text: entry.text, seen: { state: listed.state, lastSuccessAt: listed.lastSuccessAt } } }
+          return { ...prev, [node.id]: { result, seen: { state: listed.state, lastSuccessAt: listed.lastSuccessAt } } }
         })
       })
     },
@@ -193,7 +213,7 @@ export default function ZfsNodesCard() {
   const remove = useMutation({
     mutationFn: (node: ZfsNodeSummary) => removeZfsNode({ data: { id: node.id } }),
     onSuccess: () => {
-      setRemoving(null)
+      setRemoved(true)
       refresh()
     },
     onMutate: () => setRemoveError(null),
@@ -217,19 +237,22 @@ export default function ZfsNodesCard() {
         {!isLoading && !isError && nodes.length === 0 && (
           <p className="p-4 text-xs text-muted-foreground">No ZFS nodes yet. Add one to read its pools over SSH.</p>
         )}
-        {nodes.map((node) => (
-          <NodeRow
-            key={node.id}
-            node={node}
-            notice={formatNotice(node)}
-            feedback={feedback[node.id]?.text ?? null}
-            checking={check.isPending && check.variables?.id === node.id}
-            onConfirmKey={() => setConfirming(node)}
-            onShowScript={() => setScriptFor(node)}
-            onCheck={() => check.mutate(node)}
-            onRemove={() => setRemoving(node)}
-          />
-        ))}
+        {nodes.map((node) => {
+          const checked = node.id in feedback ? feedback[node.id].result : null
+          return (
+            <NodeRow
+              key={node.id}
+              node={node}
+              notice={checked && !checked.ok ? null : formatNotice(node)}
+              feedback={checked ? checkResultText(node, checked, formatNotice) : null}
+              checking={check.isPending && check.variables?.id === node.id}
+              onConfirmKey={() => setConfirming(node)}
+              onShowScript={() => setScriptFor(node)}
+              onCheck={() => check.mutate(node)}
+              onRemove={() => setRemoving(node)}
+            />
+          )
+        })}
       </div>
       <AddZfsNodeDialog
         open={adding || confirming !== null}
@@ -246,9 +269,11 @@ export default function ZfsNodesCard() {
         node={removing}
         error={removeError}
         removing={remove.isPending}
+        removed={removed}
         onConfirm={() => removing && remove.mutate(removing)}
         onClose={() => {
           setRemoving(null)
+          setRemoved(false)
           setRemoveError(null)
         }}
       />
