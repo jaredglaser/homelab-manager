@@ -60,7 +60,9 @@ export class DatabaseClient implements StreamingClient {
   async connect(): Promise<void> {
     try {
       // Every caller waits for this first query, so one that never settles would block the whole process.
-      await queryWithTimeLimit(this.pool, (client) => client.query('SELECT 1'));
+      await queryWithTimeLimit(this.pool, async (client) => {
+        await client.query('SELECT 1');
+      });
       this.connected = true;
     } catch (err) {
       this.connected = false;
