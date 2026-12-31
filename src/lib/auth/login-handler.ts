@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { signInFailedResponse } from '@/lib/auth/sign-in-log';
 
 /**
  * Builds the oidc_state cookie value for the login flow.
@@ -62,10 +63,6 @@ export async function loginGetHandler({ request }: { request: Request }): Promis
       },
     });
   } catch (err) {
-    console.error('[auth/login] Unhandled error during login:', err);
-    return new Response(null, {
-      status: 302,
-      headers: { Location: '/login?error=login_failed' },
-    });
+    return signInFailedResponse('auth/login', err);
   }
 }

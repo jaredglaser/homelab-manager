@@ -202,7 +202,7 @@ If login succeeds at the provider but the dashboard shows "You don't have access
 
 #### Provider with a private certificate
 
-If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the login fails and the web log says `unable to get local issuer certificate`. Give the web container the CA's root certificate:
+If your provider's certificate comes from your own CA, such as Caddy's `tls internal`, the sign-in page says that the certificate is not trusted. Give the web container the CA's root certificate:
 
 1. Save the root certificate as `oidc-ca.crt` next to `docker-compose.yml`. Caddy keeps its own at `/data/caddy/pki/authorities/local/root.crt` in its container.
 2. Create `docker-compose.override.yml` in the same directory. Compose reads it on its own:
@@ -585,14 +585,14 @@ New versions are cut automatically: release-please keeps a standing release PR f
 
 ## Troubleshooting
 
-**Login always fails with `error=login_failed` in the URL**
-- The web container cannot complete the OIDC flow. Check `docker compose logs web` for the reason: usually missing `OIDC_*` variables, an unreachable `OIDC_ISSUER_URL`, or a wrong `OIDC_CLIENT_SECRET` (the secret is only validated at login time, not startup). For `unable to get local issuer certificate`, see [Provider with a private certificate](#provider-with-a-private-certificate).
+**The sign-in page says that sign-in failed**
+- The message names what to check. The full reason is in `docker compose logs web`, on the line with `Sign-in failed`. A wrong `OIDC_CLIENT_SECRET` only shows at sign-in, not at startup. For a certificate that is not trusted, see [Provider with a private certificate](#provider-with-a-private-certificate).
 
 **Provider says "You're not allowed to access this service" (Pocket ID)**
 - Your user's group is not allowed on the OIDC client in Pocket ID. Grant the group access on the client itself (or unrestrict the client). See step 3 of the [Pocket ID walkthrough](#setting-up-pocket-id).
 
 **Dashboard says "You don't have access to this application"**
-- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again.
+- The OIDC login worked, but none of your user's groups match `OIDC_ROLE_ADMIN`/`OPERATOR`/`VIEWER`. Fix the group's name or membership in the provider (and confirm the provider includes a `groups` claim), then log in again. `docker compose logs web` lists the groups that arrived and the ones the app expects, on the line with `Sign-in refused`.
 
 **Pages load behind a reverse proxy, but say "Live data does not reach this page"**
 - The proxy does not pass WebSockets through. See [Reverse Proxy](#reverse-proxy).
