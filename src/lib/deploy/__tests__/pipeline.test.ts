@@ -216,7 +216,7 @@ describe('DeployPipeline', () => {
       expectFailedWithNothingSent(request);
     });
 
-    it.each(requests)('fails an approved %s the same way', async (_name, request) => {
+    it.each(requests)('fails %s the same way after an approval', async (_name, request) => {
       await pipelineWith(testHost).resumePending(1, testHost, request);
       await drainDetached();
       expectFailedWithNothingSent(request);
