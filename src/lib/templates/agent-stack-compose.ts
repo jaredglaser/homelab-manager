@@ -80,7 +80,12 @@ function buildSocketProxy(): Record<string, unknown> {
       EXEC: 1,
       CONTAINERS_CREATE: 1,
       CONTAINERS_DELETE: 1,
+      // Minutes without traffic after which the proxy cuts a connection. 0 turns that off, or an open terminal nobody types in would be cut.
+      TIMEOUT_CLIENT: 0,
+      TIMEOUT_SERVER: 0,
     },
+    // The proxy logs every request, and Docker's default log has no size limit. This driver deletes old lines by itself.
+    logging: { driver: 'local' },
     networks: ['agent-internal'],
   };
 }

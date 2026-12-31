@@ -3,6 +3,9 @@ import type { Terminal } from '@xterm/xterm';
 import { zAgentExecShellFrame } from '@homelab-manager/agent/types/protocol';
 import { apiUrl } from '@/lib/utils/api-url';
 
+/** The close code the server sends when the user's role no longer allows a terminal. */
+const POLICY_VIOLATION = 1008;
+
 interface UseContainerTerminalOptions {
   containerId: string;
   host: string;
@@ -21,6 +24,8 @@ interface UseContainerTerminalOptions {
 interface UseContainerTerminalResult {
   isConnected: boolean;
   error: Error | null;
+  /** False when a new connection would be refused for the same reason. */
+  canReconnect: boolean;
   /** Shell the agent actually spawned. Set by the server's control frame; undefined until received. */
   resolvedShell?: string;
   /** True after a clean WS close (code 1000/1001), e.g. user typed `exit`. Reset on reconnect. */
@@ -52,6 +57,7 @@ export function useContainerTerminal({
 }: UseContainerTerminalOptions): UseContainerTerminalResult {
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const [canReconnect, setCanReconnect] = useState(true);
   const [resolvedShell, setResolvedShell] = useState<string | undefined>(undefined);
   const [sessionEnded, setSessionEnded] = useState(false);
   const [reconnectKey, setReconnectKey] = useState(0);
@@ -108,6 +114,7 @@ export function useContainerTerminal({
       if (event.code === 1000 || event.code === 1001) {
         setSessionEnded(true);
       } else {
+        setCanReconnect(event.code !== POLICY_VIOLATION);
         setError(new Error(event.reason || 'Terminal session closed unexpectedly'));
       }
     };
@@ -146,10 +153,11 @@ export function useContainerTerminal({
       wsRef.current = null;
       setIsConnected(false);
       setError(null);
+      setCanReconnect(true);
       setResolvedShell(undefined);
       setSessionEnded(false);
     };
   }, [containerId, host, shell, terminal, enabled, reconnectKey]);
 
-  return { isConnected, error, resolvedShell, sessionEnded, reconnect };
+  return { isConnected, error, canReconnect, resolvedShell, sessionEnded, reconnect };
 }

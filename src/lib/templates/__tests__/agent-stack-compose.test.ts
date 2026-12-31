@@ -120,6 +120,11 @@ describe('generateAgentStackCompose', () => {
       'tcp://socket-proxy:2375'
     );
     expect(parsed.services.agent.depends_on['socket-proxy']).toEqual({ condition: 'service_started' });
+    expect(parsed).toMatchObject({
+      services: {
+        'socket-proxy': { environment: { TIMEOUT_CLIENT: 0, TIMEOUT_SERVER: 0 }, logging: { driver: 'local' } },
+      },
+    });
 
     expect(parsed.services.agent.user).toBeUndefined();
     expect(parsed.services.agent.group_add).toBeUndefined();

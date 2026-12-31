@@ -26,6 +26,10 @@ services:
       EXEC: 1
       CONTAINERS_CREATE: 1
       CONTAINERS_DELETE: 1
+      TIMEOUT_CLIENT: 0
+      TIMEOUT_SERVER: 0
+    logging:
+      driver: local
     networks:
       - agent-internal
   stacks-dir-init:

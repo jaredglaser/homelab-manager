@@ -16,6 +16,26 @@ const PROBE_SHELLS = ['bash', 'sh', 'ash'] as const;
 /** Shells the client is allowed to request explicitly. Anything else is rejected. */
 const ALLOWED_EXPLICIT_SHELLS = new Set(['bash', 'sh', 'ash', 'zsh']);
 
+/** The close reasons are shown to the user. A WebSocket allows at most 123 bytes for one. */
+export const EXEC_CLOSE_REASON = {
+  shellKilled: 'The shell was killed before it could start. The container has probably run out of memory.',
+  containerNotRunning: "This container isn't running.",
+  startFailed: "Docker couldn't start a shell. The agent's log on this host says why.",
+  connectionLost: 'The connection to this terminal was lost. Programs you started in it may still be running.',
+  shellExited: 'Shell exited',
+} as const;
+
+export function missingShellReason(preferred: string): string {
+  return preferred === 'auto'
+    ? "This container has no bash, sh or ash, so a terminal can't open in it."
+    : `This container has no ${preferred}. Pick another shell.`;
+}
+
+/** The exit code of a process ended by SIGKILL, which is what the kernel sends when a container has no memory left. */
+const KILLED_EXIT_CODE = 137;
+/** Docker's exit codes for a command that is not executable or not there. */
+const COMMAND_MISSING_EXIT_CODES = [126, 127];
+
 interface ExecInstance {
   id?: string;
   start(opts: { hijack: boolean; stdin: boolean }): Promise<Duplex>;
@@ -131,28 +151,42 @@ interface ResizeMessage {
   rows: number;
 }
 
+export type ShellProbe = { shell: string } | { failure: string };
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function dockerStatus(err: unknown): number | undefined {
+  return err instanceof Error && 'statusCode' in err && typeof err.statusCode === 'number' ? err.statusCode : undefined;
+}
+
+/** Docker answers 404 when the container is gone and 409 when it is stopped or paused. */
+function containerFailure(err: unknown): string | null {
+  const status = dockerStatus(err);
+  return status === 404 || status === 409 ? EXEC_CLOSE_REASON.containerNotRunning : null;
+}
+
 /**
- * Determine which shell binary is available in the container.
+ * Finds a shell that works in the container by running `<shell> -c 'exit 0'`,
+ * or says in words for the user why none does.
  *
- * When `preferred` is `'auto'`, probes bash, sh, and ash in that order by
- * running `<shell> -c 'exit 0'` with Tty:false and checking ExitCode. The
- * first shell that exits 0 is returned. Returns `''` when none succeed.
+ * `preferred` comes from the query string, so only names in
+ * `ALLOWED_EXPLICIT_SHELLS` ever reach `container.exec`.
  *
- * When `preferred` is any other string, it must exactly match one of the
- * shells in `ALLOWED_EXPLICIT_SHELLS`; otherwise `''` is returned. The
- * whitelist prevents the query-string-provided `shell` from being a vehicle
- * for command injection via `container.exec({ Cmd: [shell] })`.
- *
- * @param container - Dockerode container instance
- * @param preferred - Shell name to use, or 'auto' to probe
- * @returns Resolved shell name, or '' if no supported shell found
+ * @param isClosed - true once the user has closed the terminal, which ends the wait
  */
-export async function probeShell(container: Dockerode.Container, preferred: string): Promise<string> {
-  if (preferred !== 'auto') {
-    return ALLOWED_EXPLICIT_SHELLS.has(preferred) ? preferred : '';
+export async function probeShell(
+  container: Dockerode.Container,
+  preferred: string,
+  isClosed: () => boolean,
+): Promise<ShellProbe> {
+  if (preferred !== 'auto' && !ALLOWED_EXPLICIT_SHELLS.has(preferred)) {
+    return { failure: EXEC_CLOSE_REASON.startFailed };
   }
 
-  for (const shell of PROBE_SHELLS) {
+  let failure = missingShellReason(preferred);
+  for (const shell of preferred === 'auto' ? PROBE_SHELLS : [preferred]) {
     try {
       const exec = await container.exec({
         Cmd: [shell, '-c', 'exit 0'],
@@ -169,23 +203,19 @@ export async function probeShell(container: Dockerode.Container, preferred: stri
       await (exec as unknown as { start(o: { Detach: boolean }): Promise<void> }).start({ Detach: true });
 
       // The shell needs a moment to run 'exit 0', longer when the host is busy.
-      // Judging it before it has ended would skip a shell that works.
-      const deadline = Date.now() + 5_000;
+      // Judging it before it has ended would skip a shell that works, so this
+      // waits as long as Docker says it runs and the user keeps the terminal open.
       let state = await exec.inspect();
-      while (state.Running && Date.now() < deadline) {
+      while (state.Running && !isClosed()) {
         await new Promise<void>((r) => setTimeout(r, 50));
         state = await exec.inspect();
       }
-      if (state.Running) {
-        console.warn('exec probe deadline expired (still running after 5s)', {
-          shell,
-          containerId: container.id,
-        });
-      } else if (state.ExitCode === 0) {
-        return shell;
-      }
+      if (state.ExitCode === 0) return { shell };
+      if (state.ExitCode === null || COMMAND_MISSING_EXIT_CODES.includes(state.ExitCode)) continue;
+      console.error('exec probe: shell did not start', { shell, containerId: container.id, exitCode: state.ExitCode });
+      failure = state.ExitCode === KILLED_EXIT_CODE ? EXEC_CLOSE_REASON.shellKilled : EXEC_CLOSE_REASON.startFailed;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorMessage(err);
       // A missing shell binary is an expected probe outcome (Docker answers 400
       // "OCI runtime exec failed: exec: \"bash\": executable file not found"),
       // not a daemon problem; only surface real failures as errors.
@@ -194,17 +224,37 @@ export async function probeShell(container: Dockerode.Container, preferred: stri
           shell,
           containerId: container.id,
         });
-      } else {
-        console.error('exec probe failed', {
-          shell,
-          containerId: container.id,
-          err: message,
-        });
+        continue;
       }
+      console.error('exec probe failed', { shell, containerId: container.id, err: message });
+      const blocked = containerFailure(err);
+      if (blocked) return { failure: blocked };
+      failure = EXEC_CLOSE_REASON.startFailed;
     }
   }
 
-  return '';
+  return { failure };
+}
+
+/**
+ * Why a terminal's connection to Docker ended. When something between the
+ * agent and Docker cuts it, the shell in the container still runs. The socket
+ * proxy does that after 10 minutes without traffic unless its TIMEOUT_CLIENT
+ * and TIMEOUT_SERVER are 0.
+ */
+async function closeAfterStreamEnd(
+  exec: Pick<ExecInstance, 'inspect'>,
+  hadOutput: boolean,
+): Promise<{ code: number; reason: string }> {
+  try {
+    const { Running, ExitCode } = await exec.inspect();
+    if (Running) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
+    if (ExitCode === KILLED_EXIT_CODE && !hadOutput) return { code: 1011, reason: EXEC_CLOSE_REASON.shellKilled };
+  } catch (err) {
+    // 404 means the container was removed, and its shell with it.
+    if (dockerStatus(err) !== 404) return { code: 1011, reason: EXEC_CLOSE_REASON.connectionLost };
+  }
+  return { code: 1000, reason: EXEC_CLOSE_REASON.shellExited };
 }
 
 /**
@@ -282,6 +332,8 @@ interface ExecSocketData {
   rows: number;
   execStream?: Duplex;
   execInstance?: ExecInstance;
+  /** Set once the user has closed the terminal. */
+  closed?: boolean;
 }
 
 interface WsHandle {
@@ -294,14 +346,15 @@ interface WsHandle {
  * Open a TTY exec session inside a container and wire it to a WebSocket.
  *
  * Reads `ws.data.{ shell, cols, rows }`. If `shell` is `'auto'`, probes
- * bash/sh/ash in order. Closes the socket with 1011 if no shell is found.
+ * bash/sh/ash in order. Closes the socket with 1011 and the reason if no shell
+ * can start.
  *
  * On success:
  * - Starts a TTY exec with the resolved shell.
  * - Sets initial PTY dimensions via exec.resize.
  * - Forwards exec stream `data` chunks to `ws.send`.
- * - Closes the socket (1000) when the exec stream ends.
- * - Closes the socket (1011) on exec stream error.
+ * - Closes the socket when the exec stream ends: 1000 if the shell exited,
+ *   1011 if it still runs or never started.
  * - Stores `execStream` and `execInstance` on `ws.data` so the caller's
  *   `message` and `close` handlers can forward stdin and handle cleanup.
  *
@@ -328,12 +381,15 @@ export async function handleExecSocket(
   const rows = Number.isFinite(ws.data.rows) ? Math.max(1, Math.min(ws.data.rows, 500)) : 24;
 
   const container = docker.getContainer(containerId);
-  const shell = await probeShell(container, preferredShell);
+  const closedByUser = () => ws.data.closed === true;
+  const probe = await probeShell(container, preferredShell, closedByUser);
+  if (closedByUser()) return;
 
-  if (shell === '') {
-    ws.close(1011, 'No supported shell found in container');
+  if ('failure' in probe) {
+    ws.close(1011, probe.failure);
     return;
   }
+  const { shell } = probe;
 
   try {
     const exec = await container.exec({
@@ -350,6 +406,10 @@ export async function handleExecSocket(
     // because Bun's node:http fires 'response' for 101 instead of 'upgrade',
     // causing dockerode's hijack callback to hang forever.
     const { socket, initialBytes } = await startStream(dockerHost, dockerPort, exec.id);
+    if (closedByUser()) {
+      socket.destroy();
+      return;
+    }
     const stream: Duplex = socket;
 
     // Announce the resolved shell as a JSON text control frame so the client
@@ -373,6 +433,14 @@ export async function handleExecSocket(
     ws.data.execInstance = exec;
 
     let closed = false;
+    let hadOutput = initialBytes.length > 0;
+
+    const closeWithReason = async () => {
+      if (closed || closedByUser()) return;
+      closed = true;
+      const { code, reason } = await closeAfterStreamEnd(exec, hadOutput);
+      try { ws.close(code, reason); } catch { /* already closed */ }
+    };
 
     // Forward bytes that arrived past the HTTP response (typical: shell prompt).
     // If the send throws, the WS is dead: destroy the Docker socket now rather
@@ -402,6 +470,7 @@ export async function handleExecSocket(
       try {
         for await (const chunk of stream as AsyncIterable<Buffer>) {
           if (closed) break;
+          hadOutput = true;
           try {
             ws.send(chunk as Buffer);
           } catch (err) {
@@ -414,30 +483,21 @@ export async function handleExecSocket(
           }
         }
       } catch (err) {
-        if (!closed) {
-          closed = true;
-          console.error(`Exec stream error for container ${containerId}:`, err instanceof Error ? err.message : String(err));
-          try { ws.close(1011, 'Exec stream error'); } catch { /* already closed */ }
-        }
-        return;
+        if (!closed) console.error(`Exec stream error for container ${containerId}:`, errorMessage(err));
       }
-      if (!closed) {
-        closed = true;
-        try { ws.close(1000, 'Shell exited'); } catch { /* already closed */ }
-      }
+      await closeWithReason();
     })();
 
     // Keep the old event-listener stubs so ws.data.execStream.destroy() in the
     // close handler still terminates the loop above via the stream error path.
     stream.on('error', (err: Error) => {
       if (closed) return;
-      closed = true;
       console.error(`Exec stream error for container ${containerId}:`, err.message);
-      try { ws.close(1011, 'Exec stream error'); } catch { /* already closed */ }
+      void closeWithReason();
       stream.destroy();
     });
   } catch (err) {
     console.error(`Failed to start exec session for container ${containerId}:`, err);
-    ws.close(1011, 'Failed to start exec session');
+    ws.close(1011, containerFailure(err) ?? EXEC_CLOSE_REASON.startFailed);
   }
 }

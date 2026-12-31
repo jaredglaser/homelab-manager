@@ -214,6 +214,7 @@ Bun.serve<ExecWebSocketData>({
       );
     },
     close(ws) {
+      ws.data.closed = true;
       ws.data.execStream?.destroy();
     },
   },

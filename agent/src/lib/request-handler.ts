@@ -11,6 +11,7 @@ export interface ExecWebSocketData {
   rows: number;
   execStream?: Duplex;
   execInstance?: { resize(opts: { h: number; w: number }): Promise<void> };
+  closed?: boolean;
 }
 
 export interface AgentFetchDeps {
