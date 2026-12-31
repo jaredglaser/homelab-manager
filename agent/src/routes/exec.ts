@@ -287,6 +287,7 @@ interface ExecSocketData {
 interface WsHandle {
   send(data: Buffer | string): void;
   close(code: number, reason: string): void;
+  readonly readyState: number;
   data: ExecSocketData;
 }
 
@@ -328,7 +329,10 @@ export async function handleExecSocket(
   const rows = Number.isFinite(ws.data.rows) ? Math.max(1, Math.min(ws.data.rows, 500)) : 24;
 
   const container = docker.getContainer(containerId);
+  // Bun does not throw when sending to a closed WebSocket, and its close handler can only clean up a stream that is already on ws.data. Without these checks, a user who leaves while the shell is looked for leaves a shell and a Docker connection behind.
+  const userLeft = () => ws.readyState !== WebSocket.OPEN;
   const shell = await probeShell(container, preferredShell);
+  if (userLeft()) return;
 
   if (shell === '') {
     ws.close(1011, 'No supported shell found in container');
@@ -350,6 +354,10 @@ export async function handleExecSocket(
     // because Bun's node:http fires 'response' for 101 instead of 'upgrade',
     // causing dockerode's hijack callback to hang forever.
     const { socket, initialBytes } = await startStream(dockerHost, dockerPort, exec.id);
+    if (userLeft()) {
+      socket.destroy();
+      return;
+    }
     const stream: Duplex = socket;
 
     // Announce the resolved shell as a JSON text control frame so the client

@@ -359,7 +359,7 @@ describe('handleExecSocket', () => {
   test('closes with 1011 when no shell found', async () => {
     const container = makeMockContainer({ probeExitCode: { bash: 127, sh: 127, ash: 127 } });
     const mockDocker = { getContainer: mock(() => container) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'auto', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'auto', cols: 80, rows: 24 } };
 
     await handleExecSocket(mockDocker as any, 'docker', 2375, 'abc123', mockWs as any);
 
@@ -391,7 +391,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream, push } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -411,7 +411,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock<(frame: string | Buffer) => void>(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock<(frame: string | Buffer) => void>(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -426,7 +426,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.from('prompt$ '),
@@ -441,7 +441,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream, push } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -459,7 +459,7 @@ describe('handleExecSocket', () => {
     const { stream: execStream, error: errorStream } = makeControllableStream();
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -497,7 +497,7 @@ describe('handleExecSocket', () => {
       }),
     };
     const mockDocker = { getContainer: mock(() => ttyContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 120, rows: 40 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 120, rows: 40 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -527,7 +527,7 @@ describe('handleExecSocket', () => {
       })),
     };
     const mockDocker = { getContainer: mock(() => ttyContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const startStream = mock(async () => ({
       socket: execStream as unknown as import('node:net').Socket,
       initialBytes: Buffer.alloc(0),
@@ -547,10 +547,40 @@ describe('handleExecSocket', () => {
     expect(mockWs.close).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['while the shell is looked for', 'probe', 0],
+    ['while the shell starts', 'start', 1],
+  ])('leaves no connection to Docker behind when the user leaves %s', async (_case, leavesDuring, startedStreams) => {
+    const { stream: execStream } = makeControllableStream();
+    const ws = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN as number, data: { shell: 'auto', cols: 80, rows: 24 } };
+    const leave = (step: string) => { if (step === leavesDuring) ws.readyState = WebSocket.CLOSED; };
+    const container = {
+      exec: mock(async () => ({
+        id: 'exec-id',
+        start: mock(async () => {}),
+        inspect: mock(async () => {
+          leave('probe');
+          return { Running: false, ExitCode: 0 };
+        }),
+      })),
+    };
+    const startStream = mock(async () => {
+      leave('start');
+      return { socket: execStream as unknown as net.Socket, initialBytes: Buffer.alloc(0) };
+    });
+    type SocketArgs = Parameters<typeof handleExecSocket>;
+
+    await handleExecSocket({ getContainer: () => container } as unknown as SocketArgs[0], 'docker', 2375, 'abc123', ws, startStream);
+
+    expect(startStream).toHaveBeenCalledTimes(startedStreams);
+    expect(execStream.destroyed).toBe(startedStreams === 1);
+    expect(ws.send).not.toHaveBeenCalled();
+  });
+
   test('closes ws with 1011 when startStream rejects', async () => {
     const mockContainer = makeTtyContainer();
     const mockDocker = { getContainer: mock(() => mockContainer) };
-    const mockWs = { send: mock(() => {}), close: mock(() => {}), data: { shell: 'bash', cols: 80, rows: 24 } };
+    const mockWs = { send: mock(() => {}), close: mock(() => {}), readyState: WebSocket.OPEN, data: { shell: 'bash', cols: 80, rows: 24 } };
     const failingStartStream = mock(async () => { throw new Error('connection refused'); });
 
     await handleExecSocket(mockDocker as any, 'docker', 2375, 'container1', mockWs as any, failingStartStream);
@@ -571,6 +601,7 @@ describe('handleExecSocket', () => {
         if (sendCallCount === 1) throw new Error('WebSocket already closed');
       }),
       close: mock(() => {}),
+      readyState: WebSocket.OPEN,
       data: { shell: 'bash', cols: 80, rows: 24 },
     };
     const startStream = mock(async () => ({
