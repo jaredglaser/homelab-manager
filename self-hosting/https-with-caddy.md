@@ -177,6 +177,8 @@ Caddy signs its own certificates, and your devices only trust them once they kno
          - ./oidc-ca.crt:/etc/ssl/oidc-ca.crt:ro
    ```
 
+   If the dashboard already runs, run `docker compose up -d` in its folder.
+
 Keep the `caddy_data` volume. Without it Caddy makes a new root certificate, and you have to copy and install that one everywhere again. After replacing `oidc-ca.crt`, run `docker compose restart web` in the dashboard's folder, because the dashboard reads it only when it starts.
 
 To update Caddy later, run `docker compose pull` and then `docker compose up -d`.
@@ -185,12 +187,12 @@ Next: [set up sign-in](sign-in.md).
 
 ## If something goes wrong
 
-After changing the Caddyfile, reload it with `docker compose exec -w /etc/caddy caddy caddy reload`. `docker compose logs caddy` shows what Caddy is doing.
+Run these commands in Caddy's folder. After changing the Caddyfile, reload it with `docker compose exec -w /etc/caddy caddy caddy reload`. `docker compose logs caddy` shows what Caddy is doing.
 
 | What you see | What to do |
 |---|---|
 | `module not registered: dns.providers.cloudflare` | Caddy runs without the Cloudflare module. Check that `build: .` replaced the `image:` line, then run `docker compose up -d --build`. |
-| `API token '' appears invalid` | The token doesn't reach Caddy. Check `caddy/.env` and the `environment:` lines. |
-| `expected 1 zone, got 0` or `timed out waiting for record to fully propagate` | Your own DNS server answers for the domain. Add the line `tls_resolvers 1.1.1.1` below `acme_dns` in the Caddyfile. |
-| `address already in use` for port 80 or 443 | Another program uses the port, often another reverse proxy. Use that one instead, or stop it. |
-| The browser shows an empty page with error 502 | Nothing answers on port `1411` or `3000`. That is normal until Pocket ID and the dashboard run. |
+| `API token '' appears invalid` | The token doesn't reach Caddy. Check `caddy/.env` and the `environment:` lines, then run `docker compose up -d`. |
+| `expected 1 zone, got 0` or `timed out waiting for record to fully propagate` | Your own DNS server answers for the domain. Add the line `tls_resolvers 1.1.1.1` below `acme_dns` in the Caddyfile and reload it. |
+| `address already in use` or `port is already allocated` for port 80 or 443 | Another program or container uses the port, often another reverse proxy. Use that one instead, or stop it and run `docker compose up -d` again. |
+| The browser shows error 502 | Nothing answers on port `1411` or `3000`. That is normal until Pocket ID and the dashboard run. Afterwards, check with `docker compose ps` in their folders that they run, and compare the ports in the Caddyfile. |
