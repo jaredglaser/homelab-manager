@@ -1802,11 +1802,6 @@
       "count": 2
     }
   },
-  "src/lib/config/auth-config.ts": {
-    "preserve-caught-error": {
-      "count": 1
-    }
-  },
   "src/lib/config/database-config.ts": {
     "@typescript-eslint/no-restricted-imports": {
       "count": 1

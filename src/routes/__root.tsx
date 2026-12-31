@@ -1,9 +1,12 @@
 import { HeadContent, Outlet, Scripts, createRootRoute, useRouterState } from '@tanstack/react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
+import { createIsomorphicFn } from '@tanstack/react-start'
 import { lazy } from 'react'
 import AppShell from '@/components/AppShell'
+import SettingProblemsPage from '@/components/SettingProblemsPage'
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { IS_MOCK_ENABLED } from '@/lib/constants/mock'
+import { settingProblems } from '@/lib/config/setting-problems'
 import { queryClient } from '@/lib/query-client'
 
 import '../App.css'
@@ -84,7 +87,12 @@ function RootLayout() {
   );
 }
 
+const problemsOnServer = createIsomorphicFn()
+  .server(() => settingProblems())
+  .client((): string[] => [])
+
 function RootDocument({ children }: Readonly<{ children: React.ReactNode }>) {
+  const problems = problemsOnServer()
   return (
     // suppressHydrationWarning: the pre-paint script below sets data-color-scheme
     // on <html> before React hydrates the static shell (which has no such
@@ -101,23 +109,30 @@ function RootDocument({ children }: Readonly<{ children: React.ReactNode }>) {
         />
         <HeadContent />
       </head>
-      <body>
-        {children}
-        {SHOW_DEVTOOLS && (
-          <TanStackDevtools
-            config={{
-              position: 'bottom-right',
-            }}
-            plugins={[
-              {
-                name: 'Tanstack Router',
-                render: <TanStackRouterDevtoolsPanel />,
-              },
-            ]}
-          />
-        )}
-        <Scripts />
-      </body>
+      {problems.length > 0 ? (
+        // Without <Scripts />, so that the browser never starts the app, which cannot work.
+        <body>
+          <SettingProblemsPage problems={problems} />
+        </body>
+      ) : (
+        <body>
+          {children}
+          {SHOW_DEVTOOLS && (
+            <TanStackDevtools
+              config={{
+                position: 'bottom-right',
+              }}
+              plugins={[
+                {
+                  name: 'Tanstack Router',
+                  render: <TanStackRouterDevtoolsPanel />,
+                },
+              ]}
+            />
+          )}
+          <Scripts />
+        </body>
+      )}
     </html>
   )
 }

@@ -163,6 +163,7 @@ Set this, or MASTER_KEY_FILE with the path to a file that holds it. If you lose 
 In production, remove this line and set the OIDC values below.`,
   },
   AUTH_ENABLED: { setBy: 'nobody', ...optional },
+  TSS_PRERENDERING: { setBy: 'image', default: 'false', parse: isExactlyTrue },
   OIDC_ISSUER_URL: { ...operatorCommented, section: 'oidc', ...optional, example: 'https://pocketid.example.com' },
   OIDC_CLIENT_ID: { ...operatorCommented, section: 'oidc', ...optional, example: 'homelab-manager' },
   OIDC_CLIENT_SECRET: { ...operatorCommented, section: 'oidc', ...optional, example: 'replace-with-client-secret' },
