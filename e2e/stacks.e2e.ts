@@ -1,4 +1,5 @@
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
+import { formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast';
 import { test, expect, acceptServerFns, overrideServerFn, rejectServerFn } from './fixtures';
 import { barButtons, boxes, deployTimes, openStackTab } from './stack-page';
 
@@ -70,6 +71,20 @@ test('at 768 px the ports wrap before the image or the name of a container is cu
   await name.evaluate((el) => { el.textContent = 'a-very-long-name-'.repeat(8); });
   expect((await boxes(page.getByText('registry.example.com')))[0].width).toBeGreaterThanOrEqual(48);
 });
+
+for (const [name, output] of [
+  ['an image that has to be built', ' Image traefik-app Building\nError response from daemon: <html><body><h1>403 Forbidden</h1>\nRequest forbidden by administrative rules.\n</body></html>\n'],
+  ['a used port', 'Error response from daemon: failed to set up container networking: Bind for 0.0.0.0:3001 failed: port is already allocated'],
+  ['output that nobody can read', '<html><body>\n</body></html>'],
+]) {
+  test(`a failed deploy names its reason once: ${name}`, async ({ page }) => {
+    await page.addInitScript((value) => { Object.assign(globalThis, { __mockFailedDeployOutput: value }); }, output);
+    await page.goto('/stacks/traefik');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).click();
+    const failed = formatDeployOutcome({ host: 'nas01', stack: 'traefik', action: 'deploy', trigger: 'ui', status: 'failed', message: output });
+    await expect(page.locator('[data-sonner-toast]')).toHaveText([failed?.message ?? '']);
+  });
+}
 
 test('a teardown starts only after its dialog is confirmed', async ({ page }) => {
   let started = 0;
