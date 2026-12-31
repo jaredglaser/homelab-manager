@@ -212,7 +212,7 @@ export default function ZFSPoolSpeedChart({
       <p className="text-sm font-medium mb-2">
         {poolName}
       </p>
-      <div ref={wrapperRef} className="h-48 overflow-hidden">
+      <div ref={wrapperRef} className="h-48">
         <EChartsLazy
           option={option}
           style={{ height: '100%', width: '100%' }}
