@@ -208,7 +208,7 @@ Unified table using TanStack Table v8 (headless) + CSS Grid rows. Key files: `Da
 
 **Mobile**: `ResizeObserver` on DataTable container detects <1024px (not media queries). Sticky toolbar shows metric group toggles (CPU/RAM, Disk I/O, Net I/O), one group at a time.
 
-**Scroll**: Table fills remaining viewport height (`flex-1 min-h-0`). `scrollbar-gutter: stable` on the DataTable scroll container when virtualized or `maxHeight` is set (not applied unconditionally; `html` has `scrollbar-gutter: auto`). Sticky header inside scroll container tracks horizontal scroll.
+**Scroll**: The table fills the remaining viewport height (`flex-1 min-h-0`), and its sticky header scrolls sideways with the rows. Only a virtualized table that scrolls itself reserves space for the scrollbar (`scrollbar-gutter: stable`).
 
 ### Key Patterns
 

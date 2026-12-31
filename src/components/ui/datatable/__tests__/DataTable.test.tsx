@@ -18,7 +18,7 @@ const columns: ColumnDef<DataTableFeatures, TestRow, unknown>[] = [
     accessorKey: 'name',
     header: 'Name',
     size: 200,
-    meta: { flex: 'minmax(200px, 1fr)' },
+    meta: { minWidth: 200 },
   },
   {
     id: 'value',
@@ -358,7 +358,7 @@ describe('DataTable', () => {
     } as unknown as typeof ResizeObserver;
 
     const columnsWithGroups: typeof columns = [
-      { id: 'name', accessorKey: 'name', header: 'Name', size: 200, meta: { flex: 'minmax(200px, 1fr)' } },
+      { id: 'name', accessorKey: 'name', header: 'Name', size: 200, meta: { minWidth: 200 } },
       { id: 'cpu', accessorFn: () => 1, header: 'CPU', size: 100 },
       { id: 'memory', accessorFn: () => 2, header: 'Memory', size: 100 },
     ];
@@ -421,19 +421,19 @@ describe('DataTable', () => {
     expect(screen.getByText('Detail for Row 0')).toBeTruthy();
   });
 
-  it('uses meta.flex value in grid template for flex columns', () => {
+  it('gives a column with meta.minWidth the free space in the grid template', () => {
     const flexColumns: ColumnDef<DataTableFeatures, TestRow, unknown>[] = [
       {
         id: 'name',
         header: 'Name',
         cell: ({ row }) => row.original.name,
-        meta: { flex: 'minmax(200px, 1fr)' },
+        meta: { minWidth: 200 },
       },
       {
         id: 'value',
         header: 'Value',
         cell: ({ row }) => String(row.original.value),
-        // No meta.flex or meta.sizeCompact/sizeFull: falls through to col.getSize()px
+        // No meta.minWidth or meta.sizeCompact/sizeFull: falls through to col.getSize()px
         size: 100,
       },
     ];
@@ -453,6 +453,65 @@ describe('DataTable', () => {
     expect(style).toContain('minmax(200px, 1fr)');
     // No meta on value column: falls through to col.getSize()px = 100px
     expect(style).toContain('100px');
+  });
+
+  describe('a table inside the detail panel of another table', () => {
+    const originalResizeObserver = globalThis.ResizeObserver;
+
+    beforeEach(() => {
+      globalThis.ResizeObserver = class {
+        constructor(private readonly callback: ResizeObserverCallback) {}
+        observe() {
+          this.callback([{ contentRect: { width: 800 } } as ResizeObserverEntry], this);
+        }
+        unobserve() {}
+        disconnect() {}
+      };
+    });
+
+    afterEach(() => {
+      globalThis.ResizeObserver = originalResizeObserver;
+    });
+
+    const groupColumns: typeof columns = [
+      { id: 'name', accessorKey: 'name', header: 'Name' },
+      { id: 'cpu', header: 'CPU', cell: () => 'cpu value' },
+      { id: 'memory', header: 'Memory', cell: () => 'memory value' },
+    ];
+
+    function renderNested(showHeader: boolean) {
+      const inner = [{ id: 'inner', name: 'Inner', value: 1 }];
+      render(
+        <DataTable
+          {...defaultProps({
+            data: [testData[0]],
+            columns: groupColumns,
+            metricGroups: [
+              { label: 'CPU group', columnIds: ['cpu'] },
+              { label: 'Memory group', columnIds: ['memory'] },
+            ],
+            expandedState: { '1': true },
+            onExpandedChange: () => {},
+            renderDetailPanel: () => (
+              <DataTable data={inner} columns={groupColumns} getRowId={(row) => row.id} showHeader={showHeader} />
+            ),
+          })}
+        />,
+      );
+      return screen.getByText('Inner').closest('.group')!;
+    }
+
+    it('shows the metric group chosen above it when it has no header of its own', () => {
+      const innerRow = renderNested(false);
+      expect(innerRow.textContent).toBe('Innercpu value');
+
+      fireEvent.click(screen.getByText('Memory group'));
+      expect(innerRow.textContent).toBe('Innermemory value');
+    });
+
+    it('keeps its own columns when it has a header', () => {
+      expect(renderNested(true).textContent).toBe('Innercpu valuememory value');
+    });
   });
 
   describe('buildGridTemplate sparkline-aware column sizing', () => {
@@ -490,7 +549,7 @@ describe('DataTable', () => {
         id: 'name',
         accessorKey: 'name',
         header: 'Name',
-        meta: { flex: 'minmax(200px, 1fr)' },
+        meta: { minWidth: 200 },
       },
       {
         id: 'metric',
@@ -577,6 +636,34 @@ describe('DataTable', () => {
         const style = getGridTemplate(container);
         expect(style).toContain(`${SIZE_FULL}px`);
         expect(style).not.toContain(`${SIZE_COMPACT}px`);
+      } finally {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+    });
+
+    it('uses sizeCompact while the columns with sparklines need more room than the table has', () => {
+      sparklines = true;
+      const originalResizeObserver = globalThis.ResizeObserver;
+      const sixMetrics = Array.from({ length: 6 }, (_, i) => ({ ...metricColumns[1], id: `metric${i}` }));
+      const wideColumns = [metricColumns[0], { id: 'status', header: 'Status', size: 150 }, ...sixMetrics];
+      const neededWidth = 200 + 150 + 6 * SIZE_FULL;
+      const templateAt = (width: number) => {
+        globalThis.ResizeObserver = class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe() {
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this);
+          }
+          unobserve() {}
+          disconnect() {}
+        };
+        const { container } = render(<DataTable data={testData} columns={wideColumns} getRowId={(row) => row.id} />);
+        return getGridTemplate(container);
+      };
+
+      try {
+        expect(neededWidth).toBeGreaterThan(SPARKLINE_MIN_WIDTH);
+        expect(templateAt(neededWidth - 1)).toContain(`${SIZE_COMPACT}px`);
+        expect(templateAt(neededWidth)).toContain(`${SIZE_FULL}px`);
       } finally {
         globalThis.ResizeObserver = originalResizeObserver;
       }
