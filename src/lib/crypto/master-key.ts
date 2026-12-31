@@ -155,16 +155,16 @@ function legacyKeySource(): KeySource | null {
 }
 
 /**
- * Someone may enter the key itself where the path belongs. The error of `readFileSync` repeats the path, and errors
- * end up in the log, so this one names only the setting and the error code.
+ * Reads the file set in the variable `name`. Someone may enter the key itself where the path belongs, so the error
+ * says which variable is wrong and never repeats its value.
  */
-function readKeyFile(name: string, path: string): string {
+export function readKeyFile(name: string, path: string): string {
   try {
     return readFileSync(path, 'utf-8').trim();
   } catch (err) {
     const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown error';
-    // eslint-disable-next-line preserve-caught-error -- a cause is logged with the error, and this one repeats the path
-    throw new Error(`Cannot read the file set in ${name} (${code}).`);
+    // eslint-disable-next-line preserve-caught-error -- the original error repeats the path, and the log prints the cause of an error too
+    throw new Error(`${SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name)} (${code})`);
   }
 }
 

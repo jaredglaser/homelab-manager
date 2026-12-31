@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Pool } from 'pg';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
 import { decryptValue, encryptValue } from '@/lib/crypto/encrypted-value';
+import { SETTING_PROBLEM_COPY } from '@/lib/errors/setting-problem-copy';
 import { ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import { ZfsNodeRepository } from '@/lib/database/repositories/zfs-node-repository';
 import { TABLE_MIGRATIONS, ZFS_NODES, migrateAllTables, migrateTable } from '../master-key-tables';
@@ -27,7 +28,7 @@ describe('migrate-master-key', () => {
     });
     const output = run.stdout.toString() + run.stderr.toString();
     expect(run.exitCode).toBe(1);
-    expect(output).toContain(`Cannot read the file set in ${name} (ENOENT).`);
+    expect(output).toContain(`${SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name)} (ENOENT)`);
     expect(output).not.toContain(key);
   });
 

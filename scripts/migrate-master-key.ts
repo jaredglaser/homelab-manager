@@ -17,8 +17,8 @@
  * On failure the process exits non-zero. Partially migrated rows are safe:
  * the old key is still in the keyring and can decrypt them on the next run.
  */
-import { readFileSync } from 'node:fs';
 import { Pool } from 'pg';
+import { readKeyFile } from '@/lib/crypto/master-key';
 import { migrateAllTables, type KeyContext } from './master-key-tables';
 
 // ---- CLI arg parsing -------------------------------------------------------
@@ -48,7 +48,7 @@ function parseArgs(): { from: string; to: string } {
   return { from, to };
 }
 
-// ---- Key loading (inline, no imports from src/ so this runs standalone) ---
+// ---- Key loading -----------------------------------------------------------
 
 async function loadKey(kid: string): Promise<CryptoKey> {
   const raw = readKeyBase64(kid);
@@ -66,17 +66,6 @@ async function loadKey(kid: string): Promise<CryptoKey> {
     false,
     ['encrypt', 'decrypt'],
   );
-}
-
-/** Leaves the path out of the error, because someone may have entered the key itself there. */
-function readKeyFile(name: string, path: string): string {
-  try {
-    return readFileSync(path, 'utf-8').trim();
-  } catch (err) {
-    const code = err instanceof Error && 'code' in err ? String(err.code) : 'unknown error';
-    // eslint-disable-next-line preserve-caught-error -- a cause is logged with the error, and this one repeats the path
-    throw new Error(`Cannot read the file set in ${name} (${code}).`);
-  }
 }
 
 function readKeyBase64(kid: string): string {

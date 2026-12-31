@@ -77,7 +77,7 @@ describe('loadMasterKeyring', () => {
   it.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v2'])('does not repeat a key entered as %s in the error', async (name) => {
     process.env[name] = KEY_A;
     const error = await loadMasterKeyring().catch((err: unknown) => err);
-    expect(Bun.inspect(error)).toContain(`Cannot read the file set in ${name} (ENOENT).`);
+    expect(Bun.inspect(error)).toContain(`${SETTING_PROBLEM_COPY.unreadableMasterKeyFile(name)} (ENOENT)`);
     expect(Bun.inspect(error)).not.toContain(KEY_A);
   });
 
