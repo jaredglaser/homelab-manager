@@ -189,18 +189,23 @@ export function newestVersionLike(
   const tagsOf = (major: number) => related.filter((tag) => tag.major === major);
   const dottedTagsOf = (major: number) => tagsOf(major).filter((tag) => partCount(tag) > 1);
   const startsAtZero = (major: number) => dottedTagsOf(major).some((tag) => tag.minor === 0);
+  // A project that publishes 26.11 beside 26.11.3 means it. Tags left over from another program have only full numbers.
+  const hasShortTags = (major: number) => tagsOf(major).some((short) =>
+    partCount(short) === 2 && tagsOf(major).some((tag) => partCount(tag) === 3 && tag.minor === short.minor));
   const onlyMajorTags = dottedTagsOf(running.major).length === 0;
 
   // A real new major starts at 6.0 or has a tag 6. linuxserver/calibre-web has neither for the 5.29 to 5.33 beside its 0.6
   // releases. Docker Hub's list leaves out old tags, so where the 5.0 of the running major is missing too, a second
   // release is enough. That still leaves out the only 14.3.9 of linuxserver/qbittorrent.
+  const latest = latestVersionFor(running, sameAsLatest);
   const isRealMajor = (major: number) =>
     major === running.major
+    || major === latest?.major
+    || hasShortTags(major)
     || startsAtZero(major)
     || (dottedTagsOf(major).length > 1
       && (tagsOf(major).some((tag) => partCount(tag) === 1) || (running.major !== 0 && !startsAtZero(running.major))));
 
-  const latest = latestVersionFor(running, sameAsLatest);
   const isRelease = (tag: ParsedVersionTag) => {
     if (latest !== null && isAbove(tag, latest)) return false;
     if (partCount(tag) === 1) return partCount(running) === 1 && onlyMajorTags;

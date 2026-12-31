@@ -20,6 +20,7 @@ export async function checkAndPersistImage(
   prior: ImageUpdateCheckRow | null,
   repo: ImageUpdateCheckRepository,
   now: Date,
+  beforeUpdate = false,
 ): Promise<ImageCheckOutcome> {
   let summary: ImageUpdateSummary;
   let etag: string | null = null;
@@ -31,8 +32,18 @@ export async function checkAndPersistImage(
       group.imageDigest,
       prior?.etag ?? null,
       prior?.manifestDigest ?? null,
+      beforeUpdate,
     );
     summary = result.summary;
+    // The quick check before an update may not have read the newest tags, so it keeps what the last full check found.
+    if (beforeUpdate && result.versionsUnknown && prior !== null) {
+      summary = {
+        ...summary,
+        updateAvailable: summary.updateAvailable ?? prior.updateAvailable,
+        latestMatchingTag: prior.latestMatchingTag,
+        latestOverallTag: prior.latestOverallTag,
+      };
+    }
     etag = result.etag;
     digest = result.digest;
   } catch (err) {

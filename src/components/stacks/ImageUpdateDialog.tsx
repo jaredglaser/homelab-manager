@@ -11,7 +11,7 @@ import Markdown from '@/components/shared/Markdown';
 import { isSafeHttpUrl } from '@/lib/url-safety';
 import { checkImageUpdates, getImageChangelog } from '@/data/stacks/functions';
 import { IMAGE_CHANGELOG_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
-import { constraintFromTag, matchesConstraint, newerVersionOutsideTag, normalizeVersion } from '@/lib/image-updates/version';
+import { compareVersions, constraintFromTag, matchesConstraint, newerVersionOutsideTag, normalizeVersion } from '@/lib/image-updates/version';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import type { StackContainer } from '@/types/stacks';
 
@@ -120,7 +120,8 @@ export default function ImageUpdateDialog({
   const currentTag = summary?.currentTag ?? tagOfImage(container.image);
   const constraint = currentTag !== null ? constraintFromTag(currentTag) : null;
   const [view, setView] = useState<ReleaseView | null>(null);
-  const effectiveView: ReleaseView = view ?? (constraint ? 'matching' : 'all');
+  const newerVersion = newerVersionOutsideTag(summary);
+  const effectiveView: ReleaseView = view ?? (constraint && newerVersion === null ? 'matching' : 'all');
 
   const { data: changelog, isLoading, isError } = useQuery({
     queryKey: [...IMAGE_CHANGELOG_QUERY_KEY, host, stackName, container.image],
@@ -159,13 +160,18 @@ export default function ImageUpdateDialog({
           return parsed !== null && matchesConstraint({ ...parsed, variant: null }, releaseConstraint);
         })
       : releases;
+  const newer = newerVersion !== null ? normalizeVersion(newerVersion) : null;
+  const newerReleaseIndex = newer === null ? -1 : visibleReleases.findIndex((release) => {
+    const parsed = normalizeVersion(release.tagName);
+    return parsed !== null && compareVersions(parsed, newer) === 0;
+  });
+  const openReleaseIndex = Math.max(newerReleaseIndex, 0);
 
   // The footer names a version only when the check confirms an update exists.
   // Without one it names only a version that the tag does not move to, and says
   // to change the tag, because "Update images" cannot install that version.
   const imageBase = imageWithoutTag(container.image);
   const updateAvailable = summary?.updateAvailable === true;
-  const newerVersion = newerVersionOutsideTag(summary);
   // Hyphenated tokens (image names, tags like 2.11.7-alpine) must not split at
   // the hyphen when the footer wraps, so each one renders as an unbreakable span.
   const unbreakable = (value: string): ReactNode => <span className="whitespace-nowrap">{value}</span>;
@@ -194,8 +200,8 @@ export default function ImageUpdateDialog({
     // busy stays false: closing mid-check loses nothing, and busy would lock Close for the whole registry round trip.
     <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent className="max-w-5xl">
-        <DialogTitle className="flex items-center gap-2 py-3 text-sm font-medium min-w-0">
-          <span className="font-mono truncate min-w-0">{container.image}</span>
+        <DialogTitle className="flex items-center gap-2 py-3 text-sm font-medium min-w-0 max-sm:flex-wrap">
+          <span className="font-mono truncate min-w-0 max-sm:basis-full">{container.image}</span>
           <StatusBadge summary={summary} currentTag={currentTag} image={container.image} />
         </DialogTitle>
         <DialogBody>
@@ -243,7 +249,7 @@ export default function ImageUpdateDialog({
             <ul className="flex flex-col gap-2">
               {visibleReleases.map((release, index) => (
                 <li key={release.tagName} className="border border-border rounded overflow-hidden">
-                  <Collapsible defaultOpen={index === 0}>
+                  <Collapsible defaultOpen={index === openReleaseIndex}>
                     <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent">
                       <ChevronRight
                         size={14}

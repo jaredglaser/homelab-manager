@@ -211,6 +211,7 @@ describe('newestVersionLike', () => {
     { name: 'the full tag of several equal ones', running: '2', tags: ['3', '3.0', '3.0.0'], expected: '3.0.0' },
     { name: 'the spelling of the running tag, last', running: 'v1.10.1', tags: ['1.12.0', 'v1.12.0'], expected: 'v1.12.0' },
     { name: 'the spelling of the running tag, first', running: 'v1.10.1', tags: ['v1.12.0', '1.12.0'], expected: 'v1.12.0' },
+    { name: 'a major of years with short tags', running: '0.31.0', tags: ['0.31', '0.31.0', '26.11', '26.11.3'], expected: '26.11.3' },
     { name: 'nothing related', running: '1.27-alpine', tags: ['1.28', 'latest'], expected: null },
   ])('picks $name', ({ running, tags, expected }) => {
     expect(newest(running, tags)).toBe(expected);
@@ -220,6 +221,7 @@ describe('newestVersionLike', () => {
     { name: 'no beta with a normal number', running: '3.6.0', tags: ['3.6.0', '3.7.9', '3.8.5'], latest: ['latest', '3.7', '3.7.9'], expected: '3.7.9' },
     { name: 'no newer patch than an exact latest', running: '3.6.0', tags: ['3.6.0', '3.7.9', '3.7.10'], latest: ['3.7', '3.7.9'], expected: '3.7.9' },
     { name: 'a patch that a two-number latest covers', running: '1.27.0', tags: ['1.27.0', '1.31.11', '1.32.0'], latest: ['1', '1.31'], expected: '1.31.11' },
+    { name: 'a major that only latest shows to be real', running: '2.0.8', tags: ['2.0.8', '2.5.1', '3.7.6', '3.8.1'], latest: ['3.8.1'], expected: '3.8.1' },
     { name: 'the same limit for a variant', running: '3.6.0-alpine', tags: ['3.6.0-alpine', '3.7.9-alpine', '3.8.5-alpine'], latest: ['3.7.9'], expected: '3.7.9-alpine' },
     { name: 'a new major when latest only equals an old major tag', running: '1.23.0', tags: ['1.23.0', '2.0.0', '2.5.14'], latest: ['latest', '1'], expected: '2.5.14' },
     { name: 'a newer version for a tag above latest', running: '3.8.4', tags: ['3.7.9', '3.8.4', '3.8.5'], latest: ['3.7.9'], expected: '3.8.5' },

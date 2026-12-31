@@ -16,12 +16,18 @@ import type { ImageUpdateSummary } from '@/types/image-updates';
 const REQUEST_TIMEOUT_MS = 10_000;
 const TAG_LIST_BUDGET_MS = 15_000;
 const DOCKER_HUB_MAX_PAGES = 10;
+// Immich's 36 pages take about 4 seconds. The 240 of its machine learning image would take half a minute.
+const TAG_LIST_MAX_PAGES = 60;
+const TAG_LIST_MAX_PAGES_BEFORE_UPDATE = 10;
 const TAG_LIST_PAGE_SIZE = 1000;
 const DOCKER_HUB_API = 'https://hub.docker.com/v2';
 const DOCKER_HUB_HOST = 'hub.docker.com';
 const DOCKER_HUB_REGISTRY = 'https://registry-1.docker.io';
 
 export class RegistryCheckError extends Error {}
+
+/** The registry answered 404. A private image gets the same answer, and a host that is logged in can still pull it. */
+export class ImageNotFoundError extends RegistryCheckError {}
 
 const DEFAULT_ALLOWED_REGISTRIES = new Set([
   'docker.io',
@@ -93,7 +99,7 @@ async function getPullToken(registry: string, repo: string, base: string): Promi
   if (service) tokenUrl.searchParams.set('service', service);
   tokenUrl.searchParams.set('scope', scope);
   const tokenResponse = await fetch(tokenUrl, { redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  if (saysUnknownImage(tokenResponse)) throw unknownImageError('Registry ' + registry, repo);
+  if (saysUnknownImage(tokenResponse)) throw unknownImageError(tokenResponse, 'Registry ' + registry, repo);
   if (!tokenResponse.ok) {
     console.error('[image-updates] registry ' + registry + ' token endpoint returned ' + tokenResponse.status);
     throw new RegistryCheckError(
@@ -131,8 +137,9 @@ function decodeJwtExp(token: string): number | null {
 /** Docker Hub answers 401 and ghcr.io 403 for an image that does not exist, the same as for a private one. */
 const saysUnknownImage = (response: Response) => [401, 403, 404].includes(response.status);
 
-function unknownImageError(registryName: string, image: string): RegistryCheckError {
-  return new RegistryCheckError(
+function unknownImageError(response: Response, registryName: string, image: string): RegistryCheckError {
+  const ErrorClass = response.status === 404 ? ImageNotFoundError : RegistryCheckError;
+  return new ErrorClass(
     registryName + ' has no public image ' + image + ', so its update state cannot be checked. Check the image name in the compose file.',
   );
 }
@@ -157,13 +164,34 @@ function budgetedFetch(url: string, init: RequestInit, deadline: number, registr
   return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(remaining) });
 }
 
+/**
+ * Reads a tag list page by page. Only the first page has to work. A list that breaks off later, or is longer than
+ * maxPages, says so.
+ */
+async function readTagPages(
+  firstUrl: string,
+  maxPages: number,
+  readPage: (url: string) => Promise<string | null>,
+): Promise<'end' | 'too-long' | 'broke-off'> {
+  let url: string | null = firstUrl;
+  for (let page = 0; page < maxPages && url; page++) {
+    try {
+      url = await readPage(url);
+    } catch (err) {
+      if (page === 0) throw err;
+      console.error('[image-updates] a tag list broke off after ' + page + ' pages:', err instanceof Error ? err.message : err);
+      return 'broke-off';
+    }
+  }
+  return url === null ? 'end' : 'too-long';
+}
+
 async function fetchDockerHubTags(repo: string, deadline: number): Promise<RegistryTags> {
-  budgetRemaining(deadline, 'docker.io');
   const digests = new Map<string, string | undefined>();
-  let url: string | null = DOCKER_HUB_API + '/repositories/' + repo + '/tags?page_size=100';
-  for (let page = 0; page < DOCKER_HUB_MAX_PAGES && url; page++) {
+  const firstUrl = DOCKER_HUB_API + '/repositories/' + repo + '/tags?page_size=100';
+  const ending = await readTagPages(firstUrl, DOCKER_HUB_MAX_PAGES, async (url) => {
     const response = await budgetedFetch(url, {}, deadline, 'docker.io');
-    if (saysUnknownImage(response)) throw unknownImageError('Docker Hub', repo);
+    if (saysUnknownImage(response)) throw unknownImageError(response, 'Docker Hub', repo);
     if (!response.ok) {
       console.error('[image-updates] Docker Hub returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -178,11 +206,16 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<Regis
     if (next && new URL(next).host !== DOCKER_HUB_HOST) {
       throw new RegistryCheckError('Docker Hub sent the next page from a different host, so the tag list stopped early.');
     }
-    url = next;
-  }
+    return next;
+  });
   const tags = [...digests.keys()];
   const latestDigest = digests.get('latest');
-  return { tags, sameAsLatest: latestDigest ? tags.filter((tag) => digests.get(tag) === latestDigest) : [] };
+  return {
+    tags,
+    sameAsLatest: latestDigest ? tags.filter((tag) => digests.get(tag) === latestDigest) : [],
+    // Docker Hub sends the newest tags first, so its first 1000 hold every newer version.
+    complete: ending !== 'broke-off',
+  };
 }
 
 function nextLink(header: string | null, registry: string, baseHost: string): string | null {
@@ -202,18 +235,17 @@ function nextLink(header: string | null, registry: string, baseHost: string): st
   return next.toString();
 }
 
-async function fetchV2Tags(registry: string, repo: string, base: string, deadline: number): Promise<RegistryTags> {
+async function fetchV2Tags(registry: string, repo: string, base: string, deadline: number, maxPages: number): Promise<RegistryTags> {
   budgetRemaining(deadline, registry);
   const token = await getPullToken(registry, repo, base);
   const tags: string[] = [];
   const baseHost = new URL(base).host;
-  let url: string | null = base + '/v2/' + repo + '/tags/list?n=' + TAG_LIST_PAGE_SIZE;
-  // These registries send the oldest tags first, so a list that is cut short lacks the newest version.
-  while (url) {
+  const firstUrl = base + '/v2/' + repo + '/tags/list?n=' + TAG_LIST_PAGE_SIZE;
+  const ending = await readTagPages(firstUrl, maxPages, async (url) => {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = 'Bearer ' + token;
     const response = await budgetedFetch(url, { headers }, deadline, registry);
-    if (saysUnknownImage(response)) throw unknownImageError('Registry ' + registry, repo);
+    if (saysUnknownImage(response)) throw unknownImageError(response, 'Registry ' + registry, repo);
     if (!response.ok) {
       console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ' tags');
       throw new RegistryCheckError(
@@ -222,19 +254,24 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
     }
     const body = (await response.json()) as { tags?: string[] | null };
     for (const tag of body.tags ?? []) tags.push(tag);
-    url = nextLink(response.headers.get('link'), registry, baseHost);
-  }
-  return { tags, sameAsLatest: [] };
+    return nextLink(response.headers.get('link'), registry, baseHost);
+  });
+  // ghcr.io sends the oldest tags first, so a list that is cut short lacks the newest versions.
+  return { tags, sameAsLatest: [], complete: ending === 'end' };
 }
 
 export interface TagListOptions {
   deadline?: number;
+  /** Not for Docker Hub, which sends the newest tags first and is always read for 10 pages. */
+  maxPages?: number;
 }
 
 export interface RegistryTags {
   tags: string[];
   /** The tags that point to the same image as `latest`. Empty for registries other than Docker Hub, whose lists hold no digests. */
   sameAsLatest: string[];
+  /** False when newer tags than the listed ones may exist. */
+  complete: boolean;
 }
 
 /** List the tags of a repository. Throws when the registry does not know the repository. */
@@ -245,7 +282,7 @@ export async function listRegistryTags(
 ): Promise<RegistryTags> {
   const endpoints = registryEndpoints(registry);
   const deadline = options.deadline ?? Date.now() + TAG_LIST_BUDGET_MS;
-  return endpoints.hubRepo ? fetchDockerHubTags(repo, deadline) : fetchV2Tags(registry, repo, endpoints.base, deadline);
+  return endpoints.hubRepo ? fetchDockerHubTags(repo, deadline) : fetchV2Tags(registry, repo, endpoints.base, deadline, options.maxPages ?? TAG_LIST_MAX_PAGES);
 }
 
 export interface RemoteManifestCheck {
@@ -294,7 +331,7 @@ async function headManifest(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 304) return { digest: null, etag: ifNoneMatch, notModified: true };
-  if (saysUnknownImage(response)) throw unknownImageError('Registry ' + registry, repo + ':' + tag);
+  if (saysUnknownImage(response)) throw unknownImageError(response, 'Registry ' + registry, repo + ':' + tag);
   if (!response.ok) {
     console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ':' + tag);
     throw new RegistryCheckError(
@@ -321,6 +358,8 @@ export interface ImageUpdateCheckMeta {
   etag: string | null;
   /** The manifest digest the etag was returned for; null whenever etag is null. The pair is atomic. */
   digest: string | null;
+  /** Set when the tag list was too long or broke off. updateAvailable then comes from the digest, and no version is named. */
+  versionsUnknown?: true;
 }
 
 /** Running version from the OCI version label, leading `v` stripped for display. null when the image declares none. */
@@ -357,12 +396,18 @@ export function declaredVersionFields(image: string, labels: Record<string, stri
   }
 }
 
+function failedSummary(base: ImageUpdateSummary, err: unknown): ImageUpdateSummary {
+  const error = err instanceof Error ? err.message : String(err);
+  return err instanceof ImageNotFoundError ? { ...base, error, imageNotFound: true } : { ...base, error };
+}
+
 export async function checkImageUpdateWithMeta(
   image: string,
   labels: Record<string, string>,
   imageDigest: string | null = null,
   storedEtag: string | null = null,
   storedDigest: string | null = null,
+  beforeUpdate = false,
 ): Promise<ImageUpdateCheckMeta> {
   const base: ImageUpdateSummary = {
     image,
@@ -429,16 +474,18 @@ export async function checkImageUpdateWithMeta(
         digest: pairStorable ? remote.digest : null,
       };
     } catch (err) {
-      return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
+      return { summary: failedSummary(base, err), etag: null, digest: null };
     }
   }
 
   let tags: string[];
   let sameAsLatest: string[];
+  let complete: boolean;
   try {
-    ({ tags, sameAsLatest } = await listRegistryTags(ref.registry, ref.repo));
+    const options = beforeUpdate ? { maxPages: TAG_LIST_MAX_PAGES_BEFORE_UPDATE } : {};
+    ({ tags, sameAsLatest, complete } = await listRegistryTags(ref.registry, ref.repo, options));
   } catch (err) {
-    return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
+    return { summary: failedSummary(base, err), etag: null, digest: null };
   }
 
   let latestMatching: ParsedVersionTag | null = null;
@@ -467,14 +514,20 @@ export async function checkImageUpdateWithMeta(
   // even right after it was installed. The digest shows whether the container runs what the tag stands for now.
   const mayBeInstalled = updateAvailable && versionSource === 'tag' && imageDigest !== null;
   // A tag missing from the list may still exist, because Docker Hub's list leaves out old tags. The registry knows.
-  if (!ref.digest && (mayBeInstalled || !tags.includes(ref.tag))) {
+  let remoteDigest: string | null = null;
+  if (!ref.digest && (mayBeInstalled || !complete || !tags.includes(ref.tag))) {
     try {
-      const remote = await checkRemoteManifest(ref.registry, ref.repo, ref.tag);
-      if (mayBeInstalled && remote.digest === imageDigest) updateAvailable = false;
+      remoteDigest = (await checkRemoteManifest(ref.registry, ref.repo, ref.tag)).digest;
     } catch (err) {
-      return { summary: { ...base, error: err instanceof Error ? err.message : String(err) }, etag: null, digest: null };
+      if (err instanceof ImageNotFoundError) return { summary: failedSummary(base, err), etag: null, digest: null };
+      console.error('[image-updates] could not compare ' + image + ' by digest:', err);
     }
   }
+  if (!complete) {
+    const moved = remoteDigest !== null && imageDigest !== null ? remoteDigest !== imageDigest : null;
+    return { summary: { ...base, updateAvailable: moved, versionSource }, etag: null, digest: null, versionsUnknown: true };
+  }
+  if (mayBeInstalled && remoteDigest === imageDigest) updateAvailable = false;
 
   return {
     summary: {

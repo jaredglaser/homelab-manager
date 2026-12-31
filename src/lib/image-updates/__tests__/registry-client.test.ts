@@ -435,6 +435,78 @@ describe('checkImageUpdate', () => {
     }
   });
 
+  describe('a tag list that is not read to its end', () => {
+    const check = async (options: { image?: string; imageDigest?: string | null; beforeUpdate?: boolean; brokenPage?: number; manifest?: number }) => {
+      const { restore, fetchMock } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+        if (target.includes('/manifests/')) {
+          return Promise.resolve(new Response(null, { status: options.manifest ?? 200, headers: { 'Docker-Content-Digest': 'sha256:new' } }));
+        }
+        const page = Number(new URL(target).searchParams.get('last') ?? '0') + 1;
+        if (page === options.brokenPage) return Promise.resolve(new Response(null, { status: 500 }));
+        const headers = { Link: `</v2/owner/endless/tags/list?last=${page}>; rel="next"` };
+        return Promise.resolve(new Response(JSON.stringify({ tags: [`${page}.0.0`] }), { headers }));
+      });
+      try {
+        const image = options.image ?? 'ghcr.io/owner/endless:2';
+        const result = await checkImageUpdateWithMeta(image, {}, options.imageDigest ?? null, null, null, options.beforeUpdate);
+        return { result, pages: fetchMock.mock.calls.filter(([url]) => String(url).includes('/tags/list')).length };
+      } finally {
+        restore();
+      }
+    };
+
+    test.each([
+      { state: 'an older image', imageDigest: 'sha256:old', updateAvailable: true },
+      { state: 'the image of the tag', imageDigest: 'sha256:new', updateAvailable: false },
+      { state: 'an unknown image', imageDigest: null, updateAvailable: null },
+    ])('goes by the digest for $state and names no version', async ({ imageDigest, updateAvailable }) => {
+      const { result } = await check({ imageDigest });
+      expect(result.summary).toMatchObject({ updateAvailable, latestMatchingTag: null, latestOverallTag: null, error: null });
+      expect(result.versionsUnknown).toBe(true);
+    });
+
+    test('the check before an update stops earlier', async () => {
+      const full = await check({});
+      const quick = await check({ beforeUpdate: true });
+      expect(quick.pages).toBeLessThan(full.pages);
+    });
+
+    test('a page that fails does not fail the check, unless it is the first', async () => {
+      const later = await check({ imageDigest: 'sha256:new', brokenPage: 3 });
+      expect(later.result.summary).toMatchObject({ updateAvailable: false, error: null });
+      const first = await check({ imageDigest: 'sha256:new', brokenPage: 1 });
+      expect(first.result.summary.error).toContain('failed to list tags for owner/endless');
+    });
+
+    test('nothing is known when the digest cannot be read either', async () => {
+      const { result } = await check({ imageDigest: 'sha256:old', manifest: 500 });
+      expect(result.summary).toMatchObject({ updateAvailable: null, error: null });
+    });
+
+    test('a tag that the registry does not have is reported', async () => {
+      const { result } = await check({ imageDigest: 'sha256:old', manifest: 404 });
+      expect(result.summary).toMatchObject({ updateAvailable: null, imageNotFound: true });
+      expect(result.summary.error).not.toBeNull();
+    });
+  });
+
+  test.each([
+    { status: 404, imageNotFound: true },
+    { status: 401, imageNotFound: undefined },
+    { status: 500, imageNotFound: undefined },
+  ])('a Docker Hub tag list that answers $status', async ({ status, imageNotFound }) => {
+    const { restore } = withFetch(() => Promise.resolve(new Response(null, { status })));
+    try {
+      const summary = await checkImageUpdate('someone/private:1.0', {});
+      expect(summary.error).not.toBeNull();
+      expect(summary.imageNotFound).toBe(imageNotFound);
+    } finally {
+      restore();
+    }
+  });
+
   describe('a tag like 1.27-alpine whose image does not declare its version', () => {
     const TAGS = ['1.27-alpine', '1.27.5-alpine', '1.31.11-alpine', '1.32.0'];
     const check = async (image: string, imageDigest: string | null, manifest: () => Response) => {
@@ -462,10 +534,9 @@ describe('checkImageUpdate', () => {
       expect(summary).toMatchObject({ updateAvailable: true, latestMatchingTag: '1.27.5-alpine', error: null });
     });
 
-    test('could not be checked when the registry does not say what the tag stands for', async () => {
+    test('keeps the comparison by number when the registry does not say what the tag stands for', async () => {
       const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:old', () => new Response(null, { status: 500 }));
-      expect(summary.updateAvailable).toBeNull();
-      expect(summary.error).toContain('failed to read the digest for owner/web:1.27-alpine');
+      expect(summary).toMatchObject({ updateAvailable: true, latestMatchingTag: '1.27.5-alpine', error: null });
     });
 
     test.each([

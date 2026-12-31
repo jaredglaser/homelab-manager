@@ -614,7 +614,7 @@ export async function getImageUpdateInfo(opts: {
 }
 
 export async function checkImageUpdates(opts: {
-  data: { stack: string; host: string; image?: string };
+  data: { stack: string; host: string; image?: string; beforeUpdate?: boolean };
 }): Promise<ManualCheckResult> {
   const all = [...new Set(imagesFromCompose(opts.data.stack))];
   const target = opts.data.image === undefined ? all : all.filter((image) => image === opts.data.image);

@@ -345,6 +345,20 @@ describe('ImageUpdateDialog', () => {
     );
   });
 
+  it('opens the release notes of a newer version that the tag does not move to', async () => {
+    const release = (tagName: string, body: string) => ({ tagName, name: null, publishedAt: null, url: null, body, prerelease: false });
+    mockGetImageChangelog.mockImplementation(async () => changelogResult({
+      releases: [release('v3.1.0-rc.1', 'candidate notes'), release('v3.0.0', 'newer notes'), release('v2.9.4', 'own notes')],
+    }));
+    renderDialog({
+      container: { ...container, image: 'example-org/mock-app:2-alpine' },
+      summary: { ...summary, image: 'example-org/mock-app:2-alpine', currentTag: '2-alpine', updateAvailable: false, latestOverallTag: '3.0.0-alpine' },
+    });
+    expect(await screen.findByText('newer notes')).toBeDefined();
+    expect(screen.queryByText('candidate notes')).toBeNull();
+    expect(screen.queryByText('own notes')).toBeNull();
+  });
+
   it('shows only the update for the tag when both exist', async () => {
     renderDialog({ summary: { ...summary, latestOverallTag: '3.0.0' } });
     await screen.findByText('v2.9.4');
