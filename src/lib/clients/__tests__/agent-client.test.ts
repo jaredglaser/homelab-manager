@@ -1585,6 +1585,38 @@ describe('AgentClient', () => {
         }
       });
 
+      const refuseToken = async () => agentResponse('Unauthorized', { status: 401 });
+
+      it('sends every call once more with a new token when the agent refuses the first one', async () => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockReset();
+          for (const token of ['expired', 'new']) signer.mockResolvedValueOnce(token);
+          fetchMock.mockImplementationOnce(refuseToken);
+          await failureOf(reply, async () => agentResponse('{}', { status: 409 }));
+
+          const sent = fetchMock.mock.calls.map(([, init]) => (init as { headers: Record<string, string> }).headers.Authorization);
+          expect([name, sent]).toEqual([name, ['Bearer expired', 'Bearer new']]);
+        }
+      });
+
+      it('fails every call after the second refused token, without a wait', async () => {
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockClear();
+
+          expect([name, await failureOf(reply, refuseToken)]).toMatchObject([name, { message: 'Agent returned 401: Unauthorized', statusCode: 401 }]);
+          expect(fetchMock).toHaveBeenCalledTimes(2);
+        }
+        expect(timers.delays).toEqual([]);
+      });
+
+      it('sends a call once when a 401 did not come from the agent', async () => {
+        for (const { reply } of Object.values(CALLS)) {
+          fetchMock.mockClear();
+          await failureOf(reply, async () => new Response('Unauthorized', { status: 401 }));
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+        }
+      });
+
       it.each([502, 503, 504])('says that a compose action may have run when the agent answers %i off its contract', async (status) => {
         expect(await failureOf(() => client.teardown('plex'), async () => agentResponse('{"status":"fail', { status })))
           .toMatchObject({ message: UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, statusCode: status });

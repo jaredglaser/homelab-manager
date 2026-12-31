@@ -102,7 +102,8 @@ export type StackControlRequest =
  *
  * A read is retried up to 3 total attempts with exponential backoff (1s, 2s) after a network error
  * or a 502, 503 or 504. An action is retried only when no connection was made, because it may have
- * run in every other case. Nothing is retried after a timeout or a reply that is off its contract.
+ * run in every other case. A request whose token the agent refused is sent once more with a new one.
+ * Nothing is retried after a timeout or a reply that is off its contract.
  */
 export class AgentClient {
   private readonly agentUrl: string;
@@ -219,7 +220,13 @@ export class AgentClient {
   private async request<T>(path: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     const MAX_RETRIES = 2; // maxAttempts - 1
     const url = `${this.agentUrl}${path}`;
-    return retry(() => this.attempt(url, contract, init, timeoutMs, failedRunContract), {
+    const attempt = () => this.attempt(url, contract, init, timeoutMs, failedRunContract);
+    // A token can expire while a slow connection is still being made. The agent checks it before it runs anything, so sending an action again is safe.
+    const attemptWithValidToken = () => attempt().catch((err: unknown) => {
+      if (isRefusedToken(err)) return attempt();
+      throw err;
+    });
+    return retry(attemptWithValidToken, {
       maxAttempts: MAX_RETRIES + 1,
       baseMs: 1000,
       maxExponent: 2,
@@ -301,6 +308,10 @@ function acceptReply<T>(reply: AgentReply<T>, response: Response, init: RequestI
     url,
     reply.timedOut,
   );
+}
+
+function isRefusedToken(err: unknown): boolean {
+  return err instanceof AgentClientError && err.statusCode === 401 && err.code === undefined;
 }
 
 function safeHost(agentUrl: string): string {
