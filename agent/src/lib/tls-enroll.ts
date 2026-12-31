@@ -3,7 +3,7 @@ import { verifyPayloadSignature } from './jwt-auth';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { accessSync, chmodSync, constants, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentErrorBody, TlsFailureCode } from '../types';
+import type { AgentErrorBody, AgentTlsChallengeResponse, AgentTlsEnrollResponse, TlsFailureCode } from '../types';
 
 export const TLS_DIR_NAME = 'hlm-agent-tls';
 
@@ -203,7 +203,7 @@ function recordUsedNonce(nonce: string, now = Date.now()): boolean {
 }
 
 export function handleTlsChallenge(tlsConfigured: boolean): Response {
-  return Response.json({ ...issueChallenge(), tlsConfigured });
+  return Response.json({ ...issueChallenge(), tlsConfigured } satisfies AgentTlsChallengeResponse);
 }
 
 /** Both sides build this from the same three inputs, and each pins the exact string in a test so the two cannot drift. */
@@ -409,7 +409,7 @@ async function enroll(request: Request, options: TlsEnrollOptions): Promise<Resp
       console.error('Scheduling the post-enrollment self-restart failed:', err);
     }
   }
-  return Response.json({ certPem, selfRestartScheduled });
+  return Response.json({ certPem, selfRestartScheduled } satisfies AgentTlsEnrollResponse);
 }
 
 function removeQuietly(path: string): void {

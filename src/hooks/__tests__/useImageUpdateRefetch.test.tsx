@@ -23,9 +23,9 @@ mockModule<typeof import('sonner')>('sonner', (real) => {
   };
 });
 
-import { useImageUpdateAlerts } from '../useImageUpdateAlerts';
+import { useImageUpdateRefetch } from '../useImageUpdateRefetch';
 
-describe('useImageUpdateAlerts', () => {
+describe('useImageUpdateRefetch', () => {
   let client: QueryClient;
   let invalidateSpy: ReturnType<typeof spyOn<QueryClient, 'invalidateQueries'>>;
 
@@ -35,7 +35,7 @@ describe('useImageUpdateAlerts', () => {
     invalidateSpy = spyOn(client, 'invalidateQueries').mockResolvedValue(undefined);
     const wrapper = ({ children }: { children: React.ReactNode }) =>
       React.createElement(QueryClientProvider, { client }, children);
-    renderHook(() => useImageUpdateAlerts(), { wrapper });
+    renderHook(() => useImageUpdateRefetch(), { wrapper });
     muxState.onData!({ type: 'updates_changed', stack: 'web', host: 'host1', image: 'redis:7', update_available: true });
   });
 

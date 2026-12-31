@@ -17,10 +17,10 @@ import type {
 import type { DeployAction, DeployRecord, DeployRequest, DeployStatus } from '@/lib/deploy/types';
 import { missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { AgentClient, StackControlRequest } from '@/lib/clients/agent-client';
+import { AgentClientError, type AgentClient, type StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
-import type { RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
+import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
 import { readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
 import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
@@ -48,7 +48,7 @@ export type { DeleteStackDeps, DeleteStackResult } from '@/lib/stacks/delete-sta
 /** The scan is a GET, and the production server drops one after 10 to 12 seconds, taking every host's results with it. */
 const DRIFT_SCAN_TIMEOUT_MS = 8000;
 export const DRIFT_SCAN_NO_ANSWER_MESSAGE =
-  `No answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds. Check that the agent on this host is running, then press Refresh.`;
+  'The agent did not answer in time. Check that its container is running on the host, then press Refresh.';
 
 const SYSTEM_AUTHOR = { name: 'homelab-manager', email: 'homelab-manager@localhost' };
 
@@ -577,10 +577,15 @@ async function loadDriftScanInputs(): Promise<DriftScanInputs> {
   return { repoStacks, hosts, latestDeploys, currentHeadSha };
 }
 
+function driftScanFailureMessage(err: unknown): string {
+  if (err instanceof AgentClientError && err.wasUnreachable) return DRIFT_HOST_UNREACHABLE_MESSAGE;
+  return err instanceof Error ? err.message : String(err);
+}
+
 async function getStackInventoryBefore(deadline: AbortSignal, host: string): ReturnType<AgentClient['getStackInventory']> {
   deadline.throwIfAborted();
   const expired = new Promise<never>((_resolve, reject) => {
-    deadline.addEventListener('abort', () => reject(deadline.reason as Error), { once: true });
+    deadline.addEventListener('abort', () => reject(new Error('drift scan deadline passed')), { once: true });
   });
   const inventory = getAgentClientForHost(host).then((agent) => agent.getStackInventory(deadline));
   return await Promise.race([inventory, expired]);
@@ -597,7 +602,7 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
 
   const dockerHosts = hosts
     .filter((host) => host.capabilities.docker === true)
-    .map((host) => ({ name: host.name, dockerEnabled: true }));
+    .map((host) => ({ name: host.name, status: host.status, dockerEnabled: true }));
 
   const agentStacksByHost = new Map<string, AgentStackInventoryEntry[]>();
   const agentStackErrorsByHost = new Map<string, AgentStackInventoryError[]>();
@@ -613,18 +618,20 @@ export async function scanStackDrift(): Promise<StackDriftReport> {
   // Every path inside must report through scanErrors: an uncaught throw would
   // abort the other host scans and lose visibility on hosts that are reachable.
   await Promise.all(dockerHosts.map(async (host) => {
+    if (host.status === 'pending') {
+      scanErrors.push({ host: host.name, message: DRIFT_HOST_SETUP_UNFINISHED_MESSAGE });
+      return;
+    }
     try {
       const inventory = await getStackInventoryBefore(deadline, host.name);
       agentStacksByHost.set(host.name, inventory.stacks);
       if (inventory.errors.length > 0) agentStackErrorsByHost.set(host.name, inventory.errors);
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      const message = deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : reason;
       console.error(
         `[StackService] drift scan failed for host "${host.name}":`,
         deadline.aborted ? `no answer within ${DRIFT_SCAN_TIMEOUT_MS / 1000} seconds` : err,
       );
-      scanErrors.push({ host: host.name, message });
+      scanErrors.push({ host: host.name, message: deadline.aborted ? DRIFT_SCAN_NO_ANSWER_MESSAGE : driftScanFailureMessage(err) });
     }
   }));
 

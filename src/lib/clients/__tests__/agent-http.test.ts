@@ -1,6 +1,6 @@
 import { describe, it, expect, spyOn } from 'bun:test';
 import { join } from 'node:path';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, openAgentWebSocket, readBoundedBodyResult, servesUnverifiableCert, toPlainHttpUrl, type AgentTlsContext, AgentTlsPinMissingError } from '../agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, isNoConnectionError, isTlsHandshakeError, openAgentWebSocket, readBoundedBodyResult, servesUnverifiableCert, toPlainHttpUrl, type AgentTlsContext, AgentTlsPinMissingError } from '../agent-http';
 
 const PROBE_PATH = join(import.meta.dir, '../../test/agent-http-loopback-probe.ts');
 
@@ -121,6 +121,33 @@ describe('isMissingPinError', () => {
     expect(isMissingPinError(new Error('No pinned TLS certificate for this HTTPS agent URL'))).toBe(false);
     expect(isMissingPinError(new Error('ECONNREFUSED'))).toBe(false);
     expect(isMissingPinError('No pinned TLS certificate')).toBe(false);
+  });
+});
+
+describe('the code of a failed fetch', () => {
+  const underBun = (code: string) => Object.assign(new TypeError('x'), { code });
+  const underNode = (code: string, syscall?: string) => new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code, syscall }) });
+
+  it.each([
+    ['CERT_HAS_EXPIRED', isCertificateRejectionError],
+    ['EPROTO', isTlsHandshakeError],
+    ['ECONNREFUSED', isNoConnectionError],
+    ['ETIMEDOUT', isNoConnectionError],
+  ])('reads %s off the error and off its cause', (code, check) => {
+    expect(check(underBun(code))).toBe(true);
+    expect(check(underNode(code))).toBe(true);
+    expect(check(underNode('ECONNRESET'))).toBe(false);
+  });
+
+  it('knows the codes only Node gives', () => {
+    expect(isTlsHandshakeError(underNode('ERR_SSL_WRONG_VERSION_NUMBER'))).toBe(true);
+    expect(isNoConnectionError(underNode('UND_ERR_CONNECT_TIMEOUT'))).toBe(true);
+  });
+
+  it('tells a connect that timed out from an open connection that died', () => {
+    expect(isNoConnectionError(underNode('ETIMEDOUT', 'connect'))).toBe(true);
+    expect(isNoConnectionError(underNode('ETIMEDOUT', 'read'))).toBe(false);
+    expect(isNoConnectionError(underNode('ETIMEDOUT', 'write'))).toBe(false);
   });
 });
 

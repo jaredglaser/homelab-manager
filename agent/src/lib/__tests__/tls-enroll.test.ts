@@ -20,6 +20,7 @@ import {
 } from '../tls-enroll';
 import { AUTH_BYPASS_PATHS, authenticateRequest } from '../../middleware';
 import { loadTrustedPublicKey } from '../jwt-auth';
+import { zAgentErrorBody, zAgentTlsChallengeResponse, zAgentTlsEnrollResponse } from '../../types';
 
 interface SpawnCall {
   command: string;
@@ -162,15 +163,13 @@ describe('tls-enroll', () => {
   describe('handleTlsChallenge', () => {
     it('issues a nonce with a future expiry', async () => {
       const response = handleTlsChallenge(true);
-      const body = (await response.json()) as { nonce: string; expiresAt: number };
-      expect(typeof body.nonce).toBe('string');
-      expect(body.nonce.length).toBeGreaterThan(0);
+      const body = zAgentTlsChallengeResponse.parse(await response.json());
       expect(body.expiresAt).toBeGreaterThan(Date.now());
     });
 
     it('reports whether this agent can serve TLS at all', async () => {
-      expect(((await handleTlsChallenge(true).json()) as { tlsConfigured: boolean }).tlsConfigured).toBe(true);
-      expect(((await handleTlsChallenge(false).json()) as { tlsConfigured: boolean }).tlsConfigured).toBe(false);
+      expect(zAgentTlsChallengeResponse.parse(await handleTlsChallenge(true).json()).tlsConfigured).toBe(true);
+      expect(zAgentTlsChallengeResponse.parse(await handleTlsChallenge(false).json()).tlsConfigured).toBe(false);
     });
   });
 
@@ -184,7 +183,7 @@ describe('tls-enroll', () => {
           enrollOptions(dir, { spawnFn }),
         );
         expect(response.status).toBe(200);
-        const body = (await response.json()) as { certPem: string };
+        const body = zAgentTlsEnrollResponse.parse(await response.json());
         expect(body.certPem).toBe(CERT_PEM);
 
         expect(calls[0].command).toBe('openssl');
@@ -224,7 +223,7 @@ describe('tls-enroll', () => {
           }),
         );
         expect(response.status).toBe(200);
-        const body = (await response.json()) as { certPem: string; selfRestartScheduled: boolean };
+        const body = zAgentTlsEnrollResponse.parse(await response.json());
         expect(body.certPem).toBe(CERT_PEM);
         expect(body.selfRestartScheduled).toBe(true);
         // Scheduled only after the cert and key are in place.
@@ -243,7 +242,7 @@ describe('tls-enroll', () => {
         const { spawnFn } = fakeSpawn([{ stdout: KEY_PEM }, { stdout: CERT_PEM }]);
         const response = await handleTlsEnroll(await enrollRequestFor(['myhost.lan']), enrollOptions(dir, { spawnFn }));
         expect(response.status).toBe(200);
-        const body = (await response.json()) as { selfRestartScheduled: boolean };
+        const body = zAgentTlsEnrollResponse.parse(await response.json());
         expect(body.selfRestartScheduled).toBe(false);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -285,7 +284,7 @@ describe('tls-enroll', () => {
           }),
         );
         expect(response.status).toBe(200);
-        const body = (await response.json()) as { certPem: string; selfRestartScheduled: boolean };
+        const body = zAgentTlsEnrollResponse.parse(await response.json());
         expect(body.certPem).toBe(CERT_PEM);
         expect(body.selfRestartScheduled).toBe(false);
       } finally {
@@ -307,7 +306,7 @@ describe('tls-enroll', () => {
           enrollOptions(dir),
         );
         expect(response.status).toBe(200);
-        const body = (await response.json()) as { certPem: string };
+        const body = zAgentTlsEnrollResponse.parse(await response.json());
         expect(body.certPem).toContain('BEGIN CERTIFICATE');
         expect(body.certPem).toContain('END CERTIFICATE');
         expect(statSync(join(dir, 'hlm-agent-tls', 'key.pem')).mode & 0o777).toBe(0o600);
@@ -332,7 +331,7 @@ describe('tls-enroll', () => {
         const { spawnFn } = fakeSpawn([{ stderr: 'keygen broke', exitCode: 1 }]);
         const response = await handleTlsEnroll(await enrollRequestFor(['myhost.lan']), enrollOptions(dir, { spawnFn }));
         expect(response.status).toBe(500);
-        const body = (await response.json()) as { error: string; code: string };
+        const body = zAgentErrorBody.parse(await response.json());
       expect(body.code).toBe('key_generation_failed');
         expect(body.error).toContain('Could not generate the TLS private key');
         expect(existsSync(join(dir, 'hlm-agent-tls'))).toBe(false);
@@ -346,7 +345,7 @@ describe('tls-enroll', () => {
       const response = await handleTlsEnroll(enrollRequest({ sans: ['../escape'] }), enrollOptions('/tmp', { spawnFn }));
       expect(response.status).toBe(400);
       expect(calls).toHaveLength(0);
-      const body = (await response.json()) as { error: string; code: string };
+      const body = zAgentErrorBody.parse(await response.json());
       expect(body.code).toBe('invalid_request');
       expect(body.error).toContain('Invalid SAN');
     });
@@ -364,7 +363,7 @@ describe('tls-enroll', () => {
         const { spawnFn } = fakeSpawn([{ stdout: KEY_PEM }, { stderr: 'signing broke', exitCode: 1 }]);
         const response = await handleTlsEnroll(await enrollRequestFor(['myhost.lan']), enrollOptions(dir, { spawnFn }));
         expect(response.status).toBe(500);
-        const body = (await response.json()) as { error: string; code: string };
+        const body = zAgentErrorBody.parse(await response.json());
       expect(body.code).toBe('cert_sign_failed');
         expect(body.error).toContain('TLS certificate signing failed');
         expect(readFileSync(join(tlsDir, 'key.pem'), 'utf8')).toBe(previousKey);
@@ -415,7 +414,7 @@ describe('tls-enroll', () => {
         enrollOptions('/tmp', { tlsConfigured: false }),
       );
       expect(response.status).toBe(409);
-      const json = (await response.json()) as { error: string; code: string };
+      const json = zAgentErrorBody.parse(await response.json());
       expect(json.code).toBe('not_configured_for_tls');
       expect(json.error).toContain('no TLS configured');
     });
@@ -429,7 +428,7 @@ describe('tls-enroll', () => {
         enrollOptions('/tmp'),
       );
       expect(blank.status).toBe(400);
-      const body = (await blank.json()) as { error: string; code: string };
+      const body = zAgentErrorBody.parse(await blank.json());
       expect(body.code).toBe('invalid_request');
       expect(body.error).toContain('nonce');
     });
@@ -440,7 +439,7 @@ describe('tls-enroll', () => {
         enrollOptions('/tmp'),
       );
       expect(response.status).toBe(401);
-      const body = (await response.json()) as { error: string; code: string };
+      const body = zAgentErrorBody.parse(await response.json());
       expect(body.code).toBe('signature_invalid');
       expect(body.error).toContain('does not verify');
     });
@@ -464,7 +463,7 @@ describe('tls-enroll', () => {
         enrollOptions('/tmp'),
       );
       expect(response.status).toBe(401);
-      const body = (await response.json()) as { error: string; code: string };
+      const body = zAgentErrorBody.parse(await response.json());
       expect(body.code).toBe('challenge_expired');
       expect(body.error).toContain('unknown or has expired');
     });
@@ -492,7 +491,7 @@ describe('tls-enroll', () => {
 
         const replay = await handleTlsEnroll(enrollRequest(body), enrollOptions(dir, { spawnFn }));
         expect(replay.status).toBe(401);
-        const replayBody = (await replay.json()) as { error: string; code: string };
+        const replayBody = zAgentErrorBody.parse(await replay.json());
         expect(replayBody.code).toBe('challenge_reused');
         expect(replayBody.error).toContain('already been used');
       } finally {
