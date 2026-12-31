@@ -56,8 +56,7 @@ export function isNotFromRegistry({ RepoDigests, Descriptor, Identity }: ImageOr
  * container event would otherwise cost an extra Docker call. The cache is keyed
  * by the image ID (immutable per pull), never by the tag ref: a re-pulled
  * `latest` keeps its ref while the digest changes. A failed inspect is not
- * cached so the next event retries. `NOT_FROM_REGISTRY` can end while the ID
- * stays, so pull and push events read those images again.
+ * cached so the next event retries.
  */
 const imageDigestCache = new Map<string, string | null>();
 let pullsAndPushes = 0;
@@ -437,7 +436,7 @@ async function handleDockerEvent(event: DockerEventMessage): Promise<void> {
  * that container with null timestamps/exit code, don't fail the whole init.
  */
 async function listAndEnrichContainers(docker: Dockerode): Promise<MinimalContainerInfo[]> {
-  // A pull or push can give these images a digest, and goes unseen while no event stream is open.
+  // Images without a digest are read again. One of them may have been pulled or pushed while no event stream was open.
   for (const [imageId, digest] of imageDigestCache) if (!digest) imageDigestCache.delete(imageId);
   const listed = (await docker.listContainers({ all: true })).filter((c) => !isHiddenContainer(c.Labels));
   const enriched = await Promise.all(
