@@ -61,8 +61,7 @@ function start() {
       return promise;
     },
   };
-  const pauses: number[] = [];
-  return { tries, log, pauses, done: downloadImages(io, PULL, async (ms) => { pauses.push(ms); }) };
+  return { tries, log, done: downloadImages(io, PULL) };
 }
 
 const STUCK = 'stderr: The download of big:1 stopped moving and a restart did not help, so the deploy was ended. Your containers were not changed. Deploy again to try again.';
@@ -179,16 +178,16 @@ describe('a broken connection', () => {
     expect(log.at(-1)).toBe(`stderr: ${EOF}`);
   });
 
-  test('ends the download after five more tries that start over and get no further', async () => {
+  test('ends the download after ten more tries that start over and get no further', async () => {
     const { tries, log, done } = start();
-    for (let attempt = 0; attempt <= 6; attempt++) {
+    for (let attempt = 0; attempt <= 11; attempt++) {
       tries[attempt].bytes(0);
       tries[attempt].bytes(30);
       tries[attempt].end(1, EOF);
       await settle();
     }
     expect(await done).toMatchObject({ exitCode: 1 });
-    expect(tries).toHaveLength(7);
+    expect(tries).toHaveLength(12);
     expect(log.at(-1)).toBe(`stderr: ${EOF}`);
   });
 
@@ -219,19 +218,17 @@ describe('a broken connection', () => {
 });
 
 describe('a download whose layers Docker hides', () => {
-  const NO_PROGRESS = 'stdout: Docker shows no progress for this download. Starting it again where it stopped.';
-  const FROM_ZERO = 'stdout: Docker still shows no progress. Starting the download from zero.';
-
-  test('is started again every two minutes until it is done', async () => {
-    const { tries, log, pauses, done } = start();
-    for (let i = 0; i < 5; i++) {
+  test('is started again every two minutes, however long it takes', async () => {
+    const { tries, log, done } = start();
+    for (let i = 0; i < 40; i++) {
       tries[i].hidden();
       await wait(STANDSTILL_MS + 5_000);
     }
-    tries[5].end(0);
+    tries[40].end(0);
     expect(await done).toMatchObject({ exitCode: 0 });
-    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual(Array<string>(5).fill(NO_PROGRESS));
-    expect(pauses).toEqual([]);
+    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual([
+      'stdout: Docker shows no progress for this download. It is started again every 2 minutes and goes on where it was.',
+    ]);
   });
 
   test('does not wait for another download that is started again and again without getting data', async () => {
@@ -275,23 +272,15 @@ describe('a download whose layers Docker hides', () => {
     await done;
   });
 
-  test('starts from zero after five tries, and ends when that shows nothing five more times', async () => {
-    const { tries, log, pauses, done } = start();
-    for (let i = 0; i < 6; i++) {
-      tries[i].hidden();
-      tries[i].end(1, EOF);
-      await settle();
-    }
-    expect(pauses).toEqual([10_000]);
-    expect(log).toEqual([...Array<string>(5).fill(NO_PROGRESS), FROM_ZERO]);
-
-    for (let i = 6; i < 12; i++) {
+  test('ends when its connection breaks more than ten times in a row', async () => {
+    const { tries, log, done } = start();
+    for (let i = 0; i < 11; i++) {
       tries[i].hidden();
       tries[i].end(1, EOF);
       await settle();
     }
     expect(await done).toMatchObject({ exitCode: 1 });
-    expect(pauses).toEqual([10_000]);
+    expect(log.at(-1)).toBe(`stderr: ${EOF}`);
   });
 
   test.each([

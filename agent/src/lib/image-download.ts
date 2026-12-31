@@ -5,10 +5,8 @@ import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from './compose-run';
 export const STANDSTILL_MS = 120_000;
 const CHECK_EVERY_MS = 5_000;
 
-/** Tries in a row that get no new data, or that Docker shows nothing about. With two minutes for each, a download goes on for ten minutes while Docker hides it. */
-const MAX_TRIES_IN_VAIN = 5;
-/** Docker deletes the unfinished layers and the attestation of a download a few seconds after it ended. */
-const FORGET_DOWNLOAD_MS = 10_000;
+/** Broken connections in a row that did not get the download any further. */
+const MAX_BROKEN_IN_VAIN = 10;
 
 const NO_CONNECTION = /dial tcp/i;
 const BROKEN_CONNECTION = /blobs\/.*timeout awaiting response headers|unexpected EOF|short read|connection reset|broken pipe|i\/o timeout|TLS handshake timeout|Client\.Timeout|http2:/i;
@@ -49,20 +47,15 @@ function stuckMessage(image: string): string {
 /**
  * Runs `docker compose pull` with no limit on how long it takes. A try that stands still for two minutes is ended.
  * Another try follows the first standstill, every standstill or broken connection of a try that got further than the
- * ones before it, and up to five broken connections in a row that got any data. A try that was still waiting for its turn is also repeated, because the socket proxy cuts a connection
- * that stays silent for ten minutes.
+ * ones before it, and up to ten broken connections in a row that may have got data. A try that was still waiting for its
+ * turn is also repeated, because the socket proxy cuts a connection that stays silent for ten minutes.
  *
- * While Docker hides the layers, nobody can tell a frozen download from one that moves. Starting it again fixes a frozen
- * one and costs nothing otherwise, because Docker goes on where it was. After five such tries the download starts from
- * zero, once, where Docker shows the layers again and the rules above hold.
+ * While Docker hides the layers, nobody can tell a frozen download from one that moves, so such a try is never the reason
+ * to give up. Starting it again fixes a frozen one and costs nothing otherwise, because Docker goes on where it was.
  */
-export async function downloadImages(
-  io: ComposeFlowIO,
-  pull: ProcessSpec,
-  pause: (ms: number) => Promise<unknown> = Bun.sleep,
-): Promise<ProcessOutcome> {
-  let triesInVain = 0;
-  let startedFromZero = false;
+export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
+  let brokenInVain = 0;
+  let saidHidden = false;
   const reached = new Map<string, number>();
   for (let attempt = 1; ; attempt++) {
     const download = new Download();
@@ -83,24 +76,13 @@ export async function downloadImages(
     const failed = outcome.exitCode !== 0 && !outcome.readError;
     const stuck = failed ? download.stuckImage : null;
     const broken = failed && stuck === null && BROKEN_CONNECTION.test(progress.error) && !NO_CONNECTION.test(progress.error);
+    const hidden = progress.hidesLayers();
     const gotData = progress.gotFurther(new Map());
     const further = progress.gotFurther(reached);
-    if (further) {
-      triesInVain = 0;
-      startedFromZero = false;
-    } else {
-      triesInVain++;
-    }
-
-    if ((stuck !== null || broken) && !further && progress.hidesLayers() && !(startedFromZero && triesInVain > MAX_TRIES_IN_VAIN)) {
-      if (triesInVain <= MAX_TRIES_IN_VAIN) {
-        io.log('Docker shows no progress for this download. Starting it again where it stopped.');
-        continue;
-      }
-      io.log('Docker still shows no progress. Starting the download from zero.');
-      startedFromZero = true;
-      triesInVain = 0;
-      await pause(FORGET_DOWNLOAD_MS);
+    if (stuck !== null && hidden && !further) {
+      if (!saidHidden) io.log('Docker shows no progress for this download. It is started again every 2 minutes and goes on where it was.');
+      saidHidden = true;
+      brokenInVain = 0;
       continue;
     }
     if (stuck !== null && (further || attempt === 1)) {
@@ -108,8 +90,9 @@ export async function downloadImages(
       continue;
     }
     // A try can get data and still not get further, because Docker sometimes deletes the unfinished layers before the next try and starts them from zero.
-    if (broken && (further || download.waitsForTurn || (gotData && triesInVain <= MAX_TRIES_IN_VAIN))) {
-      // No pause, because a pause makes sure that Docker deletes them.
+    brokenInVain = further ? 0 : brokenInVain + 1;
+    if (broken && (further || download.waitsForTurn || ((gotData || hidden) && brokenInVain <= MAX_BROKEN_IN_VAIN))) {
+      // No pause, because Docker then deletes them more often.
       io.log(`The connection broke during the download (${progress.error.split('\n')[0]}). Trying again.`);
       continue;
     }
