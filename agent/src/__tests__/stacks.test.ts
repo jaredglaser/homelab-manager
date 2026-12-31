@@ -11,13 +11,13 @@ import {
   handleGetStackCompose,
   parseContainerNames,
 } from '../routes/stacks';
-import { KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
+import { DRAIN_GRACE_MS, KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
 import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
 import { IMAGE_BUILD_REFUSED } from '../types/protocol';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { finishedProcess, withComposeReads } from '../lib/test/fake-process';
+import { ControlledProcess, finishedProcess, withComposeReads } from '../lib/test/fake-process';
 import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
@@ -2028,12 +2028,11 @@ describe('a stack that needs an image build', () => {
     const images: Record<string, object> = { ...PRESENT };
     const spawn = (opts: { cmd: string[] }) => {
       cmds.push(opts.cmd.filter((part) => !part.includes('/')).slice(1).join(' ').replace('compose -f ', ''));
-      const service = opts.cmd.at(-1) ?? '';
-      if (!opts.cmd.includes('pull') || !(service in services)) return finishedProcess();
-      const image = String(Reflect.get(services[service], 'image'));
-      if (!pullable.includes(image)) return finishedProcess({ stderr: [`pull of ${image} denied\n`], exitCode: 1 });
-      images[image] = {};
-      return finishedProcess({ stderr: [`${image} Pulled\n`] });
+      if (!opts.cmd.includes('pull')) return finishedProcess();
+      const wanted = opts.cmd.slice(opts.cmd.indexOf('--') + 1).map((name) => String(Reflect.get(services[name] ?? {}, 'image')));
+      const denied = wanted.filter((image) => !pullable.includes(image));
+      for (const image of wanted) if (pullable.includes(image)) images[image] = {};
+      return finishedProcess({ stderr: denied.map((image) => `pull of ${image} denied\n`), exitCode: denied.length });
     };
     const body = { stack: 'app', composeContent, forceRecreate: action === 'recreate', scope: 'stack' };
     const request = new Request('http://localhost/stacks/x', { method: 'POST', body: JSON.stringify(body) });
@@ -2064,12 +2063,60 @@ describe('a stack that needs an image build', () => {
 
   test.each([
     ['its named image is on the host', { shop: { image: 'here:1', build: {} } }, ['up -d --no-build --remove-orphans']],
+    ['it runs no container (scale)', { shop: { build: {}, scale: 0 } }, ['up -d --no-build --remove-orphans']],
+    ['it runs no container (replicas)', { shop: { build: {}, deploy: { replicas: 0 } } }, ['up -d --no-build --remove-orphans']],
     ['Compose built its image earlier', { built: { build: {} } }, ['up -d --no-build --remove-orphans']],
     ['its image can be downloaded', { shop: { image: 'public:1', build: {} } }, ['pull -- shop', 'up -d --no-build --remove-orphans']],
   ])('is no such stack when %s', async (_case, services, cmds) => {
     const result = await run('deploy', services, ['public:1']);
 
     expect(result).toMatchObject({ status: 200, body: { status: 'success' }, cmds });
+  });
+
+  test('downloads nothing when another service has to be built anyway', async () => {
+    const result = await run('deploy', { a: { image: 'public:1', build: {} }, b: { build: {} } }, ['public:1']);
+
+    expect(result.cmds).toEqual([]);
+    expect(result.body.stdout).toBe('Image app-b would have to be built.\n');
+  });
+
+  describe('downloads of the check', () => {
+    const services = { a: { image: 'public:1', build: {} }, b: { image: 'public:2', build: {} } };
+    const request = () => new Request('http://localhost/stacks/deploy', { method: 'POST', body: JSON.stringify({ stack: 'app', composeContent: 'services: {}' }) });
+
+    test('that take too long are reported as a timeout, not as a build', async () => {
+      const proc = new ControlledProcess();
+      proc.write('stderr', 'Image public:1 Pulling\n');
+      const cmds: string[] = [];
+      const spawn = (opts: { cmd: string[] }) => { cmds.push(opts.cmd.slice(4).join(' ')); return proc; };
+
+      const response = await handleStackDeploy(request(), TEST_STACKS_DIR, withComposeReads(spawn, { services }) as unknown as SpawnFn, 20);
+
+      expect(await response.json()).toMatchObject({ status: 'failed', stderr: 'Process timed out after 0.02s. Image public:1 Pulling' });
+      expect(cmds).toEqual(['pull -- a b']);
+    });
+
+    test('leave the start only what is left of the time limit', async () => {
+      const images: Record<string, object> = {};
+      const clock = spyOn(performance, 'now').mockReturnValue(0);
+      const limits: unknown[] = [];
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((_run: () => void, ms: number) => { limits.push(ms); return 1; }) as unknown as typeof setTimeout);
+      const spawn = (opts: { cmd: string[] }) => {
+        if (opts.cmd.includes('pull')) {
+          clock.mockReturnValue(100_500);
+          images['public:1'] = images['public:2'] = {};
+        }
+        return finishedProcess();
+      };
+      try {
+        const response = await handleStackDeploy(request(), TEST_STACKS_DIR, withComposeReads(spawn, { services, images }) as unknown as SpawnFn);
+        expect(response.status).toBe(200);
+      } finally {
+        timers.mockRestore();
+        clock.mockRestore();
+      }
+      expect(limits.filter((ms) => ms !== READ_TIMEOUT_MS && ms !== DRAIN_GRACE_MS)).toEqual([300_000, 199_000]);
+    });
   });
 
   test('starting one service asks Compose only about that service', async () => {

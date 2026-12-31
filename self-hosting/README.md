@@ -440,6 +440,7 @@ An agent of 0.4.0 or older that tried to build an image left a container named `
 ```bash
 docker rm -f buildx_buildkit_default
 docker volume rm buildx_buildkit_default_state
+docker rmi moby/buildkit:buildx-stable-1
 ```
 
 | Variable | Default | Description |
