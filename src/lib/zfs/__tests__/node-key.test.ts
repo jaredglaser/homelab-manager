@@ -40,4 +40,11 @@ describe('generateEd25519KeyPair', () => {
   test('gives up rather than return a key nothing can read', () => {
     expect(() => generateEd25519KeyPair(() => TRUNCATED)).toThrow('ssh2 wrote 8 unreadable ed25519 keys in a row');
   });
+
+  test('makes a key under Node, which runs the server in `bun dev`', async () => {
+    const source = await Bun.file(new URL('../node-key.ts', import.meta.url)).text();
+    const script = `${new Bun.Transpiler({ loader: 'ts' }).transformSync(source)}\nconsole.log(generateEd25519KeyPair().publicKey);`;
+    const node = Bun.spawnSync(['node', '--input-type=module'], { stdin: Buffer.from(script), cwd: import.meta.dir });
+    expect(node.stdout.toString(), node.stderr.toString()).toStartWith('ssh-ed25519 ');
+  });
 });
