@@ -13,8 +13,8 @@ function toPageUser(user: AuthUser): PageUser {
 
 /**
  * Reloads the page when a different user signs in on it, or when its user can no longer save.
- * Returns true from that moment on. The caller must then stop showing the page's content, because
- * unsaved secrets and values already loaded may be hidden from the person who is signed in now.
+ * Returns true from that moment on. The caller must then stop showing the page's content, because it
+ * holds the previous user's unsaved changes and secrets that the new user may not be allowed to see.
  */
 export function useReloadForOtherUser(): boolean {
   const session = useSession()
