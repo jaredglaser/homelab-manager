@@ -26,7 +26,7 @@ describe('initServer', () => {
   let logged: Mock<typeof console.error>;
   beforeEach(() => {
     logged = spyOn(console, 'error').mockImplementation(() => undefined);
-    spies = [logged, spyOn(console, 'info').mockImplementation(() => undefined), spyOn(process, 'on').mockImplementation(() => process)];
+    spies = [logged, spyOn(console, 'info').mockImplementation(() => undefined)];
   });
   afterEach(() => {
     for (const spy of spies) spy.mockRestore();

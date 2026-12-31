@@ -43,7 +43,7 @@ src/                        # Web app + worker (TanStack Start SPA, Bun)
 │   ├── test/               # Test setup and helpers (deliberately outside __tests__/)
 │   ├── utils/              # Hierarchy builders, row converters, icon resolution
 │   ├── workers/            # Monaco/YAML web workers
-│   └── *.ts                # monaco-setup, query-client (singleton), server-init (startup/shutdown), stream-utils
+│   └── *.ts                # monaco-setup, query-client (singleton), server-init (startup), server-shutdown, stream-utils
 ├── worker/                 # Collector entry point, factory, dev seed; collectors/ per source
 ├── routes/                 # TanStack Router file routes; api/ holds health, auth, and git endpoints
 ├── types/                  # Domain types per source (docker, zfs, proxmox, settings, stacks)
