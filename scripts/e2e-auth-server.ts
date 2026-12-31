@@ -46,6 +46,7 @@ const commonEnv: Record<string, string> = {
   OIDC_ROLE_OPERATOR: 'homelab-operators',
   OIDC_ROLE_VIEWER: 'homelab-viewers',
   AUTH_DISABLED: 'false',
+  GIT_REPOS_DIR: path.resolve('e2e-build/repos'),
   SESSION_TTL_HOURS: String(LANE_SESSION_TTL_HOURS),
 };
 delete commonEnv.AUTH_ENABLED;

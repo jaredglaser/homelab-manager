@@ -1,10 +1,11 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
-import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+import { SESSION_QUERY_KEY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { FormProvider, useForm } from 'react-hook-form';
 import type { StackFormValues } from '@/components/stacks/stack-form';
+import { queryClient } from '@/lib/query-client';
 import { mockModule } from '@/lib/test/mock-module';
 import { setupUser } from '@/lib/test/user-event';
 
@@ -140,6 +141,19 @@ describe('VariablesPanel', () => {
 
     fireEvent.click(screen.getByLabelText('Hide all values'));
     expect(dbInput.type).toBe('password');
+  });
+
+  it('masks revealed values as soon as the sign-in ends, and keeps them masked after the next one', async () => {
+    await renderPanel();
+    fireEvent.click(await screen.findByLabelText('Reveal all values'));
+    const input = screen.getByLabelText<HTMLInputElement>('DB_URL value');
+    expect(input.type).toBe('text');
+
+    act(() => { queryClient.setQueryData(SESSION_QUERY_KEY, null); });
+    await waitFor(() => expect(input.type).toBe('password'));
+    act(() => { seedSession('admin'); });
+    expect(await screen.findByLabelText('Reveal all values')).toBeDefined();
+    expect(input.type).toBe('password');
   });
 
   it('shows a viewer Save changes disabled with the role reason on an edited field, and a click writes nothing', async () => {

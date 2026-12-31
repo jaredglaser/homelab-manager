@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Eye, EyeOff, Key, Save } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getStackVariableValues, setVariableValue, ensureVariablesExist } from '@/data/stacks/functions';
+import { useSession } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/toastAtom';
 import VariableRow from '@/components/stacks/VariableRow';
 import { secretFieldName, type StackFormValues } from '@/components/stacks/stack-form';
@@ -32,6 +33,9 @@ export default function VariablesPanel({ stackName, composeVariables, envNames }
   const form = useFormContext<StackFormValues>();
   const usedNames = useMemo(() => new Set(envNames), [envNames]);
   const [revealed, setRevealed] = useState(false);
+  const { status } = useSession();
+  // The panel stays on screen behind the sign-in dialog, where anyone passing by could read the values.
+  if (revealed && (status === 'signed-out' || status === 'failed')) setRevealed(false);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: [VARIABLE_VALUES_QUERY_KEY, stackName],

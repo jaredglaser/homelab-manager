@@ -1,7 +1,11 @@
 import type { Pool } from 'pg';
-import type { AuthUser } from '@/lib/auth/types';
+import type { AuthUser, Role } from '@/lib/auth/types';
 import { ROLE_VALUES } from '@/lib/auth/types';
+import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import { parseRowEnum } from '@/lib/database/repositories/row-enum';
+
+/** Sent by triggers when a session is deleted or gets another end time, and when a user's role changes. */
+export const SESSION_NOTIFY_CHANNEL = 'session_change';
 
 export interface CreateSessionInput {
   id: string;
@@ -10,6 +14,12 @@ export interface CreateSessionInput {
   ipAddress: string | null;
   userAgent: string | null;
   expiresAt: Date;
+}
+
+export interface ActiveSession {
+  /** Time left when the session was read, as the database measured it. */
+  remainingMs: number;
+  role: Role;
 }
 
 export interface SessionRow {
@@ -33,10 +43,21 @@ interface SessionQueryRow {
 }
 
 interface SessionWithUserQueryRow extends SessionQueryRow {
+  remaining_ms: number;
   u_id: number;
   email: string;
   name: string | null;
   role: string;
+}
+
+interface ActiveSessionQueryRow {
+  id: string;
+  remaining_ms: number;
+  role: string;
+}
+
+interface DeletedSessionQueryRow {
+  encrypted_oidc: string | null;
 }
 
 interface SessionListQueryRow extends SessionQueryRow {
@@ -67,9 +88,10 @@ export class SessionRepository {
     );
   }
 
-  async findById(hashedId: string): Promise<{ session: SessionRow; user: AuthUser } | null> {
+  async findById(hashedId: string): Promise<{ session: SessionRow; remainingMs: number; user: AuthUser } | null> {
     const result = await this.pool.query<SessionWithUserQueryRow>(
       `SELECT s.id, s.user_id, s.encrypted_oidc, s.ip_address, s.user_agent, s.expires_at, s.created_at,
+              (EXTRACT(EPOCH FROM s.expires_at - now()) * 1000)::float8 AS remaining_ms,
               u.id as u_id, u.email, u.name, u.role
        FROM sessions s
        JOIN users u ON s.user_id = u.id
@@ -80,6 +102,7 @@ export class SessionRepository {
     const row = result.rows[0];
     return {
       session: rowToSession(row),
+      remainingMs: row.remaining_ms,
       user: {
         id: row.u_id,
         email: row.email,
@@ -87,6 +110,21 @@ export class SessionRepository {
         role: parseRowEnum('users.role', row.role, ROLE_VALUES),
       },
     };
+  }
+
+  /** Returns a map from session id to session. It leaves out every id whose session has ended. */
+  async findActive(hashedIds: string[]): Promise<Map<string, ActiveSession>> {
+    const rows = await queryWithTimeLimit(this.pool, async (client) => (await client.query<ActiveSessionQueryRow>(
+      `SELECT s.id, (EXTRACT(EPOCH FROM s.expires_at - now()) * 1000)::float8 AS remaining_ms, u.role
+       FROM sessions s
+       JOIN users u ON s.user_id = u.id
+       WHERE s.id = ANY($1) AND s.expires_at > now()`,
+      [hashedIds]
+    )).rows);
+    return new Map(rows.map((row) => [
+      row.id,
+      { remainingMs: row.remaining_ms, role: parseRowEnum('users.role', row.role, ROLE_VALUES) },
+    ]));
   }
 
   async findByUserId(userId: number): Promise<SessionRow[]> {
@@ -97,8 +135,19 @@ export class SessionRepository {
     return result.rows.map(rowToSession);
   }
 
-  async deleteById(id: string): Promise<void> {
-    await this.pool.query('DELETE FROM sessions WHERE id = $1', [id]);
+  /** Returns the deleted session's encrypted OIDC tokens, or null if it had none or did not exist. */
+  async deleteById(id: string): Promise<string | null> {
+    const rows = await queryWithTimeLimit(this.pool, async (client) => (await client.query<DeletedSessionQueryRow>(
+      'DELETE FROM sessions WHERE id = $1 RETURNING encrypted_oidc',
+      [id]
+    )).rows);
+    return rows.at(0)?.encrypted_oidc ?? null;
+  }
+
+  async deleteByIds(ids: string[]): Promise<void> {
+    await queryWithTimeLimit(this.pool, async (client) => {
+      await client.query('DELETE FROM sessions WHERE id = ANY($1)', [ids]);
+    });
   }
 
   async deleteByUserId(userId: number): Promise<void> {
