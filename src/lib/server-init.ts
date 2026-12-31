@@ -16,7 +16,11 @@ import type { ImageUpdateRefresher } from '@/lib/image-updates/update-refresher'
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 
-let initialized = false;
+declare global {
+  // Global, because the dev server loads this module again after each change to a server file.
+  var backgroundServicesStarted: boolean | undefined;
+}
+
 const deployWatchdog = new DeployWatchdog();
 let imageUpdateRefresher: ImageUpdateRefresher | null = null;
 
@@ -128,13 +132,13 @@ async function startDatabaseWork(): Promise<void> {
 /** Idempotent. Runs when the process starts, called by `server/plugins/background-services.ts`. */
 export function initServer(): void {
   // The build starts the server too, to render the empty page that the browser app starts from.
-  if (initialized || serverEnv.TSS_PRERENDERING) return;
+  if (globalThis.backgroundServicesStarted || serverEnv.TSS_PRERENDERING) return;
 
   // Validate before setting the flag so a misconfigured process keeps failing
   // on every init attempt instead of throwing once and then serving requests.
   enforceAuthConfig();
 
-  initialized = true;
+  globalThis.backgroundServicesStarted = true;
 
   onShutdown(async () => {
     deployWatchdog.stop();
