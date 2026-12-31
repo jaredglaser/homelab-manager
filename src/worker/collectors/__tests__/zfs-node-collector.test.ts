@@ -751,14 +751,24 @@ describe('ZfsNodeCollector', () => {
     expect(h.failures[0]).toEqual(['influxdb_missing', null]);
   });
 
-  test('marks a refused key and retries it slowly, so the node\'s auth log is not flooded', async () => {
-    const transport = new FakeZfsTransport({ connectError: new ZfsSshError('key_refused', 'All configured authentication methods failed') });
+  test('marks a refused key, tries again by itself after 5 minutes and collects once the key is accepted', async () => {
+    const transport = new FakeZfsTransport({
+      connectError: new ZfsSshError('key_refused', 'All configured authentication methods failed'),
+      status: OK(TANK_STATUS),
+      influx: (request) => poolLine('tank', request + 1, request),
+    });
     const h = harness(transport);
     const failed = h.nextFailure();
     const timer = await captureBackoff(() => void h.collector.run());
     await failed;
     expect(h.failures[0]).toEqual(['key_refused', null]);
-    expect(timer.delayMs).toBe(ZFS_SLOW_RETRY_MS);
+    expect(timer.delayMs).toBe(5 * 60 * 1000);
+    expect(transport.sessions).toHaveLength(0);
+
+    transport.behaviour.connectError = null;
+    void timer.fn();
+    await h.steps(2);
+    await waitForCondition(() => h.samples.length >= 1);
     h.controller.abort();
   });
 

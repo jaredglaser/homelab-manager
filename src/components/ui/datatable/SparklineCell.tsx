@@ -37,7 +37,7 @@ export default memo(function SparklineCell({ data, color, seriesKey }: Sparkline
   const points = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   if (points.length > 0) {
-    return <SparklineCanvas data={points} color={color} className="hidden min-[1428px]:block" />;
+    return <SparklineCanvas data={points} color={color} />;
   }
 
   // "none" renders empty space; "pulse-line" shows a shimmer at midpoint
@@ -54,7 +54,7 @@ const PulseLine = memo(function PulseLine({ color }: { color: string }) {
 
   return (
     <div
-      className="hidden min-[1428px]:flex items-end shrink-0 overflow-hidden"
+      className="flex items-end shrink-0 overflow-hidden"
       style={{ width: 60, height: 24 }}
     >
       <div className="relative w-full" style={{ height: 2 }}>

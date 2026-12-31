@@ -59,7 +59,16 @@ export function showsLastData<T extends Pick<ZfsNodeSummary, 'state' | 'lastSucc
   return node.lastSuccessAt !== null && node.state !== 'ok' && node.state !== 'pending' && node.state !== 'no_ed25519_key';
 }
 
-function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>): string | null {
+/** Where a notice is shown. Only a Hosts row has the Check button, and the Add ZFS node dialog has Try again. */
+export type ZfsNoticePlace = 'hosts-row' | 'zfs-page' | 'dialog';
+
+const AFTER_SETUP_SCRIPT: Record<ZfsNoticePlace, string> = {
+  'hosts-row': 'press Check',
+  'zfs-page': 'press Check on the Hosts page',
+  dialog: 'press Try again',
+};
+
+function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>, place: ZfsNoticePlace): string | null {
   const { name, port } = node;
   switch (node.state) {
     case 'ok':
@@ -71,7 +80,7 @@ function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>): st
     case 'host_key_changed':
       return `${name}'s host key changed, so collection stopped. If you reinstalled the node, confirm the new key on the Hosts page. If not, something may be impersonating it.`;
     case 'key_refused':
-      return `${name} refused the app's key. Run the setup script on the node again.`;
+      return `${name} refused the app's key. Run the setup script on the node, then ${AFTER_SETUP_SCRIPT[place]}.`;
     case 'influxdb_missing':
       return `${name} is missing zpool_influxdb, which comes with ZFS. Update the zfsutils-linux package on the node.`;
     case 'timeout':
@@ -91,8 +100,9 @@ function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>): st
 export function zfsNodeNotice(
   node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>,
   formatTime: (ms: number) => string,
+  place: ZfsNoticePlace,
 ): string | null {
-  const message = stateMessage(node);
+  const message = stateMessage(node, place);
   if (message === null || !showsLastData(node)) return message;
   return `${message} Showing the last data, from ${formatTime(node.lastSuccessAt)}.`;
 }

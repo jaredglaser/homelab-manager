@@ -81,11 +81,11 @@ describe('ConfirmDialog', () => {
 
   it('keeps its last text while it fades out, and shows new text when it opens again', async () => {
     const props = { busy: false, onConfirm: () => undefined, onClose: () => undefined };
-    const forHost = (name: string) => ({ ...props, open: name !== '', title: `Remove ${name}`, description: <>Remove <strong>{name}</strong>?</>, confirmLabel: `Remove ${name}`, error: name === 'server1' ? 'server1 stayed.' : null });
+    const forHost = (name: string) => ({ ...props, open: name !== '', title: `Remove ${name}`, description: <>Remove <strong>{name}</strong>?</>, children: name && <pre>clean up {name}</pre>, confirmLabel: `Remove ${name}`, error: name === 'server1' ? 'server1 stayed.' : null });
     const view = render(<ConfirmDialog {...forHost('server1')} />);
     const popup = screen.getByRole('alertdialog');
     const text = popup.textContent;
-    expect(text).toContain('Remove server1?');
+    expect(text).toContain('Remove server1?clean up server1');
     await withSlowFade(async (fadedOut) => {
       view.rerender(<ConfirmDialog {...forHost('')} />);
       await waitFor(() => expect(popup.hasAttribute('data-closed')).toBe(true));

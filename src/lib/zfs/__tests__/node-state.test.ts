@@ -12,13 +12,14 @@ import {
   zfsNodeNotice,
   ZFS_NODE_STATES,
   type ZfsNodeState,
+  type ZfsNoticePlace,
 } from '../node-state';
 
 const at1042 = new Date(2026, 10, 27, 10, 42).getTime();
 const time = (ms: number) => formatNoticeTime(ms, false);
 
-function notice(state: ZfsNodeState, lastSuccessAt: number | null = at1042) {
-  return zfsNodeNotice({ name: 'pve1', port: 22, state, lastSuccessAt }, time);
+function notice(state: ZfsNodeState, lastSuccessAt: number | null = at1042, place: ZfsNoticePlace = 'hosts-row') {
+  return zfsNodeNotice({ name: 'pve1', port: 22, state, lastSuccessAt }, time, place);
 }
 
 describe('ZFS node copy', () => {
@@ -55,9 +56,11 @@ describe('ZFS node copy', () => {
     );
   });
 
-  test('w6 key refused, with and without earlier data', () => {
-    expect(notice('key_refused')).toBe("pve1 refused the app's key. Run the setup script on the node again. Showing the last data, from 10:42.");
-    expect(notice('key_refused', null)).toBe("pve1 refused the app's key. Run the setup script on the node again.");
+  test('key refused, naming the button of the place it is shown, with and without earlier data', () => {
+    expect(notice('key_refused', null)).toBe("pve1 refused the app's key. Run the setup script on the node, then press Check.");
+    expect(notice('key_refused')).toBe("pve1 refused the app's key. Run the setup script on the node, then press Check. Showing the last data, from 10:42.");
+    expect(notice('key_refused', null, 'zfs-page')).toBe("pve1 refused the app's key. Run the setup script on the node, then press Check on the Hosts page.");
+    expect(notice('key_refused', null, 'dialog')).toBe("pve1 refused the app's key. Run the setup script on the node, then press Try again.");
   });
 
   test('w7 zpool_influxdb missing, with and without earlier data', () => {
