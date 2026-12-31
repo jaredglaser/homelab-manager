@@ -17,8 +17,8 @@
  * On failure the process exits non-zero. Partially migrated rows are safe:
  * the old key is still in the keyring and can decrypt them on the next run.
  */
-import { readFileSync } from 'node:fs';
 import { Pool } from 'pg';
+import { readKeyFile } from '@/lib/crypto/master-key';
 import { migrateAllTables, type KeyContext } from './master-key-tables';
 
 // ---- CLI arg parsing -------------------------------------------------------
@@ -48,7 +48,7 @@ function parseArgs(): { from: string; to: string } {
   return { from, to };
 }
 
-// ---- Key loading (inline, no imports from src/ so this runs standalone) ---
+// ---- Key loading -----------------------------------------------------------
 
 async function loadKey(kid: string): Promise<CryptoKey> {
   const raw = readKeyBase64(kid);
@@ -77,7 +77,7 @@ function readKeyBase64(kid: string): string {
   if (kid === 'v1') {
     const legacyFile = process.env.MASTER_KEY_FILE;
     if (legacyFile && legacyFile.length > 0) {
-      return readFileSync(legacyFile, 'utf-8').trim();
+      return readKeyFile('MASTER_KEY_FILE', legacyFile);
     }
     const legacyKey = process.env.MASTER_KEY;
     if (legacyKey && legacyKey.trim().length > 0) {
@@ -87,7 +87,7 @@ function readKeyBase64(kid: string): string {
 
   const fileEnv = process.env[fileSuffix];
   if (fileEnv && fileEnv.length > 0) {
-    return readFileSync(fileEnv, 'utf-8').trim();
+    return readKeyFile(fileSuffix, fileEnv);
   }
 
   const keyEnv = process.env[keySuffix];

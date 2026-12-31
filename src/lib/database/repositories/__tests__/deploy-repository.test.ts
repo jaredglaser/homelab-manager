@@ -545,6 +545,18 @@ describe('DeployRepository', () => {
       expect(payload.outcome.message).toBe('Error response from daemon: pull access denied');
     });
 
+    it('names the host in the reason for a used port', async () => {
+      await repo.notifyStackChange('plex', 'homeserver', {
+        deployId: 42,
+        status: 'failed',
+        action: 'deploy',
+        trigger: 'ui',
+        message: 'Bind for 0.0.0.0:3001 failed: port is already allocated',
+      });
+
+      expect(mock.queries[0].params[0]).toContain('Port 3001 is already in use on homeserver.');
+    });
+
     it('takes the first line of a message on any other outcome', async () => {
       await repo.notifyStackChange('plex', 'homeserver', {
         deployId: 42,
