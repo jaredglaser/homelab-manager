@@ -1,6 +1,6 @@
 /**
  * Owns the stack git-repo layout: where a stack's compose file lives, what the
- * manifest is called, which files belong to a stack, how the manifest is
+ * manifest is called, which folder holds a stack's files, how the manifest is
  * serialized, and the single implementation of "remove a stack from the
  * manifest and delete its files". A layout change (renaming the compose file,
  * moving to nested dirs) should only ever require editing this file.
@@ -27,7 +27,7 @@ function stackDirPrefix(stackName: string): string {
 }
 
 /** Root of the drift-recovery archive. Leading dot keeps it out of the stack namespace: stack names cannot contain a dot, so `identifyChangedStacks` never matches it against the manifest and a push carrying an archive never triggers a deploy. */
-export const DRIFT_RECOVERY_DIR = '.drift-recovery';
+const DRIFT_RECOVERY_DIR = '.drift-recovery';
 
 function safeSegment(value: string): string {
   const replaced = value.replace(/[^a-zA-Z0-9_.-]/g, '_');
@@ -44,12 +44,6 @@ export function driftRecoveryPath(host: string, stackName: string, capturedAt: s
   const safeStackName = safeSegment(stackName);
   const safeTimestamp = capturedAt.replace(/[:.]/g, '-');
   return `${DRIFT_RECOVERY_DIR}/${safeHost}/${safeStackName}/${safeTimestamp}-docker-compose.yml`;
-}
-
-/** Filter a set of repo paths down to the ones that belong to a stack, for deletion. */
-export function stackFiles(existingPaths: Iterable<string>, stackName: string): string[] {
-  const prefix = stackDirPrefix(stackName);
-  return Array.from(existingPaths).filter((path) => path.startsWith(prefix));
 }
 
 /**
@@ -95,8 +89,8 @@ function compareKeys(a: string, b: string): number {
  * by the startup-recovery orphan sweep).
  */
 export function removeStackFromManifest(stackName: string): CommitCallback {
-  return (existingFiles) => {
-    const manifestContent = existingFiles.get(MANIFEST);
+  return async (readCommittedFile) => {
+    const manifestContent = await readCommittedFile(MANIFEST);
     if (manifestContent === undefined) {
       throw new Error(`${MANIFEST} not found in repo`);
     }
@@ -108,9 +102,10 @@ export function removeStackFromManifest(stackName: string): CommitCallback {
 
     return {
       files: [{ path: MANIFEST, content: serializeManifest(manifest) }],
-      filesToDelete: stackFiles(existingFiles.keys(), stackName),
+      filesToDelete: [stackDirPrefix(stackName)],
       message: `Remove stack: ${stackName}`,
       author: SYSTEM_AUTHOR,
+      action: 'delete',
     };
   };
 }

@@ -41,6 +41,15 @@ export async function expireSessionRow(rawToken: string): Promise<void> {
   );
 }
 
+export async function setSessionEnd(rawToken: string, secondsFromNow: number): Promise<void> {
+  await withPool((pool) =>
+    pool.query('UPDATE sessions SET expires_at = now() + make_interval(secs => $2) WHERE id = $1', [
+      hashToken(rawToken),
+      secondsFromNow,
+    ]),
+  );
+}
+
 export async function sessionCountForEmail(email: string): Promise<number> {
   return await withPool(async (pool) => {
     const result = await pool.query<{ n: number }>(
@@ -74,4 +83,11 @@ export async function recordStacksRepositoryId(id: string): Promise<void> {
 
 export async function clearStacksRepositoryId(): Promise<void> {
   await withPool((pool) => pool.query('DELETE FROM stacks_repository'));
+}
+
+/** A stack can only be created for a host that exists. */
+export async function ensureHost(name: string): Promise<void> {
+  await withPool((pool) =>
+    pool.query("INSERT INTO managed_hosts (name, agent_url) VALUES ($1, 'http://localhost:1') ON CONFLICT (name) DO NOTHING", [name]),
+  );
 }

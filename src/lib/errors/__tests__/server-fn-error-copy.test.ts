@@ -12,6 +12,8 @@ import {
   isHostRemovalNoOp,
   removalFailureMessage,
   serverFailureCopy,
+  stacksNameUnsupportedMessage,
+  stacksPathTakenMessage,
   serverFnErrorMessage,
 } from '../server-fn-error-copy';
 import { TaggedServerError, taggedServerErrorAdapter } from '@/lib/errors/tagged-server-error';
@@ -113,6 +115,30 @@ describe('serverFailureCopy', () => {
   it('falls back like serverFnErrorMessage for an untagged error', () => {
     expect(serverFailureCopy(new Error('boom'), { labels, fallback: FALLBACK })).toEqual({ message: FALLBACK, field: null });
     expect(serverFailureCopy(new TypeError('Failed to fetch'), { labels, fallback: FALLBACK }).message).toBe(DASHBOARD_UNREACHABLE_MESSAGE);
+  });
+
+  it('names what is in the way when a stack cannot be written, instead of the fallback', () => {
+    const refusal = new TaggedServerError('stacks_path_refused', stacksPathTakenMessage('plex', 'save'));
+    expect(serverFailureCopy(refusal, { labels, fallback: FALLBACK })).toEqual({
+      message: 'The stack can\'t be saved, because the stacks repository already has something else named "plex". Rename or remove it with git, then try again.',
+      field: null,
+    });
+  });
+
+  it.each([
+    ['save', "The stack can't be saved, because "],
+    ['settings', "The settings can't be saved, because "],
+    ['delete', "The stack can't be deleted, because "],
+    ['archive', "The copy can't be saved, because "],
+  ] as const)('says what could not be done when a commit for %s is refused', (action, start) => {
+    expect(stacksPathTakenMessage('plex', action)).toStartWith(start);
+    expect(stacksNameUnsupportedMessage('plex', action)).toStartWith(start);
+  });
+
+  it('pins the words for a file name with a character that is not supported', () => {
+    expect(stacksNameUnsupportedMessage('plex/caf\uFFFD.txt', 'save')).toBe(
+      'The stack can\'t be saved, because the name "plex/caf\uFFFD.txt" in the stacks repository has a character that isn\'t supported. Rename it with git, then try again.',
+    );
   });
 
   it('pins the compose save copy', () => {

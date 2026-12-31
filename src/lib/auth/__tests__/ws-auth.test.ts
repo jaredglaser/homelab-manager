@@ -18,16 +18,15 @@ describe('authenticateWsUpgrade', () => {
     process.env = { ...originalEnv };
   });
 
-  it('returns SYNTHETIC_ADMIN when auth is disabled', async () => {
+  it('returns SYNTHETIC_ADMIN without a session when auth is disabled', async () => {
     process.env.AUTH_DISABLED = 'true';
     const { authenticateWsUpgrade } = await import('@/lib/auth/ws-auth');
 
     const result = await authenticateWsUpgrade(makeMockRequest());
 
     expect(result).toMatchObject({
-      id: 0,
-      email: 'admin@local',
-      role: 'admin',
+      user: { id: 0, email: 'admin@local', role: 'admin' },
+      session: null,
     });
   });
 

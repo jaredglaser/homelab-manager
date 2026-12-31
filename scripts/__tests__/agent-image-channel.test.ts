@@ -286,6 +286,22 @@ describe('agent image channel', () => {
   );
 });
 
+describe('guide ref', () => {
+  const GUIDE_REF = 'VITE_GUIDE_REF';
+
+  test('CI passes the ref it builds to the web image', () => {
+    const web = published.filter((build) => textOf(build.step.with?.['target']) === 'production');
+    expect(web.map((build) => buildArgs(build.step).find((arg) => arg.name === GUIDE_REF)?.value)).toEqual(['${{ github.ref_name }}']);
+  });
+
+  test('the web image has the ref in scope when it builds the app', () => {
+    const instructions = dockerfile.stages.get('production')?.instructions ?? [];
+    const declared = instructions.findIndex((line) => new RegExp(`^ARG\\s+${GUIDE_REF}(?:=|$)`).test(line));
+    expect(declared).toBeGreaterThanOrEqual(0);
+    expect(instructions.indexOf('RUN bun run build')).toBeGreaterThan(declared);
+  });
+});
+
 function localCopySources(dockerfile: string): string[] {
   return [...dockerfile.matchAll(/^COPY\s+((?:--\S+\s+)*)(\S+)\s/gm)]
     .filter((m) => !m[1].includes('--from='))

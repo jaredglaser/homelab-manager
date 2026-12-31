@@ -8,6 +8,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Eye, EyeOff, Key, Save } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getStackVariableValues, setVariableValue, ensureVariablesExist } from '@/data/stacks/functions';
+import { useSession } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/toastAtom';
 import VariableRow from '@/components/stacks/VariableRow';
 import { secretFieldName, type StackFormValues } from '@/components/stacks/stack-form';
@@ -15,6 +16,7 @@ import { secretFieldName, type StackFormValues } from '@/components/stacks/stack
 interface VariablesPanelProps {
   stackName: string;
   composeVariables: string[];
+  envNames: string[];
 }
 
 const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';
@@ -25,12 +27,15 @@ const VARIABLE_VALUES_QUERY_KEY = 'stack-variable-values';
  * commits all edited values at once. The values are held in the shared stack
  * form, so edits persist across tab switches and feed the unsaved-changes guard.
  */
-export default function VariablesPanel({ stackName, composeVariables }: Readonly<VariablesPanelProps>) {
+export default function VariablesPanel({ stackName, composeVariables, envNames }: Readonly<VariablesPanelProps>) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const form = useFormContext<StackFormValues>();
-  const composeSet = useMemo(() => new Set(composeVariables), [composeVariables]);
+  const usedNames = useMemo(() => new Set(envNames), [envNames]);
   const [revealed, setRevealed] = useState(false);
+  const { status } = useSession();
+  // The panel stays on screen behind the sign-in dialog, where anyone passing by could read the values.
+  if (revealed && (status === 'signed-out' || status === 'failed')) setRevealed(false);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: [VARIABLE_VALUES_QUERY_KEY, stackName],
@@ -169,7 +174,7 @@ export default function VariablesPanel({ stackName, composeVariables }: Readonly
             key={name}
             stackName={stackName}
             varName={name}
-            isReferenced={composeSet.has(name)}
+            isReferenced={usedNames.has(name)}
             revealed={revealed}
             onDeleted={() => handleDeleted(name)}
           />
