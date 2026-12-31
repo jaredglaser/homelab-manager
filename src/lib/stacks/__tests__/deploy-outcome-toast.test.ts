@@ -40,13 +40,73 @@ describe('failedDeployReason', () => {
     expect(failedDeployReason(output, 'nas01')).toBe(CANNOT_BUILD);
   });
 
+  test.each([
+    [
+      'an image that does not exist',
+      " Image busybx:latest Pulling \n Image alpine:3.19 Pulling \n Image busybx:latest Error pull access denied for busybx\n Image alpine:3.19 Interrupted \nError response from daemon: pull access denied for busybx\nError response from daemon: No such image: alpine:3.19\n",
+      'Error response from daemon: pull access denied for busybx',
+    ],
+    [
+      'an image a registry refuses, with the error on two lines',
+      ' Image ghcr.io/me/ap:latest Error error from registry: denied\ndenied\n Image shop Interrupted \nError response from daemon: error from registry: denied\ndenied\nError response from daemon: No such image: shop:latest\n',
+      'Error response from daemon: error from registry: denied',
+    ],
+  ])('does not blame the interrupted pull of a good image for %s', (_case, output, reason) => {
+    expect(failedDeployReason(output, 'nas01')).toBe(reason);
+  });
+
+  test('names a missing image when no pull was interrupted', () => {
+    expect(failedDeployReason('Error response from daemon: No such image: shop:latest', 'nas01')).toBe('Error response from daemon: No such image: shop:latest');
+  });
+
+  test('shows an error of Docker whole when it goes on over several lines', () => {
+    const output = ' Container shop-app-1 Creating\nError response from daemon: invalid config for network shop_default: invalid endpoint settings:\nno configured subnet contains IP address 10.9.9.9\n';
+    expect(failedDeployReason(output, 'nas01')).toBe(
+      'Error response from daemon: invalid config for network shop_default: invalid endpoint settings: no configured subnet contains IP address 10.9.9.9',
+    );
+  });
+
+  test('takes the last non-empty line', () => {
+    expect(failedDeployReason('first line\nsecond line\n\n  \nlast line\n', 'alpha')).toBe('last line');
+  });
+
+  test('takes the last non-empty line split on carriage returns and CRLF', () => {
+    expect(failedDeployReason('pulling 50%\rpulling 100%\r\ndone\r\n', 'alpha')).toBe('done');
+  });
+
+  test('keeps the end of a long last line behind an ellipsis, where the daemon puts the cause', () => {
+    const raw = `Error response from daemon: ${'driver failed programming external connectivity, '.repeat(6)}exec: "nosuch": executable file not found in $PATH`;
+    const result = failedDeployReason(raw, 'alpha');
+    expect(result.length).toBeLessThanOrEqual(MAX_MESSAGE_LENGTH);
+    expect(result).toMatch(/^\.\.\.(driver|failed|programming|external|connectivity,) /);
+    expect(result.endsWith('exec: "nosuch": executable file not found in $PATH')).toBe(true);
+  });
+
+  test('does not start a failed tail on half a surrogate pair', () => {
+    const raw = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`;
+    const result = failedDeployReason(raw, 'alpha');
+    expect(result).toBe(`...${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`);
+    expect(result).not.toMatch(/[\udc00-\udfff]/);
+  });
+
+  test.each([['a null', '\u0000'], ['a bell', '\u0007'], ['an ANSI reset', '\u001b[0m'], ['an ANSI colour and reset', '\u001b[31m\u001b[0m']])(
+    'skips a last line that is only %s',
+    (_name, junk) => {
+      expect(failedDeployReason(`Error response from daemon: denied\n${junk}\n${junk}`, 'alpha')).toBe('Error response from daemon: denied');
+    },
+  );
+
+  test('strips an ANSI colour from the chosen line', () => {
+    expect(failedDeployReason('\u001b[31mError: denied\u001b[0m', 'alpha')).toBe('Error: denied');
+  });
+
   test('shows the real reason when the build worked and a later step failed', () => {
     const output = ' Image shop-app Building\n Image shop-app Built\n Container shop-app-1 Starting\nError response from daemon: no such device';
     expect(failedDeployReason(output, 'nas01')).toBe('Error response from daemon: no such device');
   });
 
   test('does not blame a build when the socket proxy refuses something else', () => {
-    expect(failedDeployReason(` Container shop-app-1 Creating\nError response from daemon: ${FORBIDDEN_PAGE}`, 'nas01')).toBe('Request forbidden by administrative rules.');
+    expect(failedDeployReason(` Container shop-app-1 Creating\nError response from daemon: ${FORBIDDEN_PAGE}`, 'nas01')).toBe('Error response from daemon: 403 Forbidden Request forbidden by administrative rules.');
   });
 
   test.each([
@@ -266,42 +326,8 @@ describe('truncateDeployMessage', () => {
     expect(truncateDeployMessage('pulling 50%\rpulling 100%\rdone')).toBe('pulling 50%');
   });
 
-  test('takes the last non-empty line when the status is failed', () => {
-    expect(failedDeployReason('first line\nsecond line\n\n  \nlast line\n', 'alpha')).toBe('last line');
-  });
-
-  test('takes the last non-empty line of a failed run split on carriage returns and CRLF', () => {
-    expect(failedDeployReason('pulling 50%\rpulling 100%\r\ndone\r\n', 'alpha')).toBe('done');
-  });
-
-  test('keeps the end of a long last line behind an ellipsis, where the daemon puts the cause', () => {
-    const raw = `Error response from daemon: ${'driver failed programming external connectivity, '.repeat(6)}exec: "nosuch": executable file not found in $PATH`;
-    const result = failedDeployReason(raw, 'alpha');
-    expect(result.length).toBeLessThanOrEqual(MAX_MESSAGE_LENGTH);
-    expect(result).toMatch(/^\.\.\.(driver|failed|programming|external|connectivity,) /);
-    expect(result.endsWith('exec: "nosuch": executable file not found in $PATH')).toBe(true);
-  });
-
   test('keeps the head of a long first line for an outcome that is not failed', () => {
     expect(truncateDeployMessage(`${'a'.repeat(150)}${'b'.repeat(150)}`)).toBe(`${'a'.repeat(150)}${'b'.repeat(MAX_MESSAGE_LENGTH - 150)}`);
-  });
-
-  test('does not start a failed tail on half a surrogate pair', () => {
-    const raw = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`;
-    const result = failedDeployReason(raw, 'alpha');
-    expect(result).toBe(`...${'y'.repeat(MAX_MESSAGE_LENGTH - 4)}`);
-    expect(result).not.toMatch(/[\udc00-\udfff]/);
-  });
-
-  test.each([['a null', '\u0000'], ['a bell', '\u0007'], ['an ANSI reset', '\u001b[0m'], ['an ANSI colour and reset', '\u001b[31m\u001b[0m']])(
-    'skips a last line that is only %s',
-    (_name, junk) => {
-      expect(failedDeployReason(`Error response from daemon: denied\n${junk}\n${junk}`, 'alpha')).toBe('Error response from daemon: denied');
-    },
-  );
-
-  test('strips an ANSI colour from the chosen line of a failed run', () => {
-    expect(failedDeployReason('\u001b[31mError: denied\u001b[0m', 'alpha')).toBe('Error: denied');
   });
 
   test('stops at the first line of CRLF-delimited text', () => {
@@ -391,7 +417,8 @@ describe('formatDriftResolutionOutcome', () => {
   test('reports a failed deploy as an error instead of claiming the drift was resolved', () => {
     const toast = formatDriftResolutionOutcome('alpha', 'plex', {
       recoveryCommitSha: 'abc1234def5678',
-      deployStatus: 'failed', deployLogs: null,
+      deployStatus: 'failed',
+      deployLogs: null,
     });
     expect(toast.severity).toBe('error');
     expect(toast.message).toBe('Deploy of alpha/plex failed. Host copy archived in abc1234.');

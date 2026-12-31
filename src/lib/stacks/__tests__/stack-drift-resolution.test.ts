@@ -475,7 +475,7 @@ describe('resolveStackDriftItem', () => {
 
       expect(events).toEqual(['inventory', 'compose', 'deploy']);
       expect(result.recoveryCommitSha).toBeString();
-      expect(result.deployId).toBe(42);
+      expect(result).toMatchObject({ deployId: 42, deployLogs: 'deployed plex' });
 
       const archived = await recoveryFiles();
       expect(archived).toHaveLength(1);

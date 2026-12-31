@@ -35,6 +35,8 @@ const HAS_LETTER = /\p{L}/u;
 
 const IMAGE_BUILD_STEP = /^\s*Image (\S+) (Building|Built)\s*$/;
 
+const INTERRUPTED_PULL = /^\s*Image \S+ Interrupted\s*$/;
+
 const USED_PORT_ERRORS = [
   // Another container has the port.
   /Bind for \S*:(\d+) failed: port is already allocated/,
@@ -60,14 +62,14 @@ export function truncateDeployMessage(message: string): string {
 
 /**
  * One line that says why a deploy failed: our own text for an image that could not be built and for a used port, otherwise
- * the last line a person can read, because Docker puts the cause last. The server shortens the message for the live
+ * the last error of Docker, or the last line a person can read when there is none. The server shortens the message for the live
  * update and the browser calls this again on the result, so a reason has to come back unchanged.
  */
 export function failedDeployReason(message: string, host: string): string {
   const lines = message.split(/\r\n?|\n/).map((line) => stripControlCharacters(line.replace(ANSI_ESCAPE, '')));
   if (hasUnfinishedImageBuild(lines)) return buildRefusedReason(host);
 
-  const reason = lines.map(readableText).filter((line) => HAS_LETTER.test(line)).at(-1);
+  const reason = lastError(withoutInterruptedPulls(lines).map(readableText).filter((line) => HAS_LETTER.test(line)));
   if (reason === undefined) return NO_READABLE_OUTPUT_REASON;
   const port = USED_PORT_ERRORS.map((pattern) => pattern.exec(reason)?.[1]).find((match) => match !== undefined);
   return port === undefined ? tailOf(reason) : usedPortReason(port, host);
@@ -85,6 +87,22 @@ function hasUnfinishedImageBuild(lines: string[]): boolean {
     if (step === 'Built') unfinished.delete(image);
   }
   return unfinished.size > 0;
+}
+
+/**
+ * When one image cannot be pulled, Compose interrupts the other pulls and ends its output with "No such image" for each of
+ * them. Nothing is known to be wrong with those images, so these lines must not hide the error of the one that failed.
+ */
+function withoutInterruptedPulls(lines: string[]): string[] {
+  if (!lines.some((line) => INTERRUPTED_PULL.test(line))) return lines;
+  return lines.filter((line) => !line.includes('No such image: '));
+}
+
+/** An error of Docker can go on over several lines, and its last line alone can be a single word such as "denied". */
+function lastError(lines: string[]): string | undefined {
+  const start = lines.map((line) => line.startsWith('Error response from daemon:')).lastIndexOf(true);
+  if (start === -1) return lines.at(-1);
+  return lines.slice(start).reduce((error, line) => (error.endsWith(line) ? error : `${error} ${line}`));
 }
 
 function readableText(line: string): string {
