@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
-import { checkAgentHealth } from '../agent-health-service';
+import { checkAgentHealth, hostAnswers } from '../agent-health-service';
 
 // Use dependency injection (fetchFn parameter) instead of global fetch mock
 // per AGENTS.md#mock-scope: avoid globalThis mocks, use narrow-scope DI instead.
@@ -252,6 +252,59 @@ describe('agent-health-service', () => {
 
       await checkAgentHealth('http://agent:9090', undefined, fetchFn);
       expect(capturedInit?.redirect).toBe('manual');
+    });
+  });
+
+  describe('hostAnswers', () => {
+    const URL = 'https://agent:9090';
+    const PIN = 'pinned certificate';
+
+    function failingWith(code: string): typeof fetch {
+      return mock(() => Promise.reject(Object.assign(new Error('fetch failed'), { code }))) as unknown as typeof fetch;
+    }
+
+    it.each([
+      ['a healthy agent', healthBody, 200],
+      ['an agent that cannot reach Docker', JSON.stringify({ status: 'unhealthy' }), 503],
+      ['a proxy error page', '<h1>Bad gateway</h1>', 502],
+      ['a redirect', '', 302],
+    ])('counts %s as an answer', async (_name, body, status) => {
+      expect(await hostAnswers(URL, PIN, answering(body, status))).toBe(true);
+    });
+
+    it.each(['DEPTH_ZERO_SELF_SIGNED_CERT', 'CERT_HAS_EXPIRED', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER'])(
+      'counts a server that fails TLS with %s as an answer',
+      async (code) => {
+        expect(await hostAnswers(URL, PIN, failingWith(code))).toBe(true);
+      },
+    );
+
+    it('leaves a missing pinned certificate to the action, which names it', async () => {
+      const fetchFn = answering(healthBody, 200);
+      expect(await hostAnswers(URL, null, fetchFn)).toBe(true);
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it.each(['ConnectionRefused', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EHOSTUNREACH'])('finds no answer on %s', async (code) => {
+      expect(await hostAnswers(URL, PIN, failingWith(code))).toBe(false);
+    });
+
+    it('stops waiting after 5 seconds', async () => {
+      const limit = new AbortController();
+      const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+      try {
+        const silent = mock((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        })) as unknown as typeof fetch;
+
+        const answer = hostAnswers(URL, PIN, silent);
+        expect(timeoutSpy).toHaveBeenCalledWith(5000);
+        limit.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+
+        expect(await answer).toBe(false);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
     });
   });
 

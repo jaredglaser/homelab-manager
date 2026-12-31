@@ -203,6 +203,27 @@ export async function checkAgentHealth(
   }
 }
 
+/**
+ * Asks the host for any reply at all. An agent that reports itself unhealthy, a refused certificate and a missing one
+ * all count as answering, so the action goes on and fails with the message that names the real problem.
+ */
+export async function hostAnswers(
+  agentUrl: string,
+  /** Pinned per-host TLS certificate (PEM), used when the agent URL is https. */
+  caCertPem: string | null,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<boolean> {
+  try {
+    await agentFetch(`${agentUrl}/health`, {
+      signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS),
+      redirect: 'manual',
+    }, { caCertPem }, fetchFn);
+    return true;
+  } catch (err) {
+    return isMissingPinError(err) || isTlsHandshakeError(err) || isCertificateRejectionError(err);
+  }
+}
+
 async function reportsItselfUnhealthy(response: Response): Promise<boolean> {
   const text = await readBoundedText(response, MAX_UNHEALTHY_BODY_BYTES);
   if (text === null) return false;
