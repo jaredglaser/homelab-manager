@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only';
 import { Pool } from 'pg';
 import { SharedListener, connectPooledListener, type ListenerConnection } from '@/lib/database/pg-listener';
+import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import type { StreamingClient } from '../streaming/types';
 
 export interface DatabaseConfig {
@@ -58,9 +59,8 @@ export class DatabaseClient implements StreamingClient {
    */
   async connect(): Promise<void> {
     try {
-      const client = await this.pool.connect();
-      await client.query('SELECT 1');
-      client.release();
+      // Every caller waits for this first query, so one that never settles would block the whole process.
+      await queryWithTimeLimit(this.pool, (client) => client.query('SELECT 1'));
       this.connected = true;
     } catch (err) {
       this.connected = false;

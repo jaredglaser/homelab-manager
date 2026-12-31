@@ -1,4 +1,6 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { mockModule } from '@/lib/test/mock-module';
+import type * as databaseClientModule from '@/lib/clients/database-client';
 import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -58,6 +60,21 @@ function setup(stored: Record<string, string | null>, connect?: () => Promise<Fa
 }
 
 describe('SettingsListener', () => {
+  it('listens on the connection that all listeners of the process share', async () => {
+    const controller = new AbortController();
+    const fake = fakeListenerConnection();
+    mockModule<typeof databaseClientModule>('@/lib/clients/database-client', (real) => ({
+      ...real,
+      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: () => Promise.resolve(fake.connection) }) },
+    }));
+    const listener = new SettingsListener({ get: () => Promise.resolve(null) } as unknown as SettingsRepository, [], () => undefined, controller.signal);
+    // Without the abort, a listener that cannot connect retries forever, because the timers of this file fire at once.
+    await listener.start().finally(() => controller.abort());
+
+    expect(fake.listened()).toEqual(['LISTEN settings_change']);
+    await listener[Symbol.asyncDispose]();
+  });
+
   it('listens on settings_change, then applies every watched key before start resolves', async () => {
     const { listener, applied, connections } = setup({ [INTERVAL]: '10', [DEBUG]: 'true' });
     await listener.start();

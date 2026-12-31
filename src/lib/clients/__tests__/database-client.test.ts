@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
 import type * as databaseClientModule from '../database-client';
 import { DatabaseClient, databaseConnectionManager, type DatabaseConfig } from '../database-client';
@@ -37,6 +37,7 @@ class MockPool {
       query: this._queryFn,
       release: this._releaseFn,
       on: () => undefined,
+      off: () => undefined,
       removeAllListeners: () => undefined,
     };
   }
@@ -261,6 +262,23 @@ describe('DatabaseConnectionManager', () => {
 
       expect(new Set(clients).size).toBe(1);
       expect(poolInstances).toHaveLength(1);
+    });
+
+    it('gives the next caller a new pool when the first query fails after the connection was made', async () => {
+      const queryFn = mock(() => Promise.reject(new Error('Connection terminated unexpectedly')));
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      const firstCall = databaseConnectionManager.getClient(TEST_CONFIG);
+      // Like the real pool, which ends only once every connection is back.
+      poolInstances[0]._queryFn = queryFn;
+      const released = new Promise<void>((resolve) => {
+        poolInstances[0]._releaseFn.mockImplementation(() => resolve());
+      });
+      poolInstances[0]._endFn.mockImplementation(() => released);
+
+      expect(await firstCall.catch(String)).toBe('Error: Connection terminated unexpectedly');
+      errorSpy.mockRestore();
+      expect((await databaseConnectionManager.getClient(TEST_CONFIG)).isConnected()).toBe(true);
+      expect(poolInstances).toHaveLength(2);
     });
 
     it('opens one new pool when several callers find the old one closed', async () => {

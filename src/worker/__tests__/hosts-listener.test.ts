@@ -1,4 +1,6 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
+import { mockModule } from '@/lib/test/mock-module';
+import type * as databaseClientModule from '@/lib/clients/database-client';
 import type { HostChangePayload } from '@/lib/database/repositories/host-repository';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -48,6 +50,21 @@ function setup(connect?: () => Promise<FakeListenerConnection['connection']>, ch
 }
 
 describe('HostsListener', () => {
+  it('listens on the connection that all listeners of the process share', async () => {
+    const controller = new AbortController();
+    const fake = fakeListenerConnection();
+    mockModule<typeof databaseClientModule>('@/lib/clients/database-client', (real) => ({
+      ...real,
+      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: () => Promise.resolve(fake.connection) }) },
+    }));
+    const listener = new HostsListener(() => undefined, controller.signal);
+    // Without the abort, a listener that cannot connect retries forever, because the timers of this file fire at once.
+    await listener.start().finally(() => controller.abort());
+
+    expect(fake.listened()).toEqual(['LISTEN managed_hosts_change']);
+    await listener[Symbol.asyncDispose]();
+  });
+
   it('has LISTEN on managed_hosts_change in place once start resolves, with no reconcile of its own', async () => {
     const { listener, connections, changes } = setup();
     await listener.start();
