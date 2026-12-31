@@ -91,22 +91,22 @@
   },
   "agent/src/__tests__/stacks.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 101
+      "count": 96
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 6
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 87
+      "count": 82
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 68
+      "count": 63
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 3
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 115
+      "count": 105
     },
     "@typescript-eslint/no-unsafe-return": {
       "count": 1
@@ -2105,20 +2105,6 @@
       "count": 3
     }
   },
-  "src/lib/deploy/__tests__/deploy-watchdog.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 2
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 5
-    }
-  },
   "src/lib/deploy/__tests__/pipeline.test.ts": {
     "@typescript-eslint/await-thenable": {
       "count": 1
@@ -2160,7 +2146,7 @@
   },
   "src/lib/deploy/__tests__/startup-recovery.test.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 5
+      "count": 3
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
@@ -2174,7 +2160,7 @@
       "count": 1
     },
     "@typescript-eslint/return-await": {
-      "count": 3
+      "count": 2
     }
   },
   "src/lib/deploy/secret-resolver.ts": {
@@ -3126,11 +3112,6 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 1
-    }
-  },
-  "src/routes/stacks.tsx": {
-    "@typescript-eslint/no-floating-promises": {
       "count": 1
     }
   },

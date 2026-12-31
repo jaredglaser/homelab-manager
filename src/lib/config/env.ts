@@ -18,11 +18,6 @@ function booleanOrDefault(raw: string | undefined, fallback: string): boolean {
   return fallback === 'true';
 }
 
-function positiveIntegerOrDefault(raw: string | undefined, fallback: string): number {
-  const n = Number(raw || fallback);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Number(fallback);
-}
-
 function sessionTtlHours(raw: string | undefined, fallback: string): number {
   const value = raw ?? fallback;
   const hours = Number.parseInt(value, 10);
@@ -111,15 +106,6 @@ Each must answer over HTTPS. A malformed entry stops every check until you fix i
     parse: refreshIntervalMs,
     comment: 'How often to check every stack image for updates, in milliseconds. 43200000 is 12 hours.',
   },
-  DEPLOY_WATCHDOG_INTERVAL_MS: {
-    ...operatorCommented,
-    section: 'stacks',
-    default: '120000',
-    parse: positiveIntegerOrDefault,
-    comment: 'How often to look for stuck deploys, in milliseconds, and after how many minutes to mark one as failed.',
-  },
-  // Above the agent's 15 minute update budget (10 minute pull and 5 minute up), so an image update still pulling is not failed.
-  DEPLOY_WATCHDOG_TIMEOUT_MINUTES: { ...operatorCommented, section: 'stacks', default: '20', parse: positiveIntegerOrDefault },
 
   MASTER_KEY: {
     ...operator,

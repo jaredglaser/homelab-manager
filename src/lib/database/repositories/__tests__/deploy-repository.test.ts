@@ -7,6 +7,7 @@ import { computeHash } from '@/lib/deploy/change-detection';
 import type { DeployRequest } from '@/lib/deploy/types';
 
 describe('DeployRepository', () => {
+  const startedAt = new Date('2026-01-01T00:00:00Z');
   let repo: DeployRepository;
   let mock: ReturnType<typeof createMockPool>;
 
@@ -616,15 +617,16 @@ describe('DeployRepository', () => {
   describe('recoverStuckDeploys', () => {
     it('returns an empty array when no deploys are stuck', async () => {
       mock.pushResult([]);
-      const rows = await repo.recoverStuckDeploys('boom');
+      const rows = await repo.recoverStuckDeploys('boom', startedAt);
       expect(rows).toHaveLength(0);
       const sql = mock.queries[0].sql;
       expect(sql).toContain('UPDATE deploy_history');
       expect(sql).toContain("SET status = 'failed'");
       expect(sql).toContain('logs = $1');
       expect(sql).toContain("status IN ('pending', 'in_progress')");
+      expect(sql).toContain('COALESCE(started_at, created_at) < $2');
       expect(sql).toContain('RETURNING id, stack, host, action, trigger');
-      expect(mock.queries[0].params).toEqual(['boom']);
+      expect(mock.queries[0].params).toEqual(['boom', startedAt]);
     });
 
     it('returns the recovered rows with ids passed through unchanged', async () => {
@@ -632,7 +634,7 @@ describe('DeployRepository', () => {
         { id: 7, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
         { id: 8, stack: 'traefik', host: 'other', action: 'teardown', trigger: 'ui' },
       ]);
-      const rows = await repo.recoverStuckDeploys('crashed');
+      const rows = await repo.recoverStuckDeploys('crashed', startedAt);
       expect(rows).toEqual([
         { id: 7, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
         { id: 8, stack: 'traefik', host: 'other', action: 'teardown', trigger: 'ui' },
@@ -669,32 +671,6 @@ describe('DeployRepository', () => {
     await repo.clearPostSuccess(7);
     expect(mock.queries[0].sql).toContain('SET post_success = NULL WHERE id = $1');
     expect(mock.queries[0].params).toEqual([7]);
-  });
-
-  describe('timeoutStuckDeploys', () => {
-    it('returns an empty array when no deploys are overdue', async () => {
-      mock.pushResult([]);
-      const rows = await repo.timeoutStuckDeploys(30, 'timed out');
-      expect(rows).toHaveLength(0);
-      const sql = mock.queries[0].sql;
-      expect(sql).toContain('UPDATE deploy_history');
-      expect(sql).toContain("SET status = 'failed'");
-      expect(sql).toContain('logs = $2');
-      expect(sql).toContain("status = 'in_progress'");
-      expect(sql).toContain('make_interval(mins => $1)');
-      expect(sql).toContain('RETURNING id, stack, host, action, trigger');
-      expect(mock.queries[0].params).toEqual([30, 'timed out']);
-    });
-
-    it('returns the timed-out rows with ids passed through unchanged', async () => {
-      mock.pushResult([
-        { id: 42, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
-      ]);
-      const rows = await repo.timeoutStuckDeploys(15, 'slow');
-      expect(rows).toEqual([
-        { id: 42, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
-      ]);
-    });
   });
 
   describe('persisted values outside the unions', () => {
@@ -734,7 +710,7 @@ describe('DeployRepository', () => {
         { id: 9, stack: 'traefik', host: 'other', action: 'teardown', trigger: 'ui' },
       ]);
 
-      const rows = await repo.recoverStuckDeploys('crashed');
+      const rows = await repo.recoverStuckDeploys('crashed', startedAt);
 
       expect(rows.map((row) => row.id)).toEqual([7, 9]);
       expect(errorSpy).toHaveBeenCalledTimes(1);
@@ -751,7 +727,7 @@ describe('DeployRepository', () => {
         { id: 10, stack: 'c', host: 'h', action: 'deploy', trigger: 'webhook' },
       ]);
 
-      const rows = await repo.recoverStuckDeploys('crashed');
+      const rows = await repo.recoverStuckDeploys('crashed', startedAt);
 
       expect(rows).toEqual([]);
       expect(errorSpy.mock.calls.map((call) => String(call[0]))).toEqual([
@@ -759,19 +735,6 @@ describe('DeployRepository', () => {
         expect.stringContaining('stuck deploy 9'),
         expect.stringContaining('deploy_history.trigger value "webhook"'),
       ]);
-      errorSpy.mockRestore();
-    });
-
-    it('applies the same per-row tolerance to the timeout sweep', async () => {
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-      mock.pushResult([
-        { id: 8, stack: 'old', host: 'homeserver', action: 'deploy', trigger: 'cron' },
-        { id: 9, stack: 'traefik', host: 'other', action: 'update', trigger: 'ui' },
-      ]);
-
-      const rows = await repo.timeoutStuckDeploys(30, 'slow');
-
-      expect(rows.map((row) => row.id)).toEqual([9]);
       errorSpy.mockRestore();
     });
   });

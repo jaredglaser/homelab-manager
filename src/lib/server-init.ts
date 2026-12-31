@@ -5,13 +5,11 @@ import { stackStatusBroadcastService } from '@/lib/stacks/stack-status-broadcast
 import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast-service';
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { sessionWatch } from '@/lib/auth/session-watch';
-import { DeployWatchdog } from '@/lib/deploy/deploy-watchdog';
 import { retry } from '@/lib/utils/backoff';
 import type { ImageUpdateRefresher } from '@/lib/image-updates/update-refresher';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 
 let initialized = false;
-const deployWatchdog = new DeployWatchdog();
 let imageUpdateRefresher: ImageUpdateRefresher | null = null;
 
 async function startDeployRecovery(): Promise<void> {
@@ -41,7 +39,7 @@ async function startDeployRecovery(): Promise<void> {
     },
   };
 
-  await performStartupRecovery(repo, deployWatchdog, {
+  await performStartupRecovery(repo, new Date(performance.timeOrigin), {
     manifestReader,
     stackRepoWriter: createStackRepoWriter(),
   });
@@ -144,7 +142,6 @@ export function initServer(): void {
     console.info('[Server] Shutdown signal received, cleaning up...');
 
     try {
-      deployWatchdog.stop();
       imageUpdateRefresher?.stop();
       sessionWatch.stop();
       await statsPollService.stop();
@@ -166,7 +163,7 @@ export function initServer(): void {
   process.on('SIGINT', shutdown);
 
   startDeployRecovery().catch((err) => {
-    console.error('[Server] Deploy recovery / watchdog startup failed:', err);
+    console.error('[Server] Deploy recovery could not start:', err);
   });
 
   startHostRunRecovery().catch((err) => {

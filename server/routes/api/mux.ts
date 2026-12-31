@@ -2,6 +2,7 @@ import { defineWebSocketHandler } from 'h3';
 import type { Peer, WSError } from 'crossws';
 import { zAgentLogLine, zLogErrorFrame } from '../../../agent/src/types/protocol';
 import { agentFetch, describeMismatch, isTlsUrl, missingPinMessage, parseJson, singleLine } from '../../../src/lib/clients/agent-http';
+import { readAgentSse } from '../../../src/lib/clients/agent-sse';
 import { abortableSleep } from '../../../src/lib/utils/abortable-sleep';
 import type { MuxFrameBody } from '../../../src/lib/mux/protocol';
 import { ROLE_VALUES, type AuthenticatedSession, type AuthUser } from '../../../src/lib/auth/types';
@@ -190,20 +191,6 @@ async function statsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal)
   );
 }
 
-export function parseAgentSseBlock(block: string): { event: string; data: string } {
-  let eventName = 'message';
-  const dataParts: string[] = [];
-  for (const line of block.split('\n')) {
-    if (line.startsWith(':') || line === '') continue;
-    if (line.startsWith('event:')) {
-      eventName = line.slice('event:'.length).trim();
-    } else if (line.startsWith('data:')) {
-      dataParts.push(line.slice('data:'.length).trimStart());
-    }
-  }
-  return { event: eventName, data: dataParts.join('\n') };
-}
-
 // TypeScript keeps signal.aborted narrowed to false after a first check, though any await can flip it.
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
@@ -339,27 +326,6 @@ async function streamLogs(topic: string, emit: EmitFrame, signal: AbortSignal): 
     attempt = Date.now() - startedAt > RECONNECT_MAX_BACKOFF_MS ? 1 : attempt + 1;
     const delay = Math.min(RECONNECT_BASE_BACKOFF_MS * 2 ** (attempt - 1), RECONNECT_MAX_BACKOFF_MS);
     await abortableSleep(delay, signal).catch(() => undefined);
-  }
-}
-
-async function* readAgentSse(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: string }> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true });
-      let sep: number;
-      while ((sep = buffer.indexOf('\n\n')) !== -1) {
-        const block = buffer.slice(0, sep);
-        buffer = buffer.slice(sep + 2);
-        yield parseAgentSseBlock(block);
-      }
-    }
-  } finally {
-    reader.releaseLock();
   }
 }
 

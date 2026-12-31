@@ -1,19 +1,11 @@
-import type { PostSuccessDeployRow, StuckDeployRow } from '@/lib/database/repositories/deploy-repository';
-import type { WatchdogRepo } from '@/lib/deploy/deploy-watchdog';
+import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { StackRepoWriter } from '@/lib/deploy/pipeline';
 import { retry } from '@/lib/utils/backoff';
 
-export interface StartupRecoveryRepo extends WatchdogRepo {
-  // Fails ALL pending/in_progress rows, so it is safe only when exactly one
-  // web process runs against the database.
-  recoverStuckDeploys(logMessage: string): Promise<StuckDeployRow[]>;
-  findSucceededPostSuccessDeploys(kind: 'removeFromManifest'): Promise<PostSuccessDeployRow[]>;
-  clearPostSuccess(id: number): Promise<void>;
-}
-
-export interface WatchdogController {
-  start(repo: WatchdogRepo): void;
-}
+export type StartupRecoveryRepo = Pick<
+  DeployRepository,
+  'recoverStuckDeploys' | 'notifyStackChange' | 'findSucceededPostSuccessDeploys' | 'clearPostSuccess'
+>;
 
 /**
  * Narrow view of the manifest required by the orphaned-sweep. Kept separate
@@ -35,27 +27,26 @@ export interface StartupRecoveryOptions {
 export const STARTUP_RECOVERY_MESSAGE =
   'Deploy interrupted: server restarted while this deploy was in progress. The actual outcome on the host is unknown. Please verify stack status and re-trigger if needed.';
 
-const MAX_ATTEMPTS = 3;
-
 /**
- * Orchestrates startup recovery: retry `recoverStuckDeploys` on transient errors,
- * broadcast stack changes for recovered rows, then start the watchdog. The watchdog
- * is started even if recovery ultimately fails so future recoveries still happen.
+ * Fails the deploys that the previous process left running, then finishes the stack removals it left open.
+ * Retries until the database answers, because a row that stays in progress blocks every later deploy of its stack.
  */
 export async function performStartupRecovery(
   repo: StartupRecoveryRepo,
-  watchdog: WatchdogController,
+  processStartedAt: Date,
   options: StartupRecoveryOptions = {},
 ): Promise<void> {
   try {
     const recovered = await retry(
-      () => repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE),
+      () => repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE, processStartedAt),
       {
-        maxAttempts: MAX_ATTEMPTS,
+        maxAttempts: Infinity,
         isRetryable: () => true,
+        baseMs: 2_000,
+        capMs: 60_000,
         signal: options.signal,
-        onRetry: (err, attempt) => {
-          console.error(`[Server] Startup recovery attempt ${attempt}/${MAX_ATTEMPTS} failed:`, err);
+        onRetry: (err, attempt, delayMs) => {
+          console.error(`[Server] Deploy recovery failed (attempt ${attempt}), retrying in ${delayMs}ms:`, err);
         },
       },
     );
@@ -77,14 +68,10 @@ export async function performStartupRecovery(
       }
     }
   } catch (err) {
-    console.error(
-      `[Server] Startup recovery exhausted after ${MAX_ATTEMPTS} attempts, watchdog will keep retrying:`,
-      err,
-    );
+    console.error('[Server] Deploy recovery stopped:', err);
+    return;
   }
 
-  // Second pass: orphaned manifest-delete sweep. Runs best-effort; a failure
-  // here must not prevent the watchdog from starting.
   if (options.manifestReader && options.stackRepoWriter) {
     try {
       await sweepOrphanedManifestDeletes(repo, options.manifestReader, options.stackRepoWriter);
@@ -92,8 +79,6 @@ export async function performStartupRecovery(
       console.error('[Server] Orphaned manifest-delete sweep failed:', err);
     }
   }
-
-  watchdog.start(repo);
 }
 
 /**

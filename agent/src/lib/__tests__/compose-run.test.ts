@@ -5,7 +5,6 @@ import {
   TAIL_MAX_BYTES,
   BufferedSink,
   ComposeRunRegistry,
-  MAX_LINE_CHARS,
   MAX_STREAMED_BYTES,
   RETAINED_LINES,
   SseSink,
@@ -14,6 +13,7 @@ import {
   type ComposeFlow,
   type SpawnFn,
 } from '../compose-run';
+import { MAX_LINE_CHARS } from '../line-splitter';
 import { COMPOSE_MAX_FRAME_BYTES, zComposeFrames, zComposeResultFrame, type ComposeFrameEvent } from '../../types/protocol';
 import { bounded } from '../test/sse-test-utils';
 import { ControlledProcess, backpressuredProcess, finishedProcess, streamOf, unreadableProcess } from '../test/fake-process';

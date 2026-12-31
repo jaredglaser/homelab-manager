@@ -1,0 +1,167 @@
+import { z } from 'zod';
+import type { OutputSink, OutputStreamName } from './compose-run';
+import { LineSplitter } from './line-splitter';
+
+/** One line of `docker compose --progress json`: a warning, the final error, a build step, or the state of an image, a layer of an image, a container or a network. */
+const zProgressLine = z.union([
+  z.object({ level: z.string(), msg: z.string() }),
+  z.object({ error: z.literal(true), message: z.string().optional() }),
+  // The steps of an image build. Compose reports the build itself as an image.
+  z.object({ vertexes: z.array(z.unknown()) }),
+  z.object({ statuses: z.array(z.unknown()) }),
+  z.object({ logs: z.array(z.unknown()) }),
+  z.object({ warnings: z.array(z.unknown()) }),
+  z.object({
+    id: z.string(),
+    parent_id: z.string().optional(),
+    status: z.string(),
+    text: z.string().default(''),
+    details: z.string().default(''),
+    current: z.number().default(0),
+    total: z.number().default(0),
+  }),
+]);
+
+interface Item {
+  text: string;
+  /** Why it failed, empty for anything else. */
+  reason: string;
+}
+
+interface Layer {
+  image: string;
+  text: string;
+  bytes: number;
+  total: number;
+  /** Bytes at the first download report. Docker keeps what an earlier try got, so a layer can start in the middle. */
+  startedAt: number | undefined;
+}
+
+const IMAGE_PREFIX = 'Image ';
+const DOWNLOADED = Number.POSITIVE_INFINITY;
+const LAYER_WAITS = new Set(['Pulling fs layer', 'Waiting']);
+const DOCKER_WORKS_ON_LAYER = new Set(['Verifying Checksum', 'Extracting']);
+
+/** What one `docker compose` command has reported so far. */
+export class ComposeProgress {
+  /** Last time Docker reported something new. A frozen download repeats the same numbers, which does not count. */
+  movedAt: number;
+  error = '';
+  private readonly items = new Map<string, Item>();
+  private readonly layers = new Map<string, Layer>();
+
+  constructor(private readonly now: () => number = Date.now) {
+    this.movedAt = now();
+  }
+
+  /** Takes in one line of output. Returns what belongs in the log right away, or null for progress. */
+  read(line: string): string | null {
+    const parsed = zProgressLine.safeParse(parseJson(line));
+    if (!parsed.success) return line;
+    const event = parsed.data;
+    if ('msg' in event) return `${event.level}: ${event.msg}`;
+    if ('error' in event) {
+      // Compose can repeat the same line for each layer.
+      this.error = [...new Set((event.message ?? '').split('\n').map((text) => text.trim()).filter(Boolean))].join('\n');
+    } else if (!('id' in event)) {
+      return null;
+    } else if (event.parent_id === undefined) {
+      const before = this.items.get(event.id);
+      if (before?.text !== event.text) this.movedAt = this.now();
+      this.items.set(event.id, event.status === 'Error' ? { text: 'Error', reason: event.details || event.text } : { text: event.text, reason: '' });
+    } else {
+      this.readLayer(`${event.parent_id} ${event.id}`, event.parent_id, event);
+    }
+    return null;
+  }
+
+  private readLayer(key: string, image: string, event: { status: string; text: string; current: number; total: number }): void {
+    const before = this.layers.get(key);
+    const done = event.status === 'Done' || DOCKER_WORKS_ON_LAYER.has(event.text);
+    const bytes = done ? DOWNLOADED : event.current;
+    if (before?.text !== event.text || bytes > before.bytes || DOCKER_WORKS_ON_LAYER.has(event.text)) this.movedAt = this.now();
+    const firstReport = before === undefined && done ? DOWNLOADED : undefined;
+    this.layers.set(key, {
+      image,
+      text: event.text,
+      bytes,
+      total: event.total,
+      startedAt: before?.startedAt ?? firstReport ?? (event.text === 'Downloading' ? bytes : undefined),
+    });
+  }
+
+  /** The image that wants data and gets none, with whether Docker has at least started to download it. */
+  waitingForData(): { image: string; started: boolean } | null {
+    const layers = [...this.layers.values()];
+    if (layers.some((layer) => DOCKER_WORKS_ON_LAYER.has(layer.text))) return null;
+    const downloading = layers.find((layer) => layer.text === 'Downloading' && (layer.total === 0 || layer.bytes < layer.total));
+    if (downloading) return { image: imageName(downloading.image), started: true };
+    const waiting = layers.find((layer) => LAYER_WAITS.has(layer.text))?.image ?? this.imageWithoutLayers();
+    return waiting === undefined ? null : { image: imageName(waiting), started: false };
+  }
+
+  private imageWithoutLayers(): string | undefined {
+    const known = new Set([...this.layers.values()].map((layer) => layer.image));
+    return [...this.items].find(([id, item]) => id.startsWith(IMAGE_PREFIX) && item.text === 'Pulling' && !known.has(id))?.[0];
+  }
+
+  /**
+   * True when this command downloaded data that no earlier one had. `reached` holds the most bytes of each layer over
+   * all of them and is updated here.
+   */
+  gotFurther(reached: Map<string, number>): boolean {
+    let further = false;
+    for (const [key, layer] of this.layers) {
+      const before = Math.max(reached.get(key) ?? 0, layer.startedAt ?? 0);
+      if (layer.bytes > before) further = true;
+      reached.set(key, Math.max(before, layer.bytes));
+    }
+    return further;
+  }
+
+  /** One line for each image, container and network with its last state. Images that were there already are left out. */
+  summary(): string[] {
+    return [...this.items].flatMap(([id, { text, reason }]) => {
+      if (text === 'Skipped') return [];
+      return [`${id} ${text}${reason && !this.error.includes(reason) ? `: ${reason}` : ''}`];
+    });
+  }
+}
+
+function imageName(id: string): string {
+  return id.startsWith(IMAGE_PREFIX) ? id.slice(IMAGE_PREFIX.length) : id;
+}
+
+function parseJson(line: string): unknown {
+  if (!line.startsWith('{')) return undefined;
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
+
+const MAX_PROGRESS_LINE_CHARS = 64 * 1024;
+const encoder = new TextEncoder();
+
+/** Hands Compose's JSON progress to `progress` and passes every other line on. */
+export class ProgressSink implements OutputSink {
+  private readonly splitters: Record<OutputStreamName, LineSplitter>;
+
+  constructor(private readonly output: OutputSink, progress: ComposeProgress) {
+    const splitterFor = (stream: OutputStreamName) => new LineSplitter((line) => {
+      const text = progress.read(line);
+      if (text !== null) output.write(stream, encoder.encode(`${text}\n`));
+    }, MAX_PROGRESS_LINE_CHARS);
+    this.splitters = { stdout: splitterFor('stdout'), stderr: splitterFor('stderr') };
+  }
+
+  write(stream: OutputStreamName, chunk: Uint8Array<ArrayBuffer>): void {
+    this.splitters[stream].push(chunk);
+  }
+
+  end(stream: OutputStreamName): void {
+    this.splitters[stream].end();
+    this.output.end(stream);
+  }
+}

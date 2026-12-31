@@ -1,15 +1,14 @@
 import { describe, it, expect, mock, spyOn, beforeEach, afterEach, type Mock } from 'bun:test';
 import {
   performStartupRecovery,
+  STARTUP_RECOVERY_MESSAGE,
   type StartupRecoveryRepo,
-  type WatchdogController,
 } from '../startup-recovery';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 
 function createRepo(overrides: Partial<StartupRecoveryRepo> = {}): StartupRecoveryRepo {
   return {
     recoverStuckDeploys: mock().mockResolvedValue([]) as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
-    timeoutStuckDeploys: mock().mockResolvedValue([]) as unknown as StartupRecoveryRepo['timeoutStuckDeploys'],
     notifyStackChange: mock().mockResolvedValue(undefined) as unknown as StartupRecoveryRepo['notifyStackChange'],
     findSucceededPostSuccessDeploys: mock().mockResolvedValue([]) as unknown as StartupRecoveryRepo['findSucceededPostSuccessDeploys'],
     clearPostSuccess: mock(() => Promise.resolve()),
@@ -17,13 +16,7 @@ function createRepo(overrides: Partial<StartupRecoveryRepo> = {}): StartupRecove
   };
 }
 
-function createWatchdog(): WatchdogController & { startMock: ReturnType<typeof mock> } {
-  const startMock = mock();
-  return {
-    start: startMock as unknown as WatchdogController['start'],
-    startMock,
-  };
-}
+const STARTED_AT = new Date('2026-01-01T00:00:00Z');
 
 describe('performStartupRecovery', () => {
   let timers: TimerMock;
@@ -37,16 +30,14 @@ describe('performStartupRecovery', () => {
     timers.restore();
   });
 
-  it('starts the watchdog when no rows are recovered', async () => {
+  it('only looks at deploys from before the start, and notifies nobody when there are none', async () => {
     const repo = createRepo();
-    const watchdog = createWatchdog();
 
-    await performStartupRecovery(repo, watchdog);
+    await performStartupRecovery(repo, STARTED_AT);
 
     expect(repo.recoverStuckDeploys).toHaveBeenCalledTimes(1);
+    expect(repo.recoverStuckDeploys).toHaveBeenCalledWith(STARTUP_RECOVERY_MESSAGE, STARTED_AT);
     expect(repo.notifyStackChange).not.toHaveBeenCalled();
-    expect(watchdog.startMock).toHaveBeenCalledTimes(1);
-    expect(watchdog.startMock).toHaveBeenCalledWith(repo);
   });
 
   it('passes the STARTUP_RECOVERY_MESSAGE mentioning restart and re-trigger guidance', async () => {
@@ -55,7 +46,7 @@ describe('performStartupRecovery', () => {
       recoverStuckDeploys: recoverStuckDeploys as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
     });
 
-    await performStartupRecovery(repo, createWatchdog());
+    await performStartupRecovery(repo, STARTED_AT);
 
     const [msg] = recoverStuckDeploys.mock.calls[0] as [string];
     expect(msg).toContain('server restarted');
@@ -73,7 +64,7 @@ describe('performStartupRecovery', () => {
       notifyStackChange: notifyStackChange as unknown as StartupRecoveryRepo['notifyStackChange'],
     });
 
-    await performStartupRecovery(repo, createWatchdog());
+    await performStartupRecovery(repo, STARTED_AT);
 
     expect(notifyStackChange).toHaveBeenCalledTimes(2);
     expect(notifyStackChange.mock.calls[0]).toEqual([
@@ -100,49 +91,29 @@ describe('performStartupRecovery', () => {
       recoverStuckDeploys: mock().mockResolvedValue(recovered) as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
       notifyStackChange: notifyStackChange as unknown as StartupRecoveryRepo['notifyStackChange'],
     });
-    const watchdog = createWatchdog();
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, watchdog);
+    await performStartupRecovery(repo, STARTED_AT);
 
     expect(notifyStackChange).toHaveBeenCalledTimes(2);
     expect(notifyStackChange.mock.calls[1][0]).toBe('b');
     expect(notifyStackChange.mock.calls[1][1]).toBe('h');
-    expect(watchdog.startMock).toHaveBeenCalledTimes(1);
     errSpy.mockRestore();
   });
 
-  it('retries recoverStuckDeploys on transient failure and succeeds', async () => {
-    const recoverStuckDeploys = mock()
-      .mockRejectedValueOnce(new Error('boom'))
-      .mockResolvedValueOnce([]);
-    const repo = createRepo({
-      recoverStuckDeploys: recoverStuckDeploys as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
-    });
-    const watchdog = createWatchdog();
+  it('tries again until the database answers, then goes on with the removals', async () => {
+    const recoverStuckDeploys = mock<StartupRecoveryRepo['recoverStuckDeploys']>().mockResolvedValue([]);
+    for (let i = 0; i < 20; i++) recoverStuckDeploys.mockRejectedValueOnce(new Error('db down'));
+    const repo = createRepo({ recoverStuckDeploys });
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, watchdog);
-
-    expect(recoverStuckDeploys).toHaveBeenCalledTimes(2);
-    expect(watchdog.startMock).toHaveBeenCalledTimes(1);
-    errSpy.mockRestore();
-  });
-
-  it('gives up after maxAttempts and still starts the watchdog', async () => {
-    const recoverStuckDeploys = mock().mockRejectedValue(new Error('db down'));
-    const repo = createRepo({
-      recoverStuckDeploys: recoverStuckDeploys as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
+    await performStartupRecovery(repo, STARTED_AT, {
+      manifestReader: { listStackNames: () => Promise.resolve(new Set<string>()) },
+      stackRepoWriter: { removeStackFromManifest: () => Promise.resolve({ commitSha: 'x' }) },
     });
-    const watchdog = createWatchdog();
-    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, watchdog);
-
-    expect(recoverStuckDeploys).toHaveBeenCalledTimes(3);
-    expect(watchdog.startMock).toHaveBeenCalledTimes(1);
-    const messages = errSpy.mock.calls.map((c) => String(c[0]));
-    expect(messages.some((m) => m.includes('exhausted after 3 attempts'))).toBe(true);
+    expect(recoverStuckDeploys).toHaveBeenCalledTimes(21);
+    expect(repo.findSucceededPostSuccessDeploys).toHaveBeenCalledTimes(1);
     errSpy.mockRestore();
   });
 
@@ -160,7 +131,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set(['orphan-1', 'orphan-2'])),
       };
 
-      await performStartupRecovery(repo, createWatchdog(), {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -183,7 +154,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set<string>()), // empty: ghost isn't there
       };
 
-      await performStartupRecovery(repo, createWatchdog(), {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -197,7 +168,7 @@ describe('performStartupRecovery', () => {
       const repo = createRepo({ findSucceededPostSuccessDeploys: () => Promise.resolve([removal]) });
       const removeStackFromManifest = mock(() => Promise.resolve({ commitSha: 'x' }));
 
-      await performStartupRecovery(repo, createWatchdog(), {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader: { listStackNames: () => Promise.resolve(new Set(['plex'])) },
         stackRepoWriter: { removeStackFromManifest },
       });
@@ -221,7 +192,7 @@ describe('performStartupRecovery', () => {
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      await performStartupRecovery(repo, createWatchdog(), {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -244,7 +215,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set(['dup'])),
       };
 
-      await performStartupRecovery(repo, createWatchdog(), {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -261,28 +232,25 @@ describe('performStartupRecovery', () => {
         findSucceededPostSuccessDeploys: findSucceededPostSuccessDeploys as unknown as StartupRecoveryRepo['findSucceededPostSuccessDeploys'],
       });
 
-      await performStartupRecovery(repo, createWatchdog(), {
-      });
+      await performStartupRecovery(repo, STARTED_AT);
 
       expect(findSucceededPostSuccessDeploys).not.toHaveBeenCalled();
     });
 
-    it('starts the watchdog even if the sweep throws', async () => {
+    it('does not throw when the removals cannot be read', async () => {
       const repo = createRepo({
         findSucceededPostSuccessDeploys: mock().mockRejectedValue(new Error('db down')) as unknown as StartupRecoveryRepo['findSucceededPostSuccessDeploys'],
       });
-      const watchdog = createWatchdog();
       const manifestReader = {
         listStackNames: mock().mockResolvedValue(new Set<string>()),
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      await performStartupRecovery(repo, watchdog, {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: (async () => ({ commitSha: 'x' })) },
       });
 
-      expect(watchdog.startMock).toHaveBeenCalledTimes(1);
       errSpy.mockRestore();
     });
 
@@ -297,17 +265,14 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockRejectedValue(new Error('git read error')),
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
-      const watchdog = createWatchdog();
 
-      await performStartupRecovery(repo, watchdog, {
+      await performStartupRecovery(repo, STARTED_AT, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
 
       expect(removeStackFromManifest).not.toHaveBeenCalled();
       expect(repo.clearPostSuccess).not.toHaveBeenCalled();
-      // Watchdog still starts
-      expect(watchdog.startMock).toHaveBeenCalledTimes(1);
       const messages = errSpy.mock.calls.map((c) => String(c[0]));
       expect(messages.some((m) => m.includes('Failed to read manifest'))).toBe(true);
       errSpy.mockRestore();
@@ -321,14 +286,12 @@ describe('performStartupRecovery', () => {
     const repo = createRepo({
       recoverStuckDeploys: recoverStuckDeploys as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
     });
-    const watchdog = createWatchdog();
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, watchdog, { signal: controller.signal });
+    await performStartupRecovery(repo, STARTED_AT, { signal: controller.signal });
 
     // fn ran once; abortableSleep rejected synchronously on the already-aborted signal.
     expect(recoverStuckDeploys).toHaveBeenCalledTimes(1);
-    expect(watchdog.startMock).toHaveBeenCalledTimes(1);
     errSpy.mockRestore();
   });
 });

@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, mock, spyOn } from 'bun:test';
+import { describe, it, expect, afterEach, beforeEach, mock, spyOn } from 'bun:test';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
 import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import type { DeployRecord, DeployRequest, ManagedHost, SecretResolver } from '@/lib/deploy/types';
-import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
+import type { DeployRecord, DeployRequest, DeployStatus, ManagedHost, SecretResolver } from '@/lib/deploy/types';
+import { DeployRecordMissingError, type DeployRepository } from '@/lib/database/repositories/deploy-repository';
+import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import { computeHash } from '@/lib/deploy/change-detection';
@@ -138,6 +139,18 @@ describe('DeployPipeline', () => {
     await Promise.all(pending);
   }
 
+  function recorded(): { status: DeployStatus; logs: string } {
+    const [, status, logs] = (deployRepo.updateStatus as ReturnType<typeof mock>).mock.calls.at(-1) as [number, DeployStatus, string];
+    return { status, logs };
+  }
+
+  /** Runs an action that answers at once and returns the result it records later. */
+  async function runInBackground(start: Promise<{ status: DeployStatus }>): Promise<{ status: DeployStatus; logs: string }> {
+    expect((await start).status).toBe('in_progress');
+    await drainDetached();
+    return recorded();
+  }
+
   beforeEach(() => {
     detached = [];
     deployRepo = createMockDeployRepo();
@@ -204,6 +217,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -248,6 +262,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const forcedGitPushRequest: DeployRequest = { ...testRequest, forceRecreate: true };
@@ -288,10 +303,11 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const uiRequest: DeployRequest = { ...testRequest, trigger: 'ui' };
-      const result = await pipeline.execute(uiRequest);
+      const result = await runInBackground(pipeline.execute(uiRequest));
 
       expect(result.status).toBe('succeeded');
       expect(agentClientFactory).toHaveBeenCalled();
@@ -333,10 +349,11 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const uiRequest: DeployRequest = { ...testRequest, trigger: 'ui' };
-      const result = await pipeline.execute(uiRequest);
+      const result = await runInBackground(pipeline.execute(uiRequest));
 
       expect(result.status).toBe('failed');
       expect(deployRepo.notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
@@ -357,6 +374,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       await expect(pipeline.execute(testRequest)).rejects.toThrow('not found in managed_hosts');
@@ -373,6 +391,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -394,6 +413,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -421,6 +441,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -440,6 +461,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -459,6 +481,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const uiRequest: DeployRequest = { ...testRequest, trigger: 'ui' };
@@ -487,6 +510,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute({ ...testRequest, trigger: 'ui' });
@@ -515,6 +539,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute({ ...testRequest, trigger: 'ui' });
@@ -533,6 +558,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute({ ...testRequest, trigger: 'ui' });
@@ -554,6 +580,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute({ ...testRequest, trigger: 'ui' });
@@ -582,6 +609,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -609,6 +637,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -653,6 +682,7 @@ describe('DeployPipeline', () => {
         secretResolver: resolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(requestWithVars);
@@ -675,6 +705,7 @@ describe('DeployPipeline', () => {
           },
           tokenResolver: async () => async () => 'mock-jwt',
           stackRepoWriter: createMockStackRepoWriter(),
+          runDetached: detachCollector(),
         });
         await pipeline.execute({ ...testRequest, action: 'deploy', composeContent, envContent });
         return (agent.deploy as ReturnType<typeof mock<AgentClient['deploy']>>).mock.calls[0][0].envContent;
@@ -790,6 +821,7 @@ describe('DeployPipeline', () => {
         const agent = createMockAgentClient();
         (agent.deploy as ReturnType<typeof mock>).mockImplementation(async () => { order.push('send'); return { success: true, logs: '' }; });
         await run(pipelineFor(agent, { A: 'a' }));
+        await drainDetached();
 
         expect(order).toEqual([`record ${deployId} ${computeHash("A='a'")}`, 'read', 'send']);
       });
@@ -797,7 +829,7 @@ describe('DeployPipeline', () => {
       it('sends nothing when the hash cannot be recorded', async () => {
         deployRepo = createMockDeployRepo({ recordSentEnv: mock().mockRejectedValue(new Error('database gone')) });
         const agent = createMockAgentClient();
-        const result = await pipelineFor(agent, { A: 'a' }).execute(requestFor('deploy'));
+        const result = await runInBackground(pipelineFor(agent, { A: 'a' }).execute(requestFor('deploy')));
 
         expect(result).toMatchObject({ status: 'failed', logs: 'database gone' });
         expect(agent.deploy).not.toHaveBeenCalled();
@@ -815,6 +847,7 @@ describe('DeployPipeline', () => {
         secretResolver: { resolve: async () => ({ V: "it's-secret" }) },
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
       try {
         const result = await pipeline.execute({ ...testRequest, action: 'deploy', composeContent: 'image: ${V}', envContent: '' });
@@ -832,6 +865,57 @@ describe('DeployPipeline', () => {
       }
     });
 
+    it('waits for the result of a push, so that the stacks of one push deploy one after the other', async () => {
+      const agent = createMockAgentClient();
+      const done = Promise.withResolvers<{ success: boolean; logs: string }>();
+      const sent = Promise.withResolvers<null>();
+      agent.deploy = mock(() => { sent.resolve(null); return done.promise; });
+      agentClientFactory.mockReturnValue(agent);
+      let answered = false;
+      const push = pipeline.execute(testRequest).finally(() => { answered = true; });
+      await sent.promise;
+      expect(answered).toBe(false);
+      done.resolve({ success: true, logs: '' });
+      expect((await push).status).toBe('succeeded');
+    });
+
+    describe('while the database is down', () => {
+      const down = () => Promise.reject(new Error('connection refused'));
+      let timers: TimerMock;
+      let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
+
+      beforeEach(() => {
+        timers = mockSetTimeout({ fireImmediately: true });
+        errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      });
+
+      afterEach(() => {
+        timers.restore();
+        errorSpy.mockRestore();
+      });
+
+      it('writes the result again until the database takes it, and only then starts the waiting push', async () => {
+        const order: string[] = [];
+        const updateStatus = mock(async (_id: number, status: DeployStatus) => { order.push(status); });
+        updateStatus.mockImplementationOnce(async () => undefined);
+        for (let i = 0; i < 10; i++) updateStatus.mockImplementationOnce(down);
+        deployRepo.updateStatus = updateStatus;
+        deployRepo.dequeueDeploy = mock(async () => { order.push('waiting push'); return null; });
+
+        await runInBackground(pipeline.execute({ ...testRequest, trigger: 'ui' }));
+
+        expect(updateStatus).toHaveBeenCalledTimes(12);
+        expect(order).toEqual(['succeeded', 'waiting push']);
+      });
+
+      it('gives up on a record that no longer exists', async () => {
+        const updateStatus = mock().mockResolvedValueOnce(undefined).mockRejectedValue(new DeployRecordMissingError('gone'));
+        deployRepo.updateStatus = updateStatus;
+        await runInBackground(pipeline.execute({ ...testRequest, trigger: 'ui' }));
+        expect(updateStatus).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it('drains the queued push after a successful deploy', async () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
@@ -846,6 +930,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -872,6 +957,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -898,6 +984,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -925,6 +1012,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -958,6 +1046,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -999,6 +1088,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       await pipeline.execute(testRequest);
@@ -1028,6 +1118,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       await pipeline.execute(testRequest);
@@ -1056,6 +1147,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -1074,6 +1166,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -1094,6 +1187,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -1122,6 +1216,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -1140,6 +1235,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testRequest);
@@ -1180,9 +1276,10 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
-      const result = await pipeline.execute(rollbackRequest);
+      const result = await runInBackground(pipeline.execute(rollbackRequest));
       // Change detection is bypassed: deploy should proceed even though hashes match
       expect(result.status).toBe('succeeded');
       expect(deployRepo.getLatestSuccessful).not.toHaveBeenCalled();
@@ -1339,6 +1436,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.execute(testUpdateRequest);
@@ -1610,6 +1708,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: writer,
+        runDetached: detachCollector(),
       });
 
       const teardownRequest: DeployRequest = {
@@ -1622,7 +1721,7 @@ describe('DeployPipeline', () => {
         postSuccess: 'removeFromManifest',
       };
 
-      const result = await pipeline.execute(teardownRequest);
+      const result = await runInBackground(pipeline.execute(teardownRequest));
       expect(result.status).toBe('succeeded');
       expect(writer.removeStackFromManifest).toHaveBeenCalledTimes(1);
       expect(writer.removeStackFromManifest).toHaveBeenCalledWith('plex');
@@ -1639,10 +1738,11 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
-      const result = await pipeline.execute({
+      const result = await runInBackground(pipeline.execute({
         stack: 'plex', host: 'homeserver', commitSha: 'abc123', action: 'teardown', trigger: 'ui', autoApproved: true, postSuccess: 'removeFromManifest',
-      });
+      }));
       expect(errorSpy).toHaveBeenCalledTimes(1);
       errorSpy.mockRestore();
       expect(result.status).toBe('succeeded');
@@ -1678,6 +1778,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: writer,
+        runDetached: detachCollector(),
       });
 
       const req: DeployRequest = {
@@ -1707,9 +1808,10 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: { removeStackFromManifest: () => Promise.reject(refusal) },
+        runDetached: detachCollector(),
       });
 
-      const result = await pipeline.execute({
+      const result = await runInBackground(pipeline.execute({
         stack: 'plex',
         host: 'homeserver',
         commitSha: 'abc123',
@@ -1717,9 +1819,9 @@ describe('DeployPipeline', () => {
         trigger: 'ui',
         autoApproved: true,
         postSuccess: 'removeFromManifest',
-      });
+      }));
 
-      expect(result).toMatchObject({ status: 'failed', logs: STACKS_REPOSITORY_MISSING_MESSAGE });
+      expect(result).toMatchObject({ status: 'failed', logs: `Teardown succeeded but manifest delete failed: ${STACKS_REPOSITORY_MISSING_MESSAGE}` });
     });
 
     it('returns failed and records status when manifest delete throws', async () => {
@@ -1733,6 +1835,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: writer,
+        runDetached: detachCollector(),
       });
 
       const teardownRequest: DeployRequest = {
@@ -1745,9 +1848,9 @@ describe('DeployPipeline', () => {
         postSuccess: 'removeFromManifest',
       };
 
-      const result = await pipeline.execute(teardownRequest);
+      const result = await runInBackground(pipeline.execute(teardownRequest));
       expect(result.status).toBe('failed');
-      expect(result.logs).toBe('git corrupted');
+      expect(result.logs).toBe('Teardown succeeded but manifest delete failed: git corrupted');
       expect(deployRepo.updateStatus).toHaveBeenCalledWith(
         1,
         'failed',
@@ -1773,6 +1876,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: writer,
+        runDetached: detachCollector(),
       });
 
       const teardownRequest: DeployRequest = {
@@ -1785,7 +1889,7 @@ describe('DeployPipeline', () => {
         postSuccess: 'removeFromManifest',
       };
 
-      const result = await pipeline.execute(teardownRequest);
+      const result = await runInBackground(pipeline.execute(teardownRequest));
       expect(result.status).toBe('failed');
       expect(writer.removeStackFromManifest).not.toHaveBeenCalled();
     });
@@ -1799,6 +1903,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: writer,
+        runDetached: detachCollector(),
       });
 
       const teardownRequest: DeployRequest = {
@@ -1810,7 +1915,7 @@ describe('DeployPipeline', () => {
         autoApproved: true,
       };
 
-      const result = await pipeline.execute(teardownRequest);
+      const result = await runInBackground(pipeline.execute(teardownRequest));
       expect(result.status).toBe('succeeded');
       expect(writer.removeStackFromManifest).not.toHaveBeenCalled();
     });
@@ -1818,7 +1923,7 @@ describe('DeployPipeline', () => {
 
   describe('resumePending', () => {
     it('marks deploy as in_progress and dispatches to agent', async () => {
-      const result = await pipeline.resumePending(42, testHost, testRequest);
+      const result = await runInBackground(pipeline.resumePending(42, testHost, testRequest));
 
       expect(result.status).toBe('succeeded');
       expect(deployRepo.claimPending).toHaveBeenCalledWith(42);
@@ -1842,6 +1947,7 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.resumePending(42, testHost, testRequest);
@@ -1863,9 +1969,11 @@ describe('DeployPipeline', () => {
         secretResolver: failResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
       const result = await pipeline.resumePending(42, testHost, requestWithVars);
+      await drainDetached();
       expect(result.status).toBe('failed');
       expect(result.logs).toContain('Secret resolution failed');
       expect(deployRepo.updateStatus).toHaveBeenCalledWith(42, 'failed', expect.stringContaining('vault unreachable'));
@@ -1892,9 +2000,10 @@ describe('DeployPipeline', () => {
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
         stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
       });
 
-      const result = await pipeline.resumePending(42, testHost, testRequest);
+      const result = await runInBackground(pipeline.resumePending(42, testHost, testRequest));
       expect(result.status).toBe('failed');
       expect(result.logs).toBe('agent down');
     });
@@ -1967,12 +2076,12 @@ describe('DeployPipeline', () => {
     it('bounds a teardown run and a rollback run the same way', async () => {
       const raw = noisyLog(4000);
       useAgentResult('teardown', { success: true, logs: raw });
-      const teardown = await pipeline.execute({ ...testRequest, action: 'teardown' });
+      const teardown = await runInBackground(pipeline.execute({ ...testRequest, action: 'teardown', trigger: 'ui' }));
       expect(teardown.logs).toMatch(MARKER);
       expect(teardown.logs).toBe(lastRecordedLogs());
 
       useAgentResult('deploy', { success: true, logs: raw });
-      const rollback = await pipeline.execute({ ...testRequest, trigger: 'manual_rollback' });
+      const rollback = await runInBackground(pipeline.execute({ ...testRequest, trigger: 'manual_rollback' }));
       expect(rollback.logs).toMatch(MARKER);
       expect(rollback.logs).toBe(lastRecordedLogs());
     });
@@ -1992,12 +2101,12 @@ describe('DeployPipeline', () => {
       expect(Buffer.byteLength(within)).toBeLessThan(256 * 1024);
 
       useAgentResult('teardown', { success: true, logs: within });
-      const teardown = await pipeline.execute({ ...testRequest, action: 'teardown' });
+      const teardown = await runInBackground(pipeline.execute({ ...testRequest, action: 'teardown', trigger: 'ui' }));
       expect(lastRecordedLogs()).toBe(within);
       expect(teardown.logs).toBe(within);
 
       useAgentResult('deploy', { success: true, logs: within });
-      const rollback = await pipeline.execute({ ...testRequest, trigger: 'manual_rollback' });
+      const rollback = await runInBackground(pipeline.execute({ ...testRequest, trigger: 'manual_rollback' }));
       expect(lastRecordedLogs()).toBe(within);
       expect(rollback.logs).toBe(within);
 

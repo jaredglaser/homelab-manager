@@ -1,0 +1,82 @@
+import { ComposeProgress } from './compose-progress';
+import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from './compose-run';
+
+/** Docker counts in steps of 1 MB, so this ends only a download that is slower than about 9 kB/s. */
+export const STANDSTILL_MS = 120_000;
+const CHECK_EVERY_MS = 5_000;
+
+const BROKEN_CONNECTION = /unexpected EOF|short read|connection reset|broken pipe|i\/o timeout|TLS handshake timeout|Client\.Timeout|http2:/i;
+
+/** Every download that runs on this host for the app. */
+const running = new Set<Download>();
+
+/** One try at `docker compose pull`. */
+class Download {
+  readonly progress = new ComposeProgress();
+  /** The image whose download stood still for too long. */
+  stuckImage: string | null = null;
+  /** Docker downloads three layers at a time, so while another download moves, this one may only be waiting for its turn. */
+  waitsForTurn = false;
+  private excusedAt = 0;
+
+  /** Returns true once the download has stood still for too long. */
+  check(now: number): boolean {
+    const waiting = this.progress.waitingForData();
+    this.waitsForTurn = waiting?.started === false && [...running].some((other) => other !== this && now - other.progress.movedAt < STANDSTILL_MS);
+    if (!waiting || this.waitsForTurn) this.excusedAt = now;
+    else if (now - Math.max(this.progress.movedAt, this.excusedAt) >= STANDSTILL_MS) this.stuckImage ??= waiting.image;
+    return this.stuckImage !== null;
+  }
+}
+
+function stuckMessage(image: string): string {
+  return `The download of ${image} stopped moving and a restart did not help, so the deploy was ended. Your containers were not changed. Deploy again to try again.`;
+}
+
+/**
+ * Runs `docker compose pull` with no limit on how long it takes. A try that stands still for two minutes is ended.
+ * Another try follows the first standstill, and every standstill or broken connection of a try that got further than the
+ * ones before it. A try that was still waiting for its turn is also repeated, because the socket proxy cuts a connection
+ * that stays silent for ten minutes.
+ */
+export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
+  const reached = new Map<string, number>();
+  for (let attempt = 1; ; attempt++) {
+    const download = new Download();
+    const { progress } = download;
+    const stop = new AbortController();
+    const watch = setInterval(() => {
+      if (download.check(Date.now())) stop.abort();
+    }, CHECK_EVERY_MS);
+    running.add(download);
+    let outcome: ProcessOutcome;
+    try {
+      outcome = await io.run({ ...pull, signal: stop.signal }, undefined, progress);
+    } finally {
+      clearInterval(watch);
+      running.delete(download);
+    }
+
+    const failed = outcome.exitCode !== 0 && !outcome.readError;
+    const stuck = failed ? download.stuckImage : null;
+    const further = progress.gotFurther(reached);
+    if (stuck !== null && (further || attempt === 1)) {
+      io.log(`The download of ${stuck} stopped moving. Starting it again.`);
+      continue;
+    }
+    if (failed && stuck === null && (further || download.waitsForTurn) && BROKEN_CONNECTION.test(progress.error)) {
+      // No pause, because Docker deletes the unfinished layers a few seconds after a failed download and would start them again.
+      io.log(`The connection broke during the download (${progress.error.split('\n')[0]}). Trying again.`);
+      continue;
+    }
+
+    logProgress(io, progress, stuck === null ? progress.error : stuckMessage(stuck));
+    return outcome;
+  }
+}
+
+/** The error goes last and to stderr, because the manager shows the last line as the reason of a failed deploy. */
+export function logProgress(io: ComposeFlowIO, progress: ComposeProgress, error = progress.error): void {
+  for (const line of progress.summary()) io.log(line);
+  if (error) io.log(error, 'stderr');
+}
