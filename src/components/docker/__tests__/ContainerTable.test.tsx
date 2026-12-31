@@ -58,8 +58,8 @@ mockModule<typeof import('@/hooks/useContainerLogs')>('@/hooks/useContainerLogs'
 mock.module('@/components/docker/DualSeriesChartRenderer', () => ({
   default: () => <div data-testid="echarts-mock" />,
 }));
-mockModule<typeof import('@/hooks/useEChartTimeScroll')>('@/hooks/useEChartTimeScroll', (real) => ({ ...real, 
-  useEChartTimeScroll: () => {},
+mockModule<typeof import('@/hooks/useEChartSlide')>('@/hooks/useEChartSlide', (real) => ({ ...real, 
+  useEChartSlide: () => () => {},
 }));
 
 mock.module('@/components/docker/ContainerActionButtons', () => ({

@@ -7,8 +7,8 @@ import type { ComponentProps } from 'react';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import { mockModule } from '@/lib/test/mock-module';
 
-mockModule<typeof import('@/hooks/useEChartTimeScroll')>('@/hooks/useEChartTimeScroll', (real) => ({ ...real, 
-  useEChartTimeScroll: () => {},
+mockModule<typeof import('@/hooks/useEChartSlide')>('@/hooks/useEChartSlide', (real) => ({ ...real, 
+  useEChartSlide: () => () => {},
 }));
 
 mock.module('@/components/docker/DualSeriesChartRenderer', () => ({

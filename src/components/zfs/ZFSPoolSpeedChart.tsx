@@ -1,9 +1,8 @@
 import { useRef } from 'react';
-import type ReactECharts from 'echarts-for-react';
 import type { EChartsOption } from 'echarts';
 import { formatBytes } from '@/formatters/metrics';
 import { useGeneralSettings } from '@/hooks/useSettings';
-import { useEChartTimeScroll } from '@/hooks/useEChartTimeScroll';
+import { LINE_OVERHANG_PX, SLIDE_OVERSCAN_PX, useEChartSlide } from '@/hooks/useEChartSlide';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import EChartsLazy from '@/components/charts/EChartsLazy';
@@ -22,6 +21,20 @@ interface ZFSPoolSpeedChartProps {
 }
 
 const WINDOW_MS = 60_000;
+const GRID = { top: 10, right: 15, bottom: 45, left: 55 };
+// Used to turn the width of the hidden part into time. A chart of another width shows a second or two more or less.
+const TYPICAL_PLOT_WIDTH_PX = 400;
+const SPAN_MS = WINDOW_MS * (1 + SLIDE_OVERSCAN_PX / TYPICAL_PLOT_WIDTH_PX);
+
+// The lines and the time labels move, so they get a canvas of their own. The value labels, grid lines and legend stand still.
+const MOVING = { zlevel: 1, xAxisIndex: 0, yAxisIndex: 0 };
+
+/** Hides the lines to the left of the plot area, where they would run through the value labels. The time labels stay visible. */
+function clipAtValueAxis(shiftPx: number): string {
+  const left = `${GRID.left - shiftPx}px`;
+  const bottom = `calc(100% - ${GRID.bottom - LINE_OVERHANG_PX}px)`;
+  return `polygon(${left} 0, 100% 0, 100% 100%, 0 100%, 0 ${bottom}, ${left} ${bottom})`;
+}
 
 function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolean): EChartsOption {
   const now = Date.now();
@@ -48,12 +61,7 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
 
   return {
     animation: false,
-    grid: {
-      top: 10,
-      right: 15,
-      bottom: 45,
-      left: 55,
-    },
+    grid: [{ ...GRID, left: GRID.left - SLIDE_OVERSCAN_PX }, GRID],
     tooltip: {
       trigger: 'axis',
       backgroundColor: chrome.tooltipBg,
@@ -86,11 +94,12 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
       itemWidth: 12,
       itemHeight: 8,
     },
-    xAxis: {
+    xAxis: [{
+      zlevel: MOVING.zlevel,
       type: 'time',
-      min: now - WINDOW_MS,
+      min: now - SPAN_MS,
       max: now,
-      splitNumber: 4,
+      splitNumber: 5,
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
@@ -103,8 +112,19 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
         },
       },
       splitLine: { show: false },
-    },
-    yAxis: {
+    }, {
+      gridIndex: 1,
+      type: 'value',
+      show: false,
+      axisPointer: { show: false },
+    }],
+    yAxis: [{
+      type: 'value',
+      min: 0,
+      max: yAxisMax,
+      show: false,
+    }, {
+      gridIndex: 1,
       type: 'value',
       min: 0,
       max: yAxisMax,
@@ -122,11 +142,12 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
           type: 'dashed',
         },
       },
-    },
+    }],
     series: [
       {
         name: 'Read',
         type: 'line',
+        ...MOVING,
         smooth: true,
         showSymbol: false,
         data: readPairs,
@@ -148,6 +169,7 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
       {
         name: 'Write',
         type: 'line',
+        ...MOVING,
         smooth: true,
         showSymbol: false,
         data: writePairs,
@@ -176,19 +198,22 @@ export default function ZFSPoolSpeedChart({
 }: ZFSPoolSpeedChartProps) {
   const { general } = useGeneralSettings();
   const option = getChartOption(dataPoints, general.use12HourTime);
-  const chartRef = useRef<ReactECharts>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
 
-  const onChartReady = useEChartTimeScroll(chartRef, WINDOW_MS, wrapperRef);
+  const onChartReady = useEChartSlide(wrapperRef, {
+    spanMs: SPAN_MS,
+    gridRightPx: GRID.right,
+    zlevel: MOVING.zlevel,
+    clipPath: clipAtValueAxis,
+  });
 
   return (
     <div data-slot="zfs-pool-chart" className="rounded-sm p-4 bg-chart-bg">
       <p className="text-sm font-medium mb-2">
         {poolName}
       </p>
-      <div ref={wrapperRef} className="h-48">
+      <div ref={wrapperRef} className="relative h-48">
         <EChartsLazy
-          ref={chartRef}
           option={option}
           style={{ height: '100%', width: '100%' }}
           opts={{ renderer: 'canvas' }}
@@ -196,6 +221,8 @@ export default function ZFSPoolSpeedChart({
           lazyUpdate={true}
           onChartReady={onChartReady}
         />
+        {/* Keeps the pointer off the hidden part of the chart, which would show a tooltip for a value that isn't on the screen. */}
+        <div data-slot="chart-left-cover" className="absolute left-0 inset-y-0" style={{ width: GRID.left }} />
       </div>
     </div>
   );

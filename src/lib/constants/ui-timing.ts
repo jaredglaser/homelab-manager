@@ -3,9 +3,6 @@
 /** Short delay after an interactive selection (e.g., icon pick) to let ripple/feedback show before closing. */
 export const SELECTION_FEEDBACK_MS = 150;
 
-/** Duration (ms) for the stats-update pulse indicator animation. */
-export const PULSE_DURATION_MS = 1000;
-
 /** Delay (ms) before a container's indicator is considered "late" (no recent update). */
 export const LATE_THRESHOLD_MS = 2000;
 
