@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useBlocker } from '@tanstack/react-router'
 import { FormProvider, useForm, useFormState } from 'react-hook-form'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -129,10 +129,20 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const { showToast } = useToast()
 
   const pageRef = useRef<HTMLDivElement>(null)
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const [panel, setPanel] = useState<Panel>('compose')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false)
   const [pendingConfirmAction, setPendingConfirmAction] = useState<DeployMutationParams | null>(null)
+  // The tabs share the page's scroll position on a phone, so a new tab would open as far down as the last one was scrolled.
+  useLayoutEffect(() => {
+    const page = pageRef.current
+    if (!page || !tabsRef.current || !contentRef.current) return
+    const hidden = page.getBoundingClientRect().top + tabsRef.current.offsetHeight - contentRef.current.getBoundingClientRect().top
+    if (hidden > 0) page.scrollTop -= hidden
+  }, [panel])
+
   // Set (with a timestamp) when a pre-update check finds the verdict moved; the
   // confirming click consumes it to dispatch instead of re-running the check.
   // Timestamped so an abandoned confirmation cannot silently dispatch a much
@@ -451,7 +461,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
 
   return (
     <FormProvider {...form}>
-      <div ref={pageRef} className="flex h-full flex-col phone:block phone:overflow-y-auto phone:scroll-pt-24 phone-tall:scroll-pt-34 phone-short:scroll-pt-0 phone-tall:scroll-pb-32">
+      <div ref={pageRef} className="flex h-full flex-col pointer-fine:themed-scrollbar phone:block phone:overflow-y-auto phone:scroll-pt-24 phone-tall:scroll-pt-34 phone-short:scroll-pt-0 phone-tall:scroll-pb-32">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3">
@@ -484,7 +494,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         )}
 
         {/* Tab bar */}
-        <div className="border-b border-border phone-tall:sticky phone-tall:top-0 phone-tall:z-20 phone-tall:h-10 phone-tall:bg-background">
+        <div ref={tabsRef} className="border-b border-border phone-tall:sticky phone-tall:top-0 phone-tall:z-20 phone-tall:h-10 phone-tall:bg-background">
           <Tabs className="max-sm:overflow-x-auto" value={panel} onValueChange={(value) => setPanel(value as Panel)}>
             <TabsList className="max-sm:*:ring-inset">
               <TabsTrigger value="compose" className="py-2 max-sm:px-1.5">
@@ -504,7 +514,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         </div>
 
         {/* Tab content, scrollable */}
-        <div className="flex-1 overflow-y-auto themed-scrollbar phone:overflow-visible">
+        <div ref={contentRef} className="flex-1 overflow-y-auto themed-scrollbar phone:overflow-visible">
           <div className="flex flex-col gap-4 py-4">
             {panel === 'compose' && (
               <ComposeEditorLoader stackName={stackName} pageRef={pageRef} />
@@ -556,7 +566,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         </div>
 
         {/* Sticky Action Bar */}
-        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1 phone-tall:sticky phone-tall:bottom-0 phone-tall:z-10">
+        <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1 phone-tall:sticky phone-tall:-bottom-px phone-tall:z-10">
           <StackActionBar
             onDeploy={handleDeploy}
             onUpdate={handleUpdate}

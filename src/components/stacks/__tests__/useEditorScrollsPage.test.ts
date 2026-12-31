@@ -112,6 +112,7 @@ describe('useEditorScrollsPage', () => {
     expect(press('touch').defaultPrevented).toBe(true);
     expect(page.scrollTop).toBe(500);
     expect(setPosition).toHaveBeenCalledWith({ lineNumber: 7, column: 3 });
+    expect(press('pen').defaultPrevented).toBe(true);
     press('touch', 2);
     expect(setSelection).toHaveBeenCalledWith({ startLineNumber: 7, startColumn: 2, endLineNumber: 7, endColumn: 6 });
   });

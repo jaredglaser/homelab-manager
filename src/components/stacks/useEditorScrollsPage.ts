@@ -42,11 +42,11 @@ export function useEditorScrollsPage(
     // Monaco listens for touches on the document and cancels the browser's scrolling there.
     const keepFromMonaco = (event: TouchEvent) => { event.stopPropagation(); };
 
-    let touched = false;
-    const rememberPointer = (event: PointerEvent) => { touched = event.pointerType === 'touch'; };
+    let withMouse = true;
+    const rememberPointer = (event: PointerEvent) => { withMouse = event.pointerType === 'mouse'; };
 
     const focusClickedLine = (event: MouseEvent) => {
-      if (touched) {
+      if (!withMouse) {
         // The browser sends a mousedown after a tap. Monaco would take it for the start of a mouse selection and select text during the next swipe.
         event.preventDefault();
         event.stopPropagation();

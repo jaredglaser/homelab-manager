@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect, overrideServerFn } from './fixtures';
-import { barButtons, boxes, deployTimes, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
+import { barButtons, boxes, deployTimes, isUncovered, lineInTheMiddle, lineNumberOf, openLongFileWithWarning, openStackTab } from './stack-page';
 
 const FILTERS = '[data-slot="toggle-group"]';
 const TABS = '[data-slot="tabs"]';
@@ -184,10 +184,33 @@ for (const { width, height, atLeast } of [
       for (let swipe = 0; swipe < 3; swipe++) await swipeUp(page, width / 2, Math.max(editor.top, height * 0.6), height * 0.3);
       await expect.poll(() => visibleEditorHeight(page)).toBeGreaterThanOrEqual(atLeast);
       await expect(page.getByRole('button', { name: 'Save & Commit' })).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole('button', { name: 'Adopt host version' })).not.toBeInViewport();
+      const warning = page.getByRole('button', { name: 'Adopt host version' });
+      await expect(warning).not.toBeInViewport();
+      const [{ top }] = await boxes(page.locator('.monaco-editor').first().locator('xpath=ancestor::*[contains(@class, "phone:block")]'));
+      for (let swipe = 0; swipe < 8; swipe++) await swipeUp(page, width / 2, Math.max(top + 100, height * 0.4), -height * 0.25);
+      await expect(warning).toBeInViewport({ ratio: 1 });
     });
   });
 }
+
+test('a tab opens at its start after another one was scrolled far down', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await overrideServerFn(page, 'getDeployHistory', Array.from({ length: 60 }, (_, i) => ({
+    id: 60 - i, stack: 'plex', host: 'nas01', commitSha: `a1b2c${10 + i}`, envHash: 'abc123', status: 'succeeded', trigger: 'ui', action: 'deploy',
+    forceRecreate: false, logs: null, createdAt: '2026-01-15T12:00:00.000Z',
+  })));
+  await openLongFileWithWarning(page);
+  // The page can't scroll that far until the editor has measured its text.
+  await expect.poll(() => page.locator('.monaco-editor').first().evaluate((el) => {
+    const scroller = el.closest('.phone\\:block');
+    if (scroller) scroller.scrollTop = 1500;
+    return scroller?.scrollTop;
+  })).toBe(1500);
+  await page.getByRole('tab', { name: 'Deploys' }).tap();
+  const newest = page.getByText('a1b2c10', { exact: true });
+  await expect(newest).toBeInViewport({ ratio: 1 });
+  expect(await isUncovered(newest)).toBe(true);
+});
 
 test.describe('typing in a long compose file', () => {
   test.use({ viewport: { width: 360, height: 640 } });
