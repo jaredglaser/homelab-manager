@@ -11,7 +11,8 @@ const DatabaseConfigSchema = z.object({
   password: z.string(),
   ssl: z.boolean(),
   sslRejectUnauthorized: z.boolean(),
-  max: z.number().int().min(1).max(100),
+  // The listeners hold one connection all the time, so a pool of 1 would leave none for queries.
+  max: z.number().int().min(1).max(100).transform((size) => Math.max(size, 2)),
 });
 
 /**

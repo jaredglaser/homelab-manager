@@ -3,6 +3,7 @@ import {
   zAgentHealthCheckResponseFromAnyAgent,
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
+import { retry } from '@/lib/utils/backoff';
 import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
@@ -40,6 +41,8 @@ export type AgentHealthResult =
     };
 
 const HEALTH_CHECK_TIMEOUT_MS = 5000;
+
+const HOST_ANSWER_RETRY_MS = 500;
 
 const MAX_UNHEALTHY_BODY_BYTES = 4096;
 
@@ -200,6 +203,45 @@ export async function checkAgentHealth(
       ...(isMissingPinError(err) ? { pinMissing: true as const } : {}),
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+/** An error that only a server that was reached can cause, or a missing certificate, which stops the request before it is sent. */
+function isTlsProblem(err: unknown): boolean {
+  return isMissingPinError(err) || isTlsHandshakeError(err) || isCertificateRejectionError(err);
+}
+
+/**
+ * Asks the host for any reply at all, and keeps asking for 5 seconds, because an agent that restarts refuses connections
+ * for a moment. An agent that reports itself unhealthy, a refused certificate and a missing one
+ * all count as answering, so the action goes on and fails with the message that names the real problem.
+ */
+export async function hostAnswers(
+  agentUrl: string,
+  /** Pinned per-host TLS certificate (PEM), used when the agent URL is https. */
+  caCertPem: string | null,
+  fetchFn: typeof fetch = globalThis.fetch,
+): Promise<boolean> {
+  // A host has no address until its setup is finished. There is nothing to ask, and it may well be on.
+  if (agentUrl === '') return true;
+
+  const deadline = AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS);
+  try {
+    await retry(() => agentFetch(`${agentUrl}/health`, {
+      signal: deadline,
+      redirect: 'manual',
+      // A firewall can silently drop an idle connection. A request that reused it would get no answer from a host that is on.
+      keepalive: false,
+    }, { caCertPem }, fetchFn), {
+      maxAttempts: Infinity,
+      baseMs: HOST_ANSWER_RETRY_MS,
+      capMs: HOST_ANSWER_RETRY_MS,
+      isRetryable: (err) => !deadline.aborted && !isTlsProblem(err),
+      signal: deadline,
+    });
+    return true;
+  } catch (err) {
+    return isTlsProblem(err);
   }
 }
 

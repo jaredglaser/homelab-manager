@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DatabaseClient, DatabaseConfig } from '@/lib/clients/database-client';
+import type { DatabaseClient } from '@/lib/clients/database-client';
 import { ProxmoxClient } from '@/lib/clients/proxmox-client';
 import type { ProxmoxConnection } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
@@ -191,7 +191,6 @@ export function createProxmoxCollectorFactory(
 /** Starts one collector per saved connection and reconciles them on every `proxmox_connections_change` notify and once a minute. */
 export async function startProxmoxCollection(
   db: DatabaseClient,
-  dbConfig: DatabaseConfig,
   workerConfig: WorkerConfig,
   keyring: MasterKeyring,
   states: ProxmoxStateRepository,
@@ -218,7 +217,7 @@ export async function startProxmoxCollection(
       },
     ),
   );
-  const listener = stack.use(new HostsListener(dbConfig, async () => { await manager.reconcile(); }, signal, PROXMOX_CONNECTIONS_NOTIFY_CHANNEL));
+  const listener = stack.use(new HostsListener(async () => { await manager.reconcile(); }, signal, PROXMOX_CONNECTIONS_NOTIFY_CHANNEL));
   await listener.start();
   const firstPassOk = await manager.reconcile();
   void manager.runPeriodicReconcile(PROXMOX_RECONCILE_INTERVAL_MS, PROXMOX_RECONCILE_RETRY_MS, firstPassOk);
