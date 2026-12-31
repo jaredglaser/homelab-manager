@@ -51,7 +51,7 @@ function hasValidSessionTtl(): boolean {
   }
 }
 
-/** Called from initServer(). The settings that signInSettingProblems() checks never get this far. */
+/** Called from initServer(). Checks only AUTH_ENABLED, because the server answers no request while another sign-in setting is wrong. */
 export function enforceAuthConfig(): void {
   if (serverEnv.AUTH_ENABLED !== undefined) {
     throw new Error(

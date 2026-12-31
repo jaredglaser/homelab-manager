@@ -19,6 +19,7 @@ const originalEnv = { ...process.env };
 let keyFolder: string;
 
 beforeEach(() => {
+  delete globalThis.settingsWork;
   renderHere.mockClear();
   fetchFromApp.mockClear();
   for (const name of Object.keys(process.env)) {
@@ -34,7 +35,6 @@ afterEach(() => {
   rmSync(keyFolder, { recursive: true, force: true });
 });
 
-// The first call that finds no problem ends the checks for the whole process, so the test that does that comes last.
 describe('while a setting cannot work', () => {
   it('shows the page at / with a status that monitors notice', async () => {
     const response = await answer('/', PAGE);
@@ -63,8 +63,11 @@ describe('while a setting cannot work', () => {
     expect(fetchFromApp).not.toHaveBeenCalled();
   });
 
-  it('refuses a WebSocket through the hook that crossws asks', async () => {
-    const response = await answer('/api/mux', { headers: { upgrade: 'websocket' } });
+  it('refuses a WebSocket through the hook that crossws asks, also one that accepts a page', async () => {
+    const request = new Request('http://app.lan:3000/api/mux', PAGE);
+    // Happy-DOM drops this header when it is passed to the constructor.
+    request.headers.set('upgrade', 'websocket');
+    const response = await answerWhileSettingsAreWrong(request, { renderHere, fetchFromApp });
     expect(response).toHaveProperty('crossws');
     const { crossws } = response as Response & { crossws: { upgrade: () => Response } };
     expect(crossws.upgrade().status).toBe(503);
