@@ -23,8 +23,9 @@ const fixtures = {
 describe('migrate-master-key', () => {
   test.each(['MASTER_KEY_FILE', 'MASTER_KEY_FILE_v1'])('does not print a key entered as %s', (name) => {
     const key = Buffer.alloc(32, 0xaa).toString('base64');
-    const run = Bun.spawnSync([process.execPath, join(import.meta.dir, '../migrate-master-key.ts'), '--from', 'v1', '--to', 'v2'], {
-      env: { PATH: process.env.PATH, MASTER_KEY_v2: key, [name]: key },
+    const run = Bun.spawnSync([process.execPath, '--no-env-file', join(import.meta.dir, '../migrate-master-key.ts'), '--from', 'v1', '--to', 'v2'], {
+      // Nothing listens on port 1, so a run that gets past the key still reaches no database.
+      env: { PATH: process.env.PATH, POSTGRES_HOST: '127.0.0.1', POSTGRES_PORT: '1', MASTER_KEY_v2: key, [name]: key },
     });
     const output = run.stdout.toString() + run.stderr.toString();
     expect(run.exitCode).toBe(1);

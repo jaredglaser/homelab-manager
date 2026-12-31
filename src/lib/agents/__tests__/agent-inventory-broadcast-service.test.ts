@@ -1,4 +1,5 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
+import { connectPooledListener } from '@/lib/database/pg-listener';
 import { AgentInventoryBroadcastService } from '../agent-inventory-broadcast-service';
 import type { AgentInventorySnapshot } from '@/lib/hosts/agent-inventory';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -145,7 +146,7 @@ describe('agentInventoryBroadcastService', () => {
     const pool = { connect: mock(() => Promise.resolve(client)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
     }));
     void mock.module('@/lib/database/repositories/host-repository', () => ({
       HOSTS_NOTIFY_CHANNEL: 'managed_hosts_change',

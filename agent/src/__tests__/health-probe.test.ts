@@ -51,7 +51,7 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'health-probe-'));
   ({ cert: certPath, key: keyPath } = selfSignedCert('agent'));
   otherCertPath = selfSignedCert('other').cert;
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, '..', 'lib', 'test', 'health-servers.ts'), certPath, keyPath], {
+  const proc = Bun.spawn([process.execPath, '--no-env-file', join(import.meta.dir, '..', 'lib', 'test', 'health-servers.ts'), certPath, keyPath], {
     env: { PATH: process.env.PATH ?? '' },
     stdout: 'pipe',
   });
@@ -134,7 +134,7 @@ describe('probeAgentHealth', () => {
 
   test('exits 0 as the image HEALTHCHECK command when the agent answers, and 1 when it does not', async () => {
     const run = (port: number) =>
-      Bun.spawn([process.execPath, join(import.meta.dir, '..', 'health-probe.ts')], {
+      Bun.spawn([process.execPath, '--no-env-file', join(import.meta.dir, '..', 'health-probe.ts')], {
         env: { PATH: process.env.PATH ?? '', AGENT_PORT: String(port), TLS_CERT_PATH: certPath, TLS_KEY_PATH: keyPath },
       }).exited;
     expect(await run(ports.https)).toBe(0);
