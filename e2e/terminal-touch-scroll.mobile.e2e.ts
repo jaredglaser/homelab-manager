@@ -9,6 +9,8 @@ const TOPIC = logsTopic(container.host, container.containerId);
 
 const IPHONE = { width: 402, height: 752 };
 const KEYBOARD = 330;
+/** Two paddings of 8 px and a part of a 14 px row. */
+const LARGEST_GAP = 30;
 
 /** Opens or closes a keyboard as on an iPhone, which lays it over the page and only makes `visualViewport` lower. */
 async function setKeyboard(page: Page, open: boolean): Promise<void> {
@@ -160,7 +162,20 @@ test('a swipe scrolls the terminal back, and typing returns to the prompt', asyn
   await expect(rows.filter({ hasText: '$ ls' })).toBeVisible();
 });
 
-test('the prompt stays right above an iPhone keyboard', async ({ page }) => {
+async function openStackTerminal(page: Page) {
+  await page.goto('/stacks/plex');
+  await page.getByRole('tab', { name: 'Containers' }).tap();
+  await page.getByRole('button', { name: 'Terminal', exact: true }).first().tap();
+  const dialog = page.getByRole('dialog');
+  return { dialog, rows: dialog.locator('.xterm-rows > div') };
+}
+
+const TERMINAL_WINDOWS = [
+  { where: 'the Docker page', open: (page: Page) => openTab(page, 'Terminal') },
+  { where: 'the stack page', open: openStackTerminal },
+];
+
+for (const { where, open } of TERMINAL_WINDOWS) test(`the prompt stays right above an iPhone keyboard on ${where}`, async ({ page }) => {
   await page.setViewportSize(IPHONE);
   const send: ((text: string) => void)[] = [];
   const output = (name: string) => Array.from({ length: 100 }, (_, i) => `${name} ${i}\r\n`).join('') + '$ ';
@@ -171,21 +186,27 @@ test('the prompt stays right above an iPhone keyboard', async ({ page }) => {
       if (!String(text).startsWith('{')) socket.send(Buffer.from(String(text)));
     });
   });
-  const { dialog, rows } = await openTab(page, 'Terminal');
+  const { dialog, rows } = await open(page);
   const prompt = rows.filter({ hasText: '$' });
   const expectPromptAbove = (bottom: number) => expect(async () => {
     const box = await prompt.boundingBox();
     const gap = box ? bottom - box.y - box.height : NaN;
     expect(gap).toBeGreaterThanOrEqual(0);
-    expect(gap).toBeLessThan(25);
+    expect(gap).toBeLessThan(LARGEST_GAP);
   }).toPass({ timeout: 5000 });
   const aboveKeyboard = IPHONE.height - KEYBOARD;
-  await expectPromptAbove(IPHONE.height);
+  const windowBottom = async () => {
+    const box = await dialog.boundingBox();
+    return box ? box.y + box.height : NaN;
+  };
+  await expect(prompt).toBeVisible();
+  const bottomWithoutKeyboard = await windowBottom();
+  await expectPromptAbove(bottomWithoutKeyboard);
 
   await dialog.locator('.xterm-screen').filter({ visible: true }).tap();
   await setKeyboard(page, true);
   await expectPromptAbove(aboveKeyboard);
-  await expect(dialog.getByRole('button', { name: 'Close modal' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: /^Close/ })).toBeInViewport({ ratio: 1 });
   await page.keyboard.type('ls');
   await expect(prompt).toHaveText('$ ls');
   await expectPromptAbove(aboveKeyboard);
@@ -207,7 +228,7 @@ test('the prompt stays right above an iPhone keyboard', async ({ page }) => {
   await expectPromptAbove(aboveKeyboard);
 
   await setKeyboard(page, false);
-  await expectPromptAbove(IPHONE.height);
+  await expectPromptAbove(bottomWithoutKeyboard);
 });
 
 test('the newest line of a log is on the screen with the phone held sideways', async ({ page }) => {
