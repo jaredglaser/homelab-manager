@@ -124,6 +124,23 @@ describe('how long a download stands still', () => {
   });
 });
 
+describe('an image with a layer that is on the host already', () => {
+  test('waits for its turn while another one gets data, and moves with its first own data', () => {
+    const { layer, wait, images } = start();
+    layer('first:1', 'a', 'Downloading', 1 * MB, 9 * MB);
+    layer('second:1', 'base', 'Pulling fs layer');
+    layer('second:1', 'b', 'Pulling fs layer');
+    layer('second:1', 'base', 'Already exists');
+    wait(90_000);
+    layer('first:1', 'a', 'Downloading', 2 * MB, 9 * MB);
+    wait(1_000);
+    expect(images()[1]).toMatchObject({ state: 'waiting', stillMs: 1_000 });
+    wait(90_000);
+    layer('second:1', 'b', 'Downloading', 1 * MB, 9 * MB);
+    expect(images()[1]).toMatchObject({ state: 'downloading', stillMs: 0 });
+  });
+});
+
 describe('the containers of a stack', () => {
   const CONFIG = {
     name: 'shop',

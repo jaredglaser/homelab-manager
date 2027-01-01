@@ -542,6 +542,7 @@ export class DeployPipeline {
       if (!(await this.hostAnswers(host))) throw new Error(hostNotAnsweringMessage(host.name));
       const agent = await this.agentClientFactory(host.agentUrl, signer, host.name);
 
+      live.askAgent();
       switch (request.action) {
         case 'deploy':
           result = await agent.deploy({

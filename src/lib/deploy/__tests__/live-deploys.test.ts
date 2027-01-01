@@ -84,6 +84,9 @@ describe('LiveDeploys', () => {
   it('takes an agent that does not answer for one that is too old, until it does answer', () => {
     watch();
     const run = live.start(7);
+    jest.advanceTimersByTime(SILENT_AGENT_MS * 2);
+    expect(seen).toEqual([]);
+    run.askAgent();
     jest.advanceTimersByTime(SILENT_AGENT_MS + 100);
     expect(seen.map(({ agentOutdated }) => agentOutdated)).toEqual([true]);
     jest.advanceTimersByTime(SEND_EVERY_MS * 2);
@@ -94,6 +97,7 @@ describe('LiveDeploys', () => {
   it('sends nothing more after the end or to a page that left', () => {
     const leave = watch();
     const run = live.start(7);
+    run.askAgent();
     line(run, 'a');
     line(run, 'b');
     run.end();

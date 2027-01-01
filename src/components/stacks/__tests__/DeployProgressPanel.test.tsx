@@ -45,6 +45,7 @@ const send = (progress: DeployProgress) => act(() => { fakeMux.emitWire(TOPIC, '
 beforeEach(() => {
   jest.useFakeTimers();
   fakeMux.subscriptions.clear();
+  fakeMux.status = { connected: true, error: null };
   seedSession('viewer');
 });
 afterEach(() => { jest.useRealTimers(); });
@@ -68,6 +69,14 @@ describe('a running deploy', () => {
     expect(screen.queryByText(/No progress/)).toBeNull();
     act(() => { jest.advanceTimersByTime(3_000); });
     expect(screen.getByText(stillText({ ...PULLING.images[0], stillMs: 62_000 }) ?? 'missing')).toBeDefined();
+  });
+
+  it('does not count without a connection, which would make a healthy download look stuck', () => {
+    show(list(RUNNING));
+    send(PULLING);
+    act(() => { fakeMux.setStatus({ connected: false, error: null }); });
+    act(() => { jest.advanceTimersByTime(120_000); });
+    expect(screen.queryByText(/No progress/)).toBeNull();
   });
 
   it('shows the containers once they are started', () => {

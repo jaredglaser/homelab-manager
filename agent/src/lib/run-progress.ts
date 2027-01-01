@@ -36,7 +36,7 @@ interface Layer {
   /** Bytes, 0 while Docker did not say. Docker never names the size of a small layer. */
   size: number;
   bytes: number;
-  /** What this try reported. Null before its first number, which also counts what an earlier try got. */
+  /** What this try reported. Null before its first number. */
   reported: number | null;
   done: boolean;
   /** Stays true when another try names the layer as not done for a moment, before it finds the layer on the disk. */
@@ -125,7 +125,9 @@ export class RunProgress implements ProgressWatcher {
       downloading,
     };
     if (downloading) {
-      if (before?.reported != null && event.current > before.reported) image.movedAt = this.now();
+      // The first number of another try can be what an earlier try got.
+      const known = before?.reported ?? (before?.bytes ? Infinity : 0);
+      if (event.current > known) image.movedAt = this.now();
       layer.bytes = event.current;
       layer.reported = event.current;
     } else if (done) {
@@ -203,7 +205,7 @@ function imageState({ text, layers }: Image): ComposeImageProgress['state'] {
   const all = [...layers.values()];
   if (all.length === 0) return 'hidden';
   if (all.every((layer) => layer.done)) return 'unpacking';
-  return all.some((layer) => layer.downloading || layer.done) ? 'downloading' : 'waiting';
+  return all.some((layer) => layer.downloading) ? 'downloading' : 'waiting';
 }
 
 /**

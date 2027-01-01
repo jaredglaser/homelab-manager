@@ -42,9 +42,9 @@ export function outdatedAgentText(host: string): string {
 export function imageProgressText({ state, bytes, totalBytes, stillMs }: ComposeImageProgress): string {
   switch (state) {
     case 'hidden': return stillMs < MINUTE_MS ? 'Downloading' : 'Docker does not show the progress of this download';
-    case 'waiting': return 'Waiting to download';
+    case 'waiting':
     case 'downloading': {
-      if (bytes === 0) return 'Downloading';
+      if (bytes === 0) return state === 'waiting' ? 'Waiting to download' : 'Downloading';
       return totalBytes === null ? formatDownloadSize(bytes) : `${formatDownloadSize(bytes)} of ${formatDownloadSize(totalBytes)}`;
     }
     case 'unpacking': return 'Unpacking';

@@ -12,6 +12,8 @@ export const SILENT_AGENT_MS = 15_000;
 type Listener = (progress: DeployProgress) => void;
 
 export interface LiveDeploy {
+  /** Call it right before the agent gets the deploy. */
+  askAgent(): void;
   onEvent(event: ComposeRunEvent): void;
   end(): void;
 }
@@ -32,10 +34,13 @@ class Run implements LiveDeploy {
   private progress: { frame: ComposeProgressFrame; receivedAt: number } | undefined;
   private readonly lines: string[] = [];
   private readonly changed: ReturnType<typeof throttle>;
-  private readonly silence: ReturnType<typeof setTimeout>;
+  private silence: ReturnType<typeof setTimeout> | undefined;
 
   constructor(send: (progress: DeployProgress) => void, private readonly onEnd: () => void) {
     this.changed = throttle(() => send(this.snapshot()), SEND_EVERY_MS);
+  }
+
+  askAgent(): void {
     this.silence = setTimeout(() => {
       this.agentOutdated = true;
       this.changed();
