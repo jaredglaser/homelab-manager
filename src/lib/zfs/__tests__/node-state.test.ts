@@ -40,6 +40,7 @@ describe('ZFS node copy', () => {
     expect(connectedMessage('pve1', ['rpool', 'tank'])).toBe('Connected to pve1. Found 2 pools: rpool, tank.');
     expect(connectedMessage('pve1', ['tank'])).toBe('Connected to pve1. Found 1 pool: tank.');
     expect(connectedMessage('pve1', [])).toBe('Connected to pve1. Found no pools.');
+    expect(connectedMessage('pve1', null)).toBe('Connected to pve1.');
   });
 
   test('w4 unreachable, with and without earlier data', () => {

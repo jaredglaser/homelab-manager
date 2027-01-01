@@ -211,6 +211,8 @@ fail() {
 }
 [ "$(id -u)" -eq 0 ] ||
 ${quotedInPieces('  fail ', NOT_ROOT_MESSAGE)}
+command -v sshd >/dev/null ||
+${quotedInPieces('  fail ', 'sshd is not installed on this node. Install the openssh-server package, then run this script again.')}
 [ -f ${HOST_KEY} ] ||
   fail 'This node has no ed25519 SSH host key, which the app needs. Run:
     ssh-keygen -A
@@ -220,8 +222,6 @@ if getent passwd ${user} >/dev/null; then
 ${quotedInPieces('    fail ', `A user named ${user} already exists and was not created by this script. Remove or rename it, then run this script again.`)}
 fi
 ${buildPathGuard(['/usr/local', '/usr/local/libexec', dispatchDir, ZFS_NODE_HOME, `${ZFS_NODE_HOME}/.ssh`])}
-command -v sshd >/dev/null ||
-${quotedInPieces('  fail ', 'sshd is not installed on this node. Install the openssh-server package, then run this script again.')}
 sshd -t ||
 ${quotedInPieces('  fail ', 'The current sshd settings have errors, shown above, so nothing was changed. Fix them, then run this script again.')}
 install -d -o root -g root -m 0755 ${dispatchDir}

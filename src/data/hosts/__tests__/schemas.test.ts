@@ -43,10 +43,10 @@ describe('createPendingHostSchema', () => {
   });
 
   it.each([
-    ['no capability', { docker: false }],
-    ['an empty capabilities object', {}],
-  ])('rejects %s in words a user can act on', (_label, capabilities) => {
-    expect(firstMessage(createPendingHostSchema.safeParse({ name: 'dev-box', capabilities }))).toBe('Select at least one capability.');
+    ['without the Docker capability', { docker: false }, false],
+    ['with Docker when no capability is named', {}, true],
+  ])('accepts a host %s', (_label, capabilities, docker) => {
+    expect(createPendingHostSchema.parse({ name: 'dev-box', capabilities }).capabilities).toEqual({ docker });
   });
 
   it('rejects a call that leaves the capabilities out', () => {

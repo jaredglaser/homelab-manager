@@ -65,8 +65,13 @@ type Step =
   | ScriptStep
   | { kind: 'verify'; node: ZfsNodeSummary; script?: ScriptStep }
 
+type VerifyState = VerifyZfsNodeResult | { ok: true; pools: null }
+
 interface AddZfsNodeDialogProps {
   open: boolean
+  nodes: readonly ZfsNodeSummary[]
+  /** Epoch ms at which `nodes` was last fetched. */
+  nodesUpdatedAt: number
   onClose: () => void
   onChanged: () => void
   /** Opens at the verify step for a node already added: a pending node, or one whose host key changed. */
@@ -85,7 +90,7 @@ export function SetupScript({ name, script }: { name: string; script: string }) 
   )
 }
 
-export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }: AddZfsNodeDialogProps) {
+export function AddZfsNodeDialog({ open, nodes, nodesUpdatedAt, onClose, onChanged, resumeNode = null }: AddZfsNodeDialogProps) {
   const [step, setStep] = useState<Step>(resumeNode ? { kind: 'verify', node: resumeNode } : { kind: 'form' })
   const [prevResume, setPrevResume] = useState(resumeNode)
   const [prevOpen, setPrevOpen] = useState(open)
@@ -100,8 +105,9 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
   }, [open, form])
   const [formError, setFormError] = useState<string | null>(null)
   const [scan, setScan] = useState<ScanZfsNodeResult | null>(null)
-  const [verify, setVerify] = useState<VerifyZfsNodeResult | null>(null)
+  const [verify, setVerify] = useState<VerifyState | null>(null)
   const [callError, setCallError] = useState<string | null>(null)
+  const [checkedAt, setCheckedAt] = useState(0)
 
   if (resumeNode !== prevResume || open !== prevOpen) {
     setPrevResume(resumeNode)
@@ -113,6 +119,15 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
       setCallError(null)
       setFormError(null)
     }
+  }
+
+  // The worker keeps retrying a node whose check failed here. A list fetched before the check ended
+  // can still hold the state from before the failure, so only a newer one counts.
+  const checkFailed = callError !== null || scan?.ok === false || verify?.ok === false
+  if (step.kind === 'verify' && checkFailed && nodesUpdatedAt >= checkedAt && nodes.find((node) => node.id === step.node.id)?.state === 'ok') {
+    setVerify({ ok: true, pools: null })
+    setScan(null)
+    setCallError(null)
   }
 
   const create = useMutation({
@@ -142,18 +157,28 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
       setVerify(null)
       setCallError(null)
     },
-    onSuccess: (result) => setScan(result),
-    onError: (err) => setCallError(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE)),
+    onSuccess: (result) => {
+      setCheckedAt(Date.now())
+      setScan(result)
+    },
+    onError: (err) => {
+      setCheckedAt(Date.now())
+      setCallError(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE))
+    },
   })
 
   const confirmKey = useMutation({
     mutationFn: ({ id, fingerprint }: { id: number; fingerprint: string }) => confirmZfsNodeHostKey({ data: { id, fingerprint } }),
     onMutate: () => setCallError(null),
     onSuccess: (result) => {
+      setCheckedAt(Date.now())
       setVerify(result)
       onChanged()
     },
-    onError: (err) => setCallError(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE)),
+    onError: (err) => {
+      setCheckedAt(Date.now())
+      setCallError(serverFnErrorMessage(err, ZFS_NODE_CHECK_FAILED_MESSAGE))
+    },
   })
 
   const resumeId = open ? resumeNode?.id ?? null : null
@@ -254,7 +279,7 @@ export function AddZfsNodeDialog({ open, onClose, onChanged, resumeNode = null }
 interface VerifyStepProps {
   node: ZfsNodeSummary
   scan: ScanZfsNodeResult | null
-  verify: VerifyZfsNodeResult | null
+  verify: VerifyState | null
   callError: string | null
   confirming: boolean
   onScan: () => void

@@ -40,7 +40,9 @@ export function hostKeyWhereToFind(name: string): string {
   return `It should match the last line the setup script printed on ${name}. To print it again, run \`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\` on the node and compare the part that starts with SHA256.`;
 }
 
-export function connectedMessage(name: string, pools: readonly string[]): string {
+/** `pools` is null when only the worker has read the node, since the node list does not name the pools. */
+export function connectedMessage(name: string, pools: readonly string[] | null): string {
+  if (pools === null) return `Connected to ${name}.`;
   if (pools.length === 0) return `Connected to ${name}. Found no pools.`;
   return `Connected to ${name}. Found ${pools.length} pool${pools.length === 1 ? '' : 's'}: ${pools.join(', ')}.`;
 }

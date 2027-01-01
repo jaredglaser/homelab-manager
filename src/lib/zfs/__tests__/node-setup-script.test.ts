@@ -452,9 +452,10 @@ Match all
       }
     });
 
-    test('stops before changing anything on a node without sshd, and says so', () => {
+    test('asks for openssh-server first on a node without an SSH server, which has no host key either, and changes nothing', () => {
       freshRoot();
       try {
+        rmSync(join(root, 'etc/ssh/ssh_host_ed25519_key.pub'));
         expect(runSetup({}, stubsWithoutSbin)).toEqual({
           code: 1,
           stderr: 'sshd is not installed on this node. Install the openssh-server package, then run this script again.\n',
