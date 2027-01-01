@@ -2,13 +2,32 @@ import type { ZFSStatsRow } from '@/types/zfs';
 import { generateActivityMetrics } from '@/lib/mock/patterns';
 import { ZFS_ENTITIES, type ZFSEntityDef } from '@/lib/mock/entities';
 
-/** Test hook an e2e script sets: this many copies of the `rust` pool replace the demo's pools. */
+/** Test hooks an e2e script sets. */
 interface MockZfsOverrides {
+  /** This many copies of the `rust` pool replace the demo's pools. */
   __mockZfsPoolCount?: number;
+  /** States by entity, such as `rust/raidz2-0/sdc`, for devices that are not online. */
+  __mockZfsStates?: Record<string, string>;
+  /** Longer names for disks, by their demo name. */
+  __mockZfsNames?: Record<string, string>;
+}
+
+function overrides(): MockZfsOverrides {
+  return globalThis as MockZfsOverrides;
+}
+
+function mockState(e: ZFSEntityDef): string | null {
+  if (e.entityType === 'group') return null;
+  return overrides().__mockZfsStates?.[e.entity] ?? (e.entity.includes('/@spares/') ? 'AVAIL' : 'ONLINE');
+}
+
+function mockEntityPath(entity: string): string {
+  const names = overrides().__mockZfsNames ?? {};
+  return entity.split('/').map((segment) => names[segment] ?? segment).join('/');
 }
 
 function mockEntities(): readonly ZFSEntityDef[] {
-  const count = (globalThis as MockZfsOverrides).__mockZfsPoolCount;
+  const count = overrides().__mockZfsPoolCount;
   if (count === undefined) return ZFS_ENTITIES;
   const template = ZFS_ENTITIES.filter((e) => e.pool === 'rust');
   return Array.from({ length: count }, (_, i) => `tank${i + 1}`).flatMap((pool) =>
@@ -43,7 +62,7 @@ export function generateZFSSnapshot(time: Date): ZFSStatsRow[] {
       time: timeMs,
       host: e.host,
       pool: e.pool,
-      entity: e.entity,
+      entity: mockEntityPath(e.entity),
       entity_type: e.entityType,
       indent: e.indent,
       capacity_alloc: e.capacityAlloc,
@@ -53,6 +72,7 @@ export function generateZFSSnapshot(time: Date): ZFSStatsRow[] {
       read_bytes_per_sec: m?.readBytes ?? null,
       write_bytes_per_sec: m?.writeBytes ?? null,
       utilization_percent: utilization,
+      state: mockState(e),
     };
   });
 }
