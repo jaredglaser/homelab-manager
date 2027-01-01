@@ -12,7 +12,7 @@ export interface ImageUpdateCheckRow {
   error: string | null;
   lastErrorAt: Date | null;
   etag: string | null;
-  /** Digest the containers ran when the image was checked. Older app versions stored it only together with an etag. */
+  /** Digest the containers ran when the image was checked. */
   manifestDigest: string | null;
   checkedAt: Date;
 }

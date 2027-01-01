@@ -11,6 +11,7 @@ import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/data
 
 const CHANGELOG_CACHE_TTL_MS = 60 * 60_000;
 const CACHE_MAX_ENTRIES = 300;
+const RETRY_FAILED_CHECK_AFTER_MS = 60_000;
 
 const changelogCache = new BoundedCache<ImageChangelog>(CACHE_MAX_ENTRIES);
 
@@ -54,9 +55,19 @@ function rowToSummary(row: ImageUpdateCheckRow): ImageUpdateSummary {
   };
 }
 
-/** The stored answer is about an image the containers no longer run, for example after a `docker compose pull` on the host. */
+/**
+ * The stored answer is about an image the containers no longer run, for example after a `docker compose pull` on the host.
+ * Older app versions stored no digest with a good answer, so nobody knows which image it was about, and it counts as another one.
+ */
 function checkedOtherImage(row: ImageUpdateCheckRow, group: StackImageGroup): boolean {
-  return row.manifestDigest !== null && group.imageDigest !== null && row.manifestDigest !== group.imageDigest;
+  if (group.imageDigest === null) return false;
+  if (row.manifestDigest === null) return row.error === null;
+  return row.manifestDigest !== group.imageDigest;
+}
+
+/** Each container that starts or stops makes open pages read again, so without this pause a registry that refuses requests gets a burst of them. */
+function failedJustNow(row: ImageUpdateCheckRow, now: Date): boolean {
+  return row.error !== null && row.lastErrorAt !== null && now.getTime() - row.lastErrorAt.getTime() < RETRY_FAILED_CHECK_AFTER_MS;
 }
 
 export async function getImageUpdateSummaries(stack: string, host: string): Promise<ImageUpdateSummary[]> {
@@ -92,14 +103,16 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
     return row !== undefined
       && row.checkedAt.getTime() > freshCutoff
       && group.imageDigest !== NOT_FROM_REGISTRY
-      && !checkedOtherImage(row, group);
+      && (!checkedOtherImage(row, group) || failedJustNow(row, now));
   };
   const persistedGroups = groups.filter(serveable);
   const liveGroups = groups.filter((group) => !serveable(group));
 
   const persistedSummaries = persistedGroups.flatMap((group) => {
     const row = rowsByImage.get(group.image);
-    return row ? [{ ...rowToSummary(row), ...declaredVersionFields(group.image, group.labels) }] : [];
+    if (!row) return [];
+    const summary = { ...rowToSummary(row), ...declaredVersionFields(group.image, group.labels) };
+    return [checkedOtherImage(row, group) ? { ...summary, updateAvailable: null } : summary];
   });
 
   if (liveGroups.length === 0) {

@@ -303,9 +303,46 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
+  test('a good answer stored without a digest is checked once, and its digest is stored', async () => {
+    mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
+    checkRepoState.rows = [persistedRow({ image: 'redis:latest', checkedAt: new Date() })];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
+    hubTokenFlow(fetchMock, 'sha256:new');
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      expect((await getImageUpdateSummaries('web', 'host1'))[0].updateAvailable).toBe(false);
+      expect(checkRepoState.storedDigests).toEqual(['sha256:new']);
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([
+    { failedSecondsAgo: 5, asks: false },
+    { failedSecondsAgo: 120, asks: true },
+  ])('a changed image whose check failed $failedSecondsAgo seconds ago asks the registry again: $asks', async ({ failedSecondsAgo, asks }) => {
+    mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
+    checkRepoState.rows = [persistedRow({
+      image: 'redis:latest',
+      manifestDigest: 'sha256:old',
+      checkedAt: new Date(),
+      error: 'too many requests',
+      lastErrorAt: new Date(Date.now() - failedSecondsAgo * 1000),
+    })];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({}, 429)));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [summary] = await getImageUpdateSummaries('web', 'host1');
+      expect(summary.error).not.toBeNull();
+      expect(summary.updateAvailable).toBeNull();
+      expect(fetchMock.mock.calls.length > 0).toBe(asks);
+    } finally {
+      restore();
+    }
+  });
+
   test.each([
     { runs: 'sha256:same', checked: 'sha256:same', why: 'the containers still run the checked digest' },
-    { runs: 'sha256:new', checked: null, why: 'the row holds no digest' },
     { runs: null, checked: 'sha256:old', why: 'the digest of the container is unknown' },
   ])('a fresh row is served when $why', async ({ runs, checked }) => {
     mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: runs })]);
