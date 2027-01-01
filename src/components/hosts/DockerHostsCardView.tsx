@@ -4,9 +4,10 @@ import { Plus, RefreshCw, TriangleAlert } from 'lucide-react'
 
 import type { AgentInventoryEntry, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import { DEFAULT_AGENT_IMAGE_TAG, getAgentImage, getAgentImageTag } from '@/lib/hosts/host-utils'
+import { getAgentImageTag, isOlderAgentVersion } from '@/lib/hosts/host-utils'
+import { nameList } from '@/lib/utils/name-list'
 import { agentNeedsZfsNode, type ZfsNodeSummary } from '@/lib/zfs/node-state'
-import DockerHostRow, { AGENT_UPDATE_AVAILABLE_MESSAGE } from '@/components/hosts/DockerHostRow'
+import DockerHostRow, { AGENT_UPDATE_BADGE } from '@/components/hosts/DockerHostRow'
 import { KeypairDialog } from '@/components/hosts/KeypairDialog'
 import { RemoveDialog, EditDialog, PlaintextEnrollDialog } from '@/components/hosts/HostDialogs'
 import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
@@ -36,6 +37,8 @@ export interface DockerHostsCardViewProps {
   feedbackByHost: Partial<Record<number, AgentRowFeedback>>
   /** null until the ZFS node list has loaded, so no agent is told to add a node it may already have. */
   zfsNodes: readonly Pick<ZfsNodeSummary, 'name' | 'address'>[] | null
+  /** The app's stacks last seen running on the host, or null when that is not known. */
+  runningStacksOn: (hostName: string) => string[] | null
   onUpdateAgent: (hostId: number) => void
   addDialog: AddHostDialogState | null
   onOpenAdd: () => void
@@ -67,93 +70,33 @@ export interface DockerHostsCardViewProps {
   onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void
 }
 
-export interface AgentChannelBuckets {
-  mismatched: AgentInventoryEntry[]
-  /** Online hosts with no usable tag, whether the agent sent none or sent one we rejected. */
-  unreported: AgentInventoryEntry[]
+const MAX_NAMED_HOSTS = 3
+
+export function olderAgentsMessage(hostNames: string[]): string {
+  if (hostNames.length > MAX_NAMED_HOSTS) return `${hostNames.length} hosts run an older agent. Press Update agent on each row marked "${AGENT_UPDATE_BADGE}".`
+  return hostNames.length === 1
+    ? `${hostNames[0]} runs an older agent. Press Update agent on its row.`
+    : `${nameList(hostNames)} run an older agent. Press Update agent on their rows.`
 }
 
-// `@` separates a digest in a Docker reference and appears nowhere else in one. Read the
-// pin off the image itself: a null tag also covers a malformed one and a tag this app
-// rejected as oversized, and inferring "digest-pinned" from those would hide the host.
-function isDigestPinned(image: string | null): boolean {
-  return image !== null && image.includes('@')
+export function otherAgentsMessage(hostNames: string[]): string {
+  return hostNames.length === 1
+    ? `${hostNames[0]} runs another agent version than the app. Press Update agent on its row to change it.`
+    : `${nameList(hostNames)} run another agent version than the app. Press Update agent on their rows to change it.`
 }
 
-export function bucketHostsByAgentChannel(hosts: AgentInventoryEntry[], expectedTag: string): AgentChannelBuckets {
-  const mismatched: AgentInventoryEntry[] = []
-  const unreported: AgentInventoryEntry[] = []
-
-  for (const host of hosts) {
-    if (host.agentImageTag !== null) {
-      if (host.agentImageTag !== expectedTag) mismatched.push(host)
-    } else if (host.status === 'online' && !isDigestPinned(host.agentImage)) {
-      // Silence from a host we could not reach says nothing about its agent.
-      unreported.push(host)
-    }
-  }
-
-  return { mismatched, unreported }
-}
-
-export interface AgentChannelNoticeProps extends AgentChannelBuckets {
-  expectedTag: string
-  agentImage: string
-}
-
-function noticeTitle({ expectedTag, mismatched, unreported }: AgentChannelNoticeProps): string {
-  if (mismatched.length > 0) {
-    const plural = mismatched.length === 1 ? 'host is' : 'hosts are'
-    return `${mismatched.length} ${plural} not on the ${expectedTag} channel`
-  }
-  if (unreported.length > 0) {
-    const plural = unreported.length === 1 ? 'host has' : 'hosts have'
-    return `${unreported.length} ${plural} not reported a usable image tag`
-  }
-  return `Agents pinned to the ${expectedTag} channel`
-}
-
-export function AgentChannelNotice(props: Readonly<AgentChannelNoticeProps>) {
-  const { expectedTag, agentImage, mismatched, unreported } = props
-
+function AgentVersionNotice({ agents, appImageTag }: { agents: AgentInventoryEntry[]; appImageTag: string }) {
+  // Update agent fails on a host that is not online.
+  const updatable = agents.filter(({ agentOutOfDate, status }) => agentOutOfDate && status === 'online')
+  const [older, other] = [true, false].map((isOlder) =>
+    updatable.filter((agent) => isOlderAgentVersion(agent.version, appImageTag) === isOlder).map(({ name }) => name))
+  if (older.length === 0 && other.length === 0) return null
   return (
-    <Alert variant={mismatched.length > 0 ? 'warning' : 'info'}>
-      <AlertTitle className="line-clamp-none">{noticeTitle(props)}</AlertTitle>
+    <Alert variant="warning" data-testid="agent-version-notice">
+      <TriangleAlert />
       <AlertDescription>
-        {expectedTag !== DEFAULT_AGENT_IMAGE_TAG && (
-          <p>
-            This dashboard is a <code className="font-mono">{expectedTag}</code> build, so hosts you add here
-            are enrolled on <code className="font-mono">{agentImage}</code>.
-          </p>
-        )}
-        {mismatched.length > 0 && (
-          <>
-            <ul className="list-disc pl-5">
-              {mismatched.map((host) => (
-                <li key={host.id}>
-                  <span className="font-semibold">{host.name}</span> is running{' '}
-                  <code className="font-mono break-all">{host.agentImage ?? host.agentImageTag}</code>
-                </li>
-              ))}
-            </ul>
-            <p>
-              To move a host, set <code className="font-mono">AGENT_IMAGE</code> to the{' '}
-              <code className="font-mono">{expectedTag}</code> tag in its{' '}
-              <code className="font-mono">.env</code>, then run{' '}
-              <code className="font-mono">docker compose up -d</code> on the host.
-            </p>
-          </>
-        )}
-
-        {unreported.length > 0 && (
-          <p>
-            No usable image tag from {unreported.map((host) => host.name).join(', ')}. Their agent predates
-            image reporting, or it has no <code className="font-mono">AGENT_IMAGE</code> set and no Docker socket
-            to inspect itself through. Add{' '}
-            <code className="font-mono">AGENT_IMAGE: $&#123;AGENT_IMAGE&#125;</code> to the agent service in that
-            host&apos;s compose file, then run <code className="font-mono">docker compose up -d</code>.
-          </p>
-        )}
+        {older.length > 0 && <p>{olderAgentsMessage(older)}</p>}
+        {other.length > 0 && <p>{otherAgentsMessage(other)}</p>}
       </AlertDescription>
     </Alert>
   )
@@ -168,6 +111,7 @@ export function DockerHostsCardView({
   enrollingHostIds,
   feedbackByHost,
   zfsNodes,
+  runningStacksOn,
   onUpdateAgent,
   addDialog,
   onOpenAdd,
@@ -201,12 +145,6 @@ export function DockerHostsCardView({
   const [editTarget, setEditTarget] = useState<AgentInventoryEntry | null>(null)
   const [keypairTarget, setKeypairTarget] = useState<AgentInventoryEntry | null>(null)
   const agentImageTag = getAgentImageTag()
-  const channel = bucketHostsByAgentChannel(agents, agentImageTag)
-  const showChannelNotice =
-    agentImageTag !== DEFAULT_AGENT_IMAGE_TAG ||
-    channel.mismatched.length > 0 ||
-    channel.unreported.length > 0
-  const outOfDateCount = agents.filter((agent) => agent.agentOutOfDate).length
 
   function closeRemoveDialog() {
     setRemoveTarget(null)
@@ -237,24 +175,7 @@ export function DockerHostsCardView({
         </Button>
       </div>
 
-      {showChannelNotice && (
-        <AgentChannelNotice
-          expectedTag={agentImageTag}
-          agentImage={getAgentImage()}
-          mismatched={channel.mismatched}
-          unreported={channel.unreported}
-        />
-      )}
-
-      {outOfDateCount > 0 && (
-        <Alert variant="warning" data-testid="agent-update-available-callout">
-          <TriangleAlert />
-          <AlertTitle>
-            Agent update available on {outOfDateCount === 1 ? '1 host' : `${outOfDateCount} hosts`}
-          </AlertTitle>
-          <AlertDescription>{AGENT_UPDATE_AVAILABLE_MESSAGE}</AlertDescription>
-        </Alert>
-      )}
+      <AgentVersionNotice agents={agents} appImageTag={agentImageTag} />
 
       {isError ? (
         <Alert variant="error">
@@ -280,7 +201,7 @@ export function DockerHostsCardView({
             <DockerHostRow
               key={agent.id}
               agent={agent}
-              expectedImageTag={agentImageTag}
+              appImageTag={agentImageTag}
               isUpdating={updatingHostIds.has(agent.id)}
               isChecking={checkingHostIds.has(agent.id)}
               isRemoving={removingHostId === agent.id}
@@ -331,6 +252,8 @@ export function DockerHostsCardView({
       <RemoveDialog
         open={removeTarget !== null}
         hostName={removeTarget?.name ?? ''}
+        isOnline={removeTarget?.status === 'online'}
+        runningStacks={removeTarget ? runningStacksOn(removeTarget.name) : []}
         error={removeError}
         isRemoving={removingHostId !== null}
         onConfirm={() => { void handleRemoveConfirm() }}

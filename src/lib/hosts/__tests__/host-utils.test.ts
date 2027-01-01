@@ -5,6 +5,9 @@ import {
   getAgentImageTag,
   normalizeAgentImageTag,
   DEFAULT_AGENT_IMAGE_TAG,
+  isOlderAgentVersion,
+  isOlderRelease,
+  outdatedEnvImageTag,
 } from '@/lib/hosts/host-utils';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { generateAgentStackEnv } from '@/lib/templates/agent-stack-compose';
@@ -197,5 +200,72 @@ describe('generated enrollment files carry the build tag', () => {
       capabilities: { docker: true },
     });
     expect(env).toContain('AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:dev\n');
+  });
+});
+
+describe('isOlderAgentVersion', () => {
+  test.each([
+    ['0.3.0', '0.4', true],
+    ['0.9.1', '0.10', true],
+    ['0.4.0', '0.4', true],
+    ['0.4.0', 'main', true],
+    ['main', 'main', true],
+    ['0.4.0', 'latest', true],
+    ['0.5.0', '0.4', false],
+    ['0.10.0', '0.9', false],
+    ['main', '0.4', false],
+    ['0.5.0', '0.5.0-rc.1', false],
+    ['0.5.0-rc.2', '0.5.0-rc.10', true],
+    ['0.4.0', '0.5.0-rc.1', true],
+  ])('an agent %s that differs from an app on %s: older is %p', (version, appTag, older) => {
+    expect(isOlderAgentVersion(version, appTag)).toBe(older);
+  });
+});
+
+describe('isOlderRelease', () => {
+  test.each([
+    ['0.2.4', '0.4', true],
+    ['0.2.4', 'main', true],
+    ['0.4.1', '0.4', false],
+    ['0.4', '0.4.1', false],
+    ['0.5.0', '0.4', false],
+    ['main', '0.4', false],
+    ['dev', '0.4', false],
+    ['0.4.0', 'latest', false],
+  ])('%s is older than %s: %p', (a, b, older) => {
+    expect(isOlderRelease(a, b)).toBe(older);
+  });
+});
+
+describe('outdatedEnvImageTag', () => {
+  const envTag = (version: string | null, agentImageTag: string | null, appTag: string, agentOutOfDate = false) =>
+    outdatedEnvImageTag({ version, agentImageTag, agentOutOfDate }, appTag);
+
+  test.each([
+    ['main', '0.3', 'main'],
+    ['0.4.0', '0.3', '0.4'],
+    ['0.4.1', '0.4.0', '0.4'],
+    ['0.10.0', '0.1', '0.10'],
+    ['0.5.0', '0.5.0-rc.1', '0.5'],
+    ['0.4.0', 'main', '0.4'],
+  ])('version %s runs and .env names %s, with the app on %s', (version, tag, appTag) => {
+    expect(envTag(version, tag, appTag)).toBe(tag);
+  });
+
+  test.each([
+    ['the tag of the app', '0.4.0', '0.4', '0.4'],
+    ['the exact version that runs', '0.4.0', '0.4.0', '0.4'],
+    ['latest, which names no particular version', '0.4.0', 'latest', '0.4'],
+    ['nothing the agent could read', '0.4.0', null, '0.4'],
+    ['a tag, but the agent has not reported its version', null, '0.3', '0.4'],
+    ['a tag of a self-built image', 'dev', 'my-build', 'main'],
+    ['a newer version', '0.4.0', '0.5', '0.4'],
+    ['a commit tag', 'main', 'a1b2c3d', 'main'],
+  ])('is fine when .env names %s', (_label, version, tag, appTag) => {
+    expect(envTag(version, tag, appTag)).toBeNull();
+  });
+
+  test('waits until the agent itself is updated', () => {
+    expect(envTag('0.4.0', '0.3', '0.5', true)).toBeNull();
   });
 });

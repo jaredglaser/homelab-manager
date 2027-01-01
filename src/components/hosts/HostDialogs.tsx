@@ -11,22 +11,52 @@ import { agentUrlSchema } from '@/data/hosts/schemas'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
 import type { ServerFailureCopy } from '@/lib/errors/server-fn-error-copy'
 import { Spinner } from '@/components/ui/spinner'
+import { TLS_DIR_NAME } from '@/lib/templates/agent-stack-compose'
+import { nameList } from '@/lib/utils/name-list'
 
 interface RemoveDialogProps {
   open: boolean
   hostName: string
+  isOnline: boolean
+  /** The app's stacks last seen running on the host, or null when that is not known. */
+  runningStacks: string[] | null
   error: string | null
   isRemoving: boolean
   onConfirm: () => void
   onClose: () => void
 }
 
-export function RemoveDialog({ open, hostName, error, isRemoving, onConfirm, onClose }: RemoveDialogProps) {
+export const UNKNOWN_STACKS_MESSAGE = 'Stacks that run on this host keep running. The app cannot stop them after the removal.'
+
+export function runningStacksMessage(stacks: string[], isOnline: boolean): string {
+  const one = stacks.length === 1
+  const them = one ? 'it' : 'them'
+  const running = isOnline ? `${one ? 'keeps' : 'keep'} running` : `${one ? 'was' : 'were'} last seen running`
+  const firstStep = isOnline ? 'cancel and tear' : 'cancel, bring the host back online and tear'
+  return `${stacks.length} ${one ? 'stack' : 'stacks'} ${running} on this host: ${nameList(stacks)}. The app cannot stop ${them} after the removal. To stop ${them}, ${firstStep} ${them} down first.`
+}
+
+function stacksLeftRunning(stacks: string[] | null, isOnline: boolean): string | null {
+  if (stacks === null) return UNKNOWN_STACKS_MESSAGE
+  return stacks.length > 0 ? runningStacksMessage(stacks, isOnline) : null
+}
+
+export function RemoveDialog({ open, hostName, isOnline, runningStacks, error, isRemoving, onConfirm, onClose }: RemoveDialogProps) {
+  const stacksMessage = stacksLeftRunning(runningStacks, isOnline)
   return (
     <ConfirmDialog
       open={open}
       title="Remove host"
-      description={<>Remove <strong>{hostName}</strong>? This will also delete all deploy history for this host. The agent stack on that host will need to be stopped manually.</>}
+      description={
+        <>
+          <span className="block">Remove <strong>{hostName}</strong>? This will also delete all deploy history for this host.</span>
+          {stacksMessage && <span className="mt-2 block">{stacksMessage}</span>}
+          <span className="mt-2 block">
+            The agent keeps running too. Stop it on the host. If you want to add this host again later, also delete the
+            folder <code className="font-mono">{TLS_DIR_NAME}</code> in its stacks folder.
+          </span>
+        </>
+      }
       error={error}
       confirmLabel="Remove"
       busy={isRemoving}

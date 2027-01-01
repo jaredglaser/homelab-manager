@@ -869,6 +869,16 @@ describe('handleUpdateHost', () => {
       expect(updateHealth).toHaveBeenCalledWith(1, { status: 'healthy', failure: null }, 'http://new:9090');
     });
 
+    it('stores the version the agent reports there, so the row does not wait for the next sweep to show it', async () => {
+      const { repo } = staleHost('pending');
+      const checkHealth = mock(() =>
+        Promise.resolve({ healthy: true as const, infoSupported: true, version: '0.4.0', agentImage: 'ghcr.io/x/agent:0.4', agentImageTag: '0.4' }));
+
+      await handleUpdateHost({ repo, checkHealth }, { hostId: 1, agentUrl: 'http://new:9090' });
+
+      expect(repo.updateAgentInfo).toHaveBeenCalledWith(1, { version: '0.4.0', image: 'ghcr.io/x/agent:0.4', imageTag: '0.4' });
+    });
+
     it('records the new cause when the new URL fails too', async () => {
       const { repo, updateHealth } = staleHost('unhealthy');
       const checkHealth = mock(() =>

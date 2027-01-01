@@ -5,14 +5,13 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { setupUser, activateWithKey, type TestUser } from '@/lib/test/user-event'
 import {
   ADD_DOCKER_HOST_LABEL,
-  AgentChannelNotice,
   DOCKER_HOSTS_HEADING,
   DockerHostsCardView,
   NO_DOCKER_HOSTS_MESSAGE,
-  bucketHostsByAgentChannel,
+  olderAgentsMessage,
+  otherAgentsMessage,
 } from '@/components/hosts/DockerHostsCardView'
 import type { AddHostDialogState, DockerHostsCardViewProps } from '@/components/hosts/DockerHostsCardView'
-import { AGENT_UPDATE_AVAILABLE_MESSAGE } from '@/components/hosts/DockerHostRow'
 import { PLAINTEXT_ENROLL_CONFIRM_LABEL, PLAINTEXT_ENROLL_TITLE, plaintextEnrollMessage } from '@/components/hosts/HostDialogs'
 import { VERIFY_KEEPS_RUNNING_MESSAGE } from '@/components/hosts/wizard-steps/VerifyConnectionStep'
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory'
@@ -50,6 +49,7 @@ function makeProps(overrides?: Partial<DockerHostsCardViewProps>): DockerHostsCa
     enrollingHostIds: new Set<number>(),
     feedbackByHost: {},
     zfsNodes: [],
+    runningStacksOn: () => [],
     onUpdateAgent: mock(() => undefined),
     addDialog: null,
     onOpenAdd: mock(() => undefined),
@@ -228,21 +228,6 @@ describe('DockerHostsCardView', () => {
     it('says nothing about ZFS nodes until the node list has loaded', () => {
       render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ capabilities: { docker: true, zfs: true } })], zfsNodes: null })} />)
       expect(screen.queryByTestId('agent-zfs-moved-server1')).toBeNull()
-    })
-
-    it('counts the hosts with an agent update in a callout, and shows none when every agent is current', () => {
-      const view = render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
-      expect(screen.queryByTestId('agent-update-available-callout')).toBeNull()
-
-      view.rerender(<DockerHostsCardView {...makeProps({ agents: [makeHost({ agentOutOfDate: true }), hosts[1]] })} />)
-      const callout = within(screen.getByTestId('agent-update-available-callout'))
-      expect(callout.getByText('Agent update available on 1 host')).toBeDefined()
-      expect(callout.getByText(AGENT_UPDATE_AVAILABLE_MESSAGE)).toBeDefined()
-      expect(within(screen.getByTestId('agent-row-server1')).getByLabelText('agent update available')).toBeDefined()
-      expect(within(screen.getByTestId('agent-row-server2')).queryByLabelText('agent update available')).toBeNull()
-
-      view.rerender(<DockerHostsCardView {...makeProps({ agents: hosts.map((host) => ({ ...host, agentOutOfDate: true })) })} />)
-      expect(screen.getByText('Agent update available on 2 hosts')).toBeDefined()
     })
   })
 
@@ -1128,148 +1113,32 @@ describe('DockerHostsCardView host actions', () => {
   })
 })
 
-describe('bucketHostsByAgentChannel', () => {
-  it('splits hosts by reported tag', () => {
-    const onChannel = makeHost({ id: 1, name: 'a', agentImageTag: '0.1' })
-    const offChannel = makeHost({ id: 2, name: 'b', agentImageTag: 'main' })
-    const silent = makeHost({ id: 3, name: 'c', agentImage: null, agentImageTag: null })
-
-    const buckets = bucketHostsByAgentChannel([onChannel, offChannel, silent], '0.1')
-
-    expect(buckets.mismatched.map((h) => h.name)).toEqual(['b'])
-    expect(buckets.unreported.map((h) => h.name)).toEqual(['c'])
+describe('agent version notice', () => {
+  it('pins its words for one host and for several', () => {
+    expect(olderAgentsMessage(['nas01'])).toBe('nas01 runs an older agent. Press Update agent on its row.')
+    expect(olderAgentsMessage(['nas01', 'nas02', 'pve1'])).toBe('nas01, nas02 and pve1 run an older agent. Press Update agent on their rows.')
+    expect(olderAgentsMessage(['a', 'b', 'c', 'd'])).toBe('4 hosts run an older agent. Press Update agent on each row marked "agent update available".')
+    expect(otherAgentsMessage(['nas01'])).toBe('nas01 runs another agent version than the app. Press Update agent on its row to change it.')
+    expect(otherAgentsMessage(['nas01', 'nas02'])).toBe('nas01 and nas02 run another agent version than the app. Press Update agent on their rows to change it.')
   })
 
-  it.each(['offline', 'unreachable', 'awaiting-enrollment', 'unknown'] as const)(
-    'does not call a %s host unreported, since we never heard from it',
-    (status) => {
-      const host = makeHost({ id: 4, name: 'offline', agentImage: null, agentImageTag: null, status })
-      const buckets = bucketHostsByAgentChannel([host], '0.1')
-      expect(buckets.unreported).toEqual([])
-      expect(buckets.mismatched).toEqual([])
-    },
-  )
-
-  it('leaves a digest-pinned host out of both buckets', () => {
-    const pinned = makeHost({
-      id: 7,
-      name: 'pinned',
-      agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent@sha256:abc123',
-      agentImageTag: null,
-    })
-    const buckets = bucketHostsByAgentChannel([pinned], '0.1')
-    expect(buckets.unreported).toEqual([])
-    expect(buckets.mismatched).toEqual([])
+  it('names only the hosts whose agent differs from the app', () => {
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ name: 'nas01', agentOutOfDate: true }), makeHost({ id: 2, name: 'nas02' })] })} />)
+    expect(screen.getByRole('alert').textContent).toBe(olderAgentsMessage(['nas01']))
   })
 
-  it.each([
-    ['a malformed tag the agent could not parse', 'ghcr.io/x/agent:-bad'],
-    ['an empty tag', 'ghcr.io/x/agent:'],
-    ['a tag this app rejected as oversized', 'ghcr.io/x/agent:main'],
-  ])('reports a host whose image is known but whose tag is not (%s)', (_label, image) => {
-    const host = makeHost({ id: 8, name: 'untagged', agentImage: image, agentImageTag: null })
-    const buckets = bucketHostsByAgentChannel([host], '0.1')
-    expect(buckets.unreported.map((h) => h.name)).toEqual(['untagged'])
-    expect(buckets.mismatched).toEqual([])
-  })
-
-  it('flags a main host against a 0.1 dashboard and the reverse', () => {
-    const trunkHost = makeHost({ id: 5, name: 'devbox', agentImageTag: 'main' })
-    expect(bucketHostsByAgentChannel([trunkHost], '0.1').mismatched).toHaveLength(1)
-    expect(bucketHostsByAgentChannel([trunkHost], 'main').mismatched).toHaveLength(0)
-
-    const releaseHost = makeHost({ id: 6, name: 'relbox', agentImageTag: '0.1' })
-    expect(bucketHostsByAgentChannel([releaseHost], 'main').mismatched).toHaveLength(1)
-  })
-})
-
-describe('agent channel notice', () => {
-  const noticeProps = {
-    expectedTag: '0.1',
-    agentImage: 'ghcr.io/jaredglaser/homelab-manager-agent:0.1',
-    mismatched: [],
-    unreported: [],
-  }
-
-  it('stays hidden when every host matches the default channel', () => {
-    render(<DockerHostsCardView {...makeProps({ agents: [makeHost()] })} />)
+  it.each(['offline', 'unreachable'] as const)('leaves out a host that is %s, where Update agent would fail', (status) => {
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ status, agentOutOfDate: true })] })} />)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('surfaces hosts on the wrong channel from the card', () => {
-    const hosts = [makeHost({ id: 9, name: 'oddball', agentImage: 'ghcr.io/x/agent:main', agentImageTag: 'main' })]
-    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
-    const alert = within(screen.getByRole('alert'))
-    expect(alert.getByText('1 host is not on the latest channel')).toBeTruthy()
-    expect(alert.getByText('oddball')).toBeTruthy()
-    expect(alert.getByText('ghcr.io/x/agent:main')).toBeTruthy()
+  it('goes away once the update is done, although .env on the host still names the old version', () => {
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ version: '0.4.0', agentImageTag: '0.3', agentOutOfDate: false })] })} />)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('names the channel and the images new hosts get', () => {
-    render(<AgentChannelNotice {...noticeProps} />)
-    expect(screen.getByText('Agents pinned to the 0.1 channel')).toBeTruthy()
-    expect(screen.getByText('ghcr.io/jaredglaser/homelab-manager-agent:0.1').closest('p')!.textContent).toBe(
-      'This dashboard is a 0.1 build, so hosts you add here are enrolled on ghcr.io/jaredglaser/homelab-manager-agent:0.1.',
-    )
-  })
-
-  it('lists each mismatched host with the image it actually runs', () => {
-    const mismatched = [
-      makeHost({ id: 1, name: 'alpha', agentImage: 'ghcr.io/x/agent:latest', agentImageTag: 'latest' }),
-      makeHost({ id: 2, name: 'beta', agentImage: 'ghcr.io/x/agent:v0.9', agentImageTag: 'v0.9' }),
-    ]
-    render(<AgentChannelNotice {...noticeProps} mismatched={mismatched} />)
-    expect(screen.getByText('2 hosts are not on the 0.1 channel')).toBeTruthy()
-    expect(screen.getByText('alpha')).toBeTruthy()
-    expect(screen.getByText('ghcr.io/x/agent:latest')).toBeTruthy()
-    expect(screen.getByText('beta')).toBeTruthy()
-    expect(screen.getByText('ghcr.io/x/agent:v0.9')).toBeTruthy()
-  })
-
-  it('tells the operator how to move already-enrolled hosts', () => {
-    const mismatched = [makeHost({ agentImage: 'ghcr.io/x/agent:latest', agentImageTag: 'latest' })]
-    render(<AgentChannelNotice {...noticeProps} mismatched={mismatched} />)
-    expect(screen.getByText('AGENT_IMAGE')).toBeTruthy()
-    expect(screen.getByText('docker compose up -d')).toBeTruthy()
-  })
-
-  it('calls out hosts that reported no usable tag', () => {
-    const unreported = [makeHost({ id: 3, name: 'silent', agentImage: null, agentImageTag: null })]
-    render(<AgentChannelNotice {...noticeProps} expectedTag="latest" unreported={unreported} />)
-    expect(screen.getByText('1 host has not reported a usable image tag')).toBeTruthy()
-    expect(screen.getByText(/No usable image tag from silent/)).toBeTruthy()
-  })
-
-  it('keeps naming unreported hosts on an off-default channel', () => {
-    const unreported = [
-      makeHost({ id: 3, name: 'silent', agentImage: null, agentImageTag: null }),
-      makeHost({ id: 4, name: 'quiet', agentImage: null, agentImageTag: null }),
-    ]
-    render(<AgentChannelNotice {...noticeProps} unreported={unreported} />)
-    expect(screen.getByText('2 hosts have not reported a usable image tag')).toBeTruthy()
-    expect(screen.getByText(/No usable image tag from silent, quiet/)).toBeTruthy()
-  })
-
-  it('raises the alert to a warning only when a host is off-channel', () => {
-    const { unmount } = render(<AgentChannelNotice {...noticeProps} />)
-    expect(screen.getByRole('alert').className).not.toContain('--warning')
-    unmount()
-
-    render(<AgentChannelNotice {...noticeProps} mismatched={[makeHost({ agentImageTag: 'latest' })]} />)
-    expect(screen.getByRole('alert').className).toContain('--warning')
-  })
-
-  it('surfaces an unreported host from the card, not just the notice', () => {
-    const hosts = [makeHost({ id: 9, name: 'silent', agentImage: null, agentImageTag: null })]
-    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
-    const alert = within(screen.getByRole('alert'))
-    expect(alert.getByText('1 host has not reported a usable image tag')).toBeTruthy()
-    expect(alert.getByText(/No usable image tag from silent/)).toBeTruthy()
-  })
-
-  it('shows no notice for a digest-pinned host on the default channel', () => {
-    const hosts = [makeHost({ agentImage: 'ghcr.io/x/agent@sha256:abc', agentImageTag: null })]
-    render(<DockerHostsCardView {...makeProps({ agents: hosts })} />)
+  it.each(['online', 'unknown'] as const)('shows no notice for a new host (%s) whose agent has not been asked for its version', (status) => {
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ version: null, agentImage: null, agentImageTag: null, status })] })} />)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
