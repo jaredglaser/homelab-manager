@@ -89,8 +89,10 @@ for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
     const before = await button.boundingBox();
 
     const lastChart = zfsCharts(page).last();
-    await lastChart.scrollIntoViewIfNeeded();
-    await expect(lastChart).toBeInViewport({ ratio: 1 });
+    await expect(async () => {
+      await lastChart.scrollIntoViewIfNeeded();
+      await expect(lastChart).toBeInViewport({ ratio: 1, timeout: 500 });
+    }).toPass();
     await expect(button).toBeInViewport({ ratio: 1 });
     expect(await button.boundingBox()).toEqual(before);
   });
