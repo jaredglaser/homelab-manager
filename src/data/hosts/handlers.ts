@@ -189,8 +189,8 @@ function probeVerdict(host: ManagedHost, outcome: HealthCheckOutcome): HostHealt
   return host.status === 'pending' && failure.code !== 'clock-wrong' ? { status: 'pending', failure } : { status: 'unhealthy', failure };
 }
 
-/** A repair changes what the stored cause describes, so the host is probed again at once rather than showing the old explanation until the next sweep. */
-async function reprobeAfterRepair(
+/** The stored status no longer fits what was just done or found, so the host is probed again at once rather than showing the old one until the next sweep. */
+async function reprobeNow(
   deps: HostHandlerDeps & { checkHealth: CheckHealthDep },
   hostId: number,
 ): Promise<void> {
@@ -200,7 +200,7 @@ async function reprobeAfterRepair(
     const outcome = await deps.checkHealth(host.agentUrl, host.name);
     await deps.repo.updateHealth(host.id, probeVerdict(host, outcome), host.agentUrl);
   } catch (err) {
-    console.error(`[hosts] Health re-check after repairing host ${hostId} failed:`, err instanceof Error ? err.message : err);
+    console.error(`[hosts] Health re-check of host ${hostId} failed:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -224,7 +224,7 @@ export async function handleUpdateHost(
   if (data.agentUrl !== undefined) fields.agentUrl = data.agentUrl;
 
   const updated = await deps.repo.update(data.hostId, fields);
-  if (fields.agentUrl !== undefined && fields.agentUrl !== host.agentUrl) await reprobeAfterRepair(deps, host.id);
+  if (fields.agentUrl !== undefined && fields.agentUrl !== host.agentUrl) await reprobeNow(deps, host.id);
   return toHostListItem(updated);
 }
 
@@ -455,10 +455,11 @@ async function runTlsEnrollment(
     const code = err instanceof TlsProvisionFailure ? err.code : err instanceof MissingAgentKeypairError ? 'no_keypair' : null;
     if (code === null || !(err instanceof Error)) throw err;
     console.error(`[hosts] The certificate enrollment on ${host.name} failed, ${code}: ${singleLine(err.message)}`);
+    if (code === 'clock_wrong') await reprobeNow(deps, host.id);
     return { ok: false, code, message: err.message };
   }
   await deps.repo.update(host.id, { agentUrl: provisioned.agentUrl });
-  await reprobeAfterRepair(deps, host.id);
+  await reprobeNow(deps, host.id);
   return {
     ok: true,
     agentUrl: provisioned.agentUrl,

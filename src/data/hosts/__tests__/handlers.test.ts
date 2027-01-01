@@ -730,6 +730,24 @@ describe('handleRotateHostTls', () => {
     });
   });
 
+  it('records the clock on the host at once when it stops the rotation, so the row does not say Online beside it', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const updateHealth = mock(() => Promise.resolve());
+      const { deps, tasks } = enrollmentDeps({
+        repo: { ...enrollmentRepo(verifiedHost()), updateHealth },
+        provisionTls: mock(() => Promise.reject(new TlsProvisionFailure('clock_wrong', '30 seconds behind'))),
+        checkHealth: mock(async () => ({ healthy: false as const, reason: 'clock-wrong' as const, error: '30 seconds behind' })),
+      });
+      await handleRotateHostTls(deps, { hostId: 7 });
+      await tasks[0]();
+      expect(updateHealth).toHaveBeenCalledWith(7, { status: 'unhealthy', failure: { code: 'clock-wrong', detail: '30 seconds behind' } }, 'https://old:9090');
+      expect(settledWith(deps)).toEqual({ state: 'done', result: { ok: false, code: 'clock_wrong', message: '30 seconds behind' } });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it('re-probes the rotated host and records its verdict, so a cause about the old certificate does not outlive the rotation', async () => {
     const updateHealth = mock(() => Promise.resolve());
     const { deps, tasks } = enrollmentDeps({
