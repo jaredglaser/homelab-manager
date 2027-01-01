@@ -48,7 +48,7 @@ type ButtonProps = ComponentProps<typeof ButtonPrimitive> &
     tooltip?: ReactNode;
     /** With `requires`: replaces the role's reason, for a control whose reason names what it guards. */
     deniedReason?: string;
-    /** With `requires`: disables the button for every role and says why. A role that may not use the button sees its role reason instead. */
+    /** With `requires`: says why `disabled` is set, the same way as the role's reason. The role's reason comes first. */
     disabledReason?: string;
   };
 
@@ -58,7 +58,16 @@ function Button({ requires, tooltip, deniedReason, disabledReason, allowWhileBus
   const busy = useModalBusy();
   const blocked = disabled || (busy && !allowWhileBusy);
   if (requires !== undefined) {
-    return <RoleGatedButton requires={requires} tooltip={tooltip} deniedReason={deniedReason} disabledReason={disabledReason} disabled={blocked} {...props} />;
+    return (
+      <RoleGatedButton
+        requires={requires}
+        tooltip={tooltip}
+        deniedReason={deniedReason}
+        disabledReason={disabledReason}
+        disabled={blocked}
+        {...props}
+      />
+    );
   }
   const { className, variant, size, ...rest } = props;
   return (
@@ -88,7 +97,8 @@ function RoleGatedButton({
 }: RoleGatedButtonProps) {
   const access = useRoleAccess(requires);
   const roleBlocked = access.kind !== 'allowed';
-  const reason = access.kind === 'denied' ? (deniedReason ?? access.reason) : (disabledReason ?? null);
+  const ownReason = disabled && disabledReason ? disabledReason : null;
+  const reason = access.kind === 'denied' ? (deniedReason ?? access.reason) : ownReason;
   const content = reason ?? tooltip;
   const reasonId = useId();
   const [hoverOrFocusOpen, setHoverOrFocusOpen] = useState(false);
@@ -116,7 +126,7 @@ function RoleGatedButton({
       ref={setRefs}
       data-slot="button"
       className={cn(buttonVariants({ variant, size }), className)}
-      disabled={disabled || roleBlocked || reason !== null}
+      disabled={disabled || roleBlocked}
       focusableWhenDisabled={roleBlocked || reason !== null}
       aria-describedby={[reason ? reasonId : null, describedBy].filter(Boolean).join(' ') || undefined}
       onPointerUp={(event) => {
@@ -144,7 +154,7 @@ function RoleGatedButton({
         }}
       >
         <TooltipTrigger render={button} />
-        <TooltipContent className="max-w-xs">{content}</TooltipContent>
+        <TooltipContent className="max-w-[min(20rem,var(--available-width))]">{content}</TooltipContent>
       </Tooltip>
       {reason && <span id={reasonId} className="sr-only">{reason}</span>}
     </>

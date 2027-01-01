@@ -81,7 +81,7 @@ export default function ContainerActionButtons({
         variant="ghost"
         size="icon-sm"
         className={`p-1! ${isRunning && !isPending && !isAgent ? 'text-destructive' : ''}`}
-        disabled={!isRunning || isPending}
+        disabled={!isRunning || isPending || isAgent}
         onClick={() => trigger('stop')}
         aria-label="Stop container"
       >
