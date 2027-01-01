@@ -126,7 +126,7 @@ const STATUS_BADGE_CLASSES = {
 
 /**
  * Creates a status column that renders an outlined Badge with the entity's status.
- * A narrow table has no room for it, so the name cell shows a `NarrowStatusDot` instead.
+ * A narrow table has no room for it, so the name cell shows the status with `NameWithNarrowStatus` instead.
  */
 export function statusColumn<TRow extends RowData>(opts: {
   id: string;

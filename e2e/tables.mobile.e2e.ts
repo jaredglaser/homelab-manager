@@ -19,18 +19,20 @@ const LONG_SETTINGS = {
 
 const rows = (page: Page) => page.locator('.group.grid');
 
-/** What sticks out sideways: a table or the card around it that scrolls, and a cell whose content is wider than the cell. */
+/** What sticks out sideways or is cut: a table or the card around it that scrolls, a cell whose content is wider than the cell, and a shortened text. */
 function tooWide(page: Page) {
   return page.evaluate(() => {
     const scrollers = [...document.querySelectorAll('.overflow-x-auto')].filter((el) => el.querySelector('.group.grid'));
     const cells = [...document.querySelectorAll('.group.grid > div, .sticky.grid > div')];
-    return [...scrollers, ...cells]
+    const shortened = [...document.querySelectorAll('.group.grid .truncate')];
+    return [...scrollers, ...cells, ...shortened]
       .filter((el) => el.scrollWidth > el.clientWidth)
       .map((el) => `${el.textContent.slice(0, 40)}: ${el.scrollWidth} in ${el.clientWidth}`);
   });
 }
 
 for (const [name, width, settings] of [
+  ['440 px', 440, {}],
   ['402 px', 402, {}],
   ['360 px, with decimals and long units chosen', 360, LONG_SETTINGS],
   ['320 px', 320, {}],
@@ -51,8 +53,8 @@ for (const [name, width, settings] of [
   }
 }
 
-test('container names with the same start can be told apart at 360 px', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 800 });
+for (const width of [360, 430, 440]) test(`container names with the same start can be told apart at ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
   await page.goto('/docker');
   await expect(rows(page).first()).toBeVisible();
 
@@ -68,6 +70,30 @@ test('container names with the same start can be told apart at 360 px', async ({
     const label = page.getByText(name, { exact: true });
     await expect(label).toBeVisible();
     expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), name).toBe(true);
+  }
+});
+
+test('healthy disks of the same model show the end of their serial number on a phone', async ({ page }) => {
+  const [first, second] = ['ata-WDC_WD80EFAX-68KNBN0_VAGAB12L', 'ata-WDC_WD80EFAX-68KNBN0_VAGCD34M'];
+  await page.addInitScript((names) => {
+    (window as unknown as { __mockZfsNames: Record<string, string> }).__mockZfsNames = names;
+  }, { sdc: first, sdd: second });
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto('/zfs');
+  await rows(page).filter({ hasText: /^rust/ }).click();
+  await page.getByRole('button', { name: 'Throughput', exact: true }).click();
+
+  for (const name of [first, second]) {
+    const endIsInside = await page.getByTitle(name, { exact: true }).evaluate((label) => {
+      const text = document.createTreeWalker(label, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      const end = document.createRange();
+      end.setStart(text, text.length - 6);
+      end.setEnd(text, text.length);
+      const box = label.getBoundingClientRect();
+      const { left, right } = end.getBoundingClientRect();
+      return left >= box.left && right <= box.right + 0.5;
+    });
+    expect(endIsInside, name).toBe(true);
   }
 });
 

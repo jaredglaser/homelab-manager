@@ -9,3 +9,12 @@ export function RowName({ title, className, children }: Readonly<{ title?: strin
     </span>
   );
 }
+
+/** A name on one line, whose end tells it from others, such as the serial number of a disk. When it is too long for a narrow table, its start is cut off. */
+export function RowNameWithEnd({ name, className }: Readonly<{ name: string; className?: string }>) {
+  return (
+    <span title={name} className={cn('truncate narrow-table:text-left narrow-table:[direction:rtl]', className)}>
+      <bdi dir="ltr">{name}</bdi>
+    </span>
+  );
+}

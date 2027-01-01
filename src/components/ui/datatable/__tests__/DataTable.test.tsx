@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { DataTable, SPARKLINE_MIN_WIDTH, type DataTableProps, type MetricGroup } from '../DataTable';
+import { DataTable, NARROW_TABLE_WIDTH, SPARKLINE_MIN_WIDTH, type DataTableProps, type MetricGroup } from '../DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import * as useSettingsModule from '@/hooks/useSettings';
@@ -669,7 +669,7 @@ describe('DataTable', () => {
       }
     });
 
-    describe('in a table that is too small for its normal columns', () => {
+    describe('in a table as narrow as a phone', () => {
       const narrowColumns = [
         { ...metricColumns[0], meta: { minWidth: 200, minWidthNarrow: 150 } },
         { id: 'status', header: 'Status', cell: () => 'running', meta: { hiddenWhenNarrow: true } },
@@ -678,7 +678,6 @@ describe('DataTable', () => {
         })),
       ];
       const groups: MetricGroup[] = [{ label: 'CPU', columnIds: ['cpu'] }, { label: 'Disk', columnIds: ['read', 'write'] }];
-      const widestGroup = 200 + 150 + 2 * SIZE_COMPACT;
 
       function renderAt(width: number) {
         sparklines = false;
@@ -699,7 +698,7 @@ describe('DataTable', () => {
       }
 
       it('uses the narrow sizes and leaves out the columns that say so, for every metric group', () => {
-        const { container } = renderAt(widestGroup - 1);
+        const { container } = renderAt(NARROW_TABLE_WIDTH - 1);
         expect(getGridTemplate(container)).toBe('minmax(150px, 1fr) 90px');
         expect(screen.queryByText('Status')).toBeNull();
         expect(screen.queryByText('running')).toBeNull();
@@ -708,8 +707,8 @@ describe('DataTable', () => {
         expect(getGridTemplate(container)).toBe('minmax(150px, 1fr) 90px 90px');
       });
 
-      it('keeps the normal sizes and all columns as soon as the widest group fits', () => {
-        const { container } = renderAt(widestGroup);
+      it('keeps the normal sizes and all columns in a wider one', () => {
+        const { container } = renderAt(NARROW_TABLE_WIDTH);
         expect(getGridTemplate(container)).toBe(`minmax(200px, 1fr) 150px ${SIZE_COMPACT}px`);
         expect(screen.getByText('Status')).toBeTruthy();
       });

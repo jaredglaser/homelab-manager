@@ -45,10 +45,10 @@ export const MetricCell = memo(function MetricCell({
   // but allow growth for larger numbers (e.g., 5+ digit ops/s)
   const valueWidthClass = hasDecimals ? 'min-w-[6ch]' : 'min-w-[4ch]';
 
-  const narrow = useNarrowTable();
-  const displayUnit = useAbbreviatedUnits || narrow ? abbreviateUnit(unit) : unit;
+  const shortUnits = useNarrowTable() || useAbbreviatedUnits;
+  const displayUnit = shortUnits ? abbreviateUnit(unit) : unit;
   // Abbreviated units are narrower, adjust width accordingly
-  const unitWidthClass = useAbbreviatedUnits ? 'w-10' : 'w-14';
+  const unitWidthClass = shortUnits ? 'w-10' : 'w-14';
 
   // Render sparkline: prefer data+color props (memo-friendly), fall back to ReactNode
   // Check length to avoid creating sparklines for host/aggregate rows with empty arrays

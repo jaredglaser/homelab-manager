@@ -9,6 +9,7 @@ import {
   type ColumnVisibilityState,
   type Row,
   type RowData,
+  type Column,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
@@ -83,20 +84,21 @@ const VIRTUALIZATION_THRESHOLD = 150;
 /** A table that measures itself shows no sparklines below this width in pixels, and starts later if its columns need more room (`sparklinesFitIn`). At this width, six metric columns with sparklines leave 348 px for the name. */
 export const SPARKLINE_MIN_WIDTH = 1428;
 
+/** Below this width in pixels a table takes the narrow layout. Every phone held upright is below it, and the normal columns of every table fit above it. */
+export const NARROW_TABLE_WIDTH = 640;
+
 interface ColumnFit {
   sparklines: boolean;
   narrow: boolean;
 }
 
-type TableColumnDef<TRow extends RowData> = ColumnDef<DataTableFeatures, TRow, unknown>;
-
-/** What TanStack Table uses for a column without a size. */
-const DEFAULT_COLUMN_SIZE = 150;
+type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, unknown>;
 
 /**
  * The smallest width of a column in pixels, and whether the column grows into free space.
  */
-function columnWidth<TRow extends RowData>({ meta, size = DEFAULT_COLUMN_SIZE }: TableColumnDef<TRow>, fit: ColumnFit): { least: number; grows: boolean } {
+function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, fit: ColumnFit): { least: number; grows: boolean } {
+  const meta = col.columnDef.meta;
   if (meta?.minWidth !== undefined) {
     return { least: (fit.narrow ? meta.minWidthNarrow : undefined) ?? meta.minWidth, grows: true };
   }
@@ -104,27 +106,18 @@ function columnWidth<TRow extends RowData>({ meta, size = DEFAULT_COLUMN_SIZE }:
     if (fit.sparklines) return { least: meta.sizeFull, grows: false };
     return { least: (fit.narrow ? meta.sizeNarrow : undefined) ?? meta.sizeCompact, grows: false };
   }
-  return { least: size, grows: false };
+  return { least: col.getSize(), grows: false };
 }
 
-function neededWidth<TRow extends RowData>(columns: TableColumnDef<TRow>[], fit: ColumnFit): number {
+function neededWidth<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): number {
   return columns.reduce((sum, col) => sum + columnWidth(col, fit).least, 0);
 }
 
-/** The width that the metric group with the widest columns needs, so that changing the group doesn't change the look of the rows. */
-function widestGroupWidth<TRow extends RowData>(columns: TableColumnDef<TRow>[], metricGroups: MetricGroup[] = []): number {
-  const normal = { sparklines: false, narrow: false };
-  const grouped = new Set(metricGroups.flatMap((group) => group.columnIds));
-  const inGroup = (group: MetricGroup) => columns.filter(({ id }) => id !== undefined && group.columnIds.includes(id));
-  const always = columns.filter(({ id }) => id === undefined || !grouped.has(id));
-  return neededWidth(always, normal) + Math.max(0, ...metricGroups.map((group) => neededWidth(inGroup(group), normal)));
-}
-
-function sparklinesFitIn<TRow extends RowData>(columns: TableColumnDef<TRow>[], tableWidth: number): boolean {
+function sparklinesFitIn<TRow extends RowData>(columns: TableColumn<TRow>[], tableWidth: number): boolean {
   return tableWidth >= Math.max(SPARKLINE_MIN_WIDTH, neededWidth(columns, { sparklines: true, narrow: false }));
 }
 
-function buildGridTemplate<TRow extends RowData>(columns: TableColumnDef<TRow>[], fit: ColumnFit): string {
+function buildGridTemplate<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): string {
   return columns
     .map((col) => {
       const { least, grows } = columnWidth(col, fit);
@@ -228,7 +221,7 @@ export function DataTable<TRow extends RowData>({
   }, [isMobile, metricGroups, activeMetricGroupIndex]);
 
   const groupVisibility = inheritedLayout?.groupVisibility ?? ownGroupVisibility;
-  const narrow = inheritedLayout?.narrow ?? (isMobile && containerWidth < widestGroupWidth(columns, metricGroups));
+  const narrow = inheritedLayout?.narrow ?? (containerWidth > 0 && containerWidth < NARROW_TABLE_WIDTH);
   const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(
     () => {
       const visibility: ColumnVisibilityState = { ...columnVisibility, ...groupVisibility };
@@ -288,7 +281,7 @@ export function DataTable<TRow extends RowData>({
 
   const { rows } = table.getRowModel();
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
-  const visibleColumns = table.getVisibleLeafColumns().map((col) => col.columnDef);
+  const visibleColumns = table.getVisibleLeafColumns();
   const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
   const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit, narrow }), [groupVisibility, sparklinesFit, narrow]);
   const sparklinesVisible = sparklinesFit && showSparklines;
