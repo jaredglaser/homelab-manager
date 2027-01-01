@@ -1,5 +1,6 @@
-import { describe, it, expect, mock, afterAll, beforeEach, afterEach } from 'bun:test';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, mock, spyOn, afterAll, beforeEach, afterEach } from 'bun:test';
+import { createElement } from 'react';
+import { render, renderHook, waitFor } from '@testing-library/react';
 
 interface MockTerminalInstance {
   options: Record<string, unknown>;
@@ -16,6 +17,7 @@ mock.module('@xterm/xterm', () => ({
       options: Record<string, unknown> = {};
       loadAddon = mock(() => {});
       open = mock(() => {});
+      buffer = { active: { viewportY: 0, baseY: 0, cursorY: 0 } };
       dispose = mock(() => {});
       constructor(opts: Record<string, unknown>) {
         this.options = opts ?? {};
@@ -81,6 +83,7 @@ describe('useXtermSetup: dynamic import failure', () => {
           options: Record<string, unknown> = {};
           loadAddon = mock(() => {});
           open = mock(() => {});
+          buffer = { active: { viewportY: 0, baseY: 0, cursorY: 0 } };
           dispose = mock(() => {});
           constructor(opts: Record<string, unknown>) {
             this.options = opts ?? {};
@@ -127,6 +130,22 @@ describe('useXtermSetup', () => {
     await waitFor(() => expect(result.current.terminal).not.toBeNull());
     expect(result.current.containerRef).toBeTruthy();
     expect(mockObserve).not.toHaveBeenCalled();
+  });
+
+  it('fits the terminal before it hands it on, without waiting for a frame', async () => {
+    const noFrames = spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 0);
+    mockTerminalInstances.length = 0;
+    mockFitFn.mockClear();
+    const fitsWhenHandedOn: number[] = [];
+    function Probe() {
+      const { containerRef, terminal } = useXtermSetup({});
+      if (terminal) fitsWhenHandedOn.push(mockFitFn.mock.calls.length);
+      return createElement('div', { ref: containerRef });
+    }
+    render(createElement(Probe));
+    await waitFor(() => expect(fitsWhenHandedOn.length).toBeGreaterThan(0));
+    noFrames.mockRestore();
+    expect(fitsWhenHandedOn[0]).toBe(1);
   });
 
   it('passes provided options to Terminal constructor', async () => {

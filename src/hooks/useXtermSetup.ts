@@ -161,11 +161,9 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
 
         if (containerRef.current) term.open(containerRef.current);
 
-        if (containerRef.current) {
-          requestAnimationFrame(fitNow);
-        }
-
         terminalRef.current = term;
+        // Before anyone gets the terminal, because a shell starts with the size it has then.
+        if (containerRef.current) fitNow();
         setTerminal(term);
       } catch (err) {
         console.error('Failed to initialize terminal:', err);

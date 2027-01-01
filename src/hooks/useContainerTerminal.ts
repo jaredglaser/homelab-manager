@@ -100,7 +100,7 @@ export function useContainerTerminal({
         const frame = zAgentExecShellFrame.safeParse(JSON.parse(String(event.data)));
         if (frame.success) {
           setResolvedShell(frame.data.name);
-          // The terminal may have got another size since the address was built, and the agent drops a size
+          // The window may have changed its size since the address was built, and the agent drops a size
           // that arrives before the shell runs.
           sendSize();
         } else {
