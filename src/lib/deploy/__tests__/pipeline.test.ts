@@ -612,6 +612,17 @@ describe('DeployPipeline', () => {
         expect(steps).toEqual([]);
       });
 
+      it('deploys nothing when the new commit cannot be recorded', async () => {
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        deployRepo.recordRollbackCommit = mock().mockRejectedValue(new Error('db down'));
+        const result = await pipeline.execute(rollback, commit);
+        await drainDetached();
+        expect(errorSpy).toHaveBeenCalledWith('Failed to record commit new for deploy 7:', new Error('db down'));
+        errorSpy.mockRestore();
+        expect(result).toEqual({ status: 'failed', logs: 'db down', deployId: 7 });
+        expect(steps).toEqual(['take the entry', 'commit']);
+      });
+
       it('deploys nothing and records why when the commit fails', async () => {
         const result = await pipeline.execute(rollback, fullDisk);
         await drainDetached();

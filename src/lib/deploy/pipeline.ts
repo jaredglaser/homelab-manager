@@ -224,7 +224,10 @@ export class DeployPipeline {
     if (commit) {
       try {
         request = { ...request, commitSha: await commit() };
-        await this.deployRepo.recordRollbackCommit(deployId, request.commitSha);
+        await this.deployRepo.recordRollbackCommit(deployId, request.commitSha).catch((err: unknown) => {
+          console.error(`Failed to record commit ${request.commitSha} for deploy ${deployId}:`, err);
+          throw err;
+        });
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);
         this.detach(() => this.finishFailed(request, deployId, errorMsg));
