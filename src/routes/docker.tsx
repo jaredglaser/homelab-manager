@@ -35,7 +35,6 @@ function DockerLayout() {
 function DockerContainersPage() {
   const { general, developer } = useGeneralSettings()
   const { docker } = useDockerSettings()
-  const [search, setSearch] = useState('')
   const hash = useLocation({ select: (l) => l.hash })
 
   useEffect(() => {
@@ -91,6 +90,7 @@ function DockerContainersPage() {
   )
 
   const { inventory, isConnected: isInventoryConnected, error: inventoryError } = useDockerInventory()
+  const [search, setSearch] = useState('')
 
   const stream = useTimeSeriesStream({
     channel: dockerStatsChannel,
