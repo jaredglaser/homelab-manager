@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { createElement, type ReactNode } from 'react';
 import { createStore, Provider } from 'jotai';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -89,8 +89,24 @@ describe('useContainerChartRows', () => {
     const { result } = renderHook(() => useContainerChartRows('alpha', 'web', []));
     await waitFor(() => expect(result.current).toHaveLength(2));
 
-    sendLive(makeRow(1), makeRow(1, 'beta', 'web'), makeRow(1, 'alpha', 'db'));
+    sendLive(makeRow(1.5, 'beta', 'web'), makeRow(1.4, 'alpha', 'db'), makeRow(1));
     expect(secondsAgo(result.current)).toEqual([300, 2, 1]);
+  });
+
+  it('loads the history again every minute', async () => {
+    jest.useFakeTimers();
+    try {
+      readHistory.mockResolvedValue([makeRow(300), makeRow(2)]);
+      const { unmount } = renderHook(() => useContainerChartRows('alpha', 'web', []));
+      await act(async () => { jest.advanceTimersByTime(55_000); });
+      expect(readHistory).toHaveBeenCalledTimes(1);
+
+      await act(async () => { jest.advanceTimersByTime(10_000); });
+      expect(readHistory).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps showing the rows of the table when the history cannot be loaded', async () => {
