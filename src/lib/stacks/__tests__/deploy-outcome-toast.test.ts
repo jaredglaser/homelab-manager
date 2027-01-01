@@ -8,6 +8,7 @@ import {
   NO_READABLE_OUTPUT_REASON,
   truncateDeployMessage,
 } from '@/lib/stacks/deploy-outcome-toast';
+import { IMAGE_BUILD_REFUSED } from '@homelab-manager/agent/types/protocol';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 
 const ID = '62de9256442248b2cf9c19794bd6508151a38f8bf2be5f9d779c26628a3678a4';
@@ -28,7 +29,7 @@ Error response from daemon: ${FORBIDDEN_PAGE}`;
 
 describe('failedDeployReason', () => {
   const CANNOT_BUILD =
-    "Homelab Manager can't build images. Build it on nas01 yourself, then use its name with image: instead of build: in the compose file.";
+    "Homelab Manager can't build images. Build the image on the host yourself and use image: instead of build: in the compose file. If you'd like this feature, open an issue on GitHub.";
   const usedPort = (port: number) =>
     `Port ${port} is already in use on nas01. Choose another port in the compose file, or stop what uses it, then deploy again.`;
 
@@ -37,6 +38,16 @@ describe('failedDeployReason', () => {
     ['it finds no Dockerfile', ' Image shop-app Building \n#3 transferring dockerfile: 2B done\nfailed to solve: failed to read dockerfile: open Dockerfile: no such file or directory\n'],
     ['only one of two images is built', ' Image shop-a Building\n Image shop-b Building\n Image shop-a Built\nfailed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 2'],
   ])('says that the app cannot build images when a build starts and %s', (_case, output) => {
+    expect(failedDeployReason(output, 'nas01')).toBe(CANNOT_BUILD);
+  });
+
+  test('shows the refusal of the agent, not the failed download before it', () => {
+    const output = `Image shop:1 Pulling
+Error response from daemon: pull access denied for shop
+Image shop:1 would have to be built.
+
+${IMAGE_BUILD_REFUSED}
+`;
     expect(failedDeployReason(output, 'nas01')).toBe(CANNOT_BUILD);
   });
 

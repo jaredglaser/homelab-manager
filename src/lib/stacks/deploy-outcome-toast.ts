@@ -1,3 +1,4 @@
+import { IMAGE_BUILD_REFUSED } from '@homelab-manager/agent/types/protocol';
 import type { DeployAction, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
 import type { StackDriftResolutionResult } from '@/types/stacks';
 import type { ToastSeverity } from '@/hooks/toastAtom';
@@ -47,10 +48,6 @@ const USED_PORT_ERRORS = [
 
 export const NO_READABLE_OUTPUT_REASON = 'Open this deploy in the history to see its output.';
 
-function buildRefusedReason(host: string): string {
-  return `Homelab Manager can't build images. Build it on ${host} yourself, then use its name with image: instead of build: in the compose file.`;
-}
-
 function usedPortReason(port: string, host: string): string {
   return `Port ${port} is already in use on ${host}. Choose another port in the compose file, or stop what uses it, then deploy again.`;
 }
@@ -67,7 +64,7 @@ export function truncateDeployMessage(message: string): string {
  */
 export function failedDeployReason(message: string, host: string): string {
   const lines = message.split(/\r\n?|\n/).map((line) => stripControlCharacters(line.replace(ANSI_ESCAPE, '')));
-  if (hasUnfinishedImageBuild(lines)) return buildRefusedReason(host);
+  if (lines.includes(IMAGE_BUILD_REFUSED) || hasUnfinishedImageBuild(lines)) return IMAGE_BUILD_REFUSED;
 
   const reason = lastError(withoutInterruptedPulls(lines).map(readableText).filter((line) => HAS_LETTER.test(line)));
   if (reason === undefined) return NO_READABLE_OUTPUT_REASON;
@@ -76,8 +73,8 @@ export function failedDeployReason(message: string, host: string): string {
 }
 
 /**
- * The socket proxy in front of Docker refuses builds, and the error that ends up in the output depends on how far the build
- * got. So this looks for a build that Compose started and never reported as built, not for one error text.
+ * For agents of 0.4.0 and older, which start a build and leave it to the socket proxy to refuse it. The error in their
+ * output depends on how far the build got, so this looks for a build that Compose started and never reported as built.
  */
 function hasUnfinishedImageBuild(lines: string[]): boolean {
   const unfinished = new Set<string>();

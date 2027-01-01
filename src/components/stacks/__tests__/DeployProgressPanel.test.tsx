@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
+import type { ComposeImageProgress } from '@homelab-manager/agent/types/protocol';
 import type { DeployProgress } from '@/lib/channels/deploy-progress';
 import { deployProgressTopic } from '@/lib/mux/protocol';
 import { containerProgressText, deployStepText, imageProgressText, outdatedAgentText, stillText } from '@/lib/stacks/deploy-progress-text';
@@ -51,24 +52,24 @@ beforeEach(() => {
 afterEach(() => { jest.useRealTimers(); });
 
 describe('a running deploy', () => {
-  it('is open in the list and shows each image with its bar', () => {
+  it('is open in the list and shows how far each image is', () => {
     show(list(RUNNING));
     expect(screen.getByText(deployStepText(null, 'deploy'))).toBeDefined();
     send(PULLING);
     expect(screen.getByText(deployStepText(PULLING, 'deploy'))).toBeDefined();
-    for (const image of PULLING.images) {
-      expect(screen.getByText(imageProgressText(image))).toBeDefined();
-      expect(screen.getByRole('progressbar', { name: image.name }).getAttribute('aria-valuenow')).toBe(String(image.fraction * 100));
-    }
+    for (const image of PULLING.images) expect(screen.getByText(imageProgressText(image))).toBeDefined();
+    expect(screen.getByRole('progressbar', { name: 'plex:1' }).getAttribute('aria-valuenow')).toBe('43');
     expect(screen.queryByText('db')).toBeNull();
   });
 
-  it('lists the running images first and the finished ones last, and shows no bar while Docker hides the progress', () => {
+  it('lists the running images first and the finished ones last, and shows a bar only for a download with a known size', () => {
     show(list(RUNNING));
     const [running, finished] = PULLING.images;
-    send({ ...PULLING, images: [finished, { ...running, name: 'redis:8', state: 'waiting', bytes: 0 }, running, { ...running, name: 'nginx:1', state: 'hidden', bytes: 0, totalBytes: null, fraction: 0 }] });
-    expect(screen.getByText('nginx:1')).toBeDefined();
-    expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([running.name, 'redis:8', finished.name]);
+    const waiting: ComposeImageProgress = { ...running, name: 'redis:8', state: 'waiting', bytes: 0 };
+    const sizeUnknown: ComposeImageProgress = { ...running, name: 'nginx:1', totalBytes: null };
+    send({ ...PULLING, images: [finished, waiting, running, sizeUnknown] });
+    expect(screen.getAllByText(/:\d$/).map((name) => name.textContent)).toEqual(['plex:1', 'nginx:1', 'redis:8', 'redis:7']);
+    expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual(['plex:1']);
   });
 
   it('counts on between two messages', () => {

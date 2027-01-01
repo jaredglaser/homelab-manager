@@ -9,17 +9,22 @@ const IMAGE = { name: 'lscr.io/linuxserver/plex:1.41.3', state: 'downloading', b
 const PROGRESS: DeployProgress = { phase: 'pull', elapsedMs: 134_000, agentOutdated: false, images: [IMAGE], containers: [], lines: [] };
 const MANY_SERVICES = Array.from({ length: 40 }, (_, i) => ({ name: `service-${i}`, state: 'not_started' as const, sinceMs: 0 }));
 
-type MockWindow = Window & { __mockMux: { emit(topic: string, kind: 'data', payload: unknown): void } };
+const RUNNING_DEPLOY = {
+  id: DEPLOY_ID, stack: 'plex', host: 'nas01', commitSha: 'a1b2c3d', envHash: '', status: 'in_progress', trigger: 'ui', action: 'deploy',
+  forceRecreate: false, logs: null, createdAt: '2026-01-15T12:00:00.000Z',
+};
+
+type MockWindow = Window & {
+  __mockMux?: { emit(topic: string, kind: 'data', payload: unknown): void; close(): void };
+  __mockServerFnOverrides: Record<string, unknown>;
+};
 
 async function openRunningDeploy(page: Page): Promise<(progress: Partial<DeployProgress>) => Promise<void>> {
-  await overrideServerFn(page, 'getDeployHistory', [{
-    id: DEPLOY_ID, stack: 'plex', host: 'nas01', commitSha: 'a1b2c3d', envHash: '', status: 'in_progress', trigger: 'ui', action: 'deploy',
-    forceRecreate: false, logs: null, createdAt: '2026-01-15T12:00:00.000Z',
-  }]);
+  await overrideServerFn(page, 'getDeployHistory', [RUNNING_DEPLOY]);
   await openStackTab(page, 'plex', 'Deploys');
   await expect(page.getByText('Deploy in progress').first()).toBeVisible();
   return async (progress) => await page.evaluate(([topic, payload]) => {
-    (window as unknown as MockWindow).__mockMux.emit(topic, 'data', payload);
+    (window as unknown as MockWindow).__mockMux?.emit(topic, 'data', payload);
   }, [deployProgressTopic(DEPLOY_ID), { ...PROGRESS, ...progress }] as const);
 }
 
@@ -43,6 +48,27 @@ test('a running deploy shows its downloads, then its containers', async ({ page 
   await send({ agentOutdated: true, images: [], lines: ['Image plex Pulling'] });
   await expect(page.getByText('Update the agent on nas01 to see progress here.')).toBeVisible();
   await expect(page.getByText('Image plex Pulling')).toBeVisible();
+});
+
+test('a page that was offline when the deploy ended shows its end', async ({ page }) => {
+  const send = await openRunningDeploy(page);
+  await send({});
+  await expect(page.getByText('214 MB of 497 MB')).toBeVisible();
+
+  await page.evaluate((ended) => {
+    const mock = window as unknown as MockWindow;
+    mock.__mockServerFnOverrides.getDeployHistory = [ended];
+    const lost = mock.__mockMux;
+    delete mock.__mockMux;
+    lost?.close();
+  }, { ...RUNNING_DEPLOY, status: 'succeeded' });
+  await page.waitForFunction(() => (window as unknown as MockWindow).__mockMux !== undefined);
+  await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toBeDisabled();
+
+  await page.evaluate(() => (window as unknown as MockWindow).__mockMux?.emit('stack-status', 'data', { type: 'deploys_missed' }));
+  await expect(page.getByRole('button', { name: 'Deploy', exact: true })).toBeEnabled();
+  await expect(page.getByText('214 MB of 497 MB')).toBeHidden();
+  await expect(page.getByText(/Downloading images/)).toBeHidden();
 });
 
 for (const viewport of [{ width: 375, height: 812 }, { width: 1280, height: 720 }]) {

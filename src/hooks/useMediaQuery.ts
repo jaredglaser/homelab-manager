@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
-import { MOBILE_BREAKPOINT, NAV_BREAKPOINT } from '@/lib/constants/breakpoints';
+import { NAV_BREAKPOINT } from '@/lib/constants/breakpoints';
 
 const NOOP_UNSUBSCRIBE = () => {};
 
@@ -33,14 +33,22 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => false);
 }
 
-/** True below the `lg` breakpoint: the viewport gets the single-column touch layout. */
+/** Matches the `mobile:` variant in App.css. */
 export function useIsMobile(): boolean {
-  return useMediaQuery(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
+  return useMediaQuery('(width < 40rem) or (height < 30rem)');
 }
 
-/** True below the `md` breakpoint: the header tab bar is collapsed into the drawer. */
+/** Matches the `landscape-mobile:` variant in App.css. */
+export function useIsLandscapeMobile(): boolean {
+  return useMediaQuery('(width >= 35rem) and (height < 30rem)');
+}
+
+/**
+ * True where the header's tab bar does not fit and collapses into the drawer: below
+ * `NAV_BREAKPOINT`, and on a phone in landscape, where the notch takes up to 124 px of the width.
+ */
 export function useIsCompactNav(): boolean {
-  return useMediaQuery(`(max-width: ${NAV_BREAKPOINT - 1}px)`);
+  return useMediaQuery(`(max-width: ${NAV_BREAKPOINT - 1}px), (width < 64rem) and (height < 30rem)`);
 }
 
 /**

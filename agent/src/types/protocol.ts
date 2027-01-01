@@ -45,6 +45,10 @@ export type ContainerMount = z.infer<typeof zContainerMount>;
 
 export const NOT_FROM_REGISTRY = '';
 
+/** Why a stack that needs an image build is refused. The manager shows it to the user as it is, so it has to fit in one toast. */
+export const IMAGE_BUILD_REFUSED =
+  "Homelab Manager can't build images. Build the image on the host yourself and use image: instead of build: in the compose file. If you'd like this feature, open an issue on GitHub.";
+
 /**
  * Snapshot shape: emitted only on `op: 'init'`, sourced from `listContainers`
  * + inspect(). Labels are populated with real values.

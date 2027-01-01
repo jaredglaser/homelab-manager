@@ -39,9 +39,9 @@ export function outdatedAgentText(host: string): string {
   return `Update the agent on ${host} to see progress here.`;
 }
 
-export function imageProgressText({ state, bytes, totalBytes, stillMs }: ComposeImageProgress): string {
+export function imageProgressText({ state, bytes, totalBytes }: ComposeImageProgress): string {
   switch (state) {
-    case 'hidden': return stillMs < MINUTE_MS ? 'Downloading' : 'Docker does not show the progress of this download';
+    case 'hidden': return 'Downloading';
     case 'waiting':
     case 'downloading': {
       if (bytes === 0) return state === 'waiting' ? 'Waiting to download' : 'Downloading';
@@ -51,6 +51,15 @@ export function imageProgressText({ state, bytes, totalBytes, stillMs }: Compose
     case 'downloaded': return 'Downloaded';
     case 'failed': return 'Download failed';
   }
+}
+
+export function hasKnownSize({ state, bytes, totalBytes }: ComposeImageProgress): boolean {
+  return (state === 'downloading' || state === 'waiting') && bytes > 0 && totalBytes !== null;
+}
+
+/** Null for the first minute, because every download starts without numbers. */
+export function hiddenText({ state, stillMs }: ComposeImageProgress): string | null {
+  return state === 'hidden' && stillMs >= MINUTE_MS ? 'Docker does not show the progress of this download' : null;
 }
 
 /** Null while the download moves, or while nobody can tell. */

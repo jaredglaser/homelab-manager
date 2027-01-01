@@ -1191,12 +1191,11 @@ describe('control topics (settings, stack-status)', () => {
     const peer = makePeer(`ctl-${++peerCounter}`);
     await h.open(peer as unknown as Peer);
     await h.message(peer as unknown as Peer, command('sub', ['settings', 'stack-status'], 1));
-    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 1);
+    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 2);
 
     expect(dataFrames(peer, 'settings')).toHaveLength(1);
     expect(dataFrames(peer, 'settings')[0].payload).toEqual({ type: 'init', settings: { theme: 'dark' } });
-    expect(dataFrames(peer, 'stack-status')).toHaveLength(1);
-    expect(dataFrames(peer, 'stack-status')[0].payload).toEqual([expectedStackEntry]);
+    expect(dataFrames(peer, 'stack-status').map((f) => f.payload)).toEqual([[expectedStackEntry], { type: 'deploys_missed' }]);
     expect(peer.sent.filter((f) => f.type === 'ack')).toEqual([{ type: 'ack', ref: 1, ok: true }]);
     h.close(peer as unknown as Peer);
   });
@@ -1206,7 +1205,7 @@ describe('control topics (settings, stack-status)', () => {
     const peer = makePeer(`ctl-${++peerCounter}`);
     await h.open(peer as unknown as Peer);
     await h.message(peer as unknown as Peer, command('sub', ['settings', 'stack-status'], 1));
-    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 1);
+    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 2);
 
     settingsHarness.clients.at(-1)?.emit('notification', { channel: 'settings_change', payload: 'theme' });
     await until(() => dataFrames(peer, 'settings').length >= 2);
@@ -1217,8 +1216,8 @@ describe('control topics (settings, stack-status)', () => {
       channel: 'deploy_change',
       payload: JSON.stringify({ stack: 'plex', host: 'server1', outcome }),
     });
-    await until(() => dataFrames(peer, 'stack-status').length >= 2);
-    expect(dataFrames(peer, 'stack-status')[1].payload).toEqual({
+    await until(() => dataFrames(peer, 'stack-status').length >= 3);
+    expect(dataFrames(peer, 'stack-status')[2].payload).toEqual({
       type: 'deploy_changed',
       stack: 'plex',
       host: 'server1',
@@ -1232,7 +1231,7 @@ describe('control topics (settings, stack-status)', () => {
     const peer = makePeer(`ctl-${++peerCounter}`);
     await h.open(peer as unknown as Peer);
     await h.message(peer as unknown as Peer, command('sub', ['settings', 'stack-status'], 1));
-    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 1);
+    await until(() => dataFrames(peer, 'settings').length >= 1 && dataFrames(peer, 'stack-status').length >= 2);
 
     await h.message(peer as unknown as Peer, command('unsub', ['settings', 'stack-status'], 2));
     await settle();
@@ -1246,12 +1245,12 @@ describe('control topics (settings, stack-status)', () => {
     await settle();
     expect(peer.sent.length).toBe(afterUnsub);
     expect(dataFrames(peer, 'settings')).toHaveLength(1);
-    expect(dataFrames(peer, 'stack-status')).toHaveLength(1);
+    expect(dataFrames(peer, 'stack-status')).toHaveLength(2);
 
     await h.message(peer as unknown as Peer, command('sub', ['settings', 'stack-status'], 3));
-    await until(() => dataFrames(peer, 'settings').length >= 2 && dataFrames(peer, 'stack-status').length >= 2);
+    await until(() => dataFrames(peer, 'settings').length >= 2 && dataFrames(peer, 'stack-status').length >= 4);
     expect(dataFrames(peer, 'settings')[1].payload).toEqual({ type: 'init', settings: { theme: 'dark' } });
-    expect(dataFrames(peer, 'stack-status')[1].payload).toEqual([expectedStackEntry]);
+    expect(dataFrames(peer, 'stack-status').slice(2).map((f) => f.payload)).toEqual([[expectedStackEntry], { type: 'deploys_missed' }]);
   });
 });
 
@@ -1592,7 +1591,7 @@ describe('topic adapters and an abort before they subscribe', () => {
     ['stack-status', { type: 'deploy_changed', stack: 'plex', host: 'server1' }, { type: 'deploy_changed', stack: 'plex', host: 'server1' }],
     [
       'image-updates',
-      { stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
+      { type: 'updates_changed', stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
       { type: 'updates_changed', stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
     ],
     ['stats:docker', [{ time: 1000, host: 'server1' }], [{ time: 1000, host: 'server1' }]],

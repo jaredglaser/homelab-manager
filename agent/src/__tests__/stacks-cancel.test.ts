@@ -51,6 +51,7 @@ function fakeDocker({ runningBefore = '', created = '', starts = [], config = CO
         const started = starts.shift() ?? [];
         return finishedProcess({ stdout: [started.join('\n')], exitCode: started.length === cmd.length - 2 ? 0 : 1 });
       }
+      case 'image': return finishedProcess({ stderr: ['No such image: mine/shop:1'], exitCode: 1 });
       default: throw new Error(`unexpected command: ${cmd.join(' ')}`);
     }
   };
@@ -114,7 +115,16 @@ describe('cancel during a download', () => {
     expect(end).toMatchObject({ status: 'cancelled', exitCode: null });
     expect(end).not.toHaveProperty('waitedFor');
     expect(docker.pull.killed).toBe(1);
-    expect(docker.commands).toEqual(['compose config', 'compose pull']);
+    expect(docker.commands).toEqual(['compose config', 'compose config', 'compose pull']);
+  });
+
+  test('is not taken for a missing image when it ends the download of a service with a build', async () => {
+    const docker = fakeDocker({ config: { name: 'app', services: { shop: { image: 'mine/shop:1', build: {} } } } });
+    const run = await start(docker);
+    await run.ran('compose pull');
+    expect(await run.cancel()).toBe('cancelling');
+    expect(await result(run)).toMatchObject({ status: 'cancelled' });
+    expect(docker.commands).not.toContain('compose up');
   });
 
   test('still counts when the download ends at the same moment', async () => {
@@ -199,7 +209,7 @@ describe('cancel while the stack starts', () => {
     await reachUp(docker, run);
     docker.up.exit(0);
     await run.frames();
-    expect(docker.commands).toEqual(['compose config', 'compose pull', 'ps', 'compose config', 'compose up', 'compose ps']);
+    expect(docker.commands).toEqual(['compose config', 'compose config', 'compose pull', 'ps', 'compose config', 'compose up', 'compose ps']);
   });
 
   test('is refused while a container that runs once has to finish', async () => {

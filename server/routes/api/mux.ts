@@ -158,9 +158,8 @@ async function imageUpdatesAdapter(topic: string, emit: EmitFrame, signal: Abort
   const { imageUpdateBroadcastService } = await import(
     '../../../src/lib/stacks/image-update-broadcast-service'
   );
-  const { toImageUpdateWireMessage } = await import('../../../src/lib/channels/image-updates');
   subscribeUntilAborted(signal, imageUpdateBroadcastService, (event) => {
-    emit({ topic, kind: 'data', payload: toImageUpdateWireMessage(event) });
+    emit({ topic, kind: 'data', payload: event });
   });
 }
 
