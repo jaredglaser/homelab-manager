@@ -305,7 +305,7 @@ export class DeployPipeline {
       baseMs: 1_000,
       capMs: 30_000,
       onRetry: (err, attempt, delayMs) => {
-        console.error(`${problem} (attempt ${attempt}), trying again in ${delayMs}ms:`, err);
+        console.error(`${problem} (attempt ${attempt}), trying again in ${delayMs}ms: ${err instanceof Error ? err.message : String(err)}`);
       },
     });
   }
