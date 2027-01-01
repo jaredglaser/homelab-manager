@@ -6,6 +6,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { nitro } from 'nitro/vite'
 import { msw } from 'msw/vite'
 import tailwindcss from '@tailwindcss/vite'
+import { devServerByIp } from './scripts/vite-dev-by-ip'
 import { encodeFunctionId } from './src/lib/server-fn-id'
 
 const logger = createLogger()
@@ -47,6 +48,8 @@ export default defineConfig(({ mode }) => {
       // Ahead of nitro: its dev middleware answers /mockServiceWorker.js with a 404 first.
       isMockBuild && msw({ mode: 'worker-only' }),
       isDev && devtools(),
+      // Ahead of nitro, which decides by the header that this plugin fills in.
+      devServerByIp(),
       nitro(),
       tailwindcss(),
       tanstackStart({
