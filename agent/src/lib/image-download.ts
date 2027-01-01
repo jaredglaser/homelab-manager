@@ -5,8 +5,8 @@ import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from './compose-run';
 export const STANDSTILL_MS = 120_000;
 const CHECK_EVERY_MS = 5_000;
 
-/** The longest time without progress while Docker hides it: 2, 4, 8, 16 and 32 minutes, about an hour in all. */
-const MAX_HIDDEN_STANDSTILL_MS = 16 * STANDSTILL_MS;
+/** How long a download may take while Docker hides its progress: tries of 2, 4, 8, 16 and 32 minutes, about an hour in all. */
+const MAX_HIDDEN_MS = 31 * STANDSTILL_MS;
 
 /** Broken connections in a row that did not get the download any further. */
 const MAX_BROKEN_IN_VAIN = 10;
@@ -66,10 +66,12 @@ function stuckMessage(image: string): string {
 export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
   let brokenInVain = 0;
   let hiddenLimitMs = STANDSTILL_MS;
+  let hiddenSince: number | null = null;
   const reached = new Map<string, number>();
   for (let attempt = 1; ; attempt++) {
     const download = new Download(hiddenLimitMs);
     const { progress } = download;
+    const startedAt = Date.now();
     const stop = new AbortController();
     const watch = setInterval(() => {
       if (download.check(Date.now())) stop.abort();
@@ -89,7 +91,10 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
     const hidden = progress.hidesLayers();
     const gotData = progress.gotFurther(new Map());
     const further = progress.gotFurther(reached);
-    if (stuck !== null && hidden && !further && hiddenLimitMs < MAX_HIDDEN_STANDSTILL_MS) {
+    hiddenSince = hidden && !further ? hiddenSince ?? startedAt : null;
+    // Counted over all tries, because the socket proxy cuts every try after ten minutes of silence.
+    const hiddenTooLong = hiddenSince !== null && Date.now() - hiddenSince >= MAX_HIDDEN_MS;
+    if (stuck !== null && hiddenSince !== null && !hiddenTooLong) {
       if (hiddenLimitMs === STANDSTILL_MS) io.log('Docker shows no progress for this download. In case it is stuck, it is started again after 2, 4, 8 and 16 minutes, and ended 32 minutes after that.');
       hiddenLimitMs *= 2;
       brokenInVain = 0;
@@ -101,13 +106,14 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
     }
     // A try can get data and still not get further, because Docker sometimes deletes the unfinished layers before the next try and starts them from zero.
     brokenInVain = further ? 0 : brokenInVain + 1;
-    if (broken && (further || download.waitsForTurn || ((gotData || hidden) && brokenInVain <= MAX_BROKEN_IN_VAIN))) {
+    if (broken && !hiddenTooLong && (further || download.waitsForTurn || ((gotData || hidden) && brokenInVain <= MAX_BROKEN_IN_VAIN))) {
       // No pause, because Docker then deletes them more often.
       io.log(`The connection broke during the download (${progress.error.split('\n')[0]}). Trying again.`);
       continue;
     }
 
-    logProgress(io, progress, stuck === null ? progress.error : stuckMessage(stuck));
+    const stuckImage = stuck ?? (broken && hiddenTooLong ? progress.waitingForData()?.image : undefined);
+    logProgress(io, progress, stuckImage === undefined ? progress.error : stuckMessage(stuckImage));
     return outcome;
   }
 }

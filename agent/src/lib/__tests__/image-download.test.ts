@@ -235,6 +235,19 @@ describe('a download whose layers Docker hides', () => {
     ]);
   });
 
+  test('is given up after about an hour also when the socket proxy cuts it every ten minutes', async () => {
+    const { tries, log, done } = start();
+    for (const minutes of [2, 4, 8, 10, 10, 10, 10, 10]) {
+      tries.at(-1)?.hidden();
+      await wait(minutes * 60_000 + 5_000);
+      if (minutes === 10) tries.at(-1)?.end(1, EOF);
+      await settle();
+    }
+    expect(await done).toMatchObject({ exitCode: 1 });
+    expect(tries).toHaveLength(8);
+    expect(log.at(-1)).toBe(STUCK);
+  });
+
   test('does not wait for another download that is started again and again without getting data', async () => {
     const other = start();
     const mine = start();
