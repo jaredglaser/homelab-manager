@@ -14,7 +14,7 @@ You need:
 
 ## Before the release
 
-These checks run with the `main` images. Wherever a guide names the new version, use `main` instead: in `HLM_IMAGE_TAG`, in `AGENT_IMAGE` and in the address of the compose file. Write down which commit the images were built from.
+These checks run with the `main` images. Use `main` wherever the update guide names the new version: in `HLM_IMAGE_TAG`, in `AGENT_IMAGE` and in the address of a compose file. Write down which commit the images were built from.
 
 ### Update an existing install
 
@@ -30,6 +30,8 @@ Install the last published release. Set up sign-in, a Docker host, a ZFS node, a
 Use this install for all the checks below, except the fresh install.
 
 ### Fresh install
+
+In the Quick Start, put `main` in place of the version in the address of the compose file, and add `HLM_IMAGE_TAG=main` to `.env`.
 
 | Do | What you must see |
 |---|---|
@@ -61,10 +63,10 @@ Use this install for all the checks below, except the fresh install.
 | Roll back to the first deploy on the **Deploys** tab. | The container is as it was before the change. |
 | Stop and restart a container on the **Containers** tab. | Its state changes on the page without a reload. |
 | Turn on **Auto Deploy** in a stack's settings, clone the [git repository](../../../docs/git-stacks-repo.md), and push a compose file that this stack never had before. | The push is accepted, and the stack deploys by itself. |
-| Push an image name that doesn't exist, then push the right one again. | The first deploy fails and names the image. The second one succeeds. |
+| Push an image name that doesn't exist, then push another image that does. | The first deploy fails and names the image. The second one succeeds. |
 | On the host, edit `/opt/homelab-manager/stacks/<stack>/docker-compose.yml`. Then press **Refresh** on the Stacks page. | The app shows that the stack differs. **Redeploy repo version** puts it right. |
 | Press **Teardown**. | The containers are gone, and the stack is still in the list. |
-| Delete a stack with its containers. | The containers are gone, and so is the stack in the list. Its folder stays on the host, so **Stack Drift** can show it as untracked. |
+| Delete a stack with its containers. | The containers are gone, and the stack is no longer in the list. Its folder stays on the host, so **Stack Drift** can show it as untracked. |
 
 ### Image update
 
@@ -82,7 +84,7 @@ docker tag nginx:1.27-alpine nginx:alpine
 
 ### Containers
 
-Use a container on the Docker page, and keep a terminal of it open.
+Open the terminal of a container on the Docker page. Use the icons at the top of that window. Their names show when you point at them.
 
 | Do | What you must see |
 |---|---|
@@ -137,7 +139,7 @@ Use Safari on an iPhone or Chrome on an Android phone. The phone view in a compu
 
 These lines are normal:
 
-- `web` logs `Deploy recovery failed, trying again` on the first start of a new install, and `postgres` logs errors about missing tables. Both stop once the worker has created the tables.
+- On the first start of a new install, `web` logs lines with `failed, trying again`, and `postgres` logs errors about missing tables. Both stop once the worker has created the tables.
 - `socket-proxy` warns about `missing timeouts` at every start.
 - `socket-proxy` logs a few requests that were answered with 400, 403 or 404.
 
@@ -148,8 +150,9 @@ These checks need the published images.
 | Do | What you must see |
 |---|---|
 | Open the [releases page](https://github.com/jaredglaser/homelab-manager/releases). | The new version, with what users must do. |
-| Install the release before it, with the guide at that version's tag on GitHub. Set `HLM_IMAGE_TAG` and `AGENT_IMAGE` to its full version, such as `0.4.0`, because `0.4` is already the new release. Add a Docker host and deploy a stack. | The Hosts page shows the old version for the agent. |
+| Install the release before it, with the guide at that version's tag on GitHub. Set `HLM_IMAGE_TAG` to its full version, such as `0.4.0`. | The app opens, and you can sign in. |
+| Add a Docker host. Before you start the agent, change the end of `AGENT_IMAGE` in its `.env` to the same version. Then deploy a stack. | The Hosts page shows the old version for the agent, and the stack's container runs. |
 | Update the app with the newest update guide. | The app runs the new version, and everything you set up is still there. |
-| If the new version is a patch, press **Update agent**. | The app confirms the new version, and live numbers come back. |
+| Press **Update agent** on the Hosts page. | The app confirms the new version, and live numbers come back. |
 | Do the steps for the agent in the update guide. | The Hosts page shows the new version and has no notice about it. |
 | Follow the Quick Start on an empty machine, and add a Docker host. | The app and the agent run the new version. |
