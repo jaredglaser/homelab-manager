@@ -96,8 +96,9 @@ export interface DockerInventoryBroadcastServiceDeps {
 
 /**
  * Forwards each 'docker_container_change' NOTIFY as an upsert or destroy without a database read (the payload
- * carries the event minus labels). A subscriber gets the full inventory when it subscribes and again after each
- * (re)LISTEN, so a change made while the database connection was down still reaches an open page.
+ * carries the event minus labels and mounts). A subscriber gets the full inventory when it subscribes and again after
+ * each (re)LISTEN, so a change made while the database connection was down still reaches an open page. A container that
+ * was not in the last full inventory asks for a new one, or open pages would never learn its labels and mounts.
  * Listens from the first subscribe until the last unsubscribe.
  */
 export class DockerInventoryBroadcastService {
@@ -105,6 +106,7 @@ export class DockerInventoryBroadcastService {
   private listening: AbortController | null = null;
   private listener: PgListener | null = null;
   private listened = false;
+  private sentInFull = new Set<string>();
   private readonly connect: () => Promise<ListenerConnection>;
   private readonly loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]>;
 
@@ -147,7 +149,11 @@ export class DockerInventoryBroadcastService {
       onListening: async () => {
         if (this.listening !== controller) return;
         this.listened = true;
-        await this.sendInit(this.subscribers.all());
+        await this.subscribers.sendState(this.subscribers.all(), async () => {
+          const containers = await this.loadSnapshot();
+          this.sentInFull = new Set(containers.map((c) => `${c.host}/${c.containerId}`));
+          return { type: 'init', containers };
+        });
       },
       signal: controller.signal,
     });
@@ -203,6 +209,10 @@ export class DockerInventoryBroadcastService {
       }
 
       this.subscribers.send(result.data);
+      if (result.data.type === 'upsert') {
+        const { host, containerId } = result.data.container;
+        if (!this.sentInFull.has(`${host}/${containerId}`)) this.listener?.requestResync();
+      }
     } catch (err) {
       console.error('[DockerInventoryBroadcastService] Failed to process NOTIFY payload:', err);
     }

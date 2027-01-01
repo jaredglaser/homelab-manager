@@ -13,7 +13,7 @@ import ContainerStateChip from '@/components/docker/ContainerStateChip';
 import ContainerActionButtons from '@/components/docker/ContainerActionButtons';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
 import { useRoleAccess } from '@/hooks/useAuth';
-import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
+import { isAgentContainer, shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
 export type ModalTab = 'logs' | 'terminal' | 'history';
@@ -174,7 +174,7 @@ function ModalHeader({
         </IconTooltip>
       )}
 
-      <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+      <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} isAgent={isAgentContainer(inventory.labels)} />
 
       <div className="w-px h-5 shrink-0 bg-border" />
 

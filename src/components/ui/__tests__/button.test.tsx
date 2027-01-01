@@ -118,6 +118,37 @@ describe('Button role requirement', () => {
     await waitFor(() => expect(openTooltip()).toBeNull());
   });
 
+  it('disables a button with a disabledReason for an allowed role, shows the reason on focus, and swallows the click', async () => {
+    seedSession('admin');
+    const user = setupUser();
+    const onClick = mock(() => undefined);
+    render(<Button requires="write" tooltip="Save it" disabledReason="Nothing to save" onClick={onClick}>Save</Button>);
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+
+    await user.tab();
+    expect(document.activeElement).toBe(button);
+    expect(await findOpenTooltip()).toBe('Nothing to save');
+    await user.keyboard('{Enter}');
+    fireEvent.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('shows the disabledReason on a touch tap', async () => {
+    seedSession('admin');
+    render(<Button requires="write" disabledReason="Nothing to save">Save</Button>);
+    fireEvent.pointerUp(screen.getByRole('button', { name: 'Save' }), { pointerType: 'touch' });
+    expect(await findOpenTooltip()).toBe('Nothing to save');
+  });
+
+  it('shows the role reason instead of the disabledReason to a role that may not use the button', async () => {
+    seedSession('viewer');
+    const user = setupUser();
+    render(<Button requires="write" disabledReason="Nothing to save">Save</Button>);
+    await user.hover(screen.getByRole('button', { name: 'Save' }));
+    expect(await findOpenTooltip()).toBe(VIEWER_DENIED_COPY);
+  });
+
   it('keeps a caller aria-describedby alongside the role reason', () => {
     seedSession('viewer');
     render(<><p id="hint">Applies to every host</p><Button requires="write" aria-describedby="hint">Save</Button></>);

@@ -27,7 +27,7 @@ mock.module('@/components/docker/ContainerModal', () => ({
 }));
 
 mock.module('@/components/docker/ContainerActionButtons', () => ({
-  default: () => null,
+  default: ({ isAgent }: { isAgent: boolean }) => <div data-testid="actions">{isAgent ? 'agent' : 'not the agent'}</div>,
 }));
 
 const { default: ContainerDetailPanel } = await import('@/components/docker/ContainerDetailPanel');
@@ -94,6 +94,14 @@ beforeEach(() => {
 });
 
 describe('ContainerDetailPanel', () => {
+  it.each([
+    [{ 'hlm.role': 'agent' }, 'agent'],
+    [{}, 'not the agent'],
+  ] as const)('with the labels %p, tells the action buttons the container is %s', (labels, expected) => {
+    renderPanel({ inventory: { ...sampleInventory, labels } });
+    expect(screen.getByTestId('actions').textContent).toBe(expected);
+  });
+
   it('shows the first 12 characters of the container ID', () => {
     renderPanel({ inventory: { ...sampleInventory, containerId: '0123456789abcdef'.repeat(4) } });
     expect(screen.getByText('0123456789ab')).toBeDefined();

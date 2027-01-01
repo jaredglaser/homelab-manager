@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { load } from 'js-yaml';
+import { isAgentContainer } from '@/lib/utils/docker-hierarchy-builder';
 
 import {
   generateAgentStackCompose,
@@ -151,6 +154,16 @@ describe('generateAgentStackCompose', () => {
     expect(agent.environment.TLS_KEY_PATH).toBe('/opt/homelab-manager/stacks/hlm-agent-tls/key.pem');
     expect(agent.environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
     expect(agent.healthcheck).toBeUndefined();
+  });
+
+  it('labels only the agent as the agent, in the generated and the published compose file', () => {
+    const published = readFileSync(join(import.meta.dir, '../../../../docker-compose.agent.yml'), 'utf8');
+    for (const compose of [generateAgentStackCompose(dockerOnlyConfig), generateAgentStackCompose(noDockerConfig), published]) {
+      const services = Object.entries(parseYaml(compose).services as Record<string, { labels?: string[] }>);
+      const agents = services.filter(([, { labels = [] }]) =>
+        isAgentContainer(Object.fromEntries(labels.map((label): [string, string] => [label.split('=')[0], label.split('=')[1]]))));
+      expect(agents.map(([name]) => name)).toEqual(['agent']);
+    }
   });
 
   it('TLS paths never vary with the host name', () => {

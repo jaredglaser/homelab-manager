@@ -270,6 +270,25 @@ describe('DockerInventoryBroadcastService', () => {
     await service.stop();
   });
 
+  it('sends the full inventory again after a container it has not sent in full, because the change carries no labels', async () => {
+    let inventory = [container1];
+    const { service, current } = setup(() => Promise.resolve(inventory));
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+
+    inventory = [container1, container2];
+    current().notify(CHANNEL, upsertPayload({ container_id: container2.containerId }));
+    await waitForCondition(() => received.length === 3);
+    expect(types(received)).toEqual(['init', 'upsert', 'init']);
+    expect(received[2]).toEqual({ type: 'init', containers: [container1, container2] });
+
+    current().notify(CHANNEL, upsertPayload({ container_id: container2.containerId }));
+    current().notify(CHANNEL, upsertPayload());
+    expect(types(received)).toEqual(['init', 'upsert', 'init', 'upsert', 'upsert']);
+    await service.stop();
+  });
+
   it('still sends the held changes when the reload fails', async () => {
     let failLoad = false;
     const { service, connections } = setup(() => (failLoad ? Promise.reject(new Error('db down')) : Promise.resolve([container1])));
