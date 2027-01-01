@@ -1,31 +1,44 @@
 # Updating Homelab Manager
 
-If your update is in this list, follow its page instead of the steps below:
+For these updates, follow their own page:
 
 - [From 0.3 to 0.4](0.3-to-0.4.md)
 
-## Steps for every other update
+For every other update, follow the steps below. The examples update to version 0.5.0. Replace `0.5` and `v0.5.0` with your new version.
 
-Run the commands in the app's directory.
+1. Read the notes of the new version on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). They tell you if this update needs anything else.
 
-A patch, such as from 0.4.0 to 0.4.1, needs only steps 1, 2, 4, 7 and 8. The releases page says when a compose file changes too.
+2. [Make a backup](../README.md#backup-and-restore). You need it if you want to go back to the old version.
 
-1. Look up what changed on the [releases page](https://github.com/jaredglaser/homelab-manager/releases).
-2. [Back up](../README.md#backup-and-restore). You can only go back to the old version with a backup.
-3. Keep a copy of your compose file, because step 5 replaces it.
+3. In the app's directory, set the new version in `.env`. Add the line if it isn't there.
 
-   ```bash
-   cp docker-compose.yml "docker-compose.$(date +%Y-%m-%d-%H%M%S).yml"
+   ```env
+   HLM_IMAGE_TAG=0.5
    ```
 
-4. Only if `.env` has a line with `HLM_IMAGE_TAG`: set it to the version you want, such as `0.5`. A line with `0.4` can stay as it is for a patch of 0.4. One with an exact version, such as `0.4.0`, can't.
-5. Download the new compose file with the command from step 1 of the current [Quick Start](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#quick-start). If that version is not on the releases page yet, wait until it is there. If you set another version in step 4, put its newest release in the command, such as `v0.4.0` for `0.4`.
-6. If you changed the old compose file, make the same changes in the new one.
-7. Start the new version.
+4. Download the new compose file. If you made changes in the old one, make them in the new one too.
+
+   ```bash
+   cp docker-compose.yml docker-compose.old.yml
+   curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.5.0/self-hosting/docker-compose.yml
+   ```
+
+5. Start the new version.
 
    ```bash
    docker compose pull
    docker compose up -d
    ```
 
-8. Update the agents. For a patch, press **Update agent** in each host's row on the **Hosts** page. For any other version, or if a host's `AGENT_IMAGE` names an exact version, change `AGENT_IMAGE` on the host, as [Image tags](../README.md#image-tags) describes.
+6. Update the agent on each Docker host. Set the new version in the `.env` in the agent's directory:
+
+   ```env
+   AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.5
+   ```
+
+   Then start the new agent there:
+
+   ```bash
+   docker compose pull
+   docker compose up -d
+   ```
