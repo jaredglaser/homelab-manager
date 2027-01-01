@@ -1,4 +1,5 @@
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 
 const MIN_INTERVAL_MS = 100;
@@ -7,7 +8,8 @@ const MAX_INTERVAL_MS = 60_000;
 /**
  * Read the collection interval from database settings, falling back to the default.
  * Returns the DB value if it's a valid integer in [100, 60000], otherwise `defaultInterval`.
- * Swallows DB errors gracefully - the worker should always start.
+ * Throws only when the database cannot be reached, because the interval is read once and the default would stay in
+ * place after an outage. Any other error gives the default, so that the worker always starts.
  */
 export async function resolveCollectionInterval(
   settingsRepo: SettingsRepository,
@@ -23,7 +25,8 @@ export async function resolveCollectionInterval(
     }
 
     return defaultInterval;
-  } catch {
+  } catch (err) {
+    if (isDatabaseAway(err)) throw err;
     return defaultInterval;
   }
 }

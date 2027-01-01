@@ -1,6 +1,7 @@
 import type { Notification, Pool } from 'pg';
 import { backoffDelayMs } from '@/lib/utils/backoff';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import { withTimeLimit } from '@/lib/database/query-time-limit';
 
 export interface ListenerConnection {
@@ -33,7 +34,10 @@ export interface PgListenerOptions {
 }
 
 export interface PgListener {
-  /** Resolved by the first successful LISTEN, rejected by a failure or an abort before it. Retrying goes on either way. */
+  /**
+   * Resolved by the first successful LISTEN. Rejected by an abort before it, or by an error the database answered with.
+   * Waits while the database cannot be reached. Retrying goes on after a rejection.
+   */
   firstListen: Promise<void>;
   /** Resolves once the signal has aborted, the connection is closed and a running resync has settled. */
   done: Promise<void>;
@@ -234,7 +238,7 @@ function run(
         } catch (err) {
           disconnected();
           if (aborted()) return;
-          failed(err);
+          if (!isDatabaseAway(err)) failed(err);
           if (failures === 0) console.error(`[${name}] Failed to listen, retrying: ${describeError(err)}`);
         }
         try {

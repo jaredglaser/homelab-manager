@@ -81,6 +81,8 @@ flowchart LR
 
 The worker connects to agent sidecars on each managed host via SSE. For Docker stats, the agent pre-computes metrics (CPU%, memory%, network/block I/O rates) before streaming, so the worker receives ready-to-insert rows. ZFS nodes are read over SSH (no agent, see [ZFS Nodes](#zfs-nodes-srclibzfs)). Proxmox is a direct REST API poll (no agent).
 
+A worker that starts while the database is away keeps running and tries each step of its start again until the database answers ([`src/worker/until-database-answers.ts`](../src/worker/until-database-answers.ts)). An error that the database answers with, such as a wrong password or a failed migration, ends the worker.
+
 ### Stage 2: Real-Time Streaming (Server -> Browser)
 
 ```mermaid

@@ -470,7 +470,7 @@ describe('listenWithReconnect', () => {
     expect(live.size).toBe(0);
   });
 
-  it('rejects firstListen with the first failure and keeps retrying', async () => {
+  it('rejects firstListen with an error the database answered with, and keeps retrying', async () => {
     const healthy = fakeListenerConnection();
     let attempts = 0;
     const { controller, firstListen, resyncs, done } = start((handlers) => {
@@ -480,6 +480,20 @@ describe('listenWithReconnect', () => {
 
     expect(await firstListen.then(() => 'listened', (err: unknown) => String(err))).toBe('Error: ECONNREFUSED');
     await waitForCondition(() => resyncs() === 1);
+    controller.abort();
+    await done;
+  });
+
+  it('firstListen waits while the database cannot be reached, and resolves once LISTEN is in place', async () => {
+    const healthy = fakeListenerConnection();
+    let attempts = 0;
+    const { controller, firstListen, done } = start((handlers) => {
+      attempts++;
+      return attempts < 3 ? Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })) : healthy.connect(handlers);
+    });
+
+    await firstListen;
+    expect(attempts).toBe(3);
     controller.abort();
     await done;
   });

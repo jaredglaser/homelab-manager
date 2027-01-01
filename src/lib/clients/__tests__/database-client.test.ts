@@ -127,6 +127,22 @@ describe('DatabaseClient', () => {
       await expect(client.connect()).rejects.toThrow('connection refused');
       expect(client.isConnected()).toBe(false);
     });
+
+    it('logs an error the database answers with, and leaves a database that is away to the caller', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const client = new DatabaseClient(TEST_CONFIG);
+        poolInstances[0]._connectFn.mockRejectedValueOnce(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+        await client.connect().catch(() => undefined);
+        expect(errorSpy).not.toHaveBeenCalled();
+
+        poolInstances[0]._connectFn.mockRejectedValueOnce(Object.assign(new Error('wrong password'), { code: '28P01' }));
+        await client.connect().catch(() => undefined);
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
   });
 
   describe('getPool()', () => {

@@ -1,5 +1,7 @@
 import type { DatabaseClient } from '../clients/database-client';
 import type { PoolClient } from 'pg';
+import { isDatabaseAway } from './database-away';
+import { withTimeLimit } from './query-time-limit';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,16 +26,20 @@ export async function runMigrations(db: DatabaseClient, migrationsDir = MIGRATIO
   // Advisory locks are session-scoped, so lock/migrations/unlock must share one
   // connection; Pool.query() may route each statement to a different one.
   const client = await db.getPool().connect();
+  // A lost connection fires an 'error' event, and one that nobody listens to would end the process. The query rejects too.
+  const ignoreError = () => undefined;
+  client.on('error', ignoreError);
   try {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
-    try {
-      await applyPendingMigrations(client, migrationsDir);
-    } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
-    }
-  } finally {
-    client.release();
+    await applyPendingMigrations(client, migrationsDir);
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
+  } catch (err) {
+    // Closing the connection rolls back an open transaction and gives the lock back, also when the database no longer answers on it.
+    client.release(true);
+    throw err;
   }
+  client.off('error', ignoreError);
+  client.release();
 }
 
 async function applyPendingMigrations(client: PoolClient, migrationsDir: string): Promise<void> {
@@ -55,10 +61,10 @@ async function applyPendingMigrations(client: PoolClient, migrationsDir: string)
 
   for (const migrationFile of migrationFiles) {
     // Check if migration has already been run
-    const result = await client.query<{ name: string }>(
+    const result = await withTimeLimit(client.query<{ name: string }>(
       'SELECT name FROM migrations WHERE name = $1',
       [migrationFile]
-    );
+    ));
 
     if (result.rows.length > 0) {
       console.log(`[Migrations] Skipping ${migrationFile} (already applied)`);
@@ -85,8 +91,7 @@ async function applyPendingMigrations(client: PoolClient, migrationsDir: string)
       await client.query('COMMIT');
       console.log(`[Migrations] ✓ Successfully applied ${migrationFile}`);
     } catch (err) {
-      await client.query('ROLLBACK');
-      console.error(`[Migrations] ✗ Failed to apply ${migrationFile}:`, err);
+      if (!isDatabaseAway(err)) console.error(`[Migrations] ✗ Failed to apply ${migrationFile}:`, err);
       throw err;
     } finally {
       client.off('notice', onNotice);

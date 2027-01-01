@@ -1,5 +1,6 @@
 import '@tanstack/react-start/server-only';
 import { Pool } from 'pg';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import { SharedListener, connectPooledListener, type ListenerConnection, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import type { StreamingClient } from '../streaming/types';
@@ -72,7 +73,8 @@ export class DatabaseClient implements StreamingClient {
       this.connected = true;
     } catch (err) {
       this.connected = false;
-      console.error(`[DatabaseClient] Connection failed:`, err);
+      // Callers that wait for the database try again every few seconds and log a line of their own.
+      if (!isDatabaseAway(err)) console.error(`[DatabaseClient] Connection failed:`, err);
       throw err;
     }
   }

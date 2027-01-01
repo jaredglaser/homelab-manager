@@ -677,7 +677,7 @@ Follow [Updating Homelab Manager](updating/README.md).
   ```
 
 **Database connection errors**
-- The web and worker services wait for the database to be healthy before starting, but if the DB is slow to initialize on first run, restart the failed service: `docker compose restart worker web`. This applies only once a valid `.env` exists - restarting cannot fix a database that never initialized (see the entry above).
+- The web and worker services wait for a database that is down or still starting, and go on by themselves once it answers. Until then `docker compose logs worker` shows `The database does not answer` with the reason every few seconds.
 - `docker compose ps` shows the web service's health state; `curl http://<ip>:3000/api/health` checks it from outside.
 
 **Proxmox page shows no data**
