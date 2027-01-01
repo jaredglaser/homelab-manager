@@ -6,6 +6,7 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { ChevronRight, GitCommit } from 'lucide-react';
 import type { StackDeployRecord, DeployAction, DeployStatus } from '@/types/stacks';
 import { triggerDeploy } from '@/data/stacks/functions';
+import CancelDeployButton from '@/components/stacks/CancelDeployButton';
 import RollbackDialog from '@/components/stacks/RollbackDialog';
 
 type TriggerDeployResult = Awaited<ReturnType<typeof triggerDeploy>>;
@@ -19,6 +20,7 @@ const STATUS_COLOR: Record<DeployStatus, string> = {
   in_progress: 'var(--chart-deploy-in-progress)',
   no_change: 'var(--chart-deploy-success)',
   queued: 'var(--chart-deploy-pending)',
+  cancelled: 'var(--muted-foreground)',
 };
 
 const STATUS_LABEL: Record<DeployStatus, string> = {
@@ -28,6 +30,7 @@ const STATUS_LABEL: Record<DeployStatus, string> = {
   in_progress: 'In Progress',
   no_change: 'No Changes',
   queued: 'Queued',
+  cancelled: 'Cancelled',
 };
 
 const ACTION_LABEL: Record<DeployAction, string> = {
@@ -69,6 +72,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
   const timestamp = new Date(record.createdAt);
   const canRollback = stackName !== undefined && host !== undefined && record.action === 'deploy' && ROLLBACK_ELIGIBLE.has(record.status);
   const isPending = record.status === 'pending';
+  const canCancel = record.status === 'queued' || record.cancelState !== undefined;
   const showApprovalActions = isPending && (onApprove !== undefined || onReject !== undefined);
 
   const rollbackMutation = useMutation({
@@ -156,6 +160,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
                   Reject
                 </Button>
               )}
+              {canCancel && <CancelDeployButton record={record} onCancelled={() => setExpanded(true)} />}
               {canRollback && (
                 <Button
                   requires="write"

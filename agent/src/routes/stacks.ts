@@ -495,12 +495,12 @@ async function upPhase(
   runningBefore: Set<string> | null,
   options: string[] = [],
 ): Promise<ComposeFlowOutcome> {
-  let awaited: string | null = null;
+  const waiting: { container: string | null } = { container: null };
   const up = async (upOptions: string[]) => {
     const progress = new ComposeProgress(Date.now, () => {
       if (io.cancel.requested) return;
-      awaited = progress.awaitedContainer();
-      io.cancel.setPossible(runningBefore !== null && awaited !== null);
+      waiting.container = progress.awaitedContainer();
+      io.cancel.setPossible(runningBefore !== null && waiting.container !== null);
     });
     const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--remove-orphans', ...upOptions]), undefined, progress);
     logProgress(io, progress);
@@ -515,7 +515,7 @@ async function upPhase(
   });
   if (!io.cancel.requested || succeeded(outcome)) return outcome;
   await startReplacedContainers(io, stack, composePath, inStack, runningBefore ?? new Set());
-  return { kind: 'cancelled', waitedFor: awaited === null ? undefined : await describeAwaited(io, stack, inStack, awaited) };
+  return { kind: 'cancelled', waitedFor: waiting.container === null ? undefined : await describeAwaited(io, stack, inStack, waiting.container) };
 }
 
 /** After this check, nothing can cancel the run until it waits for a container. */
@@ -602,7 +602,7 @@ async function describeAwaited(io: ComposeFlowIO, stack: string, inStack: StackP
   const format = '{{index .Config.Labels "com.docker.compose.service"}} {{if .State.Health}}healthcheck{{end}}';
   const described = await runCheck(io, stack, `docker inspect ${container}`, inStack(['docker', 'inspect', '--type', 'container', '--format', format, container]));
   const [service, healthCheck] = (described ?? '').trim().split(' ');
-  return service ? { service, healthCheck: healthCheck !== undefined } : { service: container, healthCheck: true };
+  return service ? { service, healthCheck: healthCheck === 'healthcheck' } : { service: container, healthCheck: true };
 }
 
 const zComposeConfig = z.object({
@@ -742,7 +742,7 @@ export async function handleStackUpdate(
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
-    const start = async () => upPhase(io, parsed.stack, composePath, inStack, await findRunningContainers(io, parsed.stack, inStack));
+    const start = async () => await upPhase(io, parsed.stack, composePath, inStack, await findRunningContainers(io, parsed.stack, inStack));
     if (plan.services?.length === 0) return await startContainers(io, start);
     return await downloadThenStart(io, pullPhase(io, parsed.stack, composePath, inStack, [plan.services ? ['--', ...plan.services] : []]), start);
   };

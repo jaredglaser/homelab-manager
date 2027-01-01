@@ -139,12 +139,13 @@ function deploySuffix(action: DeployAction, trigger: DeployTrigger): string {
 
 /**
  * Map a deploy outcome to toast copy. Returns null for non-terminal statuses
- * ('pending', 'in_progress') and for 'no_change' outside a UI-triggered
+ * ('pending', 'in_progress'), for 'cancelled', which the row of the deploy
+ * shows where the user pressed Cancel, and for 'no_change' outside a UI-triggered
  * deploy (git-push/rollback no_change events are routine and would spam).
  * 'queued' does toast: a push that lands mid-deploy is otherwise silent.
  */
 export function formatDeployOutcome(evt: DeployOutcomeEvent): DeployOutcomeToast | null {
-  if (evt.status === 'pending' || evt.status === 'in_progress') return null;
+  if (evt.status === 'pending' || evt.status === 'in_progress' || evt.status === 'cancelled') return null;
 
   if (evt.status === 'queued') {
     return { message: `Deploy of ${evt.host}/${evt.stack}${deploySuffix(evt.action, evt.trigger)} queued behind an active deploy`, severity: 'info' };

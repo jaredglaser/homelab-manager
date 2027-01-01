@@ -178,6 +178,10 @@ describe('formatDeployOutcome', () => {
     expect(formatDeployOutcome({ host: 'alpha', stack: 'plex', action: 'deploy', status: 'pending', trigger: 'ui' })).toBeNull();
   });
 
+  test('returns null for a cancelled deploy', () => {
+    expect(formatDeployOutcome({ host: 'alpha', stack: 'plex', action: 'deploy', status: 'cancelled', trigger: 'ui' })).toBeNull();
+  });
+
   test('returns null for in_progress status', () => {
     expect(formatDeployOutcome({ host: 'alpha', stack: 'plex', action: 'deploy', status: 'in_progress', trigger: 'ui' })).toBeNull();
   });

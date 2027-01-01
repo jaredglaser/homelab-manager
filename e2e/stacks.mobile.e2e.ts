@@ -132,6 +132,33 @@ for (const width of [375, 767]) {
 test.describe('at 375 px', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
+  test.describe('with a running deploy and a waiting push', () => {
+    test.use({ hasTouch: true });
+
+    test('both can be cancelled, and a tap says why it is blocked', async ({ page }) => {
+      const replacing = 'A container is being replaced. Stopping now could leave it off.';
+      const deploy = { stack: 'plex', host: 'nas01', envHash: '', trigger: 'git_push', action: 'deploy', forceRecreate: false, logs: null };
+      await page.addInitScript((records) => Object.assign(window, { __mockDeploys: records }), [
+        { ...deploy, id: 903, commitSha: '9d8c7b6', status: 'queued', createdAt: '2026-01-15T12:04:00.000Z' },
+        { ...deploy, id: 902, commitSha: '4e5f6a7', status: 'in_progress', cancelState: 'possible', createdAt: '2026-01-15T12:03:00.000Z' },
+        { ...deploy, id: 901, commitSha: '1b2c3d4', status: 'in_progress', cancelState: 'blocked', createdAt: '2026-01-15T12:02:00.000Z' },
+      ]);
+      await openStackTab(page, 'plex', 'Deploys');
+      const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+      await expect(cancel).toHaveCount(3);
+      expect(await pastTheEdge(page, FILTERS)).toEqual([]);
+
+      await cancel.nth(2).tap({ force: true });
+      await expect(page.locator('[data-slot="tooltip-content"]', { hasText: replacing })).toBeVisible();
+
+      await cancel.nth(0).tap();
+      await expect(cancel).toHaveCount(2);
+      await cancel.nth(0).tap();
+      await expect(page.getByText('Cancelled. Your containers were not changed.')).toBeVisible();
+      await expect(cancel).toHaveCount(1);
+    });
+  });
+
   test('the deploy times line up', async ({ page }) => {
     const times = await deployTimes(page);
     expect(times.length).toBeGreaterThan(2);
