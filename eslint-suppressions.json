@@ -2611,9 +2611,6 @@
     }
   },
   "src/lib/server-init.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "@typescript-eslint/return-await": {
       "count": 1
     }

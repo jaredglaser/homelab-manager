@@ -6,6 +6,7 @@ import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { sessionWatch } from '@/lib/auth/session-watch';
 import { DeployWatchdog } from '@/lib/deploy/deploy-watchdog';
+import { onShutdown } from '@/lib/server-shutdown';
 import { retry } from '@/lib/utils/backoff';
 import type { ImageUpdateRefresher } from '@/lib/image-updates/update-refresher';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
@@ -128,8 +129,8 @@ async function startImageUpdateRefresher(): Promise<void> {
 }
 
 /**
- * Idempotent. Registers SIGTERM/SIGINT shutdown handlers and kicks off deploy
- * recovery, agent update recovery, and the git token hash backfill.
+ * Idempotent. Registers the shutdown cleanup and kicks off deploy recovery,
+ * agent update recovery, and the git token hash backfill.
  */
 export function initServer(): void {
   if (initialized) return;
@@ -140,30 +141,16 @@ export function initServer(): void {
 
   initialized = true;
 
-  const shutdown = async () => {
-    console.info('[Server] Shutdown signal received, cleaning up...');
-
-    try {
-      deployWatchdog.stop();
-      imageUpdateRefresher?.stop();
-      sessionWatch.stop();
-      await statsPollService.stop();
-      await settingsBroadcastService.stop();
-      await userSettingsBroadcastService.stop();
-      await stackStatusBroadcastService.stop();
-      await imageUpdateBroadcastService.stop();
-      await databaseConnectionManager.closeAll();
-
-      console.info('[Server] Cleanup complete');
-      process.exit(0);
-    } catch (err) {
-      console.error('[Server] Error during cleanup:', err);
-      process.exit(1);
-    }
-  };
-
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  onShutdown(async () => {
+    deployWatchdog.stop();
+    imageUpdateRefresher?.stop();
+    sessionWatch.stop();
+    await statsPollService.stop();
+    await settingsBroadcastService.stop();
+    await userSettingsBroadcastService.stop();
+    await stackStatusBroadcastService.stop();
+    await imageUpdateBroadcastService.stop();
+  });
 
   startDeployRecovery().catch((err) => {
     console.error('[Server] Deploy recovery / watchdog startup failed:', err);
@@ -181,7 +168,7 @@ export function initServer(): void {
     console.error('[Server] Image update refresher startup failed:', err);
   });
 
-  console.info('[Server] Shutdown handlers registered');
+  console.info('[Server] Background services started');
 }
 
 if (typeof window === 'undefined') {
