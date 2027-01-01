@@ -3,16 +3,17 @@ import { mockModule } from '@/lib/test/mock-module';
 import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
-import type { ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
+import type { ImageUpdateCheckRow, ImageUpdateCheckSuccess } from '@/lib/database/repositories/image-update-check-repository';
 
 const checkRepoState: {
   rows: ImageUpdateCheckRow[];
   successes: number;
+  storedDigests: Array<string | null>;
   failures: number;
   deleted: string[];
   readError: boolean;
   writeError: boolean;
-} = { rows: [], successes: 0, failures: 0, deleted: [], readError: false, writeError: false };
+} = { rows: [], successes: 0, storedDigests: [], failures: 0, deleted: [], readError: false, writeError: false };
 
 mockModule<typeof import('@/lib/database/repositories/image-update-check-repository')>(
   '@/lib/database/repositories/image-update-check-repository',
@@ -26,9 +27,10 @@ mockModule<typeof import('@/lib/database/repositories/image-update-check-reposit
         if (checkRepoState.readError) throw new Error('db down');
         return checkRepoState.rows;
       }
-      async upsertSuccess() {
+      async upsertSuccess(check: ImageUpdateCheckSuccess) {
         if (checkRepoState.writeError) throw new Error('write failed');
         checkRepoState.successes++;
+        checkRepoState.storedDigests.push(check.manifestDigest);
       }
       async upsertFailure() {
         checkRepoState.failures++;
@@ -111,6 +113,7 @@ const RELEASE_REPO_LABEL = 'homelab-manager.release-repo';
 beforeEach(() => {
   checkRepoState.rows = [];
   checkRepoState.successes = 0;
+  checkRepoState.storedDigests = [];
   checkRepoState.failures = 0;
   checkRepoState.deleted = [];
   checkRepoState.readError = false;
@@ -280,6 +283,86 @@ describe('getImageUpdateSummaries', () => {
       expect(summary.latestMatchingTag).toBe('7.4.2');
       expect(summary.checkedAt).not.toBe('2020-01-01T00:00:00.000Z');
       expect(checkRepoState.successes).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
+  test('a fresh row about another digest than the containers run is checked again and stored for the new one', async () => {
+    mockSnapshot([containerRow({ containerId: 'b', image: 'redis:latest', imageDigest: 'sha256:new' })]);
+    checkRepoState.rows = [persistedRow({ image: 'redis:latest', manifestDigest: 'sha256:old', checkedAt: new Date() })];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
+    hubTokenFlow(fetchMock, 'sha256:new');
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [summary] = await getImageUpdateSummaries('web', 'host1');
+      expect(summary.updateAvailable).toBe(false);
+      expect(checkRepoState.storedDigests).toEqual(['sha256:new']);
+    } finally {
+      restore();
+    }
+  });
+
+  test('pages that read at the same time share one check', async () => {
+    mockSnapshot([containerRow({ image: 'redis:7', composeProject: 'shared' })]);
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({ results: [{ name: '7' }], next: null })));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [first, second] = await Promise.all([getImageUpdateSummaries('shared', 'host1'), getImageUpdateSummaries('shared', 'host1')]);
+      expect(second).toEqual(first);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(checkRepoState.successes).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
+  test('a good answer stored without a digest is checked once, and its digest is stored', async () => {
+    mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
+    checkRepoState.rows = [persistedRow({ image: 'redis:latest', checkedAt: new Date() })];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({})));
+    hubTokenFlow(fetchMock, 'sha256:new');
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      expect((await getImageUpdateSummaries('web', 'host1'))[0].updateAvailable).toBe(false);
+      expect(checkRepoState.storedDigests).toEqual(['sha256:new']);
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([0, 3])('a failed check of a changed image is served and not repeated by the page, last good check %d days ago', async (lastGoodDaysAgo) => {
+    mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
+    checkRepoState.rows = [persistedRow({
+      image: 'redis:latest',
+      manifestDigest: 'sha256:old',
+      checkedAt: new Date(Date.now() - lastGoodDaysAgo * 86_400_000),
+      error: 'too many requests',
+      lastErrorAt: new Date(Date.now() - 120_000),
+    })];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({}, 429)));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [summary] = await getImageUpdateSummaries('web', 'host1');
+      expect(summary.error).not.toBeNull();
+      expect(summary.updateAvailable).toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([
+    { runs: 'sha256:same', checked: 'sha256:same', why: 'the containers still run the checked digest' },
+    { runs: null, checked: 'sha256:old', why: 'the digest of the container is unknown' },
+  ])('a fresh row is served when $why', async ({ runs, checked }) => {
+    mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: runs })]);
+    checkRepoState.rows = [persistedRow({ image: 'redis:latest', manifestDigest: checked, checkedAt: new Date() })];
+    const { restore, fetchMock } = withFetch(() => Promise.reject(new Error('no registry call expected')));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      expect((await getImageUpdateSummaries('web', 'host1'))[0].updateAvailable).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();
     }

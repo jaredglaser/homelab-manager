@@ -193,6 +193,19 @@ describe('StackStatusBroadcastService', () => {
     }
   });
 
+  it('sends the digest each container runs', async () => {
+    service = new StackStatusBroadcastService({
+      connect: async () => poolClient.connection,
+      loadSnapshot: async () => [{ ...composeContainer1, imageDigest: 'sha256:plex' }],
+    });
+
+    const received: StackBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length > 0);
+
+    expect(received[0]).toMatchObject({ entries: [{ containers: [{ imageDigest: 'sha256:plex' }] }] });
+  });
+
   it('excludes non-compose containers from init payload', async () => {
     const received: StackBroadcastEvent[] = [];
     service.subscribe((e) => received.push(e));

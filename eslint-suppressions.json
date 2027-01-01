@@ -2381,9 +2381,6 @@
   "src/lib/image-updates/__tests__/update-refresher.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
     }
   },
   "src/lib/image-updates/github-releases.ts": {

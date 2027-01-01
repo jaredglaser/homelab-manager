@@ -6,6 +6,15 @@ import type { ImageUpdateSummary } from '@/types/image-updates';
 export interface ImageCheckOutcome {
   summary: ImageUpdateSummary;
   changed: boolean;
+  /** Set when the registry refused a request, and for how long it will refuse more. */
+  refusedForMs?: number;
+}
+
+export interface ImageCheckOptions {
+  /** The quick check that Update images waits for, which reads only the start of a long tag list. */
+  beforeUpdate?: boolean;
+  /** Leaves the stored result as it is when the registry refused and gave no answer at all. */
+  keepWhenRefused?: boolean;
 }
 
 /**
@@ -20,11 +29,12 @@ export async function checkAndPersistImage(
   prior: ImageUpdateCheckRow | null,
   repo: ImageUpdateCheckRepository,
   now: Date,
-  beforeUpdate = false,
+  { beforeUpdate = false, keepWhenRefused = false }: ImageCheckOptions = {},
 ): Promise<ImageCheckOutcome> {
   let summary: ImageUpdateSummary;
   let etag: string | null = null;
   let digest: string | null = null;
+  let refusedForMs: number | undefined;
   try {
     const result = await checkImageUpdateWithMeta(
       group.image,
@@ -35,6 +45,7 @@ export async function checkAndPersistImage(
       beforeUpdate,
     );
     summary = result.summary;
+    refusedForMs = result.refusedForMs;
     // The versions that the last full check found still exist, so a check that stopped early keeps them. A list that is
     // too long for the full check never gets a better answer, so its versions are cleared instead of growing old.
     if (prior !== null && (result.versionsUnknown === 'broke-off' || (beforeUpdate && result.versionsUnknown))) {
@@ -66,8 +77,9 @@ export async function checkAndPersistImage(
     };
   }
   if (summary.error !== null) {
+    if (refusedForMs !== undefined && keepWhenRefused) return { summary, changed: false, refusedForMs };
     await repo.upsertFailure(group.host, group.stack, group.image, summary.error, now);
-    return { summary, changed: false };
+    return { summary, changed: false, refusedForMs };
   }
   if (summary.notFromRegistry) {
     await repo.delete(group.host, group.stack, group.image);
@@ -82,13 +94,15 @@ export async function checkAndPersistImage(
       updateAvailable: summary.updateAvailable,
       sourceRepo: summary.sourceRepo,
       etag,
-      manifestDigest: digest,
+      manifestDigest: group.imageDigest ?? digest,
       checkedAt: now,
+      incomplete: refusedForMs !== undefined,
     });
   }
   const changed = prior !== null
-    && (prior.updateAvailable !== summary.updateAvailable
+    && (prior.error !== null
+      || prior.updateAvailable !== summary.updateAvailable
       || prior.latestMatchingTag !== summary.latestMatchingTag
       || prior.latestOverallTag !== summary.latestOverallTag);
-  return { summary, changed };
+  return { summary, changed, refusedForMs };
 }

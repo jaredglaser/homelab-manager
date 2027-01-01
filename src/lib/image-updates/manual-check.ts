@@ -78,7 +78,7 @@ async function performCheck(stack: string, host: string, image: string | undefin
   const now = new Date();
 
   const outcomes = await Promise.all(
-    target.map((group) => checkAndPersistImage(group, rowsByImage.get(group.image) ?? null, repo, now, beforeUpdate)),
+    target.map((group) => checkAndPersistImage(group, rowsByImage.get(group.image) ?? null, repo, now, { beforeUpdate })),
   );
 
   const changedEvents: ImageUpdateChangedEvent[] = [];

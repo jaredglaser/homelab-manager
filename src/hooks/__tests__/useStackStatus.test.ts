@@ -83,6 +83,19 @@ describe('useStackStatus', () => {
     expect(result.current.statusMap.has('server1/traefik')).toBe(true);
   });
 
+  it('takes over a new digest of an otherwise unchanged container', () => {
+    const { result } = mountStackStatus();
+    const container = { id: 'abc', name: 'plex', status: 'running', image: 'plexinc/pms-docker', service: null };
+
+    act(() => {
+      fakeMux.setStatus({ connected: true, error: null });
+      sendEntries([entry({ containers: [{ ...container, imageDigest: 'sha256:old' }] })]);
+    });
+    act(() => sendEntries([entry({ containers: [{ ...container, imageDigest: 'sha256:new' }] })]));
+
+    expect(result.current.statusMap.get('server1/plex')?.containers[0].imageDigest).toBe('sha256:new');
+  });
+
   it('increments deployVersion on deploy_changed messages', () => {
     const { result } = mountStackStatus();
 

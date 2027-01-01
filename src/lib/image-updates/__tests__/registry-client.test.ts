@@ -436,6 +436,73 @@ describe('checkImageUpdate', () => {
     }
   });
 
+  describe('a registry that refuses', () => {
+    const NOW = 'Fri, 01 Jan 2027 12:00:00 GMT';
+    const nowSeconds = Date.parse(NOW) / 1000;
+    const refuse = (headers: Record<string, string> = {}) => new Response(null, { status: 429, headers: { Date: NOW, ...headers } });
+    const checkWith = async (image: string, respond: (url: string) => Response, imageDigest: string | null = null) => {
+      const { restore } = withFetch((url) => Promise.resolve(respond(String(url))));
+      try {
+        return await checkImageUpdateWithMeta(image, {}, imageDigest);
+      } finally {
+        restore();
+      }
+    };
+    const refusedForMs = async (...args: Parameters<typeof checkWith>) => {
+      const result = await checkWith(...args);
+      expect(result.summary.error).not.toBeNull();
+      return result.refusedForMs;
+    };
+
+    test.each<{ states: string; headers: Record<string, string>; pauseMs: number }>([
+      { states: 'seconds', headers: { 'Retry-After': '30' }, pauseMs: 31_000 },
+      { states: 'a date', headers: { 'Retry-After': 'Fri, 01 Jan 2027 12:00:45 GMT' }, pauseMs: 46_000 },
+      { states: 'seconds since 1970', headers: { 'Retry-After': String(nowSeconds + 20) }, pauseMs: 21_000 },
+      { states: 'only when its limit ends', headers: { 'X-RateLimit-Reset': String(nowSeconds + 50) }, pauseMs: 51_000 },
+      { states: 'a time that has passed', headers: { 'X-RateLimit-Reset': String(nowSeconds - 5) }, pauseMs: 60_000 },
+      { states: 'something unreadable', headers: { 'Retry-After': 'soon' }, pauseMs: 60_000 },
+      { states: 'nothing', headers: {}, pauseMs: 60_000 },
+    ])('says how long to wait when it states $states', async ({ headers, pauseMs }) => {
+      expect(await refusedForMs('redis:7.2.0', () => refuse(headers))).toBe(pauseMs);
+    });
+
+    test('a refused later page of Docker Hub leaves the answer of the digest', async () => {
+      const result = await checkWith('redis:7.2.0', (url) => {
+        if (url.includes('page=2')) return refuse();
+        if (url.endsWith('/v2/')) return new Response(null, { status: 200 });
+        if (url.includes('/manifests/')) return new Response(null, { status: 200, headers: { 'Docker-Content-Digest': 'sha256:new' } });
+        return jsonResponse({ results: [{ name: '7.2.0' }], next: 'https://hub.docker.com/v2/repositories/library/redis/tags?page=2' });
+      }, 'sha256:running');
+      expect(result).toMatchObject({ summary: { updateAvailable: true, error: null }, refusedForMs: 60_000 });
+    });
+
+    test.each([
+      { request: 'the first request', refused: '/v2/' },
+      { request: 'the token', refused: '/token' },
+      { request: 'the digest', refused: '/manifests/' },
+    ])('counts as refused at $request', async ({ request, refused }) => {
+      const image = `ghcr.io/refused/${request.replaceAll(' ', '-')}:latest`;
+      const pause = await refusedForMs(image, (url) => {
+        if (new URL(url).pathname.includes(refused) && (refused !== '/v2/' || url.endsWith('/v2/'))) return refuse();
+        if (url.endsWith('/v2/')) return new Response(null, { status: 401, headers: { 'WWW-Authenticate': 'Bearer realm="https://ghcr.io/token"' } });
+        return jsonResponse({ token: 'tok' });
+      }, 'sha256:running');
+      expect(pause).toBe(60_000);
+    });
+
+    test('a refused digest leaves the answer of the tag list', async () => {
+      const result = await checkWith('ghcr.io/owner/partly-refused:1.27-alpine', (url) => {
+        if (url.includes('/manifests/')) return refuse();
+        return jsonResponse({ tags: ['1.27-alpine', '1.27.5-alpine'] });
+      }, 'sha256:running');
+      expect(result).toMatchObject({ summary: { latestMatchingTag: '1.27.5-alpine', error: null }, refusedForMs: 60_000 });
+    });
+
+    test('another failure is no refusal', async () => {
+      expect(await refusedForMs('redis:7.2.0', () => new Response(null, { status: 503 }))).toBeUndefined();
+    });
+  });
+
   describe('a tag list that is not read to its end', () => {
     const check = async (options: { image?: string; imageDigest?: string | null; beforeUpdate?: boolean; brokenPage?: number; manifest?: number }) => {
       const { restore, fetchMock } = withFetch((url) => {
@@ -487,9 +554,10 @@ describe('checkImageUpdate', () => {
     });
 
     test.each([
-      { refusals: 3, latestOverallTag: '2.0.0', versionsUnknown: undefined },
-      { refusals: 4, latestOverallTag: null, versionsUnknown: 'broke-off' as const },
-    ])('a page that is refused $refusals times', async ({ refusals, latestOverallTag, versionsUnknown }) => {
+      { refusals: 3, beforeUpdate: false, latestOverallTag: '2.0.0', versionsUnknown: undefined, refusedForMs: undefined },
+      { refusals: 4, beforeUpdate: false, latestOverallTag: null, versionsUnknown: 'broke-off' as const, refusedForMs: 31_000 },
+      { refusals: 4, beforeUpdate: true, latestOverallTag: null, versionsUnknown: 'broke-off' as const, refusedForMs: 31_000 },
+    ])('a page that is refused $refusals times, before an update: $beforeUpdate', async ({ refusals, beforeUpdate, latestOverallTag, versionsUnknown, refusedForMs }) => {
       const timers = mockSetTimeout({ fireImmediately: true });
       let refused = 0;
       const { restore } = withFetch((url) => {
@@ -498,12 +566,14 @@ describe('checkImageUpdate', () => {
         if (!target.includes('last=1')) {
           return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0'] }), { headers: { Link: '</v2/owner/busy/tags/list?last=1>; rel="next"' } }));
         }
-        return Promise.resolve(refused++ < refusals ? new Response(null, { status: 429 }) : jsonResponse({ tags: ['2.0.0'] }));
+        return Promise.resolve(refused++ < refusals ? new Response(null, { status: 429, headers: { 'Retry-After': '30' } }) : jsonResponse({ tags: ['2.0.0'] }));
       });
       try {
-        const result = await checkImageUpdateWithMeta('ghcr.io/owner/busy:1.0.0', {});
-        expect(result.summary).toMatchObject({ latestOverallTag, error: null });
+        const result = await checkImageUpdateWithMeta('ghcr.io/owner/busy:1.0.0', {}, null, null, null, beforeUpdate);
+        expect(result.summary.latestOverallTag).toBe(latestOverallTag);
+        expect(result.summary.error).toBeNull();
         expect(result.versionsUnknown).toBe(versionsUnknown);
+        expect(result.refusedForMs).toBe(refusedForMs);
       } finally {
         restore();
         timers.restore();

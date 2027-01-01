@@ -20,7 +20,7 @@ function shallowEqualContainers(
   for (let i = 0; i < prev.containers.length; i++) {
     const a = prev.containers[i];
     const b = next.containers[i];
-    if (a.id !== b.id || a.status !== b.status || a.name !== b.name || a.image !== b.image) {
+    if (a.id !== b.id || a.status !== b.status || a.name !== b.name || a.image !== b.image || a.imageDigest !== b.imageDigest) {
       return false;
     }
   }

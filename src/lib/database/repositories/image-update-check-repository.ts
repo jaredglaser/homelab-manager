@@ -12,6 +12,7 @@ export interface ImageUpdateCheckRow {
   error: string | null;
   lastErrorAt: Date | null;
   etag: string | null;
+  /** Digest the containers ran when the image was checked. */
   manifestDigest: string | null;
   checkedAt: Date;
 }
@@ -28,6 +29,13 @@ export interface ImageUpdateCheckSuccess {
   etag: string | null;
   manifestDigest: string | null;
   checkedAt: Date;
+  /** The registry refused part of the answer, so the background check asks again. */
+  incomplete?: boolean;
+}
+
+/** An incomplete result is stored without an error and with last_error_at equal to checked_at. */
+export function isIncomplete(row: ImageUpdateCheckRow): boolean {
+  return row.error === null && row.lastErrorAt?.getTime() === row.checkedAt.getTime();
 }
 
 const COLUMNS = 'host, stack, image, current_tag, latest_matching_tag, latest_overall_tag, update_available, source_repo, error, last_error_at, etag, manifest_digest, checked_at';
@@ -86,12 +94,12 @@ export class ImageUpdateCheckRepository {
     return rows.map(rowToCheck);
   }
 
-  /** Writes the full check result and clears the error columns. Keeps last_error_at as history. */
+  /** Clears the error. Keeps an older last_error_at as history. */
   async upsertSuccess(check: ImageUpdateCheckSuccess): Promise<void> {
     await this.pool.query(
       `INSERT INTO image_update_checks
          (host, stack, image, current_tag, latest_matching_tag, latest_overall_tag, update_available, source_repo, error, last_error_at, etag, manifest_digest, checked_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL, $9, $10, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $12, $9, $10, $11)
        ON CONFLICT (host, stack, image) DO UPDATE SET
          current_tag = EXCLUDED.current_tag,
          latest_matching_tag = EXCLUDED.latest_matching_tag,
@@ -99,6 +107,7 @@ export class ImageUpdateCheckRepository {
          update_available = EXCLUDED.update_available,
          source_repo = EXCLUDED.source_repo,
          error = NULL,
+         last_error_at = COALESCE(EXCLUDED.last_error_at, image_update_checks.last_error_at),
          etag = EXCLUDED.etag,
          manifest_digest = EXCLUDED.manifest_digest,
          checked_at = EXCLUDED.checked_at`,
@@ -114,6 +123,7 @@ export class ImageUpdateCheckRepository {
         check.etag,
         check.manifestDigest,
         check.checkedAt,
+        check.incomplete ? check.checkedAt : null,
       ],
     );
   }
