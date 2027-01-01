@@ -17,8 +17,8 @@ import {
   type SpawnResult,
 } from '../lib/compose-run';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
-import { finishBeforeExit } from '../lib/shutdown';
 import { createSseStream } from '../lib/sse-stream';
+import { finishBeforeExit } from '../lib/shutdown';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import type { ComposeAction, ComposePhase } from '../types/protocol';
 import { agentEnv } from '../env';
