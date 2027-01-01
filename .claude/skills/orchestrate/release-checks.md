@@ -30,7 +30,8 @@ Use this install for all the checks below, except the fresh install.
 | Do | What you must see |
 |---|---|
 | Follow the [Quick Start](../../../self-hosting/README.md#quick-start) and the [sign-in guide](../../../self-hosting/sign-in.md) on an empty machine. | The app opens over HTTPS, and you can sign in. |
-| Add a Docker host and deploy a stack to it. | The host is healthy, and the stack's container runs. |
+| Press **Add Docker host** and follow the dialog. | The host is healthy, its address starts with `https://`, and its containers are on the Docker page. |
+| Deploy a stack to that host. | The stack's container runs. |
 
 ### Sign-in
 
@@ -40,11 +41,10 @@ Use this install for all the checks below, except the fresh install.
 | Sign in as an admin, an operator and a viewer. | The operator can deploy. The viewer can open the pages, but has no way to deploy or change a host. |
 | Sign out. | The sign-in page. The browser's back button shows no data. |
 
-### Hosts
+### ZFS nodes and Proxmox clusters
 
 | Do | What you must see |
 |---|---|
-| Remove the Docker host, then press **Add Docker host** and follow the dialog. | The host is healthy, its address starts with `https://`, and its containers are on the Docker page. |
 | Remove the ZFS node, then press **Add ZFS node** and follow the dialog. | The node's pools are on the ZFS page, with live numbers. |
 | Remove the Proxmox cluster, then press **Add cluster** and follow the dialog. | The cluster's machines are on the Proxmox page, with live numbers. |
 
