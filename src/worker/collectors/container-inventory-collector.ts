@@ -55,6 +55,7 @@ function computeDetailsFingerprint(ports: ContainerPort[], mounts: ContainerMoun
 
 /** Per-container state held in memory to avoid redundant DB writes. */
 interface CachedContainerState {
+  name: string | null;
   state: ContainerState | null;
   eventType: 'upsert' | 'destroy';
   detailsFingerprint: string;
@@ -118,12 +119,13 @@ export class ContainerInventoryCollector extends BaseCollector {
       const snapshot = await this.useDatabase(() => this.eventRepository.getCurrentSnapshot());
       for (const row of snapshot) {
         if (row.host !== this.host.name) continue;
+        const name = row.eventType === 'upsert' ? row.name : null;
         const state = row.eventType === 'upsert' ? row.state : null;
         const detailsFingerprint = row.eventType === 'upsert'
           ? computeDetailsFingerprint(row.ports, row.mounts)
           : computeDetailsFingerprint([], []);
         const imageDigest = row.eventType === 'upsert' ? row.imageDigest : null;
-        this.stateCache.set(row.containerId, { state, eventType: row.eventType, detailsFingerprint, imageDigest, startedAt: row.eventType === 'upsert' ? row.startedAt?.getTime() ?? null : null });
+        this.stateCache.set(row.containerId, { name, state, eventType: row.eventType, detailsFingerprint, imageDigest, startedAt: row.eventType === 'upsert' ? row.startedAt?.getTime() ?? null : null });
       }
     } catch (err) {
       if (isDatabaseAway(err)) throw err;
@@ -248,6 +250,7 @@ export class ContainerInventoryCollector extends BaseCollector {
   private isRecorded(container: InventorySnapshotContainer): boolean {
     const cached = this.stateCache.get(container.id);
     return cached?.eventType === 'upsert'
+      && cached.name === container.name
       && cached.state === container.state
       && cached.startedAt === startTime(container.startedAt)
       && cached.detailsFingerprint === computeDetailsFingerprint(container.ports, container.mounts)
@@ -322,7 +325,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         finishedAt: container.finishedAt ? new Date(container.finishedAt) : null,
         exitCode: container.exitCode,
       }));
-      this.stateCache.set(container.id, { state: container.state, eventType, detailsFingerprint, imageDigest, startedAt });
+      this.stateCache.set(container.id, { name: container.name, state: container.state, eventType, detailsFingerprint, imageDigest, startedAt });
       await this.registerContainerMetadata(container);
     } catch (err) {
       if (!isDatabaseAway(err)) console.error(`[ContainerInventoryCollector] DB error for ${this.host.name}/${container.id}:`, err);
@@ -337,6 +340,9 @@ export class ContainerInventoryCollector extends BaseCollector {
    * while the database is away, which ends the cycle. After any other failure the event
    * row is already written, and the next reconcileInit or streaming upsert retries the
    * registration.
+   *
+   * A container without compose labels keeps the key it was first registered with. Its icon and the history of the
+   * containers it replaced are found by that key, so taking a new name into the key would lose both.
    */
   private async registerContainerMetadata(
     container: InventorySnapshotContainer | InventoryUpdateContainer,
@@ -344,12 +350,14 @@ export class ContainerInventoryCollector extends BaseCollector {
     const repository = this.metadataRepository;
     if (!repository || this.registeredContainers.has(container.id)) return;
     const labels = 'labels' in container ? container.labels : {};
-    const serviceKey = computeServiceKey(labels, container.name);
+    const entity = `${this.host.name}/${container.id}`;
     try {
+      const registeredKey = await this.useDatabase(() => repository.getServiceKeyForEntity(entity));
+      const serviceKey = computeServiceKey(labels, registeredKey ?? container.name);
       await this.useDatabase(() => repository.upsertEntityMetadataBatch([
-        { entity: `${this.host.name}/${container.id}`, key: 'name', value: container.name },
-        { entity: `${this.host.name}/${container.id}`, key: 'image', value: container.image },
-        { entity: `${this.host.name}/${container.id}`, key: 'service_key', value: serviceKey },
+        { entity, key: 'name', value: container.name },
+        { entity, key: 'image', value: container.image },
+        { entity, key: 'service_key', value: serviceKey },
       ]));
       this.registeredContainers.add(container.id);
     } catch (err) {
@@ -366,7 +374,7 @@ export class ContainerInventoryCollector extends BaseCollector {
         containerId,
         eventType: 'destroy',
       }));
-      this.stateCache.set(containerId, { state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []), imageDigest: null, startedAt: null });
+      this.stateCache.set(containerId, { name: null, state: null, eventType: 'destroy', detailsFingerprint: computeDetailsFingerprint([], []), imageDigest: null, startedAt: null });
     } catch (err) {
       if (!isDatabaseAway(err)) console.error(`[ContainerInventoryCollector] DB destroy error for ${this.host.name}/${containerId}:`, err);
       throw err;

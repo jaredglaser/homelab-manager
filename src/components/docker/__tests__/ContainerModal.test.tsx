@@ -13,7 +13,7 @@ mock.module('@/components/docker/ContainerLogViewer', () => ({
 }));
 
 mock.module('@/components/docker/ContainerTerminal', () => ({
-  default: () => <div data-testid="terminal" />,
+  default: ({ shell }: { shell: string }) => <div data-testid="terminal" data-shell={shell} />,
 }));
 
 mock.module('@/components/docker/ContainerHistoryPage', () => ({
@@ -26,7 +26,7 @@ mock.module('@/components/docker/ContainerActionButtons', () => ({
 
 mockModule<typeof import('@/hooks/useDockerSettings')>('@/hooks/useDockerSettings', (real) => ({ ...real, 
   useDockerSettings: () => ({
-    getContainerShell: () => undefined,
+    getContainerShell: (key: string) => (key === 'server/nginx-proxy' ? '/bin/bash' : undefined),
     setContainerShell: () => {},
   }),
 }));
@@ -149,6 +149,16 @@ describe('ContainerModal', () => {
     renderModal({ initialTab: 'terminal' });
     expect(screen.getByTestId('terminal').closest('.hidden')).toBeNull();
     expect(screen.getByTestId('log-viewer').closest('.hidden')).not.toBeNull();
+  });
+
+  it('keeps the chosen shell of an open terminal when the container is renamed', () => {
+    const modal = (inventory: DockerInventorySnapshotContainer) => (
+      <ContainerModal open onClose={() => {}} containerId="abc123" host="server" inventory={inventory} initialTab="terminal" />
+    );
+    const { rerender } = render(modal(sampleInventory));
+    rerender(modal({ ...sampleInventory, name: 'proxy' }));
+    screen.getByText('proxy');
+    expect(screen.getByTestId('terminal').dataset.shell).toBe('/bin/bash');
   });
 
   it.each(['admin', 'operator'] as const)('lets an %s open the Terminal tab', async (role) => {

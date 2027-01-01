@@ -205,7 +205,8 @@ export default memo(function ContainerModal({
   const [closing, setClosing] = useState(false);
 
   const { getContainerShell, setContainerShell } = useDockerSettings();
-  const shellKey = `${host}/${inventory.name}`;
+  // The saved shell belongs to the name. Following a rename would pick another shell and so restart an open terminal.
+  const [shellKey] = useState(`${host}/${inventory.name}`);
   const savedShell = getContainerShell(shellKey);
   const effectiveShell =
     savedShell === undefined || savedShell === '' || savedShell === 'auto' ? 'auto' : savedShell;
