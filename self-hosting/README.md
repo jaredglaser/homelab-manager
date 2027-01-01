@@ -123,7 +123,7 @@ With `0.4` you get every fix for 0.4, but never 0.5 by surprise.
 |-----|-----------|
 | `0.4` | The newest 0.4 release |
 | `0.4.0` | Exactly this release |
-| `latest` | The newest release. You also get this without the line. |
+| `latest` | The newest release. This is the default if you don't set `HLM_IMAGE_TAG`. |
 | `main` | Work that is not released yet. Expect things to break, and use it only for a test installation. |
 
 To change the version, follow [Updating Homelab Manager](updating/README.md). Once a newer version has started, you can only go back with a backup.
@@ -134,7 +134,7 @@ Each agent has its own version, in the `.env` on its host:
 AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.4
 ```
 
-Use the same version as for the app. The **Hosts** page shows which agents have a different one.
+Use the same version as for the app. The **Hosts** page shows which agents run a different version.
 
 ---
 

@@ -10,13 +10,13 @@ For every other update, follow the steps below. The examples update to version 0
 
 2. [Make a backup](../README.md#backup-and-restore). You need it if you want to go back to the old version.
 
-3. In the app's directory, set the new version in `.env`. Add the line if it isn't there.
+3. In the app's directory, set the new version in `.env`. If `.env` has no `HLM_IMAGE_TAG` yet, add it.
 
    ```env
    HLM_IMAGE_TAG=0.5
    ```
 
-4. Download the new compose file. If you made changes in the old one, make them in the new one too.
+4. Download the new compose file. If you changed the old file yourself, make the same changes in the new one.
 
    ```bash
    cp docker-compose.yml docker-compose.old.yml
