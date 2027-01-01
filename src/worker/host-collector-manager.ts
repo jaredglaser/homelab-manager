@@ -5,6 +5,7 @@ import {
   type HostCapabilities,
   type ManagedHost,
 } from '@/lib/database/repositories/host-repository';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { DockerContainerEventRepository } from '@/lib/database/repositories/docker-container-event-repository';
 import { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { BaseCollector } from './collectors/base-collector';
@@ -51,9 +52,16 @@ interface HostEntry {
   onGlobalAbort: () => void;
 }
 
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function identityFor(host: ManagedHost): string {
   return `${host.agentUrl}::${JSON.stringify(host.capabilities ?? {})}`;
 }
+
+/** The snapshot reads all events of all containers, which can take a slow disk longer than one write. */
+const SNAPSHOT_TIME_LIMIT_MS = 60_000;
 
 function shouldStartDocker(workerConfig: WorkerConfig, caps: HostCapabilities | undefined): boolean {
   return Boolean(workerConfig.docker.enabled && caps?.docker);
@@ -75,8 +83,9 @@ export function defaultHostCollectorFactory(
   db: DatabaseClient,
   workerConfig: WorkerConfig,
 ): HostCollectorFactory {
-  const inventoryRepo = new DockerContainerEventRepository(db.getPool());
-  const metadataRepo = new EntityMetadataRepository(db.getPool());
+  const pool = timeLimitedPool(db.getPool());
+  const inventoryRepo = new DockerContainerEventRepository(pool, timeLimitedPool(db.getPool(), SNAPSHOT_TIME_LIMIT_MS));
+  const metadataRepo = new EntityMetadataRepository(pool);
   return (host, signer, controller, stack, caCertPem) => {
     const collectors: BaseCollector[] = [];
     const runners: Promise<void>[] = [];
@@ -150,9 +159,10 @@ export class HostCollectorManager implements AsyncDisposable {
    * Synchronise the active collector set with the current `managed_hosts`
    * table contents. Adds collectors for new hosts, disposes them for
    * removed hosts, and recreates them for hosts whose `agentUrl`,
-   * capabilities, or pinned certificate changed. Signer-resolution failures
-   * are logged and the host is skipped (matches startup behavior). Rejects,
-   * leaving the collectors as they are, when the hosts cannot be listed.
+   * capabilities, or pinned certificate changed. Rejects when the hosts cannot be listed,
+   * which leaves the collectors as they are, or once every other host is done
+   * when the key or certificate of a host cannot be read. The caller must then
+   * reconcile again, because such a host may have no collectors.
    */
   reconcile(): Promise<void> {
     const next = this.reconcileChain.then(() => this.reconcileOnce());
@@ -167,7 +177,7 @@ export class HostCollectorManager implements AsyncDisposable {
     try {
       desired = await this.findAllHosts();
     } catch (err) {
-      throw new Error(`Could not list the managed hosts: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+      throw new Error(`Could not list the managed hosts: ${describeError(err)}`, { cause: err });
     }
 
     // A pending host has an empty agentUrl and is skipped unconditionally. A plain
@@ -210,17 +220,18 @@ export class HostCollectorManager implements AsyncDisposable {
       }
     }
 
+    const failures: string[] = [];
     // Add new hosts and recreate changed ones
     for (const host of eligible) {
       const existing = this.entries.get(host.name);
       const newIdentity = identityFor(host);
       if (!existing) {
-        await this.addHost(host);
+        await this.addHost(host, failures);
         continue;
       }
       if (existing.identity !== newIdentity) {
         await this.removeHost(host.name);
-        await this.addHost(host);
+        await this.addHost(host, failures);
         continue;
       }
       // Collectors capture the pinned cert at creation, so a rotated
@@ -229,30 +240,25 @@ export class HostCollectorManager implements AsyncDisposable {
       try {
         currentCert = await readPinnedCert(host.agentUrl, () => this.getCaCert(host.name));
       } catch (err) {
-        console.error(
-          `[HostCollectorManager] CA cert lookup failed for ${host.name}:`,
-          err instanceof Error ? err.message : err,
-        );
+        failures.push(`the certificate of ${host.name}: ${describeError(err)}`);
         continue;
       }
       if (currentCert !== existing.caCert) {
         await this.removeHost(host.name);
-        await this.addHost(host);
+        await this.addHost(host, failures);
       }
     }
+    if (failures.length > 0) throw new Error(`Could not read ${failures.join(', ')}`);
   }
 
-  private async addHost(host: ManagedHost): Promise<void> {
+  private async addHost(host: ManagedHost, failures: string[]): Promise<void> {
     if (this.globalSignal.aborted) return;
 
     let signer: (() => Promise<string>) | null;
     try {
       signer = await this.getSigner(host.name);
     } catch (err) {
-      console.error(
-        `[HostCollectorManager] Signer fetch failed for ${host.name}:`,
-        err instanceof Error ? err.message : err,
-      );
+      failures.push(`the key of ${host.name}: ${describeError(err)}`);
       return;
     }
     if (!signer) {
@@ -269,10 +275,7 @@ export class HostCollectorManager implements AsyncDisposable {
     try {
       caCertPem = await readPinnedCert(host.agentUrl, () => this.getCaCert(host.name));
     } catch (err) {
-      console.error(
-        `[HostCollectorManager] CA cert lookup failed for ${host.name}:`,
-        err instanceof Error ? err.message : err,
-      );
+      failures.push(`the certificate of ${host.name}: ${describeError(err)}`);
       return;
     }
 

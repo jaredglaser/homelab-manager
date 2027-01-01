@@ -1,8 +1,10 @@
 import '@tanstack/react-start/server-only';
 import { Pool } from 'pg';
-import { SharedListener, connectPooledListener, type ListenerConnection } from '@/lib/database/pg-listener';
+import { SharedListener, connectPooledListener, type ListenerConnection, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { queryWithTimeLimit } from '@/lib/database/query-time-limit';
 import type { StreamingClient } from '../streaming/types';
+
+const PROBE_IDLE_CONNECTION_AFTER_MS = 10_000;
 
 export interface DatabaseConfig {
   host: string;
@@ -49,9 +51,13 @@ export class DatabaseClient implements StreamingClient {
       max: config.max || 10,
       connectionTimeoutMillis: 5000,
       ...(config.mayLoseLastWrites ? {} : { options: '-c synchronous_commit=on' }),
+      // A database machine that loses power closes no connection. The one that listens for changes only waits, so without
+      // these probes it stays open forever, and no change reaches the app until it restarts.
+      keepAlive: true,
+      keepAliveInitialDelayMillis: PROBE_IDLE_CONNECTION_AFTER_MS,
       ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
     });
-    this.listener = new SharedListener(() => connectPooledListener(this.pool));
+    this.listener = new SharedListener((handlers) => connectPooledListener(this.pool, handlers));
 
     // Without a handler pg throws the error. The pool drops the dead client and opens a new
     // one on the next checkout, so the client stays usable and holders of the pool keep it.
@@ -88,8 +94,8 @@ export class DatabaseClient implements StreamingClient {
   }
 
   /** For LISTEN. All callers share one connection of the pool. */
-  listen(): Promise<ListenerConnection> {
-    return this.listener.connect();
+  listen(handlers: ListenerHandlers): Promise<ListenerConnection> {
+    return this.listener.connect(handlers);
   }
 
   isConnected(): boolean {

@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { connectPooledListener } from '@/lib/database/pg-listener';
+import { connectPooledListener, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { EventEmitter } from 'node:events';
 import { SettingsBroadcastService, type SettingsBroadcastServiceDeps } from '../settings-broadcast-service';
 import type { SettingsWireMessage } from '@/types/settings';
@@ -29,10 +29,10 @@ afterEach(() => {
 function setup<Scope = void>(deps: Omit<SettingsBroadcastServiceDeps<Scope>, 'connect'>) {
   const connections: FakeListenerConnection[] = [];
   const service = new SettingsBroadcastService<Scope>({
-    connect: () => {
+    connect: (handlers) => {
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     },
     ...deps,
   });
@@ -171,7 +171,7 @@ describe('SettingsBroadcastService with its default database wiring', () => {
     const pool = { connect: mock(() => Promise.resolve(poolClient)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: (handlers: ListenerHandlers) => connectPooledListener(pool as never, handlers) }) },
     }));
     mockModule<typeof import('@/lib/database/repositories/settings-repository')>('@/lib/database/repositories/settings-repository', (real) => ({
       ...real,
@@ -415,9 +415,9 @@ describe('SettingsBroadcastService re-subscribe while connecting', () => {
     const fakes = [fakeListenerConnection(), fakeListenerConnection()];
     const handOut: (() => void)[] = [];
     const service = new SettingsBroadcastService({
-      connect: () => {
+      connect: (handlers) => {
         const fake = fakes[handOut.length];
-        return new Promise((resolve) => handOut.push(() => resolve(fake.connection)));
+        return new Promise((resolve) => handOut.push(() => resolve(fake.connect(handlers))));
       },
       loadAllSettings: () => Promise.resolve(new Map([['theme', 'dark']])),
       loadSingleSetting: () => Promise.resolve('light'),

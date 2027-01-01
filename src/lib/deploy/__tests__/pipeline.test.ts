@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, mock, spyOn, type Mock } from 'bun:test';
+import { liveDeploys } from '@/lib/deploy/live-deploys';
+import type { ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
 import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
@@ -9,7 +11,8 @@ import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import { computeHash } from '@/lib/deploy/change-detection';
-import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
+import { cancelledDeployMessage, hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
+import { runningDeploys, type CancelState } from '@/lib/deploy/running-deploys';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 
 const defaultPendingRecord = {
@@ -37,7 +40,7 @@ function createMockStackRepoWriter(): StackRepoWriter & { removeStackFromManifes
 }
 
 function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): DeployRepository {
-  return {
+  const repo: DeployRepository = {
     insertDeploy: mock().mockResolvedValue(1),
     insertDeployIfNoActive: mock().mockResolvedValue(1),
     updateStatus: mock().mockResolvedValue(undefined),
@@ -59,8 +62,10 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     getPendingDeploys: mock().mockResolvedValue([]),
     getLatestDeployPerStack: mock().mockResolvedValue([]),
     notifyStackChange: mock().mockResolvedValue(undefined),
+    getLatestRun: mock((stack: string, host: string) => repo.getLatestSuccessful(stack, host)),
     ...overrides,
   } as unknown as DeployRepository;
+  return repo;
 }
 
 function createMockHostsRepo(host: ManagedHost | null = null): HostRepository {
@@ -786,6 +791,7 @@ describe('DeployPipeline', () => {
 
           expect(agent[action]).toHaveBeenCalledWith(
             expect.objectContaining({ envContent, envFileCheck: { sentHashes: ['earlier', 'this'], hasValues } }),
+            expect.any(Function),
           );
           expect(deployRepo.getSentEnvHashes).toHaveBeenCalledWith('plex', 'homeserver');
         });
@@ -1059,6 +1065,61 @@ describe('DeployPipeline', () => {
       });
     });
 
+    const SAME_FILES = { ...defaultPendingRecord, composeHash: computeHash(testRequest.composeContent), envHash: computeHash('') };
+
+    it.each([
+      ['another version is still deploying', 'in_progress'],
+      ['a later deploy failed', 'failed'],
+      ['a later deploy was cancelled', 'cancelled'],
+    ] as const)('deploys a push back to the last successful files when %s', async (_when, status) => {
+      deployRepo.getLatestSuccessful = mock().mockResolvedValue({ ...SAME_FILES, status: 'succeeded' });
+      deployRepo.getLatestRun = mock().mockResolvedValue({ ...defaultPendingRecord, id: 43, composeHash: 'other', status });
+      expect((await pipeline.execute(testRequest)).status).toBe('succeeded');
+    });
+
+    it('offers Cancel while the agent can stop the deploy, and tells open pages about each change', async () => {
+      const seen: Array<CancelState | undefined> = [];
+      const agent = createMockAgentClient();
+      agent.deploy = mock((_payload: unknown, onEvent?: ComposeRunListener) => {
+        onEvent?.({ event: 'start', data: { v: 1, runId: 'run-1', action: 'deploy', stack: 'plex' } });
+        for (const [i, state] of (['possible', 'possible', 'replacing'] as const).entries()) {
+          onEvent?.({ event: 'cancel', data: { seq: i + 1, state } });
+          seen.push(runningDeploys.get(1)?.cancelState);
+        }
+        return Promise.resolve({ success: true, logs: '' });
+      });
+      agentClientFactory.mockReturnValue(agent);
+
+      await pipeline.execute(testRequest);
+      expect(seen).toEqual(['possible', 'possible', 'replacing']);
+      const withoutOutcome = (deployRepo.notifyStackChange as ReturnType<typeof mock>).mock.calls.filter(([, , outcome]) => outcome === undefined);
+      expect(withoutOutcome).toEqual([['plex', 'homeserver'], ['plex', 'homeserver']]);
+      expect(runningDeploys.get(1)).toBeUndefined();
+    });
+
+    it('records a cancelled deploy as cancelled and starts the push that waited for it', async () => {
+      const logs = cancelledDeployMessage();
+      let runs = 0;
+      const agent = createMockAgentClient();
+      let firstDuringSecond: unknown = 'the second deploy did not start';
+      agent.deploy = mock((_payload: unknown, onEvent?: ComposeRunListener) => {
+        if (runs++ > 0) {
+          firstDuringSecond = runningDeploys.get(1);
+          return Promise.resolve({ success: true, logs: 'deployed ok' });
+        }
+        onEvent?.({ event: 'cancel', data: { seq: 1, state: 'possible' } });
+        return Promise.resolve({ success: false, cancelled: true, logs });
+      });
+      agentClientFactory.mockReturnValue(agent);
+      deployRepo.getQueuedDeploy = mock()
+        .mockResolvedValueOnce({ request: { ...testRequest, commitSha: 'def456' }, deployId: 99 })
+        .mockResolvedValue(null);
+
+      expect((await pipeline.execute(testRequest)).status).toBe('cancelled');
+      expect(deployRepo.updateStatus).toHaveBeenCalledWith(1, 'cancelled', logs);
+      expect(firstDuringSecond).toBeUndefined();
+    });
+
     it('catches dispatch errors and records failure', async () => {
       agentClientFactory = mock().mockReturnValue({
         deploy: mock().mockRejectedValue(new Error('connection refused')),
@@ -1308,8 +1369,36 @@ describe('DeployPipeline', () => {
         composeContent: testUpdateRequest.composeContent,
         envContent: '',
         envFileCheck: { sentHashes: [], hasValues: false },
-      });
+      }, expect.any(Function));
       expect(mockAgent.deploy).not.toHaveBeenCalled();
+    });
+
+    it.each(['deploy', 'update', 'teardown'] as const)('shows what a running %s reports until it has ended', async (action) => {
+      const agent = createMockAgentClient();
+      const seen: (string | null)[] = [];
+      const stopWatching = liveDeploys.subscribe(({ phase }) => { seen.push(phase); }, 1);
+      (agent[action] as ReturnType<typeof mock>).mockImplementation((...args: unknown[]) => {
+        (args.at(-1) as ComposeRunListener)({ event: 'phase', data: { seq: 1, phase: 'up' } });
+        return Promise.resolve({ success: true, logs: '' });
+      });
+      pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
+        deployRepo,
+        hostsRepo,
+        agentClientFactory: () => agent,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
+      });
+      await pipeline.execute({ ...testUpdateRequest, action });
+      await drainDetached();
+      stopWatching();
+
+      expect(seen).toEqual(['up']);
+      const late = mock();
+      liveDeploys.subscribe(late, 1)();
+      expect(late).not.toHaveBeenCalled();
     });
 
     it('records forceRecreate:false on the deploy_history row', async () => {

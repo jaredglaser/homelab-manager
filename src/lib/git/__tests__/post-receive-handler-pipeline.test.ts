@@ -86,6 +86,7 @@ describe('a git push with the real deploy pipeline', () => {
   let startQueuedDeploySpy: Mock<DeployRepository['startQueuedDeploy']>;
   let enqueueDeploySpy: Mock<DeployRepository['enqueueDeploy']>;
   let getLatestSuccessfulSpy: ReturnType<typeof spyOn>;
+  let getLatestRunSpy: Mock<DeployRepository['getLatestRun']>;
   let updateStatusSpy: ReturnType<typeof spyOn>;
   let recordSentEnvSpy: Mock<DeployRepository['recordSentEnv']>;
   let getSentEnvHashesSpy: Mock<DeployRepository['getSentEnvHashes']>;
@@ -138,6 +139,7 @@ describe('a git push with the real deploy pipeline', () => {
       DeployRepository.prototype,
       'getLatestSuccessful',
     ).mockResolvedValue(null as never);
+    getLatestRunSpy = spyOn(DeployRepository.prototype, 'getLatestRun').mockResolvedValue(null);
     recordSentEnvSpy = spyOn(DeployRepository.prototype, 'recordSentEnv').mockResolvedValue(undefined);
     getSentEnvHashesSpy = spyOn(DeployRepository.prototype, 'getSentEnvHashes').mockResolvedValue([]);
     updateStatusSpy = spyOn(
@@ -185,6 +187,7 @@ describe('a git push with the real deploy pipeline', () => {
     startQueuedDeploySpy.mockRestore();
     enqueueDeploySpy.mockRestore();
     getLatestSuccessfulSpy.mockRestore();
+    getLatestRunSpy.mockRestore();
     updateStatusSpy.mockRestore();
     recordSentEnvSpy.mockRestore();
     getSentEnvHashesSpy.mockRestore();
@@ -270,6 +273,7 @@ describe('a git push with the real deploy pipeline', () => {
       // Agent deploy received env content with the resolved secret substituted
       expect(agentDeploySpy).toHaveBeenCalledWith(
         expect.objectContaining({ envContent: expect.stringContaining("API_TOKEN='secret-value'") }),
+        expect.any(Function),
       );
     } finally {
       getSecretSpy.mockRestore();

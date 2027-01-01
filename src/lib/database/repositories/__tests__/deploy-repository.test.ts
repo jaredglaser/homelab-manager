@@ -97,7 +97,7 @@ describe('DeployRepository', () => {
         commit_sha: 'abc123',
         compose_hash: 'hash1',
         env_hash: 'hash2',
-        status: 'cancelled',
+        status: 'abandoned',
         trigger: 'git_push',
         action: 'deploy',
         logs: null,
@@ -418,6 +418,31 @@ describe('DeployRepository', () => {
       mock.pushResult([{ request }]);
       expect(await repo.getWaitingStacks()).toEqual([{ stack: 'plex', host: 'homeserver', autoApproved: true }]);
       expect(mock.queries[0].sql).toContain('WHERE NOT host_may_be_busy ORDER BY queued_at');
+    });
+  });
+
+  describe('cancelQueuedDeploy', () => {
+    it.each([[[{}], true], [[], false]])('with %j changed it returns %p', async (changed, cancelled) => {
+      mock.pushResult(changed);
+      expect(await repo.cancelQueuedDeploy(7)).toBe(cancelled);
+      expect(mock.queries[0].params).toEqual([7]);
+    });
+  });
+
+  describe('getLatestRun', () => {
+    it('returns null when nothing ran yet', async () => {
+      mock.pushResult([]);
+      expect(await repo.getLatestRun('plex', 'homeserver')).toBeNull();
+    });
+
+    it('leaves out records that never reached the host', async () => {
+      mock.pushResult([{
+        id: 5, stack: 'plex', host: 'homeserver', commit_sha: 'abc', compose_hash: 'h1', env_hash: 'h2', status: 'cancelled',
+        trigger: 'git_push', action: 'deploy', force_recreate: false, logs: null, created_at: new Date('2026-01-01'),
+        started_at: new Date('2026-01-01'), post_success: null,
+      }]);
+      expect((await repo.getLatestRun('plex', 'homeserver'))?.status).toBe('cancelled');
+      expect(mock.queries[0].sql).toContain("started_at IS NOT NULL OR status = 'succeeded'");
     });
   });
 

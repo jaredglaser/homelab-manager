@@ -18,6 +18,9 @@ const REPO_ROOT = path.join(import.meta.dir, '..', '..');
 const SCAN_DIRS = [path.join(REPO_ROOT, 'src'), path.join(REPO_ROOT, 'server')];
 const SCRATCH_DATABASE = process.env.ROW_TYPE_DATABASE ?? 'rowtype_check';
 
+/** `timeLimitedPool` passes on the result of a query it was given. The caller's own `query<Row>` is the one to check. */
+const PASSES_QUERIES_ON = 'src/lib/database/query-time-limit.ts';
+
 const argv = process.argv.slice(2);
 const flagValue = (name: string): string | undefined => {
   const index = argv.indexOf(name);
@@ -67,7 +70,7 @@ async function main(): Promise<number> {
     const scan = scanSources(SCAN_DIRS, REPO_ROOT, { tsconfig: path.join(REPO_ROOT, 'tsconfig.json') });
     const { sites } = scan;
     const result = await checkSites(sites, { pool, pgTypeByOid, catalog });
-    const evaluation = evaluate(result, scan, ALLOWED_NARROWINGS, ONLY_TYPE);
+    const evaluation = evaluate(result, { ...scan, untypedReads: scan.untypedReads.filter(({ file }) => file !== PASSES_QUERIES_ON) }, ALLOWED_NARROWINGS, ONLY_TYPE);
     const { allowed, real, stale, problems } = evaluation;
 
     console.log(`row interfaces checked: ${result.observations.size} (${sites.length} query<Row> sites, ${result.probed} projections probed)`);

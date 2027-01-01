@@ -22,6 +22,8 @@ const HOST_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const CONTAINER_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const LOGS_TOPIC_PREFIX = 'logs:';
 const STATS_TOPIC_PREFIX = 'stats:';
+const DEPLOY_PROGRESS_TOPIC_PREFIX = 'deploy-progress:';
+const DEPLOY_ID_PATTERN = /^[1-9]\d{0,9}$/;
 const STATS_SOURCES = ['docker', 'zfs', 'proxmox'] as const;
 
 export type StatsTopicSource = (typeof STATS_SOURCES)[number];
@@ -88,6 +90,16 @@ export function parseLogsTopic(topic: string): { host: string; containerId: stri
   return { host, containerId };
 }
 
+export function deployProgressTopic(deployId: number): string {
+  return `${DEPLOY_PROGRESS_TOPIC_PREFIX}${deployId}`;
+}
+
+export function parseDeployProgressTopic(topic: string): number | null {
+  if (!topic.startsWith(DEPLOY_PROGRESS_TOPIC_PREFIX)) return null;
+  const id = topic.slice(DEPLOY_PROGRESS_TOPIC_PREFIX.length);
+  return DEPLOY_ID_PATTERN.test(id) ? Number(id) : null;
+}
+
 export function statsTopic(source: StatsTopicSource): string {
   return `${STATS_TOPIC_PREFIX}${source}`;
 }
@@ -111,6 +123,8 @@ const TOPIC_REGISTRY = new Map<string, MuxTopicSpec>([
 export function lookupTopicSpec(topic: string): MuxTopicSpec | null {
   const spec = TOPIC_REGISTRY.get(topic);
   if (spec) return spec;
+  // Control, because every message replaces the one before.
+  if (parseDeployProgressTopic(topic) !== null) return { class: 'control' };
   return parseLogsTopic(topic) !== null ? { class: 'bulk' } : null;
 }
 

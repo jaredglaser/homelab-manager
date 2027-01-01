@@ -144,6 +144,8 @@ export const zComposeStartFrame = z.object({
   runId: z.string(),
   action: zComposeAction,
   stack: z.string(),
+  /** Set by an agent that sends `progress` frames. */
+  progress: z.literal(true).optional(),
 });
 export type ComposeStartFrame = z.infer<typeof zComposeStartFrame>;
 
@@ -162,16 +164,76 @@ export const zComposeLineFrame = z.object({
 });
 export type ComposeLineFrame = z.infer<typeof zComposeLineFrame>;
 
+/** Why a run can't be cancelled at this moment. `must_finish` means that a container that runs once, such as a migration, has to finish first. */
+export const zCancelBlock = z.enum(['starting', 'replacing', 'must_finish']);
+export type CancelBlock = z.infer<typeof zCancelBlock>;
+
+/** Sent each time it changes whether the run can be cancelled. An agent that can't cancel, or a run that can't be, sends none. */
+export const zComposeCancelFrame = z.object({
+  seq: zSeq,
+  state: z.enum(['possible', ...zCancelBlock.options]),
+});
+export type ComposeCancelFrame = z.infer<typeof zComposeCancelFrame>;
+
+/** Durations instead of times, because the clocks of the host, the manager and the browser can differ. */
+const zDurationMs = z.number().nonnegative();
+
+export const zComposeImageProgress = z.object({
+  name: z.string(),
+  /** `hidden` means that Docker works on the image and names no layer, which for a repeated download can last to its end. */
+  state: z.enum(['hidden', 'waiting', 'downloading', 'unpacking', 'downloaded', 'failed']),
+  bytes: z.number().nonnegative(),
+  /** Null while Docker has not named the size of every layer. */
+  totalBytes: z.number().nonnegative().nullable(),
+  /** The part that is downloaded, from 0 to 1. An estimate while `totalBytes` is null. */
+  fraction: z.number().min(0).max(1),
+  /** Time since this image last got any further. */
+  stillMs: zDurationMs,
+});
+export type ComposeImageProgress = z.infer<typeof zComposeImageProgress>;
+
+export const zComposeContainerProgress = z.object({
+  /** The service, or the name of the container when its service has several. */
+  name: z.string(),
+  state: z.enum([
+    'not_started',
+    'replacing',
+    'starting',
+    'waiting_healthy',
+    'waiting_finished',
+    'started',
+    'running',
+    'healthy',
+    'finished',
+    'removing',
+    'removed',
+    'failed',
+  ]),
+  /** Time in this state. */
+  sinceMs: zDurationMs,
+});
+export type ComposeContainerProgress = z.infer<typeof zComposeContainerProgress>;
+
+/** Everything the run has done so far, so the newest frame is enough to show it. */
+export const zComposeProgressFrame = z.object({
+  seq: zSeq,
+  images: z.array(zComposeImageProgress),
+  containers: z.array(zComposeContainerProgress),
+});
+export type ComposeProgressFrame = z.infer<typeof zComposeProgressFrame>;
+
 /** `code` stays a plain string so a code the manager does not know still parses. Narrow it with `isAgentRouteFailureCode`. */
 export const zComposeResultFrame = z.object({
   seq: zSeq,
-  status: z.enum(['success', 'failed']),
+  status: z.enum(['success', 'failed', 'cancelled']),
   exitCode: z.number().int().nullable(),
   timedOut: z.boolean(),
   timeoutMs: zCount.optional(),
   failedPhase: zComposePhase.optional(),
   code: z.string().optional(),
   detail: z.string().optional(),
+  /** The service whose health check a cancelled run was waiting for. Missing when the run was cancelled before it touched any container. */
+  waitedFor: z.string().optional(),
   /** Lines dropped by the caps only. Output lost because a pipe never closed is not counted here, see `outputIncomplete`. */
   droppedLines: zCount,
   /** UTF-8 bytes of line text not delivered: whole dropped lines plus the overflow cut off lines over 4096 characters. Caps only, like `droppedLines`. */
@@ -190,10 +252,14 @@ export const zComposeFrames = {
   start: zComposeStartFrame,
   phase: zComposePhaseFrame,
   line: zComposeLineFrame,
+  cancel: zComposeCancelFrame,
+  progress: zComposeProgressFrame,
   result: zComposeResultFrame,
 } as const;
 
 export type ComposeFrameEvent =
   | { event: 'phase'; data: ComposePhaseFrame }
   | { event: 'line'; data: ComposeLineFrame }
+  | { event: 'cancel'; data: ComposeCancelFrame }
+  | { event: 'progress'; data: ComposeProgressFrame }
   | { event: 'result'; data: ComposeResultFrame };
