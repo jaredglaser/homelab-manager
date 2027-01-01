@@ -303,6 +303,20 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
+  test('pages that read at the same time share one check', async () => {
+    mockSnapshot([containerRow({ image: 'redis:7', composeProject: 'shared' })]);
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({ results: [{ name: '7' }], next: null })));
+    try {
+      const { getImageUpdateSummaries } = await import('../image-update-service');
+      const [first, second] = await Promise.all([getImageUpdateSummaries('shared', 'host1'), getImageUpdateSummaries('shared', 'host1')]);
+      expect(second).toEqual(first);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(checkRepoState.successes).toBe(1);
+    } finally {
+      restore();
+    }
+  });
+
   test('a good answer stored without a digest is checked once, and its digest is stored', async () => {
     mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
     checkRepoState.rows = [persistedRow({ image: 'redis:latest', checkedAt: new Date() })];
@@ -317,18 +331,14 @@ describe('getImageUpdateSummaries', () => {
     }
   });
 
-  test.each([
-    { failedSecondsAgo: 5, lastGoodDaysAgo: 0, asks: false },
-    { failedSecondsAgo: 5, lastGoodDaysAgo: 3, asks: false },
-    { failedSecondsAgo: 120, lastGoodDaysAgo: 0, asks: true },
-  ])('a changed image, last good check $lastGoodDaysAgo days ago, failed $failedSecondsAgo seconds ago, asks the registry again: $asks', async ({ failedSecondsAgo, lastGoodDaysAgo, asks }) => {
+  test.each([0, 3])('a failed check of a changed image is served and not repeated by the page, last good check %d days ago', async (lastGoodDaysAgo) => {
     mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
     checkRepoState.rows = [persistedRow({
       image: 'redis:latest',
       manifestDigest: 'sha256:old',
       checkedAt: new Date(Date.now() - lastGoodDaysAgo * 86_400_000),
       error: 'too many requests',
-      lastErrorAt: new Date(Date.now() - failedSecondsAgo * 1000),
+      lastErrorAt: new Date(Date.now() - 120_000),
     })];
     const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({}, 429)));
     try {
@@ -336,7 +346,7 @@ describe('getImageUpdateSummaries', () => {
       const [summary] = await getImageUpdateSummaries('web', 'host1');
       expect(summary.error).not.toBeNull();
       expect(summary.updateAvailable).toBeNull();
-      expect(fetchMock.mock.calls.length > 0).toBe(asks);
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       restore();
     }

@@ -6,17 +6,15 @@ import type { ImageUpdateSummary } from '@/types/image-updates';
 export interface ImageCheckOutcome {
   summary: ImageUpdateSummary;
   changed: boolean;
-  /** Set when the registry refused and nothing was stored: how long to wait before asking again. */
-  askAgainAfterMs?: number;
-  /** The registry refused, and the failure was stored. */
-  refused?: boolean;
+  /** Set when the registry refused a request, and for how long it will refuse more. */
+  refusedForMs?: number;
 }
 
 export interface ImageCheckOptions {
   /** The quick check that Update images waits for, which reads only the start of a long tag list. */
   beforeUpdate?: boolean;
-  /** How long the caller waits for a registry that refuses. A longer refusal is stored as a failed check. */
-  waitsUpToMs?: number;
+  /** Leaves the stored result as it is when the registry refused and gave no answer at all. */
+  keepWhenRefused?: boolean;
 }
 
 /**
@@ -31,7 +29,7 @@ export async function checkAndPersistImage(
   prior: ImageUpdateCheckRow | null,
   repo: ImageUpdateCheckRepository,
   now: Date,
-  { beforeUpdate = false, waitsUpToMs = 0 }: ImageCheckOptions = {},
+  { beforeUpdate = false, keepWhenRefused = false }: ImageCheckOptions = {},
 ): Promise<ImageCheckOutcome> {
   let summary: ImageUpdateSummary;
   let etag: string | null = null;
@@ -79,9 +77,9 @@ export async function checkAndPersistImage(
     };
   }
   if (summary.error !== null) {
-    if (refusedForMs !== undefined && refusedForMs <= waitsUpToMs) return { summary, changed: false, askAgainAfterMs: refusedForMs };
+    if (refusedForMs !== undefined && keepWhenRefused) return { summary, changed: false, refusedForMs };
     await repo.upsertFailure(group.host, group.stack, group.image, summary.error, now);
-    return { summary, changed: false, refused: refusedForMs !== undefined };
+    return { summary, changed: false, refusedForMs };
   }
   if (summary.notFromRegistry) {
     await repo.delete(group.host, group.stack, group.image);
@@ -98,6 +96,7 @@ export async function checkAndPersistImage(
       etag,
       manifestDigest: group.imageDigest ?? digest,
       checkedAt: now,
+      incomplete: refusedForMs !== undefined,
     });
   }
   const changed = prior !== null
@@ -105,5 +104,5 @@ export async function checkAndPersistImage(
       || prior.updateAvailable !== summary.updateAvailable
       || prior.latestMatchingTag !== summary.latestMatchingTag
       || prior.latestOverallTag !== summary.latestOverallTag);
-  return { summary, changed };
+  return { summary, changed, refusedForMs };
 }

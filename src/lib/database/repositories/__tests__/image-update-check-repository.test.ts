@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from 'bun:test';
-import { ImageUpdateCheckRepository } from '../image-update-check-repository';
+import { ImageUpdateCheckRepository, isIncomplete, type ImageUpdateCheckSuccess } from '../image-update-check-repository';
 import { createMockPool } from '@/lib/test/mock-pool';
 
 const baseRow = {
@@ -76,12 +76,29 @@ describe('ImageUpdateCheckRepository', () => {
     expect(sql).toContain('ON CONFLICT (host, stack, image) DO UPDATE');
     expect(sql).toContain('error = NULL');
     expect(sql).toContain('manifest_digest = EXCLUDED.manifest_digest');
-    expect(sql).not.toContain('last_error_at = EXCLUDED');
+    expect(sql).toContain('last_error_at = COALESCE(EXCLUDED.last_error_at, image_update_checks.last_error_at)');
+    expect(params[11]).toBeNull();
     expect(params[0]).toBe('host1');
     expect(params[1]).toBe('web');
     expect(params[8]).toBe('"sha256:' + 'b'.repeat(64) + '"');
     expect(params[9]).toBe('sha256:' + 'd'.repeat(64));
     expect(params[10]).toEqual(new Date('2026-01-03T00:00:00Z'));
+  });
+
+  it.each([
+    { stored: 'an incomplete result', lastErrorAt: '2026-01-03T00:00:00Z', error: null, incomplete: true },
+    { stored: 'a full result after an old failure', lastErrorAt: '2026-01-01T00:00:00Z', error: null, incomplete: false },
+    { stored: 'a first check that failed', lastErrorAt: '2026-01-03T00:00:00Z', error: 'refused', incomplete: false },
+  ])('tells whether a row is incomplete: $stored', async ({ lastErrorAt, error, incomplete }) => {
+    const checkedAt = new Date('2026-01-03T00:00:00Z');
+    mock.pushResult([{ ...baseRow, error, last_error_at: new Date(lastErrorAt), checked_at: checkedAt }]);
+    const [row] = await repo.getAll();
+    expect(isIncomplete(row)).toBe(incomplete);
+
+    if (!incomplete) return;
+    const check: ImageUpdateCheckSuccess = { ...row, incomplete };
+    await repo.upsertSuccess(check);
+    expect(mock.queries[1].params[11]).toEqual(checkedAt);
   });
 
   it('upsertFailure inserts error-only rows and keeps the tags on conflict, dating the row anew only when it has none', async () => {

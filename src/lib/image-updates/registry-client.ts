@@ -410,7 +410,7 @@ export interface ImageUpdateCheckMeta {
   digest: string | null;
   /** Set when the tag list was too long or broke off. updateAvailable then comes from the digest, and no version is named. */
   versionsUnknown?: 'too-long' | 'broke-off';
-  /** Set when the check failed because the registry answers no more requests for this long. */
+  /** Set when the registry refused a request, and for how long it will refuse more. The summary then holds what was known without that answer. */
   refusedForMs?: number;
 }
 
@@ -534,12 +534,12 @@ export async function checkImageUpdateWithMeta(
   let tags: string[];
   let sameAsLatest: string[];
   let ending: TagListEnd['ending'];
+  let refusedForMs: number | undefined;
   try {
     const options = beforeUpdate ? { maxPages: TAG_LIST_MAX_PAGES_BEFORE_UPDATE } : {};
     const list = await listRegistryTags(ref.registry, ref.repo, options);
-    // Update images goes on with the digest instead, because the user waits for it.
-    if (list.refusal && !beforeUpdate) throw list.refusal;
     ({ tags, sameAsLatest, ending } = list);
+    refusedForMs = list.refusal?.retryAfterMs;
   } catch (err) {
     return failedCheck(base, err);
   }
@@ -575,13 +575,14 @@ export async function checkImageUpdateWithMeta(
     try {
       remoteDigest = (await checkRemoteManifest(ref.registry, ref.repo, ref.tag)).digest;
     } catch (err) {
-      if (err instanceof ImageNotFoundError || (err instanceof RegistryRefusedError && !beforeUpdate)) return failedCheck(base, err);
+      if (err instanceof ImageNotFoundError) return failedCheck(base, err);
+      if (err instanceof RegistryRefusedError) refusedForMs = err.retryAfterMs;
       console.error('[image-updates] could not compare ' + image + ' by digest:', err);
     }
   }
   if (ending !== 'end') {
     const moved = remoteDigest !== null && imageDigest !== null ? remoteDigest !== imageDigest : null;
-    return { summary: { ...base, updateAvailable: moved, versionSource }, etag: null, digest: null, versionsUnknown: ending };
+    return { summary: { ...base, updateAvailable: moved, versionSource }, etag: null, digest: null, versionsUnknown: ending, refusedForMs };
   }
   if (mayBeInstalled && remoteDigest === imageDigest) updateAvailable = false;
 
@@ -595,6 +596,7 @@ export async function checkImageUpdateWithMeta(
     },
     etag: null,
     digest: null,
+    refusedForMs,
   };
 }
 

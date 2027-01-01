@@ -440,15 +440,18 @@ describe('checkImageUpdate', () => {
     const NOW = 'Fri, 01 Jan 2027 12:00:00 GMT';
     const nowSeconds = Date.parse(NOW) / 1000;
     const refuse = (headers: Record<string, string> = {}) => new Response(null, { status: 429, headers: { Date: NOW, ...headers } });
-    const refusedForMs = async (image: string, respond: (url: string) => Response, imageDigest: string | null = null) => {
+    const checkWith = async (image: string, respond: (url: string) => Response, imageDigest: string | null = null) => {
       const { restore } = withFetch((url) => Promise.resolve(respond(String(url))));
       try {
-        const { summary, refusedForMs } = await checkImageUpdateWithMeta(image, {}, imageDigest);
-        expect(summary.error).not.toBeNull();
-        return refusedForMs;
+        return await checkImageUpdateWithMeta(image, {}, imageDigest);
       } finally {
         restore();
       }
+    };
+    const refusedForMs = async (...args: Parameters<typeof checkWith>) => {
+      const result = await checkWith(...args);
+      expect(result.summary.error).not.toBeNull();
+      return result.refusedForMs;
     };
 
     test.each<{ states: string; headers: Record<string, string>; pauseMs: number }>([
@@ -463,11 +466,14 @@ describe('checkImageUpdate', () => {
       expect(await refusedForMs('redis:7.2.0', () => refuse(headers))).toBe(pauseMs);
     });
 
-    test('a refused later page of Docker Hub counts as refused', async () => {
-      const pause = await refusedForMs('redis:7.2.0', (url) => url.includes('page=2')
-        ? refuse()
-        : jsonResponse({ results: [{ name: '7.2.0' }], next: 'https://hub.docker.com/v2/repositories/library/redis/tags?page=2' }));
-      expect(pause).toBe(60_000);
+    test('a refused later page of Docker Hub leaves the answer of the digest', async () => {
+      const result = await checkWith('redis:7.2.0', (url) => {
+        if (url.includes('page=2')) return refuse();
+        if (url.endsWith('/v2/')) return new Response(null, { status: 200 });
+        if (url.includes('/manifests/')) return new Response(null, { status: 200, headers: { 'Docker-Content-Digest': 'sha256:new' } });
+        return jsonResponse({ results: [{ name: '7.2.0' }], next: 'https://hub.docker.com/v2/repositories/library/redis/tags?page=2' });
+      }, 'sha256:running');
+      expect(result).toMatchObject({ summary: { updateAvailable: true, error: null }, refusedForMs: 60_000 });
     });
 
     test.each([
@@ -484,12 +490,12 @@ describe('checkImageUpdate', () => {
       expect(pause).toBe(60_000);
     });
 
-    test('counts as refused when a tag list was read and the digest was not', async () => {
-      const pause = await refusedForMs('ghcr.io/owner/partly-refused:1.27-alpine', (url) => {
+    test('a refused digest leaves the answer of the tag list', async () => {
+      const result = await checkWith('ghcr.io/owner/partly-refused:1.27-alpine', (url) => {
         if (url.includes('/manifests/')) return refuse();
         return jsonResponse({ tags: ['1.27-alpine', '1.27.5-alpine'] });
       }, 'sha256:running');
-      expect(pause).toBe(60_000);
+      expect(result).toMatchObject({ summary: { latestMatchingTag: '1.27.5-alpine', error: null }, refusedForMs: 60_000 });
     });
 
     test('another failure is no refusal', async () => {
@@ -549,8 +555,8 @@ describe('checkImageUpdate', () => {
 
     test.each([
       { refusals: 3, beforeUpdate: false, latestOverallTag: '2.0.0', versionsUnknown: undefined, refusedForMs: undefined },
-      { refusals: 4, beforeUpdate: false, latestOverallTag: null, versionsUnknown: undefined, refusedForMs: 31_000 },
-      { refusals: 4, beforeUpdate: true, latestOverallTag: null, versionsUnknown: 'broke-off' as const, refusedForMs: undefined },
+      { refusals: 4, beforeUpdate: false, latestOverallTag: null, versionsUnknown: 'broke-off' as const, refusedForMs: 31_000 },
+      { refusals: 4, beforeUpdate: true, latestOverallTag: null, versionsUnknown: 'broke-off' as const, refusedForMs: 31_000 },
     ])('a page that is refused $refusals times, before an update: $beforeUpdate', async ({ refusals, beforeUpdate, latestOverallTag, versionsUnknown, refusedForMs }) => {
       const timers = mockSetTimeout({ fireImmediately: true });
       let refused = 0;
@@ -565,7 +571,7 @@ describe('checkImageUpdate', () => {
       try {
         const result = await checkImageUpdateWithMeta('ghcr.io/owner/busy:1.0.0', {}, null, null, null, beforeUpdate);
         expect(result.summary.latestOverallTag).toBe(latestOverallTag);
-        expect(result.summary.error === null).toBe(refusedForMs === undefined);
+        expect(result.summary.error).toBeNull();
         expect(result.versionsUnknown).toBe(versionsUnknown);
         expect(result.refusedForMs).toBe(refusedForMs);
       } finally {

@@ -6,7 +6,7 @@ import { checkImageUpdateWithMeta, declaredVersionFields, RELEASE_REPO_LABEL, re
 import { fetchGitHubReleases } from './github-releases';
 import { groupStackContainersByImage, type StackImageGroup } from './snapshot-groups';
 import { DEFAULT_REFRESH_INTERVAL_MS } from '@/lib/config/env';
-import { loadImageUpdateRefresherConfig, RETRY_FAILED_CHECK_AFTER_MS, staleThresholdMs } from './refresher-config';
+import { loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
 const CHANGELOG_CACHE_TTL_MS = 60 * 60_000;
@@ -64,9 +64,53 @@ function checkedOtherImage(row: ImageUpdateCheckRow, group: StackImageGroup): bo
   return row.manifestDigest !== group.imageDigest;
 }
 
-/** Each container that starts or stops makes open pages read again, so without this pause a registry that refuses requests gets a burst of them. */
-function failedJustNow(row: ImageUpdateCheckRow, now: Date): boolean {
-  return row.error !== null && row.lastErrorAt !== null && now.getTime() - row.lastErrorAt.getTime() < RETRY_FAILED_CHECK_AFTER_MS;
+/** Open pages read again on every change, so the ones that need the same answer share one request for it. */
+const runningChecks = new Map<string, Promise<ImageUpdateSummary>>();
+
+function checkNow(group: StackImageGroup, row: ImageUpdateCheckRow | undefined, checkRepo: ImageUpdateCheckRepository): Promise<ImageUpdateSummary> {
+  const key = JSON.stringify([group.host, group.stack, group.image, group.imageDigest]);
+  const running = runningChecks.get(key);
+  if (running) return running;
+  const check = checkAndStore(group, row, checkRepo).finally(() => runningChecks.delete(key));
+  runningChecks.set(key, check);
+  return check;
+}
+
+async function checkAndStore(group: StackImageGroup, row: ImageUpdateCheckRow | undefined, checkRepo: ImageUpdateCheckRepository): Promise<ImageUpdateSummary> {
+  const { host, stack, image } = group;
+  const now = new Date();
+  const { summary, etag, digest, refusedForMs } = await checkImageUpdateWithMeta(
+    image,
+    group.labels,
+    group.imageDigest,
+    row?.etag ?? null,
+    row?.manifestDigest ?? null,
+  );
+  try {
+    if (summary.notFromRegistry) {
+      await checkRepo.delete(host, stack, image);
+    } else if (summary.error !== null) {
+      await checkRepo.upsertFailure(host, stack, image, summary.error, now);
+    } else {
+      await checkRepo.upsertSuccess({
+        host,
+        stack,
+        image,
+        currentTag: summary.currentTag,
+        latestMatchingTag: summary.latestMatchingTag,
+        latestOverallTag: summary.latestOverallTag,
+        updateAvailable: summary.updateAvailable,
+        sourceRepo: summary.sourceRepo,
+        etag,
+        manifestDigest: group.imageDigest ?? digest,
+        checkedAt: now,
+        incomplete: refusedForMs !== undefined,
+      });
+    }
+  } catch (err) {
+    console.error('[image-updates] failed to persist the update check of ' + image + ':', err);
+  }
+  return { ...summary, checkedAt: now.toISOString() };
 }
 
 export async function getImageUpdateSummaries(stack: string, host: string): Promise<ImageUpdateSummary[]> {
@@ -93,15 +137,14 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
     intervalMs = DEFAULT_REFRESH_INTERVAL_MS;
   }
   const freshCutoff = now.getTime() - staleThresholdMs({ intervalMs });
-  // Per-group classification: an errored row keeps its last good tags, so it
-  // stays serveable within the freshness window instead of forcing live
-  // registry checks for the whole stack.
+  // A failed row is always served. The background check repeats it, while every open page that asked itself would add
+  // requests to a registry that already refuses them.
   // An image that did not come from a registry never uses its row, which may hold the check of another image with that name.
   const stillHolds = (row: ImageUpdateCheckRow, group: StackImageGroup) =>
     row.checkedAt.getTime() > freshCutoff && !checkedOtherImage(row, group);
   const serveable = (group: StackImageGroup) => {
     const row = rowsByImage.get(group.image);
-    return row !== undefined && group.imageDigest !== NOT_FROM_REGISTRY && (stillHolds(row, group) || failedJustNow(row, now));
+    return row !== undefined && group.imageDigest !== NOT_FROM_REGISTRY && (row.error !== null || stillHolds(row, group));
   };
   const persistedGroups = groups.filter(serveable);
   const liveGroups = groups.filter((group) => !serveable(group));
@@ -118,51 +161,9 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
     return persistedSummaries;
   }
 
-  const results = await Promise.all(
-    liveGroups.map((group) =>
-      checkImageUpdateWithMeta(
-        group.image,
-        group.labels,
-        group.imageDigest,
-        rowsByImage.get(group.image)?.etag ?? null,
-        rowsByImage.get(group.image)?.manifestDigest ?? null,
-      ),
-    ),
-  );
-  const liveSummaries = results.map((result) => ({
-    ...result.summary,
-    checkedAt: now.toISOString(),
-  }));
+  const liveSummaries = await Promise.all(liveGroups.map((group) => checkNow(group, rowsByImage.get(group.image), checkRepo)));
   const summaries = [...persistedSummaries, ...liveSummaries];
   summaries.sort((a, b) => a.image.localeCompare(b.image));
-
-  // Write-through is best effort. A failed persist must not break the read.
-  try {
-    for (const [index, { summary, etag, digest }] of results.entries()) {
-      if (summary.notFromRegistry) {
-        await checkRepo.delete(host, stack, summary.image);
-      } else if (summary.error !== null) {
-        await checkRepo.upsertFailure(host, stack, summary.image, summary.error, now);
-      } else {
-        await checkRepo.upsertSuccess({
-          host,
-          stack,
-          image: summary.image,
-          currentTag: summary.currentTag,
-          latestMatchingTag: summary.latestMatchingTag,
-          latestOverallTag: summary.latestOverallTag,
-          updateAvailable: summary.updateAvailable,
-          sourceRepo: summary.sourceRepo,
-          etag,
-          manifestDigest: liveGroups[index].imageDigest ?? digest,
-          checkedAt: now,
-        });
-      }
-    }
-  } catch (err) {
-    console.error('[image-updates] failed to persist update checks:', err);
-  }
-
   return summaries;
 }
 

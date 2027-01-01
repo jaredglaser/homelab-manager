@@ -1,8 +1,5 @@
 import { serverEnv } from '@/lib/config/env';
 
-/** Nobody asks a registry about an image again sooner than this after a failed check, except with Check for updates. */
-export const RETRY_FAILED_CHECK_AFTER_MS = 60_000;
-
 export interface ImageUpdateRefresherConfig {
   intervalMs: number;
 }
