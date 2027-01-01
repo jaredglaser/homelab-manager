@@ -43,6 +43,7 @@ function asReadRows(rows: NewZFSStat[]): ZFSStatsRow[] {
     read_bytes_per_sec: row.readBytesPerSec,
     write_bytes_per_sec: row.writeBytesPerSec,
     utilization_percent: null,
+    state: row.state,
   }));
 }
 
@@ -255,5 +256,13 @@ describe('buildZfsSampleRows', () => {
     expect(rpool2.id).toBe('pve2/rpool');
     expect(rpool1.children.map((child) => child.name)).toEqual(['mirror-0']);
     expect(rpool2.children.map((child) => child.name)).toEqual(['nvme-BOOT-part3']);
+  });
+
+  it('writes a pool that zpool status calls suspended as suspended, although zpool_influxdb calls it online', () => {
+    const lines = fixtureLines('2.4.4', 1);
+    const layout = fixtureLayout('2.4.4').map((pool) => ({ ...pool, state: 'SUSPENDED' }));
+    const rows = buildZfsSampleRows({ host: 'pve1', time: new Date(1), lines, layout, tracker: new ZfsCounterTracker() });
+    expect(lines.find((line) => line.pool === 'rpool' && line.vdev === 'root')?.state).toBe('ONLINE');
+    expect(byEntity(rows).get('rpool')?.state).toBe('SUSPENDED');
   });
 });
