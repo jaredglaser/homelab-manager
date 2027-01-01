@@ -6,7 +6,6 @@ import {
   deployStepText,
   formatDownloadSize,
   formatElapsed,
-  hiddenText,
   imageProgressText,
   outdatedAgentText,
   stillText,
@@ -53,12 +52,6 @@ describe('the texts of a running deploy', () => {
     expect(stillText(image({ stillMs: 60_000 }))).toBe('No progress for 1 min');
     expect(stillText(image({ state: 'waiting', stillMs: 4.9 * 60_000 }))).toBe('No progress for 4 min');
     for (const state of ['hidden', 'unpacking', 'downloaded', 'failed'] as const) expect(stillText(image({ state, stillMs: 600_000 }))).toBeNull();
-  });
-
-  it('say after a minute that Docker hides the progress', () => {
-    expect(hiddenText(image({ state: 'hidden', stillMs: 59_000 }))).toBeNull();
-    expect(hiddenText(image({ state: 'hidden', stillMs: 60_000 }))).toBe('Docker does not show the progress of this download');
-    expect(hiddenText(image({ state: 'downloading', stillMs: 60_000 }))).toBeNull();
   });
 
   it('say what a container does', () => {

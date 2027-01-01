@@ -57,11 +57,6 @@ export function hasKnownSize({ state, bytes, totalBytes }: ComposeImageProgress)
   return (state === 'downloading' || state === 'waiting') && bytes > 0 && totalBytes !== null;
 }
 
-/** Null for the first minute, because every download starts without numbers. */
-export function hiddenText({ state, stillMs }: ComposeImageProgress): string | null {
-  return state === 'hidden' && stillMs >= MINUTE_MS ? 'Docker does not show the progress of this download' : null;
-}
-
 /** Null while the download moves, or while nobody can tell. */
 export function stillText({ state, stillMs }: ComposeImageProgress): string | null {
   if (stillMs < MINUTE_MS || (state !== 'downloading' && state !== 'waiting')) return null;

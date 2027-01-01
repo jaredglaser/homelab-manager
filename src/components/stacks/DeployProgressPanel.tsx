@@ -6,7 +6,6 @@ import {
   containerProgressText,
   deployStepText,
   hasKnownSize,
-  hiddenText,
   imageProgressText,
   outdatedAgentText,
   stillText,
@@ -62,7 +61,6 @@ function ImageName({ name }: Readonly<{ name: string }>) {
 
 function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
   const still = stillText(image);
-  const note = still ?? hiddenText(image);
   return (
     <li className="col-span-full grid grid-cols-subgrid items-center gap-y-0.5 text-xs text-muted-foreground">
       <ImageName name={image.name} />
@@ -82,7 +80,7 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
           {imageProgressText(image)}
         </span>
       )}
-      {note && <span className={cn('max-lg:col-span-full', still && 'text-warning')}>{note}</span>}
+      {still && <span className="text-warning max-lg:col-span-full">{still}</span>}
     </li>
   );
 }
