@@ -308,7 +308,7 @@ describe('an open stack page that was disconnected while its deploy ended', () =
     getDeployHistory.mockImplementation(() => Promise.resolve([deploy('in_progress')]));
     open('/stacks/plex');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Deploy' }).hasAttribute('disabled')).toBe(true));
-    await queryClient.fetchQuery({ queryKey: STACKS_QUERY_KEY, queryFn: listStacks });
+    queryClient.setQueryData(STACKS_QUERY_KEY, [summary]);
 
     getDeployHistory.mockImplementation(() => Promise.resolve([deploy('failed')]));
     act(() => { fakeMux.emitWire('stack-status', 'data', { type: 'deploys_missed' }); });
