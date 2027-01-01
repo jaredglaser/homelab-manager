@@ -121,6 +121,8 @@ A ZFS node is its own kind of host, stored in `zfs_nodes` (address, port, user, 
 
 **Entities:** `zfs_stats.host` is the node name and `entity` is `pool/...` with `@group` segments, so two cluster nodes with a pool named `rpool` stay apart (`pve1/rpool`, `pve2/rpool` on the page). A node with no pools writes one `host` row per sample.
 
+**States:** each row carries the `state` zpool printed (`ONLINE`, `DEGRADED`, ...), and [`device-state.ts`](../src/lib/zfs/device-state.ts) turns it into the chip and the banner of the ZFS page. It comes from `zpool_influxdb`. `zpool status` fills it for what that command leaves out: a suspended pool, a pool it did not print, and cache and spare devices. Spares report `AVAIL` or `INUSE`, which show no chip. The rollups have no state column.
+
 ## Proxmox Data Model
 
 Proxmox uses a single wide `proxmox_stats` hypertable with an `entity_type` discriminator column to distinguish cluster, node, qemu, lxc, and storage entities (similar to how ZFS uses `entity_type` for pool/vdev/disk). This keeps the architecture consistent: one table -> one StatsPollService source -> one WebSocket topic -> one `useTimeSeriesStream` hook.

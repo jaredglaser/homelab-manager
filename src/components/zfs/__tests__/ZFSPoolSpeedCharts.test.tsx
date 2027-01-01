@@ -25,6 +25,7 @@ function row(host: string, entity: string, entityType: ZFSEntityType, pool = ent
     read_bytes_per_sec: 1,
     write_bytes_per_sec: 2,
     utilization_percent: null,
+    state: 'ONLINE',
   };
 }
 
