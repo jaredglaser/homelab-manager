@@ -114,7 +114,8 @@ function spawnGit(
 ): Promise<{ stdout: ArrayBuffer; stderr: string; exitCode: number }> {
   return new Promise((resolve, reject) => {
     // git refuses a repository owned by another user, which a restored clone or backup often is.
-    const proc = spawn('git', ['-c', `safe.directory=${repoPath}`, ...args, repoPath]);
+    // Without core.fsync, git reports a push as done before its files are on disk, and a power cut can leave them empty.
+    const proc = spawn('git', ['-c', `safe.directory=${repoPath}`, '-c', 'core.fsync=committed', ...args, repoPath]);
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];

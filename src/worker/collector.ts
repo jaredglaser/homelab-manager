@@ -62,7 +62,7 @@ async function main() {
     });
 
     console.info('[Worker] Connecting to PostgreSQL...');
-    const db = await databaseConnectionManager.getClient(dbConfig);
+    const db = await databaseConnectionManager.getClient({ ...dbConfig, mayLoseLastWrites: true });
     const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
 
     console.info('[Worker] Running database migrations...');

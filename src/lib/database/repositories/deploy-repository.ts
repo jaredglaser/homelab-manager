@@ -473,7 +473,6 @@ function toStuckDeployRow(row: StuckDeployQueryRow): StuckDeployRow[] {
   return [{ id: row.id, stack: row.stack, host: row.host, action, trigger }];
 }
 
-/** Check for the specific active-deploy unique constraint violation. */
 /**
  * True when the database answered and refused the values themselves, so that the same statement always fails again. Any
  * other error can pass, such as a lost connection or a table that the worker has not migrated yet. 22 is a value that
@@ -483,6 +482,7 @@ export function isRefusedByDatabase(err: unknown): boolean {
   return err instanceof Error && 'code' in err && /^(22|23|54)\w{3}$/.test(String(err.code));
 }
 
+/** Check for the specific active-deploy unique constraint violation. */
 function isActiveDeployConflict(err: unknown): boolean {
   if (typeof err !== 'object' || err === null) return false;
   const pg = err as Record<string, unknown>;

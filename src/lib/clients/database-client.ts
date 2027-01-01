@@ -19,6 +19,11 @@ export interface DatabaseConfig {
    * Doing so exposes the connection to MITM attacks.
    */
   sslRejectUnauthorized: boolean;
+  /**
+   * Leaves it to the database server whether a write is on disk before it counts as saved. The compose file
+   * turns that off, so a power cut can lose the last writes. Only for data that may be lost, such as stats.
+   */
+  mayLoseLastWrites?: boolean;
 }
 
 /**
@@ -43,6 +48,7 @@ export class DatabaseClient implements StreamingClient {
       password: config.password,
       max: config.max || 10,
       connectionTimeoutMillis: 5000,
+      ...(config.mayLoseLastWrites ? {} : { options: '-c synchronous_commit=on' }),
       ...(config.ssl ? { ssl: { rejectUnauthorized: config.sslRejectUnauthorized } } : {}),
     });
     this.listener = new SharedListener(() => connectPooledListener(this.pool));

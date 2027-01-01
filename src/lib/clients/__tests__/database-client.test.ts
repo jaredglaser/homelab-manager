@@ -103,6 +103,13 @@ describe('DatabaseClient', () => {
     expect(poolInstances[0].config).toMatchObject({ connectionTimeoutMillis: 5000 });
   });
 
+  it('waits until a write is on disk, unless the last writes may be lost', () => {
+    new DatabaseClient(TEST_CONFIG);
+    new DatabaseClient({ ...TEST_CONFIG, mayLoseLastWrites: true });
+    expect(poolInstances[0].config).toHaveProperty('options', '-c synchronous_commit=on');
+    expect(poolInstances[1].config).not.toHaveProperty('options');
+  });
+
   it('uses custom max when specified', () => {
     new DatabaseClient({ ...TEST_CONFIG, max: 5 });
     expect(poolInstances[0].config.max).toBe(5);
