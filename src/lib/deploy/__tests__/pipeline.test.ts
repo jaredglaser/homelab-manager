@@ -1006,7 +1006,7 @@ describe('DeployPipeline', () => {
         updateStatus.mockImplementationOnce(async () => undefined);
         for (let i = 0; i < 10; i++) updateStatus.mockImplementationOnce(down);
         deployRepo.updateStatus = updateStatus;
-        deployRepo.dequeueDeploy = mock(async () => { order.push('waiting push'); return null; });
+        deployRepo.dequeueDeploy = mock(async () => { order.push('waiting push'); return null; }).mockResolvedValueOnce(null);
 
         await runInBackground(pipeline.execute({ ...testRequest, trigger: 'ui' }));
 
@@ -1096,10 +1096,14 @@ describe('DeployPipeline', () => {
         expect(order).toEqual(['sonarr queued', 'plex starts', 'sonarr starts']);
       });
 
+      const fails = () => Promise.reject(new Error('agent gone'));
+      const succeeds = () => Promise.resolve({ success: true, logs: '' });
+      const newer: DeployRequest = { ...sonarr, commitSha: 'newer' };
       it.each([
-        ['fails', () => Promise.reject(new Error('agent gone'))],
-        ['succeeds', () => Promise.resolve({ success: true, logs: '' })],
-      ])('never deploys an older waiting push after a newer one that %s', async (_name, sonarrAnswer) => {
+        ['push that fails', fails, () => pipeline.executeInTurn([newer])],
+        ['push that succeeds', succeeds, () => pipeline.executeInTurn([newer])],
+        ['deploy by hand that fails', fails, () => runInBackground(pipeline.execute({ ...newer, trigger: 'ui' }))],
+      ])('never deploys a waiting push after a newer %s', async (_name, sonarrAnswer, deployNewer) => {
         trackQueue();
         const started: string[] = [];
         const plexRuns = Promise.withResolvers<undefined>();
@@ -1116,12 +1120,18 @@ describe('DeployPipeline', () => {
         const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
         const olderPush = pipeline.executeInTurn([plex, sonarr]);
         await plexRuns.promise;
-        await pipeline.executeInTurn([{ ...sonarr, commitSha: 'newer' }]);
+        await deployNewer();
         plexMayEnd.resolve(undefined);
         await olderPush;
         errorSpy.mockRestore();
         expect(started).toEqual(['plex', 'sonarr']);
         expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
+      });
+
+      it('leaves the waiting push alone when a deploy by hand is refused', async () => {
+        deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
+        await pipeline.execute({ ...sonarr, trigger: 'ui' });
+        expect(deployRepo.dequeueDeploy).not.toHaveBeenCalled();
       });
 
       it('reports no failure for a waiting stack that someone deployed by hand meanwhile', async () => {
@@ -1139,6 +1149,7 @@ describe('DeployPipeline', () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
           .mockResolvedValue(null) as any,
       });
@@ -1167,6 +1178,7 @@ describe('DeployPipeline', () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
           .mockResolvedValue(null) as any,
       });
@@ -1195,6 +1207,7 @@ describe('DeployPipeline', () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
           .mockResolvedValue(null) as any,
       });
@@ -1224,6 +1237,7 @@ describe('DeployPipeline', () => {
           .mockResolvedValueOnce(1)
           .mockResolvedValueOnce(null) as any,
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt })
           .mockResolvedValue(null) as any,
       });
@@ -1259,6 +1273,7 @@ describe('DeployPipeline', () => {
       deployRepo = createMockDeployRepo({
         getLatestSuccessful: mock().mockResolvedValue(supersedingDeploy) as any,
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt })
           .mockResolvedValue(null) as any,
       });
@@ -1292,6 +1307,7 @@ describe('DeployPipeline', () => {
           createdAt: new Date('2020-01-01T00:00:00Z'),
         }) as any,
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01T00:00:00Z') })
           .mockResolvedValue(null) as any,
       });
@@ -1323,6 +1339,7 @@ describe('DeployPipeline', () => {
           createdAt: new Date('2026-05-01T00:00:00Z'),
         }) as any,
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01T00:00:00Z') })
           .mockResolvedValue(null) as any,
       });
@@ -1345,6 +1362,7 @@ describe('DeployPipeline', () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
         dequeueDeploy: mock()
+          .mockResolvedValueOnce(null)
           .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
           .mockResolvedValue(null) as any,
       });
