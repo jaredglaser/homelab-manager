@@ -52,7 +52,7 @@ export function statusOf(pr: PullRequest, prs: PullRequest[], current: Milestone
     return { state: 'failure', description: `Put this PR in an open milestone. The current one is "${current.title}".` };
   }
   if (pr.milestone.number !== current.number) {
-    return { state: 'pending', description: `Merge this PR after the release "${current.title}".` };
+    return { state: 'pending', description: `Merge this PR after the release "${current.title}". If that is out, close its milestone.` };
   }
   return { state: 'success', description: `Part of the current release, "${current.title}".` };
 }
@@ -75,7 +75,8 @@ export async function setStatuses(request: Request, dryRun: boolean, changedPr?:
   for (const pr of prs) {
     if (changedPr && pr.number !== changedPr && !isReleasePr(pr)) continue;
     const { state, description: text } = statusOf(pr, prs, current);
-    const description = text.slice(0, GITHUB_MAX_DESCRIPTION);
+    const tooLong = text.length > GITHUB_MAX_DESCRIPTION;
+    const description = tooLong ? `${text.slice(0, GITHUB_MAX_DESCRIPTION - 3)}...` : text;
     lines.push(`#${pr.number} ${state}: ${description}`);
     if (dryRun) continue;
     // GitHub takes at most 1000 statuses per commit, so an unchanged one is not written again.

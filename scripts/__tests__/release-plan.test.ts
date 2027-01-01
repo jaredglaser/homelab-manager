@@ -19,7 +19,7 @@ test('the current release is the open milestone created first, in any order', ()
 
 test.each<[string, PullRequest, PullRequest[], Milestone | null, string]>([
   ['current', pr(1, current), [], current, 'success: Part of the current release, "Deploys".'],
-  ['later', pr(1, later), [], current, 'pending: Merge this PR after the release "Deploys".'],
+  ['later', pr(1, later), [], current, 'pending: Merge this PR after the release "Deploys". If that is out, close its milestone.'],
   ['later, once the current milestone is closed', pr(1, later), [], later, 'success: Part of the current release, "Import".'],
   ['no milestone', pr(1, null), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
   ['closed milestone', pr(1, released), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
@@ -84,6 +84,7 @@ describe('setStatuses', () => {
     await setStatuses(first.request, false);
     const written = first.writes[0].body as Status;
     expect(written.description).toHaveLength(140);
+    expect(written.description).toEndWith('...');
 
     const second = fakeGitHub([long], [pr(1, long)], { sha1: written });
     await setStatuses(second.request, false);
