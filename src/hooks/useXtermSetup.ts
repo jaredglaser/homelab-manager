@@ -35,6 +35,8 @@ function getNoWrapCols(term: TerminalType, hasShell: boolean): number {
   const contentWidth = getBufferMaxWidth(term);
   if (hasShell) {
     const cols = Math.max(term.cols, NO_WRAP_COLS);
+    // vim and less use the alternate buffer and wrap long lines themselves, which says nothing about the width they need.
+    if (term.buffer.active.type === 'alternate') return cols;
     return contentWidth > cols ? contentWidth + NO_WRAP_PADDING : cols;
   }
   return contentWidth > 0 ? contentWidth + NO_WRAP_PADDING : NO_WRAP_COLS;

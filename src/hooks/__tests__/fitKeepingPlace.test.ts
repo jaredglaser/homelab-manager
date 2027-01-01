@@ -83,6 +83,14 @@ describe('fitKeepingPlace', () => {
       expect(terminal.cols).toBe(SHELL_COLS);
     });
 
+    it('stays the same for a full-screen program that wraps a long line itself', async () => {
+      terminal.resize(SHELL_COLS, 20);
+      await writeText('\x1b[?1049h' + 'x'.repeat(SHELL_COLS + 100));
+      expect(terminal.buffer.active.getLine(1)?.isWrapped).toBe(true);
+      resizeTo(17, false, 30, true);
+      expect(terminal.cols).toBe(SHELL_COLS);
+    });
+
     it('grows for a line that is longer than the terminal of a shell, and stays there when that line is gone', async () => {
       terminal.resize(SHELL_COLS, 20);
       await writeText('x'.repeat(SHELL_COLS + 100));
