@@ -70,7 +70,7 @@ function buildSocketProxy(): Record<string, unknown> {
       INFO: 1,
       IMAGES: 1,
       ALLOW_LOGS: 1,
-      // Compose copies secrets and configs that come from variables into the container. Without this the proxy refuses the copy and the deploy fails.
+      // Compose copies secrets and configs into the container unless they come from a file. Without this the proxy refuses the copy and the deploy fails.
       ALLOW_ARCHIVE: 1,
       NETWORKS: 1,
       VOLUMES: 1,
