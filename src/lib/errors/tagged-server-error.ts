@@ -1,6 +1,6 @@
 import { createSerializationAdapter } from '@tanstack/react-router';
 
-export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'change_not_saved' | 'stacks_repository_missing' | 'stacks_path_refused' | 'cancel_refused';
+export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'change_not_saved' | 'stacks_repository_missing' | 'stacks_path_refused' | 'cancel_refused' | 'database_away';
 
 /** A server refusal the browser words itself: its message is only the copy a direct caller reads. */
 export class TaggedServerError extends Error {
@@ -33,7 +33,15 @@ export const taggedServerErrorAdapter = createSerializationAdapter({
   fromSerializable: ({ code, field, message }) => new TaggedServerError(code, message, field),
 });
 
-/** Retries a failed load three times, unless the server refused it. A refusal does not change on its own. */
+export function isDatabaseAwayError(err: unknown): err is TaggedServerError {
+  return err instanceof TaggedServerError && err.code === 'database_away';
+}
+
+/**
+ * Retries a failed load three times, or until the database is back when that was the cause. A load the server refused
+ * is not retried, because a refusal does not change on its own.
+ */
 export function retryUnlessRefused(failures: number, err: Error): boolean {
+  if (isDatabaseAwayError(err)) return true;
   return !(err instanceof TaggedServerError) && failures < 3;
 }

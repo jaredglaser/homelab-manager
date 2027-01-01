@@ -15,11 +15,12 @@ import { dockerStatsChannel } from '@/lib/channels/docker-stats'
 
 export const Route = createFileRoute('/docker')({
   ssr: false,
+  // A loader that fails replaces the page with an error, and the page works without icons. The query below goes on trying to load them.
   loader: () => queryClient.query({
     queryKey: DOCKER_ENTITY_ICONS_QUERY_KEY,
     queryFn: () => getDockerEntityIcons(),
     staleTime: 'static',
-  }),
+  }).catch(() => undefined),
   component: DockerLayout,
 })
 
@@ -74,6 +75,7 @@ function DockerContainersPage() {
     queryKey: DOCKER_ENTITY_ICONS_QUERY_KEY,
     queryFn: () => getDockerEntityIcons(),
     staleTime: 60_000,
+    retry: true,
   })
 
   const handleIconChange = useCallback(

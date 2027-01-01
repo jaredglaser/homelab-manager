@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, jest, mock } from 'bun:test';
-import type { PoolClient } from 'pg';
-import { QUERY_TIME_LIMIT_MS, queryWithTimeLimit } from '@/lib/database/query-time-limit';
+import type { Pool, PoolClient } from 'pg';
+import { NO_ANSWER_CODE, QUERY_TIME_LIMIT_MS, queryWithTimeLimit, timeLimitedPool } from '@/lib/database/query-time-limit';
 
 function fakePool() {
   const release = mock<(destroy?: boolean) => void>();
@@ -49,5 +49,34 @@ describe('queryWithTimeLimit', () => {
     });
     expect(String(await result.catch((err: unknown) => err))).toContain('Connection terminated unexpectedly');
     expect(release.mock.calls).toEqual([[true]]);
+  });
+});
+
+describe('timeLimitedPool', () => {
+  function limited(answer: (sql: string) => Promise<unknown>) {
+    const release = mock<(destroy?: boolean) => void>();
+    const query = mock<(sql: string, values?: unknown[]) => Promise<unknown>>((sql) => answer(sql));
+    const client = Object.assign(new EventEmitter(), { release, query });
+    const pool = timeLimitedPool({ connect: () => Promise.resolve(client) } as unknown as Pool);
+    return { pool, query, release };
+  }
+
+  it('ends a query on the server before the limit of the connection, and stores nothing after a failure', async () => {
+    const { pool, query, release } = limited((sql) => Promise.resolve({ rows: [sql] }));
+    expect((await pool.query('INSERT', ['a'])).rows).toEqual(['INSERT']);
+    expect(query.mock.calls).toEqual([['BEGIN; SET LOCAL statement_timeout = 4500'], ['INSERT', ['a']], ['COMMIT']]);
+    expect(release.mock.calls).toEqual([[]]);
+  });
+
+  it('gives the connection up after a query that fails, without a COMMIT', async () => {
+    const { pool, query, release } = limited((sql) => (sql === 'INSERT' ? Promise.reject(new Error('value too long')) : Promise.resolve()));
+    expect(String(await pool.query('INSERT').catch((err: unknown) => err))).toContain('value too long');
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(release.mock.calls).toEqual([[true]]);
+  });
+
+  it('reports a query that the server ended for the time limit as no answer', async () => {
+    const { pool } = limited((sql) => (sql === 'INSERT' ? Promise.reject(Object.assign(new Error('canceling statement'), { code: '57014' })) : Promise.resolve()));
+    expect(await pool.query('INSERT').catch((err: unknown) => err)).toMatchObject({ code: NO_ANSWER_CODE });
   });
 });

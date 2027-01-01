@@ -19,6 +19,7 @@ import { hostNotAnsweringMessage, missingAgentKeypairError } from '@/lib/errors/
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { AgentClientError, type AgentClient, type AgentClientConfig, type StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
+import { tagDatabaseAway } from '@/lib/database/database-away';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { adoptWouldReplaceMessage, isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
@@ -439,10 +440,10 @@ export async function getManagedHostNames(): Promise<string[]> {
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
 
-  const dbConfig = loadDatabaseConfig();
-  const dbClient = await databaseConnectionManager.getClient(dbConfig);
-  const hostsRepo = new HostRepository(dbClient.getPool());
-  const hosts = await hostsRepo.findAll();
+  const hosts = await tagDatabaseAway(async () => {
+    const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
+    return await new HostRepository(dbClient.getPool()).findAll();
+  });
   return hosts.map((h) => h.name);
 }
 

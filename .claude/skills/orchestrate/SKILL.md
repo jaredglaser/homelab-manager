@@ -56,7 +56,21 @@ A PR is approval-ready only when every acceptance criterion has a recorded resul
   - file list
   - stacking: the base branch is not `main`, or the PR contains another PR's commits
 - Test-merge in a scratch clone, in the proposed order, to find conflicts. Check migration numbers across `main` and every open PR (`AGENTS.md#migration-numbers-unique`).
-- Propose a merge order, and flag anything to defer or close.
+- Propose a merge order, grouped by release, and flag anything to defer or close.
+
+### Releases
+The maintainer decides when to release. The plan is one GitHub milestone per release.
+- **The open milestone that was created first is the current release.** Its title is the theme, without a version, because release-please picks that.
+- **Its description** holds what users must do when they update, and any check that only this release needs. Do not keep a second list of its PRs.
+- **Every PR gets a milestone when its work starts**, except the release PR. Dependabot PRs need none. They can be merged any time, except between the final checks and the release.
+- **Optional work never holds a release up.** Move what is not ready to the next milestone. An urgent fix goes into the current one.
+- **The release point** is when the current milestone has no open PR:
+  1. Ask the maintainer to merge nothing until the release is out.
+  2. Do the [release checks](release-checks.md) and the ones in the milestone's description. Fix what fails in a PR of the current milestone.
+  3. If the milestone still has no open PR and the release PR's `Release plan` status is green, tell the maintainer that it can be merged. Give the maintainer the update steps from the milestone's description to add to the release notes, because GitHub writes the notes from PR titles only.
+  4. When the release is out, do the checks after the release and close the milestone. The next one is then current.
+- **Only `ci` or `docs` PRs in a milestone** make no release PR. Move them to the next one and close it.
+- The `Release plan` status on each PR says what to do (`scripts/release-plan.ts`).
 
 ## 2. Acceptance criteria (before any agent starts)
 Criteria come from a plan page the maintainer answers before any agent starts. The orchestrator publishes one per PR or task with the `plan-page` skill. The agent that will do the work does not write its own.
@@ -99,11 +113,12 @@ AC3 [e2e, must-not-change] Cancel still discards the edit and leaves the row unc
   - the PR number, branch, base and clone path
   - the acceptance criteria, verbatim
   - scope
+  - the release it belongs to, as its milestone
   - stacking and coordination with other PRs: who conflicts with whom, and the resolution plan
   - what to focus on when trying to break the change
 - Subscribe to each PR when you dispatch its agent (`subscribe_pr_activity`). When a check fails, wake that agent with the check's name and the log lines. Never ask an agent to wait for CI.
 - At most three PRs in flight. Start a fourth only when one has passed verification. In a stack, verify the bottom PR before starting one above it.
-- **Follow-up work** goes to new agents, each opening its own follow-up PR, each with its own criteria.
+- **Follow-up work** goes to new agents, each opening its own follow-up PR, each with its own criteria and release.
 - **Dependent PRs go in linear stacks** so the maintainer can approve them all and merge bottom-up. A follow-up that edits the same files as an open PR stacks on top of it. Sibling PRs on one base get chained (A ← B ← C), not left side by side.
 ### After a restart
 Earlier agents may not be resumable, and Docker is down until it is started.
@@ -151,13 +166,14 @@ The maintainer reviews the evidence, not a summary of it.
 - When a base or stacked branch moves, tell the dependent agents to merge it in, bottom of the stack first. Never rebase.
 - When an API changes under another PR (a renamed helper, a new floor, a renamed migration), tell the affected agent so its conflict plan stays current.
 - Tell the maintainer a PR is ready to approve only after its agent has finished pushing. The ruleset dismisses stale approvals on push.
+- Every merge list you send is grouped by release and says where the release point is.
 - Before the wrap-up, read every open PR's merge state and check runs at its head commit with the GitHub tools, and quote them. A PR that is behind, conflicted, or has a check that is not a success is not ready.
 
 ## 8. Talking to the maintainer
 - Relay each agent report as a short summary: state, what changed and open risks. Its questions go on the decisions page.
 - **Decisions page:** every open decision goes on one page per session, never in the question tool or in chat with options. Copy `decisions.html`, fill `Q` (never reuse an id; `rec:1` marks the recommendation), set its `<title>` to `<repo> decisions`, and publish it with `capabilities: {db: {}, user: {}}`. Add questions, or republish after a restart, to the same file. Answered ones stay until the wrap-up; an empty `pick` is unanswered. Chat names each question in one line. Copy answers (`ArtifactData` `list`, collection `answers`; a chat answer is also `set` on `answers/<id>`) word for word, dated, into the criteria file.
 - Propose a change to the cloud environment, such as an allowed host, with the environment tool. Repo settings such as rulesets cannot be changed from the session: give the maintainer the steps.
-- The maintainer reviews everything at once at the end. Get all PRs approval-ready, then send one wrap-up. For each PR the wrap-up leads with the criteria that are `fail` or `not run`, then links the evidence.
+- The maintainer reviews one release at a time. Get its PRs approval-ready, then send one wrap-up per release. For each PR the wrap-up leads with the criteria that are `fail` or `not run`, then links the evidence.
 
 ## 9. Records (handoff, criteria, evidence)
 Session records live in the records repo named by `HLM_RECORDS_REPO`, not in this repo. Only the session holding the orchestrator role writes to it. Agents write to their meta folders and the orchestrator copies what belongs in the records.
@@ -174,8 +190,8 @@ designs/                          design plans and the decisions made on them
 
 - The first line of `handoff.md` is the status line: `ACTIVE: <session URL>, since <date>` or `IDLE`.
 - Run `git pull --ff-only` before every write. Commit straight to `main` and push. If the pull shows that another session changed `handoff.md` while this one holds the role, stop and tell the maintainer.
-- Keep `handoff.md` current throughout, so a new session can resume without the old context. It carries the task, the merge order, the decisions page's link (open questions live only there), each PR's tier, head commit, criteria and current results, and links to the evidence.
-- At the wrap-up, copy `handoff.md` to `archive/`, then set its status line to `IDLE`.
+- Keep `handoff.md` current throughout, so a new session can resume without the old context. It carries the task, the merge order within the current release, the decisions page's link (open questions live only there), each PR's tier, head commit, criteria and current results, and links to the evidence.
+- When the orchestrator's work ends, copy `handoff.md` to `archive/`, then set its status line to `IDLE`.
 - Questions and findings go to the maintainer in the session first. For a decision, a follow-up or an environment problem that is still open when the session ends, open an issue in the records repo from its matching template and link it from `handoff.md`.
 - Check `designs/` for a plan that covers the work before writing criteria for it.
 - Never put secrets in the records.

@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TerminalTouchScroll } from '@/components/docker/TerminalTouchScroll';
+import { useKeyboardAttribute } from '@/hooks/useKeyboardAttribute';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
 import { useContainerTerminal } from '@/hooks/useContainerTerminal';
 import { useContainerTerminal as useDemoContainerTerminal } from '@/hooks/useDemoContainerTerminal';
@@ -30,6 +31,7 @@ export default memo(function ContainerTerminal({
   onShellResolved,
   paused = false,
 }: ContainerTerminalProps) {
+  useKeyboardAttribute();
   const { containerRef, terminal, error: setupError, setWordWrap } = useXtermSetup({
     disableStdin: false,
     cursorBlink: true,
@@ -42,7 +44,7 @@ export default memo(function ContainerTerminal({
     setWordWrap(wordWrap);
   }, [terminal, wordWrap, setWordWrap]);
 
-  const { isConnected, error: wsError, resolvedShell, sessionEnded, reconnect } = useTerminalSession({
+  const { isConnected, error: wsError, canReconnect, resolvedShell, sessionEnded, reconnect } = useTerminalSession({
     containerId,
     host,
     shell,
@@ -76,7 +78,7 @@ export default memo(function ContainerTerminal({
         <TerminalTouchScroll terminal={terminal}>
           <div
             ref={containerRef}
-            className={`flex-1 p-2 min-h-0 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
           />
         </TerminalTouchScroll>
       </div>
@@ -97,13 +99,18 @@ export default memo(function ContainerTerminal({
         </div>
       )}
       {error && !frozen && (
-        <div className="absolute inset-0 flex items-center justify-center bg-scrim/30 rounded-sm">
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-scrim/60 rounded-sm px-4 text-center">
           <p className="text-sm text-destructive">{error.message}</p>
+          {wsError && canReconnect && (
+            <Button size="sm" variant="outline" onClick={reconnect}>
+              Reconnect
+            </Button>
+          )}
         </div>
       )}
       {sessionEnded && !frozen && !error && (
         <div className="absolute inset-0 flex flex-col items-center justify-center bg-scrim/40 rounded-sm gap-3">
-          <p className="text-sm text-(--text-disabled)">Session ended</p>
+          <p className="text-sm text-(--text-disabled)">Terminal closed</p>
           <Button size="sm" variant="outline" onClick={reconnect}>
             Reconnect
           </Button>

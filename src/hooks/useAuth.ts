@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useQuery, type Query } from '@tanstack/react-query';
 import { getSession } from '@/data/auth.functions';
 import { queryClient } from '@/lib/query-client';
+import { isDatabaseAwayError } from '@/lib/errors/tagged-server-error';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
 import type { AuthUser } from '@/lib/auth/types';
 
@@ -13,6 +14,8 @@ export type SessionState =
   | { status: 'signed-in'; user: AuthUser }
   | { status: 'auth-disabled' }
   | { status: 'signed-out' }
+  /** Nobody can tell yet who is signed in. The check goes on until the database is back. */
+  | { status: 'database-away' }
   | { status: 'failed' };
 
 async function fetchSession(): Promise<AuthUser | null> {
@@ -38,13 +41,13 @@ const AWAIT_SIGN_IN_POLL_MS = 2_000;
  * with neither option, such as a role-gated button, only reads the session.
  */
 export function useSession({ page = false, awaitSignIn = false }: { page?: boolean; awaitSignIn?: boolean } = {}): SessionState {
-  const { data, isPending, isLoadingError } = useQuery(
+  const { data, isPending, isLoadingError, failureReason } = useQuery(
     {
       queryKey: SESSION_QUERY_KEY,
       queryFn: fetchSession,
       staleTime: SESSION_STALE_MS,
       gcTime: Infinity,
-      retry: false,
+      retry: (_failures, err) => isDatabaseAwayError(err),
       refetchOnMount: page,
       // While signed out, every return to this tab checks the session again, even within SESSION_STALE_MS. The user may have just signed in again in another tab.
       refetchOnWindowFocus: page && (({ state }: Query<AuthUser | null>) => (state.data === null ? 'always' : true)),
@@ -53,7 +56,7 @@ export function useSession({ page = false, awaitSignIn = false }: { page?: boole
     },
     queryClient,
   );
-  if (isPending) return { status: 'loading' };
+  if (isPending) return { status: isDatabaseAwayError(failureReason) ? 'database-away' : 'loading' };
   // A refetch that fails keeps the last session: a restarting server or a network not yet up after sleep is not a logout.
   if (isLoadingError) return { status: 'failed' };
   if (!data) return { status: 'signed-out' };

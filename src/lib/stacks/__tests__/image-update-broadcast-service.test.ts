@@ -25,10 +25,10 @@ describe('ImageUpdateBroadcastService', () => {
   /** One copy of the module, as each server bundle has. All copies share one database. */
   function serviceCopy() {
     return new ImageUpdateBroadcastService({
-      connect: () => {
+      connect: (handlers) => {
         const fake = fakeListenerConnection();
         connections.push(fake);
-        return Promise.resolve(fake.connection);
+        return fake.connect(handlers);
       },
       notify: (channel, payloads) => {
         for (const payload of payloads) {
