@@ -206,7 +206,7 @@ export default function ImageUpdateDialog({
         </DialogTitle>
         <DialogBody>
           {constraint !== null && (
-            <div className="flex items-center gap-1 mb-2">
+            <div className="flex flex-wrap items-center gap-1 mb-2">
               <Button
                 variant={effectiveView === 'matching' ? 'secondary' : 'ghost'}
                 size="sm"
