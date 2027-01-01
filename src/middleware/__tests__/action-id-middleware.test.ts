@@ -6,13 +6,14 @@ import { mockModule } from '@/lib/test/mock-module';
 import type * as StartServerCore from '@tanstack/start-server-core';
 import type * as SessionManager from '@/lib/auth/session-manager';
 import type * as AuthConfig from '@/lib/config/auth-config';
-import type { AuthenticatedSession } from '@/lib/auth/types';
+import type { AuthenticatedSession, Role } from '@/lib/auth/types';
 
 mockModule<typeof StartServerCore>('@tanstack/start-server-core', (real) => ({
   ...real,
   getRequest: () => getStartContext().request,
 }));
 
+let databaseDown = false;
 const signedIn = new Map<string, AuthenticatedSession>();
 mockModule<typeof AuthConfig>('@/lib/config/auth-config', (real) => ({
   ...real,
@@ -22,18 +23,23 @@ mockModule<typeof AuthConfig>('@/lib/config/auth-config', (real) => ({
 mockModule<typeof SessionManager>('@/lib/auth/session-manager', (real) => ({
   ...real,
   buildSessionManager: mock(async () => ({
-    validateSession: async (token: string) => signedIn.get(token) ?? null,
+    validateSession: async (token: string) => {
+      if (databaseDown) throw new Error('connect ECONNREFUSED');
+      return signedIn.get(token) ?? null;
+    },
   })),
 }));
 
-const { ACTION_ID_HEADER } = await import('@/middleware/run-once-middleware');
+const { ACTION_ID_HEADER } = await import('@/middleware/action-id-middleware');
 const { KEEP_ANSWER_MS } = await import('@/lib/run-once');
-const { authMiddleware, AuthError } = await import('@/middleware/auth-middleware');
+const { AuthError } = await import('@/middleware/auth-middleware');
+const { roleMiddleware } = await import('@/lib/auth/role-middleware');
+const { ForbiddenError } = await import('@/lib/auth/require-role');
 const { startInstance } = await import('@/start');
 
 type Middlewares = Parameters<typeof executeMiddleware>[0];
 type Options = Parameters<typeof executeMiddleware>[2];
-type Outcome = { result?: unknown; error?: unknown };
+type Outcome = { result?: unknown; error?: unknown; sendContext?: unknown };
 
 async function runChain(env: 'client' | 'server', middlewares: unknown[], options: object, request = new Request('http://localhost/')): Promise<Outcome> {
   const startOptions = await startInstance.getOptions();
@@ -52,7 +58,7 @@ async function runChain(env: 'client' | 'server', middlewares: unknown[], option
   ));
 }
 
-/** Sends a request through every middleware of `src/start.ts` and then the sign-in check, as the server does for an action. */
+/** Sends a request through every middleware of `src/start.ts` and then the sign-in and role checks, as the server does for an action. */
 function send(
   handler: () => unknown,
   { id, session, fn = 'triggerDeploy', method = 'POST', data, validator }: {
@@ -70,12 +76,12 @@ function send(
   // A plain object, because Happy-DOM's Request drops the cookie header.
   const request = { method, headers } as Request;
   const last = { options: { validator, server: async (ctx: object) => ({ ...ctx, result: await handler() }) } };
-  return runChain('server', [authMiddleware, last], { data, method, serverFnMeta: { id: fn } }, request);
+  return runChain('server', [roleMiddleware('admin'), last], { data, method, serverFnMeta: { id: fn } }, request);
 }
 
-function signIn(token: string, userId: number): void {
+function signIn(token: string, userId: number, role: Role = 'admin'): void {
   signedIn.set(token, {
-    user: { id: userId, email: `${token}@example.com`, name: token, role: 'admin' },
+    user: { id: userId, email: `${token}@example.com`, name: token, role },
     session: { id: token, remainingMs: 3_600_000 },
   });
 }
@@ -85,6 +91,7 @@ let id = '';
 
 beforeEach(() => {
   id = `press-${++count}`;
+  databaseDown = false;
   signedIn.clear();
   signIn('ann', 1);
   signIn('ben', 2);
@@ -144,6 +151,12 @@ describe('a repeated request on the server', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the answer but not the input of the first request', async () => {
+    const call = { id, session: 'ann', data: { password: 'pasted' } };
+    await send(() => 'saved', call);
+    expect(await send(() => 'saved', call)).toEqual({ result: 'saved', sendContext: undefined });
+  });
+
   it('gets the same error when the action failed', async () => {
     const failure = new Error('box is not answering');
     const handler = mock(() => Promise.reject(failure));
@@ -160,7 +173,7 @@ describe('a repeated request on the server', () => {
       const first = await send(() => 'saved', call);
       const repeat = await send(() => 'saved', call);
       expect(first.error).toMatchObject({ code: 'invalid_input', field: 'name' });
-      expect(repeat.error).toBe(first.error);
+      expect(repeat.error).toEqual(first.error);
     } finally {
       errorSpy.mockRestore();
     }
@@ -182,7 +195,9 @@ describe('a repeated request on the server', () => {
       const first = await send(handler, { id, session: 'ann' });
 
       jest.advanceTimersByTime(KEEP_ANSWER_MS - 1000);
-      expect(await send(handler, { id, session: 'ann' })).toMatchObject(first);
+      const repeat = await send(handler, { id, session: 'ann' });
+      expect(repeat.result).toBe(first.result);
+      expect(repeat.error).toBe(first.error);
       expect(handler).toHaveBeenCalledTimes(1);
 
       jest.advanceTimersByTime(2000);
@@ -235,9 +250,21 @@ describe('a known id without a valid session', () => {
     expect(outcome.result).toBeUndefined();
   });
 
-  it('leaves nothing behind in memory, so the same id works after signing in', async () => {
-    signedIn.delete('ann');
-    expect((await send(() => 'run', { id, session: 'ann' })).error).toBeInstanceOf(AuthError);
+  it('is refused when the role changed since the first request', async () => {
+    await send(() => 'secret token', { id, session: 'ann' });
+    signIn('ann', 1, 'viewer');
+    const outcome = await send(() => 'secret token', { id, session: 'ann' });
+    expect(outcome.error).toBeInstanceOf(ForbiddenError);
+    expect(outcome.result).toBeUndefined();
+  });
+
+  it.each([
+    ['the session is not valid', () => signedIn.delete('ann')],
+    ['the database cannot be reached', () => (databaseDown = true)],
+  ])('leaves nothing behind in memory when %s, so the same id runs later', async (_name, refuse) => {
+    refuse();
+    expect((await send(() => 'run', { id, session: 'ann' })).error).toBeInstanceOf(Error);
+    databaseDown = false;
     signIn('ann', 1);
     expect((await send(() => 'run', { id, session: 'ann' })).result).toBe('run');
   });
