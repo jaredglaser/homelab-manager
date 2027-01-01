@@ -430,20 +430,6 @@ Homelab Manager doesn't build images. It deploys a service with `build:` only if
 | `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
 | `IMAGE_UPDATE_REFRESH_INTERVAL_MS` | `43200000` | How often to check every stack image for updates, in milliseconds (12 hours). With an invalid value the scheduled checks don't run. When a check fails, the last good result stays |
 
-### Socket proxy settings on older hosts
-
-For hosts added before 0.4.1, add the marked lines to the agent's `docker-compose.yml`, then run `docker compose up -d --force-recreate`:
-
-```yaml
-  socket-proxy:
-    environment:
-      ALLOW_ARCHIVE: 1 # add
-      TIMEOUT_CLIENT: 0 # add
-      TIMEOUT_SERVER: 0 # add
-    logging: # add
-      driver: local # add
-```
-
 ### Rotating a host keypair
 
 Use the key icon on the host's row under **Docker hosts** on the **Hosts** page, then **Rotate keypair** (the button arms on the first press, then press it again to confirm). The dialog shows the new public JWK. Copy it into the agent's `AGENT_TRUSTED_PUBKEY` (or `AGENT_TRUSTED_PUBKEY_FILE`) in that machine's `.env` and recreate the agent container. Until you do, every authenticated call to that agent fails with 401: the dashboard signs with the new key immediately, and the agent still trusts the old one. The dialog stays open with the new key until you close it.
@@ -656,7 +642,7 @@ OIDC_REDIRECT_URI=https://homelab.example.com/api/auth/callback
 
 ## Updating
 
-If you run 0.3, follow [From 0.3 to 0.4](updating/0.3-to-0.4.md). For every other update, see [Updating Homelab Manager](updating/README.md).
+Follow [Updating Homelab Manager](updating/README.md).
 
 ## Troubleshooting
 
