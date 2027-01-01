@@ -1,6 +1,5 @@
-import type { DeployRepository, InsertDeployParams, WaitingStack } from '@/lib/database/repositories/deploy-repository';
+import { isRefusedByDatabase, type DeployRepository, type InsertDeployParams, type WaitingStack } from '@/lib/database/repositories/deploy-repository';
 import type { DeployChangeOutcome } from '@/lib/deploy/types';
-import { unknownHostMessage } from '@/lib/errors/agent-messages';
 import { buildDeployRequests, type DeployRequest as ChangedStack } from '@/lib/git/post-receive';
 import { readFileFromRepo } from '@/lib/git/repo';
 
@@ -8,7 +7,8 @@ type DeployRecords = Pick<DeployRepository, 'insertDeploy' | 'updateStatus' | 'n
 
 /**
  * Puts a deploy in the queue for every stack that a git push changed, and returns these stacks. A second run with the same
- * commits queues the same deploys again. Throws only when the database does not answer.
+ * commits queues the same deploys again. Throws only when the database cannot take anything at the moment. A stack that it
+ * refuses is left out, because it would otherwise hold back every later change of the repository.
  */
 export async function queueChangedStacks(
   repoPath: string,
@@ -18,26 +18,41 @@ export async function queueChangedStacks(
 ): Promise<WaitingStack[]> {
   const queued: WaitingStack[] = [];
   for (const changed of await readChangedStacks(repoPath, oldHead, newHead)) {
-    const { stack, host, commitSha, action, autoApproved } = changed;
+    const { stack, host, action, autoApproved } = changed;
     console.info(`[PostReceive] Deploy request: ${action} ${stack} on ${host} (auto=${autoApproved})`);
-
-    const composeContent = await readComposeFile(repoPath, changed);
-    if (composeContent === null) {
-      await recordFailure(deployRepo, changed, `The compose file for ${stack} could not be read from the pushed commit. Check that ${changed.composePath} exists, then push again.`);
-      continue;
+    try {
+      if (await queueStack(repoPath, changed, deployRepo)) queued.push({ stack, host, autoApproved });
+    } catch (err) {
+      if (!isRefusedByDatabase(err)) throw err;
+      console.error(`[PostReceive] The database refused the deploy of ${stack} on ${host}, so it is not deployed:`, err);
     }
-
-    const isManaged = await deployRepo.enqueueDeploy({
-      stack, host, commitSha, composeContent, envContent: '', action: 'deploy', trigger: 'git_push', autoApproved,
-    });
-    if (!isManaged) {
-      await recordFailure(deployRepo, changed, unknownHostMessage(host));
-      continue;
-    }
-    await notify(deployRepo, changed);
-    queued.push({ stack, host, autoApproved });
   }
   return queued;
+}
+
+async function queueStack(repoPath: string, changed: ChangedStack, deployRepo: DeployRecords): Promise<boolean> {
+  const { stack, host, commitSha, composePath, autoApproved } = changed;
+  const composeContent = await readComposeFile(repoPath, changed);
+  if (composeContent === null) {
+    await recordFailure(deployRepo, changed, `The compose file for ${stack} could not be read from the pushed commit. Check that ${composePath} exists, then push again.`);
+    return false;
+  }
+  // A file in UTF-16 is full of these characters, and PostgreSQL cannot store them.
+  if (composeContent.includes('\0')) {
+    await recordFailure(deployRepo, changed, `The compose file for ${stack} is not a UTF-8 text file. Save ${composePath} as UTF-8, then push again.`);
+    return false;
+  }
+
+  const isManaged = await deployRepo.enqueueDeploy({
+    stack, host, commitSha, composeContent, envContent: '', action: 'deploy', trigger: 'git_push', autoApproved,
+  });
+  if (!isManaged) {
+    // The Deploys history belongs to a host on the Hosts page, so there is no place for an entry.
+    console.error(`[PostReceive] ${stack} is not deployed: there is no host "${host}" on the Hosts page`);
+    return false;
+  }
+  await notify(deployRepo, changed);
+  return true;
 }
 
 async function readChangedStacks(repoPath: string, oldHead: string, newHead: string): Promise<ChangedStack[]> {

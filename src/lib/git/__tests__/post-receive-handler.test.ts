@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { InsertDeployParams } from '@/lib/database/repositories/deploy-repository';
 import type { DeployRequest } from '@/lib/deploy/types';
-import { unknownHostMessage } from '@/lib/errors/agent-messages';
 import { commitFiles, initBareRepo } from '@/lib/git/repo';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { queueChangedStacks } from '../post-receive-handler';
@@ -20,6 +19,8 @@ const MANIFEST = `stacks:
     autoDeploy: true
 `;
 
+const refusal = (code: string) => Object.assign(new Error('refused'), { code });
+
 describe('queueChangedStacks', () => {
   let testDir: string;
   let repoPath: string;
@@ -35,7 +36,7 @@ describe('queueChangedStacks', () => {
       queue.push(request);
       return Promise.resolve(true);
     },
-    insertDeploy: (params: InsertDeployParams) => Promise.resolve(entries.push(params)),
+    insertDeploy: (params: InsertDeployParams) => params.host === 'gone' ? Promise.reject(refusal('23503')) : Promise.resolve(entries.push(params)),
     updateStatus: (id: number, _status: string, message?: string | null) => {
       entries[id - 1].message = message;
       return Promise.resolve();
@@ -118,21 +119,35 @@ describe('queueChangedStacks', () => {
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to read compose file'), expect.any(Error));
   });
 
-  it('records a failed deploy for a stack on a host that is not on the Hosts page', async () => {
-    const before = await commit({ 'manifest.yaml': MANIFEST, 'lost/docker-compose.yml': 'v1' });
-    const after = await commit({ 'lost/docker-compose.yml': 'v2' });
+  it('records a failed deploy for a compose file in UTF-16', async () => {
+    const before = await commit({ 'manifest.yaml': MANIFEST, 'plex/docker-compose.yml': 'v1' });
+    const after = await commit({ 'plex/docker-compose.yml': 's\0e\0r\0v\0i\0c\0e\0s\0' });
     expect(await queueChangedStacks(repoPath, before, after, deployRepo)).toEqual([]);
-    expect(entries.map(({ stack, status, message }) => ({ stack, status, message }))).toEqual([
-      { stack: 'lost', status: 'failed', message: unknownHostMessage('gone') },
+    expect(queue).toEqual([]);
+    expect(entries.map(({ message }) => message)).toEqual([
+      'The compose file for plex is not a UTF-8 text file. Save plex/docker-compose.yml as UTF-8, then push again.',
     ]);
   });
 
-  it('throws when the database does not answer, so that the push is finished later', async () => {
+  it.each([
+    ['on an unknown host', { 'lost/docker-compose.yml': 'v2' }, 'there is no host "gone"'],
+    ['on an unknown host and without a compose file', { 'lost/README.md': 'v2' }, 'The database refused the deploy of lost on gone'],
+  ])('leaves out a stack %s, and still queues the others', async (_which, files, logged) => {
+    const before = await commit({ 'manifest.yaml': MANIFEST });
+    const after = await commit({ ...files, 'plex/docker-compose.yml': 'v2' });
+    expect((await queueChangedStacks(repoPath, before, after, deployRepo)).map(({ stack }) => stack)).toEqual(['plex']);
+    expect(errorSpy.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining(logged) as string);
+  });
+
+  it.each([
+    ['does not answer', new Error('connection lost')],
+    ['is not migrated yet', refusal('42703')],
+  ])('throws when the database %s, so that the push is finished later', async (_when, error) => {
     const before = await commit({ 'manifest.yaml': MANIFEST, 'plex/docker-compose.yml': 'v1' });
     const after = await commit({ 'plex/docker-compose.yml': 'v2' });
-    const broken = { ...deployRepo, enqueueDeploy: () => Promise.reject(new Error('connection lost')) };
+    const broken = { ...deployRepo, enqueueDeploy: () => Promise.reject(error) };
     const failure = await queueChangedStacks(repoPath, before, after, broken).then(() => null, (err: unknown) => err);
-    expect(failure).toEqual(new Error('connection lost'));
+    expect(failure).toBe(error);
   });
 
   it('queues the stack also when open pages cannot be told', async () => {

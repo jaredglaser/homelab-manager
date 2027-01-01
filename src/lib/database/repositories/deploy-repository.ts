@@ -474,6 +474,15 @@ function toStuckDeployRow(row: StuckDeployQueryRow): StuckDeployRow[] {
 }
 
 /** Check for the specific active-deploy unique constraint violation. */
+/**
+ * True when the database answered and refused the values themselves, so that the same statement always fails again. Any
+ * other error can pass, such as a lost connection or a table that the worker has not migrated yet. 22 is a value that
+ * the column type cannot hold, 23 a broken constraint and 54 a value that is too large.
+ */
+export function isRefusedByDatabase(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && /^(22|23|54)\w{3}$/.test(String(err.code));
+}
+
 function isActiveDeployConflict(err: unknown): boolean {
   if (typeof err !== 'object' || err === null) return false;
   const pg = err as Record<string, unknown>;

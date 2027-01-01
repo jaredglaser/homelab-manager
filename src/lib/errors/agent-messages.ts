@@ -11,10 +11,6 @@ export function hostNotAnsweringMessage(hostName: string): string {
   return `${hostName} is not answering, so nothing was started. Check that it is on, then try again.`;
 }
 
-export function unknownHostMessage(hostName: string): string {
-  return `There is no host "${hostName}" on the Hosts page. Add it there, then deploy this stack again.`;
-}
-
 /** One wording for every site that can find no keypair for a host: the keypair dialog and remove-and-re-add are the only fixes. */
 export function missingAgentKeypairMessage(hostName: string): string {
   return `The manager has no keypair for host "${hostName}", so it cannot sign requests to it. `
