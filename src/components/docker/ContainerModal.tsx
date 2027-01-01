@@ -178,7 +178,7 @@ function ModalHeader({
           </div>
 
           <div className="order-1 flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
-            <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+            <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
             <div className="w-px h-5 shrink-0 bg-border" />
 
@@ -266,7 +266,7 @@ export default memo(function ContainerModal({
 
   return (
     <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
-      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] h-[calc(100dvh-80px)] p-0 mobile:h-dvh mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-none mobile:pt-[env(safe-area-inset-top)] mobile:pr-[env(safe-area-inset-right)] mobile:pb-[env(safe-area-inset-bottom)] mobile:pl-[env(safe-area-inset-left)]">
+      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] top-[calc(var(--app-height,100dvh)/2)] h-[calc(var(--app-height,100dvh)-80px)] p-0 mobile:h-[var(--app-height,100dvh)] mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-none mobile:pt-[env(safe-area-inset-top)] mobile:pr-[env(safe-area-inset-right)] mobile:pb-[env(safe-area-inset-bottom)] mobile:pl-[env(safe-area-inset-left)] keyboard-open:pb-0">
       <ModalHeader
         inventory={inventory}
         containerId={containerId}

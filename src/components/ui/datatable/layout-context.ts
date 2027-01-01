@@ -6,6 +6,8 @@ export interface DataTableLayout {
   groupVisibility: ColumnVisibilityState;
   /** Whether the metric columns are wide enough for a sparkline beside the number. */
   sparklinesFit: boolean;
+  /** Whether the columns take their narrow sizes, so that the table fits a phone. */
+  narrow: boolean;
 }
 
 /** The layout of the DataTable around a component, or null outside any table. */

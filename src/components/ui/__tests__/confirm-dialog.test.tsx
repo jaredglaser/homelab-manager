@@ -29,6 +29,13 @@ describe('ConfirmDialog', () => {
     expect(within(dialog).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', 'Remove']);
   });
 
+  it('shows only the title and the buttons without a description', () => {
+    renderDialog({ description: undefined });
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove host' });
+    expect(dialog.textContent).toBe('Remove hostCancelRemove');
+    expect(dialog.getAttribute('aria-describedby')).toBeNull();
+  });
+
   it('names the dismiss button what the caller asks', () => {
     renderDialog({ cancelLabel: 'Keep editing' });
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Keep editing', 'Remove']);
