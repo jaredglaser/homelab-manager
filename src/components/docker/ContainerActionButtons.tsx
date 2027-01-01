@@ -10,6 +10,7 @@ interface ContainerActionButtonsProps {
   containerId: string;
   host: string;
   isRunning: boolean;
+  isAgent: boolean;
 }
 
 type ContainerAction = 'start' | 'stop' | 'restart';
@@ -20,11 +21,13 @@ const ACTION_PAST: Record<ContainerAction, string> = {
   restart: 'restarted',
 };
 
+const AGENT_STOP_REASON = 'Stopping the agent would disconnect this host. Stop it on the host itself.';
 
 export default function ContainerActionButtons({
   containerId,
   host,
   isRunning,
+  isAgent,
 }: ContainerActionButtonsProps) {
   const { showToast } = useToast();
   const [pendingAction, setPendingAction] = useState<ContainerAction | null>(null);
@@ -74,10 +77,11 @@ export default function ContainerActionButtons({
       <Button
         requires="write"
         tooltip="Stop"
+        disabledReason={isAgent ? AGENT_STOP_REASON : undefined}
         variant="ghost"
         size="icon-sm"
-        className={`p-1! ${isRunning && !isPending ? 'text-destructive' : ''}`}
-        disabled={!isRunning || isPending}
+        className={`p-1! ${isRunning && !isPending && !isAgent ? 'text-destructive' : ''}`}
+        disabled={!isRunning || isPending || isAgent}
         onClick={() => trigger('stop')}
         aria-label="Stop container"
       >

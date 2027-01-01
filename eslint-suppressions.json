@@ -2192,7 +2192,7 @@
       "count": 3
     },
     "@typescript-eslint/no-unsafe-type-assertion": {
-      "count": 16
+      "count": 15
     },
     "no-console": {
       "count": 1

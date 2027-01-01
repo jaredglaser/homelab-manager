@@ -26,6 +26,11 @@ export function computeServiceKey(
   return project && service ? `${project}/${service}` : containerName;
 }
 
+/** Every agent compose file the app hands out puts this label on the agent, and updating the agent keeps it. */
+export function isAgentContainer(labels: Record<string, string>): boolean {
+  return labels['hlm.role'] === 'agent';
+}
+
 export function shortContainerId(containerId: string): string {
   return containerId.slice(0, 12);
 }

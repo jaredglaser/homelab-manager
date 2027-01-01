@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { connectPooledListener } from '@/lib/database/pg-listener';
 import { EventEmitter } from 'node:events';
-import { DockerInventoryBroadcastService, rowToInventory, notifyPayloadToInventory } from '../docker-inventory-broadcast-service';
+import { DockerInventoryBroadcastService, rowToInventory, notifyPayloadToInventory, type DockerInventoryBroadcastServiceDeps } from '../docker-inventory-broadcast-service';
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import type { DockerContainerEventRow } from '@/lib/database/repositories/docker-container-event-repository';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -85,7 +85,10 @@ afterEach(() => {
   debugSpy.mockRestore();
 });
 
-function setup(loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> = () => Promise.resolve([container1])) {
+function setup(
+  loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> = () => Promise.resolve([container1]),
+  loadLabelsAndMounts?: DockerInventoryBroadcastServiceDeps['loadLabelsAndMounts'],
+) {
   const connections: FakeListenerConnection[] = [];
   const service = new DockerInventoryBroadcastService({
     connect: () => {
@@ -94,6 +97,7 @@ function setup(loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> =
       return Promise.resolve(fake.connection);
     },
     loadSnapshot,
+    loadLabelsAndMounts,
   });
   const current = () => connections[connections.length - 1];
   return { service, connections, current };
@@ -356,6 +360,71 @@ describe('DockerInventoryBroadcastService', () => {
   });
 });
 
+describe('DockerInventoryBroadcastService labels and mounts of a container it has not sent in full', () => {
+  const details = { labels: { 'hlm.role': 'agent' }, mounts: container1.mounts };
+  const newUpsert = (overrides: Record<string, unknown> = {}) => upsertPayload({ container_id: 'new1', ...overrides });
+  const newDestroy = JSON.stringify({ at: '2026-04-16T11:30:00Z', host: 'server1', container_id: 'new1', event_type: 'destroy' });
+
+  async function open(loadLabelsAndMounts: NonNullable<DockerInventoryBroadcastServiceDeps['loadLabelsAndMounts']>) {
+    const load = mock(loadLabelsAndMounts);
+    const loadSnapshot = mock(() => Promise.resolve([container1]));
+    const { service, current } = setup(loadSnapshot, load);
+    const received: DockerInventoryBroadcastEvent[] = [];
+    service.subscribe((e) => received.push(e));
+    await waitForCondition(() => received.length === 1);
+    return { service, received, load, loadSnapshot, notify: (payload: string) => current().notify(CHANNEL, payload) };
+  }
+
+  it('sends the change at once, then the same state with the labels and mounts, and reads them only once', async () => {
+    const { service, received, load, loadSnapshot, notify } = await open(() => Promise.resolve(details));
+    notify(newUpsert());
+    expect(types(received)).toEqual(['init', 'upsert']);
+    await waitForCondition(() => received.length === 3);
+    expect(load.mock.calls).toEqual([['server1', 'new1', new Date('2026-04-16T11:00:00Z')]]);
+    expect(received[2]).toMatchObject({ type: 'upsert', container: { containerId: 'new1', state: 'running', ...details } });
+
+    notify(newUpsert({ state: 'exited' }));
+    notify(upsertPayload());
+    expect(types(received)).toEqual(['init', 'upsert', 'upsert', 'upsert', 'upsert']);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(loadSnapshot).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
+
+  it('keeps a change that arrives during the read', async () => {
+    const read = Promise.withResolvers<typeof details>();
+    const { service, received, load, notify } = await open(() => read.promise);
+    notify(newUpsert({ state: 'created' }));
+    notify(newUpsert({ state: 'running' }));
+    read.resolve(details);
+    await waitForCondition(() => received.length === 4);
+    expect(received[3]).toMatchObject({ container: { state: 'running', ...details } });
+    expect(load).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
+
+  it('does not bring back a container removed during the read', async () => {
+    const read = Promise.withResolvers<typeof details>();
+    const { service, received, notify } = await open(() => read.promise);
+    notify(newUpsert());
+    notify(newDestroy);
+    read.resolve(details);
+    await read.promise;
+    await Promise.resolve();
+    expect(types(received)).toEqual(['init', 'upsert', 'destroy']);
+    await service.stop();
+  });
+
+  it('loads the full inventory when the read fails', async () => {
+    const { service, received, notify } = await open(() => Promise.reject(new Error('db down')));
+    notify(newUpsert());
+    await waitForCondition(() => received.length === 3);
+    expect(types(received)).toEqual(['init', 'upsert', 'init']);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    await service.stop();
+  });
+});
+
 describe('DockerInventoryBroadcastService with its default database wiring', () => {
   it('listens on a pooled connection and sends the running containers from the event log, without destroyed ones', async () => {
     const poolClient = Object.assign(new EventEmitter(), {
@@ -509,7 +578,6 @@ describe('notifyPayloadToInventory', () => {
     expect(result.startedAt).toEqual(new Date('2026-04-16T10:00:00Z'));
     expect(result.finishedAt).toBeNull();
     expect(result.exitCode).toBeNull();
-    expect(result.labels).toEqual({});
     expect(result.updatedAt).toEqual(new Date('2026-04-16T11:00:00Z'));
   });
 
@@ -526,11 +594,6 @@ describe('notifyPayloadToInventory', () => {
   it('leaves ports undefined (not []) when the payload carries ports: null (oversized-payload guard)', () => {
     const result = notifyPayloadToInventory({ ...basePayload, ports: null });
     expect(result.ports).toBeUndefined();
-  });
-
-  it('always returns empty mounts (NOTIFY payloads never carry mounts)', () => {
-    const result = notifyPayloadToInventory(basePayload);
-    expect(result.mounts).toEqual([]);
   });
 
   it('defaults null nullable fields to empty values', () => {
@@ -553,9 +616,10 @@ describe('notifyPayloadToInventory', () => {
     expect(result.finishedAt).toBeNull();
   });
 
-  it('always returns empty labels (NOTIFY payloads omit labels)', () => {
+  it('leaves out labels and mounts, which a NOTIFY payload never carries', () => {
     const result = notifyPayloadToInventory(basePayload);
-    expect(result.labels).toEqual({});
+    expect('labels' in result).toBe(false);
+    expect('mounts' in result).toBe(false);
   });
 
   it('maps finished_at when present', () => {

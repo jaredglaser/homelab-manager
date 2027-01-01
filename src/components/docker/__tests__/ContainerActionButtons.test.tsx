@@ -20,11 +20,11 @@ mockModule<typeof import('@/hooks/toastAtom')>('@/hooks/toastAtom', (real) => ({
 
 const { default: ContainerActionButtons } = await import('@/components/docker/ContainerActionButtons');
 
-function renderButtons(props: { isRunning: boolean; compact?: boolean }) {
+function renderButtons(props: { isRunning: boolean; isAgent?: boolean; compact?: boolean }) {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ContainerActionButtons containerId="abc123" host="server" {...props} />
+      <ContainerActionButtons containerId="abc123" host="server" isAgent={false} {...props} />
     </QueryClientProvider>,
   );
 }
@@ -92,6 +92,24 @@ describe('ContainerActionButtons', () => {
       fireEvent.click(screen.getByLabelText('Restart container'));
       await waitFor(() => expect(showToastMock).toHaveBeenCalled());
       expect(showToastMock.mock.calls[0][1]).toBe('error');
+    });
+  });
+
+  describe("the agent's own container", () => {
+    it('keeps Stop off, says why on hover, and still restarts', async () => {
+      renderButtons({ isRunning: true, isAgent: true });
+      const user = setupUser();
+      const stop = screen.getByLabelText('Stop container');
+      expect(stop.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(stop);
+      await user.hover(stop);
+      expect(await findOpenTooltip()).toBe('Stopping the agent would disconnect this host. Stop it on the host itself.');
+
+      fireEvent.click(screen.getByLabelText('Restart container'));
+      await waitFor(() => expect(controlContainerMock).toHaveBeenCalledTimes(1));
+      expect(controlContainerMock).toHaveBeenCalledWith({
+        data: { host: 'server', containerId: 'abc123', action: 'restart' },
+      });
     });
   });
 

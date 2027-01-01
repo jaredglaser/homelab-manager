@@ -197,6 +197,19 @@ describe('DockerContainerEventRepository', () => {
     });
   });
 
+  describe('getLabelsAndMounts', () => {
+    it('reads the event by its exact time and returns null when there is none', async () => {
+      const { labels, mounts } = dbRow;
+      mock.pushResult([{ labels, mounts }]);
+      mock.pushResult([]);
+
+      expect(await repo.getLabelsAndMounts('homeserver', 'abc123', dbRow.at)).toEqual({ labels, mounts });
+      expect(await repo.getLabelsAndMounts('homeserver', 'gone', dbRow.at)).toBeNull();
+      expect(mock.queries[0].sql).toContain('at = $3');
+      expect(mock.queries[0].params).toEqual(['homeserver', 'abc123', dbRow.at]);
+    });
+  });
+
   describe('row mapping', () => {
     it('maps null nullable fields correctly (upsert row with nullable metadata)', async () => {
       const rowWithNulls = {

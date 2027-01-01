@@ -10,7 +10,7 @@ import ContainerActionButtons from '@/components/docker/ContainerActionButtons';
 import IconPickerDialog from '@/components/docker/IconPickerDialog';
 import ContainerPortsMounts from '@/components/docker/ContainerPortsMounts';
 import { useToast } from '@/hooks/toastAtom';
-import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
+import { isAgentContainer, shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { ChartDataPoint } from '@/hooks/useContainerChartData';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
@@ -142,7 +142,7 @@ function StatusStrip({
       <StatusItem label="ID" value={shortId} />
 
       <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1">
-        <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+        <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} isAgent={isAgentContainer(inventory.labels)} />
 
         <div className="w-px h-4 mx-1 shrink-0 bg-border" />
 

@@ -21,7 +21,7 @@ mock.module('@/components/docker/ContainerHistoryPage', () => ({
 }));
 
 mock.module('@/components/docker/ContainerActionButtons', () => ({
-  default: () => null,
+  default: ({ isAgent }: { isAgent: boolean }) => <div data-testid="actions">{isAgent ? 'agent' : 'not the agent'}</div>,
 }));
 
 mockModule<typeof import('@/hooks/useDockerSettings')>('@/hooks/useDockerSettings', (real) => ({ ...real, 
@@ -78,6 +78,14 @@ beforeEach(() => {
 });
 
 describe('ContainerModal', () => {
+  it.each([
+    [{ 'hlm.role': 'agent' }, 'agent'],
+    [{}, 'not the agent'],
+  ] as const)('with the labels %p, tells the action buttons the container is %s', (labels, expected) => {
+    renderModal({ inventory: { ...sampleInventory, labels } });
+    expect(screen.getByTestId('actions').textContent).toBe(expected);
+  });
+
   it('renders the container name in the header', () => {
     renderModal();
     screen.getByText('nginx-proxy');
