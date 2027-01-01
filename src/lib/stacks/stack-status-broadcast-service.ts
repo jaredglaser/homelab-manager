@@ -12,7 +12,9 @@ import { connectServerListener, getServerPool } from '@/lib/database/snapshot-br
 /** Discriminated union for events sent to WebSocket subscribers. */
 export type StackBroadcastEvent =
   | { type: 'status'; entries: StackStatusEntry[] }
-  | { type: 'deploy_changed'; stack: string; host: string; outcome?: DeployChangeOutcome };
+  | { type: 'deploy_changed'; stack: string; host: string; outcome?: DeployChangeOutcome }
+  /** The page or the server was away for a while, so deploys may have changed without a deploy_changed. */
+  | { type: 'deploys_missed' };
 
 type StackBroadcastCallback = (event: StackBroadcastEvent) => void;
 
@@ -82,7 +84,9 @@ async function defaultLoadSnapshot(): Promise<DockerInventorySnapshotContainer[]
  *   - 'docker_container_change': updates the affected stack in memory and broadcasts it.
  *   - 'deploy_change': forwards deploy lifecycle events as-is (written directly by the deploy pipeline).
  * After each (re)LISTEN it reloads every stack and sends them all, so a change made while the
- * database connection was down still reaches an open page.
+ * database connection was down still reaches an open page. Deploys are not part of that, so
+ * 'deploys_missed' tells the page to read them again. A new subscriber gets it too, because it can be
+ * a page that lost its connection.
  *
  * Auto-starts on first subscriber, auto-stops on last unsubscribe.
  */
@@ -114,6 +118,7 @@ export class StackStatusBroadcastService {
       this.startListening();
     } else if (this.seeded) {
       this.send(callback, { type: 'status', entries: this.buildInitPayloadFromMemory() });
+      this.send(callback, { type: 'deploys_missed' });
     } else if (this.lastReloadFailed) {
       this.listener?.requestResync();
     }
@@ -187,6 +192,7 @@ export class StackStatusBroadcastService {
       entries.push({ host, stack: stackParts.join('/'), containers: [], updated_at: now });
     }
     this.broadcast({ type: 'status', entries });
+    this.broadcast({ type: 'deploys_missed' });
   }
 
   private send(callback: StackBroadcastCallback, event: StackBroadcastEvent): void {

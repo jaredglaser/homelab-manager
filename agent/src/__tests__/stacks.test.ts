@@ -11,19 +11,20 @@ import {
   handleGetStackCompose,
   parseContainerNames,
 } from '../routes/stacks';
-import { KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
+import { DRAIN_GRACE_MS, KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
 import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
+import { IMAGE_BUILD_REFUSED } from '../types/protocol';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { withUpdateReads } from '../lib/test/fake-process';
+import { ControlledProcess, finishedProcess, withComposeReads } from '../lib/test/fake-process';
 import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
   console.error = mock(() => {});
 });
 
-/** How long the update waits for each read before its pull. */
+/** How long a run waits for each read before it changes anything. */
 const READ_TIMEOUT_MS = 15_000;
 const TEST_STACKS_DIR = join(import.meta.dir, '../../.test-stacks');
 
@@ -96,7 +97,7 @@ describe('handleStackDeploy', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackDeploy(request, TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackDeploy(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await readContractBody(response, zAgentStackResponse);
 
     expect(response.status).toBe(200);
@@ -116,7 +117,7 @@ describe('handleStackDeploy', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(1);
     expect(mockSpawn).toHaveBeenCalledWith(
       expect.objectContaining({
-        cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans'],
+        cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'],
         cwd: join(TEST_STACKS_DIR, 'plex'),
         env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'plex' }),
       })
@@ -339,7 +340,7 @@ describe('handleStackDeploy: subprocess timeout', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackDeploy(request, TEST_STACKS_DIR, hangingSpawn as any, 10);
+    const response = await handleStackDeploy(request, TEST_STACKS_DIR, withComposeReads(hangingSpawn) as any, 10);
     const result = await response.json();
 
     expect(response.status).toBe(500);
@@ -375,10 +376,10 @@ describe('handleStackDeploy: subprocess timeout', () => {
     });
 
     try {
-      const response = await handleStackDeploy(request, TEST_STACKS_DIR, hangingSpawn as any);
+      const response = await handleStackDeploy(request, TEST_STACKS_DIR, withComposeReads(hangingSpawn) as any);
       const result = await response.json();
 
-      expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS)).toEqual([300_000]);
+      expect(capturedDelays.filter((delay) => ![KILL_GRACE_MS, READ_TIMEOUT_MS].includes(delay))).toEqual([300_000]);
       expect(response.status).toBe(500);
       expect(result.stderr).toContain('timed out after 300s');
     } finally {
@@ -433,7 +434,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(200);
@@ -458,7 +459,7 @@ describe('handleStackUpdate', () => {
     );
     expect((mockSpawn.mock.calls[1] as any)[0]).toEqual(
       expect.objectContaining({
-        cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans'],
+        cmd: ['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans'],
         cwd: stackDir,
         env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'plex' }),
       })
@@ -484,11 +485,11 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     expect(response.status).toBe(200);
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     const upCall = (mockSpawn.mock.calls[1] as any)[0] as { cmd: string[] };
-    expect(upCall.cmd).toEqual(['docker', 'compose', '-f', join(TEST_STACKS_DIR, 'plex', 'docker-compose.yml'), 'up', '-d', '--remove-orphans']);
+    expect(upCall.cmd).toEqual(['docker', 'compose', '-f', join(TEST_STACKS_DIR, 'plex', 'docker-compose.yml'), 'up', '-d', '--no-build', '--remove-orphans']);
   });
 
   test('pull failure returns failed response with pull stderr and never spawns up', async () => {
@@ -505,7 +506,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(500);
@@ -539,7 +540,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(500);
@@ -568,7 +569,7 @@ describe('handleStackUpdate', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(response.status).toBe(200);
@@ -591,6 +592,8 @@ describe('handleStackUpdate', () => {
       'moved-tag:1': { RepoDigests: [], Descriptor: {} },
       'unknown-origin:1': {},
       'built-by-compose:1': BUILT,
+      'app-buildOnly': BUILT,
+      'app-withBuild': BUILT,
     };
 
     async function update(services: Record<string, object>) {
@@ -603,7 +606,7 @@ describe('handleStackUpdate', () => {
         method: 'POST',
         body: JSON.stringify({ stack: 'mixed', composeContent: 'services: {}' }),
       });
-      const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(spawn, { services, images }) as unknown as typeof Bun.spawn);
+      const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(spawn, { services, images }) as unknown as typeof Bun.spawn);
       return { status: response.status, body: zAgentStackResponse.parse(await response.json()), cmds };
     }
 
@@ -631,14 +634,14 @@ describe('handleStackUpdate', () => {
           stdout: 'Skipped homemade:latest: it did not come from a registry.\nSkipped nginx:own: it did not come from a registry.\nSkipped older-store:1: it did not come from a registry.\nran pull\nran up\n',
           stderr: '',
         },
-        cmds: ['pull --ignore-buildable -- pushedAs copy web oldPulled movedTag unknownOrigin notHereYet', 'up -d --remove-orphans'],
+        cmds: ['pull --ignore-buildable -- pushedAs copy web oldPulled movedTag unknownOrigin notHereYet', 'up -d --no-build --remove-orphans'],
       });
     });
 
     test('run no pull at all when nothing else is left', async () => {
       const { body, cmds } = await update({ mine: { image: 'homemade:latest' }, withBuild: { build: {} } });
 
-      expect(cmds).toEqual(['up -d --remove-orphans']);
+      expect(cmds).toEqual(['up -d --no-build --remove-orphans']);
       expect(body.stdout).toBe('Skipped homemade:latest: it did not come from a registry.\nran up\n');
     });
 
@@ -725,7 +728,7 @@ describe('handleStackUpdate: subprocess timeout', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(hangingSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(hangingSpawn) as any);
     const result = await response.json();
 
     expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS && delay !== READ_TIMEOUT_MS)).toEqual([600_000]);
@@ -764,7 +767,7 @@ describe('handleStackUpdate: subprocess timeout', () => {
       body: JSON.stringify(body),
     });
 
-    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withUpdateReads(mockSpawn) as any);
+    const response = await handleStackUpdate(request, TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     const result = await response.json();
 
     expect(capturedDelays.filter((delay) => delay !== KILL_GRACE_MS && delay !== READ_TIMEOUT_MS)).toEqual([600_000, 300_000]);
@@ -806,7 +809,7 @@ describe('handleStackUpdate: spawn failure', () => {
   test('returns 500 with detail when the pull spawn throws', async () => {
     const throwSpawn = mock(() => { throw new Error('docker: not found'); });
 
-    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, withUpdateReads(throwSpawn) as any);
+    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, withComposeReads(throwSpawn) as any);
     expect(response.status).toBe(500);
     const result = await response.json();
     expect(result.error).toContain('Failed to execute docker compose');
@@ -828,7 +831,7 @@ describe('handleStackUpdate: spawn failure', () => {
       throw new Error('docker daemon gone');
     });
 
-    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, mockSpawn as any);
+    const response = await handleStackUpdate(updateRequest(), TEST_STACKS_DIR, withComposeReads(mockSpawn) as any);
     expect(response.status).toBe(500);
     const result = await response.json();
     expect(result.error).toContain('Failed to execute docker compose');
@@ -998,12 +1001,12 @@ describe("a variable named like one of the agent's own", () => {
   const control = { stack: 'plex', scope: 'stack' };
 
   test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
-    ['deploy', 1, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
-    ['deploy with force recreate', 3, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
-    ['update', 3, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy', 2, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 4, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['update', 4, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
     ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
     ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
-    ['start', 1, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
+    ['start', 2, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
     ['stop', 1, (spawn) => handleStackStop(post(control), TEST_STACKS_DIR, spawn)],
     ['status', 1, (spawn) => handleStackStatus(TEST_STACKS_DIR, spawn)],
   ])("%s does not pass the agent's value to docker", async (_action, commands, run) => {
@@ -1015,6 +1018,25 @@ describe("a variable named like one of the agent's own", () => {
     expect((await run(spawn as unknown as SpawnFn)).status).toBe(200);
     expect(envs).toHaveLength(commands);
     expect(envs.filter((env) => 'HOSTNAME' in env)).toEqual([]);
+  });
+
+  test('is not judged by the value of the agent when the app looks for an image to build', async () => {
+    const seen: [string, boolean][] = [];
+    const services = { shop: { image: 'mine/shop:1', build: {} } };
+    const images: Record<string, object> = {};
+    const answer = withComposeReads((options: { cmd: string[] }) => {
+      if (options.cmd.includes('pull')) images['mine/shop:1'] = {};
+      return finishedProcess();
+    }, { services, images });
+    const spawn = (options: { cmd: string[]; env: Record<string, string> }) => {
+      seen.push([options.cmd.find((part) => ['config', 'inspect', 'pull', 'up'].includes(part)) ?? '', 'HOSTNAME' in options.env]);
+      return answer(options);
+    };
+
+    const response = await handleStackDeploy(post(files), TEST_STACKS_DIR, spawn as unknown as SpawnFn);
+
+    expect(response.status).toBe(200);
+    expect(seen).toEqual([['config', false], ['inspect', false], ['pull', false], ['inspect', false], ['up', false]]);
   });
 });
 
@@ -1929,7 +1951,7 @@ describe('handleStackDeploy: force recreate', () => {
       body: JSON.stringify({ stack: 'myapp', composeContent: 'services: {}', forceRecreate: true }),
     });
     await handleStackDeploy(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
-    expect(commands[0].slice(-3)).toEqual(['--project-directory', join(TEST_STACKS_DIR, 'myapp'), 'config']);
+    expect(commands.find((command) => command.at(-1) === 'config')?.slice(-3)).toEqual(['--project-directory', join(TEST_STACKS_DIR, 'myapp'), 'config']);
   });
 
   test('uses resolved container names from docker compose config when force recreating', async () => {
@@ -2066,6 +2088,123 @@ describe('handleStackDeploy: force recreate', () => {
   });
 });
 
+describe('a stack that needs an image build', () => {
+  const PRESENT = { 'here:1': {}, 'app-built': {} };
+  const handlers = { deploy: handleStackDeploy, recreate: handleStackDeploy, update: handleStackUpdate, start: handleStackStart };
+  type Action = keyof typeof handlers;
+
+  async function run(action: Action, services: Record<string, object>, pullable: string[] = []) {
+    const composeContent = 'services: {}';
+    mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
+    writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), composeContent);
+    const cmds: string[] = [];
+    const images: Record<string, object> = { ...PRESENT };
+    const spawn = (opts: { cmd: string[] }) => {
+      cmds.push(opts.cmd.filter((part) => !part.includes('/')).slice(1).join(' ').replace('compose -f ', ''));
+      if (!opts.cmd.includes('pull')) return finishedProcess();
+      const wanted = opts.cmd.slice(opts.cmd.indexOf('--') + 1).map((name) => String(Reflect.get(services[name] ?? {}, 'image')));
+      const denied = wanted.filter((image) => !pullable.includes(image));
+      for (const image of wanted) if (pullable.includes(image)) images[image] = {};
+      return finishedProcess({ stderr: denied.map((image) => `pull of ${image} denied\n`), exitCode: denied.length });
+    };
+    const body = { stack: 'app', composeContent, forceRecreate: action === 'recreate', scope: 'stack' };
+    const request = new Request('http://localhost/stacks/x', { method: 'POST', body: JSON.stringify(body) });
+    const response = await handlers[action](request, TEST_STACKS_DIR, withComposeReads(spawn, { services, images }) as unknown as SpawnFn);
+    return { status: response.status, body: zAgentStackResponse.parse(await response.json()), cmds };
+  }
+
+  test.each<Action>(['deploy', 'recreate', 'update', 'start'])('is refused by %s before any command that changes the host', async (action) => {
+    const result = await run(action, { web: { image: 'here:1' }, shop: { build: {} } });
+
+    expect(result).toEqual({
+      status: 500,
+      body: { status: 'failed', exitCode: 1, stdout: 'Image app-shop would have to be built.\n', stderr: `${IMAGE_BUILD_REFUSED}\n` },
+      cmds: [],
+    });
+  });
+
+  test.each([
+    ['its image cannot be downloaded', { image: 'gone:1', build: {} }, ['pull -- shop'], 'pull of gone:1 denied\nImage gone:1 would have to be built.\n'],
+    ['it may not be downloaded', { image: 'gone:1', build: {}, pull_policy: 'never' }, [], 'Image gone:1 would have to be built.\n'],
+    ['its policy asks for a build', { image: 'here:1', build: {}, pull_policy: 'build' }, [], 'Image here:1 would have to be built.\n'],
+  ])('is refused when %s', async (_case, shop, cmds, stdout) => {
+    const result = await run('deploy', { shop });
+
+    expect(result.cmds).toEqual(cmds);
+    expect(result.body).toMatchObject({ status: 'failed', stdout, stderr: `${IMAGE_BUILD_REFUSED}\n` });
+  });
+
+  test.each([
+    ['its named image is on the host', { shop: { image: 'here:1', build: {} } }, ['up -d --no-build --remove-orphans']],
+    ['it runs no container (scale)', { shop: { build: {}, scale: 0 } }, ['up -d --no-build --remove-orphans']],
+    ['it runs no container (replicas)', { shop: { build: {}, deploy: { replicas: 0 } } }, ['up -d --no-build --remove-orphans']],
+    ['Compose built its image earlier', { built: { build: {} } }, ['up -d --no-build --remove-orphans']],
+    ['its image can be downloaded', { shop: { image: 'public:1', build: {} } }, ['pull -- shop', 'up -d --no-build --remove-orphans']],
+  ])('is no such stack when %s', async (_case, services, cmds) => {
+    const result = await run('deploy', services, ['public:1']);
+
+    expect(result).toMatchObject({ status: 200, body: { status: 'success' }, cmds });
+  });
+
+  test('downloads nothing when another service has to be built anyway', async () => {
+    const result = await run('deploy', { a: { image: 'public:1', build: {} }, b: { build: {} } }, ['public:1']);
+
+    expect(result.cmds).toEqual([]);
+    expect(result.body.stdout).toBe('Image app-b would have to be built.\n');
+  });
+
+  describe('downloads of the check', () => {
+    const services = { a: { image: 'public:1', build: {} }, b: { image: 'public:2', build: {} } };
+    const request = () => new Request('http://localhost/stacks/deploy', { method: 'POST', body: JSON.stringify({ stack: 'app', composeContent: 'services: {}' }) });
+
+    test('that take too long are reported as a timeout, not as a build', async () => {
+      const proc = new ControlledProcess();
+      proc.write('stderr', 'Image public:1 Pulling\n');
+      const cmds: string[] = [];
+      const spawn = (opts: { cmd: string[] }) => { cmds.push(opts.cmd.slice(4).join(' ')); return proc; };
+
+      const response = await handleStackDeploy(request(), TEST_STACKS_DIR, withComposeReads(spawn, { services }) as unknown as SpawnFn, 20);
+
+      expect(await response.json()).toMatchObject({ status: 'failed', stderr: 'Process timed out after 0.02s. Image public:1 Pulling' });
+      expect(cmds).toEqual(['pull -- a b']);
+    });
+
+    test('leave the start only what is left of the time limit', async () => {
+      const images: Record<string, object> = {};
+      const clock = spyOn(performance, 'now').mockReturnValue(0);
+      const limits: unknown[] = [];
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((_run: () => void, ms: number) => { limits.push(ms); return 1; }) as unknown as typeof setTimeout);
+      const spawn = (opts: { cmd: string[] }) => {
+        if (opts.cmd.includes('pull')) {
+          clock.mockReturnValue(100_500);
+          images['public:1'] = images['public:2'] = {};
+        }
+        return finishedProcess();
+      };
+      try {
+        const response = await handleStackDeploy(request(), TEST_STACKS_DIR, withComposeReads(spawn, { services, images }) as unknown as SpawnFn);
+        expect(response.status).toBe(200);
+      } finally {
+        timers.mockRestore();
+        clock.mockRestore();
+      }
+      expect(limits.filter((ms) => ms !== READ_TIMEOUT_MS && ms !== DRAIN_GRACE_MS)).toEqual([300_000, 199_000]);
+    });
+  });
+
+  test('starting one service asks Compose only about that service', async () => {
+    const asked: string[][] = [];
+    mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
+    writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), 'services: {}');
+    const spawn = (opts: { cmd: string[] }) => { asked.push(opts.cmd.slice(4)); return finishedProcess({ exitCode: 1 }); };
+    const request = new Request('http://localhost/stacks/start', { method: 'POST', body: JSON.stringify({ stack: 'app', scope: 'service', service: 'web' }) });
+
+    await handleStackStart(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
+
+    expect(asked).toEqual([['config', '--format', 'json', 'web'], ['up', '-d', '--no-build', 'web']]);
+  });
+});
+
 describe('handleStackStart', () => {
   test('returns 404 when compose file does not exist', async () => {
     const request = new Request('http://localhost/stacks/start', {
@@ -2087,7 +2226,7 @@ describe('handleStackStart', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ stack: 'myapp', scope: 'stack' }),
     });
-    const response = await handleStackStart(request, TEST_STACKS_DIR, successSpawn as any);
+    const response = await handleStackStart(request, TEST_STACKS_DIR, withComposeReads(successSpawn) as any);
     expect(response.status).toBe(200);
     const cmd = (successSpawn.mock.calls[0] as any)[0].cmd as string[];
     expect(cmd).toContain('up');
@@ -2107,7 +2246,7 @@ describe('handleStackStart', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ stack: 'myapp', scope: 'service', service: 'web' }),
     });
-    const response = await handleStackStart(request, TEST_STACKS_DIR, successSpawn as any);
+    const response = await handleStackStart(request, TEST_STACKS_DIR, withComposeReads(successSpawn) as any);
     expect(response.status).toBe(200);
     const cmd = (successSpawn.mock.calls[0] as any)[0].cmd as string[];
     expect(cmd).toContain('up');
@@ -2213,7 +2352,7 @@ describe('handleStackStart: subprocess timeout', () => {
       body: JSON.stringify({ stack: 'traefik', scope: 'stack' }),
     });
 
-    const response = await handleStackStart(request, TEST_STACKS_DIR, hangingSpawn as any, 10);
+    const response = await handleStackStart(request, TEST_STACKS_DIR, withComposeReads(hangingSpawn) as any, 10);
     const result = await response.json();
     expect(response.status).toBe(500);
     expect(result.status).toBe('failed');

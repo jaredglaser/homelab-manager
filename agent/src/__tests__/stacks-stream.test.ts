@@ -13,8 +13,8 @@ import {
 import { ComposeRunRegistry } from '../lib/compose-run';
 import { agentRouteFailureMessage } from '../lib/error-body';
 import { AGENT_ROUTE_FAILURE_CODES, isAgentRouteFailureCode, type AgentRouteFailureCode } from '../types';
-import { zComposeFrames } from '../types/protocol';
-import { ControlledProcess, finishedProcess, unreadableProcess, withUpdateReads, type UpdateReads } from '../lib/test/fake-process';
+import { IMAGE_BUILD_REFUSED, zComposeFrames } from '../types/protocol';
+import { ControlledProcess, finishedProcess, unreadableProcess, withComposeReads, type ComposeReads } from '../lib/test/fake-process';
 import { bounded, parseEventFrames, readUntil } from '../lib/test/sse-test-utils';
 
 beforeAll(() => {
@@ -38,11 +38,11 @@ const PHASE_OF: Record<Route, string> = {
 type Spawn = (opts: { cmd: string[] }) => unknown;
 type SpawnArg = Parameters<typeof handleStackDeploy>[2];
 
-function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: UpdateReads = {}) {
-  const s = spawn as unknown as SpawnArg;
+function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: ComposeReads = {}) {
+  const s = withComposeReads(spawn, reads) as unknown as SpawnArg;
   switch (route) {
     case 'deploy': return handleStackDeploy(request, DIR, s, timeoutMs, registry);
-    case 'update': return handleStackUpdate(request, DIR, withUpdateReads(spawn, reads) as unknown as SpawnArg, timeoutMs, timeoutMs, registry);
+    case 'update': return handleStackUpdate(request, DIR, s, timeoutMs, timeoutMs, registry);
     case 'teardown': return handleStackTeardown(request, DIR, s, timeoutMs, registry);
     case 'restart': return handleStackRestart(request, DIR, s, timeoutMs, registry);
     case 'start': return handleStackStart(request, DIR, s, timeoutMs, registry);
@@ -281,7 +281,7 @@ describe('JSON mode is unchanged', () => {
 });
 
 describe('SSE mode', () => {
-  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown; reads?: UpdateReads } = {}) {
+  async function stream(route: Route, spawn: Spawn, opts: { registry?: ComposeRunRegistry; timeoutMs?: number; body?: unknown; reads?: ComposeReads } = {}) {
     const response = await call(route, post(route, opts.body ?? validBody(route), STREAM), spawn, opts.registry, opts.timeoutMs, opts.reads);
     const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
     for (const frame of frames) {
@@ -664,6 +664,15 @@ describe('SSE mode', () => {
       let n = 0;
       const { frames } = await stream('update', () => (n++ === 0 ? held() : finishedProcess()), { registry });
       expect(frames.at(-1)?.data).toMatchObject({ status: 'success', outputIncomplete: true });
+    });
+
+    test('a refused image build ends the stream with the reason as its last line', async () => {
+      const { frames } = await stream('deploy', () => { throw new Error('nothing may run'); }, { reads: { services: { shop: { build: {} } } } });
+      expect(frames.slice(1).map((f) => f.data)).toEqual([
+        { seq: 1, stream: 'stdout', text: 'Image app-shop would have to be built.' },
+        { seq: 2, stream: 'stderr', text: IMAGE_BUILD_REFUSED },
+        { seq: 3, status: 'failed', exitCode: 1, timedOut: false, failedPhase: 'prepare', droppedLines: 0, droppedBytes: 0 },
+      ]);
     });
 
     test('announces no prepare phase without forceRecreate', async () => {
