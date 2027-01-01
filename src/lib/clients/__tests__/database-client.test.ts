@@ -339,6 +339,14 @@ describe('DatabaseConnectionManager', () => {
   });
 
   describe('closeAll()', () => {
+    it('does not wait for a connection to a database that does not answer', async () => {
+      const connect = spyOn(DatabaseClient.prototype, 'connect').mockImplementation(() => new Promise(() => undefined));
+      void databaseConnectionManager.getClient(TEST_CONFIG);
+      await databaseConnectionManager.closeAll();
+      connect.mockRestore();
+      expect(poolInstances).toHaveLength(1);
+    });
+
     it('closes all connections and clears the map', async () => {
       await databaseConnectionManager.getClient(TEST_CONFIG);
       await databaseConnectionManager.getClient({ ...TEST_CONFIG, database: 'other' });
