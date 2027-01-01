@@ -10,7 +10,8 @@ export const hostNameSchema = z.string()
 export const agentUrlSchema = z.url({ protocol: /^https?$/, error: 'Enter the full agent URL, such as https://192.168.1.10:9090.' });
 
 export const hostCapabilitiesSchema = z.object({
-  docker: z.boolean().optional().default(true),
+  /** Always stored as true, because the worker never reads a host without Docker. */
+  docker: z.boolean().optional().transform(() => true),
 });
 
 export const createPendingHostSchema = z.object({
