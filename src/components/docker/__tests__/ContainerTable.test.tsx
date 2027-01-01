@@ -135,6 +135,7 @@ function makeStatsRow(host: string, containerId: string, time: number): DockerSt
 }
 
 const defaultProps = {
+  search: '',
   inventory: new Map<string, DockerInventorySnapshotContainer>(),
   isInventoryConnected: true,
   inventoryError: null,
@@ -326,6 +327,70 @@ describe('ContainerTable', () => {
     expect(screen.getAllByText('exited').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Exit')).toBeDefined();
     expect(screen.getByText('137')).toBeDefined();
+  });
+
+  describe('search', () => {
+    const inventory = new Map([
+      ['alpha/c1', { ...makeInventory('alpha', 'c1', 'web'), image: 'ghcr.io/acme/shop:2' }],
+      ['alpha/c2', { ...makeInventory('alpha', 'c2', 'cache'), image: 'redis:7', composeProject: 'Media' }],
+      ['beta/c3', { ...makeInventory('beta', 'c3', 'plex'), image: 'plexinc/pms-docker', composeProject: 'media' }],
+    ]);
+    const names = () => [...document.querySelectorAll('[data-row-variant]')].map((row) => /alpha|beta|web|cache|plex/.exec(row.textContent)?.[0]);
+
+    function searchable(props: Partial<TableProps> = {}) {
+      const store = createStore();
+      const table = (search: string) => (
+        <Provider store={store}>
+          <ContainerTable {...defaultProps} inventory={inventory} {...props} search={search} />
+        </Provider>
+      );
+      const view = render(table(''));
+      return (text: string) => { view.rerender(table(text)); };
+    }
+
+    it.each([
+      ['name', ' WEB ', ['alpha', 'web']],
+      ['image', 'acme/shop', ['alpha', 'web']],
+      ['stack', 'media', ['alpha', 'cache', 'beta', 'plex']],
+    ])('keeps the containers and hosts that match by %s', (_by, text, expected) => {
+      searchable()(text);
+      expect(names()).toEqual(expected);
+    });
+
+    it('opens closed hosts for the search, and brings back what was open before', () => {
+      const search = searchable();
+      fireEvent.click(screen.getByText('alpha'));
+      expect(names()).toEqual(['alpha', 'beta', 'plex']);
+
+      search('media');
+      expect(names()).toEqual(['alpha', 'cache', 'beta', 'plex']);
+      fireEvent.click(screen.getByText('beta'));
+      expect(names()).toEqual(['alpha', 'cache', 'beta']);
+
+      search('');
+      expect(names()).toEqual(['alpha', 'beta', 'plex']);
+    });
+
+    it('opens a host closed by hand again for the next search text', () => {
+      const search = searchable();
+      search('med');
+      fireEvent.click(screen.getByText('beta'));
+      search('media');
+      expect(names()).toEqual(['alpha', 'cache', 'beta', 'plex']);
+    });
+
+    it('keeps the totals of the whole host', () => {
+      const row = (id: string) => ({ ...makeStatsRow('alpha', id, Date.now()), cpu_percent: 21 });
+      const search = searchable({ latestByEntity: new Map([['alpha/c1', row('c1')], ['alpha/c2', row('c2')]]) });
+      search('web');
+      expect(document.querySelector('[data-host-id="alpha"]')?.textContent).toContain('42');
+    });
+
+    it('says that nothing matches', () => {
+      searchable()('Zebra');
+      expect(names()).toEqual([]);
+      expect(screen.getByText('No container name, image or stack contains "Zebra".')).toBeDefined();
+    });
   });
 
   describe('chart data memoization', () => {

@@ -1,9 +1,10 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createFileRoute, Outlet, useMatchRoute, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query-client'
 import ContainerTable, { DOCKER_ENTITY_ICONS_QUERY_KEY } from '@/components/docker/ContainerTable'
 import PageStatusBar from '@/components/PageStatusBar'
+import { SearchInput } from '@/components/ui/search-input'
 import DockerStatusSummary from '@/components/docker/DockerStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
 import { hasRunningContainer, useDockerInventory } from '@/hooks/useDockerInventory'
@@ -34,6 +35,7 @@ function DockerLayout() {
 function DockerContainersPage() {
   const { general, developer } = useGeneralSettings()
   const { docker } = useDockerSettings()
+  const [search, setSearch] = useState('')
   const hash = useLocation({ select: (l) => l.hash })
 
   useEffect(() => {
@@ -106,8 +108,12 @@ function DockerContainersPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <PageStatusBar left={<DockerStatusSummary inventory={inventory} />} />
+      <PageStatusBar
+        left={<DockerStatusSummary inventory={inventory} />}
+        right={<SearchInput placeholder="Search containers" value={search} onValueChange={setSearch} />}
+      />
       <ContainerTable
+        search={search}
         inventory={inventory}
         isInventoryConnected={isInventoryConnected}
         inventoryError={inventoryError}

@@ -352,3 +352,18 @@ export function buildDockerTableHierarchy(
 ): DockerTableHierarchy {
   return attachStatsToHierarchy(buildDockerInventoryHierarchy(inventory), stats);
 }
+
+/**
+ * Keeps the containers whose name, image or stack contains the text, and the hosts that have such a container.
+ * A host keeps the totals of all its containers.
+ */
+export function searchContainers(hosts: DockerHostTableRow[], text: string): DockerHostTableRow[] {
+  if (!text) return hosts;
+  const wanted = text.toLowerCase();
+  return hosts.flatMap((host) => {
+    const children = host.children.filter(({ inventory: { name, image, composeProject } }) =>
+      [name, image, composeProject ?? ''].some((field) => field.toLowerCase().includes(wanted)),
+    );
+    return children.length > 0 ? [{ ...host, children }] : [];
+  });
+}
