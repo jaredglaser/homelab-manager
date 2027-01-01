@@ -84,7 +84,7 @@ describe('a download that stands still', () => {
 
     tries[1].bytes(30);
     await wait(STANDSTILL_MS + 5_000);
-    expect(await done).toMatchObject({ exitCode: 130 });
+    expect(await done).toMatchObject({ exitCode: 130, stuck: true });
     expect(tries).toHaveLength(2);
     expect(log).toEqual([AGAIN, STUCK]);
   });

@@ -1,7 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ComponentProps } from 'react';
 import { STACKS_QUERY_KEY, STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { mockModule } from '@/lib/test/mock-module';
 
@@ -11,9 +10,17 @@ mockModule<typeof import('@/data/stacks/functions')>('@/data/stacks/functions', 
   resolveDrift: mockResolveDrift,
 }));
 
-const { default: StackDriftWarning } = await import('@/components/stacks/StackDriftWarning');
+const { MinimizableNotices, NoticePanel, NoticeToggle } = await import('@/components/ui/minimizable-notices');
+const { stackDriftNotice } = await import('@/components/stacks/stack-drift-notice');
 
-type Item = ComponentProps<typeof StackDriftWarning>['item'];
+type Item = Parameters<typeof stackDriftNotice>[0];
+
+const page = (item: Item) => (
+  <MinimizableNotices place={item.host} notices={[stackDriftNotice(item)]}>
+    <NoticeToggle />
+    <NoticePanel />
+  </MinimizableNotices>
+);
 
 const contentItem: Item = {
   kind: 'content',
@@ -44,10 +51,10 @@ function createWrapper() {
 
 function renderWarning(item: Item = contentItem) {
   const { Wrapper, queryClient } = createWrapper();
-  return { ...render(<StackDriftWarning item={item} />, { wrapper: Wrapper }), queryClient };
+  return { ...render(page(item), { wrapper: Wrapper }), queryClient };
 }
 
-describe('StackDriftWarning', () => {
+describe('stackDriftNotice', () => {
   it.each([
     ['the compose files differ', contentItem, 'The compose file on alpha is different from the one in the repo.'],
     ['the host has no copy', ghostItem, 'This stack is in the repo but missing on alpha.'],
@@ -58,10 +65,22 @@ describe('StackDriftWarning', () => {
 
   it('renders the allowed resolutions for the drift kind', () => {
     renderWarning();
-    expect(screen.getAllByRole('button').map((btn) => btn.textContent)).toEqual([
+    expect(screen.getAllByRole('button').map((btn) => btn.textContent).filter(Boolean)).toEqual([
       'Redeploy repo version',
       'Adopt host version',
     ]);
+  });
+
+  it('opens a minimized warning when the file on the host changes again, not when the user saves', () => {
+    const item = { ...contentItem, host: 'beta' };
+    const { rerender } = renderWarning(item);
+    const toggle = screen.getByRole('button', { name: /^Out of sync\. The compose file on beta/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    rerender(page({ ...item, repoComposeHash: 'saved in the app' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    rerender(page({ ...item, agentComposeHash: 'edited again' }));
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('requires confirmation naming the host, stack and what is overwritten', async () => {

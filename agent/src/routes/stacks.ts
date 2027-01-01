@@ -22,7 +22,7 @@ import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaste
 import { downloadImages, logProgress } from '../lib/image-download';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
-import type { ComposeAction, ComposePhase, ComposeStartFrame } from '../types/protocol';
+import { IMAGE_BUILD_REFUSED, type ComposeAction, type ComposePhase, type ComposeStartFrame } from '../types/protocol';
 import { agentEnv } from '../env';
 import {
   zAgentEnvFileCheck,
@@ -218,6 +218,73 @@ function singlePhaseFlow(
   return (io) => execPhase(io, stack, phase, label, () => io.run(spec, timeoutMs), timeoutMs);
 }
 
+const zBuildConfig = z.object({
+  name: z.string(),
+  services: z.record(z.string(), z.object({
+    image: z.string().optional(),
+    build: z.unknown().optional(),
+    pull_policy: z.string().optional(),
+    scale: z.number().optional(),
+    deploy: z.object({ replicas: z.number().optional() }).nullish(),
+  })).default({}),
+});
+
+/** Downloads the images of these services. `gaveUp` is set when it ended for a reason that says nothing about whether they exist. */
+type ServiceDownload = (services: string[]) => Promise<{ result: ProcessOutcome; gaveUp: boolean }>;
+
+/**
+ * Stops a run before Docker changes anything when one of its services needs an image build. A service with `build:` needs
+ * none when its image is on the host or can be downloaded. The runs also pass `--no-build`, but Compose then notices a
+ * missing image only after it created the network and began to replace containers. When the check itself fails, the run goes on.
+ * Returns null when the run can go on.
+ */
+async function checkImageBuild(
+  io: ComposeFlowIO,
+  stack: string,
+  composePath: string,
+  inStack: StackProcess,
+  download: ServiceDownload,
+  { service, timeoutMs }: { service?: string; timeoutMs?: number } = {},
+): Promise<ComposeFlowOutcome | null> {
+  const isMissing = async (image: string): Promise<boolean> => {
+    const result = await io.runQuiet(inStack(['docker', 'image', 'inspect', '--', image]), PREPARE_TIMEOUT_MS);
+    return result.exitCode !== 0 && /no such image/i.test(result.stderr);
+  };
+  const refuse = (images: string[]): ComposeFlowOutcome => {
+    for (const image of images) io.log(`Image ${image} would have to be built.`);
+    io.log(IMAGE_BUILD_REFUSED, 'stderr');
+    return { kind: 'finished', phase: 'prepare', result: { exitCode: 1, timedOut: false } };
+  };
+  try {
+    const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json', ...(service ? [service] : [])]), PREPARE_TIMEOUT_MS);
+    if (config.exitCode !== 0) return null;
+    const { name: project, services } = zBuildConfig.parse(JSON.parse(config.stdout));
+
+    const mustBuild: string[] = [];
+    const toDownload: { name: string; image: string }[] = [];
+    for (const [name, { image, build, pull_policy, scale, deploy }] of Object.entries(services)) {
+      if (!build || (scale ?? deploy?.replicas) === 0) continue;
+      const imageName = image ?? `${project}-${name}`;
+      if (pull_policy !== 'build' && !(await isMissing(imageName))) continue;
+      if (image && pull_policy !== 'build' && pull_policy !== 'never') toDownload.push({ name, image });
+      else mustBuild.push(imageName);
+    }
+    if (mustBuild.length > 0) return refuse(mustBuild);
+    if (toDownload.length === 0) return null;
+
+    io.phase('pull', timeoutMs);
+    const { result, gaveUp } = await download(toDownload.map(({ name }) => name));
+    if (gaveUp) return { kind: 'finished', phase: 'pull', timeoutMs, result };
+
+    for (const { image } of toDownload) if (await isMissing(image)) mustBuild.push(image);
+    return mustBuild.length > 0 ? refuse(mustBuild) : null;
+  } catch {
+    // The error is left out because it can quote the config, which holds resolved secrets.
+    console.error(`Failed to look for images that ${stack} would have to build, so docker compose decides`);
+    return null;
+  }
+}
+
 async function runComposeControl(
   subcommand: 'start' | 'stop' | 'restart',
   request: Request,
@@ -236,16 +303,31 @@ async function runComposeControl(
     return Response.json(routeErrorBody('stack_not_found', { stack: parsed.stack }), { status: 404 });
   }
 
-  const cmdArgs = subcommand === 'start' ? ['up', '-d'] : [subcommand];
+  const cmdArgs = subcommand === 'start' ? ['up', '-d', '--no-build'] : [subcommand];
   if (parsed.scope === 'service') cmdArgs.push(parsed.service);
 
-  const spec = (await stackProcess(parsed.stack, stackDir, spawn))(['docker', 'compose', '-f', composePath, ...cmdArgs]);
+  const inStack = await stackProcess(parsed.stack, stackDir, spawn);
+  const spec = inStack(['docker', 'compose', '-f', composePath, ...cmdArgs]);
   return await respondToRun(
     request,
     registry,
     spawn,
     { action: subcommand, stack: parsed.stack },
-    singlePhaseFlow(parsed.stack, subcommand, `docker compose ${subcommand}`, spec, timeoutMs),
+    async (io) => {
+      let remainingMs = timeoutMs;
+      const download: ServiceDownload = async (services) => {
+        const startedAt = performance.now();
+        const pull = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'pull', '--', ...services]), timeoutMs);
+        // Whole seconds, because the message of a timeout names the limit in seconds.
+        remainingMs = Math.max(1000, timeoutMs - Math.ceil((performance.now() - startedAt) / 1000) * 1000);
+        for (const line of `${pull.stdout}\n${pull.stderr}`.split('\n')) if (line.trim()) io.log(line);
+        return { result: pull, gaveUp: pull.timedOut };
+      };
+      const refused = subcommand === 'start'
+        ? await checkImageBuild(io, parsed.stack, composePath, inStack, download, { timeoutMs, service: parsed.scope === 'service' ? parsed.service : undefined })
+        : null;
+      return refused ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, () => io.run(spec, remainingMs), remainingMs);
+    },
   );
 }
 
@@ -458,6 +540,13 @@ function succeeded(outcome: ComposeFlowOutcome): boolean {
   return outcome.kind === 'finished' && outcome.result.exitCode === 0 && !outcome.result.timedOut && !outcome.result.readError;
 }
 
+function downloadServices(io: ComposeFlowIO, composePath: string, inStack: StackProcess): ServiceDownload {
+  return async (services) => {
+    const result = await downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--', ...services]));
+    return { result, gaveUp: result.stuck === true };
+  };
+}
+
 /** The options of each `docker compose pull` to run, one after the other. */
 type Pulls = [string[], ...string[][]];
 
@@ -481,7 +570,7 @@ function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStac
 function upPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, options: string[] = []): Promise<ComposeFlowOutcome> {
   const up = async (upOptions: string[]) => {
     const progress = new ComposeProgress();
-    const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--remove-orphans', ...upOptions]), undefined, progress);
+    const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...upOptions]), undefined, progress);
     logProgress(io, progress);
     return outcome;
   };
@@ -582,6 +671,8 @@ export async function handleStackDeploy(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
+    const refused = await checkImageBuild(io, parsed.stack, composePath, inStack, downloadServices(io, composePath, inStack));
+    if (refused) return refused;
     const start = async () => {
       if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
       return await upPhase(io, parsed.stack, composePath, inStack, parsed.forceRecreate ? ['--force-recreate'] : []);
@@ -652,6 +743,8 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
+    const refused = await checkImageBuild(io, parsed.stack, composePath, inStack, downloadServices(io, composePath, inStack));
+    if (refused) return refused;
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 

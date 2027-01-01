@@ -64,7 +64,7 @@ function stuckMessage(image: string): string {
  * one. Some registries cannot continue a layer in the middle, so a try that is ended loses what it got. Each try therefore
  * gets twice the time of the one before, and the download is given up after about an hour.
  */
-export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
+export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome & { stuck?: true }> {
   let brokenInVain = 0;
   let hiddenLimitMs = STANDSTILL_MS;
   let hiddenSince: number | null = null;
@@ -115,7 +115,7 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
 
     const stuckImage = stuck ?? (broken && hiddenTooLong ? progress.waitingForData()?.image : undefined);
     logProgress(io, progress, stuckImage === undefined ? progress.error : stuckMessage(stuckImage));
-    return outcome;
+    return stuckImage === undefined ? outcome : { ...outcome, stuck: true };
   }
 }
 
