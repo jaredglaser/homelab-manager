@@ -26,7 +26,8 @@ export function cancelledDeployMessage(waitedFor?: ComposeWaitedFor): string {
   if (!waitedFor) return 'Cancelled. Your containers were not changed.';
   const { service, healthCheck } = waitedFor;
   const reason = healthCheck ? `while ${service} was waiting for its health check` : `while waiting for ${service} to finish`;
-  return `Cancelled ${reason}. Some containers may be off. Deploy again to finish.`;
+  const stillRunning = healthCheck ? '' : ' It is still running.';
+  return `Cancelled ${reason}.${stillRunning} Some containers may be off. Deploy again to finish.`;
 }
 
 /** One wording for every site that can find no keypair for a host: the keypair dialog and remove-and-re-add are the only fixes. */

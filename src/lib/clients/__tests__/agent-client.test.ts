@@ -1418,7 +1418,7 @@ describe('AgentClient', () => {
       startContainer: { reply: () => client.startContainer('abc'), limitMs: 60_000 },
       stopContainer: { reply: () => client.stopContainer('abc'), limitMs: 60_000 },
       restartContainer: { reply: () => client.restartContainer('abc'), limitMs: 60_000 },
-      cancel: { reply: () => client.cancel({ runId: 'run-1' }), limitMs: 60_000 },
+      cancel: { reply: () => client.cancel({ runId: 'run-1' }), limitMs: 10_000 },
       getStackInventory: { reply: () => client.getStackInventory(), limitMs: 5000 },
       getStackCompose: { reply: () => client.getStackCompose('plex'), limitMs: 5000 },
       health: { reply: () => client.health(), limitMs: 5000 },
@@ -1724,7 +1724,7 @@ describe('AgentClient following a streamed run', () => {
   it.each([
     [undefined, 'Cancelled. Your containers were not changed.'],
     [{ service: 'postgres', healthCheck: true }, 'Cancelled while postgres was waiting for its health check. Some containers may be off. Deploy again to finish.'],
-    [{ service: 'migrate', healthCheck: false }, 'Cancelled while waiting for migrate to finish. Some containers may be off. Deploy again to finish.'],
+    [{ service: 'migrate', healthCheck: false }, 'Cancelled while waiting for migrate to finish. It is still running. Some containers may be off. Deploy again to finish.'],
   ])('a cancelled deploy ends with what it waited for: %p', async (waitedFor, lastLine) => {
     answer(START, line('Image plex Pulling'), result({ status: 'cancelled', exitCode: 130, ...(waitedFor ? { waitedFor } : {}) }));
     expect(await client.deploy(payload)).toEqual({ success: false, cancelled: true, logs: `Image plex Pulling\n${lastLine}`, exitCode: 130 });

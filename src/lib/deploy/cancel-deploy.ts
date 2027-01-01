@@ -16,8 +16,13 @@ export async function cancelDeploy(deployId: number, deps: CancelDeployDeps): Pr
   const deploy = await deps.deployRepo.getById(deployId);
   // A waiting push loses its record when its deploy starts, because the deploy gets a new one.
   if (!deploy) throw refusal(PUSH_ALREADY_STARTED_MESSAGE);
+  if (deploy.status === 'cancelled') return;
   if (deploy.status !== 'queued') await cancelOnAgent(deploy, deps);
-  else if (!(await deps.deployRepo.cancelQueuedDeploy(deployId))) throw refusal(PUSH_ALREADY_STARTED_MESSAGE);
+  else if (!(await deps.deployRepo.cancelQueuedDeploy(deployId))) {
+    const now = await deps.deployRepo.getById(deployId);
+    if (now?.status === 'cancelled') return;
+    throw refusal(PUSH_ALREADY_STARTED_MESSAGE);
+  }
 
   await deps.deployRepo.notifyStackChange(deploy.stack, deploy.host).catch((err: unknown) => {
     console.error(`Failed to notify stack change after cancelling deploy ${deployId}:`, err);

@@ -562,14 +562,15 @@ async function findRunningContainers(io: ComposeFlowIO, stack: string, inStack: 
 }
 
 /**
- * `up` removes every container it replaces before it starts the first new one. So while it waits for a container to
+ * `up` removes every container it replaces, and stops those that `depends_on` with `restart: true` ties to a replaced one,
+ * before it starts the first new one. So while it waits for a container to
  * become healthy, others that ran before are off. This starts those.
  */
 async function startReplacedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, runningBefore: Set<string>): Promise<void> {
-  const created = await runCheck(io, stack, 'docker compose ps', inStack([
-    'docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--format', '{{.Name}} {{.Project}}/{{.Service}}',
+  const off = await runCheck(io, stack, 'docker compose ps', inStack([
+    'docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--status', 'exited', '--orphans=false', '--format', '{{.Name}} {{.Project}}/{{.Service}}',
   ]));
-  const toStart = (created ?? '').split('\n').map((line) => line.trim().split(' '))
+  const toStart = (off ?? '').split('\n').map((line) => line.trim().split(' '))
     .filter((entries) => entries.some((entry) => runningBefore.has(entry)))
     .map(([name]) => name);
   // One that shares the network of another starts only after that one, and Docker starts them in the order given.

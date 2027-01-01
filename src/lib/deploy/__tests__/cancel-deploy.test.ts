@@ -73,6 +73,19 @@ describe('cancelDeploy', () => {
     expect(notifyStackChange).toHaveBeenCalledWith('plex', 'nas01');
   });
 
+  it('counts a deploy that someone else cancelled as cancelled', async () => {
+    found = record('cancelled');
+    await cancelDeploy(7, deps());
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('counts a push that someone else cancels at the same moment as cancelled', async () => {
+    const { deployRepo, ...rest } = deps();
+    const getById = mock(() => Promise.resolve<DeployRecord | null>(record('cancelled'))).mockResolvedValueOnce(record('queued'));
+    await cancelDeploy(7, { ...rest, deployRepo: { ...deployRepo, getById, cancelQueuedDeploy: () => Promise.resolve(false) } });
+    expect(getById).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['its deploy is starting', 'its record is gone'])('says that a push no longer waits when %s', async (when) => {
     found = when === 'its record is gone' ? null : record('queued');
     stillWaiting = false;

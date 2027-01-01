@@ -39,6 +39,8 @@ import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_M
 
 /** For an agent older than 0.4.0, which answers only at the end: its 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
+/** Shorter than the silence after which a deploy counts as failed, so that the user can press Cancel again. */
+const CANCEL_TIMEOUT_MS = 10_000;
 
 const WHOLE_BODY = Number.POSITIVE_INFINITY;
 
@@ -165,7 +167,7 @@ export class AgentClient {
 
   /** Asking twice is harmless, and the agent names the run in the `start` event. */
   async cancel(request: AgentStackCancelRequest): Promise<AgentStackCancelResponse> {
-    return await this.postJson('/stacks/cancel', zAgentStackCancelResponse, request, { timeoutMs: this.controlTimeoutMs });
+    return await this.postJson('/stacks/cancel', zAgentStackCancelResponse, request, { timeoutMs: CANCEL_TIMEOUT_MS });
   }
 
   async restart(req: StackControlRequest): Promise<AgentDeployResponse> {

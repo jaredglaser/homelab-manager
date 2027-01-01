@@ -540,19 +540,6 @@ export class DeployPipeline {
     return { envContent: env.content, envFileCheck: { sentHashes, hasValues: env.hasValues } };
   }
 
-  private async dispatch(
-    host: ManagedHost,
-    request: DeployRequest,
-    env: ResolvedEnv,
-    deployId: number,
-  ): Promise<PipelineResult> {
-    try {
-      return await this.runOnAgent(host, request, env, deployId);
-    } finally {
-      runningDeploys.end(deployId);
-    }
-  }
-
   private followRun(request: DeployRequest, deployId: number): ComposeRunListener {
     return (event) => {
       if (!runningDeploys.follow(deployId, event)) return;
@@ -563,7 +550,7 @@ export class DeployPipeline {
     };
   }
 
-  private async runOnAgent(
+  private async dispatch(
     host: ManagedHost,
     request: DeployRequest,
     env: ResolvedEnv,
@@ -606,6 +593,8 @@ export class DeployPipeline {
       console.error(`Deploy dispatch failed for stack "${request.stack}" on host "${host.name}":`, err);
       await this.finishFailed(request, deployId, errorMsg);
       return { status: 'failed', logs: errorMsg, deployId };
+    } finally {
+      runningDeploys.end(deployId);
     }
 
     // Record result outside try: a DB failure here must not be misattributed to the agent
