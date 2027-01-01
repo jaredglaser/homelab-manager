@@ -10,7 +10,12 @@ const zImageUpdateChangedEvent = z.object({
 
 export type ImageUpdateChangedEvent = z.infer<typeof zImageUpdateChangedEvent>;
 
-type ImageUpdateChangedCallback = (event: ImageUpdateChangedEvent) => void;
+export type ImageUpdateBroadcastEvent =
+  | ({ type: 'updates_changed' } & ImageUpdateChangedEvent)
+  /** The page or the server was away for a while, so verdicts may have changed without an updates_changed. */
+  | { type: 'updates_missed' };
+
+type ImageUpdateCallback = (event: ImageUpdateBroadcastEvent) => void;
 
 const SERVICE_NAME = 'ImageUpdateBroadcastService';
 const CHANNEL = 'image_update_change';
@@ -28,10 +33,11 @@ export interface ImageUpdateBroadcastServiceDeps {
 /**
  * Sends changed update verdicts to every subscriber through Postgres NOTIFY. The production build puts server
  * functions and the `/api/mux` route in separate bundles, each with its own copy of this module, so a callback
- * list alone would never reach the pages.
+ * list alone would never reach the pages. Each new subscriber, and after each (re)LISTEN every subscriber, gets
+ * 'updates_missed', because NOTIFY does not repeat what was sent before.
  */
 export class ImageUpdateBroadcastService {
-  private readonly subscribers = new Set<ImageUpdateChangedCallback>();
+  private readonly subscribers = new Set<ImageUpdateCallback>();
   private listening: AbortController | null = null;
   private readonly connect: () => Promise<ListenerConnection>;
   private readonly notify: (channel: string, payloads: string[]) => Promise<void>;
@@ -41,9 +47,10 @@ export class ImageUpdateBroadcastService {
     this.notify = deps.notify ?? defaultNotify;
   }
 
-  subscribe(callback: ImageUpdateChangedCallback): () => void {
+  subscribe(callback: ImageUpdateCallback): () => void {
     this.subscribers.add(callback);
     if (this.listening === null) this.startListening();
+    else this.send(callback, { type: 'updates_missed' });
 
     return () => {
       this.subscribers.delete(callback);
@@ -73,7 +80,7 @@ export class ImageUpdateBroadcastService {
       channels: [CHANNEL],
       connect: this.connect,
       onNotification: (_channel, payload) => this.deliver(payload),
-      onListening: () => undefined,
+      onListening: () => this.broadcast({ type: 'updates_missed' }),
       signal: this.listening.signal,
     });
   }
@@ -91,12 +98,18 @@ export class ImageUpdateBroadcastService {
       console.error(`[${SERVICE_NAME}] Malformed ${CHANNEL} payload, skipping:`, payload, err);
       return;
     }
-    for (const callback of [...this.subscribers]) {
-      try {
-        callback(event);
-      } catch (err) {
-        console.error(`[${SERVICE_NAME}] Subscriber callback failed:`, err);
-      }
+    this.broadcast({ type: 'updates_changed', ...event });
+  }
+
+  private broadcast(event: ImageUpdateBroadcastEvent): void {
+    for (const callback of [...this.subscribers]) this.send(callback, event);
+  }
+
+  private send(callback: ImageUpdateCallback, event: ImageUpdateBroadcastEvent): void {
+    try {
+      callback(event);
+    } catch (err) {
+      console.error(`[${SERVICE_NAME}] Subscriber callback failed:`, err);
     }
   }
 }
