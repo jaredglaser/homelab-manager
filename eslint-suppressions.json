@@ -37,17 +37,14 @@
     "@typescript-eslint/await-thenable": {
       "count": 5
     },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 8
-    },
     "@typescript-eslint/no-explicit-any": {
-      "count": 39
+      "count": 28
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 17
+      "count": 15
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 39
+      "count": 28
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 3

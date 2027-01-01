@@ -218,7 +218,22 @@ A separate Bun package that runs as a sidecar container alongside each managed D
 
 **Streamed compose output:** the six compose POST routes (`deploy`, `update`, `teardown`, `restart`, `start`, `stop`) answer with JSON unless the request's `Accept` header lists `text/event-stream`. Then, once the request is validated and its files are written, the agent opens an SSE stream of named events: `start` (run id, action, stack), `phase` (`prepare`, `pull`, `up`, `down`, `restart`, `start` or `stop`, with its timeout except for `prepare`, which runs several processes), `line` (one output line from stdout or stderr, cut at 4096 characters), and a final `result` (status, exit code, timeout and failed phase, plus how many lines past the 8 MiB per-run cap, charged per serialized frame, were dropped and, only when some were, a `tail` of the newest dropped lines, at most 100 and 32 KiB serialized, so the end of the output is not lost). Each frame after `start` carries a `seq` that rises by one. The schemas are in [`agent/src/types/protocol.ts`](../agent/src/types/protocol.ts). The run is owned by an in-memory registry ([`agent/src/lib/compose-run.ts`](../agent/src/lib/compose-run.ts)), not by the request: a client that disconnects leaves compose running, and finished runs keep their result and last lines for 10 minutes (20 runs at most). Validation, size, path and file-write errors stay JSON with the same statuses as before.
 
-**Socket proxy setup:** Each Docker host needs a Docker socket proxy. We recommend [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) with `CONTAINERS=1`, `IMAGES=1`, `NETWORKS=1`, `VOLUMES=1`, `POST=1` permissions, but any compatible proxy will work. `ALLOW_LOGS=1` is required for container log streaming; without it the proxy returns 403 on `/containers/{id}/logs`.
+**Socket proxy:** the agent reaches Docker through a proxy that lets only some requests through. The compose file from the **Add Docker host** dialog uses [linuxserver/socket-proxy](https://github.com/linuxserver/docker-socket-proxy) with the settings below. Another proxy works too if it allows the same requests.
+
+| Setting | What the app needs it for |
+|---|---|
+| `CONTAINERS: 1` | Listing containers, and their state and stats |
+| `POST: 1` | Every change, such as deploying a stack or downloading an image |
+| `ALLOW_START: 1`, `ALLOW_STOP: 1`, `ALLOW_RESTARTS: 1` | Starting, stopping and restarting containers |
+| `IMAGES: 1` | Downloading images and checking which version is on the host |
+| `NETWORKS: 1`, `VOLUMES: 1` | Creating and removing the networks and volumes of a stack |
+| `ALLOW_ARCHIVE: 1` | Deploying a stack with secrets or configs that don't come from a file |
+| `ALLOW_LOGS: 1` | Showing container logs |
+| `EXEC: 1` | The terminal |
+| `EVENTS: 1` | Showing changes to containers as they happen |
+| `VERSION: 1` | Checking that Docker answers, and which version it is |
+| `INFO: 1` | Deploying a stack with an external network |
+| `TIMEOUT_CLIENT: 0`, `TIMEOUT_SERVER: 0` | Keeping a terminal open while nobody types in it. By default the proxy closes it after 10 minutes |
 
 ### Agent TLS
 

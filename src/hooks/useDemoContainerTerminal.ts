@@ -12,6 +12,7 @@ interface UseContainerTerminalOptions {
 interface UseContainerTerminalResult {
   isConnected: boolean;
   error: Error | null;
+  canReconnect: boolean;
   resolvedShell?: string;
   sessionEnded: boolean;
   reconnect: () => void;
@@ -69,6 +70,7 @@ export function useContainerTerminal({
   return {
     isConnected: true,
     error: null,
+    canReconnect: true,
     resolvedShell: 'demo',
     sessionEnded: false,
     reconnect: () => {},
