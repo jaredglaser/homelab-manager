@@ -7,9 +7,10 @@ const later: Milestone = { number: 3, title: 'Import', state: 'open' };
 
 function pr(number: number, milestone: Milestone | null, ref = 'some-branch'): PullRequest {
   const repo = { full_name: 'o/r' };
-  return { number, milestone, head: { ref, sha: `sha${number}`, repo }, base: { repo } };
+  return { number, milestone, user: { login: 'someone' }, head: { ref, sha: `sha${number}`, repo }, base: { repo } };
 }
 const releasePr = pr(90, null, 'release-please--branches--main');
+const dependabotPr = { ...pr(80, null, 'dependabot/npm/x'), user: { login: 'dependabot[bot]' } };
 
 test('the current release is the open milestone created first, in any order', () => {
   expect(currentMilestone([later, current])).toBe(current);
@@ -25,10 +26,14 @@ test.each<[string, PullRequest, PullRequest[], Milestone | null, string]>([
   ['closed milestone', pr(1, released), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
   ['none open', pr(1, null), [], null, 'failure: Create a milestone for the next release and put this PR in it.'],
   ['release PR waits', releasePr, [pr(1, current), pr(2, later), pr(3, current)], current, 'pending: Merge these first, or move them to the next milestone: #1, #3'],
-  ['release PR ready', releasePr, [pr(2, later), pr(3, null)], current, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
-  ['release PR in the milestone itself', { ...releasePr, milestone: current }, [], current, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
+  ['release PR ready', releasePr, [pr(2, later), pr(3, null)], current, 'success: No PR is missing. Do the release checks, then merge.'],
+  ['release PR in the milestone itself', { ...releasePr, milestone: current }, [], current, 'success: No PR is missing. Do the release checks, then merge.'],
   ['a fork cannot pass as the release PR', { ...releasePr, head: { ...releasePr.head, repo: { full_name: 'fork/r' } } }, [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
-  ['release PR, none open', releasePr, [pr(3, null)], null, 'success: No PR is missing. Do the checks in the milestone, then merge.'],
+  ['Dependabot', dependabotPr, [], current, 'success: Dependency updates need no milestone.'],
+  ['Dependabot, in a later release', { ...dependabotPr, milestone: later }, [], current, 'success: Dependency updates need no milestone.'],
+  ['a branch named like one of Dependabot is not enough', pr(1, null, 'dependabot/npm/x'), [], current, 'failure: Put this PR in an open milestone. The current one is "Deploys".'],
+  ['release PR does not wait for Dependabot', releasePr, [{ ...dependabotPr, milestone: current }], current, 'success: No PR is missing. Do the release checks, then merge.'],
+  ['release PR, none open', releasePr, [pr(3, null)], null, 'success: No PR is missing. Do the release checks, then merge.'],
 ])('%s', (_name, subject, others, milestone, expected) => {
   const { state, description } = statusOf(subject, [subject, ...others], milestone);
   expect(`${state}: ${description}`).toBe(expected);

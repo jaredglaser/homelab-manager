@@ -23,7 +23,8 @@
 - CI keeps one Version impact comment per PR (`.github/workflows/pr-version-impact.yml`) showing the bump release-please will apply, and the PR Title Lint check in the same workflow blocks merge when the title does not parse or uses a non-standard type.
 
 **Release plan:**
-- Give every PR a GitHub milestone when you open it: the one after the current release, unless the maintainer names one. Ask him if there is none. Each milestone is one release, and the open one created first is the current release. The `Release plan` status (`.github/workflows/release-plan.yml`) holds a PR of a later release, and holds the release PR until the current milestone has no open PR.
+- Each GitHub milestone is one release, and the open one created first is the current release. Give every PR you open the milestone after the current one, unless the maintainer names another. Ask him if there is none.
+- The `Release plan` status (`.github/workflows/release-plan.yml`) holds PRs of later releases, and holds the release PR until the current milestone has no open PR. Dependabot PRs are not part of the plan.
 
 **PR stacks:**
 - Work through stacked PRs linearly (main→PR1→PR2→PR3→…); never skip steps when rebasing; propagate lower-stack changes upward.

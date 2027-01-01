@@ -59,12 +59,17 @@ A PR is approval-ready only when every acceptance criterion has a recorded resul
 - Propose a merge order, grouped by release, and flag anything to defer or close.
 
 ### Releases
-Work is planned into releases, so that they are frequent and each has a purpose. The maintainer decides when to release.
-- **One GitHub milestone per release is the list.** The orchestrator creates it, and the maintainer can change it. Its title is the theme, without a version, because release-please picks that. Its description holds the checks before the release (at least an update from the last release), and what users must do, such as use a changed compose file of the app or the agent. Do not keep a second list of its PRs.
-- **The open milestone that was created first is the current release.** A PR gets its milestone when its work starts. Give every open PR without one a milestone, Dependabot's included. Only the release PR stays without.
-- **Optional work never holds a release up.** What is not ready when the rest has merged moves to the next milestone. An urgent fix goes into the current one. If it cannot wait for the rest, move the rest to the next one.
-- **The release point is when the current milestone has no open PR.** Until the release is out, ask the maintainer to merge nothing else, Dependabot PRs included. Run the checks, and fix what fails in a PR of the current milestone. Then tell the maintainer that the release PR can be merged, and give him the finished text for the release page about what users must do. GitHub fills that page from PR titles only.
-- **PRs of a later release wait** until the current one is published. Close its milestone then, which makes the next one current. A milestone with only `ci` or `docs` PRs gets no release PR, so move its PRs to the next one and close it.
+The maintainer decides when to release. The plan is one GitHub milestone per release.
+- **The open milestone that was created first is the current release.** Its title is the theme, without a version, because release-please picks that.
+- **Its description** holds what users must do when they update, and any check that only this release needs. Do not keep a second list of its PRs.
+- **Every PR gets a milestone when its work starts**, except the release PR. Dependabot PRs need none. They can be merged any time, except between the final checks and the release.
+- **Optional work never holds a release up.** Move what is not ready to the next milestone. An urgent fix goes into the current one.
+- **The release point** is when the current milestone has no open PR:
+  1. Ask the maintainer to merge nothing until the release is out.
+  2. Do the [release checks](release-checks.md), and fix what fails in a PR of the current milestone.
+  3. Tell the maintainer that the release PR can be merged. Give him the text about what users must do, because GitHub fills the release page from PR titles only.
+  4. When the release is out, do the checks after the release and close the milestone. The next one is then current.
+- **Only `ci` or `docs` PRs in a milestone** make no release PR. Move them to the next one and close it.
 - The `Release plan` status on each PR checks this, and its text says what to do (`scripts/release-plan.ts`).
 
 ## 2. Acceptance criteria (before any agent starts)

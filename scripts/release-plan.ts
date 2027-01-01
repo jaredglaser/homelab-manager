@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Sets the "Release plan" status on open PRs. Each milestone is one release. The open one that was
 // created first is the current release. Only its PRs may merge, and the release PR waits for all of them.
+// Dependabot's PRs are not part of the plan. They may merge at any time.
 //
 // Usage: bun scripts/release-plan.ts             (needs GH_TOKEN and GITHUB_REPOSITORY. With CHANGED_PR it
 //                                                 looks at that PR and the release PR only)
@@ -16,6 +17,7 @@ export interface Milestone {
 
 export interface PullRequest {
   number: number;
+  user: { login: string } | null;
   head: { ref: string; sha: string; repo: { full_name: string } | null };
   base: { repo: { full_name: string } };
   milestone: Milestone | null;
@@ -38,14 +40,20 @@ function isReleasePr(pr: PullRequest): boolean {
   return !fromFork && pr.head.ref.startsWith('release-please--');
 }
 
+function isFromDependabot(pr: PullRequest): boolean {
+  return pr.user?.login === 'dependabot[bot]';
+}
+
 export function statusOf(pr: PullRequest, prs: PullRequest[], current: Milestone | null): Status {
+  if (isFromDependabot(pr)) return { state: 'success', description: 'Dependency updates need no milestone.' };
   if (isReleasePr(pr)) {
-    const missing = prs.filter((p) => !isReleasePr(p) && current && p.milestone?.number === current.number);
+    const planned = prs.filter((p) => !isReleasePr(p) && !isFromDependabot(p));
+    const missing = planned.filter((p) => current && p.milestone?.number === current.number);
     if (missing.length > 0) {
       const list = missing.map((p) => `#${p.number}`).join(', ');
       return { state: 'pending', description: `Merge these first, or move them to the next milestone: ${list}` };
     }
-    return { state: 'success', description: 'No PR is missing. Do the checks in the milestone, then merge.' };
+    return { state: 'success', description: 'No PR is missing. Do the release checks, then merge.' };
   }
   if (!current) return { state: 'failure', description: 'Create a milestone for the next release and put this PR in it.' };
   if (pr.milestone?.state !== 'open') {
