@@ -56,6 +56,23 @@ describe('useKeyboardAttribute', () => {
     scrollTo.mockRestore();
   });
 
+  it('undoes a push that comes while the keyboard is open, except on a zoomed page', () => {
+    const scrollTo = spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    install({ touch: true });
+    const pushes = (size = {}) => {
+      resize(size);
+      scrollTo.mockClear();
+      viewport.dispatchEvent(new Event('scroll'));
+      return scrollTo.mock.calls.length;
+    };
+    expect(pushes()).toBe(0);
+    field.focus();
+    expect(pushes({ height: 460 })).toBe(1);
+    expect(pushes({ width: 312, height: 368, scale: 1.25 })).toBe(0);
+    expect(pushes({ width: 390, height: 800, scale: 1 })).toBe(0);
+    scrollTo.mockRestore();
+  });
+
   it('sees the keyboard when the browser zooms in on the field', () => {
     install({ touch: true });
     field.focus();

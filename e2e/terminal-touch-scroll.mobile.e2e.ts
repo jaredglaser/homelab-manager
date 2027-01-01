@@ -7,6 +7,19 @@ const container = DOCKER_ENTITIES.find((entity) => entity.containerName === 'ngi
 if (!container) throw new Error('nginx-proxy is not a mock container');
 const TOPIC = logsTopic(container.host, container.containerId);
 
+const IPHONE = { width: 402, height: 752 };
+const KEYBOARD = 330;
+
+/** Opens or closes a keyboard as on an iPhone, which lays it over the page and only makes `visualViewport` lower. */
+async function setKeyboard(page: Page, open: boolean): Promise<void> {
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport;
+    if (!viewport) throw new Error('this browser has no visualViewport');
+    Object.defineProperty(viewport, 'height', { configurable: true, get: () => window.innerHeight - height });
+    viewport.dispatchEvent(new Event('resize'));
+  }, open ? KEYBOARD : 0);
+}
+
 /** The number of lines after which each new line drops the oldest one. */
 const FULL_LOG = 2300;
 
@@ -145,6 +158,56 @@ test('a swipe scrolls the terminal back, and typing returns to the prompt', asyn
   await page.touchscreen.tap(x, y);
   await page.keyboard.type('ls');
   await expect(rows.filter({ hasText: '$ ls' })).toBeVisible();
+});
+
+test('the prompt stays right above an iPhone keyboard', async ({ page }) => {
+  await page.setViewportSize(IPHONE);
+  const send: ((text: string) => void)[] = [];
+  const output = (name: string) => Array.from({ length: 100 }, (_, i) => `${name} ${i}\r\n`).join('') + '$ ';
+  await page.routeWebSocket(/\/api\/docker-exec\//, (socket) => {
+    send.push((text) => { socket.send(Buffer.from(text)); });
+    socket.send(Buffer.from(output('row')));
+    socket.onMessage((text) => {
+      if (!String(text).startsWith('{')) socket.send(Buffer.from(String(text)));
+    });
+  });
+  const { dialog, rows } = await openTab(page, 'Terminal');
+  const prompt = rows.filter({ hasText: '$' });
+  const expectPromptAbove = (bottom: number) => expect(async () => {
+    const box = await prompt.boundingBox();
+    const gap = box ? bottom - box.y - box.height : NaN;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(25);
+  }).toPass({ timeout: 5000 });
+  const aboveKeyboard = IPHONE.height - KEYBOARD;
+  await expectPromptAbove(IPHONE.height);
+
+  await dialog.locator('.xterm-screen').filter({ visible: true }).tap();
+  await setKeyboard(page, true);
+  await expectPromptAbove(aboveKeyboard);
+  await expect(dialog.getByRole('button', { name: 'Close modal' })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type('ls');
+  await expect(prompt).toHaveText('$ ls');
+  await expectPromptAbove(aboveKeyboard);
+  send.at(-1)?.('\r\n' + output('file'));
+  await expect(rows.filter({ hasText: 'file 99' })).toBeVisible();
+  await expectPromptAbove(aboveKeyboard);
+
+  const finger = await newFinger(page);
+  await finger.press(200, 150);
+  await finger.moveBy(200);
+  await finger.release();
+  await expect(prompt).toHaveCount(0);
+  await expect(async () => {
+    await finger.press(200, 400);
+    await finger.moveBy(-300);
+    await finger.release();
+    await expect(prompt).toBeVisible({ timeout: 200 });
+  }).toPass();
+  await expectPromptAbove(aboveKeyboard);
+
+  await setKeyboard(page, false);
+  await expectPromptAbove(IPHONE.height);
 });
 
 test('the newest line of a log is on the screen with the phone held sideways', async ({ page }) => {
