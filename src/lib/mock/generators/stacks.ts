@@ -29,6 +29,7 @@ function toStackContainer(container: DockerInventorySnapshotContainer): StackCon
     service: toService(container.serviceKey),
     ports: container.ports,
     mounts: container.mounts,
+    imageDigest: container.imageDigest,
   };
 }
 

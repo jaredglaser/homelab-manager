@@ -81,8 +81,8 @@ mockModule<typeof import('@/lib/constants/demo')>('@/lib/constants/demo', (real)
 const { default: StackContainersPanel } = await import('@/components/stacks/StackContainersPanel');
 
 const mockContainers: StackContainer[] = [
-  { id: 'abc123', name: 'plex-web-1', status: 'running', image: 'plexinc/pms-docker', service: 'web', ports: [], mounts: [] },
-  { id: 'def456', name: 'plex-db-1', status: 'exited', image: 'postgres:16', service: 'db', ports: [], mounts: [] },
+  { id: 'abc123', name: 'plex-web-1', status: 'running', image: 'plexinc/pms-docker', imageDigest: null, service: 'web', ports: [], mounts: [] },
+  { id: 'def456', name: 'plex-db-1', status: 'exited', image: 'postgres:16', imageDigest: null, service: 'db', ports: [], mounts: [] },
 ];
 
 const mockOnRecreate = mock(() => {});
@@ -314,7 +314,7 @@ describe('StackContainersPanel', () => {
 
   it('hides per-service control buttons when service is null', () => {
     const containersWithNullService: StackContainer[] = [
-      { id: 'xyz789', name: 'orphan-1', status: 'running', image: 'alpine', service: null, ports: [], mounts: [] },
+      { id: 'xyz789', name: 'orphan-1', status: 'running', image: 'alpine', imageDigest: null, service: null, ports: [], mounts: [] },
     ];
     renderPanel({ ...defaultProps, containers: containersWithNullService });
     expect(screen.queryByRole('button', { name: /^start orphan/i })).toBeNull();
@@ -387,6 +387,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: [
           { containerPort: 80, protocol: 'tcp', hostIp: '0.0.0.0', hostPort: 8080 },
@@ -411,6 +412,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: [],
         mounts: [
@@ -433,6 +435,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: [],
         mounts: [
@@ -452,6 +455,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: [],
         mounts: [{ type: 'bind', source: '/home/user/media', destination: '/media', rw: true }],
@@ -469,6 +473,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: [],
         mounts: [{ type: 'bind', source: '/home/user/media', destination: '/media', rw: true }],
@@ -492,6 +497,7 @@ describe('StackContainersPanel', () => {
         name: 'plex-web-1',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'web',
         ports: manyPorts,
         mounts: [],

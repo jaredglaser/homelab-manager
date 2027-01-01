@@ -68,7 +68,7 @@ export async function checkAndPersistImage(
       updateAvailable: summary.updateAvailable,
       sourceRepo: summary.sourceRepo,
       etag,
-      manifestDigest: digest,
+      manifestDigest: group.imageDigest ?? digest,
       checkedAt: now,
     });
   }
