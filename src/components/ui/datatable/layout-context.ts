@@ -6,6 +6,8 @@ export interface DataTableLayout {
   groupVisibility: ColumnVisibilityState;
   /** Whether the metric columns are wide enough for a sparkline beside the number. */
   sparklinesFit: boolean;
+  /** The element that scrolls the rows. A nested table has no scrollbar of its own, so it moves with the outer table's. */
+  scroller: HTMLElement | null;
 }
 
 /** The layout of the DataTable around a component, or null outside any table. */

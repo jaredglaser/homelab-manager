@@ -1,6 +1,5 @@
 import type { Page } from '@playwright/test';
-import { generateDockerInventorySnapshot } from '@/lib/mock/generators/docker';
-import { test, expect } from './fixtures';
+import { test, expect, showContainers } from './fixtures';
 
 // Shows scrollbars, which headless Chromium hides. The vertical scrollbar of a table takes 15 px from the tables nested in it, and that must not move their columns.
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
@@ -119,13 +118,8 @@ for (const width of [390, 1280, 1435]) {
     await page.goto('/docker');
     await expect(row(page, /nginx-proxy/)).toBeVisible();
 
-    const [first] = generateDockerInventorySnapshot(new Date());
-    const containers = Array.from({ length: 200 }, (_, i) => ({ ...first, containerId: `many-${i}`, name: `many-${i}`, serviceKey: `many-${i}` }));
-    await page.evaluate((payload) => {
-      const { __mockMux } = window as unknown as { __mockMux: { emit: (topic: string, kind: string, payload: unknown) => void } };
-      __mockMux.emit('inventory', 'data', payload);
-    }, { type: 'init', containers });
-    await expect(row(page, /many-0/)).toBeVisible();
+    await showContainers(page, { '192.168.1.10': 200 });
+    await expect(row(page, /many-000/)).toBeVisible();
 
     await expectRowsUnder(page, width < 1024 ? ['CPU', 'RAM'] : DOCKER_HEADINGS);
   });
