@@ -14,5 +14,8 @@ export const BREAKPOINTS = {
 /** Below this, layouts switch to their single-column touch variants (Tailwind `lg:`). */
 export const MOBILE_BREAKPOINT = BREAKPOINTS.lg;
 
-/** Below this, the header collapses its tab bar into the drawer (Tailwind `md:`). */
-export const NAV_BREAKPOINT = BREAKPOINTS.md;
+/**
+ * Below this, the header collapses its tab bar into the drawer. The tabs need 864 px once someone is
+ * signed in, so at Tailwind's `md` the last header button would end outside the screen.
+ */
+export const NAV_BREAKPOINT = 896;
