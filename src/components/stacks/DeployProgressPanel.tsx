@@ -1,5 +1,6 @@
 import type { ComposeContainerProgress, ComposeImageProgress } from '@homelab-manager/agent/types/protocol';
 import { Progress } from '@/components/ui/progress';
+import { Spinner } from '@/components/ui/spinner';
 import { useDeployProgress } from '@/hooks/useDeployProgress';
 import {
   containerProgressText,
@@ -13,20 +14,25 @@ import {
 import { cn } from '@/lib/utils/cn';
 import type { DeployAction } from '@/types/stacks';
 
-const CONTAINER_DOT: Record<ComposeContainerProgress['state'], string> = {
+const CONTAINER_MARK: Record<ComposeContainerProgress['state'], 'spinner' | `bg-${string}`> = {
   not_started: 'bg-border',
-  replacing: 'bg-primary',
-  starting: 'bg-primary',
+  replacing: 'spinner',
+  starting: 'spinner',
   waiting_healthy: 'bg-primary',
   waiting_finished: 'bg-primary',
   started: 'bg-success',
   running: 'bg-success',
   healthy: 'bg-success',
   finished: 'bg-success',
-  removing: 'bg-primary',
+  removing: 'spinner',
   removed: 'bg-border',
   failed: 'bg-destructive',
 };
+
+/** Hidden from screen readers, because the text beside it says what is going on. */
+function BusySpinner() {
+  return <Spinner aria-hidden className="size-3 shrink-0 motion-reduce:animate-none" />;
+}
 
 function placeInList({ state, bytes }: ComposeImageProgress): number {
   if (state === 'downloaded') return 2;
@@ -71,7 +77,10 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
           <span className="min-w-[15ch] text-right tabular-nums">{imageProgressText(image)}</span>
         </span>
       ) : (
-        <span className={cn('tabular-nums max-sm:text-right', image.state === 'failed' && 'text-destructive')}>{imageProgressText(image)}</span>
+        <span className={cn('flex items-center gap-1.5 tabular-nums max-sm:justify-end', image.state === 'failed' && 'text-destructive')}>
+          {(image.state === 'downloading' || image.state === 'hidden' || image.state === 'unpacking') && <BusySpinner />}
+          {imageProgressText(image)}
+        </span>
       )}
       {note && <span className={cn('max-sm:col-span-full', still && 'text-warning')}>{note}</span>}
     </li>
@@ -79,9 +88,10 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
 }
 
 function ContainerRow({ container }: Readonly<{ container: ComposeContainerProgress }>) {
+  const mark = CONTAINER_MARK[container.state];
   return (
-    <li className="flex items-baseline gap-x-3">
-      <span aria-hidden className={cn('size-2 shrink-0 rounded-full', CONTAINER_DOT[container.state])} />
+    <li className="flex items-center gap-x-2.5">
+      {mark === 'spinner' ? <BusySpinner /> : <span aria-hidden className={cn('mx-0.5 size-2 shrink-0 rounded-full', mark)} />}
       <code className="font-mono text-xs wrap-anywhere">{container.name}</code>
       <span className="text-xs tabular-nums text-muted-foreground">{containerProgressText(container)}</span>
     </li>
