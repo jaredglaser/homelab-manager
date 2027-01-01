@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'bun:test';
 import {
+  CANCEL_BLOCKED_MESSAGES,
+  CANCEL_FAILED_MESSAGE,
+  DEPLOY_ALREADY_ENDED_MESSAGE,
   hostNotAnsweringMessage,
   missingAgentKeypairError,
   missingAgentKeypairMessage,
+  PUSH_ALREADY_STARTED_MESSAGE,
   UNREADABLE_AGENT_ACTION_REPLY_MESSAGE,
   UNREADABLE_AGENT_REPLY_MESSAGE,
 } from '../agent-messages';
@@ -41,5 +45,18 @@ describe('a reply the dashboard could not read', () => {
     expect(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE).toBe(
       'The agent sent a reply the dashboard could not read, so the action may or may not have run. Check the container or stack before trying again. If this keeps happening, check on the Hosts page that the agent is up to date.',
     );
+  });
+});
+
+describe('cancelling a deploy', () => {
+  it('says why it is not possible now, or came too late', () => {
+    expect(CANCEL_BLOCKED_MESSAGES).toEqual({
+      starting: 'Containers are being started. Wait a moment, then try again.',
+      replacing: 'A container is being replaced. Stopping now could leave it off.',
+      must_finish: 'The deploy waits for a container that runs once, such as a migration. To end the deploy, stop that container on the Containers tab.',
+    });
+    expect(DEPLOY_ALREADY_ENDED_MESSAGE).toBe('Too late to cancel, this deploy has already finished.');
+    expect(PUSH_ALREADY_STARTED_MESSAGE).toBe('Too late to cancel, this push no longer waits.');
+    expect(CANCEL_FAILED_MESSAGE).toBe('The deploy could not be cancelled. Try again.');
   });
 });

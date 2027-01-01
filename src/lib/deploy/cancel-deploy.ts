@@ -2,7 +2,7 @@ import type { AgentClient } from '@/lib/clients/agent-client';
 import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { RunningDeploys } from '@/lib/deploy/running-deploys';
 import type { DeployRecord } from '@/lib/deploy/types';
-import { DEPLOY_ALREADY_ENDED_MESSAGE, PUSH_ALREADY_STARTED_MESSAGE, REPLACING_CONTAINER_MESSAGE } from '@/lib/errors/agent-messages';
+import { DEPLOY_ALREADY_ENDED_MESSAGE, CANCEL_BLOCKED_MESSAGES, PUSH_ALREADY_STARTED_MESSAGE } from '@/lib/errors/agent-messages';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
 export interface CancelDeployDeps {
@@ -34,8 +34,8 @@ async function cancelOnAgent({ id, host }: DeployRecord, { runningDeploys, agent
   if (!runId) throw refusal(DEPLOY_ALREADY_ENDED_MESSAGE);
 
   const { outcome } = await (await agentFor(host)).cancel({ runId });
-  if (outcome === 'blocked') throw refusal(REPLACING_CONTAINER_MESSAGE);
   if (outcome === 'ended') throw refusal(DEPLOY_ALREADY_ENDED_MESSAGE);
+  if (outcome !== 'cancelling') throw refusal(CANCEL_BLOCKED_MESSAGES[outcome]);
   runningDeploys.markCancelling(id);
 }
 

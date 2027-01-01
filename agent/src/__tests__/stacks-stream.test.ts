@@ -42,7 +42,7 @@ type SpawnArg = Parameters<typeof handleStackDeploy>[2];
 function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: UpdateReads = {}) {
   const s = spawn as unknown as SpawnArg;
   switch (route) {
-    case 'deploy': return handleStackDeploy(request, DIR, withStartChecks(spawn, { download: true }) as unknown as SpawnArg, registry);
+    case 'deploy': return handleStackDeploy(request, DIR, withStartChecks(spawn, { download: true, services: reads.services }) as unknown as SpawnArg, registry);
     case 'update': return handleStackUpdate(request, DIR, withUpdateReads(spawn, reads) as unknown as SpawnArg, registry);
     case 'teardown': return handleStackTeardown(request, DIR, s, registry);
     case 'restart': return handleStackRestart(request, DIR, s, timeoutMs, registry);
@@ -289,10 +289,10 @@ describe('SSE mode', () => {
   test('deploy sends start, phase, line and result frames in that order', async () => {
     const { frames } = await stream('deploy', () => finishedProcess({ stdout: ['Container app Started\n'] }));
     expect(frames).toEqual([
-      { event: 'start', data: { v: 1, runId: expect.any(String), action: 'deploy', stack: 'app' } },
+      { event: 'start', data: { v: 1, runId: expect.any(String), action: 'deploy', stack: 'app', progress: true } },
       { event: 'cancel', data: { seq: 1, state: 'possible' } },
       { event: 'phase', data: { seq: 2, phase: 'pull' } },
-      { event: 'cancel', data: { seq: 3, state: 'blocked' } },
+      { event: 'cancel', data: { seq: 3, state: 'starting' } },
       { event: 'phase', data: { seq: 4, phase: 'up' } },
       { event: 'line', data: { seq: 5, stream: 'stdout', text: 'Container app Started' } },
       {
@@ -396,6 +396,18 @@ describe('SSE mode', () => {
     expect(isAgentRouteFailureCode('compose_spawn_failed')).toBe(true);
   });
 
+  for (const route of ['deploy', 'update'] as const) {
+    test(`${route} names the services before Compose gets to them, without their secrets`, async () => {
+      const { frames } = await stream(route, () => finishedProcess(), {
+        reads: { services: { web: { image: 'nginx', environment: { TOKEN: 'hunter2' } } } },
+      });
+      expect(frames.find((f) => f.event === 'progress')?.data).toEqual({
+        seq: 2, images: [], containers: [{ name: 'web', state: 'not_started', sinceMs: 0 }],
+      });
+      expect(JSON.stringify(frames)).not.toContain('hunter2');
+    });
+  }
+
   describe('update', () => {
     test('streams pull then up', async () => {
       const cmds: string[][] = [];
@@ -408,7 +420,7 @@ describe('SSE mode', () => {
         'cancel:possible',
         'phase:pull',
         'line:pulled',
-        'cancel:blocked',
+        'cancel:starting',
         'phase:up',
         'line:started',
         'result:success',
@@ -420,10 +432,10 @@ describe('SSE mode', () => {
     test('sends the line about a skipped image before the up phase', async () => {
       const reads = { services: { app: { image: 'homemade' } }, images: { homemade: { Identity: { Build: [{}] } } } };
       const { frames } = await stream('update', () => finishedProcess(), { reads });
-      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status ?? f.data.state)}`)).toEqual([
+      expect(frames.slice(1).filter((f) => f.event !== 'progress').map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status ?? f.data.state)}`)).toEqual([
         'cancel:possible',
         'line:Skipped homemade: it did not come from a registry.',
-        'cancel:blocked',
+        'cancel:starting',
         'phase:up',
         'result:success',
       ]);

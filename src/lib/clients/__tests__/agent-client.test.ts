@@ -1,3 +1,4 @@
+import type { ComposeProgressFrame } from '@homelab-manager/agent/types/protocol';
 import type { ComposeRunEvent, ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { describe, it, expect, beforeEach, afterEach, jest, mock, spyOn } from 'bun:test';
 import { AgentClient, AgentClientError } from '../agent-client';
@@ -1713,18 +1714,19 @@ describe('AgentClient following a streamed run', () => {
   it.each([
     ['deploy', (onEvent: ComposeRunListener) => client.deploy(payload, onEvent)],
     ['update', (onEvent: ComposeRunListener) => client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck }, onEvent)],
-  ] as const)('%s reports its run id and whether it can be cancelled, and skips a frame it cannot read', async (_name, run) => {
-    answer(START, 'event: cancel\ndata: {"seq":1,"state":"possible"}\n\n', 'event: cancel\ndata: {"seq":2,"state":"maybe"}\n\n', result());
+    ['teardown', (onEvent: ComposeRunListener) => client.teardown('plex', onEvent)],
+  ] as const)('%s passes on what the run reports, and skips a frame it cannot read', async (_name, run) => {
+    const progress = { seq: 3, images: [], containers: [{ name: 'web', state: 'started', sinceMs: 5 }] };
+    answer(START, frame('cancel', { seq: 1, state: 'possible' }), frame('cancel', { seq: 2, state: 'maybe' }), frame('phase', { seq: 1, phase: 'up' }), frame('progress', progress), frame('progress', { seq: 4 }), frame('from_the_future', {}), line('done'), result());
     const events: ComposeRunEvent[] = [];
-    await run((event) => events.push(event));
-    expect(events.map(({ event }) => event)).toEqual(['start', 'cancel']);
-    expect(events[1].data).toEqual({ seq: 1, state: 'possible' });
+    await run((event) => { events.push(event); });
+    expect(events.map(({ event }) => event)).toEqual(['start', 'cancel', 'phase', 'progress', 'line']);
+    expect(events[3].data).toEqual(progress as ComposeProgressFrame);
   });
 
   it.each([
     [undefined, 'Cancelled. Your containers were not changed.'],
-    [{ service: 'postgres', healthCheck: true }, 'Cancelled while postgres was waiting for its health check. Some containers may be off. Deploy again to finish.'],
-    [{ service: 'migrate', healthCheck: false }, 'Cancelled while waiting for migrate to finish. It is still running. Some containers may be off. Deploy again to finish.'],
+    ['postgres', 'Cancelled while postgres was waiting for its health check. Some containers may be off. Deploy again to finish.'],
   ])('a cancelled deploy ends with what it waited for: %p', async (waitedFor, lastLine) => {
     answer(START, line('Image plex Pulling'), result({ status: 'cancelled', exitCode: 130, ...(waitedFor ? { waitedFor } : {}) }));
     expect(await client.deploy(payload)).toEqual({ success: false, cancelled: true, logs: `Image plex Pulling\n${lastLine}`, exitCode: 130 });

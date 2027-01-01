@@ -1,4 +1,4 @@
-import type { ComposeWaitedFor } from '@homelab-manager/agent/types/protocol';
+import type { CancelBlock } from '@homelab-manager/agent/types/protocol';
 
 export const UNREADABLE_AGENT_REPLY_MESSAGE =
   'The agent sent a reply the dashboard could not read. On the Hosts page, check that the agent is up to date and that its address leads to the agent and not to a proxy or login page.';
@@ -13,7 +13,11 @@ export function hostNotAnsweringMessage(hostName: string): string {
   return `${hostName} is not answering, so nothing was started. Check that it is on, then try again.`;
 }
 
-export const REPLACING_CONTAINER_MESSAGE = 'A container is being replaced. Stopping now could leave it off.';
+export const CANCEL_BLOCKED_MESSAGES: Record<CancelBlock, string> = {
+  starting: 'Containers are being started. Wait a moment, then try again.',
+  replacing: 'A container is being replaced. Stopping now could leave it off.',
+  must_finish: 'The deploy waits for a container that runs once, such as a migration. To end the deploy, stop that container on the Containers tab.',
+};
 
 export const DEPLOY_ALREADY_ENDED_MESSAGE = 'Too late to cancel, this deploy has already finished.';
 
@@ -22,12 +26,9 @@ export const PUSH_ALREADY_STARTED_MESSAGE = 'Too late to cancel, this push no lo
 export const CANCEL_FAILED_MESSAGE = 'The deploy could not be cancelled. Try again.';
 
 /** `waitedFor` is missing when the deploy was cancelled before it touched any container. */
-export function cancelledDeployMessage(waitedFor?: ComposeWaitedFor): string {
+export function cancelledDeployMessage(waitedFor?: string): string {
   if (!waitedFor) return 'Cancelled. Your containers were not changed.';
-  const { service, healthCheck } = waitedFor;
-  const reason = healthCheck ? `while ${service} was waiting for its health check` : `while waiting for ${service} to finish`;
-  const stillRunning = healthCheck ? '' : ' It is still running.';
-  return `Cancelled ${reason}.${stillRunning} Some containers may be off. Deploy again to finish.`;
+  return `Cancelled while ${waitedFor} was waiting for its health check. Some containers may be off. Deploy again to finish.`;
 }
 
 /** One wording for every site that can find no keypair for a host: the keypair dialog and remove-and-re-add are the only fixes. */

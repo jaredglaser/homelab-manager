@@ -160,8 +160,8 @@ export class AgentClient {
     return adaptDeployResponse(raw);
   }
 
-  async teardown(stack: string): Promise<AgentDeployResponse> {
-    const raw = await this.followStack('/stacks/teardown', { stack });
+  async teardown(stack: string, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
+    const raw = await this.followStack('/stacks/teardown', { stack }, { onEvent });
     return adaptDeployResponse(raw);
   }
 

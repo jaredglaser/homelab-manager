@@ -3,7 +3,7 @@ import type { AgentStackCancelResponse } from '@homelab-manager/agent/types';
 import { cancelDeploy, type CancelDeployDeps } from '@/lib/deploy/cancel-deploy';
 import { RunningDeploys } from '@/lib/deploy/running-deploys';
 import type { DeployRecord, DeployStatus } from '@/lib/deploy/types';
-import { DEPLOY_ALREADY_ENDED_MESSAGE, PUSH_ALREADY_STARTED_MESSAGE, REPLACING_CONTAINER_MESSAGE } from '@/lib/errors/agent-messages';
+import { DEPLOY_ALREADY_ENDED_MESSAGE, PUSH_ALREADY_STARTED_MESSAGE, CANCEL_BLOCKED_MESSAGES } from '@/lib/errors/agent-messages';
 
 function record(status: DeployStatus): DeployRecord {
   return {
@@ -47,12 +47,13 @@ describe('cancelDeploy', () => {
     await cancelDeploy(7, deps());
     expect(cancel).toHaveBeenCalledWith({ runId: 'run-1' });
     expect(notifyStackChange).toHaveBeenCalledWith('plex', 'nas01');
-    expect(runningDeploys.follow(7, { event: 'cancel', data: { seq: 2, state: 'blocked' } })).toBe(false);
+    expect(runningDeploys.follow(7, { event: 'cancel', data: { seq: 2, state: 'replacing' } })).toBe(false);
     expect(runningDeploys.get(7)?.cancelState).toBe('cancelling');
   });
 
   it.each([
-    ['blocked', REPLACING_CONTAINER_MESSAGE],
+    ['starting', CANCEL_BLOCKED_MESSAGES.starting],
+    ['must_finish', CANCEL_BLOCKED_MESSAGES.must_finish],
     ['ended', DEPLOY_ALREADY_ENDED_MESSAGE],
   ] as const)('says why when the agent answers %s', async (answer, message) => {
     outcome = answer;

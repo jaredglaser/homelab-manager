@@ -4,11 +4,13 @@ import type {
   ComposeLineFrame,
   ComposePhase,
   ComposeResultFrame,
-  ComposeWaitedFor,
+  CancelBlock,
 } from '../types/protocol';
 import { ProgressSink, type ComposeProgress } from './compose-progress';
 import { LineSplitter } from './line-splitter';
 import { RunCancel } from './run-cancel';
+import { RunProgress, type ComposeService } from './run-progress';
+import { throttle } from './throttle';
 
 export type SpawnFn = typeof Bun.spawn;
 
@@ -49,6 +51,7 @@ export const TAIL_MAX_BYTES = 32 * 1024;
 export const KILL_GRACE_MS = 5000;
 export const DRAIN_GRACE_MS = 5000;
 const YIELD_EVERY_BYTES = 256 * 1024;
+export const PROGRESS_EVERY_MS = 500;
 
 export interface RunLimits {
   killGraceMs: number;
@@ -274,12 +277,16 @@ export interface ComposeFlowIO {
   run(spec: ProcessSpec, timeoutMs?: number, progress?: ComposeProgress): Promise<ProcessOutcome>;
   /** Runs a process whose output the flow reads itself and must never reach the log (`compose config` prints resolved secrets). */
   runQuiet(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
+  /** Takes the parsed output of `docker compose config`, so that the page can name what has not started yet. */
+  expect(config: unknown): void;
+  /** The service of a container, as far as the output given to `expect` names it. */
+  serviceOf(container: string): ComposeService | undefined;
 }
 
 export type ComposeFlowOutcome =
   | { kind: 'finished'; phase: ComposePhase; result: ProcessOutcome; timeoutMs?: number }
   | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown }
-  | { kind: 'cancelled'; waitedFor?: ComposeWaitedFor };
+  | { kind: 'cancelled'; waitedFor?: string };
 
 export type ComposeFlow = (io: ComposeFlowIO) => Promise<ComposeFlowOutcome>;
 
@@ -301,6 +308,8 @@ export function createBufferedIO(spawn: SpawnFn, context?: string): { io: Compos
       return { ...outcome, exitCode: outcome.exitCode ?? 137 };
     },
     runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
+    expect: noop,
+    serviceOf: () => undefined,
   };
   return { io, output: sink };
 }
@@ -321,10 +330,14 @@ export class ComposeRun {
   private resultFrame: ComposeResultFrame | undefined;
   private readonly listeners = new Set<Listener>();
   private readonly recentLines: ComposeLineFrame[] = [];
-  private readonly cancel = new RunCancel((possible) => {
-    this.notify({ event: 'cancel', data: { seq: ++this.seq, state: possible ? 'possible' : 'blocked' } });
+  private readonly cancel = new RunCancel((state) => {
+    this.notify({ event: 'cancel', data: { seq: ++this.seq, state } });
   });
   private readonly sink = new SseSink((stream, text, truncated) => this.emitLine(stream, text, truncated));
+  private readonly emitProgress = throttle(() => {
+    if (!this.resultFrame) this.notify({ event: 'progress', data: { seq: ++this.seq, ...this.progress.snapshot() } });
+  }, PROGRESS_EVERY_MS);
+  private readonly progress = new RunProgress(this.emitProgress);
   private resolveDone!: (frame: ComposeResultFrame) => void;
   readonly done = new Promise<ComposeResultFrame>((resolve) => { this.resolveDone = resolve; });
 
@@ -344,8 +357,7 @@ export class ComposeRun {
     return this.recentLines;
   }
 
-  /** Returns false when the run can't be cancelled at this moment. */
-  requestCancel(): boolean {
+  requestCancel(): 'cancelling' | CancelBlock {
     return this.cancel.request();
   }
 
@@ -368,10 +380,16 @@ export class ComposeRun {
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
       log: logTo(this.sink),
       run: (spec, timeoutMs, progress) => {
+        if (progress) {
+          progress.watcher = this.progress;
+          this.progress.newTry();
+        }
         const signal = spec.signal ? AbortSignal.any([spec.signal, this.cancel.signal]) : this.cancel.signal;
         return runProcess(spawn, { ...spec, signal }, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where());
       },
       runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, this.limits, this.where()),
+      expect: (config) => this.progress.expect(config),
+      serviceOf: (container) => this.progress.serviceOf(container),
     };
 
     let outcome: ComposeFlowOutcome | undefined;
@@ -411,6 +429,7 @@ export class ComposeRun {
     this.seq = frame.seq;
     this.resultFrame = frame;
     this.finishedAt = finishedAt;
+    this.emitProgress.cancel();
     this.notify({ event: 'result', data: frame });
     try {
       this.onFinish();

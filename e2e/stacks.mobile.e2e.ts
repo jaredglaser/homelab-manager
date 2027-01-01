@@ -141,7 +141,7 @@ test.describe('at 375 px', () => {
       await page.addInitScript((records) => Object.assign(window, { __mockDeploys: records }), [
         { ...deploy, id: 903, commitSha: '9d8c7b6', status: 'queued', createdAt: '2026-01-15T12:04:00.000Z' },
         { ...deploy, id: 902, commitSha: '4e5f6a7', status: 'in_progress', cancelState: 'possible', createdAt: '2026-01-15T12:03:00.000Z' },
-        { ...deploy, id: 901, commitSha: '1b2c3d4', status: 'in_progress', cancelState: 'blocked', createdAt: '2026-01-15T12:02:00.000Z' },
+        { ...deploy, id: 901, commitSha: '1b2c3d4', status: 'in_progress', cancelState: 'replacing', createdAt: '2026-01-15T12:02:00.000Z' },
       ]);
       await openStackTab(page, 'plex', 'Deploys');
       const cancel = page.getByRole('button', { name: 'Cancel', exact: true });

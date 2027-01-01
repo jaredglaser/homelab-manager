@@ -6,6 +6,7 @@
  */
 
 import { z } from 'zod';
+import { zCancelBlock } from './types/protocol';
 
 /** Set on every response the agent sends. The manager treats a failure without it as an answer from something else. */
 export const AGENT_IDENTITY_HEADER = 'X-Homelab-Agent';
@@ -43,7 +44,7 @@ export const zAgentStackCancelRequest = z.object({ runId: z.string() });
 export type AgentStackCancelRequest = z.infer<typeof zAgentStackCancelRequest>;
 
 /** `blocked` while a container is being replaced. `ended` also covers a run the agent doesn't know. */
-export const zAgentStackCancelResponse = z.object({ outcome: z.enum(['cancelling', 'blocked', 'ended']) });
+export const zAgentStackCancelResponse = z.object({ outcome: z.enum(['cancelling', 'ended', ...zCancelBlock.options]) });
 export type AgentStackCancelResponse = z.infer<typeof zAgentStackCancelResponse>;
 
 /** Result from /containers/{id}/start, /stop and /restart. */

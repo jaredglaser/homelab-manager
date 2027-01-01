@@ -20,9 +20,10 @@ import {
 import { ComposeProgress } from '../lib/compose-progress';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { downloadImages, logProgress } from '../lib/image-download';
+import type { ComposeService } from '../lib/run-progress';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
-import type { ComposeAction, ComposePhase, ComposeWaitedFor } from '../types/protocol';
+import type { ComposeAction, ComposeCancelFrame, ComposePhase, ComposeStartFrame } from '../types/protocol';
 import { agentEnv } from '../env';
 import {
   zAgentEnvFileCheck,
@@ -172,7 +173,7 @@ function streamRun(
   const run = registry.create(meta.action, meta.stack);
   const response = createSseStream(request, {
     onStart: (emit) => {
-      emit.event('start', { v: 1, runId: run.runId, action: meta.action, stack: meta.stack });
+      emit.event('start', { v: 1, runId: run.runId, action: meta.action, stack: meta.stack, progress: true } satisfies ComposeStartFrame);
       return run.subscribe((frame) => {
         emit.event(frame.event, frame.data);
         if (frame.event === 'result') emit.close();
@@ -485,7 +486,7 @@ function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStac
 
 /**
  * Starts the stack. It has no time limit, because a container can take any time to stop or to become healthy.
- * It can be cancelled while it only waits for a container, if `runningBefore` is known.
+ * It can be cancelled while it only waits for health checks, if `runningBefore` is known.
  */
 async function upPhase(
   io: ComposeFlowIO,
@@ -495,16 +496,17 @@ async function upPhase(
   runningBefore: Set<string> | null,
   options: string[] = [],
 ): Promise<ComposeFlowOutcome> {
-  const waiting: { container: string | null } = { container: null };
+  const waiting: { service?: string } = {};
   const up = async (upOptions: string[]) => {
     const progress = new ComposeProgress(Date.now, () => {
       if (io.cancel.requested) return;
-      waiting.container = progress.awaitedContainer();
-      io.cancel.setPossible(runningBefore !== null && waiting.container !== null);
+      const awaited = progress.awaitedContainers().map((container) => io.serviceOf(container));
+      waiting.service = awaited[0]?.name;
+      io.cancel.setState(cancelStateOfUp(progress, awaited, runningBefore !== null));
     });
     const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--remove-orphans', ...upOptions]), undefined, progress);
     logProgress(io, progress);
-    io.cancel.setPossible(false);
+    io.cancel.setState('starting');
     return outcome;
   };
   const outcome = await execPhase(io, stack, 'up', 'docker compose', async () => {
@@ -515,13 +517,20 @@ async function upPhase(
   });
   if (!io.cancel.requested || succeeded(outcome)) return outcome;
   await startReplacedContainers(io, stack, composePath, inStack, runningBefore ?? new Set());
-  return { kind: 'cancelled', waitedFor: waiting.container === null ? undefined : await describeAwaited(io, stack, inStack, waiting.container) };
+  return { kind: 'cancelled', waitedFor: waiting.service };
 }
 
-/** After this check, nothing can cancel the run until it waits for a container. */
+/** While a migration runs, a cancel would start the app that waits for it. An unknown service could be one. */
+function cancelStateOfUp(progress: ComposeProgress, awaited: (ComposeService | undefined)[], knowsWhatRanBefore: boolean): ComposeCancelFrame['state'] {
+  if (awaited.some((service) => service?.runsOnce)) return 'must_finish';
+  if (awaited.length > 0 && knowsWhatRanBefore && !awaited.includes(undefined)) return 'possible';
+  return progress.replacesContainers ? 'replacing' : 'starting';
+}
+
+/** After this check, nothing can cancel the run until it waits for a health check. */
 function startContainers(io: ComposeFlowIO, start: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
   if (io.cancel.requested) return Promise.resolve({ kind: 'cancelled' });
-  io.cancel.setPossible(false);
+  io.cancel.setState('starting');
   return start();
 }
 
@@ -598,14 +607,6 @@ async function startContainersByName(io: ComposeFlowIO, stack: string, inStack: 
   }
 }
 
-/** Compose reports "Waiting" both for a health check and for a container that has to finish. Only the container says which one it is. */
-async function describeAwaited(io: ComposeFlowIO, stack: string, inStack: StackProcess, container: string): Promise<ComposeWaitedFor> {
-  const format = '{{index .Config.Labels "com.docker.compose.service"}} {{if .State.Health}}healthcheck{{end}}';
-  const described = await runCheck(io, stack, `docker inspect ${container}`, inStack(['docker', 'inspect', '--type', 'container', '--format', format, container]));
-  const [service, healthCheck] = (described ?? '').trim().split(' ');
-  return service ? { service, healthCheck: healthCheck === 'healthcheck' } : { service: container, healthCheck: true };
-}
-
 const zComposeConfig = z.object({
   services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional(), pull_policy: z.string().optional() })).default({}),
 });
@@ -621,7 +622,9 @@ async function planDeployPulls(io: ComposeFlowIO, stack: string, composePath: st
     const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json']), PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'deploy', stack, 'docker compose config', config, PREPARE_TIMEOUT_MS, console.error);
     if (config.exitCode !== 0) return everything;
-    const services = Object.entries(zComposeConfig.parse(JSON.parse(config.stdout)).services);
+    const project: unknown = JSON.parse(config.stdout);
+    io.expect(project);
+    const services = Object.entries(zComposeConfig.parse(project).services);
     const own = services.filter(([, { pull_policy }]) => pull_policy !== undefined).map(([name]) => name);
     if (own.length === 0) return everything;
     const other = services.filter(([, { pull_policy }]) => pull_policy === undefined).map(([name]) => name);
@@ -674,7 +677,7 @@ export async function handleStackDeploy(
       if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
       return await upPhase(io, parsed.stack, composePath, inStack, runningBefore, parsed.forceRecreate ? ['--force-recreate'] : []);
     };
-    io.cancel.setPossible(true);
+    io.cancel.setState('possible');
     const pulls = await planDeployPulls(io, parsed.stack, composePath, inStack);
     return await downloadThenStart(io, pullPhase(io, parsed.stack, composePath, inStack, pulls), start);
   };
@@ -696,8 +699,10 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, i
     return result.exitCode === 0 ? schema.parse(JSON.parse(result.stdout)) : null;
   };
   try {
-    const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig, console.error);
-    const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
+    const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], z.unknown(), console.error);
+    io.expect(config);
+    const services = config === null ? {} : zComposeConfig.parse(config).services;
+    const pullable = Object.entries(services).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
     const images = [...new Set(pullable.map(({ image }) => image))];
     const inspected = await Promise.all(images.map((image) =>
       read(`docker image inspect ${image}`, ['docker', 'image', 'inspect', '--', image], z.tuple([zImageOrigin]), console.info)));
@@ -739,7 +744,7 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    io.cancel.setPossible(true);
+    io.cancel.setState('possible');
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
@@ -811,7 +816,7 @@ export async function handleStackCancel(request: Request, registry: ComposeRunRe
   const body = zAgentStackCancelRequest.safeParse(await request.json().catch(() => undefined));
   if (!body.success) return Response.json(routeErrorBody('invalid_request_body'), { status: 400 });
   const run = registry.get(body.data.runId);
-  const outcome = !run || run.finishedAt !== null ? 'ended' : run.requestCancel() ? 'cancelling' : 'blocked';
+  const outcome = !run || run.finishedAt !== null ? 'ended' : run.requestCancel();
   return Response.json({ outcome } satisfies AgentStackCancelResponse);
 }
 

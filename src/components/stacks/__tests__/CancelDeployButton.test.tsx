@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { CANCEL_FAILED_MESSAGE, cancelledDeployMessage, DEPLOY_ALREADY_ENDED_MESSAGE, REPLACING_CONTAINER_MESSAGE } from '@/lib/errors/agent-messages';
+import { CANCEL_BLOCKED_MESSAGES, CANCEL_FAILED_MESSAGE, cancelledDeployMessage, DEPLOY_ALREADY_ENDED_MESSAGE } from '@/lib/errors/agent-messages';
+import type * as MuxConnectionModule from '@/lib/mux/mux-connection';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
+import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { mockModule } from '@/lib/test/mock-module';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
@@ -15,6 +17,7 @@ const cancelDeploy = mock<(call: { data: { deployId: number } }) => Promise<{ de
 const showToast = mock();
 
 mockModule<typeof StackFunctions>('@/data/stacks/functions', (real) => ({ ...real, cancelDeploy }));
+mockModule<typeof MuxConnectionModule>('@/lib/mux/mux-connection', (real) => ({ ...real, muxConnection: new FakeMuxConnection() }));
 mockModule<typeof ToastAtom>('@/hooks/toastAtom', (real) => ({ ...real, useToast: () => ({ showToast }) }));
 
 const { default: DeployHistoryList } = await import('../DeployHistoryList');
@@ -66,10 +69,10 @@ describe('Cancel on a deploy', () => {
   });
 
   it('says why it cannot be pressed while a container is being replaced', async () => {
-    renderRows({ ...running, cancelState: 'blocked' });
+    renderRows({ ...running, cancelState: 'replacing' });
     const user = setupUser();
     await user.hover(cancelButton());
-    expect(await findOpenTooltip()).toBe(REPLACING_CONTAINER_MESSAGE);
+    expect(await findOpenTooltip()).toBe(CANCEL_BLOCKED_MESSAGES.replacing);
     await user.click(cancelButton());
     expect(cancelDeploy).not.toHaveBeenCalled();
   });
@@ -81,7 +84,7 @@ describe('Cancel on a deploy', () => {
 
   it('is disabled for a viewer with the role as the reason', () => {
     seedSession('viewer');
-    renderRows({ ...running, cancelState: 'blocked' });
+    renderRows({ ...running, cancelState: 'replacing' });
     expect(roleReasonOf(cancelButton())).toBe(VIEWER_DENIED_COPY);
   });
 

@@ -26,11 +26,13 @@ interface FakeDocker {
   created?: string;
   /** The containers that each `docker start` gets to start. */
   starts?: string[][];
-  inspect?: string;
+  config?: object;
 }
 
+const CONFIG = { name: 'app', services: { db: {}, migrate: {}, app: { depends_on: { db: { condition: 'service_healthy' }, migrate: { condition: 'service_completed_successfully' } } } } };
+
 /** Answers every short command, and leaves the download and the start of the stack to the test. */
-function fakeDocker({ runningBefore = '', created = '', starts = [], inspect = 'db healthcheck\n' }: FakeDocker = {}) {
+function fakeDocker({ runningBefore = '', created = '', starts = [], config = CONFIG }: FakeDocker = {}) {
   const commands: string[] = [];
   const pull = new ControlledProcess();
   const up = new ControlledProcess();
@@ -39,17 +41,16 @@ function fakeDocker({ runningBefore = '', created = '', starts = [], inspect = '
     const name = isCompose ? `compose ${['config', 'pull', 'up', 'ps', 'down'].find((part) => cmd.includes(part)) ?? ''}` : cmd[1];
     commands.push(name === 'start' ? `start ${cmd.slice(2).join(' ')}` : name);
     switch (name) {
-      case 'compose config': return finishedProcess({ stdout: ['{"services":{}}'] });
+      case 'compose config': return finishedProcess({ stdout: [JSON.stringify(config)] });
       case 'compose pull': return pull;
       case 'compose up': return up;
       case 'compose down': return up;
-      case 'compose ps': return finishedProcess({ stdout: [created] });
+      case 'compose ps': return finishedProcess({ stdout: [cmd.includes('exited') || !cmd.includes('--format') ? created : ''] });
       case 'ps': return runningBefore === null ? finishedProcess({ exitCode: 1 }) : finishedProcess({ stdout: [runningBefore] });
       case 'start': {
         const started = starts.shift() ?? [];
         return finishedProcess({ stdout: [started.join('\n')], exitCode: started.length === cmd.length - 2 ? 0 : 1 });
       }
-      case 'inspect': return finishedProcess({ stdout: [inspect] });
       default: throw new Error(`unexpected command: ${cmd.join(' ')}`);
     }
   };
@@ -140,7 +141,8 @@ describe('cancel while the stack starts', () => {
     const run = await start(docker);
     await reachUp(docker, run);
     docker.up.write('stderr', item('Container app-db-1', 'Working', 'Recreate'));
-    expect(await run.cancel()).toBe('blocked');
+    await run.isNow('replacing');
+    expect(await run.cancel()).toBe('replacing');
     docker.up.exit(0);
     expect(await result(run)).toMatchObject({ status: 'success' });
     expect(docker.up.killed).toBe(0);
@@ -151,15 +153,15 @@ describe('cancel while the stack starts', () => {
     const run = await start(docker);
     await reachUp(docker, run);
     docker.up.write('stderr', item('Container app-web-1', 'Working', 'Starting') + DB_WAITS);
-    expect(await run.cancel()).toBe('blocked');
+    expect(await run.cancel()).toBe('starting');
     docker.up.write('stderr', item('Container app-web-1', 'Done', 'Started'));
     await run.isNow('possible');
     docker.up.write('stderr', item('Container app-db-1', 'Done', 'Healthy') + item('Container app-app-1', 'Working', 'Starting'));
-    await run.isNow('blocked');
-    expect(await run.cancel()).toBe('blocked');
+    await run.isNow('starting');
+    expect(await run.cancel()).toBe('starting');
     docker.up.exit(0);
     await run.frames();
-    expect(run.states).toEqual(['blocked', 'possible', 'blocked']);
+    expect(run.states).toEqual(['starting', 'possible', 'starting']);
   });
 
   test('starts the replaced containers that ran before, by name or by service, and no others', async () => {
@@ -173,9 +175,9 @@ describe('cancel while the stack starts', () => {
     docker.up.write('stderr', DB_WAITS);
     await run.isNow('possible');
     expect(await run.cancel()).toBe('cancelling');
-    expect(await result(run)).toMatchObject({ status: 'cancelled', waitedFor: { service: 'db', healthCheck: true } });
+    expect(await result(run)).toMatchObject({ status: 'cancelled', waitedFor: 'db' });
     expect(docker.up.killed).toBe(1);
-    expect(docker.commands.slice(-3)).toEqual(['compose ps', 'start new-name fixed', 'inspect']);
+    expect(docker.commands.slice(-3)).toEqual(['compose up', 'compose ps', 'start new-name fixed']);
     expect(await logged(run)).toEqual(['Container app-db-1 Waiting', 'Container new-name Started', 'Container fixed Started']);
   });
 
@@ -200,14 +202,27 @@ describe('cancel while the stack starts', () => {
     expect(docker.commands).toEqual(['compose config', 'compose pull', 'ps', 'compose config', 'compose up', 'compose ps']);
   });
 
-  test('says that a one-shot container was awaited, not a health check', async () => {
-    const docker = fakeDocker({ inspect: 'migrate \n' });
+  test('is refused while a container that runs once has to finish', async () => {
+    const docker = fakeDocker();
     const run = await start(docker);
     await reachUp(docker, run);
-    docker.up.write('stderr', item('Container app-migrate-1', 'Working', 'Waiting'));
+    docker.up.write('stderr', DB_WAITS + item('Container app-migrate-1', 'Working', 'Waiting'));
+    await run.isNow('must_finish');
+    expect(await run.cancel()).toBe('must_finish');
+    docker.up.write('stderr', item('Container app-migrate-1', 'Done', 'Exited'));
     await run.isNow('possible');
-    await run.cancel();
-    expect(await result(run)).toMatchObject({ waitedFor: { service: 'migrate', healthCheck: false } });
+    docker.up.exit(0);
+    await run.frames();
+  });
+
+  test('is refused while it waits for a container of an unknown service', async () => {
+    const docker = fakeDocker({ config: { name: 'app', services: {} } });
+    const run = await start(docker);
+    await reachUp(docker, run);
+    docker.up.write('stderr', DB_WAITS);
+    expect(await run.cancel()).toBe('starting');
+    docker.up.exit(0);
+    await run.frames();
   });
 
   test('stays impossible when Docker does not say what ran before', async () => {
@@ -215,10 +230,10 @@ describe('cancel while the stack starts', () => {
     const run = await start(docker);
     await reachUp(docker, run);
     docker.up.write('stderr', DB_WAITS);
-    expect(await run.cancel()).toBe('blocked');
+    expect(await run.cancel()).toBe('starting');
     docker.up.exit(0);
     await run.frames();
-    expect(run.states).toEqual(['blocked']);
+    expect(run.states).toEqual(['starting']);
   });
 
   test('comes too late when the start ends well at the same moment', async () => {
@@ -260,7 +275,7 @@ describe('POST /stacks/cancel', () => {
     const registry = new TrackedRegistry();
     const response = await handleStackTeardown(new Request('http://x', { method: 'POST', headers: { Accept: 'text/event-stream' }, body: '{"stack":"app"}' }), DIR, docker.spawn, registry);
     await waitForCondition(() => docker.commands.includes('compose down'));
-    expect(registry.run.requestCancel()).toBe(false);
+    expect(registry.run.requestCancel()).toBe('starting');
     docker.up.exit(0);
     expect(await bounded(response.text())).not.toContain('event: cancel');
   });

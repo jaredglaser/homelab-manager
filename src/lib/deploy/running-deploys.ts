@@ -1,6 +1,7 @@
+import type { ComposeCancelFrame } from '@homelab-manager/agent/types/protocol';
 import type { ComposeRunEvent } from '@/lib/clients/agent-compose-stream';
 
-export type CancelState = 'possible' | 'blocked' | 'cancelling';
+export type CancelState = ComposeCancelFrame['state'] | 'cancelling';
 
 interface RunningDeploy {
   runId?: string;
@@ -19,7 +20,7 @@ export class RunningDeploys {
       deploy.runId = data.runId;
       return false;
     }
-    if (deploy.cancelState === 'cancelling' || deploy.cancelState === data.state) return false;
+    if (event !== 'cancel' || deploy.cancelState === 'cancelling' || deploy.cancelState === data.state) return false;
     deploy.cancelState = data.state;
     return true;
   }

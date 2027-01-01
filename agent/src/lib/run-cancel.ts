@@ -1,9 +1,11 @@
-/** Says whether a run can be stopped at this moment without leaving a container off, and stops it. */
+import type { CancelBlock, ComposeCancelFrame } from '../types/protocol';
+
+/** Knows whether a run can be stopped at this moment without harm, and stops it. */
 export class RunCancel {
   private readonly controller = new AbortController();
-  private possible = false;
+  private state: ComposeCancelFrame['state'] | undefined;
 
-  constructor(private readonly onChange: (possible: boolean) => void = () => undefined) {}
+  constructor(private readonly onChange: (state: ComposeCancelFrame['state']) => void = () => undefined) {}
 
   /** Aborts once a cancel was accepted. */
   get signal(): AbortSignal {
@@ -14,15 +16,16 @@ export class RunCancel {
     return this.signal.aborted;
   }
 
-  setPossible(possible: boolean): void {
-    if (this.requested || possible === this.possible) return;
-    this.possible = possible;
-    this.onChange(possible);
+  setState(state: ComposeCancelFrame['state']): void {
+    if (this.requested || state === this.state) return;
+    this.state = state;
+    this.onChange(state);
   }
 
-  /** Returns false when the run can't be stopped at this moment. */
-  request(): boolean {
-    if (this.possible) this.controller.abort();
-    return this.requested;
+  /** Stops the run, or returns why it can't be stopped at this moment. */
+  request(): 'cancelling' | CancelBlock {
+    if (this.state !== 'possible') return this.state ?? 'starting';
+    this.controller.abort();
+    return 'cancelling';
   }
 }
