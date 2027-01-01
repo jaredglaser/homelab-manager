@@ -156,7 +156,8 @@ async function runProvisionHostTls(
   for (const delay of TLS_HEALTH_CHECK_DELAYS_MS) {
     await sleepFn(delay);
     lastResult = await deps.checkHealth(httpsUrl, hostName, certPem);
-    if (lastResult.healthy) {
+    // An agent that refuses the token because of its clock was reached over HTTPS, so the new certificate works.
+    if (lastResult.healthy || lastResult.reason === 'clock-wrong') {
       // Store the pin only after the https probe proves the agent serves the
       // new certificate, so a failed rotation never leaves the DB pin pointing
       // at a certificate the agent is not serving.

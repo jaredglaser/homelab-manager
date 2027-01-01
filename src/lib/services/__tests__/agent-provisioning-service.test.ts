@@ -288,6 +288,15 @@ describe('provisionHostTls', () => {
     expect(stored).toEqual([]);
   });
 
+  it('finishes with an agent that refuses the token only because of its clock, since it already serves the new cert', async () => {
+    const { deps, stored, delays, checkHealth } = makeDeps({ fetchResponses: [challengeResponse(), selfRestartEnrollResponse()] });
+    checkHealth.mockImplementation(async () => ({ healthy: false, reason: 'clock-wrong', error: '30 seconds behind' }) as never);
+    const result = await provisionHostTls('myhost', 'http://myhost.lan:9090', deps);
+    expect(result.agentUrl).toBe('https://myhost.lan:9090');
+    expect(stored).toEqual([['myhost', CERT_PEM]]);
+    expect(delays).toHaveLength(1);
+  });
+
   it('stores the cert only after the first https probe succeeds', async () => {
     const { deps, stored, fetchCalls, healthCalls } = makeDeps({
       fetchResponses: [challengeResponse(), enrollResponse()],

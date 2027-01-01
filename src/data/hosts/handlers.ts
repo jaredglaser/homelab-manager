@@ -182,11 +182,11 @@ export function createCheckHealth(
   };
 }
 
-/** A failed probe leaves a pending host pending: never verified is not the same as an agent that went down. */
+/** A failed probe leaves a pending host pending: never verified is not the same as an agent that went down. An agent with a wrong clock did answer. */
 function probeVerdict(host: ManagedHost, outcome: HealthCheckOutcome): HostHealthVerdict {
   if (outcome.healthy) return { status: 'healthy', failure: null };
   const failure = { code: probeFailureCode(outcome), detail: outcome.error };
-  return host.status === 'pending' ? { status: 'pending', failure } : { status: 'unhealthy', failure };
+  return host.status === 'pending' && failure.code !== 'clock-wrong' ? { status: 'pending', failure } : { status: 'unhealthy', failure };
 }
 
 /** A repair changes what the stored cause describes, so the host is probed again at once rather than showing the old explanation until the next sweep. */

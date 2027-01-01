@@ -173,7 +173,7 @@ Hosts are registered on the Hosts page and stored in the `managed_hosts` databas
 
 **JWT signing**: Per-agent Ed25519 keypairs are stored encrypted in `agent_keypairs`. The deploy pipeline signs a short-lived JWT for each request; the agent verifies it against its trusted public JWK. Hosts with no keypair are skipped with a logged warning.
 
-**Clock differences**: the agent refuses a token when its clock is more than 5 seconds behind the app's or 35 seconds ahead. The app then reads the agent's time from the `Date` header of the 401 ([`src/lib/clients/agent-clock.ts`](../src/lib/clients/agent-clock.ts)), and the Hosts page, a deploy and Update agent say how far off the clock is. A reverse proxy that writes its own `Date` hides this.
+**Clock differences**: the agent refuses a token when its clock is more than 5 seconds behind the app's or 35 seconds ahead. The app then reads the agent's time from the `Date` header of the 401 ([`src/lib/clients/agent-clock.ts`](../src/lib/clients/agent-clock.ts)), and the Hosts page, a deploy and Update agent say how far off the clock is. Adding a host with a wrong clock still finishes, and its row names the clock. A reverse proxy that writes its own `Date` hides this.
 
 **URL remapping**: `resolveAgentUrl()` rewrites localhost agent URLs to Docker-internal hostnames via `WORKER_LOCALHOST_AGENT` env var, enabling the worker container to reach agents on the same Docker network.
 
