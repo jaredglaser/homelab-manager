@@ -10,9 +10,9 @@ const CLOSED = { open: false, height: '' };
 let viewport: EventTarget & { width: number; height: number; scale: number };
 let field: HTMLInputElement;
 
-function install({ touch }: { touch: boolean }) {
+function install({ touch, height = 800 }: { touch: boolean; height?: number }) {
   Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: () => ({ matches: touch }) });
-  viewport = Object.assign(new EventTarget(), { width: 390, height: 800, scale: 1 });
+  viewport = Object.assign(new EventTarget(), { width: 390, height, scale: 1 });
   Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
   return renderHook(() => { useKeyboardAttribute(); });
 }
@@ -126,6 +126,43 @@ describe('useKeyboardAttribute', () => {
     field.focus();
     resize({ height: 460 });
     expect(keyboard()).toEqual(CLOSED);
+  });
+
+  it('sees a keyboard that was open before, by the full height of the page below it', () => {
+    Object.defineProperty(root, 'clientHeight', { configurable: true, value: 800 });
+    field.focus();
+    install({ touch: true, height: 460 });
+    expect(keyboard()).toEqual({ open: true, height: '460px' });
+    Reflect.deleteProperty(root, 'clientHeight');
+  });
+
+  it('stays on for the page when a dialog above it closes', () => {
+    install({ touch: true });
+    const dialog = renderHook(() => { useKeyboardAttribute(); });
+    field.focus();
+    resize({ height: 460 });
+    dialog.unmount();
+    expect(keyboard()).toEqual({ open: true, height: '460px' });
+    resize({ height: 800 });
+    expect(keyboard()).toEqual(CLOSED);
+  });
+
+  it('scrolls to the field being typed in when it is in a dialog, and not when a button has the focus', () => {
+    const body = document.body.appendChild(document.createElement('div'));
+    body.dataset.slot = 'dialog-body';
+    const button = document.createElement('button');
+    body.append(field, button);
+    const toField = spyOn(field, 'scrollIntoView').mockImplementation(() => undefined);
+    const toButton = spyOn(button, 'scrollIntoView').mockImplementation(() => undefined);
+    install({ touch: true });
+    field.focus();
+    expect(toField).not.toHaveBeenCalled();
+    resize({ height: 460 });
+    expect(toField).toHaveBeenCalledTimes(1);
+    button.focus();
+    expect(toField).toHaveBeenCalledTimes(1);
+    expect(toButton).not.toHaveBeenCalled();
+    body.remove();
   });
 
   it('cleans up when the page closes', () => {

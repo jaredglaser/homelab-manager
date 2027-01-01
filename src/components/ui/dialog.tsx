@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react';
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
+import { useKeyboardAttribute } from '@/hooks/useKeyboardAttribute';
 import { cn } from '@/lib/utils/cn';
 import { ModalBusyScope, ModalRootProvider, useModalBusy, useModalPopup, useModalRoot, type ModalBusyProps } from '@/components/ui/modal-busy';
 
@@ -23,9 +24,17 @@ function DialogClose({ disabled, ...props }: Readonly<ComponentProps<typeof Dial
   return <DialogPrimitive.Close data-slot="dialog-close" disabled={disabled || busy} {...props} />;
 }
 
+/** A component of its own because DialogContent also renders while the dialog is closed, and only an open one may move the page for the keyboard. */
+function KeyboardWatch() {
+  useKeyboardAttribute();
+  return null;
+}
+
 /*
  * paper background, 4px radius, high elevation shadow, 600px cap, 50% black
  * backdrop. Width can be overridden per dialog via className.
+ * With an on-screen keyboard open, the dialog stays between the notch and the keyboard. Where that is too low
+ * for the title, DialogBody and the buttons together, as on a phone held sideways, the whole dialog scrolls.
  */
 function DialogContent({ className, children, ref, ...props }: ComponentProps<typeof DialogPrimitive.Popup>) {
   const popupRef = useModalPopup(ref);
@@ -40,10 +49,12 @@ function DialogContent({ className, children, ref, ...props }: ComponentProps<ty
         data-slot="dialog-content"
         className={cn(
           'bg-card text-card-foreground fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100%-64px)] w-[calc(100%-64px)] max-w-[600px] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg shadow-xl outline-none transition-[opacity,transform] duration-150 data-[starting-style]:scale-95 data-[starting-style]:opacity-0 data-[ending-style]:scale-95 data-[ending-style]:opacity-0',
+          'keyboard-open:top-[calc((var(--app-height)+env(safe-area-inset-top))/2)] keyboard-open:max-h-[calc(var(--app-height)-env(safe-area-inset-top))] keyboard-open:has-data-[slot=dialog-body]:overflow-y-auto',
           className,
         )}
         {...props}
       >
+        <KeyboardWatch />
         <ModalBusyScope>{children}</ModalBusyScope>
       </DialogPrimitive.Popup>
     </DialogPrimitive.Portal>
@@ -74,7 +85,7 @@ function DialogBody({ className, ...props }: ComponentProps<'div'>) {
   return (
     <div
       data-slot="dialog-body"
-      className={cn('min-h-0 flex-1 overflow-y-auto px-6 pb-5', className)}
+      className={cn('min-h-0 flex-1 overflow-y-auto px-6 pb-5 keyboard-open:min-h-24', className)}
       {...props}
     />
   );
