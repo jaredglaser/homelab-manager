@@ -58,6 +58,14 @@ describe('LiveDeploys', () => {
     expect(seen[1].lines.at(-1)).toBe('line 4999');
   });
 
+  it('keeps only the newest line of each layer, image and container', () => {
+    watch();
+    const run = live.start(7);
+    for (const text of ['f34634b0f088 Downloading 1.049MB', 'e01a80e35baa Waiting', ' f34634b0f088 Downloading 2.097MB', 'Container a-db-1 Starting', 'Container a-db-10 Starting', 'Container a-db-1 Started']) line(run, text);
+    jest.advanceTimersByTime(SEND_EVERY_MS);
+    expect(seen.at(-1)?.lines).toEqual(['f34634b0f088 Downloading 2.097MB', 'e01a80e35baa Waiting', 'Container a-db-1 Started', 'Container a-db-10 Starting']);
+  });
+
   it('cleans control characters out of the lines', () => {
     watch();
     line(live.start(7), '\u001b[31mred\u001b[0m');

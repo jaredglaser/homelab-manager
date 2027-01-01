@@ -36,7 +36,7 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
   const still = stillText(image);
   return (
     <li className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+      <div className="flex flex-col gap-x-4 sm:flex-row sm:items-baseline sm:justify-between">
         <code className="font-mono text-xs wrap-anywhere">{image.name}</code>
         <span className="text-xs tabular-nums text-muted-foreground">{imageProgressText(image)}</span>
       </div>

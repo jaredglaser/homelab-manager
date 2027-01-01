@@ -16,6 +16,15 @@ export interface LiveDeploy {
   end(): void;
 }
 
+/** Compose prints a new line for every few bytes of a layer, so only the newest line of each layer, image and container is kept. */
+function addLine(lines: string[], line: string): void {
+  const subject = /^(?:[0-9a-f]{12}|(?:Image|Container|Network|Volume) \S+) /.exec(line)?.[0];
+  const previous = subject === undefined ? -1 : lines.findIndex((other) => other.startsWith(subject));
+  if (previous === -1) lines.push(line);
+  else lines[previous] = line;
+  if (lines.length > SHOWN_LINES) lines.shift();
+}
+
 class Run implements LiveDeploy {
   private readonly startedAt = Date.now();
   private phase: ComposePhase | null = null;
@@ -40,8 +49,7 @@ class Run implements LiveDeploy {
     } else if (event === 'phase') {
       this.phase = data.phase;
     } else if (event === 'line') {
-      this.lines.push(sanitizeComposeLine(data.text));
-      if (this.lines.length > SHOWN_LINES) this.lines.shift();
+      addLine(this.lines, sanitizeComposeLine(data.text).trim());
       if (this.progress) return;
     } else {
       this.progress = { frame: data, receivedAt: Date.now() };
