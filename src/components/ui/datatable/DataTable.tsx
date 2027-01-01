@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo, useCallback, useContext, useEffect, type ReactNode } from 'react';
+import { useState, useRef, useMemo, useCallback, useContext, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import {
   useTable,
   flexRender,
@@ -11,7 +11,7 @@ import {
   type RowData,
   type Column,
 } from '@tanstack/react-table';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 
 import { dataTableFeatures, type DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 
@@ -139,9 +139,12 @@ export function DataTable<TRow extends RowData>({
   toolbarActions,
 }: Readonly<DataTableProps<TRow>>) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const virtualListRef = useRef<HTMLDivElement>(null);
 
   const [isMobile, setIsMobile] = useState(false);
+  const [ownScroller, setOwnScroller] = useState<HTMLDivElement | null>(null);
+  const [virtualListTop, setVirtualListTop] = useState(0);
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const [activeMetricGroupIndex, setActiveMetricGroupIndex] = useState(0);
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -172,8 +175,8 @@ export function DataTable<TRow extends RowData>({
   }, [measuresItself]);
 
   const attachScroller = useCallback((el: HTMLDivElement | null) => {
-    scrollRef.current = el;
     if (!el || !measuresItself) return;
+    setOwnScroller(el);
     // A row can be wider than the visible part of the table. Panels below a row, such as the details of an opened container, use this variable as their max width.
     const observer = new ResizeObserver(([entry]) => {
       el.style.setProperty('--table-visible-width', `${entry.contentRect.width}px`);
@@ -181,7 +184,7 @@ export function DataTable<TRow extends RowData>({
     observer.observe(el);
     return () => {
       observer.disconnect();
-      scrollRef.current = null;
+      setOwnScroller(null);
     };
   }, [measuresItself]);
 
@@ -262,15 +265,37 @@ export function DataTable<TRow extends RowData>({
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
   const visibleColumns = table.getVisibleLeafColumns();
   const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
-  const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit }), [groupVisibility, sparklinesFit]);
+  const scroller = inheritedLayout?.scroller ?? ownScroller;
+  const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit, scroller }), [groupVisibility, sparklinesFit, scroller]);
   const sparklinesVisible = sparklinesFit && showSparklines;
   const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, sparklinesVisible), [visibleColumns, sparklinesVisible]);
 
   const defaultEstimateSize = useCallback(() => DEFAULT_ROW_HEIGHT, []);
 
+  // Rows above this table can open and close, which moves it inside the scroller.
+  useLayoutEffect(() => {
+    const list = virtualListRef.current;
+    const content = scroller?.firstElementChild;
+    if (!isVirtualized || !list || !scroller || !content) return;
+    const measure = () => setVirtualListTop(Math.round(list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [isVirtualized, scroller]);
+
+  const rangeExtractor = useCallback((range: Range) => {
+    // Removing a row would throw away the state of its opened details, such as the chosen metrics, and the keyboard focus.
+    const kept = rows.flatMap((row, index) => (renderDetailPanel && row.getIsExpanded()) || row.id === focusedRowId ? [index] : []);
+    return [...new Set([...defaultRangeExtractor(range), ...kept])].sort((a, b) => a - b);
+  }, [rows, renderDetailPanel, focusedRowId]);
+
   const virtualizer = useVirtualizer({
+    enabled: isVirtualized,
     count: rows.length,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scroller,
+    scrollMargin: virtualListTop,
+    rangeExtractor,
     estimateSize: estimateRowHeight ?? defaultEstimateSize,
     overscan,
     getItemKey: (index) => rows[index]?.id ?? String(index),
@@ -350,6 +375,7 @@ export function DataTable<TRow extends RowData>({
               )}
               {isVirtualized ? (
                 <div
+                  ref={virtualListRef}
                   style={{
                     height: totalSize,
                     width: '100%',
@@ -366,12 +392,14 @@ export function DataTable<TRow extends RowData>({
                         key={virtualRow.key}
                         data-index={virtualRow.index}
                         ref={virtualizer.measureElement}
+                        onFocus={() => setFocusedRowId(row.id)}
+                        onBlur={() => setFocusedRowId(null)}
                         style={{
                           position: 'absolute',
                           top: 0,
                           left: 0,
                           width: '100%',
-                          transform: `translateY(${virtualRow.start}px)`,
+                          transform: `translateY(${virtualRow.start - virtualListTop}px)`,
                           contain: 'layout style',
                         }}
                       >
