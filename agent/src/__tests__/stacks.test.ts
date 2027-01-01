@@ -2210,14 +2210,15 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
   const ALLOWED = 'Error response from daemon: No such container: hlm-copy-check\n';
   const actions = { deploy: handleStackDeploy, update: handleStackUpdate, start: handleStackStart };
 
-  async function run(action: keyof typeof actions, copyAnswer: string, exitCodes: number[] = [], replaced = false) {
+  async function run(action: keyof typeof actions, copyAnswer: string, { exitCodes = [], replaced = false, unhealthy = false }: { exitCodes?: number[]; replaced?: boolean; unhealthy?: boolean } = {}) {
     const composeContent = 'services: {}';
     mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
     writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), composeContent);
     const cmds: string[] = [];
     const spawn = (opts: { cmd: string[] }) => {
       if (opts.cmd.includes('hlm-copy-check:/file')) return finishedProcess({ stderr: [copyAnswer], exitCode: 1 });
-      if (opts.cmd.includes('ps')) return finishedProcess({ stdout: [opts.cmd.includes('--all') && replaced ? 'def\n' : 'abc\n'] });
+      if (opts.cmd.includes('health=unhealthy')) return finishedProcess({ stdout: unhealthy ? ['abc\n'] : [] });
+      if (opts.cmd.includes('ps')) return finishedProcess({ stdout: opts.cmd.includes('id=abc') && replaced ? [] : ['abc\n'] });
       if (opts.cmd.includes('cp')) { writeFileSync(opts.cmd.at(-1) ?? '', 'old'); return finishedProcess(); }
       cmds.push(opts.cmd.slice(4).join(' '));
       return finishedProcess({ exitCode: exitCodes[cmds.length - 1] });
@@ -2240,14 +2241,17 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
     expect(await run(action, ALLOWED)).toMatchObject({ body: { status: 'success' }, cmds });
   });
 
+  const NORMAL = 'up -d --no-build --remove-orphans';
+  const REPLACE = `${NORMAL} --force-recreate --no-deps web`;
   test.each([
-    ['replaces nothing more when the normal start already replaced the container', [0], true, 'success', 1],
-    ['stops when the normal start fails', [1], false, 'failed', 1],
-    ['fails when the container cannot be replaced', [0, 1], false, 'failed', 2],
-  ])('%s', async (_case, exitCodes, replaced, status, count) => {
-    const { body, cmds } = await run('deploy', ALLOWED, exitCodes, replaced);
+    ['replaces nothing more when the normal start already did', { replaced: true }, 'success', [NORMAL]],
+    ['stops when the normal start fails', { exitCodes: [1] }, 'failed', [NORMAL]],
+    ['fails when the container cannot be replaced', { exitCodes: [0, 1] }, 'failed', [NORMAL, REPLACE]],
+    ['replaces an unhealthy container first, so that no service waits for it', { unhealthy: true }, 'success', [REPLACE, NORMAL]],
+  ])('%s', async (_case, host, status, expected) => {
+    const { body, cmds } = await run('deploy', ALLOWED, host);
     expect(body).toMatchObject({ status });
-    expect(cmds).toHaveLength(count);
+    expect(cmds).toEqual(expected);
   });
 });
 

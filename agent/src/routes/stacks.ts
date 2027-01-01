@@ -298,12 +298,11 @@ function succeeded(outcome: ComposeFlowOutcome): outcome is ComposeFlowOutcome &
   return outcome.kind === 'finished' && !outcome.result.timedOut && outcome.result.exitCode === 0 && !outcome.result.readError;
 }
 
-/** Runs the second step only when the first one succeeded. */
-async function inTurn(first: ComposeFlowOutcome, second: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
-  return succeeded(first) ? withOutputOf(first, await second()) : first;
-}
-
-function withOutputOf(first: ComposeFlowOutcome & { kind: 'finished' }, last: ComposeFlowOutcome): ComposeFlowOutcome {
+/** Runs the second step only when the first one succeeded. The result holds the output of both. */
+async function inTurn(first: ComposeFlowOutcome, second: () => Promise<ComposeFlowOutcome | undefined>): Promise<ComposeFlowOutcome> {
+  if (!succeeded(first)) return first;
+  const last = await second();
+  if (!last) return first;
   if (last.kind === 'spawn_failed') return last;
   const outputIncomplete = first.result.outputIncomplete || last.result.outputIncomplete;
   return {
@@ -320,16 +319,22 @@ function withOutputOf(first: ComposeFlowOutcome & { kind: 'finished' }, last: Co
 /**
  * Starts the stack, and then replaces the containers that still run with an outdated secret or config, which Compose leaves
  * alone. The normal start goes first, because only that can hand a port or a name over from one service to another.
+ * An outdated container that is not healthy is replaced before it. The old value, such as a wrong password, can be the
+ * reason, and the normal start would wait for that container.
  */
 async function startStack(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, timeoutMs: number, check: CopiedValuesCheck, options: string[] = []): Promise<ComposeFlowOutcome> {
   const startedAt = performance.now();
   const up = (limitMs: number, ...more: string[]) =>
     execPhase(io, stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...more]), limitMs);
-  const started = await up(timeoutMs, ...options);
-  if (check.outdated.length === 0 || !succeeded(started)) return started;
-  const listed = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--quiet']), PREPARE_TIMEOUT_MS);
-  if (listed.exitCode === 0 && !check.outdated.some((id) => listed.stdout.includes(id))) return started;
-  return withOutputOf(started, await up(timeLeft(timeoutMs, startedAt), '--force-recreate', '--no-deps', ...check.services));
+  if (check.outdated.length === 0) return await up(timeoutMs, ...options);
+  const replaceOutdated = () => up(timeLeft(timeoutMs, startedAt), '--force-recreate', '--no-deps', ...check.services);
+  const isAnyLeft = async (...filters: string[]) => {
+    const wanted = [...check.outdated.map((id) => `id=${id}`), ...filters].flatMap((filter) => ['--filter', filter]);
+    const listed = await io.runQuiet(inStack(['docker', 'ps', '--all', '--quiet', ...wanted]), PREPARE_TIMEOUT_MS);
+    return listed.exitCode !== 0 || listed.stdout.trim() !== '';
+  };
+  if (await isAnyLeft('health=unhealthy', 'health=starting')) return await inTurn(await replaceOutdated(), () => up(timeLeft(timeoutMs, startedAt)));
+  return await inTurn(await up(timeoutMs), async () => ((await isAnyLeft()) ? await replaceOutdated() : undefined));
 }
 
 /** The result of a run that stops here, with the reason as its last line. */
