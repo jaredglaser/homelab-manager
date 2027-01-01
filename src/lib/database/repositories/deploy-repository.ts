@@ -56,6 +56,11 @@ interface DeployRow {
   post_success: string | null;
 }
 
+interface LastDeployRow {
+  status: string;
+  env_hash: string;
+}
+
 interface DeployIdRow {
   id: number;
 }
@@ -235,6 +240,19 @@ export class DeployRepository {
       [stack, host, computeHash('')]
     );
     return result.rows.map((row) => row.env_hash);
+  }
+
+  /** Whether the last finished deploy or image update before `deployId` succeeded with this `.env`. */
+  async lastDeployUsedEnv(stack: string, host: string, deployId: number, envHash: string): Promise<boolean> {
+    const result = await this.pool.query<LastDeployRow>(
+      `SELECT status, env_hash FROM deploy_history
+       WHERE stack = $1 AND host = $2 AND id != $3 AND action IN ('deploy', 'update') AND status IN ('succeeded', 'failed')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [stack, host, deployId]
+    );
+    const last = result.rows.at(0);
+    return last?.status === 'succeeded' && last.env_hash === envHash;
   }
 
   async getDeployHistory(stack: string, host: string, limit: number): Promise<DeployRecord[]> {

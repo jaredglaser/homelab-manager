@@ -40,6 +40,7 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     updateStatus: mock().mockResolvedValue(undefined),
     recordSentEnv: mock().mockResolvedValue(undefined),
     getSentEnvHashes: mock().mockResolvedValue([]),
+    lastDeployUsedEnv: mock().mockResolvedValue(true),
     clearPostSuccess: mock().mockResolvedValue(undefined),
     claimPending: mock().mockResolvedValue(true),
     getById: mock().mockResolvedValue(defaultPendingRecord),
@@ -830,6 +831,39 @@ describe('DeployPipeline', () => {
       });
     });
 
+    describe('a stack with a secret that Compose copies into the container', () => {
+      const WITH_SECRET = 'services:\n  a:\n    image: x\n    secrets: [s]\nsecrets:\n  s:\n    environment: PW';
+
+      it.each([
+        ['deploy', WITH_SECRET, false, true],
+        ['deploy', WITH_SECRET, true, false],
+        ['deploy', 'services:\n  a:\n    image: ${PW}', false, false],
+        ['update', WITH_SECRET, false, true],
+        ['update', WITH_SECRET, true, false],
+      ] as const)('%s of %j, last deploy used the same values: %p, recreates the containers: %p', async (action, composeContent, sameEnv, recreates) => {
+        deployRepo = createMockDeployRepo({ lastDeployUsedEnv: mock().mockResolvedValue(sameEnv) });
+        const agent = createMockAgentClient();
+        const pipeline = new DeployPipeline({
+          hostAnswers: async () => true,
+          deployRepo,
+          hostsRepo,
+          agentClientFactory: mock().mockReturnValue(agent),
+          secretResolver: { resolve: () => Promise.resolve({ PW: 'new' }) },
+          tokenResolver: async () => async () => 'mock-jwt',
+          stackRepoWriter: createMockStackRepoWriter(),
+          runDetached: detachCollector(),
+        });
+        const { stack, host, commitSha } = testRequest;
+        await pipeline.execute({ stack, host, commitSha, trigger: 'ui', autoApproved: true, action, composeContent, envContent: '' });
+        await drainDetached();
+
+        expect(agent[action]).toHaveBeenCalledWith(expect.objectContaining({ forceRecreate: recreates }));
+        if (composeContent === WITH_SECRET) {
+          expect(deployRepo.lastDeployUsedEnv).toHaveBeenCalledWith('plex', 'homeserver', 1, computeHash("PW='new'"));
+        }
+      });
+    });
+
     describe("the user's own .env file", () => {
       const COMPOSE = 'services:\n  a:\n    image: ${A?missing}\n    environment:\n      - B=${B}';
 
@@ -1418,7 +1452,7 @@ describe('DeployPipeline', () => {
       expect(updateCall.envContent).toContain("API_TOKEN='secret-value'");
     });
 
-    it('dispatches agent.update with stack, composeContent, envContent (no forceRecreate)', async () => {
+    it('dispatches agent.update with stack, composeContent, envContent', async () => {
       const mockAgent = createMockAgentClient(true);
       agentClientFactory = mock().mockReturnValue(mockAgent);
       pipeline = new DeployPipeline({
@@ -1439,6 +1473,7 @@ describe('DeployPipeline', () => {
         composeContent: testUpdateRequest.composeContent,
         envContent: '',
         envFileCheck: { sentHashes: [], hasValues: false },
+        forceRecreate: false,
       });
       expect(mockAgent.deploy).not.toHaveBeenCalled();
     });

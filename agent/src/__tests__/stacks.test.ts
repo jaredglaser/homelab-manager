@@ -465,7 +465,7 @@ describe('handleStackUpdate', () => {
     );
   });
 
-  test('ignores forceRecreate entirely: up never receives --force-recreate', async () => {
+  test('passes forceRecreate on to up', async () => {
     const mockSpawn = mock(() => ({
       exited: Promise.resolve(0),
       stdout: emptyStream(),
@@ -488,7 +488,7 @@ describe('handleStackUpdate', () => {
     expect(response.status).toBe(200);
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     const upCall = (mockSpawn.mock.calls[1] as any)[0] as { cmd: string[] };
-    expect(upCall.cmd).toEqual(['docker', 'compose', '-f', join(TEST_STACKS_DIR, 'plex', 'docker-compose.yml'), 'up', '-d', '--remove-orphans']);
+    expect(upCall.cmd).toEqual(['docker', 'compose', '-f', join(TEST_STACKS_DIR, 'plex', 'docker-compose.yml'), 'up', '-d', '--remove-orphans', '--force-recreate']);
   });
 
   test('pull failure returns failed response with pull stderr and never spawns up', async () => {

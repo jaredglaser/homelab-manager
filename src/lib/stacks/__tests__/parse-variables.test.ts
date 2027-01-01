@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { parseBracedNames, parseEnvNames, parseVariables } from '../parse-variables';
+import { copiesValuesIntoContainers, parseBracedNames, parseEnvNames, parseVariables } from '../parse-variables';
 
 describe('parseVariables', () => {
   it('detects simple variable references', () => {
@@ -146,6 +146,19 @@ describe('parseVariables', () => {
 describe('parseBracedNames', () => {
   it('finds names in braces, escaped ones too, and no others', () => {
     expect(parseBracedNames('${A} $${B} ${C:-${D-x}} $E $$F')).toEqual(new Set(['A', 'B', 'C']));
+  });
+});
+
+describe('copiesValuesIntoContainers', () => {
+  it.each([
+    ['a secret from a variable', 'secrets:\n  s:\n    environment: PW', true],
+    ['a config from a variable', 'configs:\n  c:\n    environment: CONF', true],
+    ['a config with its text in the file', 'configs:\n  c:\n    content: "pw=${PW}"', true],
+    ['files and external entries', 'secrets:\n  s:\n    file: ./s\nconfigs:\n  c:\n    external: true', false],
+    ['only environment variables', 'services:\n  a:\n    environment:\n      - PW', false],
+    ['invalid YAML', 'secrets: [', false],
+  ])('%s', (_what, content, expected) => {
+    expect(copiesValuesIntoContainers(content)).toBe(expected);
   });
 });
 

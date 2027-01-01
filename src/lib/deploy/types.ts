@@ -122,6 +122,7 @@ export interface AgentUpdatePayload {
   composeContent: string;
   envContent: string;
   envFileCheck: AgentEnvFileCheck;
+  forceRecreate?: boolean;
 }
 
 export interface AgentDeployResponse {

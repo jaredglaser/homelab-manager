@@ -569,7 +569,7 @@ export async function handleStackUpdate(
     ), pullTimeoutMs);
     if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
 
-    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans']), timeoutMs);
+    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--remove-orphans', ...(parsed.forceRecreate ? ['--force-recreate'] : [])]), timeoutMs);
     if (up.kind === 'spawn_failed') return up;
 
     return {
