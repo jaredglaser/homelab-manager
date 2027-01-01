@@ -2,17 +2,13 @@ import { memo, useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
+import type { ChartPoint } from '@/lib/charts/gaps';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import EChartsLazy from '@/components/charts/EChartsLazy';
 
-interface DataPoint {
-  timestamp: number;
-  value: number;
-}
-
 interface HistoricalMetricChartProps {
   title: string;
-  dataPoints: DataPoint[];
+  dataPoints: ChartPoint[];
   colorVar: string;
   formatValue: (value: number) => string;
   from: number;
@@ -43,7 +39,7 @@ function formatTimeLabel(value: number, rangeMs: number, use12Hour: boolean): st
 /**
  * Build an ECharts option object for rendering a time-series line chart with a smooth line and gradient area.
  *
- * @param dataPoints - Array of data points where each item contains a `timestamp` (milliseconds since epoch) and a numeric `value`
+ * @param dataPoints - Points of the line, with a null value where it breaks
  * @param colorVar - CSS color variable name used to resolve series colors
  * @param formatValue - Function to format numeric y-axis and tooltip values into display strings
  * @param isPercent - Whether the values represent percentages (affects y-axis scaling)
@@ -53,7 +49,7 @@ function formatTimeLabel(value: number, rangeMs: number, use12Hour: boolean): st
  * @returns An EChartsOption configured with time x-axis, computed y-axis max/interval, formatted tooltip, styled axes, and a single smooth line series with gradient area fill
  */
 function getChartOption(
-  dataPoints: DataPoint[],
+  dataPoints: ChartPoint[],
   colorVar: string,
   formatValue: (value: number) => string,
   isPercent: boolean,
@@ -62,10 +58,7 @@ function getChartOption(
   to: number,
 ): EChartsOption {
   const rangeMs = to - from;
-  const timeValuePairs = dataPoints.map((d) => [d.timestamp, d.value] as [number, number]);
-  const values = dataPoints.map((d) => d.value);
-
-  const maxValue = values.reduce((max, v) => (v > max ? v : max), 0);
+  const maxValue = dataPoints.reduce((max, [, value]) => Math.max(max, value ?? 0), 0);
   const { max: yAxisMax, interval: yAxisInterval } = calculateCleanYAxis(
     maxValue,
     isPercent ? 'percent' : 'linear',
@@ -98,11 +91,10 @@ function getChartOption(
         fontSize: 12,
       },
       formatter: (params: unknown) => {
-        const paramArray = params as { value: [number, number] }[];
-        const ts = paramArray[0]?.value?.[0];
-        const val = paramArray[0]?.value?.[1] ?? 0;
-        const time = ts ? new Date(ts).toLocaleTimeString([], timeFormatOpts) : '';
-        return `${time}<br/>${formatValue(val)}`;
+        const [time, value] = (params as { value: ChartPoint }[])[0].value;
+        // ECharts hides the tooltip when its text is empty.
+        if (value == null) return '';
+        return `${new Date(time).toLocaleTimeString([], timeFormatOpts)}<br/>${formatValue(value)}`;
       },
     },
     xAxis: {
@@ -145,7 +137,7 @@ function getChartOption(
         type: 'line',
         smooth: true,
         showSymbol: false,
-        data: timeValuePairs,
+        data: dataPoints,
         lineStyle: { color: seriesColors.line, width: 2 },
         areaStyle: {
           color: {

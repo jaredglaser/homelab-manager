@@ -85,6 +85,11 @@ describe('getTimelineOption', () => {
     ]);
   });
 
+  it('turns sampling off for a line with a gap', () => {
+    const option = getTimelineOption([[1_000, 5], [2_000, null], [9_000, null], [10_000, 5]], '--chart-cpu', false);
+    expect((option.series as LineSeriesOption[])[0].sampling).toBe('none');
+  });
+
   it('falls back to a one-hour window when series data is empty', () => {
     const before = Date.now();
     const option = getTimelineOption([], '--chart-cpu', false);
@@ -182,12 +187,5 @@ describe('TIMELINE_METRICS', () => {
     expect(byKey.blockWrite.extract(baseRow)).toBe(2_000);
     expect(byKey.networkRx.extract(baseRow)).toBe(3_000);
     expect(byKey.networkTx.extract(baseRow)).toBe(4_000);
-  });
-
-  it('falls back to 0 when a field is null or undefined', () => {
-    const emptyRow = {} as DockerStatsRow;
-    for (const metric of TIMELINE_METRICS) {
-      expect(metric.extract(emptyRow)).toBe(0);
-    }
   });
 });

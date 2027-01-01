@@ -1,4 +1,5 @@
 import type { EChartsOption } from 'echarts';
+import type { ChartPoint } from '@/lib/charts/gaps';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
 import type { DockerStatsRow } from '@/types/docker';
 import type { MetricType } from '@/components/docker/MetricCheckboxes';
@@ -13,13 +14,13 @@ export const RANGE_PRESETS = [
   { label: '30d', ms: 2_592_000_000 },
 ] as const;
 
-export const TIMELINE_METRICS: { key: MetricType; label: string; colorVar: string; extract: (r: DockerStatsRow) => number }[] = [
-  { key: 'cpu', label: 'CPU', colorVar: '--chart-cpu', extract: (r) => r.cpu_percent ?? 0 },
-  { key: 'memory', label: 'Mem', colorVar: '--chart-memory', extract: (r) => r.memory_percent ?? 0 },
-  { key: 'blockRead', label: 'Blk R', colorVar: '--chart-read', extract: (r) => r.block_io_read_bytes_per_sec ?? 0 },
-  { key: 'blockWrite', label: 'Blk W', colorVar: '--chart-write', extract: (r) => r.block_io_write_bytes_per_sec ?? 0 },
-  { key: 'networkRx', label: 'Net RX', colorVar: '--chart-read', extract: (r) => r.network_rx_bytes_per_sec ?? 0 },
-  { key: 'networkTx', label: 'Net TX', colorVar: '--chart-write', extract: (r) => r.network_tx_bytes_per_sec ?? 0 },
+export const TIMELINE_METRICS: { key: MetricType; label: string; colorVar: string; extract: (r: DockerStatsRow) => number | null }[] = [
+  { key: 'cpu', label: 'CPU', colorVar: '--chart-cpu', extract: (r) => r.cpu_percent },
+  { key: 'memory', label: 'Mem', colorVar: '--chart-memory', extract: (r) => r.memory_percent },
+  { key: 'blockRead', label: 'Blk R', colorVar: '--chart-read', extract: (r) => r.block_io_read_bytes_per_sec },
+  { key: 'blockWrite', label: 'Blk W', colorVar: '--chart-write', extract: (r) => r.block_io_write_bytes_per_sec },
+  { key: 'networkRx', label: 'Net RX', colorVar: '--chart-read', extract: (r) => r.network_rx_bytes_per_sec },
+  { key: 'networkTx', label: 'Net TX', colorVar: '--chart-write', extract: (r) => r.network_tx_bytes_per_sec },
 ];
 
 /**
@@ -27,13 +28,13 @@ export const TIMELINE_METRICS: { key: MetricType; label: string; colorVar: strin
  *
  * Produces an option with a time x-axis (labels switch to month/day for ranges > 24h and respect `use12HourTime`), a hidden y-axis with minimum 0, two dataZoom controls (inside and external), and a single smoothed line series with gradient area fill and themed colors resolved from `colorVar`.
  *
- * @param seriesData - Array of `[timestamp, value]` pairs where `timestamp` is milliseconds since the Unix epoch and `value` is the metric value
+ * @param seriesData - Array of `[timestamp, value]` pairs where `timestamp` is milliseconds since the Unix epoch and `value` is the metric value, or null where the line breaks
  * @param colorVar - CSS color variable name used to resolve line and area colors
  * @param use12HourTime - If true, format time labels using a 12-hour clock; otherwise use 24-hour formatting
  * @returns The configured `EChartsOption` for rendering the timeline series
  */
 export function getTimelineOption(
-  seriesData: [number, number][],
+  seriesData: ChartPoint[],
   colorVar: string,
   use12HourTime: boolean,
 ): EChartsOption {
@@ -86,7 +87,8 @@ export function getTimelineOption(
         type: 'line',
         smooth: true,
         showSymbol: false,
-        sampling: 'lttb',
+        // On a zoomed chart, 'lttb' sampling picks wrong points next to a null, and the line jumps back in time.
+        sampling: seriesData.some(([, value]) => value === null) ? 'none' : 'lttb',
         data: seriesData,
         lineStyle: { color: seriesColors.line, width: 1 },
         areaStyle: {

@@ -1,6 +1,7 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { EChartsOption } from 'echarts';
+import type { ChartPoint } from '@/lib/charts/gaps';
 import { mockModule } from '@/lib/test/mock-module';
 
 /**
@@ -34,10 +35,10 @@ const { default: HistoricalMetricChart } = await import('@/components/docker/His
 const FROM = Date.UTC(2026, 0, 1, 0, 0, 0);
 const TO = FROM + 60 * 60 * 1000;
 
-const dataPoints = [
-  { timestamp: FROM, value: 10 },
-  { timestamp: FROM + 30 * 60 * 1000, value: 42 },
-  { timestamp: TO, value: 88 },
+const dataPoints: ChartPoint[] = [
+  [FROM, 10],
+  [FROM + 30 * 60 * 1000, 42],
+  [TO, 88],
 ];
 
 const formatValue = (v: number) => `${v.toFixed(0)}u`;
@@ -127,7 +128,7 @@ describe('HistoricalMetricChart', () => {
 
     const firstRenderCount = capturedOptions.length;
 
-    const nextPoints = [{ timestamp: FROM, value: 5 }];
+    const nextPoints: ChartPoint[] = [[FROM, 5]];
     const nextTo = TO + 60 * 60 * 1000;
     rerender(
       <HistoricalMetricChart
@@ -165,10 +166,22 @@ describe('HistoricalMetricChart', () => {
     const out = tooltip.formatter([{ value: [TO, 88] }]);
     expect(out).toContain('88u');
     expect(out).toContain('<br/>');
+  });
 
-    // Missing value defaults to 0 -> formatted as "0u".
-    const fallback = tooltip.formatter([{ value: [undefined, undefined] }]);
-    expect(fallback).toContain('0u');
+  it('shows no tooltip where the line breaks', () => {
+    render(
+      <HistoricalMetricChart
+        title="CPU %"
+        dataPoints={[[FROM, 10], [FROM + 60_000, null], [TO - 60_000, null], [TO, 88]]}
+        colorVar="--chart-cpu"
+        formatValue={formatValue}
+        from={FROM}
+        to={TO}
+      />,
+    );
+
+    const tooltip = lastOption().tooltip as { formatter: (params: unknown) => string };
+    expect(tooltip.formatter([{ value: [FROM + 60_000, null] }])).toBe('');
   });
 
   it('formats the y-axis labels with formatValue', () => {

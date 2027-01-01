@@ -4,6 +4,7 @@ import { DateTimePicker } from '@/components/ui/date-time-picker';
 import type ReactECharts from 'echarts-for-react';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import HorizontalScrollRow from '@/components/shared/HorizontalScrollRow';
+import { pointsWithGaps } from '@/lib/charts/gaps';
 import { RANGE_PRESETS, TIMELINE_METRICS, getTimelineOption } from '@/lib/charts/timeline-chart-config';
 import type { DockerStatsRow } from '@/types/docker';
 import EChartsLazy from '@/components/charts/EChartsLazy';
@@ -41,8 +42,8 @@ export default memo(function HistoricalTimeline({
 
   const activeMetricConfig = TIMELINE_METRICS.find((m) => m.key === timelineMetric)!;
 
-  const seriesData = useMemo<[number, number][]>(
-    () => timelineData.map((row) => [row.time, activeMetricConfig.extract(row)]),
+  const seriesData = useMemo(
+    () => pointsWithGaps(timelineData, activeMetricConfig.extract),
     [timelineData, activeMetricConfig],
   );
 
