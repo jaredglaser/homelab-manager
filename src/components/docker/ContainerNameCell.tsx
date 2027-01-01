@@ -32,7 +32,7 @@ function ContainerNameCell({
   return (
     <>
       <div className="flex items-center gap-2">
-        <Button variant="ghost" size="icon-sm" tabIndex={-1} className="text-foreground">
+        <Button variant="ghost" size="icon-sm" tabIndex={-1} className="text-foreground max-sm:-mx-1.5">
           <ChevronRight
             size={16}
             className={`transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
@@ -59,7 +59,7 @@ function ContainerNameCell({
           </div>
         )}
         {inventory.state !== 'running' && (
-          <ContainerStateChip state={inventory.state} />
+          <ContainerStateChip state={inventory.state} compact />
         )}
 
         <img
