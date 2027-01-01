@@ -142,11 +142,18 @@ export class DeployRepository {
   /**
    * Records a deploy and drops the git push that waits for the same stack, because this deploy is newer.
    * Returns null, and drops nothing, if the stack already has a pending or running deploy.
+   *
+   * Every statement that changes both tables has to take the row in `deploy_queue` first. Otherwise a Deploy and a
+   * Cancel at the same moment can each wait for the other, and PostgreSQL ends one of them with an error.
    */
   async insertDeployIfNoActive(params: InsertDeployParams): Promise<number | null> {
     const ids = await insertUnlessActive(() => this.pool.query<DeployIdRow>(
-      `WITH waiting AS (DELETE FROM deploy_queue WHERE stack = $1 AND host = $2),
-            marker AS (DELETE FROM deploy_history WHERE stack = $1 AND host = $2 AND status = 'queued')
+      `WITH waiting AS (
+         DELETE FROM deploy_queue WHERE stack = $1 AND host = $2 RETURNING stack
+       ), marker AS (
+         DELETE FROM deploy_history USING waiting
+         WHERE deploy_history.stack = $1 AND deploy_history.host = $2 AND status = 'queued'
+       )
        INSERT INTO deploy_history (${DEPLOY_COLUMNS})
        VALUES (${DEPLOY_VALUES})
        RETURNING id`,
