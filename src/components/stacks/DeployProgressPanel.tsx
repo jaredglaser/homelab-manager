@@ -90,10 +90,12 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
 function ContainerRow({ container }: Readonly<{ container: ComposeContainerProgress }>) {
   const mark = CONTAINER_MARK[container.state];
   return (
-    <li className="flex items-center gap-x-2.5">
-      {mark === 'spinner' ? <BusySpinner /> : <span aria-hidden className={cn('mx-0.5 size-2 shrink-0 rounded-full', mark)} />}
-      <code className="font-mono text-xs wrap-anywhere">{container.name}</code>
-      <span className="text-xs tabular-nums text-muted-foreground">{containerProgressText(container)}</span>
+    <li className="col-span-full grid grid-cols-subgrid text-xs">
+      <span className="flex h-4 w-3 items-center justify-center">
+        {mark === 'spinner' ? <BusySpinner /> : <span aria-hidden className={cn('size-2 rounded-full', mark)} />}
+      </span>
+      <code className="font-mono wrap-anywhere">{container.name}</code>
+      <span className="tabular-nums text-muted-foreground">{containerProgressText(container)}</span>
     </li>
   );
 }
@@ -119,7 +121,7 @@ export default function DeployProgressPanel({ deployId, action, host }: Readonly
         </ul>
       )}
       {containers.length > 0 && (
-        <ul className="flex flex-col gap-2">
+        <ul className="grid grid-cols-[auto_fit-content(45%)_minmax(0,1fr)] gap-x-3 gap-y-2">
           {containers.map((container) => <ContainerRow key={container.name} container={container} />)}
         </ul>
       )}
