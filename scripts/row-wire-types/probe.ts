@@ -40,6 +40,7 @@ export function resolveDynamicSql(sql: string): string {
   return sql
     .replace(/<DYN:boundsHostFilter>/g, `AND host = $${nextParameter}`)
     .replace(/<DYN:hostFilter>/g, `AND host = $${nextParameter}`)
+    .replace(/<DYN:containerFilter>/g, `AND host = $${nextParameter} AND container_id = $${nextParameter + 1}`)
     .replace(/<DYN:params\.length>/g, '1')
     .replace(/<DYN:setClauses\.join\(', '\)>/g, 'agent_version = $1')
     .replace(/<DYN:table>/g, 'docker_stats')
