@@ -75,7 +75,7 @@ describe('runMigrations', () => {
     errorSpy.mockRestore();
   });
 
-  test('takes the advisory lock first and releases it last on the same connection', async () => {
+  test('takes the advisory lock on a connection that PostgreSQL probes, and releases it last on the same connection', async () => {
     const client = createFakeClient((text) => {
       if (text.startsWith('SELECT name FROM migrations')) return { rows: [{ applied: 1 }] };
       return undefined;
@@ -83,7 +83,8 @@ describe('runMigrations', () => {
 
     await runMigrations(createFakeDb(client));
 
-    expect(client.calls[0]).toEqual({
+    expect(client.calls[0].text).toContain('SET tcp_keepalives_idle');
+    expect(client.calls[1]).toEqual({
       text: 'SELECT pg_advisory_lock($1)',
       values: [MIGRATIONS_ADVISORY_LOCK_KEY],
     });

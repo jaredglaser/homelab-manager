@@ -30,6 +30,9 @@ export async function runMigrations(db: DatabaseClient, migrationsDir = MIGRATIO
   const ignoreError = () => undefined;
   client.on('error', ignoreError);
   try {
+    // When the machine of this process or the network goes away between two statements, PostgreSQL would keep this connection
+    // and its lock for about two hours, and every later run would wait for the lock. With these probes it drops a dead connection after about 25 seconds.
+    await client.query('SET tcp_keepalives_idle = 10; SET tcp_keepalives_interval = 5; SET tcp_keepalives_count = 3');
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
     await applyPendingMigrations(client, migrationsDir);
     await client.query('SELECT pg_advisory_unlock($1)', [MIGRATIONS_ADVISORY_LOCK_KEY]);
