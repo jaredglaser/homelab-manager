@@ -51,12 +51,12 @@ describe('a reply the dashboard could not read', () => {
 describe('cancelling a deploy', () => {
   it('says why it is not possible now, or came too late', () => {
     expect(CANCEL_BLOCKED_MESSAGES).toEqual({
-      starting: 'Containers are being started. Wait a moment, then try again.',
+      starting: "Can't cancel while containers are starting.",
       replacing: 'A container is being replaced. Stopping now could leave it off.',
-      must_finish: 'You can cancel once a container that runs once, such as a migration, has finished. To end the deploy now, stop the container it is waiting for on the Containers tab.',
+      must_finish: "Can't cancel until a one-time task, such as a migration, has finished. If the deploy is stuck, stop the container it's waiting for.",
     });
-    expect(DEPLOY_ALREADY_ENDED_MESSAGE).toBe('Too late to cancel, this deploy has already finished.');
-    expect(PUSH_ALREADY_STARTED_MESSAGE).toBe('Too late to cancel, this push no longer waits.');
-    expect(CANCEL_FAILED_MESSAGE).toBe('The deploy could not be cancelled. Try again.');
+    expect(DEPLOY_ALREADY_ENDED_MESSAGE).toBe('This deploy has already ended.');
+    expect(PUSH_ALREADY_STARTED_MESSAGE).toBe('Too late to cancel. This push has already started or is no longer needed.');
+    expect(CANCEL_FAILED_MESSAGE).toBe("Couldn't cancel the deploy. Try again.");
   });
 });
