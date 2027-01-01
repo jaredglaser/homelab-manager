@@ -8,6 +8,9 @@
    the inline script in __root.tsx and toggled at runtime by useColorMode. */
 @custom-variant dark (&:where([data-color-scheme="dark"], [data-color-scheme="dark"] *));
 
+/* A phone. A computer window as small as a phone counts too. */
+@custom-variant mobile (@media (width < 40rem) or (height < 30rem));
+
 html {
   scrollbar-gutter: auto;
 }
