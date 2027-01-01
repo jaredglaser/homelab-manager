@@ -42,6 +42,11 @@ export async function runMigrations(db: DatabaseClient, migrationsDir = MIGRATIO
   client.release();
 }
 
+async function isApplied(client: PoolClient, migrationFile: string): Promise<boolean> {
+  const result = await client.query<{ name: string }>('SELECT name FROM migrations WHERE name = $1', [migrationFile]);
+  return result.rows.length > 0;
+}
+
 async function applyPendingMigrations(client: PoolClient, migrationsDir: string): Promise<void> {
   // Create migrations table if it doesn't exist
   await client.query(`
@@ -61,12 +66,7 @@ async function applyPendingMigrations(client: PoolClient, migrationsDir: string)
 
   for (const migrationFile of migrationFiles) {
     // Check if migration has already been run
-    const result = await withTimeLimit(client.query<{ name: string }>(
-      'SELECT name FROM migrations WHERE name = $1',
-      [migrationFile]
-    ));
-
-    if (result.rows.length > 0) {
+    if (await withTimeLimit(isApplied(client, migrationFile))) {
       console.log(`[Migrations] Skipping ${migrationFile} (already applied)`);
       continue;
     }
