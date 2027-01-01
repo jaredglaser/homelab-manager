@@ -13,7 +13,7 @@ const isTextField = (element: Element | null) => element instanceof HTMLElement 
 const visibleSize = ({ width, height, scale }: VisualViewport) => ({ width: Math.round(width * scale), height: Math.round(height * scale) });
 
 /**
- * While an on-screen keyboard covers part of the page, sets `data-keyboard-open` on the document for the `typing:` variant and `--app-height` for the app shell.
+ * While an on-screen keyboard covers part of the page, sets `data-keyboard-open` on the document for the `keyboard-open:` variant and `--app-height` for the app shell.
  * Browsers don't report the keyboard, so this takes a text field with the focus in a window that got much lower.
  */
 export function useKeyboardAttribute() {

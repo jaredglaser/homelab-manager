@@ -47,7 +47,7 @@ function StackEditorView() {
   // dirty baselines) instead of carrying the previous stack's edits over.
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {failure && <div className="px-6 pt-6 phone:px-3 phone:pt-1">{failure}</div>}
+      {failure && <div className="px-6 pt-6 mobile:px-3 mobile:pt-1">{failure}</div>}
       <StackEditorForm key={stackName} stackName={stackName} detail={detail} />
     </div>
   )

@@ -78,7 +78,7 @@ function NoticeToggle() {
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className={minimized ? cn('w-auto gap-1.5 px-2.5 text-xs tracking-normal sideways:size-8 sideways:px-0', looks.minimized) : looks.open}
+                className={minimized ? cn('w-auto gap-1.5 px-2.5 text-xs tracking-normal landscape-mobile:size-8 landscape-mobile:px-0', looks.minimized) : looks.open}
                 aria-label={[`${notices[0].shortTitle}.`, ...titles].join(' ')}
               />
             }
@@ -86,7 +86,7 @@ function NoticeToggle() {
         }
       >
         <Icon />
-        {minimized && <span className="sideways:hidden">{notices[0].shortTitle}</span>}
+        {minimized && <span className="landscape-mobile:hidden">{notices[0].shortTitle}</span>}
       </CollapsibleTrigger>
       <TooltipContent>{minimized ? titles.map((title) => <p key={title}>{title}</p>) : 'Minimize'}</TooltipContent>
     </Tooltip>
@@ -112,9 +112,9 @@ function NoticePanel() {
   );
   return (
     <CollapsibleContent>
-      <div className="mb-3 flex flex-col gap-2 sideways:mb-1">
+      <div className="mb-3 flex flex-col gap-2 landscape-mobile:mb-1">
         {notices.map(({ problem, severity, title, actions }, index) => (
-          <Alert key={problem} variant={severity} className="flex shrink-0 flex-wrap items-center gap-3 sideways:py-1.5 sideways:text-xs">
+          <Alert key={problem} variant={severity} className="flex shrink-0 flex-wrap items-center gap-3 landscape-mobile:py-1.5 landscape-mobile:text-xs">
             <AlertTitle className="line-clamp-none min-w-0 flex-1">{title}</AlertTitle>
             {actions && <div className="max-sm:order-last max-sm:basis-full">{actions}</div>}
             {index === 0 && minimize}

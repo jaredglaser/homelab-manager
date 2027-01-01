@@ -73,7 +73,7 @@ function MobileNavItem({
 }
 
 /**
- * Header navigation below `NAV_BREAKPOINT` and on phones held sideways. The desktop tab bar
+ * Header navigation below `NAV_BREAKPOINT` and on phones in landscape. The desktop tab bar
  * opens its submenus on hover, which a touch device can never trigger, so the drawer turns
  * each one into a tap-expandable section instead.
  */

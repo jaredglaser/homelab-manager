@@ -6,8 +6,8 @@ import { seedSession } from '@/lib/test/session';
 const originalMatchMedia = window.matchMedia;
 
 /** happy-dom can't read a query such as `(width < 40rem)`, so the test answers the two that the bar asks. */
-function hold(device: 'computer' | 'upright phone' | 'sideways phone') {
-  const answer = (query: string) => (query.includes('>=') ? device === 'sideways phone' : device !== 'computer');
+function hold(device: 'computer' | 'portrait phone' | 'landscape phone') {
+  const answer = (query: string) => (query.includes('>=') ? device === 'landscape phone' : device !== 'computer');
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
@@ -18,8 +18,8 @@ function hold(device: 'computer' | 'upright phone' | 'sideways phone') {
 const onRemove = mock(() => undefined);
 const actions: BarAction[] = [
   { label: 'Run', look: 'main', icon: null, onClick: () => undefined },
-  { label: 'Refresh', look: 'normal', icon: null, inMenuOn: 'sideways', onClick: () => undefined },
-  { label: 'Remove', look: 'danger', icon: null, inMenuOn: 'phone', apart: true, onClick: onRemove },
+  { label: 'Refresh', look: 'normal', icon: null, inMenuOn: 'landscape-mobile', onClick: () => undefined },
+  { label: 'Remove', look: 'danger', icon: null, inMenuOn: 'mobile', apart: true, onClick: onRemove },
 ];
 const bar = (props: { disabled?: boolean } = {}) => <ActionBar actions={actions} requires="write" disabled={false} status="Something runs" {...props} />;
 const labels = () => screen.getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'));
@@ -37,8 +37,8 @@ describe('ActionBar', () => {
 
   it.each([
     ['computer', ['Run', 'Refresh', 'Remove']],
-    ['upright phone', ['Run', 'Refresh', 'More actions']],
-    ['sideways phone', ['Run', 'More actions']],
+    ['portrait phone', ['Run', 'Refresh', 'More actions']],
+    ['landscape phone', ['Run', 'More actions']],
   ] as const)('shows the actions that fit on a %s', (device, shown) => {
     hold(device);
     render(bar());
@@ -46,7 +46,7 @@ describe('ActionBar', () => {
   });
 
   it('runs an action from the menu and closes the menu', async () => {
-    hold('upright phone');
+    hold('portrait phone');
     render(bar());
     openMenu();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
@@ -54,8 +54,8 @@ describe('ActionBar', () => {
     expect(screen.getByRole('button', { name: 'More actions' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('moves the status into the menu on a phone held sideways', async () => {
-    hold('sideways phone');
+  it('moves the status into the menu on a phone in landscape', async () => {
+    hold('landscape phone');
     render(bar());
     expect(screen.queryByRole('status')).toBeNull();
     openMenu();
@@ -63,7 +63,7 @@ describe('ActionBar', () => {
   });
 
   it('keeps the menu usable while the actions are off', async () => {
-    hold('upright phone');
+    hold('portrait phone');
     render(bar({ disabled: true }));
     openMenu();
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Remove' })).disabled).toBe(true);

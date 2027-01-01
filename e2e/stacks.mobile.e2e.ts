@@ -134,8 +134,8 @@ for (const width of [375, 767]) {
   });
 }
 
-for (const [name, viewport] of [['upright', { width: 390, height: 844 }], ['sideways', { width: 640, height: 360 }]] as const) {
-  test(`the file fills a phone held ${name}, and the page does not scroll`, async ({ page }) => {
+for (const [name, viewport] of [['portrait', { width: 390, height: 844 }], ['landscape', { width: 640, height: 360 }]] as const) {
+  test(`the file fills a phone in ${name}, and the page does not scroll`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await overrideServerFn(page, 'scanDrift', DRIFT);
     await page.goto('/stacks/plex');

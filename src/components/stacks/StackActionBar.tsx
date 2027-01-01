@@ -56,11 +56,11 @@ export default function StackActionBar({
           look: 'normal',
           icon: <RefreshCw size={14} />,
           tooltip: 'Pulls newer images for every service and recreates containers whose image changed. Also applies any undeployed compose changes.',
-          inMenuOn: 'sideways',
+          inMenuOn: 'landscape-mobile',
           onClick: onUpdate,
         },
-        { label: 'Teardown', look: 'danger', icon: <Square size={14} />, inMenuOn: 'phone', onClick: onTeardown },
-        { label: 'Delete Stack', look: 'danger', icon: <Trash2 size={14} />, inMenuOn: 'phone', apart: true, onClick: onDelete },
+        { label: 'Teardown', look: 'danger', icon: <Square size={14} />, inMenuOn: 'mobile', onClick: onTeardown },
+        { label: 'Delete Stack', look: 'danger', icon: <Trash2 size={14} />, inMenuOn: 'mobile', apart: true, onClick: onDelete },
       ]}
     />
   );

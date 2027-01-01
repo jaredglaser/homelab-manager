@@ -3,8 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import {
   useIsCompactNav,
   useIsMobile,
-  useIsPhone,
-  useIsSideways,
+  useIsLandscapeMobile,
   useIsTouch,
   useMediaQuery,
 } from '@/hooks/useMediaQuery';
@@ -121,14 +120,7 @@ describe('useMediaQuery', () => {
 });
 
 describe('breakpoint hooks', () => {
-  it('useIsMobile queries one pixel below the lg breakpoint', () => {
-    installMatchMedia(() => true);
-    const { result } = renderHook(() => useIsMobile());
-    expect(result.current).toBe(true);
-    expect([...lists.keys()]).toEqual(['(max-width: 1023px)']);
-  });
-
-  it('useIsCompactNav queries a screen too narrow for the tabs and a phone held sideways', () => {
+  it('useIsCompactNav queries a screen too narrow for the tabs and a phone in landscape', () => {
     installMatchMedia(() => false);
     renderHook(() => useIsCompactNav());
     expect([...lists.keys()]).toEqual(['(max-width: 895px), (width < 64rem) and (height < 30rem)']);
@@ -141,7 +133,7 @@ describe('breakpoint hooks', () => {
     expect([...lists.keys()]).toEqual(['(hover: none), (pointer: coarse)']);
   });
 
-  it.each([['phone', useIsPhone], ['sideways', useIsSideways]] as const)('the %s hook asks the same question as the variant in App.css', async (variant, useHook) => {
+  it.each([['mobile', useIsMobile], ['landscape-mobile', useIsLandscapeMobile]] as const)('the %s hook asks the same question as the variant in App.css', async (variant, useHook) => {
     installMatchMedia(() => true);
     renderHook(() => useHook());
     const css = await Bun.file(new URL('../../App.css', import.meta.url)).text();
