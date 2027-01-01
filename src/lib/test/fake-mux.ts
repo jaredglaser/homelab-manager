@@ -26,6 +26,10 @@ export class FakeMuxConnection {
     if (this.subscriptions.has(topic)) this.resubscribed.push(topic);
   }
 
+  subscribeSessionRefused(): () => void {
+    return () => undefined;
+  }
+
   subscribedTopics(): string[] {
     return [...this.subscriptions.keys()];
   }

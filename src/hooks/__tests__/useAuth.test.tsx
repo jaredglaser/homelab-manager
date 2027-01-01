@@ -28,11 +28,11 @@ const viewer: AuthUser = { id: 3, email: 'viewer@example.com', name: 'Viewer', r
 const admin: AuthUser = { id: 4, email: 'admin@example.com', name: 'Admin', role: 'admin' };
 
 function Probe({ id }: { id: number }) {
-  const { user, loading, authEnabled } = useAuth();
+  const { user, loading, mustLogIn } = useAuth();
   const canWrite = useCanWrite();
   return (
     <span data-testid={`probe-${id}`}>
-      {loading ? 'loading' : `${user?.role ?? 'none'}|${String(authEnabled)}|${String(canWrite)}`}
+      {loading ? 'loading' : `${user?.role ?? 'none'}|${String(mustLogIn)}|${String(canWrite)}`}
     </span>
   );
 }
@@ -85,8 +85,8 @@ describe('useAuth shared session', () => {
   it('sends one getSession for a page whose components ask many times', async () => {
     sessionResult = () => Promise.resolve(viewer);
     render(<Page />);
-    expect(await settled()).toBe('viewer|true|false');
-    for (const id of [2, 3, 4, 5, 6]) expect(screen.getByTestId(`probe-${id}`).textContent).toBe('viewer|true|false');
+    expect(await settled()).toBe('viewer|false|false');
+    for (const id of [2, 3, 4, 5, 6]) expect(screen.getByTestId(`probe-${id}`).textContent).toBe('viewer|false|false');
     expect(mockGetSession).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
   });
@@ -94,7 +94,7 @@ describe('useAuth shared session', () => {
   it('refetches on the next page mount, so a session that expired since redirects to /login', async () => {
     sessionResult = () => Promise.resolve(admin);
     const first = render(<Page />);
-    expect(await settled()).toBe('admin|true|true');
+    expect(await settled()).toBe('admin|false|true');
     first.unmount();
     expect(mockGetSession).toHaveBeenCalledTimes(1);
 
@@ -114,7 +114,7 @@ describe('useAuth shared session', () => {
   it('picks up a changed role on the next page mount', async () => {
     sessionResult = () => Promise.resolve(admin);
     const first = render(<Probe id={1} />);
-    expect(await settled()).toBe('admin|true|true');
+    expect(await settled()).toBe('admin|false|true');
     first.unmount();
 
     sessionResult = () => Promise.resolve(viewer);
@@ -122,7 +122,7 @@ describe('useAuth shared session', () => {
     const nowSpy = spyOn(Date, 'now').mockImplementation(() => later);
     try {
       render(<Probe id={1} />);
-      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|true|false'));
+      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|false|false'));
     } finally {
       nowSpy.mockRestore();
     }
@@ -149,13 +149,13 @@ describe('useAuth shared session', () => {
   it('picks up a changed role when the window regains focus', async () => {
     sessionResult = () => Promise.resolve(admin);
     render(<Probe id={1} />);
-    expect(await settled()).toBe('admin|true|true');
+    expect(await settled()).toBe('admin|false|true');
 
     sessionResult = () => Promise.resolve(viewer);
     const nowSpy = pastStaleTime();
     try {
       refocusWindow();
-      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|true|false'));
+      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|false|false'));
       expect(mockGetSession).toHaveBeenCalledTimes(2);
     } finally {
       nowSpy.mockRestore();
@@ -171,7 +171,7 @@ describe('useAuth shared session', () => {
     sessionResult = () => Promise.resolve(viewer);
     try {
       refocusWindow();
-      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|true|false'));
+      await waitFor(() => expect(screen.getByTestId('probe-1').textContent).toBe('viewer|false|false'));
     } finally {
       focusManager.setFocused(undefined);
     }
@@ -181,7 +181,7 @@ describe('useAuth shared session', () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     sessionResult = () => Promise.resolve(admin);
     render(<Probe id={1} />);
-    expect(await settled()).toBe('admin|true|true');
+    expect(await settled()).toBe('admin|false|true');
 
     sessionResult = () => Promise.reject(new Error('server restarting'));
     const nowSpy = pastStaleTime();
@@ -189,7 +189,7 @@ describe('useAuth shared session', () => {
       refocusWindow();
       await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
       expect(mockGetSession).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('probe-1').textContent).toBe('admin|true|true');
+      expect(screen.getByTestId('probe-1').textContent).toBe('admin|false|true');
       expect(mockNavigate).not.toHaveBeenCalled();
     } finally {
       nowSpy.mockRestore();
@@ -201,7 +201,7 @@ describe('useAuth shared session', () => {
   it('sends one getSession when a page mounts right after the first check for the app shell lands', async () => {
     sessionResult = () => Promise.resolve(admin);
     render(<Probe id={1} />);
-    expect(await settled()).toBe('admin|true|true');
+    expect(await settled()).toBe('admin|false|true');
 
     render(<CanWriteProbe />);
     expect(screen.getByTestId('can-write').textContent).toBe('true');
@@ -248,7 +248,7 @@ describe('useAuth shared session', () => {
     sessionResult = () => Promise.reject(new Error('network down'));
     render(<Probe id={1} />);
     try {
-      expect(await settled()).toBe('none|false|false');
+      expect(await settled()).toBe('none|true|false');
       await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' }));
       expect(mockGetSession).toHaveBeenCalledTimes(1);
       expect(errorSpy).toHaveBeenCalledTimes(1);

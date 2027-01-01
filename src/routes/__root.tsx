@@ -1,4 +1,4 @@
-import { HeadContent, Outlet, Scripts, createRootRoute, useRouterState } from '@tanstack/react-router'
+import { HeadContent, Outlet, Scripts, createRootRoute, rootRouteId, useRouterState } from '@tanstack/react-router'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createIsomorphicFn } from '@tanstack/react-start'
 import { lazy } from 'react'
@@ -67,9 +67,16 @@ export const Route = createRootRoute({
   shellComponent: RootDocument,
 })
 
+const AUTH_PAGES = ['/login', '/denied', '/sign-in-window'];
+
 function RootLayout() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const isAuthPage = pathname === '/login' || pathname === '/denied' || pathname === '/sign-in-window';
+  const isAuthPage = useRouterState({
+    select: ({ matches, location }) => {
+      // A navigation changes the location first and the page in the Outlet later. Following the location would take the shell away from a page that is still shown.
+      const shownRoute = matches.at(-1)?.routeId ?? rootRouteId;
+      return AUTH_PAGES.includes(shownRoute === rootRouteId ? location.pathname : shownRoute);
+    },
+  });
 
   if (isAuthPage) {
     return <Outlet />;

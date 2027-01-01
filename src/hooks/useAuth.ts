@@ -61,7 +61,7 @@ export function useSession({ page = false, awaitSignIn = false }: { page?: boole
   return { status: 'signed-in', user: data };
 }
 
-function usePageSession(): SessionState {
+function usePageSession(): { session: SessionState; mustLogIn: boolean } {
   const session = useSession({ page: true });
   const navigate = useNavigate();
   const mustLogIn = session.status === 'signed-out' || session.status === 'failed';
@@ -70,7 +70,7 @@ function usePageSession(): SessionState {
     if (mustLogIn) void navigate({ to: '/login' });
   }, [mustLogIn, navigate]);
 
-  return session;
+  return { session, mustLogIn };
 }
 
 /**
@@ -78,14 +78,14 @@ function usePageSession(): SessionState {
  *
  * @returns user - the authenticated user, or null when auth is disabled or not logged in
  * @returns loading - true until the session check resolves
- * @returns authEnabled - true when authentication is on (AUTH_DISABLED not truthy, i.e. not the synthetic-admin path)
+ * @returns mustLogIn - true when the user is being sent to /login
  */
-export function useAuth(): { user: AuthUser | null; loading: boolean; authEnabled: boolean } {
-  const session = usePageSession();
+export function useAuth(): { user: AuthUser | null; loading: boolean; mustLogIn: boolean } {
+  const { session, mustLogIn } = usePageSession();
   return {
     user: session.status === 'signed-in' ? session.user : null,
     loading: session.status === 'loading',
-    authEnabled: session.status === 'signed-in' || session.status === 'signed-out',
+    mustLogIn,
   };
 }
 
@@ -115,5 +115,5 @@ export function useRoleAccess(requires: RoleRequirement): RoleAccess {
 
 /** True when the session may call server functions guarded by `roleMiddleware('admin', 'operator')`. Refetches and redirects like `useAuth`. */
 export function useCanWrite(): boolean {
-  return roleAccess(usePageSession(), 'write').kind === 'allowed';
+  return roleAccess(usePageSession().session, 'write').kind === 'allowed';
 }

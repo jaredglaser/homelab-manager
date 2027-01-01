@@ -63,3 +63,23 @@ test('an open page ends when its session reaches its end time', async ({ browser
   await expect(viewer.page).toHaveURL(/\/login/, { timeout: 3_500 });
   await viewer.context.close();
 });
+
+test('no page shows or logs an error on the way to sign-in', async ({ browser }) => {
+  const viewer = await loginInNewContext(browser, BASE, 'viewer');
+  await viewer.page.goto(`${BASE}/stacks`);
+  await expect(viewer.page.getByRole('button', { name: 'New stack' })).toBeVisible();
+  const errors: string[] = [];
+  viewer.page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  await setSessionEnd(await sessionToken(viewer.page, 'session'), 1);
+  await expect(viewer.page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+
+  for (const path of ['/docker', '/stacks', '/proxmox']) {
+    await viewer.page.goto(`${BASE}${path}`);
+    await expect(viewer.page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+  await viewer.context.close();
+});
