@@ -39,7 +39,7 @@ export default function StatusCounts({ counts }: Readonly<{ counts: StatusCount[
         {counts.map(({ label, count, dot }, i) => (
           <span key={label} className="flex items-center gap-1">
             {dot ?? (i > 0 && <span className="text-(--text-disabled)">·</span>)}
-            <span className="font-mono tabular-nums text-foreground">{count}</span>
+            <span className="tabular-nums text-foreground">{count}</span>
             {!dot && label}
           </span>
         ))}
@@ -49,7 +49,7 @@ export default function StatusCounts({ counts }: Readonly<{ counts: StatusCount[
           {counts.map(({ label, count, dot }) => (
             <li key={label} className="col-span-full grid grid-cols-subgrid items-center">
               <span aria-hidden="true" className="flex w-2">{dot}</span>
-              <span className="text-right font-mono tabular-nums">{count}</span>
+              <span className="text-right tabular-nums">{count}</span>
               <span className="text-muted-foreground">{label}</span>
             </li>
           ))}

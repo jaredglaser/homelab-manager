@@ -255,7 +255,7 @@ describe('ContainerTable', () => {
     expect(screen.getByText('No data')).toBeDefined();
   });
 
-  it('renders restarting container with state chip', () => {
+  it('renders restarting container with the state chip alone', () => {
     const inventory = new Map([
       ['host1/c1', makeInventory('host1', 'c1', 'crashing-app', 'restarting')],
     ]);
@@ -263,6 +263,7 @@ describe('ContainerTable', () => {
     const chips = screen.getAllByTestId('container-state-chip');
     expect(chips.length).toBeGreaterThan(0);
     expect(chips[0].getAttribute('data-state')).toBe('restarting');
+    expect(document.querySelector('[title="No data yet"], [title^="Last updated"]')).toBeNull();
   });
 
   it('running-but-stale row receives stale variant', () => {

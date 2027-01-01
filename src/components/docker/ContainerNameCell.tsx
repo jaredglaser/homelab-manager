@@ -39,8 +39,7 @@ function ContainerNameCell({
           />
         </Button>
 
-        {/* Pulse indicator: for running and restarting containers with data */}
-        {(inventory.state === 'running' || inventory.state === 'restarting') && (
+        {inventory.state === 'running' ? (
           <div
             ref={indicatorRef}
             className="relative w-2 h-2 shrink-0"
@@ -57,8 +56,7 @@ function ContainerNameCell({
               style={{ backgroundColor: indicatorColor }}
             />
           </div>
-        )}
-        {inventory.state !== 'running' && (
+        ) : (
           <ContainerStateChip state={inventory.state} />
         )}
 
