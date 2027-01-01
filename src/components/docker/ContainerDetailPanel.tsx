@@ -9,6 +9,7 @@ import ContainerModal, { type ModalTab } from '@/components/docker/ContainerModa
 import ContainerActionButtons from '@/components/docker/ContainerActionButtons';
 import IconPickerDialog from '@/components/docker/IconPickerDialog';
 import ContainerPortsMounts from '@/components/docker/ContainerPortsMounts';
+import { useIsMobile } from '@/hooks/useMediaQuery';
 import { useToast } from '@/hooks/toastAtom';
 import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { ChartDataPoint } from '@/hooks/useContainerChartData';
@@ -66,7 +67,7 @@ interface StatusItemProps {
 
 function StatusItem({ label, value }: StatusItemProps) {
   return (
-    <div className="flex items-baseline gap-1 shrink-0 max-w-full">
+    <div className="flex items-baseline gap-1 min-w-0">
       <span className="text-xs font-medium text-muted-foreground">
         {label}
       </span>
@@ -83,15 +84,24 @@ interface ActionStripButtonProps {
   onClick?: () => void;
 }
 
+/** Next to the other buttons, a phone has room for only the word, and the narrowest ones only for the icon. */
+function ActionLabel({ icon, label }: Pick<ActionStripButtonProps, 'icon' | 'label'>) {
+  return (
+    <>
+      <span className="max-[29rem]:hidden max-[22rem]:inline">{icon}</span>
+      <span className="max-[22rem]:sr-only">{label}</span>
+    </>
+  );
+}
+
 function ActionStripButton({ icon, label, onClick }: ActionStripButtonProps) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center justify-center gap-1 px-2 h-[28px] max-sm:h-9 max-sm:flex-1 rounded text-xs font-medium text-muted-foreground border border-border bg-transparent transition-colors cursor-pointer"
+      className="inline-flex items-center gap-1 px-2 h-[28px] rounded text-xs font-medium text-muted-foreground border border-border bg-transparent transition-colors cursor-pointer"
     >
-      {icon}
-      {label}
+      <ActionLabel icon={icon} label={label} />
     </button>
   );
 }
@@ -109,20 +119,23 @@ function StatusStrip({
   onAction: (action: ModalTab) => void;
   onIconClick: () => void;
 }) {
+  const isMobile = useIsMobile();
   const isRunning = inventory.state === 'running';
   const isExited = inventory.state === 'exited';
   const shortId = shortContainerId(inventory.containerId);
 
   return (
-    <div className="flex items-start lg:items-center gap-3 px-3 py-2 flex-wrap border-b border-border min-h-[40px]">
-      <ContainerStateChip state={inventory.state} />
+    <div className="relative flex items-start lg:items-center gap-3 px-3 py-2 flex-wrap border-b border-border min-h-[40px]">
+      <div className="contents max-[29rem]:flex max-[29rem]:w-full max-[29rem]:items-start max-[29rem]:gap-3 max-[29rem]:pr-8">
+        <ContainerStateChip state={inventory.state} />
 
-      <div className="w-px h-3.5 shrink-0 bg-border" />
+        <div className="w-px h-3.5 shrink-0 bg-border" />
 
-      <StatusItem
-        label="Image"
-        value={inventory.image.split('/').pop()?.split(':')[0] ?? inventory.image}
-      />
+        <StatusItem
+          label="Image"
+          value={inventory.image.split('/').pop()?.split(':')[0] ?? inventory.image}
+        />
+      </div>
 
       {isRunning && inventory.startedAt && (
         <>
@@ -141,31 +154,27 @@ function StatusStrip({
 
       <StatusItem label="ID" value={shortId} />
 
-      <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1 max-sm:flex-wrap max-sm:gap-y-2">
-        <ContainerActionButtons
-          containerId={containerId}
-          containerName={inventory.name}
-          host={host}
-          isRunning={isRunning}
-          className="max-sm:gap-1.5 max-sm:[&_button]:size-9"
-        />
+      {/* On a phone, the area that reacts to a tap reaches about 8 px above and below each of the small buttons. */}
+      <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1 max-[29rem]:[&_button]:relative max-[29rem]:[&_button]:after:absolute max-[29rem]:[&_button]:after:inset-x-0 max-[29rem]:[&_button]:after:-inset-y-2">
+        <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
-        <div className="w-px h-4 mx-1 shrink-0 bg-border" />
+        <div className="w-px h-4 mx-1 shrink-0 bg-border max-[29rem]:hidden" />
 
         <Button
           requires="write"
           variant="ghost"
           size="sm"
           onClick={onIconClick}
-          className="h-[28px] max-sm:h-9 gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
+          tooltip={isMobile ? 'Icon' : undefined}
+          className="max-[29rem]:absolute! max-[29rem]:top-0.5 max-[29rem]:right-1.5 max-[29rem]:w-7 max-[29rem]:border-0 max-[29rem]:p-0 max-[29rem]:after:-top-0.5! h-[28px] gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
         >
           <Image size={12} />
-          Icon
+          <span className="max-[29rem]:sr-only">Icon</span>
         </Button>
 
-        <div className="w-px h-4 mx-1 shrink-0 bg-border max-sm:hidden" />
+        <div className="w-px h-4 mx-1 shrink-0 bg-border max-[29rem]:hidden" />
 
-        <div className="flex items-center gap-1 max-sm:basis-full">
+        <div className="flex items-center gap-1 max-[29rem]:ml-auto">
           <ActionStripButton
             icon={<ScrollText size={12} />}
             label="Logs"
@@ -177,10 +186,9 @@ function StatusStrip({
             size="sm"
             disabled={!isRunning}
             onClick={() => onAction('terminal')}
-            className="h-[28px] max-sm:h-9 max-sm:flex-1 gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
+            className="h-[28px] gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
           >
-            <Terminal size={12} />
-            Terminal
+            <ActionLabel icon={<Terminal size={12} />} label="Terminal" />
           </Button>
           <ActionStripButton
             icon={<History size={12} />}
