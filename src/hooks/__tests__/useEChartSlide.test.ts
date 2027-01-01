@@ -21,10 +21,15 @@ function makeChart() {
   let onRendered = () => {};
   let disposed = false;
   const setOption = mock(() => {});
+  const dispatchAction = mock(() => {});
+  const pointerHandlers: Record<string, (event: { offsetX: number; offsetY: number }) => void> = {};
   return {
     canvas,
     upperCanvas,
     setOption,
+    dispatchAction,
+    pointerTo: (offsetX: number, offsetY: number) => { pointerHandlers.mousemove({ offsetX, offsetY }); },
+    pointerOut: () => { pointerHandlers.globalout({ offsetX: 0, offsetY: 0 }); },
     dispose: () => { disposed = true; },
     redraw: (at: number) => { drawnAt = at; onRendered(); },
     instance: {
@@ -33,6 +38,8 @@ function makeChart() {
       getDom: () => dom,
       convertToPixel: (_finder: unknown, time: number) => WIDTH - GRID_RIGHT + (time - drawnAt) / 100,
       setOption,
+      dispatchAction,
+      getZr: () => ({ on: (event: string, handler: (typeof pointerHandlers)[string]) => { pointerHandlers[event] = handler; } }),
       on: (_event: string, handler: () => void) => { onRendered = handler; },
     },
   };
@@ -128,6 +135,31 @@ describe('useEChartSlide', () => {
     at(1000);
     redraw(START + 1000);
     expect(canvas.style.transform).toBe('translateX(0px)');
+  });
+
+  it('moves the tooltip to the point under a resting pointer after each redraw', () => {
+    const { redraw, pointerTo, dispatchAction } = setup();
+    pointerTo(200, 50);
+    redraw(START + 1000);
+    redraw(START + 2000);
+    expect(dispatchAction).toHaveBeenCalledTimes(2);
+    expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'updateAxisPointer', x: 200, y: 50 });
+  });
+
+  it('leaves the tooltip alone when the chart is drawn again at the same time', () => {
+    const { redraw, pointerTo, dispatchAction } = setup();
+    pointerTo(200, 50);
+    redraw(START + 1000);
+    redraw(START + 1000);
+    expect(dispatchAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens no tooltip once the pointer has left the chart', () => {
+    const { redraw, pointerTo, pointerOut, dispatchAction } = setup();
+    pointerTo(200, 50);
+    pointerOut();
+    redraw(START + 1000);
+    expect(dispatchAction).not.toHaveBeenCalled();
   });
 
   it('redraws before the strip beyond the left edge runs out when no data comes', () => {

@@ -104,11 +104,10 @@ function buildOption(
   chartWidthPx: () => number,
 ): EChartsOption {
   const now = Date.now();
-  const activeMetrics = METRIC_DEFS.filter((m) => active.has(m.key));
 
-  // One hidden y-axis per active series gives each metric its own scale,
+  // One hidden y-axis per series gives each metric its own scale,
   // so CPU%, memory%, bytes/s and bits/s coexist on one canvas without normalization.
-  const yAxis = activeMetrics.map(() => ({
+  const yAxis = METRIC_DEFS.map(() => ({
     type: 'value' as const,
     show: false,
     scale: true,
@@ -121,9 +120,10 @@ function buildOption(
     hour12: use12HourTime,
   };
 
-  const series = activeMetrics.map((metric, idx) => {
+  const series = METRIC_DEFS.map((metric, idx) => {
     const colors = resolveChartColors(metric.colorVar);
-    const data = dataPoints.map((d) => [d.timestamp, metric.extract(d)] as [number, number]);
+    // ECharts merges each option into the last one, so a series that is left out would stay on the chart.
+    const data = !active.has(metric.key) ? [] : dataPoints.map((d) => [d.timestamp, metric.extract(d)] as [number, number]);
     return {
       id: metric.key,
       name: metric.label,
@@ -191,7 +191,7 @@ function buildOption(
       },
       splitLine: { show: false },
     },
-    yAxis: yAxis.length ? yAxis : [{ type: 'value', show: false }],
+    yAxis,
     series,
   };
 }

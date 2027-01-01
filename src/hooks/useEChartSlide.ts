@@ -22,6 +22,25 @@ interface SlideOptions {
 }
 
 /**
+ * Keeps the tooltip and the marker line on what is under a resting pointer. By itself, ECharts leaves the marker line on
+ * the point where the pointer last moved, and that point leaves the chart on the left as time passes.
+ */
+function followRestingPointer(instance: ECharts): () => void {
+  let pointer: { x: number; y: number } | null = null;
+  let drawnAxisPx: number | null = null;
+  const zr = instance.getZr();
+  zr.on('mousemove', (event) => { pointer = { x: event.offsetX, y: event.offsetY }; });
+  zr.on('globalout', () => { pointer = null; });
+  return () => {
+    // Moving the marker line renders the chart too. Only a moved time axis needs another look, or this would never end.
+    const axisPx = Number(instance.convertToPixel({ xAxisIndex: 0 }, 0));
+    if (axisPx === drawnAxisPx) return;
+    drawnAxisPx = axisPx;
+    if (pointer) instance.dispatchAction({ type: 'updateAxisPointer', ...pointer });
+  };
+}
+
+/**
  * Moves an ECharts time chart to the left between redraws by shifting its canvas, instead of redrawing it at every step.
  * Everything on that canvas must move with time: a y-axis label would slide along. Data updates redraw the chart, which
  * resets the shift. Attach the returned callback as `onChartReady`.
@@ -52,7 +71,11 @@ export function useEChartSlide(
 
   const onChartReady = useCallback((instance: ECharts) => {
     // A redrawn chart ends at the current time again. Until its shift is reset, it would show too far to the left.
-    instance.on('rendered', () => { slideRef.current(instance); });
+    const updateTooltip = followRestingPointer(instance);
+    instance.on('rendered', () => {
+      slideRef.current(instance);
+      updateTooltip();
+    });
     setChart(instance);
   }, []);
 

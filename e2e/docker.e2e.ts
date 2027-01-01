@@ -29,6 +29,25 @@ test('a running container offers an enabled stop control', async ({ page }) => {
   await expect(stop).toBeVisible();
 });
 
+test('the chart tooltip stays open and up to date while new values arrive', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  const chart = page.locator('.echarts-for-react').first();
+  await expect(chart.locator('canvas')).toBeVisible();
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*CPU: [\d.]+%/);
+  await expect(async () => {
+    await chart.hover();
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass();
+
+  // The pointer rests from here on. Each new time comes from a redraw with a new value.
+  for (let redraw = 0; redraw < 2; redraw++) {
+    const before = await tooltip.innerText();
+    await expect(tooltip).not.toHaveText(before, { useInnerText: true });
+    await expect(tooltip).toBeVisible();
+  }
+});
+
 test('the icon picker grid is a bounded scroll viewport', async ({ page }) => {
   await page.goto('/docker');
   await page.getByText('nginx-proxy').first().click();
