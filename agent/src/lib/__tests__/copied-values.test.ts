@@ -167,6 +167,7 @@ describe('checkCopiedValues', () => {
     test.each([
       ['has no value', 'pw=${PW} opt=${OPT}', ['OPT']],
       ['has no braces', 'pw=${PW} opt=$OPT', ['OPT']],
+      ['only has to be set', 'pw=${PW} opt=${OPT?enter it}', ['OPT']],
       ['has a default', 'pw=${PW} opt=${OPT:-}', []],
       ['is only text', 'pw=${PW} opt=$${OPT}', []],
     ])('stops the run for a changed text with a variable that %s', async (_case, text, empty) => {

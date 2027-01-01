@@ -65,8 +65,8 @@ function withDependents(names: string[], services: z.infer<typeof zConfig>['serv
 
 /** The variables of a text that have no value. One with a default, such as `${NAME:-}`, may be empty. */
 function emptyVariables(text: string, valueOf: ValueOf): string[] {
-  const names = [...text.matchAll(/\$\$|\$\{\w+\}|\$\w+/g)].map(([part]) => part.replace(/\W/g, ''));
-  return names.filter((name) => name !== '' && !valueOf(name));
+  const names = [...text.matchAll(/\$\$|\$\{\w+(?:\?[^}]*)?\}|\$\w+/g)].flatMap(([part]) => /\w+/.exec(part)?.[0] ?? []);
+  return names.filter((name) => !valueOf(name));
 }
 
 export interface CopiedValuesCheck {
