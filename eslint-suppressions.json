@@ -1520,11 +1520,6 @@
       "count": 1
     }
   },
-  "src/hooks/useStackStatus.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/hooks/useTimeSeriesStream.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 6
@@ -2145,9 +2140,6 @@
     }
   },
   "src/lib/deploy/__tests__/startup-recovery.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 3
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
     }
@@ -2597,9 +2589,6 @@
     }
   },
   "src/lib/server-init.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
