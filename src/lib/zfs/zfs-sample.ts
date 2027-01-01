@@ -191,9 +191,12 @@ export function buildZfsSampleRows({ host, time, lines, layout, tracker }: ZfsSa
     const rootLine = byKey.get('');
     if (!rootLine) continue;
     written.add(poolName);
-    rows.push(row(base, zfsEntitySegment(poolName), 'pool', 0, lineValues(rootLine, tracker.rates(rootLine), true)));
-
     const poolLayout = layout?.find((pool) => pool.name === poolName);
+    rows.push(row(base, zfsEntitySegment(poolName), 'pool', 0, {
+      ...lineValues(rootLine, tracker.rates(rootLine), true),
+      // zpool_influxdb never says that a pool is suspended. It can still call that pool ONLINE.
+      ...(poolLayout?.state === 'SUSPENDED' ? { state: poolLayout.state } : {}),
+    }));
     if (poolLayout) rows.push(...deviceRows(base, poolLayout, byKey, tracker));
   }
   for (const pool of layout ?? []) {

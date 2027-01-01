@@ -65,6 +65,12 @@ describe('readZpoolStatus', () => {
     ]);
   });
 
+  test('gives a device it cannot open, and a closed one, the word zpool prints as text', () => {
+    const spares = { a: { name: 'a', state: 'CANT_OPEN' }, b: { name: 'b', state: 'CLOSED' }, c: { name: 'c', state: 'REMOVED' } };
+    const [pool] = readZpoolStatus(JSON.stringify({ pools: { tank: { name: 'tank', state: 'ONLINE', spares } } }));
+    expect(pool.groups[0].devices.map((device) => device.state)).toEqual(['UNAVAIL', 'OFFLINE', 'REMOVED']);
+  });
+
   test('reads the OpenZFS 2.4.4 layout: a single-disk pool, a degraded mirror and a single-disk log', () => {
     expect(layout(fixture('2.4.4'))).toEqual([
       {

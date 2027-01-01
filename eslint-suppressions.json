@@ -1039,7 +1039,7 @@
       "count": 1
     }
   },
-  "src/components/stacks/__tests__/StackDriftWarning.test.tsx": {
+  "src/components/stacks/__tests__/stack-drift-notice.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     }
@@ -2611,9 +2611,6 @@
     }
   },
   "src/lib/server-init.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "@typescript-eslint/return-await": {
       "count": 1
     }
