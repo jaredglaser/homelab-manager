@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { createElement, type ReactNode } from 'react';
+import { createStore, Provider } from 'jotai';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { rawSettingsAtom } from '@/hooks/settingsAtom';
+import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
+import { resolveStatsTier } from '@/lib/database/repositories/stats-repository';
 import { statsTopic } from '@/lib/mux/protocol';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { mockModule } from '@/lib/test/mock-module';
@@ -63,6 +68,20 @@ describe('useContainerChartRows', () => {
 
     reply.resolve([makeRow(300), makeRow(40), makeRow(2)]);
     await waitFor(() => expect(secondsAgo(result.current)).toEqual([300, 40, 2]));
+  });
+
+  it('asks for the measured rows, not for averages, also at the longest chart window', async () => {
+    readHistory.mockResolvedValue([]);
+    const store = createStore();
+    store.set(rawSettingsAtom, { [SETTINGS_KEYS.docker.chartWindowSeconds]: '1800' });
+    renderHook(() => useContainerChartRows('alpha', 'web', []), {
+      wrapper: ({ children }: { children: ReactNode }) => createElement(Provider, { store }, children),
+    });
+
+    await waitFor(() => expect(readHistory).toHaveBeenCalledTimes(1));
+    const { seconds } = (readHistory.mock.calls[0][0] as { data: { seconds: number } }).data;
+    expect(seconds).toBeGreaterThan(310);
+    expect(resolveStatsTier('docker_stats', seconds).relation).toBe('docker_stats');
   });
 
   it('adds the live rows of its own container only', async () => {

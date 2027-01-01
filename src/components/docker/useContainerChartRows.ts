@@ -8,6 +8,8 @@ import type { DockerStatsRow } from '@/types/docker';
 
 /** More than the chart shows, so its left end never runs empty between two updates. */
 const WINDOW_PADDING_SECONDS = 10;
+/** For more than this, the server answers with minute averages that can end six minutes ago, and the chart would have a hole before the live rows. */
+const MAX_HISTORY_SECONDS = 1800;
 
 /**
  * One container's rows for the whole chart window, kept up to date.
@@ -18,10 +20,11 @@ export function useContainerChartRows(host: string, containerId: string, recentR
   const { general } = useGeneralSettings();
   const { docker } = useDockerSettings();
   const windowSeconds = docker.chartWindowSeconds + WINDOW_PADDING_SECONDS;
+  const historySeconds = Math.min(windowSeconds, MAX_HISTORY_SECONDS);
 
   const preloadFn = useCallback(
-    () => getHistoricalDockerStats({ data: { seconds: windowSeconds, container: { host, containerId } } }),
-    [host, containerId, windowSeconds],
+    () => getHistoricalDockerStats({ data: { seconds: historySeconds, container: { host, containerId } } }),
+    [host, containerId, historySeconds],
   );
   const channel = useMemo(() => ({
     ...dockerStatsChannel,
