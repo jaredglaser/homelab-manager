@@ -1128,6 +1128,21 @@ describe('DeployPipeline', () => {
         expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
       });
 
+      it('never deploys a waiting push after a newer push back to the files that run', async () => {
+        trackQueue();
+        await deployRepo.enqueueDeploy({ ...sonarr, composeContent: 'services: {}' });
+        deployRepo.getLatestSuccessful = mock().mockResolvedValue({
+          ...defaultPendingRecord,
+          stack: 'sonarr',
+          status: 'succeeded',
+          composeHash: computeHash(sonarr.composeContent),
+          envHash: computeHash(sonarr.envContent),
+        });
+        await pipeline.executeInTurn([sonarr]);
+        expect(await deployRepo.dequeueDeploy('sonarr', 'homeserver')).toBeNull();
+        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
+      });
+
       it('leaves the waiting push alone when a deploy by hand is refused', async () => {
         deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
         await pipeline.execute({ ...sonarr, trigger: 'ui' });
