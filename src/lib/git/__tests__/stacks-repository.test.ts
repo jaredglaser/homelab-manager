@@ -1,9 +1,11 @@
 import { describe, it, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { Glob } from 'bun';
 import git from 'isomorphic-git';
+import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { commitFiles, getLog, initBareRepo, readFileFromRepo } from '@/lib/git/repo';
@@ -258,6 +260,38 @@ describe('stacks repository', () => {
       rmSync(join(repoPath, 'objects'), { recursive: true });
       await expectRefused();
       expect(errorSpy).toHaveBeenCalled();
+    });
+
+    it('opens a repository with a backslash in a file name, and commits next to the folder that holds it', async () => {
+      seedForeignFiles(repoPath, [], { 'plex/a\\b.txt': '100644' });
+      const oddFile = headEntries(repoPath).get('plex/a\\b.txt');
+      await commitToStacksRepository(() => ({ files: [{ path: 'arr/docker-compose.yml', content: 'services: {}' }], message: 'add', author }));
+
+      expect(await openStacksRepository()).toBe(repoPath);
+      expect(headEntries(repoPath).get('plex/a\\b.txt')).toBe(oddFile);
+    });
+
+    it('opens a repository with a backslash in a file name next to the manifest', async () => {
+      seedForeignFiles(repoPath, [], { 'a\\b.txt': '100644' });
+      expect(await openStacksRepository()).toBe(repoPath);
+    });
+
+    it.each(['..', '.', '.git', '.GIT', '../../x', 'plex/evil'])('refuses a repository with an entry named %s, also next to a name with a backslash', async (name) => {
+      const oid = Buffer.from(headEntries(repoPath).get('manifest.yaml')!.split(' ')[1], 'hex');
+      const entries = ['a\\b.txt', name, 'manifest.yaml'].flatMap((path) => [Buffer.from(`100644 ${path}\0`), oid]);
+      const { stdout } = Bun.spawnSync(['git', '--git-dir', repoPath, 'hash-object', '-t', 'tree', '-w', '--literally', '--stdin'], { stdin: Buffer.concat(entries) });
+      const tree = stdout.toString().trim();
+      const commit = await git.writeCommit({
+        fs, gitdir: repoPath,
+        commit: {
+          message: 'odd', tree, parent: [],
+          author: { ...author, timestamp: 0, timezoneOffset: 0 }, committer: { ...author, timestamp: 0, timezoneOffset: 0 },
+        },
+      });
+      await git.writeRef({ fs, gitdir: repoPath, ref: 'refs/heads/main', value: commit, force: true });
+
+      await expectRefused();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`"${name}"`));
     });
 
     it('checks again inside the lock, right before a commit', async () => {

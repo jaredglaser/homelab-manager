@@ -1,8 +1,10 @@
 import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
+import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -85,8 +87,7 @@ type ReadCommittedFile = (path: string) => Promise<string | undefined>;
  */
 export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<CommitPlan> | CommitPlan;
 
-/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
-export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
+async function prepareCommit(repoPath: string, callback: CommitCallback) {
   const parentCommit = await resolveHead(repoPath);
 
   const { files, filesToDelete, message, author, action = 'save' } = await callback(async (path) => {
@@ -107,6 +108,17 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   }
 
   const treeOid = (await changeTree(repoPath, parentCommit, changes, action)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  return { parentCommit, treeOid, message, author };
+}
+
+/** Throws what `commitFiles` would throw for the same change, and commits nothing. */
+export async function checkCommit(repoPath: string, callback: CommitCallback): Promise<void> {
+  await prepareCommit(repoPath, callback);
+}
+
+/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
+export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
+  const { parentCommit, treeOid, message, author } = await prepareCommit(repoPath, callback);
 
   const commitOid = await git.writeCommit({
     fs,
@@ -143,6 +155,37 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   return commitOid;
 }
 
+/** Names that git itself never accepts for a file or folder. */
+const RESERVED_NAMES = new Set(['.', '..', '.git']);
+
+/**
+ * Lists the folder, or the root folder of the commit, that has this ID.
+ * isomorphic-git refuses a whole folder when one name in it would be a problem on Windows, such as `a\b` or `...`.
+ * Git itself stores such names, and nothing here writes them to a disk, so git lists the folder then.
+ */
+async function readFolder(repoPath: string, oid: string): Promise<TreeEntry[]> {
+  try {
+    return (await git.readTree({ fs, gitdir: repoPath, oid })).tree;
+  } catch (err) {
+    if (!(err instanceof Errors.UnsafeFilepathError)) throw err;
+    const entries = await listWithGit(repoPath, oid);
+    const refused = entries.find(({ path }) => path.includes('/') || RESERVED_NAMES.has(path.toLowerCase()));
+    if (refused) throw new Errors.UnsafeFilepathError(refused.path);
+    return entries;
+  }
+}
+
+async function listWithGit(repoPath: string, oid: string): Promise<TreeEntry[]> {
+  // Without --no-replace-objects, git follows refs/replace and could list another folder than isomorphic-git reads.
+  const args = ['--no-replace-objects', '--git-dir', repoPath, 'ls-tree', '-z', oid];
+  const { stdout } = await promisify(execFile)('git', args, { maxBuffer: Infinity });
+  return stdout.split('\0').slice(0, -1).map((line) => {
+    const tab = line.indexOf('\t');
+    const [mode, type, entryOid] = line.slice(0, tab).split(' ');
+    return { mode, type: type === 'tree' || type === 'commit' ? type : 'blob', oid: entryOid, path: line.slice(tab + 1) };
+  });
+}
+
 /**
  * Read a file's content from the repo at a given ref.
  * Note: `git.resolveRef` accepts both symbolic refs (e.g., 'HEAD', 'refs/heads/main')
@@ -154,7 +197,7 @@ export async function readFileFromRepo(
   ref: string = 'HEAD',
 ): Promise<string> {
   const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
-  const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
+  const tree = await readFolder(repoPath, commitOid);
 
   const parts = filePath.split('/');
   let currentTree = tree;
@@ -165,8 +208,7 @@ export async function readFileFromRepo(
     if (!entry) {
       throw new FileNotFoundError(filePath);
     }
-    const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-    currentTree = subtree.tree;
+    currentTree = await readFolder(repoPath, entry.oid);
   }
 
   // Read the file blob
@@ -189,7 +231,7 @@ export async function listFilesInRepo(
   ref: string = 'HEAD',
 ): Promise<string[]> {
   const commitOid = await git.resolveRef({ fs, gitdir: repoPath, ref });
-  const { tree } = await git.readTree({ fs, gitdir: repoPath, oid: commitOid });
+  const tree = await readFolder(repoPath, commitOid);
 
   const allFiles = await collectFilePaths(repoPath, tree, '');
 
@@ -214,8 +256,8 @@ async function collectFilePaths(
     if (entry.type === 'blob') {
       paths.push(fullPath);
     } else if (entry.type === 'tree') {
-      const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-      const subPaths = await collectFilePaths(repoPath, subtree.tree, fullPath);
+      const subtree = await readFolder(repoPath, entry.oid);
+      const subPaths = await collectFilePaths(repoPath, subtree, fullPath);
       paths.push(...subPaths);
     }
   }
@@ -238,7 +280,7 @@ async function changeTree(
 ): Promise<string | null> {
   const { tree } = oid
     ? await git.readTree({ fs, gitdir: repoPath, oid }).catch((err: unknown) => {
-      if (err instanceof Errors.UnsafeFilepathError && err.data.filepath.includes('\\')) {
+      if (err instanceof Errors.UnsafeFilepathError) {
         throw refusedPath(stacksNameUnsupportedMessage(prefix + err.data.filepath, action));
       }
       throw err;
@@ -328,11 +370,11 @@ export async function diffCommits(
   const fromCommit = await git.readCommit({ fs, gitdir: repoPath, oid: fromOid });
   const toCommit = await git.readCommit({ fs, gitdir: repoPath, oid: toOid });
 
-  const fromTree = await git.readTree({ fs, gitdir: repoPath, oid: fromCommit.commit.tree });
-  const toTree = await git.readTree({ fs, gitdir: repoPath, oid: toCommit.commit.tree });
+  const fromTree = await readFolder(repoPath, fromCommit.commit.tree);
+  const toTree = await readFolder(repoPath, toCommit.commit.tree);
 
-  const fromFiles = await flattenTree(repoPath, fromTree.tree, '');
-  const toFiles = await flattenTree(repoPath, toTree.tree, '');
+  const fromFiles = await flattenTree(repoPath, fromTree, '');
+  const toFiles = await flattenTree(repoPath, toTree, '');
 
   const changed: string[] = [];
 
@@ -367,8 +409,8 @@ async function flattenTree(
     if (entry.type === 'blob') {
       result.set(fullPath, entry.oid);
     } else if (entry.type === 'tree') {
-      const subtree = await git.readTree({ fs, gitdir: repoPath, oid: entry.oid });
-      const subFiles = await flattenTree(repoPath, subtree.tree, fullPath);
+      const subtree = await readFolder(repoPath, entry.oid);
+      const subFiles = await flattenTree(repoPath, subtree, fullPath);
       for (const [k, v] of subFiles) {
         result.set(k, v);
       }

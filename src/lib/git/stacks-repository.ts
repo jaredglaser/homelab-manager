@@ -6,7 +6,7 @@ import type { StacksRepositoryRecord } from '@/lib/database/repositories/stacks-
 import { loadGitConfig } from '@/lib/config/git-config';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { checkCommit, commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, withRepoLock, type CommitCallback } from '@/lib/git/repo';
 import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 
 const ID_FILE = 'homelab-manager-id';
@@ -47,6 +47,11 @@ export async function commitToStacksRepository(callback: CommitCallback): Promis
       await requireRepository(repoPath, recordedId);
     }
   });
+}
+
+/** Throws when `commitToStacksRepository` would refuse this change. For a change that follows a step nobody can undo. */
+export async function checkStacksCommit(callback: CommitCallback): Promise<void> {
+  await changeStacksRepository((repoPath) => checkCommit(repoPath, callback));
 }
 
 async function connectRecord(): Promise<StacksRepositoryRecord> {

@@ -6,6 +6,7 @@ import { stacksNameUnsupportedMessage, stacksPathTakenMessage } from '@/lib/erro
 import { headEntries, seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import {
+  FileNotFoundError,
   initBareRepo,
   readFileFromRepo,
   listFilesInRepo,
@@ -71,6 +72,26 @@ describe('readFileFromRepo', () => {
 
   it('should throw for non-existent file', async () => {
     await expect(readFileFromRepo(repoPath, 'nonexistent.txt')).rejects.toThrow();
+  });
+
+  it.each(['a\\b.txt', '...', 'plex/a\\b.txt', 'a\\b/c.txt'])('reads and lists every file next to %j, a name that only Windows refuses', async (oddName) => {
+    seedForeignFiles(repoPath, ['plex'], { [oddName]: '100644' });
+
+    expect(await readFileFromRepo(repoPath, 'manifest.yaml')).toContain('stacks:');
+    expect(await readFileFromRepo(repoPath, 'plex/docker-compose.yml')).toContain('plexinc/pms-docker');
+    expect(await readFileFromRepo(repoPath, oddName)).toBe('extra\n');
+    expect(await readFileFromRepo(repoPath, 'plex/nonexistent.txt').catch((err: unknown) => err)).toBeInstanceOf(FileNotFoundError);
+    const files = [...headEntries(repoPath).keys()].filter((path) => path !== 'plex/vendor');
+    expect((await listFilesInRepo(repoPath)).sort()).toEqual(files.sort());
+  });
+
+  it('reads the stored folder when git has a replacement for it', async () => {
+    const rootTree = () => Bun.spawnSync(['git', '--git-dir', repoPath, 'rev-parse', 'HEAD^{tree}']).stdout.toString().trim();
+    const other = rootTree();
+    seedForeignFiles(repoPath, [], { 'a\\b.txt': '100644' });
+    Bun.spawnSync(['git', '--git-dir', repoPath, 'replace', rootTree(), other]);
+
+    expect(await readFileFromRepo(repoPath, 'a\\b.txt')).toBe('extra\n');
   });
 });
 
@@ -419,8 +440,9 @@ describe('commitFiles next to files it does not change', () => {
   it.each([
     ['plex/caf\xe9.txt', 'plex/docker-compose.yml', 'plex/caf\uFFFD.txt'],
     ['plex/a\\b.txt', 'plex/docker-compose.yml', 'plex/a\\b.txt'],
+    ['plex/...', 'plex/docker-compose.yml', 'plex/...'],
     ['\xe9/a.txt', 'plex/docker-compose.yml', '\uFFFD'],
-  ])('refuses to rewrite the folder that holds %j, a name with an unsupported character, to save %s', async (oldName, path, shown) => {
+  ])('refuses to rewrite the folder that holds %j, a name that cannot be written back, to save %s', async (oldName, path, shown) => {
     seedForeignFiles(repoPath, [], { [oldName]: '100644' });
     const seeded = await getLog(repoPath, 1);
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'save', author }));

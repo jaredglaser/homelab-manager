@@ -14,8 +14,9 @@ import { initBareRepo, commitFiles, readFileFromRepo, FileNotFoundError } from '
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
+import { seedForeignFiles } from '@/lib/test/foreign-files';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
-import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { STACKS_ACTION_REFUSED_MESSAGE, stacksNameUnsupportedMessage } from '@/lib/errors/server-fn-error-copy';
 import { openStacksRepository } from '@/lib/git/stacks-repository';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
@@ -444,6 +445,19 @@ describe('stack-service repo-backed operations', () => {
       const manifest = parseManifest(await readFileFromRepo(repoPath, MANIFEST));
       expect(manifest.stacks.plex).toBeDefined();
 
+      pipelineSpy.mockRestore();
+    });
+
+    test('starts no teardown when the stack could not be removed from the repository afterwards', async () => {
+      await seed({ plex: { host: 'alpha', autoDeploy: true } }, [{ path: composePath('plex'), content: PLEX_COMPOSE }]);
+      seedForeignFiles(repoPath, [], { 'a\\b.txt': '100644' });
+      const pipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline');
+
+      const { deleteStackFromRepo } = await import('@/lib/stacks/stack-service');
+      const refusal = await deleteStackFromRepo('plex', true).catch((err: unknown) => err);
+
+      expect(refusal).toMatchObject({ code: 'stacks_path_refused', message: stacksNameUnsupportedMessage('a\\b.txt', 'delete') });
+      expect(pipelineSpy).not.toHaveBeenCalled();
       pipelineSpy.mockRestore();
     });
 

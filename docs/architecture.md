@@ -309,7 +309,7 @@ flowchart LR
 
 ### Git Management ([`src/lib/git/`](../src/lib/git/))
 
-Server-side git repository using isomorphic-git for repo operations and git CLI for HTTP smart protocol.
+Server-side git repository using isomorphic-git for repo operations and git CLI for HTTP smart protocol and for listing a folder with a name that isomorphic-git refuses.
 
 **One place opens the repository** (`stacks-repository.ts`):
 
