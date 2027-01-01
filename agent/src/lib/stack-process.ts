@@ -25,22 +25,31 @@ function readStackNames(stackDir: string): Set<string> {
   return new Set(Object.entries(parseEnv(content)).filter(([, value]) => value).map(([name]) => name));
 }
 
-const zStackValues = z.object({
+/** What {@link readValuesCommand} prints. */
+export const zStackValues = z.object({
   'x-home': z.string(),
-  services: z.object({ stack: z.object({ environment: z.object({ PWD: z.string().optional() }) }) }),
+  services: z.object({ stack: z.object({ environment: z.partialRecord(z.string(), z.string()).default({}) }) }),
 });
+
+/** Prints the values of the stack's `.env` as Compose reads them. It fails when there is no such file. */
+export function readValuesCommand(stackDir: string): DockerCommand {
+  return ['docker', 'compose', '-f', READ_VALUES_FILE, '--project-directory', stackDir, 'config', '--format', 'json'];
+}
+
+/** `compose config` prints each `$` of a value twice. */
+export function unescapeDollars(value = ''): string {
+  return value.replaceAll('$$', () => '$');
+}
 
 /** Asks Compose, because a value can use other variables, and quotes and backslashes follow Compose's own rules. */
 async function readHomeAndPwd(spawn: SpawnFn, inStack: StackProcess, stackDir: string): Promise<{ HOME?: string; PWD?: string }> {
-  const command = inStack(['docker', 'compose', '-f', READ_VALUES_FILE, '--project-directory', stackDir, 'config', '--format', 'json']);
-  const result = await runBuffered(spawn, command, READ_VALUES_TIMEOUT_MS).catch(() => null);
+  const result = await runBuffered(spawn, inStack(readValuesCommand(stackDir)), READ_VALUES_TIMEOUT_MS).catch(() => null);
   // Going on without HOME could mount another folder than the one the stack asks for.
   if (result?.timedOut) throw new Error(`Reading the .env file in ${stackDir} timed out after ${READ_VALUES_TIMEOUT_MS / 1000}s`);
   // The stack's own command reads the same .env next, fails in the same way and reports why.
   if (result?.exitCode !== 0) return {};
   const { 'x-home': home, services } = zStackValues.parse(JSON.parse(result.stdout));
-  const unescape = (value = '') => value.replaceAll('$$', () => '$');
-  return { HOME: unescape(home), PWD: unescape(services.stack.environment.PWD) };
+  return { HOME: unescapeDollars(home), PWD: unescapeDollars(services.stack.environment.PWD) };
 }
 
 /**

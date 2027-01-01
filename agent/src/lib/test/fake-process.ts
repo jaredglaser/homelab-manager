@@ -25,6 +25,7 @@ export function finishedProcess(opts: { stdout?: Chunk[]; stderr?: Chunk[]; exit
 
 export interface ComposeReads {
   services?: Record<string, object>;
+  configs?: Record<string, object>;
   images?: Partial<Record<string, object>>;
 }
 
@@ -34,10 +35,10 @@ export interface ComposeReads {
  */
 export function withComposeReads<T extends { cmd: string[] }>(
   spawn: (opts: T) => unknown,
-  { services, images = {} }: ComposeReads = {},
+  { services, configs, images = {} }: ComposeReads = {},
 ) {
   return (opts: T): unknown => {
-    if (opts.cmd.includes('--format')) return finishedProcess(services ? { stdout: [JSON.stringify({ name: 'app', services })] } : { exitCode: 1 });
+    if (opts.cmd.includes('--format')) return finishedProcess(services ? { stdout: [JSON.stringify({ name: 'app', services, configs })] } : { exitCode: 1 });
     if (opts.cmd[1] !== 'image') return spawn(opts);
     const image = images[opts.cmd[4]];
     return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], stderr: [`Error response from daemon: No such image: ${opts.cmd[4]}\n`], exitCode: 1 });

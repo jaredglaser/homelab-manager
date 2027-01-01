@@ -49,6 +49,19 @@ export const NOT_FROM_REGISTRY = '';
 export const IMAGE_BUILD_REFUSED =
   "Homelab Manager can't build images. Build the image on the host yourself and use image: instead of build: in the compose file. If you'd like this feature, open an issue on GitHub.";
 
+/** Why a stack is refused when the socket proxy would stop Docker from copying its secrets or configs into the containers. */
+export const COPY_REFUSED =
+  "The Docker socket proxy on this host doesn't allow copying secrets or configs into containers. Add ALLOW_ARCHIVE: 1 under environment of socket-proxy in the agent's compose file on that host, run docker compose up -d there, then try again.";
+
+export function missingValuesMessage(names: string[]): string {
+  return `This stack needs a value for ${names.join(', ')}. Enter it on the Secrets tab, then try again.`;
+}
+
+/** A secret or config that uses these variables changed, and the running container may have values for them. */
+export function emptyValuesMessage(names: string[]): string {
+  return `This stack has no value for ${names.join(', ')}, so its containers were not replaced. Enter it on the Secrets tab and try again, or use Recreate to go on without it.`;
+}
+
 /**
  * Snapshot shape: emitted only on `op: 'init'`, sourced from `listContainers`
  * + inspect(). Labels are populated with real values.

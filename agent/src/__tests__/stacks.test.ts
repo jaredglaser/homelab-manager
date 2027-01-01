@@ -13,7 +13,7 @@ import {
 } from '../routes/stacks';
 import { DRAIN_GRACE_MS, KILL_GRACE_MS, type SpawnFn } from '../lib/compose-run';
 import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryResponse, zAgentStackResponse } from '../types';
-import { IMAGE_BUILD_REFUSED } from '../types/protocol';
+import { COPY_REFUSED, IMAGE_BUILD_REFUSED } from '../types/protocol';
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -1001,12 +1001,12 @@ describe("a variable named like one of the agent's own", () => {
   const control = { stack: 'plex', scope: 'stack' };
 
   test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
-    ['deploy', 2, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
-    ['deploy with force recreate', 4, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
-    ['update', 4, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy', 3, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 5, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['update', 5, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
     ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
     ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
-    ['start', 2, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
+    ['start', 3, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
     ['stop', 1, (spawn) => handleStackStop(post(control), TEST_STACKS_DIR, spawn)],
     ['status', 1, (spawn) => handleStackStatus(TEST_STACKS_DIR, spawn)],
   ])("%s does not pass the agent's value to docker", async (_action, commands, run) => {
@@ -1036,7 +1036,7 @@ describe("a variable named like one of the agent's own", () => {
     const response = await handleStackDeploy(post(files), TEST_STACKS_DIR, spawn as unknown as SpawnFn);
 
     expect(response.status).toBe(200);
-    expect(seen).toEqual([['config', false], ['inspect', false], ['pull', false], ['inspect', false], ['up', false]]);
+    expect(seen).toEqual([['config', false], ['config', false], ['inspect', false], ['pull', false], ['inspect', false], ['up', false]]);
   });
 });
 
@@ -2201,7 +2201,57 @@ describe('a stack that needs an image build', () => {
 
     await handleStackStart(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
 
-    expect(asked).toEqual([['config', '--format', 'json', 'web'], ['up', '-d', '--no-build', 'web']]);
+    expect(asked).toEqual([['config', '--format', 'json', 'web'], ['config', '--format', 'json', 'web'], ['up', '-d', '--no-build', 'web']]);
+  });
+});
+
+describe('a stack whose secrets Docker Compose copies into the containers', () => {
+  const FORBIDDEN = 'Error response from daemon: <html><body><h1>403 Forbidden</h1>\nRequest forbidden by administrative rules.\n</body></html>\n';
+  const ALLOWED = 'Error response from daemon: No such container: hlm-copy-check\n';
+  const actions = { deploy: handleStackDeploy, update: handleStackUpdate, start: handleStackStart };
+
+  async function run(action: keyof typeof actions, copyAnswer: string, { exitCodes = [], replaced = false, unhealthy = false }: { exitCodes?: number[]; replaced?: boolean; unhealthy?: boolean } = {}) {
+    const composeContent = 'services: {}';
+    mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
+    writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), composeContent);
+    const cmds: string[] = [];
+    const spawn = (opts: { cmd: string[] }) => {
+      if (opts.cmd.includes('hlm-copy-check:/file')) return finishedProcess({ stderr: [copyAnswer], exitCode: 1 });
+      if (opts.cmd.includes('health=unhealthy')) return finishedProcess({ stdout: unhealthy ? ['abc\n'] : [] });
+      if (opts.cmd.includes('ps')) return finishedProcess({ stdout: opts.cmd.includes('id=abc') && replaced ? [] : ['abc\n'] });
+      if (opts.cmd.includes('cp')) { writeFileSync(opts.cmd.at(-1) ?? '', 'old'); return finishedProcess(); }
+      cmds.push(opts.cmd.slice(4).join(' '));
+      return finishedProcess({ exitCode: exitCodes[cmds.length - 1] });
+    };
+    const reads = { services: { web: { image: 'nginx:1', configs: [{ source: 'conf' }] } }, configs: { conf: { content: 'new' } }, images: { 'nginx:1': { RepoDigests: ['nginx@sha256:1'] } } };
+    const request = new Request('http://localhost/stacks/x', { method: 'POST', body: JSON.stringify({ stack: 'app', composeContent, scope: 'stack' }) });
+    const response = await actions[action](request, TEST_STACKS_DIR, withComposeReads(spawn, reads) as unknown as SpawnFn);
+    return { body: zAgentStackResponse.parse(await response.json()), cmds };
+  }
+
+  test.each(['deploy', 'update', 'start'] as const)('is refused by %s before any command that changes the host when the proxy stops the copy', async (action) => {
+    expect(await run(action, FORBIDDEN)).toEqual({ body: { status: 'failed', exitCode: 1, stdout: '', stderr: `${COPY_REFUSED}\n` }, cmds: [] });
+  });
+
+  test.each([
+    ['deploy', ['up -d --no-build --remove-orphans', 'up -d --no-build --remove-orphans --force-recreate --no-deps web']],
+    ['update', ['pull --ignore-buildable', 'up -d --no-build --remove-orphans', 'up -d --no-build --remove-orphans --force-recreate --no-deps web']],
+    ['start', ['up -d --no-build']],
+  ] as const)('on %s with a changed value runs %j', async (action, cmds) => {
+    expect(await run(action, ALLOWED)).toMatchObject({ body: { status: 'success' }, cmds });
+  });
+
+  const NORMAL = 'up -d --no-build --remove-orphans';
+  const REPLACE = `${NORMAL} --force-recreate --no-deps web`;
+  test.each([
+    ['replaces nothing more when the normal start already did', { replaced: true }, 'success', [NORMAL]],
+    ['stops when the normal start fails', { exitCodes: [1] }, 'failed', [NORMAL]],
+    ['fails when the container cannot be replaced', { exitCodes: [0, 1] }, 'failed', [NORMAL, REPLACE]],
+    ['replaces an unhealthy container first, so that no service waits for it', { unhealthy: true }, 'success', [REPLACE, NORMAL]],
+  ])('%s', async (_case, host, status, expected) => {
+    const { body, cmds } = await run('deploy', ALLOWED, host);
+    expect(body).toMatchObject({ status });
+    expect(cmds).toEqual(expected);
   });
 });
 
