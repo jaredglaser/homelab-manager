@@ -41,27 +41,29 @@ jobs:
           api() {
             curl -fsS --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
           }
-          # GitHub starts the run of a merge a few seconds after it, so a release
-          # merged in the last minute may have no run yet.
-          PR="$(api "issues?state=closed&labels=autorelease:%20pending" | jq -c 'first(.[] | select(.pull_request.merged_at and (.pull_request.merged_at | fromdate) < now - 60))')"
+          PR="$(api "issues?state=closed&labels=autorelease:%20pending" | jq -c 'first(.[] | select(.pull_request.merged_at))')"
           if [ -z "$PR" ]; then
             echo "No merged release waits for its tag"
             exit 0
           fi
           NUMBER="$(jq -r .number <<<"$PR")"
-          VERSION="$(jq -r '.title | split(" ") | last' <<<"$PR")"
+          VERSION="$(jq -r '.title | match("[0-9]+[.][0-9]+[.][0-9]+").string' <<<"$PR")"
+          MINUTES_SINCE_MERGE="$(jq '(now - (.pull_request.merged_at | fromdate)) / 60 | floor' <<<"$PR")"
           SHA="$(api "pulls/$NUMBER" | jq -r .merge_commit_sha)"
           # Only a push run tags. A manual run can be on the same commit.
           RUNS="$(api "actions/workflows/release-please.yml/runs?event=push&head_sha=$SHA")"
-          # GitHub may start waiting runs in a different order than they came in.
-          if jq -e 'any(.workflow_runs[]; .status != "completed")' <<<"$RUNS" >/dev/null; then
+          URL="$(jq -r 'first(.workflow_runs[].html_url)' <<<"$RUNS")"
+          # GitHub may start waiting runs in a different order than they came in,
+          # and on a slow day it creates the run some minutes after the merge.
+          if jq -e 'any(.workflow_runs[]; .status != "completed")' <<<"$RUNS" >/dev/null || { [ -z "$URL" ] && [ "$MINUTES_SINCE_MERGE" -lt 15 ]; }; then
             echo "The run that tags release $VERSION is not done yet"
             exit 0
           fi
-          URL="$(jq -r 'first(.workflow_runs[].html_url)' <<<"$RUNS")"
-          FIX="Open $URL and choose \"Re-run all jobs\"."
-          if [ -z "$URL" ]; then
-            FIX="GitHub started no run for it. Push the tag v$VERSION at $SHA, then change the label of the PR to \"autorelease: tagged\"."
+          # GitHub refuses to re-run a run that is older than 30 days.
+          if [ -n "$URL" ] && [ "$MINUTES_SINCE_MERGE" -lt $((30 * 24 * 60)) ]; then
+            FIX="Open $URL and choose \"Re-run all jobs\"."
+          else
+            FIX="No run can tag it any more, so do it by hand. Run \"git push origin $SHA:refs/tags/v$VERSION\", change the label of the PR from \"autorelease: pending\" to \"autorelease: tagged\", then run the workflow \"Release Please\"."
           fi
           echo "::error title=Release $VERSION is not finished::PR #$NUMBER was merged, but the release was not tagged completely. $FIX Until then no new release PR opens."
           exit 1
