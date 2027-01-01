@@ -1005,7 +1005,7 @@ describe('StackStatusBroadcastService', () => {
     const timers = skipBackoff();
     const connections = [createMockPoolClient(), createMockPoolClient()];
     const reconnecting = new StackStatusBroadcastService({
-      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      connect: (handlers) => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connect(handlers),
       loadSnapshot: async () => [composeContainer1],
     });
     const first: string[] = [];
