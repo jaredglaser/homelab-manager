@@ -4,9 +4,11 @@ import type {
   ComposeLineFrame,
   ComposePhase,
   ComposeResultFrame,
+  ComposeWaitedFor,
 } from '../types/protocol';
 import { ProgressSink, type ComposeProgress } from './compose-progress';
 import { LineSplitter } from './line-splitter';
+import { RunCancel } from './run-cancel';
 
 export type SpawnFn = typeof Bun.spawn;
 
@@ -264,6 +266,8 @@ export class SseSink implements OutputSink {
 export interface ComposeFlowIO {
   /** Set on a streamed run, so a log line from the flow can name it. */
   readonly runId?: string;
+  /** The flow says here when the run can be cancelled. A cancel ends the process of `run`, and `runQuiet` still works after it. */
+  readonly cancel: RunCancel;
   phase(phase: ComposePhase, timeoutMs?: number): void;
   log(line: string, stream?: OutputStreamName): void;
   /** Runs a process and puts its output in the log. Compose's JSON progress goes to `progress` instead, when that is given. */
@@ -274,7 +278,8 @@ export interface ComposeFlowIO {
 
 export type ComposeFlowOutcome =
   | { kind: 'finished'; phase: ComposePhase; result: ProcessOutcome; timeoutMs?: number }
-  | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown };
+  | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown }
+  | { kind: 'cancelled'; waitedFor?: ComposeWaitedFor };
 
 export type ComposeFlow = (io: ComposeFlowIO) => Promise<ComposeFlowOutcome>;
 
@@ -287,6 +292,7 @@ function logTo(sink: OutputSink): ComposeFlowIO['log'] {
 export function createBufferedIO(spawn: SpawnFn, context?: string): { io: ComposeFlowIO; output: Pick<BufferedSink, 'text'> } {
   const sink = new BufferedSink();
   const io: ComposeFlowIO = {
+    cancel: new RunCancel(),
     phase: noop,
     log: logTo(sink),
     run: async (spec, timeoutMs, progress) => {
@@ -315,6 +321,9 @@ export class ComposeRun {
   private resultFrame: ComposeResultFrame | undefined;
   private readonly listeners = new Set<Listener>();
   private readonly recentLines: ComposeLineFrame[] = [];
+  private readonly cancel = new RunCancel((possible) => {
+    this.notify({ event: 'cancel', data: { seq: ++this.seq, state: possible ? 'possible' : 'blocked' } });
+  });
   private readonly sink = new SseSink((stream, text, truncated) => this.emitLine(stream, text, truncated));
   private resolveDone!: (frame: ComposeResultFrame) => void;
   readonly done = new Promise<ComposeResultFrame>((resolve) => { this.resolveDone = resolve; });
@@ -335,6 +344,11 @@ export class ComposeRun {
     return this.recentLines;
   }
 
+  /** Returns false when the run can't be cancelled at this moment. */
+  requestCancel(): boolean {
+    return this.cancel.request();
+  }
+
   /** Delivers frames emitted from now on. Unsubscribing never touches the process. */
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -350,10 +364,13 @@ export class ComposeRun {
   private async execute(flow: ComposeFlow, spawn: SpawnFn): Promise<void> {
     const io: ComposeFlowIO = {
       runId: this.runId,
+      cancel: this.cancel,
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
       log: logTo(this.sink),
-      run: (spec, timeoutMs, progress) =>
-        runProcess(spawn, spec, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where()),
+      run: (spec, timeoutMs, progress) => {
+        const signal = spec.signal ? AbortSignal.any([spec.signal, this.cancel.signal]) : this.cancel.signal;
+        return runProcess(spawn, { ...spec, signal }, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where());
+      },
       runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, this.limits, this.where()),
     };
 
@@ -415,6 +432,9 @@ export class ComposeRun {
       }
       if (outcome.kind === 'spawn_failed') {
         return this.spawnFailure(outcome.phase, outcome.error);
+      }
+      if (outcome.kind === 'cancelled') {
+        return { status: 'cancelled' as const, exitCode: null, timedOut: false, ...(outcome.waitedFor ? { waitedFor: outcome.waitedFor } : {}) };
       }
       const { result, phase, timeoutMs } = outcome;
       const detail = result.readError ? { detail: result.readError.slice(0, MAX_DETAIL_CHARS) } : {};

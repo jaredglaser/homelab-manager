@@ -24,6 +24,7 @@ const zProgressLine = z.union([
 
 interface Item {
   text: string;
+  busy: boolean;
   /** Why it failed, empty for anything else. */
   reason: string;
 }
@@ -38,6 +39,7 @@ interface Layer {
 }
 
 const IMAGE_PREFIX = 'Image ';
+const CONTAINER_PREFIX = 'Container ';
 const DOWNLOADED = Number.POSITIVE_INFINITY;
 const LAYER_WAITS = new Set(['Pulling fs layer', 'Waiting']);
 const DOCKER_WORKS_ON_LAYER = new Set(['Verifying Checksum', 'Extracting']);
@@ -52,7 +54,7 @@ export class ComposeProgress {
   private readonly items = new Map<string, Item>();
   private readonly layers = new Map<string, Layer>();
 
-  constructor(private readonly now: () => number = Date.now) {
+  constructor(private readonly now: () => number = Date.now, private readonly onItem: () => void = () => undefined) {
     this.movedAt = now();
   }
 
@@ -70,7 +72,8 @@ export class ComposeProgress {
     } else if (event.parent_id === undefined) {
       const before = this.items.get(event.id);
       if (before?.text !== event.text) this.movedAt = this.now();
-      this.items.set(event.id, event.status === 'Error' ? { text: 'Error', reason: event.details || event.text } : { text: event.text, reason: '' });
+      this.items.set(event.id, event.status === 'Error' ? { text: 'Error', busy: false, reason: event.details || event.text } : { text: event.text, busy: event.status === 'Working', reason: '' });
+      this.onItem();
     } else {
       this.readLayer(`${event.parent_id} ${event.id}`, event.parent_id, event);
     }
@@ -115,6 +118,13 @@ export class ComposeProgress {
   private imageWithoutLayers(): string | undefined {
     const known = new Set([...this.layers.values()].map((layer) => layer.image));
     return [...this.items].find(([id, item]) => id.startsWith(IMAGE_PREFIX) && item.text === 'Pulling' && !known.has(id))?.[0];
+  }
+
+  /** The container that has to become healthy or finish before Compose goes on. Null while Compose still changes anything else. */
+  awaitedContainer(): string | null {
+    const busy = [...this.items].filter(([, item]) => item.busy);
+    if (busy.some(([id, item]) => item.text !== 'Waiting' || !id.startsWith(CONTAINER_PREFIX))) return null;
+    return busy[0]?.[0].slice(CONTAINER_PREFIX.length) ?? null;
   }
 
   /**

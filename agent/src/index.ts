@@ -5,7 +5,7 @@ import { authenticateRequest } from './middleware';
 import { handleHealth, handleInfo } from './routes/health';
 import { handleStatsStream } from './routes/stats';
 import { handleLogStream } from './routes/logs';
-import { handleStackDeploy, handleStackUpdate, handleStackTeardown, handleStackRestart, handleStackStart, handleStackStop, handleStackStatus, handleStackInventory, handleGetStackCompose } from './routes/stacks';
+import { handleStackDeploy, handleStackUpdate, handleStackTeardown, handleStackCancel, handleStackRestart, handleStackStart, handleStackStop, handleStackStatus, handleStackInventory, handleGetStackCompose } from './routes/stacks';
 import { handleContainerEvents } from './routes/containers-events';
 import { handleContainerStart, handleContainerStop, handleContainerRestart } from './routes/containers';
 import { createAgentImageResolver, resolveRunningAgentDigest } from './lib/agent-image';
@@ -160,6 +160,7 @@ function matchRoute(request: Request, url: URL): Promise<Response> | Response | 
     if (url.pathname === '/stacks/deploy' && request.method === 'POST') return handleStackDeploy(request, STACKS_DIR);
     if (url.pathname === '/stacks/update' && request.method === 'POST') return handleStackUpdate(request, STACKS_DIR);
     if (url.pathname === '/stacks/teardown' && request.method === 'POST') return handleStackTeardown(request, STACKS_DIR);
+    if (url.pathname === '/stacks/cancel' && request.method === 'POST') return handleStackCancel(request);
     if (url.pathname === '/stacks/restart' && request.method === 'POST') return handleStackRestart(request, STACKS_DIR);
     if (url.pathname === '/stacks/start' && request.method === 'POST') return handleStackStart(request, STACKS_DIR);
     if (url.pathname === '/stacks/stop' && request.method === 'POST') return handleStackStop(request, STACKS_DIR);

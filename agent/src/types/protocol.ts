@@ -158,16 +158,32 @@ export const zComposeLineFrame = z.object({
 });
 export type ComposeLineFrame = z.infer<typeof zComposeLineFrame>;
 
+const zComposeWaitedFor = z.object({
+  service: z.string(),
+  /** False for a container that has to finish instead of becoming healthy. */
+  healthCheck: z.boolean(),
+});
+export type ComposeWaitedFor = z.infer<typeof zComposeWaitedFor>;
+
+/** Sent each time it changes whether the run can be cancelled. An agent that can't cancel, or a run that can't be, sends none. */
+export const zComposeCancelFrame = z.object({
+  seq: zSeq,
+  state: z.enum(['possible', 'blocked']),
+});
+export type ComposeCancelFrame = z.infer<typeof zComposeCancelFrame>;
+
 /** `code` stays a plain string so a code the manager does not know still parses. Narrow it with `isAgentRouteFailureCode`. */
 export const zComposeResultFrame = z.object({
   seq: zSeq,
-  status: z.enum(['success', 'failed']),
+  status: z.enum(['success', 'failed', 'cancelled']),
   exitCode: z.number().int().nullable(),
   timedOut: z.boolean(),
   timeoutMs: zCount.optional(),
   failedPhase: zComposePhase.optional(),
   code: z.string().optional(),
   detail: z.string().optional(),
+  /** The container that a cancelled run was waiting for. Missing when the run was cancelled before it touched any container. */
+  waitedFor: zComposeWaitedFor.optional(),
   /** Lines dropped by the caps only. Output lost because a pipe never closed is not counted here, see `outputIncomplete`. */
   droppedLines: zCount,
   /** UTF-8 bytes of line text not delivered: whole dropped lines plus the overflow cut off lines over 4096 characters. Caps only, like `droppedLines`. */
@@ -186,10 +202,12 @@ export const zComposeFrames = {
   start: zComposeStartFrame,
   phase: zComposePhaseFrame,
   line: zComposeLineFrame,
+  cancel: zComposeCancelFrame,
   result: zComposeResultFrame,
 } as const;
 
 export type ComposeFrameEvent =
   | { event: 'phase'; data: ComposePhaseFrame }
   | { event: 'line'; data: ComposeLineFrame }
+  | { event: 'cancel'; data: ComposeCancelFrame }
   | { event: 'result'; data: ComposeResultFrame };

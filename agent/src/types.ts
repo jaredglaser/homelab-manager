@@ -38,6 +38,14 @@ export const zAgentEnvFileCheck = z.object({
 });
 export type AgentEnvFileCheck = z.infer<typeof zAgentEnvFileCheck>;
 
+/** Body of /stacks/cancel. The agent names the run in the first frame of its stream. */
+export const zAgentStackCancelRequest = z.object({ runId: z.string() });
+export type AgentStackCancelRequest = z.infer<typeof zAgentStackCancelRequest>;
+
+/** `blocked` while a container is being replaced. `ended` also covers a run the agent doesn't know. */
+export const zAgentStackCancelResponse = z.object({ outcome: z.enum(['cancelling', 'blocked', 'ended']) });
+export type AgentStackCancelResponse = z.infer<typeof zAgentStackCancelResponse>;
+
 /** Result from /containers/{id}/start, /stop and /restart. */
 export const zAgentContainerControlResponse = z.object({ status: z.literal('success') });
 export type AgentContainerControlResponse = z.infer<typeof zAgentContainerControlResponse>;

@@ -113,11 +113,12 @@ describe('handleStackDeploy', () => {
 
     const inStack = { cwd: join(TEST_STACKS_DIR, 'plex'), env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'plex' }) };
     const compose = ['docker', 'compose', '--progress', 'json', '-f', composePath];
-    expect(mockSpawn).toHaveBeenCalledTimes(4);
+    expect(mockSpawn).toHaveBeenCalledTimes(5);
     expect(mockSpawn).toHaveBeenNthCalledWith(1, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], ...inStack }));
     expect(mockSpawn).toHaveBeenNthCalledWith(2, expect.objectContaining({ cmd: [...compose, 'pull', '--ignore-buildable', '--policy', 'missing'], ...inStack }));
-    expect(mockSpawn).toHaveBeenNthCalledWith(3, expect.objectContaining({ cmd: [...compose, 'up', '-d', '--remove-orphans'], ...inStack }));
-    expect(mockSpawn).toHaveBeenNthCalledWith(4, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet'], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(3, expect.objectContaining({ cmd: ['docker', 'ps', '--format', expect.any(String)], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(4, expect.objectContaining({ cmd: [...compose, 'up', '-d', '--remove-orphans'], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(5, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet'], ...inStack }));
   });
 
   test('tightens permissions on pre-existing files when overwriting', async () => {
@@ -876,9 +877,9 @@ describe("a variable named like one of the agent's own", () => {
   const control = { stack: 'plex', scope: 'stack' };
 
   test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
-    ['deploy', 4, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
-    ['deploy with force recreate', 6, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
-    ['update', 4, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy', 5, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 7, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['update', 5, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
     ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
     ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
     ['start', 1, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],

@@ -22,11 +22,13 @@ import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaste
 import { downloadImages, logProgress } from '../lib/image-download';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
-import type { ComposeAction, ComposePhase } from '../types/protocol';
+import type { ComposeAction, ComposePhase, ComposeWaitedFor } from '../types/protocol';
 import { agentEnv } from '../env';
 import {
   zAgentEnvFileCheck,
+  zAgentStackCancelRequest,
   type AgentEnvFileCheck,
+  type AgentStackCancelResponse,
   type AgentStackResponse,
   type AgentStackComposeResponse,
   type AgentStackInventoryEntry,
@@ -131,6 +133,7 @@ async function parseStackControlBody(request: Request): Promise<StackControlBody
 
 const PREPARE_TIMEOUT_MS = 15_000;
 const PREPARE_RM_TIMEOUT_MS = 10_000;
+const START_TIMEOUT_MS = 60_000;
 
 /** True when the Accept header lists text/event-stream itself. `*` and `text/*` keep the JSON answer. */
 export function wantsEventStream(request: Request): boolean {
@@ -147,7 +150,9 @@ interface RunMeta {
   stack: string;
 }
 
-function outcomeToResponse(outcome: ComposeFlowOutcome, output: { stdout: string; stderr: string }): Response {
+type UncancelledOutcome = Exclude<ComposeFlowOutcome, { kind: 'cancelled' }>;
+
+function outcomeToResponse(outcome: UncancelledOutcome, output: { stdout: string; stderr: string }): Response {
   if (outcome.kind === 'spawn_failed') {
     return Response.json(
       routeErrorBody('compose_spawn_failed', { detail: describeError(outcome.error) }),
@@ -188,6 +193,7 @@ async function respondToRun(
   if (wantsEventStream(request)) return streamRun(request, registry, spawn, meta, flow);
   const { io, output } = createBufferedIO(spawn, `${meta.action} ${meta.stack}`);
   const outcome = await flow(io);
+  if (outcome.kind === 'cancelled') throw new Error('A run without a stream has no id to cancel it by');
   return outcomeToResponse(outcome, { stdout: output.text('stdout'), stderr: output.text('stderr') });
 }
 
@@ -198,7 +204,7 @@ async function execPhase(
   label: string,
   run: () => Promise<ProcessOutcome>,
   timeoutMs?: number,
-): Promise<ComposeFlowOutcome> {
+): Promise<UncancelledOutcome> {
   io.phase(phase, timeoutMs);
   try {
     return { kind: 'finished', phase, result: await run(), timeoutMs };
@@ -454,14 +460,14 @@ async function prepareForceRecreate(
   }
 }
 
-function succeeded(outcome: ComposeFlowOutcome): boolean {
+function succeeded(outcome: UncancelledOutcome): boolean {
   return outcome.kind === 'finished' && outcome.result.exitCode === 0 && !outcome.result.timedOut && !outcome.result.readError;
 }
 
 /** The options of each `docker compose pull` to run, one after the other. */
 type Pulls = [string[], ...string[][]];
 
-function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, pulls: Pulls): Promise<ComposeFlowOutcome> {
+function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, pulls: Pulls): Promise<UncancelledOutcome> {
   const pull = (options: string[]) =>
     downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--ignore-buildable', ...options]));
   return execPhase(io, stack, 'pull', 'docker compose pull', async () => {
@@ -477,27 +483,53 @@ function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStac
   });
 }
 
-/** Starts the stack. It has no time limit, because a container can take any time to stop or to become healthy. */
-function upPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, options: string[] = []): Promise<ComposeFlowOutcome> {
+/**
+ * Starts the stack. It has no time limit, because a container can take any time to stop or to become healthy.
+ * It can be cancelled while it only waits for a container, if `runningBefore` is known.
+ */
+async function upPhase(
+  io: ComposeFlowIO,
+  stack: string,
+  composePath: string,
+  inStack: StackProcess,
+  runningBefore: Set<string> | null,
+  options: string[] = [],
+): Promise<ComposeFlowOutcome> {
+  let awaited: string | null = null;
   const up = async (upOptions: string[]) => {
-    const progress = new ComposeProgress();
+    const progress = new ComposeProgress(Date.now, () => {
+      if (io.cancel.requested) return;
+      awaited = progress.awaitedContainer();
+      io.cancel.setPossible(runningBefore !== null && awaited !== null);
+    });
     const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--remove-orphans', ...upOptions]), undefined, progress);
     logProgress(io, progress);
+    io.cancel.setPossible(false);
     return outcome;
   };
-  return execPhase(io, stack, 'up', 'docker compose', async () => {
+  const outcome = await execPhase(io, stack, 'up', 'docker compose', async () => {
     const outcome = await up(options);
     if (outcome.exitCode !== 0 || outcome.readError || !(await hasUnstartedContainers(io, stack, composePath, inStack))) return outcome;
     io.log('A container was created but not started, probably by a deploy that was cut off. Starting it.');
     return await up([]);
   });
+  if (!io.cancel.requested || succeeded(outcome)) return outcome;
+  await startReplacedContainers(io, stack, composePath, inStack, runningBefore ?? new Set());
+  return { kind: 'cancelled', waitedFor: awaited === null ? undefined : await describeAwaited(io, stack, inStack, awaited) };
 }
 
-async function downloadThenStart(pull: Promise<ComposeFlowOutcome>, start: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
+/** After this check, nothing can cancel the run until it waits for a container. */
+function startContainers(io: ComposeFlowIO, start: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
+  if (io.cancel.requested) return Promise.resolve({ kind: 'cancelled' });
+  io.cancel.setPossible(false);
+  return start();
+}
+
+async function downloadThenStart(io: ComposeFlowIO, pull: Promise<UncancelledOutcome>, start: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
   const downloaded = await pull;
-  if (downloaded.kind === 'spawn_failed' || !succeeded(downloaded)) return downloaded;
-  const started = await start();
-  if (started.kind === 'finished' && downloaded.result.outputIncomplete) started.result.outputIncomplete = true;
+  if (!io.cancel.requested && (downloaded.kind === 'spawn_failed' || !succeeded(downloaded))) return downloaded;
+  const started = await startContainers(io, start);
+  if (started.kind === 'finished' && downloaded.kind === 'finished' && downloaded.result.outputIncomplete) started.result.outputIncomplete = true;
   return started;
 }
 
@@ -506,15 +538,71 @@ async function downloadThenStart(pull: Promise<ComposeFlowOutcome>, start: () =>
  * Only the `up` after that starts it. `--orphans=false` leaves out the services of a profile that is off.
  */
 async function hasUnstartedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<boolean> {
-  const what = 'docker compose ps';
+  const unstarted = await runCheck(io, stack, 'docker compose ps', inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet']));
+  return unstarted !== null && unstarted.trim() !== '';
+}
+
+/** Returns the output, or null when the command failed. */
+async function runCheck(io: ComposeFlowIO, stack: string, what: string, spec: ProcessSpec): Promise<string | null> {
   try {
-    const result = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet']), PREPARE_TIMEOUT_MS);
+    const result = await io.runQuiet(spec, PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'up', stack, what, result, PREPARE_TIMEOUT_MS, console.error);
-    return result.exitCode === 0 && result.stdout.trim() !== '';
+    return result.exitCode === 0 ? result.stdout : null;
   } catch (error) {
     console.error(`[up] Failed to run ${what} for ${stack}:`, describeError(error));
-    return false;
+    return null;
   }
+}
+
+/** Names and services (as `project/service`) of every running container, or null when Docker does not say. */
+async function findRunningContainers(io: ComposeFlowIO, stack: string, inStack: StackProcess): Promise<Set<string> | null> {
+  const format = '{{.Names}} {{.Label "com.docker.compose.project"}}/{{.Label "com.docker.compose.service"}}';
+  const result = await runCheck(io, stack, 'docker ps', inStack(['docker', 'ps', '--format', format]));
+  return result === null ? null : new Set(result.split(/\s+/).filter((entry) => entry !== '' && entry !== '/'));
+}
+
+/**
+ * `up` removes every container it replaces before it starts the first new one. So while it waits for a container to
+ * become healthy, others that ran before are off. This starts those.
+ */
+async function startReplacedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, runningBefore: Set<string>): Promise<void> {
+  const created = await runCheck(io, stack, 'docker compose ps', inStack([
+    'docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--format', '{{.Name}} {{.Project}}/{{.Service}}',
+  ]));
+  const toStart = (created ?? '').split('\n').map((line) => line.trim().split(' '))
+    .filter((entries) => entries.some((entry) => runningBefore.has(entry)))
+    .map(([name]) => name);
+  // One that shares the network of another starts only after that one, and Docker starts them in the order given.
+  for (let left = toStart; left.length > 0;) {
+    const started = await startContainersByName(io, stack, inStack, left);
+    for (const name of left.filter((name) => started.has(name))) io.log(`Container ${name} Started`);
+    const stillOff = left.filter((name) => !started.has(name));
+    if (stillOff.length === left.length) {
+      io.log(`These containers could not be started again: ${stillOff.join(', ')}`);
+      return;
+    }
+    left = stillOff;
+  }
+}
+
+/** Returns the names Docker started, also when it could not start all of them. */
+async function startContainersByName(io: ComposeFlowIO, stack: string, inStack: StackProcess, names: string[]): Promise<Set<string>> {
+  try {
+    const result = await io.runQuiet(inStack(['docker', 'start', ...names]), START_TIMEOUT_MS);
+    logPrepareFailure(io, 'up', stack, `docker start ${names.join(' ')}`, result, START_TIMEOUT_MS, console.error);
+    return new Set(result.stdout.split(/\s+/));
+  } catch (error) {
+    console.error(`[up] Failed to run docker start for ${stack}:`, describeError(error));
+    return new Set();
+  }
+}
+
+/** Compose reports "Waiting" both for a health check and for a container that has to finish. Only the container says which one it is. */
+async function describeAwaited(io: ComposeFlowIO, stack: string, inStack: StackProcess, container: string): Promise<ComposeWaitedFor> {
+  const format = '{{index .Config.Labels "com.docker.compose.service"}} {{if .State.Health}}healthcheck{{end}}';
+  const described = await runCheck(io, stack, `docker inspect ${container}`, inStack(['docker', 'inspect', '--type', 'container', '--format', format, container]));
+  const [service, healthCheck] = (described ?? '').trim().split(' ');
+  return service ? { service, healthCheck: healthCheck !== undefined } : { service: container, healthCheck: true };
 }
 
 const zComposeConfig = z.object({
@@ -581,11 +669,13 @@ export async function handleStackDeploy(
 
   const flow: ComposeFlow = async (io) => {
     const start = async () => {
+      const runningBefore = await findRunningContainers(io, parsed.stack, inStack);
       if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
-      return await upPhase(io, parsed.stack, composePath, inStack, parsed.forceRecreate ? ['--force-recreate'] : []);
+      return await upPhase(io, parsed.stack, composePath, inStack, runningBefore, parsed.forceRecreate ? ['--force-recreate'] : []);
     };
+    io.cancel.setPossible(true);
     const pulls = await planDeployPulls(io, parsed.stack, composePath, inStack);
-    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, pulls), start);
+    return await downloadThenStart(io, pullPhase(io, parsed.stack, composePath, inStack, pulls), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
@@ -648,12 +738,13 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
+    io.cancel.setPossible(true);
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
-    const start = () => upPhase(io, parsed.stack, composePath, inStack);
-    if (plan.services?.length === 0) return await start();
-    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, [plan.services ? ['--', ...plan.services] : []]), start);
+    const start = async () => upPhase(io, parsed.stack, composePath, inStack, await findRunningContainers(io, parsed.stack, inStack));
+    if (plan.services?.length === 0) return await startContainers(io, start);
+    return await downloadThenStart(io, pullPhase(io, parsed.stack, composePath, inStack, [plan.services ? ['--', ...plan.services] : []]), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'update', stack: parsed.stack }, flow);
 }
@@ -712,6 +803,15 @@ export async function handleStackTeardown(
     { action: 'teardown', stack: body.stack },
     singlePhaseFlow(body.stack, 'down', 'docker compose', spec),
   );
+}
+
+/** Stops a deploy or an image update, unless it is replacing a container at this moment. */
+export async function handleStackCancel(request: Request, registry: ComposeRunRegistry = composeRunRegistry): Promise<Response> {
+  const body = zAgentStackCancelRequest.safeParse(await request.json().catch(() => undefined));
+  if (!body.success) return Response.json(routeErrorBody('invalid_request_body'), { status: 400 });
+  const run = registry.get(body.data.runId);
+  const outcome = !run || run.finishedAt !== null ? 'ended' : run.requestCancel() ? 'cancelling' : 'blocked';
+  return Response.json({ outcome } satisfies AgentStackCancelResponse);
 }
 
 export async function handleStackRestart(

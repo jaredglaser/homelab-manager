@@ -290,12 +290,14 @@ describe('SSE mode', () => {
     const { frames } = await stream('deploy', () => finishedProcess({ stdout: ['Container app Started\n'] }));
     expect(frames).toEqual([
       { event: 'start', data: { v: 1, runId: expect.any(String), action: 'deploy', stack: 'app' } },
-      { event: 'phase', data: { seq: 1, phase: 'pull' } },
-      { event: 'phase', data: { seq: 2, phase: 'up' } },
-      { event: 'line', data: { seq: 3, stream: 'stdout', text: 'Container app Started' } },
+      { event: 'cancel', data: { seq: 1, state: 'possible' } },
+      { event: 'phase', data: { seq: 2, phase: 'pull' } },
+      { event: 'cancel', data: { seq: 3, state: 'blocked' } },
+      { event: 'phase', data: { seq: 4, phase: 'up' } },
+      { event: 'line', data: { seq: 5, stream: 'stdout', text: 'Container app Started' } },
       {
         event: 'result',
-        data: { seq: 4, status: 'success', exitCode: 0, timedOut: false, droppedLines: 0, droppedBytes: 0 },
+        data: { seq: 6, status: 'success', exitCode: 0, timedOut: false, droppedLines: 0, droppedBytes: 0 },
       },
     ]);
   });
@@ -378,9 +380,9 @@ describe('SSE mode', () => {
   test('a spawn failure after the stream opened is a failed result with no exit code', async () => {
     const { response, frames } = await stream('deploy', () => { throw new Error('docker: not found'); });
     expect(response.status).toBe(200);
-    expect(frames.map((f) => f.event)).toEqual(['start', 'phase', 'phase', 'result']);
+    expect(frames.map((f) => f.event)).toEqual(['start', 'cancel', 'phase', 'cancel', 'phase', 'result']);
     expect(frames.at(-1)?.data).toEqual({
-      seq: 3,
+      seq: 5,
       status: 'failed',
       exitCode: null,
       timedOut: false,
@@ -402,22 +404,26 @@ describe('SSE mode', () => {
         return finishedProcess({ stdout: [opts.cmd.includes('pull') ? 'pulled\n' : 'started\n'] });
       };
       const { frames } = await stream('update', spawn);
-      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status)}`)).toEqual([
+      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status ?? f.data.state)}`)).toEqual([
+        'cancel:possible',
         'phase:pull',
         'line:pulled',
+        'cancel:blocked',
         'phase:up',
         'line:started',
         'result:success',
       ]);
-      expect(frames.slice(1).map((f) => f.data.seq)).toEqual([1, 2, 3, 4, 5]);
+      expect(frames.slice(1).map((f) => f.data.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(cmds).toHaveLength(2);
     });
 
     test('sends the line about a skipped image before the up phase', async () => {
       const reads = { services: { app: { image: 'homemade' } }, images: { homemade: { Identity: { Build: [{}] } } } };
       const { frames } = await stream('update', () => finishedProcess(), { reads });
-      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status)}`)).toEqual([
+      expect(frames.slice(1).map((f) => `${f.event}:${String(f.data.phase ?? f.data.text ?? f.data.status ?? f.data.state)}`)).toEqual([
+        'cancel:possible',
         'line:Skipped homemade: it did not come from a registry.',
+        'cancel:blocked',
         'phase:up',
         'result:success',
       ]);
@@ -498,11 +504,7 @@ describe('SSE mode', () => {
       expect(retained).toEqual(['up done']);
 
       expect(cmds.map((c) => c.find((part) => ['config', 'rm', 'up'].includes(part)))).toEqual(['config', 'rm', 'up']);
-      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data)).toEqual([
-        { seq: 1, phase: 'pull' },
-        { seq: 2, phase: 'prepare' },
-        { seq: 3, phase: 'up' },
-      ]);
+      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(['pull', 'prepare', 'up']);
       expect(frames.filter((f) => f.event === 'line').map((f) => f.data.text)).toEqual(['up done']);
       expect(JSON.stringify(frames)).not.toContain('hunter2');
     });
@@ -643,6 +645,7 @@ describe('SSE mode', () => {
       const spawn = (opts: { cmd: string[] }) => {
         if (opts.cmd.includes('config')) return finishedProcess({ exitCode: 1 });
         const command = ['pull', 'up', 'ps'].find((name) => opts.cmd.includes(name)) ?? 'other';
+        if (opts.cmd[1] === 'ps') return finishedProcess();
         cmds.push(command);
         return finishedProcess({ stdout: command === 'ps' ? ['abc123\n'] : [] });
       };
