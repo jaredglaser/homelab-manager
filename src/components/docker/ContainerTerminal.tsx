@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TerminalTouchScroll } from '@/components/docker/TerminalTouchScroll';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
 import { useContainerTerminal } from '@/hooks/useContainerTerminal';
 import { useContainerTerminal as useDemoContainerTerminal } from '@/hooks/useDemoContainerTerminal';
@@ -71,10 +72,14 @@ export default memo(function ContainerTerminal({
 
   return (
     <div className="relative rounded-sm bg-chart-bg! h-full min-h-0 flex flex-col overflow-hidden">
-      <div
-        ref={containerRef}
-        className={`flex-1 p-2 min-h-0 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
-      />
+      <div className="relative flex-1 min-h-0">
+        <TerminalTouchScroll terminal={terminal}>
+          <div
+            ref={containerRef}
+            className={`flex-1 p-2 min-h-0 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+          />
+        </TerminalTouchScroll>
+      </div>
       {showSkeleton && (
         <div className="absolute inset-0 px-3 pb-3 flex flex-col gap-1 pt-2">
           {Array.from({ length: 14 }, (_, i) => (
