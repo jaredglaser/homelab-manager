@@ -435,14 +435,6 @@ Two separate credentials are involved, neither of which is an env var:
 
 Homelab Manager doesn't build images. It deploys a service with `build:` only if its image is already on the host or can be downloaded. If you need builds, [open an issue](https://github.com/jaredglaser/homelab-manager/issues).
 
-An agent of 0.4.0 or older that tried to build an image left a container named `buildx_buildkit_default` on the host. If you have one and don't use it for your own builds, remove it on that host:
-
-```bash
-docker rm -f buildx_buildkit_default
-docker volume rm buildx_buildkit_default_state
-docker rmi moby/buildkit:buildx-stable-1
-```
-
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `IMAGE_UPDATE_EXTRA_REGISTRIES` | - | Registries to check for image updates besides docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io, separated by commas. Each must answer over HTTPS and allow reading without a login. An invalid entry stops every check until you fix it. Example: `nas.lan:5000,registry.home.arpa` |
