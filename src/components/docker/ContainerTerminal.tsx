@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TerminalTouchScroll } from '@/components/docker/TerminalTouchScroll';
+import { useKeyboardAttribute } from '@/hooks/useKeyboardAttribute';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
 import { useContainerTerminal } from '@/hooks/useContainerTerminal';
 import { useContainerTerminal as useDemoContainerTerminal } from '@/hooks/useDemoContainerTerminal';
@@ -30,6 +31,7 @@ export default memo(function ContainerTerminal({
   onShellResolved,
   paused = false,
 }: ContainerTerminalProps) {
+  useKeyboardAttribute();
   const { containerRef, terminal, error: setupError, setWordWrap } = useXtermSetup({
     disableStdin: false,
     cursorBlink: true,
@@ -76,7 +78,7 @@ export default memo(function ContainerTerminal({
         <TerminalTouchScroll terminal={terminal}>
           <div
             ref={containerRef}
-            className={`flex-1 p-2 min-h-0 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
           />
         </TerminalTouchScroll>
       </div>
