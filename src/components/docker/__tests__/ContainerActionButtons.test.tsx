@@ -1,10 +1,11 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockModule } from '@/lib/test/mock-module';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 
 const controlContainerMock = mock(() => Promise.resolve());
 
@@ -24,9 +25,14 @@ function renderButtons(props: { isRunning: boolean; compact?: boolean }) {
   const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ContainerActionButtons containerId="abc123" host="server" {...props} />
+      <ContainerActionButtons containerId="abc123" containerName="nginx-proxy" host="server" {...props} />
     </QueryClientProvider>,
   );
+}
+
+async function confirm(action: 'Stop' | 'Restart') {
+  fireEvent.click(screen.getByLabelText(`${action} container`));
+  fireEvent.click(await screen.findByRole('button', { name: action }));
 }
 
 beforeEach(() => {
@@ -81,7 +87,7 @@ describe('ContainerActionButtons', () => {
 
     it('shows success toast after successful stop', async () => {
       renderButtons({ isRunning: true });
-      fireEvent.click(screen.getByLabelText('Stop container'));
+      await confirm('Stop');
       await waitFor(() => expect(showToastMock).toHaveBeenCalled());
       expect(showToastMock).toHaveBeenCalledWith('Container stopped', 'success');
     });
@@ -89,9 +95,58 @@ describe('ContainerActionButtons', () => {
     it('shows error toast when mutation fails', async () => {
       controlContainerMock.mockImplementation(() => Promise.reject(new Error('connection refused')));
       renderButtons({ isRunning: true });
-      fireEvent.click(screen.getByLabelText('Restart container'));
+      await confirm('Restart');
       await waitFor(() => expect(showToastMock).toHaveBeenCalled());
       expect(showToastMock.mock.calls[0][1]).toBe('error');
+    });
+  });
+
+  describe('the question before Stop and Restart', () => {
+    it.each([['Stop', 'stop'], ['Restart', 'restart']] as const)('%s names the container and acts only after the confirm button', async (label, action) => {
+      renderButtons({ isRunning: true });
+      const user = setupUser();
+      await user.click(screen.getByLabelText(`${label} container`));
+      const question = await screen.findByRole('alertdialog', { name: `${label} nginx-proxy?` });
+      expect(within(question).getAllByRole('button').map((button) => button.textContent)).toEqual(['Cancel', label]);
+      expect(controlContainerMock).not.toHaveBeenCalled();
+
+      await user.click(within(question).getByRole('button', { name: label }));
+      await waitFor(() => expect(controlContainerMock).toHaveBeenCalledTimes(1));
+      expect(controlContainerMock).toHaveBeenCalledWith({ data: { host: 'server', containerId: 'abc123', action } });
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    });
+
+    it.each(['Cancel', 'Escape'])('%s closes only the question inside a window, and the focus returns to the button', async (way) => {
+      const errors = spyOn(console, 'error');
+      const closeWindow = mock();
+      try {
+        render(
+          <QueryClientProvider client={new QueryClient()}>
+            <Dialog open busy={false} onOpenChange={closeWindow}>
+              <DialogContent>
+                <DialogTitle>Container window</DialogTitle>
+                <ContainerActionButtons containerId="abc123" containerName="nginx-proxy" host="server" isRunning />
+              </DialogContent>
+            </Dialog>
+          </QueryClientProvider>,
+        );
+        const user = setupUser();
+        const stop = screen.getByLabelText('Stop container');
+        await user.click(stop);
+        const question = await screen.findByRole('alertdialog');
+        await waitFor(() => expect(question.contains(document.activeElement)).toBe(true));
+        expect(document.querySelector('[data-slot="alert-dialog-backdrop"]')).not.toBeNull();
+        if (way === 'Cancel') await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+        else await user.keyboard('{Escape}');
+
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(stop));
+        expect(closeWindow).not.toHaveBeenCalled();
+        expect(controlContainerMock).not.toHaveBeenCalled();
+        expect(errors).not.toHaveBeenCalled();
+      } finally {
+        errors.mockRestore();
+      }
     });
   });
 
@@ -122,10 +177,10 @@ describe('ContainerActionButtons', () => {
       unmount();
 
       renderButtons({ isRunning: true });
-      fireEvent.click(screen.getByLabelText('Stop container'));
+      await confirm('Stop');
       await waitFor(() => expect(controlContainerMock).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(screen.getByLabelText<HTMLButtonElement>('Restart container').disabled).toBe(false));
-      fireEvent.click(screen.getByLabelText('Restart container'));
+      await confirm('Restart');
       await waitFor(() => expect(controlContainerMock).toHaveBeenCalledTimes(3));
       expect(controlContainerMock.mock.calls.map((call) => (call as unknown as [{ data: { action: string } }])[0].data.action)).toEqual(['start', 'stop', 'restart']);
     });

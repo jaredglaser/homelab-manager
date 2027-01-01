@@ -178,7 +178,7 @@ function ModalHeader({
           </div>
 
           <div className="order-1 flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
-            <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+            <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
             <div className="w-px h-5 shrink-0 bg-border" />
 
