@@ -15,6 +15,10 @@ import { handleTlsChallenge, handleTlsEnroll, HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT
 import { createFetchHandler, type ExecWebSocketData } from './lib/request-handler';
 import { certificateFingerprint } from './lib/cert-fingerprint';
 import { scheduleSelfRestart } from './lib/self-restart';
+import { exitOnShutdownSignals } from './lib/shutdown';
+
+let server: Bun.Server<ExecWebSocketData> | undefined = undefined;
+exitOnShutdownSignals(() => server);
 
 const PORT = Number(agentEnv.AGENT_PORT);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
@@ -193,7 +197,7 @@ function matchRoute(request: Request, url: URL): Promise<Response> | Response | 
   return null;
 }
 
-Bun.serve<ExecWebSocketData>({
+server = Bun.serve<ExecWebSocketData>({
   port: PORT,
   tls: tlsConfig,
   websocket: {
