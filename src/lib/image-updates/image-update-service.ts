@@ -6,12 +6,11 @@ import { checkImageUpdateWithMeta, declaredVersionFields, RELEASE_REPO_LABEL, re
 import { fetchGitHubReleases } from './github-releases';
 import { groupStackContainersByImage, type StackImageGroup } from './snapshot-groups';
 import { DEFAULT_REFRESH_INTERVAL_MS } from '@/lib/config/env';
-import { loadImageUpdateRefresherConfig, staleThresholdMs } from './refresher-config';
+import { loadImageUpdateRefresherConfig, RETRY_FAILED_CHECK_AFTER_MS, staleThresholdMs } from './refresher-config';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
 const CHANGELOG_CACHE_TTL_MS = 60 * 60_000;
 const CACHE_MAX_ENTRIES = 300;
-const RETRY_FAILED_CHECK_AFTER_MS = 60_000;
 
 const changelogCache = new BoundedCache<ImageChangelog>(CACHE_MAX_ENTRIES);
 

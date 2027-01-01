@@ -53,6 +53,7 @@ interface CheckResult {
   summary: ImageUpdateSummary;
   etag: string | null;
   versionsUnknown?: 'too-long' | 'broke-off';
+  refusedForMs?: number;
 }
 
 const registryState: { results: Map<string, CheckResult>; calls: string[] } = { results: new Map(), calls: [] };
@@ -344,6 +345,20 @@ describe('runManualImageUpdateCheck', () => {
     expect(result.checked).toBe(0);
     expect(repoMock.failures).toEqual([{ host: 'host1', stack: 'web', image: 'redis:7', error: 'registry down' }]);
     expect(publishLog).toHaveLength(0);
+  });
+
+  it('stores a refusal at once instead of waiting for the registry', async () => {
+    containerRows = [containerRow({ image: 'redis:7' })];
+    registryState.results.set('redis:7', {
+      summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: null, sourceRepo: null, error: 'refused' },
+      etag: null,
+      refusedForMs: 1_000,
+    });
+    const run = await buildManualCheck();
+
+    expect(await run('web', 'host1')).toMatchObject({ checked: 0, failed: 1 });
+    expect(registryState.calls).toEqual(['redis:7|']);
+    expect(repoMock.failures).toHaveLength(1);
   });
 
   it('counts an image that did not come from a registry as neither checked nor failed, and removes its stored failure', async () => {

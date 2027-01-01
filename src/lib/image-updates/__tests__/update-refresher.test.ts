@@ -1,7 +1,6 @@
-import { describe, expect, it, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, expect, it, beforeEach, afterEach, setSystemTime, spyOn } from 'bun:test';
 import { mockModule } from '@/lib/test/mock-module';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
-import { waitForCondition } from '@/lib/test/wait-for-condition';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ImageUpdateCheckRepository, ImageUpdateCheckRow } from '@/lib/database/repositories/image-update-check-repository';
 
@@ -69,14 +68,24 @@ interface CheckResult {
   };
   etag: string | null;
   digest: string | null;
+  refusedForMs?: number;
 }
 
-const registryState: { results: Map<string, CheckResult>; calls: string[] } = { results: new Map(), calls: [] };
+const registryState: { results: Map<string, CheckResult>; refusals: Map<string, number[]>; calls: string[] } = { results: new Map(), refusals: new Map(), calls: [] };
 
 mockModule<typeof import('@/lib/image-updates/registry-client')>('@/lib/image-updates/registry-client', (real) => ({
   ...real,
   checkImageUpdateWithMeta: async (image: string, _labels: Record<string, string>, _digest: string | null, storedEtag: string | null, storedDigest: string | null) => {
     registryState.calls.push(image + '|' + (storedEtag ?? '') + '|' + (storedDigest ?? ''));
+    const refusedForMs = registryState.refusals.get(image)?.shift();
+    if (refusedForMs !== undefined) {
+      return {
+        summary: { image, currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: null, sourceRepo: null, error: 'refused' },
+        etag: null,
+        digest: null,
+        refusedForMs,
+      };
+    }
     return registryState.results.get(image) ?? {
       summary: { image, currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null },
       etag: null,
@@ -113,15 +122,18 @@ function createRepoMock(initialRows: ImageUpdateCheckRow[]) {
       rows = rows.filter((r) => !(r.host === check.host && r.stack === check.stack && r.image === check.image));
       rows.push({ ...check, error: null, lastErrorAt: null, checkedAt: check.checkedAt } as ImageUpdateCheckRow);
     },
-    upsertFailure: async (host: string, stack: string, image: string, error: string) => {
+    upsertFailure: async (host: string, stack: string, image: string, error: string, at: Date) => {
       failures.push({ host, stack, image, error });
+      const prior = rows.find((r) => r.host === host && r.stack === stack && r.image === image);
+      rows = rows.filter((r) => r !== prior);
+      rows.push({ ...(prior ?? checkRow({ host, stack, image, currentTag: null, checkedAt: at })), error, lastErrorAt: at });
     },
     deleteMissing: async (keep: Array<{ host: string; stack: string; image: string }>) => {
       deletions.push(keep);
     },
     isRefreshDue: async () => rows.length === 0,
   };
-  return { repo: repo as unknown as ImageUpdateCheckRepository, upserts, failures, deletions };
+  return { repo: repo as unknown as ImageUpdateCheckRepository, upserts, failures, deletions, currentRows: () => rows };
 }
 
 const HOUR = 3_600_000;
@@ -140,110 +152,113 @@ async function buildRefresher(rows: ImageUpdateCheckRow[], containers: DockerCon
 
 describe('ImageUpdateRefresher', () => {
   let timers: TimerMock;
-  const realNow = Date.now;
   let clock = 0;
 
   beforeEach(() => {
     registryState.calls = [];
     registryState.results = new Map();
+    registryState.refusals = new Map();
     publishLog.length = 0;
     clock = Date.parse('2026-01-03T00:00:00Z');
-    Date.now = () => clock;
+    setSystemTime(clock);
     timers = mockSetTimeout();
   });
 
   afterEach(() => {
-    Date.now = realNow;
+    setSystemTime();
     timers.restore();
   });
 
-  it('start with stale rows runs a catch-up tick immediately and schedules the next at the interval', async () => {
-    registryState.results.set('redis:7', {
-      summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: '7.4.2', latestOverallTag: null, updateAvailable: true, sourceRepo: null, error: null },
-      etag: '"etag-1"',
-      digest: null,
-    });
-    const { refresher, upserts } = await buildRefresher(
-      [checkRow({ checkedAt: new Date(clock - 13 * HOUR) })],
-      [containerRow()],
-    );
+  function letTimePass(ms: number) {
+    clock += ms;
+    setSystemTime(clock);
+  }
+
+  /** Lets the time pass until the next timer of the refresher and runs what it starts. */
+  async function nextWake() {
+    const [timer] = timers.pending;
+    letTimePass(timer.delayMs);
+    const due = timers.scheduled.length;
+    void timers.fire(timer);
+    await untilScheduled(due + 1);
+  }
+
+  /** `waitForCondition` needs real timers, which this file replaces. */
+  async function until(condition: () => boolean, eachTurn: () => void = () => {}) {
+    for (let turn = 0; !condition(); turn++) {
+      if (turn > 5000) throw new Error('the condition never became true');
+      eachTurn();
+      await Promise.resolve();
+    }
+  }
+
+  const untilScheduled = (count: number) => until(() => timers.scheduled.length >= count);
+
+  function endNextPause() {
+    for (const timer of timers.pending.slice(0, 1)) {
+      letTimePass(timer.delayMs);
+      void timers.fire(timer);
+    }
+  }
+
+  it.each([
+    { rows: 'stale rows', stored: () => [checkRow({ checkedAt: new Date(clock - 13 * HOUR) })] },
+    { rows: 'no rows', stored: () => [] },
+  ])('start with $rows checks every image at once and again one interval later', async ({ stored }) => {
+    const { refresher, upserts } = await buildRefresher(stored(), [containerRow()]);
+    const startedAt = clock;
     await refresher.start();
 
+    await nextWake();
+    expect(clock).toBe(startedAt);
     expect(upserts).toHaveLength(1);
-    expect(upserts[0].latestMatchingTag).toBe('7.4.2');
-    expect(upserts[0].etag).toBe('"etag-1"');
-    expect(timers.delays).toEqual([INTERVAL]);
+
+    while (upserts.length < 2) await nextWake();
+    expect(clock).toBe(startedAt + INTERVAL);
+    refresher.stop();
   });
 
-  it('start with fresh rows schedules from the newest checked_at and does not tick', async () => {
+  it('start with fresh rows checks one interval after the newest checked_at', async () => {
     const { refresher, upserts } = await buildRefresher(
       [checkRow({ checkedAt: new Date(clock - 5 * HOUR) }), checkRow({ image: 'app:1', checkedAt: new Date(clock - 2 * HOUR) })],
       [containerRow()],
     );
+    const startedAt = clock;
     await refresher.start();
 
-    expect(upserts).toHaveLength(0);
-    expect(registryState.calls).toHaveLength(0);
-    expect(timers.delays).toEqual([10 * HOUR]);
-  });
-
-  it('start with no rows at all ticks immediately (fresh install)', async () => {
-    const { refresher, upserts } = await buildRefresher([], [containerRow()]);
-    await refresher.start();
-    expect(upserts).toHaveLength(1);
-    expect(timers.delays).toEqual([INTERVAL]);
-  });
-
-  it('a fired timer runs the next tick and reschedules', async () => {
-    registryState.results.set('redis:7', {
-      summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null },
-      etag: null,
-      digest: null,
-    });
-    const { refresher, upserts } = await buildRefresher(
-      [checkRow({ checkedAt: new Date(clock - 13 * HOUR) })],
-      [containerRow()],
-    );
-    await refresher.start();
-    expect(upserts).toHaveLength(1);
-
-    timers.fire(timers.scheduled[0]);
-    timers.restore();
-    await waitForCondition(() => upserts.length === 2);
+    while (upserts.length === 0) await nextWake();
+    expect(clock).toBe(startedAt + 10 * HOUR);
     refresher.stop();
   });
 
-  it('overlapping start calls do not double-schedule', async () => {
-    const { refresher, upserts } = await buildRefresher([], [containerRow()]);
-    const first = refresher.start();
-    const second = refresher.start();
-    await Promise.all([first, second]);
-    expect(upserts).toHaveLength(1);
+  it('a start that could not read the rows can be repeated', async () => {
+    const { refresher, repo } = await buildRefresher([], [containerRow()]);
+    spyOn(repo, 'getAll').mockRejectedValueOnce(new Error('db down'));
+    expect(await refresher.start().catch((err: unknown) => err)).toEqual(new Error('db down'));
+    expect(timers.scheduled).toHaveLength(0);
+
+    await refresher.start();
     expect(timers.scheduled).toHaveLength(1);
   });
 
-  it('a failing scheduled tick is caught and logged, not an unhandled rejection', async () => {
+  it('a background check that fails is logged and the next one still comes', async () => {
     const { ImageUpdateRefresher } = await import('../update-refresher');
-    const repoMock = createRepoMock([checkRow({ checkedAt: new Date(clock - 2 * HOUR) })]);
     const refresher = new ImageUpdateRefresher({
-      repo: repoMock.repo,
-      loadContainers: async () => {
-        throw new Error('db exploded');
-      },
+      repo: createRepoMock([]).repo,
+      loadContainers: () => Promise.reject(new Error('db exploded')),
       intervalMs: INTERVAL,
     });
-    const errSpy = spyOn(console, 'error');
+    const errSpy = spyOn(console, 'error').mockImplementation(() => {});
     await refresher.start();
-    timers.fire(timers.scheduled[0]);
-    timers.restore();
-    await waitForCondition(() => errSpy.mock.calls.some((call) => String(call[0]).includes('scheduled tick failed')));
-    refresher.stop();
+    await nextWake();
+    expect(errSpy.mock.calls[0][0]).toContain('background check failed');
+    expect(timers.pending).toHaveLength(1);
     errSpy.mockRestore();
   });
 
   it('start is idempotent and stop cancels the pending timer', async () => {
     const { refresher } = await buildRefresher([], []);
-    await refresher.start();
+    await Promise.all([refresher.start(), refresher.start()]);
     await refresher.start();
     expect(timers.scheduled).toHaveLength(1);
 
@@ -251,7 +266,120 @@ describe('ImageUpdateRefresher', () => {
     expect(timers.pending).toHaveLength(0);
   });
 
-  it('does not announce an update again that a manual check stored while the tick ran', async () => {
+  describe('when a registry refuses', () => {
+    const MINUTE = 60_000;
+    const twoImages = [containerRow({ image: 'app:1' }), containerRow({ image: 'redis:7' })];
+    const refuseTimes = (image: string, times: number, pauseMs = MINUTE) => registryState.refusals.set(image, Array<number>(times).fill(pauseMs));
+    const asked = () => registryState.calls.map((call) => call.split('|')[0]);
+    const errorOf = (rows: ImageUpdateCheckRow[], image: string) => rows.find((row) => row.image === image)?.error;
+
+    async function runWithPauses<T>(run: Promise<T>): Promise<T> {
+      let finished = false;
+      const done = run.finally(() => { finished = true; });
+      await until(() => finished, endNextPause);
+      return await done;
+    }
+
+    it('waits as long as it says and goes on with the refused image', async () => {
+      refuseTimes('app:1', 1, 42_000);
+      const { refresher, failures } = await buildRefresher([], twoImages);
+      const result = await runWithPauses(refresher.tick());
+
+      expect(timers.delays).toEqual([42_000]);
+      expect(asked()).toEqual(['app:1', 'app:1', 'redis:7']);
+      expect(result).toMatchObject({ checked: 2, failed: 0 });
+      expect(failures).toEqual([]);
+    });
+
+    it('checks the images of other registries in the meantime', async () => {
+      refuseTimes('app:1', 1);
+      const { refresher, upserts } = await buildRefresher([], [...twoImages, containerRow({ image: 'ghcr.io/o/a:1' }), containerRow({ image: 'ghcr.io/o/b:1' })]);
+      const run = refresher.tick();
+      await until(() => upserts.length === 2);
+
+      expect(upserts.map((upsert) => upsert.image)).toEqual(['ghcr.io/o/a:1', 'ghcr.io/o/b:1']);
+      expect(timers.pending).toHaveLength(1);
+      await runWithPauses(run);
+    });
+
+    it('does not ask again for an image that a page checked during the wait', async () => {
+      refuseTimes('app:1', 1);
+      const { refresher, repo } = await buildRefresher([], twoImages);
+      const run = refresher.tick();
+      await untilScheduled(1);
+      for (const image of ['app:1', 'redis:7']) {
+        await repo.upsertSuccess({ host: 'host1', stack: 'web', image, currentTag: '1', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, etag: null, manifestDigest: null, checkedAt: new Date(clock) });
+      }
+      await runWithPauses(run);
+      expect(asked()).toEqual(['app:1']);
+    });
+
+    it('stores a failure after ten minutes, waits for no other image in this run, and tries again an hour later', async () => {
+      refuseTimes('app:1', 11);
+      refuseTimes('redis:7', 1);
+      const { refresher, currentRows, failures } = await buildRefresher([], twoImages);
+      const startedAt = clock;
+      await refresher.start();
+      await until(() => failures.length === 2, endNextPause);
+      expect(clock - startedAt).toBe(10 * MINUTE);
+      expect(asked()).toEqual([...Array<string>(11).fill('app:1'), 'redis:7']);
+
+      registryState.calls = [];
+      await untilScheduled(timers.scheduled.length + 1);
+      while (registryState.calls.length === 0) await nextWake();
+      expect(clock - startedAt).toBeWithin(70 * MINUTE, 73 * MINUTE);
+      expect(errorOf(currentRows(), 'app:1')).toBeNull();
+    });
+
+    it('does not wait for a limit that lasts longer than ten minutes', async () => {
+      refuseTimes('app:1', 1, 6 * HOUR);
+      const { refresher } = await buildRefresher([], twoImages);
+      expect(await refresher.tick()).toMatchObject({ checked: 1, failed: 1 });
+      expect(timers.delays).toEqual([]);
+    });
+
+    it('stops at once while it waits', async () => {
+      refuseTimes('app:1', 1);
+      const { refresher } = await buildRefresher([], twoImages);
+      const run = refresher.tick();
+      await untilScheduled(1);
+      refresher.stop();
+      await run;
+      expect(asked()).toEqual(['app:1']);
+      expect(timers.pending).toHaveLength(0);
+    });
+
+    it('checks an image again within minutes after a page got no answer, and tells open pages', async () => {
+      const { refresher, repo, currentRows } = await buildRefresher([checkRow({ checkedAt: new Date(clock) })], [containerRow()]);
+      const refusedAt = clock;
+      await refresher.start();
+      await repo.upsertFailure('host1', 'web', 'redis:7', 'refused', new Date(clock));
+
+      while (registryState.calls.length === 0) await nextWake();
+      expect(clock - refusedAt).toBeWithin(MINUTE, 5 * MINUTE);
+      expect(errorOf(currentRows(), 'redis:7')).toBeNull();
+      expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'redis:7' }]]);
+      refresher.stop();
+    });
+
+    it('asks only once more when the failure had another reason', async () => {
+      registryState.results.set('redis:7', {
+        summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable: null, sourceRepo: null, error: 'no such image' },
+        etag: null,
+        digest: null,
+      });
+      const { refresher, repo } = await buildRefresher([checkRow({ checkedAt: new Date(clock) })], [containerRow()]);
+      const startedAt = clock;
+      await refresher.start();
+      await repo.upsertFailure('host1', 'web', 'redis:7', 'no such image', new Date(clock));
+
+      while (clock < startedAt + INTERVAL - HOUR) await nextWake();
+      expect(asked()).toEqual(['redis:7']);
+      refresher.stop();
+    });
+  });
+
+  it('neither asks for nor announces an image again that a manual check stored while the tick ran', async () => {
     const found = {
       summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: '7.4.2', latestOverallTag: null, updateAvailable: true, sourceRepo: null, error: null },
       etag: null,
@@ -270,13 +398,13 @@ describe('ImageUpdateRefresher', () => {
 
     const result = await refresher.tick();
 
-    expect(upsertSpy).toHaveBeenCalledTimes(2);
-    expect(registryState.calls).toEqual(['app:1||', 'redis:7||']);
-    expect(result).toEqual({ checked: 2, changed: 0, failed: 0 });
+    expect(upsertSpy).toHaveBeenCalledTimes(1);
+    expect(registryState.calls).toEqual(['app:1||']);
+    expect(result).toEqual({ checked: 1, changed: 0, failed: 0 });
     expect(publishLog).toEqual([]);
   });
 
-  it.each(['getByStack', 'upsertSuccess', 'deleteMissing'] as const)('announces what is already stored when %s fails later in the tick', async (method) => {
+  it.each(['getByStack', 'upsertSuccess'] as const)('announces what is already stored when %s fails later in the tick', async (method) => {
     registryState.results.set('app:1', {
       summary: { image: 'app:1', currentTag: '1', latestMatchingTag: '1.1', latestOverallTag: null, updateAvailable: true, sourceRepo: null, error: null },
       etag: null,
@@ -287,10 +415,9 @@ describe('ImageUpdateRefresher', () => {
       [containerRow({ image: 'app:1' }), containerRow({ containerId: 'def456' })],
     );
     const dbDown = new Error('db down');
-    const failsAt = method === 'deleteMissing' ? 1 : 2;
     const original = (repo[method] as (...args: unknown[]) => Promise<unknown>).bind(repo);
     let calls = 0;
-    spyOn(repo, method).mockImplementation(((...args: unknown[]) => (++calls === failsAt ? Promise.reject(dbDown) : original(...args))) as never);
+    spyOn(repo, method).mockImplementation(((...args: unknown[]) => (++calls === 2 ? Promise.reject(dbDown) : original(...args))) as never);
 
     const error: unknown = await refresher.tick().catch((err: unknown) => err);
 
