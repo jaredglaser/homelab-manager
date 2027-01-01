@@ -4,6 +4,10 @@ import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures'
 import { DataTable } from '@/components/ui/datatable/DataTable';
 import type { DockerContainerTableRow, DockerTableRow } from '@/types/docker';
 
+/** Height of a container row in pixels. With a wrong value, the scrollbar jumps while a long list scrolls. */
+const ROW_HEIGHT = 49;
+const estimateRowHeight = () => ROW_HEIGHT;
+
 /**
  * Nested DataTable for container rows within an expanded host.
  * Detail panel renders inline with MUI Collapse animation.
@@ -61,6 +65,7 @@ const ContainerSubTable = memo(function ContainerSubTable({
       onExpandedChange={handleContainerExpandedChange}
       rowClassName={rowClassName}
       rowAttributes={rowAttributes}
+      estimateRowHeight={estimateRowHeight}
       enableSorting={false}
       showHeader={false}
     />

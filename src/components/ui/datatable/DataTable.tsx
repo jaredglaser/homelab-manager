@@ -144,7 +144,7 @@ export function DataTable<TRow extends RowData>({
   const [isMobile, setIsMobile] = useState(false);
   const [ownScroller, setOwnScroller] = useState<HTMLDivElement | null>(null);
   const [virtualListTop, setVirtualListTop] = useState(0);
-  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const [lastFocusedRowId, setLastFocusedRowId] = useState<string | null>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const [activeMetricGroupIndex, setActiveMetricGroupIndex] = useState(0);
   const [sorting, setSorting] = useState<SortingState>([]);
@@ -285,10 +285,15 @@ export function DataTable<TRow extends RowData>({
   }, [isVirtualized, scroller]);
 
   const rangeExtractor = useCallback((range: Range) => {
-    // Removing a row would throw away the state of its opened details, such as the chosen metrics, and the keyboard focus.
-    const kept = rows.flatMap((row, index) => (renderDetailPanel && row.getIsExpanded()) || row.id === focusedRowId ? [index] : []);
-    return [...new Set([...defaultRangeExtractor(range), ...kept])].sort((a, b) => a - b);
-  }, [rows, renderDetailPanel, focusedRowId]);
+    const kept = new Set(defaultRangeExtractor(range));
+    rows.forEach((row, index) => {
+      // Removing an opened row would throw away the state of its details, such as the chosen metrics.
+      if (renderDetailPanel && row.getIsExpanded()) kept.add(index);
+      // Tab and Shift+Tab go to the next row in the page, so the neighbors of the last focused row stay too.
+      if (row.id === lastFocusedRowId) [index - 1, index, index + 1].forEach((near) => { if (rows[near]) kept.add(near); });
+    });
+    return [...kept].sort((x, y) => x - y);
+  }, [rows, renderDetailPanel, lastFocusedRowId]);
 
   const virtualizer = useVirtualizer({
     enabled: isVirtualized,
@@ -392,8 +397,7 @@ export function DataTable<TRow extends RowData>({
                         key={virtualRow.key}
                         data-index={virtualRow.index}
                         ref={virtualizer.measureElement}
-                        onFocus={() => setFocusedRowId(row.id)}
-                        onBlur={() => setFocusedRowId(null)}
+                        onFocus={() => setLastFocusedRowId(row.id)}
                         style={{
                           position: 'absolute',
                           top: 0,
