@@ -154,6 +154,7 @@ export async function callbackGetHandler({
       return new Response(null, { status: 302, headers: { Location: '/' } });
     }
 
+    const config = loadAuthConfig();
     const url = new URL(request.url);
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');
@@ -163,12 +164,11 @@ export async function callbackGetHandler({
       throw new SignInFailure(
         'unexpected',
         providerError
-          ? refusedByProviderLog(providerError, url.searchParams.get('error_description'))
+          ? refusedByProviderLog(providerError, url.searchParams.get('error_description'), config.redirectUri)
           : 'Missing code or state',
       );
     }
 
-    const config = loadAuthConfig();
     const { OidcClient } = await import('@/lib/auth/oidc-client');
     const { getOidcClientSecret } = await import('@/lib/auth/oidc-secrets');
     const { mapGroupsToRole } = await import('@/lib/auth/role-mapper');

@@ -31,13 +31,19 @@ export function loggedOAuthError(error: string): string {
 // How Pocket ID 3 words its refusal of a callback address with http://. The error code it sends with it is the general invalid_request.
 const HTTP_ADDRESS_REFUSED = /insecure protocol, http is only allowed/i;
 
-/** Names the cause when it is a known one. The provider's text is only compared, never quoted, because it can hold a secret. */
-export function refusedByProviderLog(error: string, description: string | null): string {
-  const refusal = `The sign-in provider refused the sign-in: ${loggedOAuthError(error)}.`;
-  if (description !== null && HTTP_ADDRESS_REFUSED.test(description)) {
-    return `${refusal} It does not accept a callback address that starts with http://. Use an https:// address in OIDC_REDIRECT_URI, or see "Callback URL with http://" in the self-hosting guide.`;
+/**
+ * Names the cause when it is a known one. The provider's text is only compared, never quoted, because it can hold a secret.
+ * Anyone can open a callback link with a text of their own, so the configured address must fit the cause too.
+ */
+export function refusedByProviderLog(error: string, description: string | null, redirectUri: string): string {
+  const code = loggedOAuthError(error);
+  if (redirectUri.startsWith('http://') && description !== null && HTTP_ADDRESS_REFUSED.test(description)) {
+    return `The sign-in provider does not accept a callback address that starts with http:// (${code}). Serve the app over https://, then use that address in OIDC_REDIRECT_URI and as the callback URL at the provider. See "Callback URL with http://" in the self-hosting guide.`;
   }
-  return `${refusal} The provider's own log may say why.`;
+  if (code === 'access_denied') {
+    return `The sign-in was cancelled at the provider, or the provider does not allow this user (${code}).`;
+  }
+  return `The sign-in provider refused the sign-in: ${code}. The provider's own log may say why.`;
 }
 
 export function errorCode(err: unknown): string | undefined {
