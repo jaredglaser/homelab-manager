@@ -646,6 +646,12 @@ describe('DeployRepository', () => {
       expect(sql).toContain('COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2)');
     });
 
+    it('takes a deploy whose start lies in the future, because the clock came back wrong after a power cut', async () => {
+      mock.pushResult([]);
+      await repo.recoverStuckDeploys('boom', 12.5);
+      expect(mock.queries[0].sql).toMatch(/AND \(COALESCE\(started_at, created_at\) < .*\s+OR COALESCE\(started_at, created_at\) > NOW\(\)\)/);
+    });
+
     it('returns the recovered rows with ids passed through unchanged', async () => {
       mock.pushResult([
         { id: 7, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
