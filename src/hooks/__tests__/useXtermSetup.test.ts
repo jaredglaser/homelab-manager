@@ -135,4 +135,24 @@ describe('useXtermSetup', () => {
     await waitFor(() => expect(mockTerminalInstances.length).toBeGreaterThan(0));
     expect(mockTerminalInstances[0]!.options).toMatchObject({ disableStdin: false, cursorBlink: true });
   });
+
+  it.each([
+    ['a shell', false, 512],
+    ['a log', true, 12],
+  ])('gives %s its width when word wrap is turned off', async (_name, disableStdin, cols) => {
+    const { result } = renderHook(() => useXtermSetup({ disableStdin }));
+    await waitFor(() => expect(result.current.terminal).not.toBeNull());
+    const resize = mock(() => {});
+    Object.assign(result.current.terminal as object, {
+      cols: 80,
+      rows: 24,
+      resize,
+      onLineFeed: () => ({ dispose: () => {} }),
+      buffer: { active: { length: 1, getLine: () => ({ isWrapped: false, translateToString: () => '$ ' }) } },
+    });
+
+    result.current.setWordWrap(false);
+
+    expect(resize).toHaveBeenCalledWith(cols, 24);
+  });
 });

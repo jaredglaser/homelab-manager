@@ -11,9 +11,9 @@ beforeEach(() => {
 
 afterEach(() => terminal.dispose());
 
-function resizeTo(rows: number, wordWrap = false, cols = 30): void {
+function resizeTo(rows: number, wordWrap = false, cols = 30, hasShell = false): void {
   const dimensions = { cols, rows };
-  fitKeepingPlace(terminal, { proposeDimensions: () => dimensions, fit: () => terminal.resize(dimensions.cols, dimensions.rows) }, wordWrap);
+  fitKeepingPlace(terminal, { proposeDimensions: () => dimensions, fit: () => terminal.resize(dimensions.cols, dimensions.rows) }, wordWrap, hasShell);
 }
 
 const write = (lines: number) =>
@@ -63,6 +63,43 @@ describe('fitKeepingPlace', () => {
     resizeTo(17, true);
 
     expect(topRow()).toBe(top);
+  });
+
+  describe('the width while word wrap is off', () => {
+    const writeText = (text: string) => new Promise<void>((resolve) => terminal.write(text, resolve));
+    const SHELL_COLS = 512;
+
+    it('stays the same for a shell with only short lines on the screen', async () => {
+      terminal.resize(SHELL_COLS, 20);
+      await writeText('$ ls\n$ ');
+      resizeTo(17, false, 30, true);
+      expect([terminal.cols, terminal.rows]).toEqual([SHELL_COLS, 17]);
+    });
+
+    it('stays the same for a program that fills every column', async () => {
+      terminal.resize(SHELL_COLS, 20);
+      await writeText('x'.repeat(SHELL_COLS));
+      resizeTo(17, false, 30, true);
+      expect(terminal.cols).toBe(SHELL_COLS);
+    });
+
+    it('grows for a line that is longer than the terminal of a shell, and stays there when that line is gone', async () => {
+      terminal.resize(SHELL_COLS, 20);
+      await writeText('x'.repeat(SHELL_COLS + 100));
+      resizeTo(17, false, 30, true);
+      const grown = terminal.cols;
+      expect(grown).toBeGreaterThanOrEqual(SHELL_COLS + 100);
+
+      await writeText('\x1b[H\x1b[2J\x1b[3J$ ');
+      resizeTo(20, false, 30, true);
+      expect(terminal.cols).toBe(grown);
+    });
+
+    it('follows the longest line of a log', async () => {
+      await writeText('short\n');
+      resizeTo(17);
+      expect(terminal.cols).toBeLessThan(30);
+    });
   });
 
   describe('with a view that starts inside a wrapped line', () => {
