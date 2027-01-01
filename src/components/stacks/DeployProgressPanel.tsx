@@ -32,9 +32,14 @@ function imageBarColor(image: ComposeImageProgress, still: boolean): string {
   return still ? 'bg-warning' : 'bg-primary';
 }
 
-/** On a phone, a long list of finished images would push the running ones out of view. */
-function unfinishedFirst(images: ComposeImageProgress[]): ComposeImageProgress[] {
-  return [...images].sort((a, b) => Number(a.state === 'downloaded') - Number(b.state === 'downloaded'));
+function placeInList({ state, bytes }: ComposeImageProgress): number {
+  if (state === 'downloaded') return 2;
+  return state === 'waiting' && bytes === 0 ? 1 : 0;
+}
+
+/** On a phone, a long list of waiting and finished images would push the running ones out of view. */
+function runningFirst(images: ComposeImageProgress[]): ComposeImageProgress[] {
+  return [...images].sort((a, b) => placeInList(a) - placeInList(b));
 }
 
 function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
@@ -76,7 +81,7 @@ interface DeployProgressPanelProps {
 
 export default function DeployProgressPanel({ deployId, action, host }: Readonly<DeployProgressPanelProps>) {
   const progress = useDeployProgress(deployId);
-  const images = progress?.phase === 'pull' ? unfinishedFirst(progress.images) : [];
+  const images = progress?.phase === 'pull' ? runningFirst(progress.images) : [];
   const containers = progress?.phase === 'prepare' || progress?.phase === 'up' ? progress.containers : [];
   const lines = progress?.lines ?? [];
   return (
