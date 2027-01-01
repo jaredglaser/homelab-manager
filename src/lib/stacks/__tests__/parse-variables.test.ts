@@ -67,6 +67,32 @@ describe('parseVariables', () => {
     expect(parseVariables(content)).toEqual(['LISTED', 'MAPPED']);
   });
 
+  it.each(['secrets', 'configs'])('finds the name after environment in the top-level %s', (section) => {
+    const content = [
+      'services:',
+      '  a:',
+      `    ${section}: [from_variable, from_file]`,
+      `${section}:`,
+      '  from_variable:',
+      '    environment: LISTED',
+      '  from_file:',
+      '    file: ./text',
+      '  elsewhere:',
+      '    external: true',
+    ].join('\n');
+    expect(parseVariables(content)).toEqual(['LISTED']);
+  });
+
+  it.each([
+    ['a name that cannot be a variable', 'secrets:\n  a:\n    environment: my.name'],
+    ['a number', 'secrets:\n  a:\n    environment: 5'],
+    ['an entry without content', 'secrets:\n  a:\nconfigs:'],
+    ['a list', 'secrets:\n  - environment: NAME'],
+    ['a section inside a service', 'services:\n  a:\n    secrets:\n      b:\n        environment: NAME'],
+  ])('ignores %s in secrets and configs', (_what, content) => {
+    expect(parseVariables(content)).toEqual([]);
+  });
+
   it('finds a listed name that comes from a YAML anchor', () => {
     const content = 'x-env: &env\n  SHARED:\nservices:\n  a:\n    environment:\n      <<: *env\n      OWN: x';
     expect(parseVariables(content)).toEqual(['SHARED']);
@@ -126,6 +152,11 @@ describe('parseBracedNames', () => {
 describe('parseEnvNames', () => {
   it('keeps names in braces in the order of the text, before all others', () => {
     expect(parseEnvNames('$A ${Z} ${M:-x} $${K} ${Z}')).toEqual(['Z', 'M', 'K', 'A']);
+  });
+
+  it('puts names from secrets and configs after the names in braces', () => {
+    const content = 'services:\n  a:\n    image: ${Z}\nsecrets:\n  s:\n    environment: B\nconfigs:\n  c:\n    environment: A';
+    expect(parseEnvNames(content)).toEqual(['Z', 'A', 'B']);
   });
 
   it('adds names used only as $${NAME} to the variables', () => {

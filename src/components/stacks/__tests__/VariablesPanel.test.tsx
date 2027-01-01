@@ -310,14 +310,17 @@ describe('VariablesPanel', () => {
     await waitFor(() => expect(screen.getByText('DB_URL')).toBeDefined());
 
     const deleteBtn = screen.getByLabelText('Delete variable');
-    expect((deleteBtn as HTMLButtonElement).disabled).toBe(true);
+    expect(deleteBtn.getAttribute('aria-disabled')).toBe('true');
+    expect(roleReasonOf(deleteBtn)).toBe('Variable still referenced in compose file');
+    fireEvent.click(deleteBtn);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
   it('blocks deleting a value the file uses only as $${NAME}, and stores no empty value for such a name', async () => {
     mockGetValues.mockImplementation(() => Promise.resolve({ ESCAPED: 'v' }));
     await renderPanel('mystack', [], ['ESCAPED', 'NOT_STORED']);
     await waitFor(() => expect(screen.getByText('ESCAPED')).toBeDefined());
-    expect(screen.getByLabelText<HTMLButtonElement>('Delete variable').disabled).toBe(true);
+    expect(screen.getByLabelText('Delete variable').getAttribute('aria-disabled')).toBe('true');
     expect(mockEnsureVariablesExist).not.toHaveBeenCalled();
   });
 
@@ -326,8 +329,9 @@ describe('VariablesPanel', () => {
     await renderPanel('mystack', []);
     await waitFor(() => expect(screen.getByText('ORPHAN_VAR')).toBeDefined());
 
-    const deleteBtn = screen.getByLabelText('Delete variable');
-    expect((deleteBtn as HTMLButtonElement).disabled).toBe(false);
+    const deleteBtn = screen.getByLabelText<HTMLButtonElement>('Delete variable');
+    expect(deleteBtn.disabled).toBe(false);
+    expect(deleteBtn.getAttribute('aria-disabled')).not.toBe('true');
   });
 
   it('opens delete confirmation dialog when delete is clicked', async () => {

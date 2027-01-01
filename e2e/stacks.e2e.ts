@@ -38,6 +38,27 @@ test('hovering over the dot of a container shows its state', async ({ page }) =>
   await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText('running');
 });
 
+test('a delete button that is off because the compose file uses the variable says so on hover and on keyboard focus', async ({ page }) => {
+  const reason = 'Variable still referenced in compose file';
+  await openStackTab(page, 'plex', 'Secrets');
+  const button = page.getByRole('button', { name: 'Delete variable' }).first();
+  await expect(button).toBeDisabled();
+  await expect(button).toHaveAccessibleDescription(reason);
+
+  const tooltip = page.locator('[data-slot="tooltip-content"]');
+  await button.hover();
+  await expect(tooltip).toHaveText(reason);
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeHidden();
+
+  await page.getByRole('textbox').or(page.locator('input[type="password"]')).first().focus();
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await expect(tooltip).toHaveText(reason);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+});
+
 test('on a wide screen the bar, a container and a deploy each keep to one line', async ({ page }) => {
   const times = await deployTimes(page);
   expect(times.length).toBeGreaterThan(2);

@@ -18,7 +18,18 @@ function namesWithoutValue(environment: unknown): string[] {
   return Object.keys(environment).filter((name) => environment[name] === null);
 }
 
-/** Names that a service lists under `environment` without a value: `- NAME` or `NAME:`. */
+function nameInEnvironment(definition: unknown): string[] {
+  return isMapping(definition) && typeof definition.environment === 'string' ? [definition.environment] : [];
+}
+
+function valuesOf(mapping: unknown): unknown[] {
+  return isMapping(mapping) ? Object.values(mapping) : [];
+}
+
+/**
+ * Names that Compose looks up without a `$`: the ones a service lists under `environment` without a value (`- NAME` or
+ * `NAME:`), and `environment: NAME` of an entry under the top-level `secrets` or `configs`.
+ */
 function parseListedNames(content: string): string[] {
   let documents: unknown[];
   try {
@@ -27,14 +38,17 @@ function parseListedNames(content: string): string[] {
     return [];
   }
   return documents
-    .flatMap((compose) => (isMapping(compose) && isMapping(compose.services) ? Object.values(compose.services) : []))
-    .flatMap((service) => (isMapping(service) ? namesWithoutValue(service.environment) : []))
+    .filter(isMapping)
+    .flatMap((compose) => [
+      ...valuesOf(compose.services).flatMap((service) => (isMapping(service) ? namesWithoutValue(service.environment) : [])),
+      ...[...valuesOf(compose.secrets), ...valuesOf(compose.configs)].flatMap(nameInEnvironment),
+    ])
     .filter((name) => VARIABLE_NAME_REGEX.test(name));
 }
 
 /**
  * The variables of a compose file, sorted. These are the names that Compose replaces with a value (`$NAME` and
- * `${NAME}`, but not `$$NAME` or `$${NAME}`) and the names that a service lists under `environment` without a value.
+ * `${NAME}`, but not `$$NAME` or `$${NAME}`) and the names that it looks up without a `$`, see `parseListedNames`.
  * Known gap: Compose also fills in names listed without a value under `build.args`, and those are not found.
  */
 export function parseVariables(content: string): string[] {

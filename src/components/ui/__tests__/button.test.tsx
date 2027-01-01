@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@/lib/test/testing-library';
 import { Button } from '@/components/ui/button';
 import { OPERATOR_DENIED_COPY, VIEWER_DENIED_COPY } from '@/hooks/useAuth';
-import { clearSession, findOpenTooltip, openTooltip, seedSession } from '@/lib/test/session';
+import { clearSession, findOpenTooltip, openTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { mockModule } from '@/lib/test/mock-module';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -225,6 +225,34 @@ describe('Button role requirement', () => {
     expect(button.getAttribute('aria-describedby')).toBeNull();
     fireEvent.click(button);
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('names its own reason on keyboard focus and to a screen reader, and swallows the click', async () => {
+    seedSession('admin');
+    const user = setupUser();
+    const onClick = mock(() => undefined);
+    render(<Button requires="write" disabled disabledReason="Still in use" onClick={onClick}>Save</Button>);
+    const button = screen.getByRole('button', { name: 'Save' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(roleReasonOf(button)).toBe('Still in use');
+
+    await user.tab();
+    expect(document.activeElement).toBe(button);
+    expect(await findOpenTooltip()).toBe('Still in use');
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('shows the role reason instead of its own, and no reason while it is enabled', () => {
+    seedSession('viewer');
+    const { unmount } = render(<Button requires="write" disabled disabledReason="Still in use">Save</Button>);
+    expect(roleReasonOf(screen.getByRole('button', { name: 'Save' }))).toBe(VIEWER_DENIED_COPY);
+    unmount();
+
+    seedSession('admin');
+    render(<Button requires="write" disabledReason="Still in use">Save</Button>);
+    expect(roleReasonOf(screen.getByRole('button', { name: 'Save' }))).toBeNull();
   });
 
   it('keeps the role reason when another reason also disables it', async () => {
