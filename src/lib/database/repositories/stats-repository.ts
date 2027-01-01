@@ -82,6 +82,7 @@ interface ZFSStatsQueryRow {
   read_bytes_per_sec: number | null;
   write_bytes_per_sec: number | null;
   utilization_percent: number | null;
+  state: string | null;
 }
 
 interface ProxmoxStatsQueryRow {
@@ -340,25 +341,33 @@ export class StatsRepository {
          capacity_alloc::float8 AS capacity_alloc,
          capacity_free::float8  AS capacity_free,
          read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
-         utilization_percent
+         utilization_percent, state
        FROM zfs_stats WHERE time > $1 ORDER BY time ASC`,
       [since]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
 
-  /** Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time. */
+  /**
+   * Every row of the host's sample written at `at`, its last success, which the collector records at the sample's own time.
+   * The states are the newest ones known, because they can still arrive while reading the numbers fails.
+   */
   async getZFSLastSample(host: string, at: Date): Promise<ZFSStatsRow[]> {
     const result = await this.pool.query<ZFSStatsQueryRow>(
       `SELECT
-         time, host, pool, entity, entity_type, indent,
-         capacity_alloc::float8 AS capacity_alloc,
-         capacity_free::float8  AS capacity_free,
-         read_ops_per_sec, write_ops_per_sec, read_bytes_per_sec, write_bytes_per_sec,
-         utilization_percent
-       FROM zfs_stats
-       WHERE host = $1 AND time = $2
-       ORDER BY entity`,
+         sample.time, sample.host, sample.pool, sample.entity, sample.entity_type, sample.indent,
+         sample.capacity_alloc::float8 AS capacity_alloc,
+         sample.capacity_free::float8  AS capacity_free,
+         sample.read_ops_per_sec, sample.write_ops_per_sec, sample.read_bytes_per_sec, sample.write_bytes_per_sec,
+         sample.utilization_percent,
+         COALESCE(newest.state, sample.state) AS state
+       FROM zfs_stats AS sample
+       LEFT JOIN zfs_stats AS newest
+         ON newest.host = sample.host
+        AND newest.entity = sample.entity
+        AND newest.time = (SELECT max(time) FROM zfs_stats WHERE host = $1 AND time >= $2)
+       WHERE sample.host = $1 AND sample.time = $2
+       ORDER BY sample.entity`,
       [host, at]
     );
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
@@ -460,6 +469,8 @@ export class StatsRepository {
 
   async getZFSStatsHistory(seconds: number): Promise<ZFSStatsRow[]> {
     const tier = resolveStatsTier('zfs_stats', seconds);
+    // The rollups have no state column.
+    const zfsState = tier.relation === 'zfs_stats' ? 'last(state, time)' : 'NULL::text';
     const bucketSeconds = tierBucketSeconds(tier, seconds);
     const cutoff = historyCutoff(seconds);
     const result = await this.pool.query<ZFSStatsQueryRow>(
@@ -476,7 +487,8 @@ export class StatsRepository {
          AVG(write_ops_per_sec)     AS write_ops_per_sec,
          AVG(read_bytes_per_sec)    AS read_bytes_per_sec,
          AVG(write_bytes_per_sec)   AS write_bytes_per_sec,
-         AVG(utilization_percent)   AS utilization_percent
+         AVG(utilization_percent)   AS utilization_percent,
+         ${zfsState} AS state
        FROM ${tier.relation}
        WHERE time > $1
        GROUP BY time_bucket(make_interval(secs => $2), time), host, pool, entity
@@ -663,6 +675,7 @@ function toZFSStatsRow(row: ZFSStatsQueryRow): ZFSStatsRow | null {
     read_bytes_per_sec: row.read_bytes_per_sec,
     write_bytes_per_sec: row.write_bytes_per_sec,
     utilization_percent: row.utilization_percent,
+    state: row.state,
   };
 }
 

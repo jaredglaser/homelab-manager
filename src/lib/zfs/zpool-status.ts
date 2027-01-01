@@ -96,6 +96,14 @@ function allocText(raw: RawDevice): string | null {
   return countText(raw.alloc_space ?? (raw.total_space === undefined ? undefined : 0));
 }
 
+/** Two device states have another name in the JSON of `zpool status` than in its text output and in `zpool_influxdb`. */
+const DEVICE_STATE_WORDS: Readonly<Record<string, string | undefined>> = { CANT_OPEN: 'UNAVAIL', CLOSED: 'OFFLINE' };
+
+function deviceState(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  return DEVICE_STATE_WORDS[raw] ?? raw;
+}
+
 function readDevice(key: string, raw: RawDevice): StatusDevice {
   const children = Object.entries(raw.vdevs ?? {}).map(([childKey, child]) => readDevice(childKey, child));
   const name = raw.name ?? key;
@@ -106,7 +114,7 @@ function readDevice(key: string, raw: RawDevice): StatusDevice {
     hasChildren,
     childId: hasChildren && idMatch ? idMatch[1] : null,
     path: raw.path ?? null,
-    state: raw.state ?? null,
+    state: deviceState(raw.state),
     allocBytes: allocText(raw),
     totalBytes: countText(raw.total_space),
     readErrors: countText(raw.read_errors),
