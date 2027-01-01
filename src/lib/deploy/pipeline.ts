@@ -112,6 +112,8 @@ export class DeployPipeline {
       envHash = changeResult.envHash;
 
       if (!changeResult.changed && request.trigger === 'git_push' && !request.forceRecreate) {
+        if (!queuedAt) await this.dropWaitingPush(request);
+
         let deployId: number | undefined;
         try {
           deployId = await this.deployRepo.insertDeploy({
