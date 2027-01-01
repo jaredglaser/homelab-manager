@@ -17,7 +17,7 @@ export default function ContainerStateChip({ state }: Readonly<Props>) {
   );
 }
 
-function StateIndicator({ state }: { state: ContainerState }) {
+export function StateIndicator({ state }: { state: ContainerState }) {
   if (state === 'running') {
     return (
       <span

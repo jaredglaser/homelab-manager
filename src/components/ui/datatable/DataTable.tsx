@@ -146,6 +146,7 @@ export function DataTable<TRow extends RowData>({
 }: Readonly<DataTableProps<TRow>>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const virtualListRef = useRef<HTMLDivElement>(null);
+  const ownScrollerRef = useRef<HTMLDivElement>(null);
 
   const [isMobile, setIsMobile] = useState(false);
   const [ownScroller, setOwnScroller] = useState<HTMLDivElement | null>(null);
@@ -182,6 +183,7 @@ export function DataTable<TRow extends RowData>({
 
   const attachScroller = useCallback((el: HTMLDivElement | null) => {
     if (!el || !measuresItself) return;
+    ownScrollerRef.current = el;
     setOwnScroller(el);
     // A row can be wider than the visible part of the table. Panels below a row, such as the details of an opened container, use this variable as their max width.
     const observer = new ResizeObserver(([entry]) => {
@@ -190,13 +192,14 @@ export function DataTable<TRow extends RowData>({
     observer.observe(el);
     return () => {
       observer.disconnect();
+      ownScrollerRef.current = null;
       setOwnScroller(null);
     };
   }, [measuresItself]);
 
   useLayoutEffect(() => {
-    ownScroller?.scrollTo({ top: 0 });
-  }, [ownScroller, scrollToTopKey]);
+    ownScrollerRef.current?.scrollTo({ top: 0 });
+  }, [scrollToTopKey]);
 
   /**
    * On mobile, hide every metric column outside the active group. The "name" column

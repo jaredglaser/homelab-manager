@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { createFileRoute, Outlet, useMatchRoute, useLocation } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query-client'
@@ -36,21 +36,20 @@ function DockerContainersPage() {
   const { general, developer } = useGeneralSettings()
   const { docker } = useDockerSettings()
   const hash = useLocation({ select: (l) => l.hash })
+  const [search, setSearch] = useState('')
+  const [scrollToHost, setScrollToHost] = useState<string | null>(null)
+  const forgetScrollToHost = useCallback(() => setScrollToHost(null), [])
 
-  useEffect(() => {
-    if (!hash?.startsWith('host-')) return
-    const hostName = hash.slice(5)
-    const el = document.querySelector<HTMLElement>(`[data-host-id="${hostName}"]`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      return
+  // The Docker menu in the header links to a host. A search could hide that host, so it ends here.
+  const [followedHash, setFollowedHash] = useState('')
+  if (hash !== followedHash) {
+    setFollowedHash(hash)
+    if (hash.startsWith('host-')) {
+      setSearch('')
+      setScrollToHost(hash.slice(5))
     }
-    const raf = requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`[data-host-id="${hostName}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [hash])
+  }
+
   const windowSeconds = dockerStatsWindowSeconds(docker.chartWindowSeconds)
   const qc = useQueryClient()
 
@@ -90,7 +89,6 @@ function DockerContainersPage() {
   )
 
   const { inventory, isConnected: isInventoryConnected, error: inventoryError } = useDockerInventory()
-  const [search, setSearch] = useState('')
 
   const stream = useTimeSeriesStream({
     channel: dockerStatsChannel,
@@ -114,6 +112,8 @@ function DockerContainersPage() {
       />
       <ContainerTable
         search={search}
+        scrollToHost={scrollToHost}
+        onScrolledToHost={forgetScrollToHost}
         inventory={inventory}
         isInventoryConnected={isInventoryConnected}
         inventoryError={inventoryError}

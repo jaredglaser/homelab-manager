@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef, ExpandedState } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import { Spinner } from '@/components/ui/spinner';
@@ -65,11 +65,32 @@ const rowClassName = (row: DockerTableRow) => {
 /** Per-entity chart derivations cached by chartData array identity */
 type ChartArtifacts = { chartData: DockerStatsRow[] } & ReturnType<typeof buildContainerChartData>;
 
+const SETTLED_FRAMES = 5;
+
+/** Waits until the list keeps its height. Hosts that come back after a search still grow for a moment, and a scroll that starts earlier stops too high. */
+function scrollToHostRow(hostName: string) {
+  let lastHeight = 0;
+  let framesLeft = SETTLED_FRAMES;
+  const check = () => {
+    const row = document.querySelector(`[data-host-id="${CSS.escape(hostName)}"]`);
+    const list = row?.closest('.overflow-y-auto');
+    if (!row || !list) return;
+    framesLeft = list.scrollHeight === lastHeight ? framesLeft - 1 : SETTLED_FRAMES;
+    lastHeight = list.scrollHeight;
+    if (framesLeft > 0) requestAnimationFrame(check);
+    else row.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  check();
+}
+
 const NO_HOSTS: ReadonlySet<string> = new Set();
 
 interface ContainerTableProps {
   /** What the user typed to find containers. Empty shows all. */
   search: string;
+  /** A host to bring into view once it is in the table and no search is active. */
+  scrollToHost: string | null;
+  onScrolledToHost: () => void;
   inventory: Map<string, DockerInventorySnapshotContainer>;
   /** Whether the inventory stream has connected (false until first event received) */
   isInventoryConnected: boolean;
@@ -97,6 +118,8 @@ interface ContainerTableProps {
  */
 export default function ContainerTable({
   search,
+  scrollToHost,
+  onScrolledToHost,
   inventory,
   isInventoryConnected,
   inventoryError = null,
@@ -210,9 +233,16 @@ export default function ContainerTable({
   const query = useDeferredValue(search.trim());
   const shownHosts = useMemo(() => searchContainers(tableData, query), [tableData, query]);
 
-  /** Hosts closed by hand during a search. They belong to that search text only, so the saved layout stays as it was. */
+  // Hosts closed by hand during a search are kept apart, so the saved layout stays as it was. Another text opens them again.
   const [closedInSearch, setClosedInSearch] = useState({ query, hosts: NO_HOSTS });
-  const closedHosts = closedInSearch.query === query ? closedInSearch.hosts : NO_HOSTS;
+  if (closedInSearch.query !== query) setClosedInSearch({ query, hosts: NO_HOSTS });
+  const closedHosts = closedInSearch.hosts;
+
+  useEffect(() => {
+    if (scrollToHost === null || query || !shownHosts.some((host) => host.hostName === scrollToHost)) return;
+    onScrolledToHost();
+    scrollToHostRow(scrollToHost);
+  }, [scrollToHost, onScrolledToHost, query, shownHosts]);
 
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};

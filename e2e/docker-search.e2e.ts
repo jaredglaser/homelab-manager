@@ -1,5 +1,5 @@
-import type { Page } from '@playwright/test';
-import { test, expect, showContainers } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import { test, expect, overrideServerFn, showContainers } from './fixtures';
 
 const FIRST = '192.168.1.10';
 const SECOND = '192.168.1.20';
@@ -58,11 +58,81 @@ test('a search starts at the top of the list, and finds containers that were not
   await expect(rows(page)).toHaveCount(2);
 });
 
+for (const text of ['zzz', 'nginx']) {
+  test(`a host link ends the search "${text}", which hides the host, and scrolls to it`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await overrideServerFn(page, 'listManagedHostNames', [SECOND]);
+    await openPage(page);
+    await expect(host(page, SECOND)).not.toBeInViewport();
+    await box(page).fill(text);
+    await expect(host(page, SECOND)).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Docker' }).hover();
+    await page.getByRole('menuitem', { name: SECOND }).click();
+    await expect(host(page, SECOND)).toBeInViewport();
+    await expect(box(page)).toHaveValue('');
+  });
+}
+
+/** An open page with this many running, stopped, restarting, paused and other containers on the first host. */
+async function openPageWithStates(page: Page, counts: number[]) {
+  await openPage(page);
+  const names = ['running', 'exited', 'restarting', 'paused', 'created'] as const;
+  await showContainers(page, { [FIRST]: counts.reduce((a, b) => a + b, 0) }, (i) => {
+    let end = 0;
+    return names[counts.findIndex((count) => i < (end += count))];
+  });
+}
+
+const searchIsBesideCounts = async (page: Page, counts: Locator) => {
+  const bar = await box(page).evaluate((el) => el.closest('.border-b')!.clientHeight);
+  const left = (await counts.boundingBox())!;
+  const right = (await box(page).boundingBox())!;
+  expect(bar).toBeLessThan(56);
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+};
+
+test('the counts stay on one line beside the search at every width', async ({ page }) => {
+  await openPageWithStates(page, [120, 110, 105, 101, 100]);
+  for (const width of [320, 360, 390, 430, 568, 640, 700, 767]) {
+    await page.setViewportSize({ width, height: 600 });
+    const counts = page.getByRole('button', { name: /^120 running/ });
+    await searchIsBesideCounts(page, counts);
+    if (width >= 390) expect(await counts.evaluate((el) => el.scrollWidth <= el.clientWidth), `nothing is cut off at ${width} px`).toBe(true);
+  }
+  await openPageWithStates(page, [120, 110, 105, 101]);
+  await page.setViewportSize({ width: 320, height: 600 });
+  const counts = page.getByRole('button', { name: /^120 running/ });
+  await searchIsBesideCounts(page, counts);
+  expect(await counts.evaluate((el) => el.scrollWidth <= el.clientWidth), 'nothing is cut off at 320 px').toBe(true);
+});
+
+test('the counts with their labels stay on one line beside the search in a wider window', async ({ page }) => {
+  await openPageWithStates(page, [120, 110, 105, 101, 100]);
+  for (const width of [768, 844, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 600 });
+    await searchIsBesideCounts(page, page.getByText('other', { exact: true }));
+  }
+});
+
+test('on a phone, a tap on the counts shows them with their labels', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await openPage(page);
+  const counts = page.getByRole('button', { name: '7 running, 1 stopped, 1 restarting, 1 paused, 2 hosts' });
+  await counts.tap();
+  const popup = page.locator('[data-slot="popover-content"]');
+  await expect(popup.getByRole('listitem')).toHaveText(['7running', '1stopped', '1restarting', '1paused', '2hosts']);
+  await page.touchscreen.tap(200, 700);
+  await expect(popup).toHaveCount(0);
+  await context.close();
+});
+
 for (const [width, height] of [[390, 780], [320, 568]]) {
   test(`at ${width} px the box is an icon until it is used, and takes no row of its own`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await openPage(page);
-    const barHeight = () => page.getByText('running', { exact: true }).first().evaluate((el) => el.closest('.border-b')!.clientHeight);
+    const barHeight = () => box(page).evaluate((el) => el.closest('.border-b')!.clientHeight);
     const heightAtStart = await barHeight();
     expect((await box(page).boundingBox())!.width).toBeLessThan(40);
 
@@ -81,15 +151,3 @@ for (const [width, height] of [[390, 780], [320, 568]]) {
     expect((await box(page).boundingBox())!.width).toBeLessThan(40);
   });
 }
-
-test('on a phone held sideways the box sits beside the counts', async ({ page }) => {
-  await page.setViewportSize({ width: 844, height: 390 });
-  await openPage(page);
-  await box(page).fill('plex');
-  await expect(rows(page)).toHaveCount(2);
-  const counts = (await page.getByText('running', { exact: true }).first().boundingBox())!;
-  const search = (await box(page).boundingBox())!;
-  expect(search.x).toBeGreaterThan(counts.x + counts.width);
-  expect(Math.abs(search.y + search.height / 2 - counts.y - counts.height / 2)).toBeLessThan(4);
-  expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight)).toBe(true);
-});

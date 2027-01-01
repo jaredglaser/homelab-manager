@@ -136,6 +136,8 @@ function makeStatsRow(host: string, containerId: string, time: number): DockerSt
 
 const defaultProps = {
   search: '',
+  scrollToHost: null,
+  onScrolledToHost: () => {},
   inventory: new Map<string, DockerInventorySnapshotContainer>(),
   isInventoryConnected: true,
   inventoryError: null,
@@ -375,6 +377,15 @@ describe('ContainerTable', () => {
       const search = searchable();
       search('med');
       fireEvent.click(screen.getByText('beta'));
+      search('media');
+      expect(names()).toEqual(['alpha', 'cache', 'beta', 'plex']);
+    });
+
+    it('opens it again for the same text after another one', () => {
+      const search = searchable();
+      search('media');
+      fireEvent.click(screen.getByText('beta'));
+      search('');
       search('media');
       expect(names()).toEqual(['alpha', 'cache', 'beta', 'plex']);
     });
