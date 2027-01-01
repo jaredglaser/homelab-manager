@@ -11,6 +11,8 @@ interface ContainerLogViewerProps {
   containerId: string;
   host: string;
   wordWrap: boolean;
+  /** The width at which lines wrap while word wrap is off. A wider log takes more memory. */
+  maxCols?: number;
   /** Unsubscribe from the log stream while the modal exit animation runs. */
   paused?: boolean;
 }
@@ -19,9 +21,10 @@ export default memo(function ContainerLogViewer({
   containerId,
   host,
   wordWrap,
+  maxCols,
   paused = false,
 }: ContainerLogViewerProps) {
-  const { containerRef, terminal, error: setupError, setWordWrap, fitNow } = useXtermSetup({ disableStdin: true, convertEol: true });
+  const { containerRef, terminal, error: setupError, setWordWrap, fitNow } = useXtermSetup({ disableStdin: true, convertEol: true }, maxCols);
   const [ready, setReady] = useState(false);
 
   useEffect(() => logViewerTracker.register(), []);
@@ -68,7 +71,7 @@ export default memo(function ContainerLogViewer({
         <TerminalTouchScroll terminal={terminal}>
           <div
             ref={containerRef}
-            className={`xterm-own-scrollbar-hidden absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+            className={`xterm-own-scrollbar-hidden absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'xterm-row-end-room overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
           />
         </TerminalTouchScroll>
         {!showSkeleton && <TerminalScrollbar terminal={terminal} />}

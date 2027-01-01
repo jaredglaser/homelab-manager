@@ -11,11 +11,11 @@ import { RESIZE_DEBOUNCE_MS } from '@/lib/constants/ui-timing';
 const NO_WRAP_COLS = 500;
 // Padding beyond the longest line so the cursor/last char isn't flush against the edge.
 const NO_WRAP_PADDING = 10;
-// xterm gives every line in the scrollback the full width. At 5000 columns, 2000 lines take about 250 MB,
+// xterm gives every line in the scrollback the full width. At 2000 columns, 2000 lines take about 50 MB,
 // and one line of 200,000 characters would make the browser run out of memory. Longer lines wrap at this width.
-export const MAX_NO_WRAP_COLS = 5000;
-
-const withPadding = (textCols: number) => Math.min(textCols + NO_WRAP_PADDING, MAX_NO_WRAP_COLS);
+export const MAX_NO_WRAP_COLS = 2000;
+// Each widening rebuilds all lines. Widening by at least this factor keeps lines that get longer and longer from doing it every time.
+const WIDEN_FACTOR = 1.25;
 
 /** How many columns the text of a row takes. An emoji or a Chinese character takes two. */
 function getTextCols(line: IBufferLine): number {
@@ -61,15 +61,16 @@ function getBufferMaxWidth(term: TerminalType): number {
  * A program in a shell lays out its output for the width it is told. That width never shrinks to the text on the screen,
  * or `ls` and `vim` would use only a narrow part of the window.
  */
-function getNoWrapCols(term: TerminalType, hasShell: boolean): number {
+function getNoWrapCols(term: TerminalType, hasShell: boolean, maxCols: number): number {
   const contentWidth = getBufferMaxWidth(term);
+  const contentCols = Math.min(contentWidth + NO_WRAP_PADDING, maxCols);
   if (hasShell) {
     const cols = Math.max(term.cols, NO_WRAP_COLS);
     // vim and less use the alternate buffer and wrap long lines themselves, which says nothing about the width they need.
     if (term.buffer.active.type === 'alternate') return cols;
-    return contentWidth > cols ? Math.max(cols, withPadding(contentWidth)) : cols;
+    return contentWidth > cols ? Math.max(cols, contentCols) : cols;
   }
-  return contentWidth > 0 ? withPadding(contentWidth) : NO_WRAP_COLS;
+  return contentWidth > 0 ? contentCols : NO_WRAP_COLS;
 }
 
 type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
@@ -96,19 +97,19 @@ function resizeKeepingPlace(term: TerminalType, resize: () => void): void {
   lineMarker?.dispose();
 }
 
-export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean, hasShell: boolean): void {
+export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean, hasShell: boolean, maxCols = MAX_NO_WRAP_COLS): void {
   resizeKeepingPlace(term, () => {
     if (wordWrap) {
       fitAddon.fit();
       return;
     }
     const rows = fitAddon.proposeDimensions()?.rows;
-    if (rows) term.resize(getNoWrapCols(term, hasShell), rows);
+    if (rows) term.resize(getNoWrapCols(term, hasShell, maxCols), rows);
   });
 }
 
 /** Widens the terminal when a line arrives that is longer than it is wide, which makes xterm join the rows of that line. */
-export function widenForLongLines(term: TerminalType): IDisposable {
+export function widenForLongLines(term: TerminalType, maxCols = MAX_NO_WRAP_COLS): IDisposable {
   let needed = 0;
   const lineFeed = term.onLineFeed(() => {
     const buffer = term.buffer.active;
@@ -121,18 +122,55 @@ export function widenForLongLines(term: TerminalType): IDisposable {
       const line = buffer.getLine(row);
       if (line) width += getTextCols(line);
     }
-    needed = Math.max(needed, withPadding(width));
+    needed = Math.max(needed, width + NO_WRAP_PADDING);
   });
   // A resize inside onLineFeed would run in the middle of a write. Here the write is done and not yet painted.
   const writeParsed = term.onWriteParsed(() => {
-    const cols = needed;
+    const cols = Math.min(Math.max(needed, Math.ceil(term.cols * WIDEN_FACTOR)), maxCols);
+    const tooNarrow = needed > term.cols;
     needed = 0;
-    if (cols > term.cols) resizeKeepingPlace(term, () => term.resize(cols, term.rows));
+    if (tooNarrow && cols > term.cols) resizeKeepingPlace(term, () => term.resize(cols, term.rows));
   });
   return {
     dispose: () => {
       lineFeed.dispose();
       writeParsed.dispose();
+    },
+  };
+}
+
+/**
+ * The shell is told at most `NO_WRAP_COLS` columns. A full-screen program such as less counts rows with that width,
+ * so in a wider terminal it leaves old lines on the screen. This gives the terminal the shell's width while such a program runs.
+ */
+export function narrowForFullScreenPrograms(term: TerminalType): IDisposable {
+  let scrollback: number | undefined;
+  let programEnded = false;
+  const restoreScrollback = () => {
+    if (scrollback !== undefined) term.options.scrollback = scrollback;
+    scrollback = undefined;
+  };
+  // This has to happen before the program draws, which it often does in the same write.
+  const bufferChange = term.buffer.onBufferChange((buffer) => {
+    programEnded = buffer.type !== 'alternate';
+    if (programEnded || term.cols <= NO_WRAP_COLS || scrollback !== undefined) return;
+    scrollback = term.options.scrollback ?? 0;
+    // Long lines take more rows now. Without room for them, the oldest lines would be lost.
+    term.options.scrollback = scrollback * Math.ceil(term.cols / NO_WRAP_COLS);
+    term.resize(NO_WRAP_COLS, term.rows);
+  });
+  // The program's end restores the cursor after the buffer has changed, so the terminal is widened only after the write.
+  const writeParsed = term.onWriteParsed(() => {
+    if (!programEnded) return;
+    programEnded = false;
+    resizeKeepingPlace(term, () => term.resize(getNoWrapCols(term, true, MAX_NO_WRAP_COLS), term.rows));
+    restoreScrollback();
+  });
+  return {
+    dispose: () => {
+      bufferChange.dispose();
+      writeParsed.dispose();
+      restoreScrollback();
     },
   };
 }
@@ -144,7 +182,7 @@ interface UseXtermSetupResult {
   error: Error | null;
   /**
    * Toggle word wrap. When disabled, cols is sized to the widest line in the
-   * buffer (expanding as new lines arrive, up to `MAX_NO_WRAP_COLS`), and with a
+   * buffer (expanding as new lines arrive, up to `maxCols`), and with a
    * shell it is never less than `NO_WRAP_COLS`. The parent container
    * must set `overflow-x: auto; overflow-y: hidden` to provide horizontal
    * scroll (xterm has no native horizontal scroll widget). When enabled,
@@ -156,7 +194,8 @@ interface UseXtermSetupResult {
   fitNow: () => void;
 }
 
-export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
+/** @param maxCols The width at which lines wrap while word wrap is off. */
+export function useXtermSetup(options: ITerminalOptions, maxCols = MAX_NO_WRAP_COLS): UseXtermSetupResult {
   const containerRef = useRef<HTMLDivElement>(null);
   const [terminal, setTerminal] = useState<TerminalType | null>(null);
   const [error, setError] = useState<Error | null>(null);
@@ -165,19 +204,19 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
   const wordWrapEnabledRef = useRef(true);
   const hasShellRef = useRef(!options.disableStdin);
   const fitErrorLoggedRef = useRef(false);
-  const longLinesRef = useRef<IDisposable | null>(null);
+  const noWrapListenersRef = useRef<IDisposable[]>([]);
 
   const fitNow = useCallback(() => {
     const term = terminalRef.current;
     const fitAddon = fitAddonRef.current;
     if (!term || !fitAddon) return;
     try {
-      fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current, hasShellRef.current);
+      fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current, hasShellRef.current, maxCols);
     } catch (err) {
       if (!fitErrorLoggedRef.current) console.error('[useXtermSetup] fit() failed:', err);
       fitErrorLoggedRef.current = true;
     }
-  }, []);
+  }, [maxCols]);
 
   useEffect(() => {
     let disposed = false;
@@ -234,8 +273,8 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     return () => {
       disposed = true;
       fitAddonRef.current = null;
-      longLinesRef.current?.dispose();
-      longLinesRef.current = null;
+      noWrapListenersRef.current.forEach((listener) => listener.dispose());
+      noWrapListenersRef.current = [];
       terminalRef.current?.dispose();
       terminalRef.current = null;
     };
@@ -283,16 +322,16 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     wordWrapEnabledRef.current = enabled;
     const term = terminalRef.current;
     if (!term) return;
+    noWrapListenersRef.current.forEach((listener) => listener.dispose());
+    noWrapListenersRef.current = [];
     if (enabled) {
-      longLinesRef.current?.dispose();
-      longLinesRef.current = null;
       try { fitAddonRef.current?.fit(); } catch { /* ignore if not yet visible */ }
     } else {
-      term.resize(getNoWrapCols(term, hasShellRef.current), term.rows);
-      longLinesRef.current?.dispose();
-      longLinesRef.current = widenForLongLines(term);
+      term.resize(getNoWrapCols(term, hasShellRef.current, maxCols), term.rows);
+      noWrapListenersRef.current = [widenForLongLines(term, maxCols)];
+      if (hasShellRef.current) noWrapListenersRef.current.push(narrowForFullScreenPrograms(term));
     }
-  }, []);
+  }, [maxCols]);
 
   return { containerRef, terminal, error, setWordWrap, fitNow };
 }

@@ -216,6 +216,15 @@ body {
   }
 }
 
+/* xterm draws each character slightly wider than it calculates, so the end of a
+   row of 2000 characters would be cut off. */
+@utility xterm-row-end-room {
+  & .xterm-rows > div {
+    box-sizing: content-box;
+    padding-right: 2rem;
+  }
+}
+
 /* Themed scrollbar for drawer panels: tints the foreground token for theme adaptation */
 @utility themed-scrollbar {
   &::-webkit-scrollbar {

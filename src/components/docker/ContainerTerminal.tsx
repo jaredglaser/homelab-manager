@@ -79,7 +79,7 @@ export default memo(function ContainerTerminal({
         <TerminalTouchScroll terminal={terminal}>
           <div
             ref={containerRef}
-            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'xterm-own-scrollbar-hidden overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'xterm-own-scrollbar-hidden xterm-row-end-room overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
           />
         </TerminalTouchScroll>
         {!wordWrap && !showSkeleton && <TerminalScrollbar terminal={terminal} />}

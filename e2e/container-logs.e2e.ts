@@ -220,7 +220,7 @@ test('a long new line of a log stays in one row, and the scrollbar stays at the 
   const { dialog, rows } = await openLogs(page);
   await sendLines(page, 'line', 100);
   await expect(rows.filter({ hasText: 'line 99' })).toBeVisible();
-  await send(page, 'data', { text: `begin ${'x'.repeat(3000)} end`, stream: 'stdout' });
+  await send(page, 'data', { text: `begin ${'x'.repeat(1800)} end`, stream: 'stdout' });
   await expect(isWhole(rows)).toHaveCount(1);
   expect(await scrollbarGapSideways(dialog)).toBeLessThan(2);
 });
@@ -242,4 +242,18 @@ test('a long new line in the terminal stays in one row, and the scrollbar stays 
   await page.keyboard.press('Enter');
   await expect(isWhole(rows)).toHaveCount(1);
   expect(await scrollbarGapSideways(dialog)).toBeLessThan(2);
+});
+
+test('the last character of a row at the widest width can be scrolled into view', async ({ page }) => {
+  const { dialog, rows } = await openLogs(page);
+  await send(page, 'data', { text: 'x'.repeat(5000), stream: 'stdout' });
+  await expect(rows.filter({ hasText: /^x{2000}$/ })).toHaveCount(2);
+  const pastEdge = await dialog.locator('.xterm').filter({ visible: true }).evaluate((terminal) => {
+    const scroller = terminal.parentElement as HTMLElement;
+    scroller.scrollLeft = scroller.scrollWidth;
+    const text = document.createRange();
+    text.selectNodeContents(terminal.querySelector('.xterm-rows > div') as HTMLElement);
+    return text.getBoundingClientRect().right - scroller.getBoundingClientRect().right;
+  });
+  expect(pastEdge).toBeLessThan(0);
 });

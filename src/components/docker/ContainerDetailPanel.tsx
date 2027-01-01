@@ -15,6 +15,9 @@ import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
 import type { ChartDataPoint } from '@/hooks/useContainerChartData';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
+// Every opened container has this small log, so it stays narrower than the log window to save memory.
+const PREVIEW_LOG_COLS = 500;
+
 interface ContainerDetailPanelProps {
   dataPoints: ChartDataPoint[];
   containerId: string;
@@ -230,7 +233,7 @@ function LogPreviewPanel({ containerId, host }: { containerId: string; host: str
         </Tooltip>
       </div>
       <div className="flex-1 min-h-0">
-        <ContainerLogViewer containerId={containerId} host={host} wordWrap={wordWrap} />
+        <ContainerLogViewer containerId={containerId} host={host} wordWrap={wordWrap} maxCols={PREVIEW_LOG_COLS} />
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { Terminal } from '@xterm/xterm';
-import { fitKeepingPlace, MAX_NO_WRAP_COLS, widenForLongLines } from '@/hooks/useXtermSetup';
+import { fitKeepingPlace, MAX_NO_WRAP_COLS, narrowForFullScreenPrograms, widenForLongLines } from '@/hooks/useXtermSetup';
 
 const SCROLLBACK = 50;
 let terminal: Terminal;
@@ -238,6 +238,13 @@ describe('widenForLongLines', () => {
     expect(`${fullLine(0)}${fullLine(1)}`).toBe(line);
   });
 
+  it('widens only a few times for lines that get longer and longer', async () => {
+    let resizes = 0;
+    terminal.onResize(() => resizes++);
+    for (let length = COLS; length < MAX_NO_WRAP_COLS; length += 15) await writeText(`${longLine(length)}\n`);
+    expect(resizes).toBeLessThan(20);
+  });
+
   it('keeps the width for lines that fit', async () => {
     await writeText(`${'x'.repeat(COLS)}\nshort\n`);
     expect(terminal.cols).toBe(COLS);
@@ -246,5 +253,52 @@ describe('widenForLongLines', () => {
   it('keeps the width for a full-screen program that wraps a long line itself', async () => {
     await writeText(`\x1b[?1049h${longLine(300)}\nnext\n`);
     expect(terminal.cols).toBe(COLS);
+  });
+});
+
+describe('narrowForFullScreenPrograms', () => {
+  const SHELL_COLS = 500;
+  const OPEN = '\x1b[?1049h\x1b[H';
+  const CLOSE = '\x1b[?1049l';
+  const SCROLLBACK_LINES = SCROLLBACK + 19;
+  const long = (name: string) => `${name} ${'x'.repeat(1200)}`;
+  const writeText = (text: string) => new Promise<void>((resolve) => terminal.write(text, resolve));
+  const buffer = () => terminal.buffer.active;
+  const allRows = () => Array.from({ length: buffer().length }, (_, row) => buffer().getLine(row)?.translateToString(true));
+  let stop: { dispose(): void };
+
+  beforeEach(async () => {
+    terminal.resize(SHELL_COLS, 20);
+    widenForLongLines(terminal);
+    stop = narrowForFullScreenPrograms(terminal);
+    await writeText(Array.from({ length: SCROLLBACK_LINES }, (_, i) => `${long(`line ${i}`)}\n`).join('') + '$ ');
+    expect(terminal.cols).toBeGreaterThan(SHELL_COLS);
+  });
+
+  it('wraps the lines of a program at the width that the shell knows', async () => {
+    await writeText(`${OPEN}${'a'.repeat(SHELL_COLS + 1)}`);
+    expect(terminal.cols).toBe(SHELL_COLS);
+    expect(allRows().slice(0, 2)).toEqual(['a'.repeat(SHELL_COLS), 'a']);
+  });
+
+  it.each([['in several writes', true], ['in one write', false]])('brings back every line and the prompt when the program ends, %s', async (_name, separately) => {
+    const before = allRows();
+    if (separately) {
+      await writeText(OPEN);
+      await writeText('text');
+      await writeText(CLOSE);
+    } else {
+      await writeText(`${OPEN}text${CLOSE}`);
+    }
+    await writeText('ls');
+    expect(allRows()).toEqual([...before.slice(0, -1), '$ ls']);
+    expect(terminal.options.scrollback).toBe(SCROLLBACK);
+  });
+
+  it('gives the scrollback its size back when word wrap is turned on inside a program', async () => {
+    await writeText(OPEN);
+    expect(terminal.options.scrollback).toBeGreaterThan(SCROLLBACK);
+    stop.dispose();
+    expect(terminal.options.scrollback).toBe(SCROLLBACK);
   });
 });
