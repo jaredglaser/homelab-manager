@@ -79,6 +79,11 @@ interface ContainerEventQueryRow {
   exit_code: number | null;
 }
 
+export interface ContainerLabelsAndMounts {
+  labels: Record<string, string>;
+  mounts: ContainerMount[];
+}
+
 function rowToEventRow(row: ContainerEventQueryRow): DockerContainerEventRow {
   const eventType = parseRowEnum('docker_container_events.event_type', row.event_type, CONTAINER_EVENT_TYPE_VALUES);
   const base = {
@@ -156,4 +161,15 @@ export class DockerContainerEventRepository {
     return rows.map(rowToEventRow);
   }
 
+  /** `at` must be the event's exact time. It keeps the query to one chunk, where planning over years of chunks is slow. */
+  async getLabelsAndMounts(host: string, containerId: string, at: Date): Promise<ContainerLabelsAndMounts | null> {
+    const { rows } = await this.pool.query<ContainerLabelsAndMounts>(
+      `SELECT labels, mounts
+       FROM docker_container_events
+       WHERE host = $1 AND container_id = $2 AND at = $3 AND event_type = 'upsert'
+       LIMIT 1`,
+      [host, containerId, at],
+    );
+    return rows[0] ?? null;
+  }
 }

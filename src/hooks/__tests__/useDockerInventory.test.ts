@@ -274,6 +274,14 @@ describe('mergeUpsert', () => {
     expect(merged.mounts).toEqual(basePrev.mounts);
   });
 
+  it('takes labels and mounts from an upsert that carries them', () => {
+    const labels = { 'hlm.role': 'agent' };
+    const mounts = [{ type: 'bind', source: '/srv', destination: '/data', rw: false }];
+    const merged = mergeUpsert(undefined, parseUpdateContainer({ labels, mounts }));
+    expect(merged.labels).toEqual(labels);
+    expect(merged.mounts).toEqual(mounts);
+  });
+
   it('takes ports from the upsert payload rather than the previous entry', () => {
     const update = parseUpdateContainer({ ports: newPorts });
     const merged = mergeUpsert(basePrev, update);

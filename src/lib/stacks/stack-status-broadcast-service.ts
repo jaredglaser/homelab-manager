@@ -293,11 +293,12 @@ export class StackStatusBroadcastService {
       }
       const containerKey = `${inv.host}/${inv.containerId}`;
       const prev = byContainer.get(containerKey);
-      // NOTIFY omits mounts and nulls oversized ports (migration 026). Keep prev's for those, but honor a genuine [].
+      // NOTIFY omits labels and mounts and nulls oversized ports (migration 026). Keep prev's for those, but honor a genuine [].
       byContainer.set(containerKey, {
         ...inv,
-        ports: parsed.ports != null ? inv.ports : (prev?.ports ?? inv.ports),
-        mounts: prev?.mounts ?? inv.mounts,
+        labels: prev?.labels ?? {},
+        ports: inv.ports ?? prev?.ports ?? [],
+        mounts: prev?.mounts ?? [],
       });
     }
 

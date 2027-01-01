@@ -1,6 +1,6 @@
-import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
+import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent, DockerInventoryUpdateContainer } from '@/types/docker-inventory';
 import { zDockerInventoryBroadcastEvent } from '@/types/docker-inventory';
-import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
+import type { ContainerLabelsAndMounts, DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
 import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 import { HeldSubscribers, type HeldSubscriber } from '@/lib/database/held-subscribers';
@@ -31,10 +31,10 @@ export function rowToInventory(row: DockerContainerEventUpsertRow): DockerInvent
 }
 
 /**
- * Convert a raw NOTIFY payload to DockerInventorySnapshotContainer.
+ * Convert a raw NOTIFY payload to DockerInventoryUpdateContainer.
  * Validates required fields and throws a descriptive error if they are missing.
  */
-export function notifyPayloadToInventory(payload: Record<string, unknown>): DockerInventorySnapshotContainer {
+export function notifyPayloadToInventory(payload: Record<string, unknown>): DockerInventoryUpdateContainer {
   const host = payload.host;
   const containerId = payload.container_id;
   const eventType = payload.event_type;
@@ -71,9 +71,7 @@ export function notifyPayloadToInventory(payload: Record<string, unknown>): Dock
     startedAt: payload.started_at ? new Date(payload.started_at as string) : null,
     finishedAt: payload.finished_at ? new Date(payload.finished_at as string) : null,
     exitCode: (payload.exit_code as number | null) ?? null,
-    labels: {},
-    ports: ports as DockerInventorySnapshotContainer['ports'],
-    mounts: [],
+    ports,
     updatedAt: new Date(at),
   };
 }
@@ -89,16 +87,24 @@ async function defaultLoadSnapshot(): Promise<DockerInventorySnapshotContainer[]
     .map(rowToInventory);
 }
 
+async function defaultLoadLabelsAndMounts(host: string, containerId: string, at: Date): Promise<ContainerLabelsAndMounts | null> {
+  const { DockerContainerEventRepository } = await import(
+    '@/lib/database/repositories/docker-container-event-repository'
+  );
+  return await new DockerContainerEventRepository(await getServerPool()).getLabelsAndMounts(host, containerId, at);
+}
+
 export interface DockerInventoryBroadcastServiceDeps {
   connect?: () => Promise<ListenerConnection>;
   loadSnapshot?: () => Promise<DockerInventorySnapshotContainer[]>;
+  loadLabelsAndMounts?: typeof defaultLoadLabelsAndMounts;
 }
 
 /**
- * Forwards each 'docker_container_change' NOTIFY as an upsert or destroy without a database read (the payload
- * carries the event minus labels and mounts). A subscriber gets the full inventory when it subscribes and again after
- * each (re)LISTEN, so a change made while the database connection was down still reaches an open page. A container that
- * was not in the last full inventory asks for a new one, or open pages would never learn its labels and mounts.
+ * Forwards each 'docker_container_change' NOTIFY as an upsert or destroy without waiting for the database. The
+ * payload has no labels and mounts, so for a container that was not in the last full inventory they are read once
+ * and follow in a second upsert. A subscriber gets the full inventory when it subscribes and again after each
+ * (re)LISTEN, so a change made while the database connection was down still reaches an open page.
  * Listens from the first subscribe until the last unsubscribe.
  */
 export class DockerInventoryBroadcastService {
@@ -106,13 +112,17 @@ export class DockerInventoryBroadcastService {
   private listening: AbortController | null = null;
   private listener: PgListener | null = null;
   private listened = false;
-  private sentInFull = new Set<string>();
+  private readonly sentWithLabels = new Set<string>();
+  /** The newest state of each container whose labels and mounts are being read. */
+  private readonly readingLabels = new Map<string, DockerInventoryUpdateContainer>();
   private readonly connect: () => Promise<ListenerConnection>;
   private readonly loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]>;
+  private readonly loadLabelsAndMounts: typeof defaultLoadLabelsAndMounts;
 
   constructor(deps: DockerInventoryBroadcastServiceDeps = {}) {
     this.connect = deps.connect ?? connectServerListener;
     this.loadSnapshot = deps.loadSnapshot ?? defaultLoadSnapshot;
+    this.loadLabelsAndMounts = deps.loadLabelsAndMounts ?? defaultLoadLabelsAndMounts;
   }
 
   subscribe(callback: InventoryBroadcastCallback): () => void {
@@ -151,7 +161,7 @@ export class DockerInventoryBroadcastService {
         this.listened = true;
         await this.subscribers.sendState(this.subscribers.all(), async () => {
           const containers = await this.loadSnapshot();
-          this.sentInFull = new Set(containers.map((c) => `${c.host}/${c.containerId}`));
+          for (const c of containers) this.sentWithLabels.add(`${c.host}/${c.containerId}`);
           return { type: 'init', containers };
         });
       },
@@ -164,10 +174,35 @@ export class DockerInventoryBroadcastService {
     this.listening = null;
     this.listener = null;
     this.listened = false;
+    this.sentWithLabels.clear();
+    this.readingLabels.clear();
   }
 
   private sendInit(targets: HeldSubscriber<DockerInventoryBroadcastEvent, void>[]): Promise<void> {
     return this.subscribers.sendState(targets, async () => ({ type: 'init', containers: await this.loadSnapshot() }));
+  }
+
+  private async sendLabelsAndMounts(key: string, container: DockerInventoryUpdateContainer): Promise<void> {
+    const reading = this.readingLabels.has(key);
+    this.readingLabels.set(key, container);
+    if (reading) return;
+    const run = this.listening;
+    let read: ContainerLabelsAndMounts | null;
+    try {
+      read = await this.loadLabelsAndMounts(container.host, container.containerId, container.updatedAt);
+    } catch (err) {
+      if (this.listening !== run) return;
+      this.readingLabels.delete(key);
+      console.error(`[${SERVICE_NAME}] Failed to load the labels of ${key}, loading the full inventory instead:`, err);
+      this.listener?.requestResync();
+      return;
+    }
+    if (this.listening !== run) return;
+    const newest = this.readingLabels.get(key);
+    this.readingLabels.delete(key);
+    if (!newest || !read) return;
+    this.sentWithLabels.add(key);
+    this.subscribers.send({ type: 'upsert', container: { ...newest, labels: read.labels, mounts: read.mounts } });
   }
 
   private handleNotify(payload?: string): void {
@@ -208,10 +243,15 @@ export class DockerInventoryBroadcastService {
         return;
       }
 
-      this.subscribers.send(result.data);
-      if (result.data.type === 'upsert') {
-        const { host, containerId } = result.data.container;
-        if (!this.sentInFull.has(`${host}/${containerId}`)) this.listener?.requestResync();
+      const event = result.data;
+      this.subscribers.send(event);
+      if (event.type === 'upsert') {
+        const key = `${event.container.host}/${event.container.containerId}`;
+        if (!this.sentWithLabels.has(key)) void this.sendLabelsAndMounts(key, event.container);
+      } else if (event.type === 'destroy') {
+        const key = `${event.host}/${event.containerId}`;
+        this.sentWithLabels.delete(key);
+        this.readingLabels.delete(key);
       }
     } catch (err) {
       console.error('[DockerInventoryBroadcastService] Failed to process NOTIFY payload:', err);

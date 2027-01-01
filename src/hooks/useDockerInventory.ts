@@ -13,8 +13,8 @@ export interface UseDockerInventoryResult {
 }
 
 /**
- * Upsert frames omit labels and mounts; preserve the existing entry's values, or empty for a
- * container not yet seen. Ports are carried on the upsert frame itself, but the field is
+ * Most upsert frames omit labels and mounts; preserve the existing entry's values, or empty until
+ * the frame that carries them arrives. Ports are carried on the upsert frame itself, but the field is
  * absent (not []) when the trigger dropped it for an oversized payload or an older server
  * omitted it, so falling back to the previous entry's ports avoids clobbering real data.
  */
@@ -24,9 +24,9 @@ export function mergeUpsert(
 ): DockerInventorySnapshotContainer {
   return {
     ...update,
-    labels: prev?.labels ?? {},
+    labels: update.labels ?? prev?.labels ?? {},
     ports: update.ports ?? prev?.ports ?? [],
-    mounts: prev?.mounts ?? [],
+    mounts: update.mounts ?? prev?.mounts ?? [],
   };
 }
 

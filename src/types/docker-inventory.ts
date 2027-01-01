@@ -7,9 +7,8 @@
  * Discriminated union note: on this web-broadcast layer the `init` frame
  * (`DockerInventorySnapshotContainer`) carries the full label map sourced from
  * the DB snapshot, while the `upsert` frame (`DockerInventoryUpdateContainer`)
- * intentionally omits labels because the PostgreSQL NOTIFY payload excludes
- * them (8 kB cap). Consumers that need labels must narrow on `type: 'init'` or
- * fetch from the DB. The agent→worker streaming layer (see `protocol.ts`) does
+ * usually omits labels because the PostgreSQL NOTIFY payload excludes
+ * them (8 kB cap). The agent→worker streaming layer (see `protocol.ts`) does
  * include labels in upsert frames so that `compose_project` is correctly stored
  * at insert time.
  *
@@ -88,15 +87,16 @@ export const zDockerInventorySnapshotContainer = zInventoryContainerBase.extend(
 export type DockerInventorySnapshotContainer = z.infer<typeof zDockerInventorySnapshotContainer>;
 
 /**
- * Update shape emitted on `type: 'upsert'`. Labels and mounts are intentionally absent:
- * the NOTIFY trigger in migration 026 omits them (8 kB cap on PG NOTIFY, mount paths
- * are unbounded). Consumers that need them must narrow to the snapshot shape and fetch
- * from the init / DB path. `ports` is `.optional()` (no default): the trigger also drops
+ * Update shape emitted on `type: 'upsert'`. The NOTIFY trigger omits labels and mounts (8 kB cap
+ * on PG NOTIFY, mount paths are unbounded), so most updates lack them and the client keeps the
+ * ones it has. They are sent once for a container that was not in the last full snapshot. `ports` is `.optional()` (no default): the trigger also drops
  * ports on the rare oversized-payload path, and that must stay distinguishable from a
  * genuinely empty port list so the client falls back to the last known value.
  */
 export const zDockerInventoryUpdateContainer = zInventoryContainerBase.extend({
   ports: z.array(zContainerPortWeb).optional(),
+  labels: z.record(z.string(), z.string()).optional(),
+  mounts: z.array(zContainerMountWeb).optional(),
 });
 export type DockerInventoryUpdateContainer = z.infer<typeof zDockerInventoryUpdateContainer>;
 
