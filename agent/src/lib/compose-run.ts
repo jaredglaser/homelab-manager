@@ -328,6 +328,8 @@ export interface ComposeFlowIO {
   readonly runId?: string;
   phase(phase: ComposePhase, timeoutMs?: number): void;
   log(line: string): void;
+  /** The result of a run that the agent stopped itself, with the reason as the last line of its output. */
+  refuse(reason: string): SpawnResult;
   run(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
   /** Runs a process whose output the flow reads itself and must never reach the log (`compose config` prints resolved secrets). */
   runQuiet(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
@@ -344,6 +346,7 @@ export function createBufferedIO(spawn: SpawnFn, context?: string): ComposeFlowI
   return {
     phase: noop,
     log: (line) => { logged += `${line}\n`; },
+    refuse: (reason) => ({ exitCode: 1, stdout: logged, stderr: `${reason}\n`, timedOut: false }),
     run: async (spec, timeoutMs) => {
       const result = await runBuffered(spawn, spec, timeoutMs, undefined, context);
       const stdout = logged + result.stdout;
@@ -407,6 +410,10 @@ export class ComposeRun {
       runId: this.runId,
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
       log: (line) => this.sink.write('stdout', new TextEncoder().encode(`${line}\n`)),
+      refuse: (reason) => {
+        this.sink.write('stderr', new TextEncoder().encode(`${reason}\n`));
+        return { exitCode: 1, stdout: '', stderr: '', timedOut: false };
+      },
       run: async (spec, timeoutMs) => {
         const outcome = await runProcess(spawn, spec, timeoutMs, this.sink, this.limits, this.where());
         return { ...outcome, stdout: '', stderr: '' };
