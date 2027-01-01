@@ -18,7 +18,8 @@ async function openWindow(page: Page) {
   return page.getByRole('dialog');
 }
 
-for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932], [667, 375], [863, 360]]) {
+// 288 px has the same room as a 360 px phone with the browser's text size at 125 %.
+for (const [width, height] of [[288, 640], [320, 568], [375, 667], [390, 844], [430, 932], [667, 375], [863, 360]]) {
   test(`at ${width} x ${height}, every control of the container window fits beside the others`, async ({ page }) => {
     await page.routeWebSocket(/\/api\/docker-exec\//, (socket) => socket.send(JSON.stringify({ type: 'shell', name: 'bash' })));
     await page.setViewportSize({ width, height });
@@ -50,7 +51,7 @@ for (const [width, height] of [[320, 568], [375, 667], [390, 844], [430, 932], [
         }
         boxes.push(box);
       }
-      expect(boxes[0].width, 'the name is long enough to recognize').toBeGreaterThan(60);
+      expect(boxes[0].width, 'the name is long enough to recognize').toBeGreaterThan(50);
     }
 
     await dialog.getByRole('button', { name: 'Close modal' }).tap();

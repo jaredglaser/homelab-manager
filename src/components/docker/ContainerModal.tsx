@@ -128,8 +128,8 @@ function ModalHeader({
 
   return (
     <div className="@container shrink-0 border-b border-border bg-popover">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-2 py-1.5 @3xl:min-h-[51px] @3xl:grid-cols-[1fr_auto_1fr] @3xl:px-3 @3xl:py-2">
-        <div className="flex items-center gap-2 min-w-0 @3xl:gap-3">
+      <div className="flex flex-wrap items-center gap-x-2 @max-[22rem]:gap-x-1 gap-y-1.5 px-2 py-1.5 @3xl:grid @3xl:min-h-[51px] @3xl:grid-cols-[1fr_auto_1fr] @3xl:px-3 @3xl:py-2">
+        <div className="flex flex-[1_1_calc(100%-10rem)] items-center gap-2 min-w-0 @3xl:gap-3">
           <img
             src={iconError ? FALLBACK_ICON_URL : iconUrl}
             alt=""
@@ -147,12 +147,12 @@ function ModalHeader({
           <ContainerStateChip state={inventory.state} />
         </div>
 
-        <div className="row-start-2 justify-self-start @3xl:row-start-1 @3xl:col-start-2">
+        <div className="order-2 flex min-h-8 items-center @3xl:order-none">
           <TabSwitch value={activeTab} onChange={onTabChange} isRunning={isRunning} />
         </div>
 
         <div className="contents @3xl:flex @3xl:items-center @3xl:justify-end @3xl:gap-2">
-          <div className="row-start-2 flex min-w-0 items-center justify-end gap-2 @max-md:gap-1">
+          <div className="order-3 ml-auto flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
             {activeTab === 'terminal' && (
               <ShellSelect
                 value={shell}
@@ -177,7 +177,7 @@ function ModalHeader({
             )}
           </div>
 
-          <div className="col-start-2 row-start-1 flex items-center gap-2 @max-md:gap-1">
+          <div className="order-1 flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
             <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
 
             <div className="w-px h-5 shrink-0 bg-border" />
