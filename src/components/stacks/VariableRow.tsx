@@ -3,7 +3,6 @@ import { useFormContext, useWatch } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Trash2 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
 import { deleteVariable } from '@/data/stacks/functions';
@@ -93,23 +92,18 @@ export default function VariableRow({ stackName, varName, isReferenced, revealed
             />
           )}
           <div className="absolute inset-y-0 right-1 flex items-center">
-            <Tooltip disabled={!isReferenced}>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="text-foreground"
-                    onClick={() => { deleteMutation.reset(); setDeleteOpen(true); }}
-                    aria-label="Delete variable"
-                    disabled={isReferenced || deleteMutation.isPending}
-                  />
-                }
-              >
-                <Trash2 size={14} />
-              </TooltipTrigger>
-              <TooltipContent>Variable still referenced in compose file</TooltipContent>
-            </Tooltip>
+            <Button
+              requires="write"
+              variant="ghost"
+              size="icon-sm"
+              className="text-foreground"
+              onClick={() => { deleteMutation.reset(); setDeleteOpen(true); }}
+              aria-label="Delete variable"
+              disabled={isReferenced || deleteMutation.isPending}
+              disabledReason={isReferenced ? 'Variable still referenced in compose file' : undefined}
+            >
+              <Trash2 size={14} />
+            </Button>
           </div>
         </div>
       </div>
