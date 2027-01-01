@@ -167,7 +167,8 @@ describe('useXtermSetup', () => {
       rows: 24,
       resize,
       onLineFeed: () => ({ dispose: () => {} }),
-      buffer: { active: { length: 1, getLine: () => ({ isWrapped: false, translateToString: () => '$ ' }) } },
+      onWriteParsed: () => ({ dispose: () => {} }),
+      buffer: { onBufferChange: () => ({ dispose: () => {} }), active: { length: 1, getLine: () => ({ isWrapped: false, translateToString: () => '$ ' }) } },
     });
 
     result.current.setWordWrap(false);

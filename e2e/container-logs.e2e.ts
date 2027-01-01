@@ -137,7 +137,7 @@ for (const width of [1280, 375]) {
 test('the scrollbar shows the place in the log and moves it', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const { dialog, rows } = await openLogs(page);
-  const track = dialog.getByTestId('log-vertical-scrollbar');
+  const track = dialog.getByTestId('terminal-scrollbar');
   const thumb = track.locator('> div');
   const measure = async () => {
     const trackBox = await track.boundingBox();
@@ -199,4 +199,61 @@ test('the scrollbar shows the place in the log and moves it', async ({ page }) =
   await expect.poll(() => rows.count()).toBeLessThan(rowsBefore);
   await expect.poll(async () => (await measure()).height).toBeLessThan(tall.height);
   await expectAtBottom();
+});
+
+const isWhole = (rows: Locator) => rows.filter({ hasText: /^begin .* end$/ });
+
+/** Scrolls the log or the terminal 400 px sideways and measures how far its scrollbar is from the right edge of the window. */
+async function scrollbarGapSideways(dialog: Locator): Promise<number> {
+  const scroller = dialog.locator('.xterm').filter({ visible: true }).locator('..');
+  expect(await scroller.evaluate((element) => {
+    element.scrollLeft = 400;
+    return element.scrollLeft;
+  })).toBe(400);
+  const thumb = await dialog.getByTestId('terminal-scrollbar').locator('> div').filter({ visible: true }).boundingBox();
+  const edge = await dialog.boundingBox();
+  if (!thumb || !edge) throw new Error('the scrollbar is not on screen');
+  return Math.abs(edge.x + edge.width - thumb.x - thumb.width);
+}
+
+test('a long new line of a log stays in one row, and the scrollbar stays at the edge', async ({ page }) => {
+  const { dialog, rows } = await openLogs(page);
+  await sendLines(page, 'line', 100);
+  await expect(rows.filter({ hasText: 'line 99' })).toBeVisible();
+  await send(page, 'data', { text: `begin ${'x'.repeat(1800)} end`, stream: 'stdout' });
+  await expect(isWhole(rows)).toHaveCount(1);
+  expect(await scrollbarGapSideways(dialog)).toBeLessThan(2);
+});
+
+test('a long new line in the terminal stays in one row, and the scrollbar stays at the edge', async ({ page }) => {
+  await page.routeWebSocket(/\/api\/docker-exec\//, (socket) => {
+    socket.send(Buffer.from(Array.from({ length: 100 }, (_, i) => `row ${i}\r\n`).join('') + '$ '));
+    socket.onMessage((text) => {
+      if (!String(text).startsWith('{')) socket.send(Buffer.from(`\r\nbegin ${'x'.repeat(1300)} end\r\n$ `));
+    });
+  });
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  await page.getByRole('button', { name: 'Terminal', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.locator('.xterm-rows > div').filter({ visible: true });
+  await expect(rows.filter({ hasText: 'row 99' })).toBeVisible();
+  await dialog.locator('.xterm-screen').filter({ visible: true }).click();
+  await page.keyboard.press('Enter');
+  await expect(isWhole(rows)).toHaveCount(1);
+  expect(await scrollbarGapSideways(dialog)).toBeLessThan(2);
+});
+
+test('the last character of a row at the widest width can be scrolled into view', async ({ page }) => {
+  const { dialog, rows } = await openLogs(page);
+  await send(page, 'data', { text: 'x'.repeat(5000), stream: 'stdout' });
+  await expect(rows.filter({ hasText: /^x{2000}$/ })).toHaveCount(2);
+  const pastEdge = await dialog.locator('.xterm').filter({ visible: true }).evaluate((terminal) => {
+    const scroller = terminal.parentElement as HTMLElement;
+    scroller.scrollLeft = scroller.scrollWidth;
+    const text = document.createRange();
+    text.selectNodeContents(terminal.querySelector('.xterm-rows > div') as HTMLElement);
+    return text.getBoundingClientRect().right - scroller.getBoundingClientRect().right;
+  });
+  expect(pastEdge).toBeLessThan(0);
 });

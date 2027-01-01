@@ -51,7 +51,7 @@ function receiveLine(length: number): void {
   });
 }
 
-const thumb = () => screen.getByTestId('log-vertical-scrollbar').firstElementChild as HTMLElement | null;
+const thumb = () => screen.getByTestId('terminal-scrollbar').firstElementChild as HTMLElement | null;
 
 beforeEach(() => {
   buffer.length = 0;

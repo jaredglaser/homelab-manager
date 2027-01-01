@@ -127,7 +127,7 @@ describe('ContainerLogViewer', () => {
     const { container } = render(<ContainerLogViewer containerId="abc123" host="server" wordWrap={false} />);
     const strip = screen.getByRole('alert');
     expect(strip.textContent).toBe('Connection refused');
-    expect(strip.previousElementSibling?.contains(container.querySelector('.xterm-log-viewer'))).toBe(true);
+    expect(strip.previousElementSibling?.contains(container.querySelector('.xterm-own-scrollbar-hidden'))).toBe(true);
     expect(container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0);
   });
 

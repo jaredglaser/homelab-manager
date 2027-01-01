@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { Terminal } from '@xterm/xterm';
-import { fitKeepingPlace } from '@/hooks/useXtermSetup';
+import { fitKeepingPlace, MAX_NO_WRAP_COLS, narrowForFullScreenPrograms, widenForLongLines } from '@/hooks/useXtermSetup';
 
 const SCROLLBACK = 50;
 let terminal: Terminal;
@@ -93,7 +93,7 @@ describe('fitKeepingPlace', () => {
 
     it('grows for a line that is longer than the terminal of a shell, and stays there when that line is gone', async () => {
       terminal.resize(SHELL_COLS, 20);
-      await writeText('x'.repeat(SHELL_COLS + 100));
+      await writeText('x'.repeat(SHELL_COLS + 100) + '\n');
       resizeTo(17, false, 30, true);
       const grown = terminal.cols;
       expect(grown).toBeGreaterThanOrEqual(SHELL_COLS + 100);
@@ -171,5 +171,134 @@ describe('fitKeepingPlace', () => {
       resizeTo(20, true, 20);
       expect(terminal.buffer.active.viewportY).toBe(TOP);
     });
+  });
+});
+
+describe('widenForLongLines', () => {
+  const COLS = 100;
+  const writeText = (text: string) => new Promise<void>((resolve) => terminal.write(text, resolve));
+  const fullLine = (row: number) => terminal.buffer.active.getLine(row)?.translateToString(true);
+  const longLine = (length: number) => `start ${'x'.repeat(length - 10)} end`;
+
+  beforeEach(() => {
+    widenForLongLines(terminal);
+  });
+
+  it.each([[101], [150], [1000]])('shows a new line of %i characters in one row', async (length) => {
+    await writeText(`${longLine(length)}\nnext\n`);
+    expect([fullLine(0), fullLine(1)]).toEqual([longLine(length), 'next']);
+  });
+
+  it('shows a long line in one row when it arrives in pieces', async () => {
+    const line = longLine(COLS * 3);
+    await writeText(line.slice(0, 150));
+    await writeText(line.slice(150));
+    await writeText('\nnext\n');
+    expect([fullLine(0), fullLine(1)]).toEqual([line, 'next']);
+  });
+
+  it('shows a long line in one row when the window changes before the line is complete', async () => {
+    terminal.resize(500, 20);
+    const line = longLine(1200);
+    await writeText(line);
+    resizeTo(17, false, 30, true);
+    await writeText('\nnext\n');
+    expect([fullLine(0), fullLine(1)]).toEqual([line, 'next']);
+  });
+
+  it('shows a long line of characters that take two columns in one row', async () => {
+    const line = '\u754c'.repeat(COLS * 3);
+    await writeText(`${line}\nnext\n`);
+    expect([fullLine(0), fullLine(1)]).toEqual([line, 'next']);
+  });
+
+  it('shows a long line in one row while the view is scrolled up, and keeps the view', async () => {
+    await write(200);
+    terminal.scrollToLine(10);
+    const top = topRow();
+    await writeText(`${longLine(300)}\n`);
+    expect(topRow()).toBe(top);
+    const { baseY, cursorY } = terminal.buffer.active;
+    expect(fullLine(baseY + cursorY - 1)).toBe(longLine(300));
+  });
+
+  it('changes the width once for many long lines in one write', async () => {
+    let resizes = 0;
+    terminal.onResize(() => resizes++);
+    await writeText(Array.from({ length: 50 }, (_, i) => `${longLine(110 + i * 20)}\n`).join(''));
+    expect(resizes).toBe(1);
+  });
+
+  it('wraps a line that is too long for the widest terminal, and keeps all of its text', async () => {
+    const line = longLine(MAX_NO_WRAP_COLS + 100);
+    await writeText(`${line}\nnext\n`);
+    expect(terminal.cols).toBe(MAX_NO_WRAP_COLS);
+    resizeTo(17);
+    expect(terminal.cols).toBe(MAX_NO_WRAP_COLS);
+    expect(`${fullLine(0)}${fullLine(1)}`).toBe(line);
+  });
+
+  it('widens only a few times for lines that get longer and longer', async () => {
+    let resizes = 0;
+    terminal.onResize(() => resizes++);
+    for (let length = COLS; length < MAX_NO_WRAP_COLS; length += 15) await writeText(`${longLine(length)}\n`);
+    expect(resizes).toBeLessThan(20);
+  });
+
+  it('keeps the width for lines that fit', async () => {
+    await writeText(`${'x'.repeat(COLS)}\nshort\n`);
+    expect(terminal.cols).toBe(COLS);
+  });
+
+  it('keeps the width for a full-screen program that wraps a long line itself', async () => {
+    await writeText(`\x1b[?1049h${longLine(300)}\nnext\n`);
+    expect(terminal.cols).toBe(COLS);
+  });
+});
+
+describe('narrowForFullScreenPrograms', () => {
+  const SHELL_COLS = 500;
+  const OPEN = '\x1b[?1049h\x1b[H';
+  const CLOSE = '\x1b[?1049l';
+  const SCROLLBACK_LINES = SCROLLBACK + 19;
+  const long = (name: string) => `${name} ${'x'.repeat(1200)}`;
+  const writeText = (text: string) => new Promise<void>((resolve) => terminal.write(text, resolve));
+  const buffer = () => terminal.buffer.active;
+  const allRows = () => Array.from({ length: buffer().length }, (_, row) => buffer().getLine(row)?.translateToString(true));
+  let stop: { dispose(): void };
+
+  beforeEach(async () => {
+    terminal.resize(SHELL_COLS, 20);
+    widenForLongLines(terminal);
+    stop = narrowForFullScreenPrograms(terminal);
+    await writeText(Array.from({ length: SCROLLBACK_LINES }, (_, i) => `${long(`line ${i}`)}\n`).join('') + '$ ');
+    expect(terminal.cols).toBeGreaterThan(SHELL_COLS);
+  });
+
+  it('wraps the lines of a program at the width that the shell knows', async () => {
+    await writeText(`${OPEN}${'a'.repeat(SHELL_COLS + 1)}`);
+    expect(terminal.cols).toBe(SHELL_COLS);
+    expect(allRows().slice(0, 2)).toEqual(['a'.repeat(SHELL_COLS), 'a']);
+  });
+
+  it.each([['in several writes', true], ['in one write', false]])('brings back every line and the prompt when the program ends, %s', async (_name, separately) => {
+    const before = allRows();
+    if (separately) {
+      await writeText(OPEN);
+      await writeText('text');
+      await writeText(CLOSE);
+    } else {
+      await writeText(`${OPEN}text${CLOSE}`);
+    }
+    await writeText('ls');
+    expect(allRows()).toEqual([...before.slice(0, -1), '$ ls']);
+    expect(terminal.options.scrollback).toBe(SCROLLBACK);
+  });
+
+  it('gives the scrollback its size back when word wrap is turned on inside a program', async () => {
+    await writeText(OPEN);
+    expect(terminal.options.scrollback).toBeGreaterThan(SCROLLBACK);
+    stop.dispose();
+    expect(terminal.options.scrollback).toBe(SCROLLBACK);
   });
 });

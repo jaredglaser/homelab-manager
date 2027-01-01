@@ -130,7 +130,7 @@ test('a finger can drag the scrollbar of a log', async ({ page }) => {
   await expect(rows.filter({ hasText: 'line 299' })).toBeVisible();
 
   const finger = await newFinger(page);
-  const { x, y } = await center(dialog.getByTestId('log-vertical-scrollbar').locator('> div'));
+  const { x, y } = await center(dialog.getByTestId('terminal-scrollbar').locator('> div'));
   await finger.press(x, y);
   await finger.moveBy(-y);
   await finger.release();
