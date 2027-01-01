@@ -11,6 +11,7 @@ import { PING_INTERVAL_MS, RECONNECT_BASE_BACKOFF_MS, RECONNECT_MAX_BACKOFF_MS, 
 
 const LOGS_TOPIC_PREFIX = 'logs:';
 const STATS_TOPIC_PREFIX = 'stats:';
+const DEPLOY_PROGRESS_TOPIC_PREFIX = 'deploy-progress:';
 const INVENTORY_TOPIC = 'inventory';
 const SETTINGS_TOPIC = 'settings';
 const USER_SETTINGS_TOPIC = 'user-settings';
@@ -189,6 +190,17 @@ async function statsAdapter(topic: string, emit: EmitFrame, signal: AbortSignal)
     (rows) => emit({ topic, kind: 'data', payload: rows }),
     () => emit({ topic, kind: 'error', payload: { message: 'Stats polling failed, retrying', gone: false } }),
   );
+}
+
+async function deployProgressAdapter(topic: string, emit: EmitFrame, signal: AbortSignal): Promise<void> {
+  const { parseDeployProgressTopic } = await import('../../../src/lib/mux/protocol');
+  const deployId = parseDeployProgressTopic(topic);
+  if (deployId === null) {
+    emit({ topic, kind: 'error', payload: { message: 'Invalid deploy progress topic', gone: true } });
+    return;
+  }
+  const { liveDeploys } = await import('../../../src/lib/deploy/live-deploys');
+  subscribeUntilAborted(signal, liveDeploys, (progress) => emit({ topic, kind: 'data', payload: progress }), deployId);
 }
 
 // TypeScript keeps signal.aborted narrowed to false after a first check, though any await can flip it.
@@ -476,6 +488,7 @@ export const STATIC_TOPIC_ADAPTERS: Record<string, TopicAdapter> = {
 export const PREFIX_TOPIC_ADAPTERS = [
   { prefix: LOGS_TOPIC_PREFIX, adapter: logsAdapter },
   { prefix: STATS_TOPIC_PREFIX, adapter: statsAdapter },
+  { prefix: DEPLOY_PROGRESS_TOPIC_PREFIX, adapter: deployProgressAdapter },
 ] as const;
 
 export const defaultTopicAdapter: TopicAdapter = (topic, emit, signal, user) => {

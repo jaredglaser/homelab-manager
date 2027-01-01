@@ -35,6 +35,7 @@ class Download {
   check(now: number): boolean {
     const waiting = this.progress.waitingForData();
     this.waitsForTurn = waiting?.started === false && [...running].some((other) => other !== this && this.mayBlockThis(other, now));
+    if (this.waitsForTurn) this.progress.watcher?.waitsForTurn();
     if (!waiting || this.waitsForTurn) this.excusedAt = now;
     else if (now - Math.max(this.progress.movedAt, this.excusedAt) >= this.limitMs()) this.stuckImage ??= waiting.image;
     return this.stuckImage !== null;

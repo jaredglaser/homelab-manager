@@ -22,7 +22,7 @@ import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaste
 import { downloadImages, logProgress } from '../lib/image-download';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
-import type { ComposeAction, ComposePhase } from '../types/protocol';
+import type { ComposeAction, ComposePhase, ComposeStartFrame } from '../types/protocol';
 import { agentEnv } from '../env';
 import {
   zAgentEnvFileCheck,
@@ -167,7 +167,7 @@ function streamRun(
   const run = registry.create(meta.action, meta.stack);
   const response = createSseStream(request, {
     onStart: (emit) => {
-      emit.event('start', { v: 1, runId: run.runId, action: meta.action, stack: meta.stack });
+      emit.event('start', { v: 1, runId: run.runId, action: meta.action, stack: meta.stack, progress: true } satisfies ComposeStartFrame);
       return run.subscribe((frame) => {
         emit.event(frame.event, frame.data);
         if (frame.event === 'result') emit.close();
@@ -532,7 +532,9 @@ async function planDeployPulls(io: ComposeFlowIO, stack: string, composePath: st
     const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json']), PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'deploy', stack, 'docker compose config', config, PREPARE_TIMEOUT_MS, console.error);
     if (config.exitCode !== 0) return everything;
-    const services = Object.entries(zComposeConfig.parse(JSON.parse(config.stdout)).services);
+    const project: unknown = JSON.parse(config.stdout);
+    io.expect(project);
+    const services = Object.entries(zComposeConfig.parse(project).services);
     const own = services.filter(([, { pull_policy }]) => pull_policy !== undefined).map(([name]) => name);
     if (own.length === 0) return everything;
     const other = services.filter(([, { pull_policy }]) => pull_policy === undefined).map(([name]) => name);
@@ -605,8 +607,10 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, i
     return result.exitCode === 0 ? schema.parse(JSON.parse(result.stdout)) : null;
   };
   try {
-    const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], zComposeConfig, console.error);
-    const pullable = Object.entries(config?.services ?? {}).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
+    const config = await read('docker compose config', ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], z.unknown(), console.error);
+    io.expect(config);
+    const services = config === null ? {} : zComposeConfig.parse(config).services;
+    const pullable = Object.entries(services).flatMap(([service, { image, build }]) => (image && !build ? [{ service, image }] : []));
     const images = [...new Set(pullable.map(({ image }) => image))];
     const inspected = await Promise.all(images.map((image) =>
       read(`docker image inspect ${image}`, ['docker', 'image', 'inspect', '--', image], z.tuple([zImageOrigin]), console.info)));

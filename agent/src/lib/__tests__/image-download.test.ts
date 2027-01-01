@@ -36,6 +36,7 @@ function start() {
   const io: ComposeFlowIO = {
     phase: unused,
     runQuiet: unused,
+    expect: unused,
     log: (line, stream = 'stdout') => { log.push(`${stream}: ${line}`); },
     run: (spec, timeoutMs, progress) => {
       expect(timeoutMs).toBeUndefined();

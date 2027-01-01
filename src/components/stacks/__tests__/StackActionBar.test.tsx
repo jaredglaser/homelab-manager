@@ -140,7 +140,7 @@ describe('StackActionBar', () => {
   });
 
   it('disables the actions and names the running deploy while the server holds an active row', () => {
-    render(<StackActionBar {...defaultProps} activeDeploy={{ status: 'in_progress', action: 'update' }} />);
+    render(<StackActionBar {...defaultProps} activeDeploy={{ id: 7, status: 'in_progress', action: 'update' }} />);
     expect(screen.getByRole('status').textContent).toBe('Image update in progress');
     for (const label of ['Deploy', 'Update images', 'Teardown', 'Delete Stack']) {
       expect(screen.getByText(label).closest('button')?.disabled).toBe(true);
@@ -148,7 +148,7 @@ describe('StackActionBar', () => {
   });
 
   it('points at the Deploys tab when the active row is awaiting approval', () => {
-    render(<StackActionBar {...defaultProps} activeDeploy={{ status: 'pending', action: 'deploy' }} />);
+    render(<StackActionBar {...defaultProps} activeDeploy={{ id: 7, status: 'pending', action: 'deploy' }} />);
     expect(screen.getByRole('status').textContent).toBe('Deploy awaiting approval in the Deploys tab');
     for (const label of ['Deploy', 'Update images', 'Teardown', 'Delete Stack']) {
       expect(screen.getByText(label).closest('button')?.disabled).toBe(true);
