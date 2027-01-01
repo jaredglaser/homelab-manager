@@ -689,15 +689,6 @@ Follow [Updating Homelab Manager](updating/README.md).
 - Verify the agent is running on the target host: `curl http://<agent-ip>:9090/health`
 - Re-enroll the host via the wizard if the keypair is missing (e.g., after a fresh database).
 
-**On v0.3.0, the agent keeps restarting after Add Host**
-
-The generated compose file has a placeholder where the agent's key belongs.
-
-1. Enter `http://<agent-ip>:9090` as the Agent URL, not `https://`. Press **Verify connection** once and let it fail, then reload **Settings**. Do not press Verify connection again, because it replaces the key each time.
-2. Copy the public key from the key icon on the host's row. In the agent's `docker-compose.yml`, put it in place of `<AGENT_TRUSTED_PUBKEY ...>`, inside single quotes, and run `docker compose up -d`.
-3. Let the agent write its files: `chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" /opt/homelab-manager/stacks`
-4. Press **Rotate TLS** on the host's row. It can show an error although it worked, so reload the page and check the host's health before you try again. If you entered an `https://` address in step 1, first change it to `http://` with the pencil icon.
-
 ### Agent TLS recovery: the manager lost its pinned certificate
 
 If the manager's per-host certificate record is lost (for example, a database restored without it), the manager can no longer verify the agent's self-signed certificate, and provisioning cannot verify that host over its stored https URL. Recover manually:
