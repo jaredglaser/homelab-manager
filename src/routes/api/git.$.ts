@@ -203,15 +203,17 @@ export const Route = createFileRoute('/api/git/$')({
             '@/lib/git/post-receive-handler'
           );
 
+          const { finishBeforeExit } = await import('@/lib/running-work');
+
           const deployRepo = await createDeployRepository();
 
-          return await serveStacksRepository(async (repoPath) => {
+          return await finishBeforeExit(serveStacksRepository(async (repoPath) => {
             // HEAD before/after are captured inside the repo lock by
             // handleReceivePack so a concurrent push can't skew the diff range.
             const { response, oldHead, newHead } = await handleReceivePack(request.body);
 
             if (oldHead && newHead && oldHead !== newHead) {
-              processPostReceive(repoPath, oldHead, newHead, { deployRepo }).catch((err) => {
+              finishBeforeExit(processPostReceive(repoPath, oldHead, newHead, { deployRepo })).catch((err) => {
                 console.error(
                   `[GitServer] Post-receive failed for ${oldHead}..${newHead}:`,
                   err instanceof Error ? err.message : err,
@@ -221,7 +223,7 @@ export const Route = createFileRoute('/api/git/$')({
             }
 
             return response;
-          });
+          }));
         }
 
         return new Response('Not Found', { status: 404 });
