@@ -94,6 +94,7 @@ function markdown(text: string) {
     targets: [...of('link'), ...of('image')].map(({ href }) => href).concat(definitions),
     codeSpans: of('codespan').map(({ text }) => text),
     headings: of('heading').map(({ tokens }) => plainText(tokens)),
+    yamlBlocks: of('code').flatMap(({ lang, text }) => (lang === 'yaml' || lang === 'yml' ? [text] : [])),
   };
 }
 
@@ -331,36 +332,38 @@ describe('paths quoted in the docs', () => {
 });
 
 describe('log size of our containers', () => {
-  const servicesWithoutLimit = (composeFiles: Record<string, string>) =>
-    Object.entries(composeFiles).flatMap(([name, text]) => {
-      const { services } = load(text, { schema: YAML11_SCHEMA }) as { services: Record<string, { logging?: { driver?: string } }> };
-      return Object.entries(services)
-        .filter(([, { logging }]) => logging?.driver !== 'local')
-        .map(([service]) => `${name}: ${service}`);
-    });
+  type Service = { image?: string; build?: unknown; logging?: { driver?: string } };
+  const servicesOf = (text: string) => (load(text, { schema: YAML11_SCHEMA }) as { services?: Record<string, Service> }).services ?? {};
 
-  // This one only changes services of docker-compose.local.yml.
-  const OVERLAY = 'scripts/cloud/docker-compose.cloud.yml';
-  const tracked = ON_DISK.filter((path) => /(^|\/)docker-compose[^/]*\.yml$/.test(path) && path !== OVERLAY);
+  // An example with neither image nor build only adds settings to a service of another file.
+  const servicesWithoutLimit = (composeFiles: [string, string][]) =>
+    composeFiles.flatMap(([name, text]) =>
+      Object.entries(servicesOf(text))
+        .filter(([, { image, build, logging }]) => (image ?? build) !== undefined && logging?.driver !== 'local')
+        .map(([service]) => `${name}: ${service}`),
+    );
+
+  const CLOUD_OVERLAY = 'scripts/cloud/docker-compose.cloud.yml';
+  const tracked = ON_DISK.filter((path) => /(^|\/)docker-compose[^/]*\.yml$/.test(path) && path !== CLOUD_OVERLAY);
   const inGuides = ON_DISK.filter((path) => path.startsWith('self-hosting/') && path.endsWith('.md')).flatMap((path) =>
-    [...read(path).matchAll(/^<!-- file: (\S+\/docker-compose\.yml) -->\n```yaml\n([\s\S]*?)\n```/gm)].map(([, file, text]): [string, string] => [`${path} ${file}`, text]),
+    markdown(read(path)).yamlBlocks.map((text): [string, string] => [path, text]),
   );
 
-  test('every service in our compose files uses the log driver that deletes old lines', () => {
+  test('every service in our compose files and guides uses the log driver that deletes old lines', () => {
     const agentStack = generateAgentStackCompose({ hostName: 'host', agentTrustedPubkey: '{}', agentImage: 'agent', capabilities: { docker: true } });
 
     expect(tracked.length).toBeGreaterThan(0);
     expect(inGuides.length).toBeGreaterThan(0);
-    expect(
-      servicesWithoutLimit({
-        ...Object.fromEntries(tracked.map((path) => [path, read(path)])),
-        ...Object.fromEntries(inGuides),
-        'Add Docker host': agentStack,
-      }),
-    ).toEqual([]);
+    expect(servicesWithoutLimit([...tracked.map((path): [string, string] => [path, read(path)]), ...inGuides, ['Add Docker host', agentStack]])).toEqual([]);
   });
 
-  test('names a service without it', () => {
-    expect(servicesWithoutLimit({ 'a.yml': 'services:\n  web: { logging: { driver: local } }\n  db: { image: x }\n  old: { logging: { driver: json-file } }' })).toEqual(['a.yml: db', 'a.yml: old']);
+  test('the cloud overlay adds no service of its own', () => {
+    const local = servicesOf(read('docker-compose.local.yml'));
+    expect(Object.keys(servicesOf(read(CLOUD_OVERLAY))).filter((service) => !(service in local))).toEqual([]);
+  });
+
+  test('names a service without the log driver', () => {
+    const text = 'services:\n  web: { image: x, logging: { driver: local } }\n  db: { image: x }\n  old: { build: ., logging: { driver: json-file } }\n  changed: { environment: {} }';
+    expect(servicesWithoutLimit([['a.yml', text]])).toEqual(['a.yml: db', 'a.yml: old']);
   });
 });
