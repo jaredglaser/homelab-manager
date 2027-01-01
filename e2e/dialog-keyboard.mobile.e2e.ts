@@ -38,6 +38,18 @@ const DIALOGS: Record<string, { open: (page: Page) => Promise<unknown>; fields: 
   },
 };
 
+/** Waits until the page has heard of the turn. A keyboard that opens before that reads as part of the turn, and the low window as the full one. */
+async function turnSideways(page: Page): Promise<void> {
+  const heard = await page.evaluateHandle((width) => {
+    const turned = new Promise<void>((resolve) => {
+      window.visualViewport?.addEventListener('resize', () => { if (window.visualViewport?.width === width) resolve(); });
+    });
+    return { turned };
+  }, IPHONE_SIDEWAYS.width);
+  await page.setViewportSize(IPHONE_SIDEWAYS);
+  await heard.evaluate(({ turned }) => turned);
+}
+
 async function edges(target: Locator) {
   const box = await target.boundingBox();
   if (!box) throw new Error('the target is not on screen');
@@ -59,7 +71,7 @@ for (const [name, { open, fields }] of Object.entries(DIALOGS)) {
     const dialog = page.getByRole('dialog');
     const inputs = dialog.locator('input:enabled:not([type="radio"], [aria-hidden="true"])');
     await expect(inputs).toHaveCount(fields);
-    await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished)));
+    await expect.poll(() => dialog.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
     const withoutKeyboard = await edges(dialog);
     const mainButton = dialog.locator('[data-slot="dialog-footer"] button').last();
 
@@ -76,7 +88,7 @@ for (const [name, { open, fields }] of Object.entries(DIALOGS)) {
       await expect.poll(() => edges(dialog)).toEqual(withoutKeyboard);
     }
 
-    await page.setViewportSize(IPHONE_SIDEWAYS);
+    await turnSideways(page);
     for (const input of await inputs.all()) {
       await input.focus();
       await setKeyboard(page, KEYBOARD_SIDEWAYS);

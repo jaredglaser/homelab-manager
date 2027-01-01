@@ -147,21 +147,25 @@ describe('useKeyboardAttribute', () => {
     expect(keyboard()).toEqual(CLOSED);
   });
 
-  it('scrolls to the field being typed in when it is in a dialog, and not when a button has the focus', () => {
+  it('scrolls to the field being typed in, with its label and message, when it is in a dialog, and not when a button has the focus', () => {
     const body = document.body.appendChild(document.createElement('div'));
     body.dataset.slot = 'dialog-body';
+    const wrapper = document.createElement('div');
+    wrapper.dataset.slot = 'field';
     const button = document.createElement('button');
-    body.append(field, button);
-    const toField = spyOn(field, 'scrollIntoView').mockImplementation(() => undefined);
-    const toButton = spyOn(button, 'scrollIntoView').mockImplementation(() => undefined);
+    wrapper.append(field);
+    body.append(wrapper, button);
+    const scrolledTo: string[] = [];
+    spyOn(wrapper, 'scrollIntoView').mockImplementation(() => { scrolledTo.push('label and message'); });
+    spyOn(field, 'scrollIntoView').mockImplementation(() => { scrolledTo.push('field'); });
+    spyOn(button, 'scrollIntoView').mockImplementation(() => { scrolledTo.push('button'); });
     install({ touch: true });
     field.focus();
-    expect(toField).not.toHaveBeenCalled();
+    expect(scrolledTo).toEqual([]);
     resize({ height: 460 });
-    expect(toField).toHaveBeenCalledTimes(1);
+    expect(scrolledTo).toEqual(['label and message', 'field']);
     button.focus();
-    expect(toField).toHaveBeenCalledTimes(1);
-    expect(toButton).not.toHaveBeenCalled();
+    expect(scrolledTo).toEqual(['label and message', 'field']);
     body.remove();
   });
 
