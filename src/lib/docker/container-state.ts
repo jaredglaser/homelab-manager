@@ -9,7 +9,7 @@ export const CONTAINER_STATES: Record<ContainerState, { label: string; dotClass:
   // Without steps, this one dot makes the browser draw 60 frames a second for as long as it is on the page.
   restarting: { label: 'restarting', dotClass: cn('bg-warning animate-pulse [animation-timing-function:steps(12)]') },
   paused: { label: 'paused', dotClass: cn('bg-info') },
-  created: { label: 'not started', dotClass: cn('border border-(--action-disabled)') },
-  removing: { label: 'removing', dotClass: cn('border border-(--action-disabled)') },
-  unknown: { label: 'unknown', dotClass: cn('border border-(--action-disabled)') },
+  created: { label: 'not started', dotClass: cn('border border-muted-foreground') },
+  removing: { label: 'removing', dotClass: cn('border border-muted-foreground') },
+  unknown: { label: 'unknown', dotClass: cn('border border-muted-foreground') },
 };

@@ -73,10 +73,13 @@ for (const text of ['zzz', 'nginx']) {
   });
 }
 
-test('the same host link works again after it was used', async ({ page }) => {
+test('the same host link works again after it was used, and Back leaves the page', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 400 });
   await overrideServerFn(page, 'listManagedHostNames', [SECOND]);
-  await openPage(page);
+  await page.goto('/zfs');
+  await page.getByRole('tab', { name: 'Docker' }).click();
+  await page.mouse.move(600, 380);
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
   for (const text of ['', 'zzz']) {
     await box(page).fill(text);
     await page.getByRole('tab', { name: 'Docker' }).hover();
@@ -84,6 +87,8 @@ test('the same host link works again after it was used', async ({ page }) => {
     await expect(host(page, SECOND)).toBeInViewport();
     await expect(box(page)).toHaveValue('');
   }
+  await page.goBack();
+  await expect(page).toHaveURL(/\/zfs$/);
 });
 
 test('on a phone, a row shows the dot of its state and leaves the word to screen readers and the opened row', async ({ page }) => {
