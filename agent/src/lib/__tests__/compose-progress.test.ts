@@ -40,23 +40,34 @@ describe('what counts as progress', () => {
   });
 });
 
-describe('waitingForData', () => {
-  const waiting = (...lines: string[]) => readAll(...lines).progress.waitingForData();
+describe('unfinished', () => {
+  const unfinished = (...lines: string[]) => readAll(...lines).progress.unfinished();
 
   test('names the image of an unfinished download', () => {
-    expect(waiting(layer('Downloading', 3, 9))).toEqual({ image: 'nginx:1', started: true });
+    expect(unfinished(layer('Downloading', 3, 9))).toEqual({ image: 'nginx:1', state: 'downloading' });
   });
 
-  test('counts a layer that Docker has not started yet as not started', () => {
-    expect(waiting(layer('Pulling fs layer'))).toEqual({ image: 'nginx:1', started: false });
-    expect(waiting(item(IMAGE, 'Pulling'))).toEqual({ image: 'nginx:1', started: false });
+  test('tells a layer that waits for its turn from an image whose layers Docker hides', () => {
+    expect(unfinished(layer('Pulling fs layer'))).toEqual({ image: 'nginx:1', state: 'queued' });
+    expect(unfinished(item(IMAGE, 'Pulling'))).toEqual({ image: 'nginx:1', state: 'hidden' });
   });
 
-  test('is null while Docker unpacks, when everything is there, and before anything is known', () => {
-    expect(waiting(layer('Downloading', 3, 9), layer('Extracting', 1, 0, { id: 'l2' }))).toBeNull();
-    expect(waiting(layer('Downloading', 9, 9))).toBeNull();
-    expect(waiting(item(IMAGE, 'Pulled'), layer('Pull complete', 0, 0, { status: 'Done' }))).toBeNull();
-    expect(waiting()).toBeNull();
+  test('says that Docker unpacks only when nothing downloads, because Docker may never report the end of it', () => {
+    expect(unfinished(layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'unpacking' });
+    expect(unfinished(layer('Downloading', 3, 9), layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'downloading' });
+  });
+
+  test('leaves out an image that is there, also when Docker still reports that it unpacks', () => {
+    const other = 'Image redis:7';
+    const there = [item(IMAGE, 'Pulling'), layer('Extracting'), item(IMAGE, 'Pulled')];
+    expect(unfinished(...there)).toBeNull();
+    expect(unfinished(...there, item(other, 'Pulling'))).toEqual({ image: 'redis:7', state: 'hidden' });
+  });
+
+  test('is null when everything is there, and before anything is known', () => {
+    expect(unfinished(layer('Downloading', 9, 9))).toBeNull();
+    expect(unfinished(item(IMAGE, 'Pulled'), layer('Pull complete', 0, 0, { status: 'Done' }))).toBeNull();
+    expect(unfinished()).toBeNull();
   });
 });
 
