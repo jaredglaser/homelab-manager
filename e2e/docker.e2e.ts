@@ -88,6 +88,24 @@ test('Escape lets go of a point in the history charts before it closes their win
   await expect(page.getByRole('dialog')).toBeHidden();
 });
 
+test('Escape closes a window in front of a chart that holds a point', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  const chart = page.locator('.echarts-for-react').first();
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*CPU: [\d.]+%/);
+  await expect(async () => {
+    await chart.click({ position: { x: 500, y: 60 } });
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass();
+  // The keyboard opens the window, because a click on the button lets go of the point.
+  await page.getByRole('button', { name: 'History' }).first().press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(tooltip).toBeVisible();
+});
+
 test('the icon picker grid is a bounded scroll viewport', async ({ page }) => {
   await page.goto('/docker');
   await page.getByText('nginx-proxy').first().click();

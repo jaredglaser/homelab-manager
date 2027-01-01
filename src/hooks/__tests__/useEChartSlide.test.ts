@@ -40,7 +40,7 @@ function makeChart() {
       setOption,
       dispatchAction,
       convertFromPixel: (_finder: unknown, px: number) => drawnAt + (px - WIDTH + GRID_RIGHT) * 100,
-      containPixel: () => true,
+      containPixel: (_finder: unknown, [x]: [number, number]) => x >= 0,
       on: (event: string, handler: (event?: unknown) => void) => {
         const earlier = handlers[event];
         handlers[event] = (payload) => { earlier?.(payload); handler(payload); };
@@ -148,6 +148,14 @@ describe('useEChartSlide', () => {
     pointer('pointerup', 200);
     at(500);
     expect(container.style.getPropertyValue('--chart-tooltip-shift')).toBe(`${(START - Date.now()) / 100}px`);
+  });
+
+  it('holds no point in the hidden strip at the left', () => {
+    const { container, pointer } = setup();
+    pointer('pointerdown', SLIDE_OVERSCAN_PX - 5);
+    expect(container.hasAttribute('data-tooltip-held')).toBe(false);
+    pointer('pointerdown', SLIDE_OVERSCAN_PX + 5);
+    expect(container.hasAttribute('data-tooltip-held')).toBe(true);
   });
 
   it('redraws before the strip beyond the left edge runs out when no data comes', () => {

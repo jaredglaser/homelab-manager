@@ -54,8 +54,9 @@ export function attachChartTooltip(instance: ECharts, { shiftPx = () => 0, hidde
   let heldShiftPx = 0;
   let drawnAxisPx: number | null = null;
 
+  // Moving the canvas to the left leaves a strip without a chart at the right end and brings hidden chart in at the left.
   const inPlot = ({ x, y }: Place) =>
-    instance.containPixel({ gridIndex: 0 }, [x, y]) && instance.containPixel({ gridIndex: 0 }, [x - hiddenLeftPx, y]);
+    [x - shiftPx(), x - hiddenLeftPx].every((px) => instance.containPixel({ gridIndex: 0 }, [px, y]));
   const timeAt = (x: number) => Number(instance.convertFromPixel({ xAxisIndex: 0 }, x - shiftPx()));
   const pxOf = (time: number) => Number(instance.convertToPixel({ xAxisIndex: 0 }, time)) + shiftPx();
   const placeOf = (event: PointerEvent): Place => {
@@ -90,6 +91,16 @@ export function attachChartTooltip(instance: ECharts, { shiftPx = () => 0, hidde
     draw();
   };
 
+  // A finger easily slides off a chart that is not high. It then picks the nearest point that is still on the chart.
+  const nearestInPlot = (at: Place, picked: HeldPoint): Place => {
+    const pickedX = pxOf(picked.time);
+    const y = inPlot({ x: pickedX, y: at.y }) ? at.y : picked.y;
+    const step = Math.sign(pickedX - at.x);
+    let { x } = at;
+    while (!inPlot({ x, y }) && (pickedX - x) * step > 0) x += step;
+    return { x, y };
+  };
+
   const letGo = () => {
     held = null;
     draw();
@@ -112,7 +123,7 @@ export function attachChartTooltip(instance: ECharts, { shiftPx = () => 0, hidde
       mouse = at;
       if (!held) draw();
     } else if (press?.dragged) {
-      hold(at);
+      hold(held ? nearestInPlot(at, held) : at);
     }
   };
 
@@ -145,7 +156,8 @@ export function attachChartTooltip(instance: ECharts, { shiftPx = () => 0, hidde
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!held || event.key !== 'Escape') return;
+    // An open dialog hides the page behind it from assistive technology. Escape is then meant for the dialog.
+    if (!held || event.key !== 'Escape' || container.closest('[aria-hidden="true"]')) return;
     // Keeps a dialog around the chart open.
     event.stopPropagation();
     letGo();
