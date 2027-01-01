@@ -55,7 +55,7 @@ function listCopiedFiles({ services, secrets, configs }: z.infer<typeof zConfig>
 
 /** Names that a text uses as `$NAME` or `${NAME}`, without a default. */
 function plainVariables(text: string): string[] {
-  return [...text.replaceAll('$$', '').matchAll(/\$(?:\{(\w+)\}|(\w+))/g)].map(([, braced, bare]) => braced ?? bare);
+  return [...text.replaceAll('$$', '').matchAll(/\$(?:\{(?=\w+\}))?(\w+)/g)].map(([, name]) => name);
 }
 
 export interface CopiedValuesCheck {
