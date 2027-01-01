@@ -549,7 +549,7 @@ function succeeded(outcome: UncancelledOutcome): boolean {
 function downloadServices(io: ComposeFlowIO, composePath: string, inStack: StackProcess): ServiceDownload {
   return async (services) => {
     const result = await downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--', ...services]));
-    return { result, gaveUp: result.stuck === true };
+    return { result, gaveUp: result.stuck === true || io.cancel.requested };
   };
 }
 

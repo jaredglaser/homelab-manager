@@ -124,6 +124,7 @@ describe('cancel during a download', () => {
     await run.ran('compose pull');
     expect(await run.cancel()).toBe('cancelling');
     expect(await result(run)).toMatchObject({ status: 'cancelled' });
+    expect(await logged(run)).toEqual([]);
     expect(docker.commands).not.toContain('compose up');
   });
 
