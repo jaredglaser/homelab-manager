@@ -8,7 +8,7 @@ import type * as StackFunctions from '@/data/stacks/functions';
 import type * as ImageUpdateRefetch from '@/hooks/useImageUpdateRefetch';
 import type * as Mux from '@/lib/mux/mux-connection';
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys';
-import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_DATABASE_AWAY_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { queryClient } from '@/lib/query-client';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
@@ -215,6 +215,31 @@ describe('stack pages when a load fails', () => {
     await screen.findByText('Failed to load stacks: still starting');
 
     expect(checkAgain()).toHaveLength(1);
+  });
+
+  test.each(['/stacks', '/stacks/plex'])('%s says that the database is away from the first failed load on, and loads by itself once it is back', async (path) => {
+    for (const queryKey of [STACKS_QUERY_KEY, ['managed-host-names'], ['stack-detail']]) queryClient.setQueryDefaults(queryKey, { retryDelay: 20 });
+    const away = new TaggedServerError('database_away', 'away');
+    failBoth(away);
+    listManagedHostNames.mockImplementation(() => Promise.reject(away));
+    open(path);
+    await screen.findByText(STACKS_DATABASE_AWAY_MESSAGE);
+    expect(checkAgain()).toHaveLength(0);
+
+    succeedBoth();
+    await waitFor(() => { expect(screen.queryByText('Stacks Overview') ?? screen.queryByLabelText('compose')).not.toBeNull(); });
+    expect(screen.queryByText(STACKS_DATABASE_AWAY_MESSAGE)).toBeNull();
+  });
+
+  test('/stacks goes on trying to load the host names for as long as the database is away', async () => {
+    queryClient.setQueryDefaults(['managed-host-names'], { retryDelay: 1 });
+    listManagedHostNames.mockClear();
+    listManagedHostNames.mockImplementation(() => Promise.reject(new TaggedServerError('database_away', 'away')));
+    open('/stacks');
+    await waitFor(() => { expect(listManagedHostNames.mock.calls.length).toBeGreaterThan(6); });
+
+    listManagedHostNames.mockImplementation(() => Promise.resolve(['alpha']));
+    await screen.findByText('Stacks Overview');
   });
 
   test.each(['/stacks', '/stacks/plex'])('%s offers Check again when the first load fails', async (path) => {

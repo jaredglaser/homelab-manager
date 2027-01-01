@@ -1,8 +1,13 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import type { DatabaseClient } from '@/lib/clients/database-client';
+import { fakePool } from '@/lib/test/fake-pool';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import type { NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
+import { ContainerInventoryCollector } from '../collectors/container-inventory-collector';
 import {
+  defaultHostCollectorFactory,
   HostCollectorManager,
   type HostCollectorBundle,
   type HostCollectorFactory,
@@ -275,8 +280,9 @@ describe('HostCollectorManager', () => {
       factory,
     );
 
-    await manager.reconcile();
-    await manager.reconcile();
+    for (let round = 0; round < 2; round++) {
+      expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toStartWith('Error: Could not read the certificate of b');
+    }
 
     expect(calls.map(({ hostName, caCertPem }) => [hostName, caCertPem])).toEqual([['a', null]]);
     expect(created[0].stopped).toBe(false);
@@ -306,30 +312,36 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
   });
 
-  it('logs and skips when getSigner throws', async () => {
-    const { factory, calls } = makeFactory();
-    const hosts = [makeHost('a'), makeHost('b')];
-    const getSigner = mock(async (n: string) => {
-      if (n === 'a') throw new Error('keyring missing');
-      return async () => 'jwt-b';
+  for (const unreadable of ['key', 'certificate'] as const) {
+    it(`rejects when the ${unreadable} of a host cannot be read, starts the other hosts, and starts that host on the next reconcile`, async () => {
+      const { factory, calls } = makeFactory();
+      const hosts = [makeHost('a'), makeHost('b')].map((host) => ({ ...host, agentUrl: host.agentUrl.replace('http:', 'https:') }));
+      let failing = true;
+      const readFor = (name: string, what: 'key' | 'certificate') => {
+        if (failing && name === 'a' && what === unreadable) throw new Error('timeout exceeded');
+      };
+
+      const manager = new HostCollectorManager(
+        makeWorkerConfig(),
+        controller.signal,
+        async () => hosts,
+        async (name) => { readFor(name, 'key'); return async () => 'jwt'; },
+        async (name) => { readFor(name, 'certificate'); return 'PEM'; },
+        factory,
+      );
+
+      expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toBe(
+        `Error: Could not read the ${unreadable} of a: ${unreadable === 'certificate' ? 'Reading the pinned certificate failed: ' : ''}timeout exceeded`,
+      );
+      expect(calls.map((c) => c.hostName)).toEqual(['b']);
+
+      failing = false;
+      await manager.reconcile();
+      expect(calls.map((c) => c.hostName)).toEqual(['b', 'a']);
+
+      await manager[Symbol.asyncDispose]();
     });
-
-    const manager = new HostCollectorManager(
-      makeWorkerConfig(),
-      controller.signal,
-      async () => hosts,
-      getSigner,
-      async () => null,
-      factory,
-    );
-
-    await manager.reconcile();
-
-    expect(calls.map((c) => c.hostName)).toEqual(['b']);
-    expect(console.error).toHaveBeenCalled();
-
-    await manager[Symbol.asyncDispose]();
-  });
+  }
 
   it('rejects, starting no collectors, when findAllHosts throws', async () => {
     const { factory, calls } = makeFactory();
@@ -620,5 +632,30 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
     // 'a' detaches on dispose
     expect(detached).toBe(3);
+  });
+
+  it('reads and writes the container inventory with a time limit', async () => {
+    const statements: string[] = [];
+    const pool = fakePool((sql) => {
+      statements.push(sql);
+      return Promise.resolve({ rows: [{ event_type: 'upsert' }], rowCount: 1 });
+    });
+    const stopped = new AbortController();
+    stopped.abort();
+    await using stack = new AsyncDisposableStack();
+    const factory = defaultHostCollectorFactory({ getPool: () => pool } as unknown as DatabaseClient, makeWorkerConfig());
+    const { collectors } = factory(makeHost('a'), () => Promise.resolve('token'), stopped, stack, null);
+    const inventory = collectors.find((collector) => collector instanceof ContainerInventoryCollector);
+    if (!inventory) throw new Error('no inventory collector');
+
+    await inventory['metadataRepository']?.upsertEntityMetadata('a/1', 'name', 'web');
+    await inventory['eventRepository'].insert({} as NewContainerEvent);
+    await inventory['eventRepository'].getCurrentSnapshot();
+
+    expect(statements.filter((sql) => sql.startsWith('BEGIN'))).toEqual([
+      'BEGIN; SET LOCAL statement_timeout = 4500',
+      'BEGIN; SET LOCAL statement_timeout = 4500',
+      'BEGIN; SET LOCAL statement_timeout = 59500',
+    ]);
   });
 });

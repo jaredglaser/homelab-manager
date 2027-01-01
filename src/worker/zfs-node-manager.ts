@@ -44,7 +44,7 @@ export class ZfsNodeManager implements AsyncDisposable {
     return [...this.entries.values()].map((entry) => entry.collector.name);
   }
 
-  /** `changedName` is the node a user just confirmed or checked: its collector retries now instead of after its backoff. */
+  /** `changedName` is the node a user just confirmed or checked: its collector retries now instead of after its backoff. Rejects, leaving the collectors as they are, when the nodes cannot be listed. */
   reconcile(changedName?: string): Promise<void> {
     const next = this.chain.then(() => this.reconcileOnce(changedName));
     this.chain = next.catch(() => {});
@@ -57,8 +57,7 @@ export class ZfsNodeManager implements AsyncDisposable {
     try {
       desired = await this.listNodes();
     } catch (err) {
-      console.error('[ZfsNodeManager] listing ZFS nodes failed:', err instanceof Error ? err.message : err);
-      return;
+      throw new Error(`Could not list the ZFS nodes: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
     }
     const byId = new Map(desired.map((node) => [node.id, node]));
     for (const [id, entry] of [...this.entries]) {

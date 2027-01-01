@@ -669,6 +669,38 @@ describe('DataTable', () => {
       }
     });
 
+    it('with shrinkToFit, uses the narrow sizes only while the normal ones need more room than the table has', () => {
+      sparklines = false;
+      const originalResizeObserver = globalThis.ResizeObserver;
+      const narrowColumns = [
+        { ...metricColumns[0], meta: { minWidth: 200, minWidthNarrow: 150 } },
+        { ...metricColumns[1], meta: { sizeCompact: SIZE_COMPACT, sizeFull: SIZE_FULL, sizeNarrow: 90 } },
+      ];
+      const templateAt = (width: number, shrinkToFit: boolean) => {
+        globalThis.ResizeObserver = class {
+          constructor(private readonly callback: ResizeObserverCallback) {}
+          observe() {
+            this.callback([{ contentRect: { width } } as ResizeObserverEntry], this);
+          }
+          unobserve() {}
+          disconnect() {}
+        };
+        const { container } = render(
+          <DataTable data={testData} columns={narrowColumns} getRowId={(row) => row.id} shrinkToFit={shrinkToFit} />,
+        );
+        return getGridTemplate(container);
+      };
+      const normal = `minmax(200px, 1fr) ${SIZE_COMPACT}px`;
+
+      try {
+        expect(templateAt(200 + SIZE_COMPACT - 1, true)).toBe('minmax(150px, 1fr) 90px');
+        expect(templateAt(200 + SIZE_COMPACT, true)).toBe(normal);
+        expect(templateAt(200 + SIZE_COMPACT - 1, false)).toBe(normal);
+      } finally {
+        globalThis.ResizeObserver = originalResizeObserver;
+      }
+    });
+
     it('forces sizeCompact when showSparklines=false even at wide containerWidth', () => {
       sparklines = false;
       const originalResizeObserver = globalThis.ResizeObserver;

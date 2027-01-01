@@ -2,6 +2,7 @@ import type { DatabaseClient } from '@/lib/clients/database-client';
 import { ProxmoxRequestError, type ProxmoxClient } from '@/lib/clients/proxmox-client';
 import type { ProxmoxConfig, ProxmoxConnection } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { ProxmoxCollectorStateKind } from '@/types/proxmox';
 import { abortableSleep } from '@/lib/utils/abortable-sleep';
@@ -86,7 +87,7 @@ export class ProxmoxCollector extends BaseCollector {
         `from ${snapshot.resources.length} cluster resources`
       );
 
-      await this.repository.insertProxmoxStats(rows);
+      await this.useDatabase(() => this.repository.insertProxmoxStats(rows));
       this.lastSuccessAt = new Date();
       this.resetBackoff();
       await this.recordState('collecting', null, null);
@@ -117,16 +118,17 @@ export class ProxmoxCollector extends BaseCollector {
     if (unchanged && (state !== 'collecting' || now - prev.at < LAST_SUCCESS_REFRESH_MS)) return;
 
     try {
-      await this.stateStore.record({
+      await this.useDatabase(() => this.stateStore.record({
         connectionId: proxmoxConnectionId(this.proxmoxConfig),
         host: this.proxmoxConfig.host,
         port: this.proxmoxConfig.port,
         state,
         reason,
         lastSuccessAt: this.lastSuccessAt,
-      });
+      }));
       this.recorded = { state, detail, at: now };
     } catch (err) {
+      if (isDatabaseAway(err)) return;
       console.error(`[${this.name}] Failed to record Proxmox state ${state}:`, err instanceof Error ? err.message : err);
     }
   }

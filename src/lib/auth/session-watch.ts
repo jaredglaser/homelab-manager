@@ -1,5 +1,5 @@
 import type { Role, SessionRef } from '@/lib/auth/types';
-import { listenWithReconnect, type ListenerConnection } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ConnectListener } from '@/lib/database/pg-listener';
 import { SESSION_NOTIFY_CHANNEL, type ActiveSession } from '@/lib/database/repositories/session-repository';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 
@@ -8,7 +8,7 @@ export const RECHECK_INTERVAL_MS = 25_000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export interface SessionWatchDeps {
-  connect: () => Promise<ListenerConnection>;
+  connect: ConnectListener;
   /** Returns those of the given sessions that have not ended. It must settle within RECHECK_INTERVAL_MS, or checks pile up while the database hangs. */
   loadActive: (sessionIds: string[]) => Promise<Map<string, ActiveSession>>;
 }

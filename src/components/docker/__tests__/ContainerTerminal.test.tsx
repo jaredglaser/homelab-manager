@@ -52,6 +52,7 @@ interface MockHookReturn {
   error: Error | null;
   resolvedShell?: string;
   sessionEnded: boolean;
+  canReconnect: boolean;
   reconnect: () => void;
 }
 const defaultHookReturn: MockHookReturn = {
@@ -59,6 +60,7 @@ const defaultHookReturn: MockHookReturn = {
   error: null,
   resolvedShell: undefined,
   sessionEnded: false,
+  canReconnect: true,
   reconnect: () => {},
 };
 const mockUseContainerTerminal = mock(() => defaultHookReturn);
@@ -113,12 +115,20 @@ describe('ContainerTerminal', () => {
     mockUseContainerTerminal.mockReturnValue({ ...defaultHookReturn, error: new Error('Connection refused') });
     render(<ContainerTerminal containerId="abc123" host="server1" shell="bash" frozen={false} wordWrap={false} />);
     expect(screen.getByText('Connection refused')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
   });
 
-  it('shows Session ended overlay with Reconnect button when the WS closes cleanly', () => {
+  it('offers no Reconnect button when a new connection would be refused too', () => {
+    mockUseContainerTerminal.mockReturnValue({ ...defaultHookReturn, error: new Error('Role changed'), canReconnect: false });
+    render(<ContainerTerminal containerId="abc123" host="server1" shell="bash" frozen={false} wordWrap={false} />);
+    expect(screen.getByText('Role changed')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('shows Terminal closed overlay with Reconnect button when the WS closes cleanly', () => {
     mockUseContainerTerminal.mockReturnValue({ ...defaultHookReturn, sessionEnded: true });
     render(<ContainerTerminal containerId="abc123" host="server1" shell="bash" frozen={false} wordWrap={false} />);
-    expect(screen.getByText('Session ended')).toBeTruthy();
+    expect(screen.getByText('Terminal closed')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
   });
 

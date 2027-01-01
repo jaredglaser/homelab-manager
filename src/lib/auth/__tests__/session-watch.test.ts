@@ -12,7 +12,7 @@ describe('SessionWatch', () => {
   let loadActive: Mock<(ids: string[]) => Promise<Map<string, ActiveSession>>>;
   let listener: FakeListenerConnection;
   let listening: Promise<void>;
-  let connect: Mock<() => Promise<FakeListenerConnection['connection']>>;
+  let connect: Mock<FakeListenerConnection['connect']>;
   let logged: Mock<typeof console.error>;
   let watch: SessionWatch;
 
@@ -47,7 +47,7 @@ describe('SessionWatch', () => {
         return Promise.resolve();
       });
     });
-    connect = mock(() => Promise.resolve(listener.connection));
+    connect = mock(listener.connect);
     watch = new SessionWatch({ connect, loadActive });
   });
 

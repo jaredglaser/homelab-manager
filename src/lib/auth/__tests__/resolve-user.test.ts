@@ -126,6 +126,12 @@ describe('resolveUserFromCookie', () => {
     expect(mockValidateSession).toHaveBeenCalledWith('expired-token');
   });
 
+  it('tells the browser when the database is away, so that nobody is taken for signed out', async () => {
+    mockValidateSession.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })));
+
+    expect(await resolveUserFromCookie(makeRequest('session=token')).catch((err: unknown) => err)).toMatchObject({ code: 'database_away' });
+  });
+
   it('URL-decodes and picks the session cookie out of several cookies', async () => {
     const user = makeUser();
     mockValidateSession.mockImplementation(async () => ({ user, session }));

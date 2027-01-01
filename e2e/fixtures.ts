@@ -62,6 +62,11 @@ export async function rejectServerFn(
   );
 }
 
+/** Ends every `rejectServerFn` on the open page, without a reload. */
+export async function acceptServerFns(page: Page): Promise<void> {
+  await page.evaluate(() => { delete (window as typeof window & { __mockServerFnRejections?: unknown }).__mockServerFnRejections; });
+}
+
 export async function stallServerFn(page: Page, functionName: string, { reject: fails = false } = {}): Promise<(result: unknown) => Promise<void>> {
   if (!registeredServerFnNames.includes(functionName)) {
     throw new Error(`stallServerFn: "${functionName}" is not a mocked server function.`);

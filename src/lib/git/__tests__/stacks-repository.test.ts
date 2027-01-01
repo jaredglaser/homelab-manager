@@ -232,6 +232,11 @@ describe('stacks repository', () => {
       expect(await getLog(repoPath)).toEqual(head);
     });
 
+    it('tells a database that is away from a repository that is missing', async () => {
+      recordedRepository.getId = () => Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+      expect(await failureOf(openStacksRepository())).toMatchObject({ code: 'database_away' });
+    });
+
     it('refuses an empty folder and writes nothing to it', async () => {
       renameSync(repoPath, away);
       mkdirSync(repoPath);

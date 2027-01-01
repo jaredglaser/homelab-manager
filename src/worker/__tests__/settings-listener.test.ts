@@ -40,7 +40,7 @@ function holdBackoffTimers(): { ms: number; fire: () => void }[] {
   return held;
 }
 
-function setup(stored: Record<string, string | null>, connect?: () => Promise<FakeListenerConnection['connection']>) {
+function setup(stored: Record<string, string | null>, connect?: FakeListenerConnection['connect']) {
   const controller = new AbortController();
   const applied: [string, string | null][] = [];
   const connections: FakeListenerConnection[] = [];
@@ -50,10 +50,10 @@ function setup(stored: Record<string, string | null>, connect?: () => Promise<Fa
     [INTERVAL, DEBUG],
     (key, value) => applied.push([key, value]),
     controller.signal,
-    connect ?? (() => {
+    connect ?? ((handlers) => {
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     }),
   );
   return { controller, listener, applied, connections, repo };
@@ -65,7 +65,7 @@ describe('SettingsListener', () => {
     const fake = fakeListenerConnection();
     mockModule<typeof databaseClientModule>('@/lib/clients/database-client', (real) => ({
       ...real,
-      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: () => Promise.resolve(fake.connection) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: fake.connect }) },
     }));
     const listener = new SettingsListener({ get: () => Promise.resolve(null) } as unknown as SettingsRepository, [], () => undefined, controller.signal);
     // Without the abort, a listener that cannot connect retries forever, because the timers of this file fire at once.
@@ -205,9 +205,9 @@ describe('SettingsListener', () => {
     timeoutSpy.mockRestore();
     let attempts = 0;
     const fake = fakeListenerConnection();
-    const { controller, listener } = setup({}, () => {
+    const { controller, listener } = setup({}, (handlers) => {
       attempts++;
-      return attempts === 1 ? Promise.resolve(fake.connection) : Promise.reject(new Error('ECONNREFUSED'));
+      return attempts === 1 ? fake.connect(handlers) : Promise.reject(new Error('ECONNREFUSED'));
     });
     await listener.start();
 
@@ -237,7 +237,7 @@ describe('SettingsListener', () => {
     const cleared = spyOn(globalThis, 'clearTimeout');
     const connections = [fakeListenerConnection(), fakeListenerConnection()];
     let attempts = 0;
-    const { controller, listener } = setup({}, () => Promise.resolve(connections[attempts++].connection));
+    const { controller, listener } = setup({}, (handlers) => connections[attempts++].connect(handlers));
     await listener.start();
     connections[0].fail();
     await waitForCondition(() => held.length === 1);
@@ -250,18 +250,18 @@ describe('SettingsListener', () => {
   });
 
   it('resolves start without an error when shutdown lands while it is still connecting', async () => {
-    let connecting!: (connection: FakeListenerConnection['connection']) => void;
+    let connecting: (() => void) | undefined;
     const fake = fakeListenerConnection();
     const { controller, listener, applied } = setup(
       { [INTERVAL]: '1000' },
-      () => new Promise((resolve) => {
-        connecting = resolve;
+      (handlers) => new Promise((resolve) => {
+        connecting = () => resolve(fake.connect(handlers));
       }),
     );
     const started = listener.start().then(() => 'started', (err: unknown) => String(err));
     await waitForCondition(() => connecting !== undefined);
     controller.abort(new DOMException('Shutdown', 'AbortError'));
-    connecting(fake.connection);
+    connecting?.();
 
     expect(await started).toBe('started');
     await listener[Symbol.asyncDispose]();

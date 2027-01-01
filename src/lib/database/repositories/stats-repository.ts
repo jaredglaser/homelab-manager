@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { DockerStatsRow } from '@/types/docker';
 import { PROXMOX_ENTITY_TYPE_VALUES, type ProxmoxStatsRow } from '@/types/proxmox';
 import { ZFS_ENTITY_TYPE_VALUES, type ZFSEntityType, type ZFSStatsRow } from '@/types/zfs';
@@ -240,7 +241,7 @@ export class StatsRepository {
         ]
       );
     } catch (err) {
-      console.error('[StatsRepository] Failed to insert docker stats:', err);
+      if (!isDatabaseAway(err)) console.error('[StatsRepository] Failed to insert docker stats:', err);
       throw err;
     }
   }
@@ -314,7 +315,7 @@ export class StatsRepository {
         ]
       );
     } catch (err) {
-      console.error('[StatsRepository] Failed to insert zfs stats:', err);
+      if (!isDatabaseAway(err)) console.error('[StatsRepository] Failed to insert zfs stats:', err);
       throw err;
     }
   }
@@ -585,7 +586,7 @@ export class StatsRepository {
         ]
       );
     } catch (err) {
-      console.error('[StatsRepository] Failed to insert proxmox stats:', err);
+      if (!isDatabaseAway(err)) console.error('[StatsRepository] Failed to insert proxmox stats:', err);
       throw err;
     }
   }

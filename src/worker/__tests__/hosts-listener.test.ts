@@ -28,7 +28,7 @@ afterEach(() => {
   infoSpy.mockRestore();
 });
 
-function setup(connect?: () => Promise<FakeListenerConnection['connection']>, channel?: string) {
+function setup(connect?: FakeListenerConnection['connect'], channel?: string) {
   const controller = new AbortController();
   const changes: (HostChangePayload | null)[] = [];
   const connections: FakeListenerConnection[] = [];
@@ -39,11 +39,11 @@ function setup(connect?: () => Promise<FakeListenerConnection['connection']>, ch
     },
     controller.signal,
     channel,
-    connect ?? (() => {
+    connect ?? ((handlers) => {
       attempts++;
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     }),
   );
   return { controller, listener, changes, connections, attempts: () => attempts };
@@ -55,7 +55,7 @@ describe('HostsListener', () => {
     const fake = fakeListenerConnection();
     mockModule<typeof databaseClientModule>('@/lib/clients/database-client', (real) => ({
       ...real,
-      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: () => Promise.resolve(fake.connection) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ listen: fake.connect }) },
     }));
     const listener = new HostsListener(() => undefined, controller.signal);
     // Without the abort, a listener that cannot connect retries forever, because the timers of this file fire at once.
@@ -96,21 +96,22 @@ describe('HostsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
-  it('logs and swallows an error thrown by the handler', async () => {
+  it('runs the handler again when it fails on a notify, until it works', async () => {
     const controller = new AbortController();
     const fake = fakeListenerConnection();
-    const handler = mock(() => {
-      throw new Error('reconcile failed');
-    });
-    const listener = new HostsListener(handler, controller.signal, undefined, () => Promise.resolve(fake.connection));
+    const payloads: (HostChangePayload | null)[] = [];
+    const listener = new HostsListener((payload) => {
+      payloads.push(payload);
+      if (payloads.length < 3) throw new Error('reconcile failed');
+    }, controller.signal, undefined, fake.connect);
     await listener.start();
 
-    fake.notify('managed_hosts_change', JSON.stringify({ op: 'remove', name: 'old' }));
-    await waitForCondition(() => errorSpy.mock.calls.length === 1);
+    fake.notify('managed_hosts_change', JSON.stringify({ op: 'add', name: 'new' }));
+    await waitForCondition(() => payloads.length === 3);
 
-    expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed:', 'reconcile failed']);
-    expect(handler).toHaveBeenCalledTimes(1);
-    expect(delays).toEqual([]);
+    expect(payloads).toEqual([{ op: 'add', name: 'new' }, null, null]);
+    expect(errorSpy.mock.calls[0]).toEqual(['[HostsListener] onChange failed, trying again:', 'reconcile failed']);
+    expect(delays).toEqual([500]);
     await listener[Symbol.asyncDispose]();
   });
 
@@ -124,7 +125,7 @@ describe('HostsListener', () => {
       payloads.push(payload);
       if (payloads.length === 1) throw new Error('Could not list the managed hosts: timeout');
     });
-    const listener = new HostsListener(handler, controller.signal, undefined, () => Promise.resolve(queue.shift()!.connection));
+    const listener = new HostsListener(handler, controller.signal, undefined, (handlers) => queue.shift()!.connect(handlers));
     await listener.start();
 
     connections[0].fail();
@@ -147,17 +148,17 @@ describe('HostsListener', () => {
   });
 
   it('resolves start without an error when shutdown lands while it is still connecting', async () => {
-    let connecting!: (connection: FakeListenerConnection['connection']) => void;
+    let connecting: (() => void) | undefined;
     const fake = fakeListenerConnection();
     const { controller, listener, changes } = setup(
-      () => new Promise((resolve) => {
-        connecting = resolve;
+      (handlers) => new Promise((resolve) => {
+        connecting = () => resolve(fake.connect(handlers));
       }),
     );
     const started = listener.start().then(() => 'started', (err: unknown) => String(err));
     await waitForCondition(() => connecting !== undefined);
     controller.abort(new DOMException('Shutdown', 'AbortError'));
-    connecting(fake.connection);
+    connecting?.();
 
     expect(await started).toBe('started');
     await listener[Symbol.asyncDispose]();
@@ -170,12 +171,12 @@ describe('HostsListener', () => {
   it('reconciles after it reconnects, so a host added while the connection was down gets its collectors', async () => {
     let attempts = 0;
     const connections: FakeListenerConnection[] = [];
-    const { listener, changes } = setup(() => {
+    const { listener, changes } = setup((handlers) => {
       attempts++;
       if (attempts === 2 || attempts === 3) return Promise.reject(new Error('ECONNREFUSED'));
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     });
     await listener.start();
 
@@ -188,13 +189,27 @@ describe('HostsListener', () => {
     await listener[Symbol.asyncDispose]();
   });
 
+  it('retries a first run that fails, so the worker does not start without its hosts', async () => {
+    let runs = 0;
+    const listener = new HostsListener(
+      () => (++runs < 4 ? Promise.reject(new Error('key not readable')) : undefined),
+      new AbortController().signal,
+      undefined,
+      (handlers) => fakeListenerConnection().connect(handlers),
+    );
+    await listener.startAndReconcile();
+    await waitForCondition(() => runs === 4);
+    await listener[Symbol.asyncDispose]();
+    expect(runs).toBe(4);
+  });
+
   it('stops on shutdown while it waits to reconnect, without another attempt', async () => {
     timeoutSpy.mockRestore();
     let attempts = 0;
     const fake = fakeListenerConnection();
-    const { controller, listener, changes } = setup(() => {
+    const { controller, listener, changes } = setup((handlers) => {
       attempts++;
-      return attempts === 1 ? Promise.resolve(fake.connection) : Promise.reject(new Error('ECONNREFUSED'));
+      return attempts === 1 ? fake.connect(handlers) : Promise.reject(new Error('ECONNREFUSED'));
     });
     await listener.start();
 
