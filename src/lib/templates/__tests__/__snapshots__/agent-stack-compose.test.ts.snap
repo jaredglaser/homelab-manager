@@ -16,6 +16,7 @@ services:
       INFO: 1
       IMAGES: 1
       ALLOW_LOGS: 1
+      ALLOW_ARCHIVE: 1
       NETWORKS: 1
       VOLUMES: 1
       VERSION: 1
@@ -26,6 +27,10 @@ services:
       EXEC: 1
       CONTAINERS_CREATE: 1
       CONTAINERS_DELETE: 1
+      TIMEOUT_CLIENT: 0
+      TIMEOUT_SERVER: 0
+    logging:
+      driver: local
     networks:
       - agent-internal
   stacks-dir-init:
