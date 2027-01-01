@@ -19,6 +19,7 @@ function poolRow(host: string, pool: string, entity = pool, entityType: ZFSStats
     read_bytes_per_sec: 1,
     write_bytes_per_sec: 1,
     utilization_percent: 10,
+    state: 'ONLINE',
   };
 }
 

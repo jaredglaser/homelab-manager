@@ -4,6 +4,7 @@ type ModalKind = 'Dialog' | 'AlertDialog' | 'Sheet';
 
 interface ModalEntry {
   kind: ModalKind;
+  parentId: string | undefined;
   open: boolean;
   order: number;
   yields: boolean;
@@ -82,20 +83,21 @@ interface RootOptions<D extends CloseDetails> {
 
 export function useModalRoot<D extends CloseDetails>({ kind, busy, open, defaultOpen, onOpenChange, yields = false }: RootOptions<D>) {
   const id = useId();
+  const parentId = useContext(ModalRootContext)?.id;
   const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
   const blocked = useSyncExternalStore(subscribeToRegistry, () => yields && anotherModalOpen(id), () => false);
   const isOpen = (open ?? uncontrolledOpen) && !blocked;
 
   useLayoutEffect(() => {
     sequence.last += 1;
-    entries.set(id, { kind, open: isOpen, order: sequence.last, yields });
+    entries.set(id, { kind, parentId, open: isOpen, order: sequence.last, yields });
     if (!isOpen) reported.delete(id);
     notifyRegistry();
     return () => {
       entries.delete(id);
       notifyRegistry();
     };
-  }, [id, kind, isOpen, yields]);
+  }, [id, kind, parentId, isOpen, yields]);
 
   const guarded = guardOpenChange(busy, onOpenChange);
   const handleOpenChange = (next: boolean, details: D) => {
@@ -141,7 +143,7 @@ export function useModalPopup(forwardedRef: Ref<HTMLDivElement> | undefined) {
   );
 }
 
-/** Only one modal may be open at a time. A second one logs instead of throwing. */
+/** Only one modal may be open at a time, except an AlertDialog above the modal it was opened from. Any other second modal logs instead of throwing. */
 export function ModalBusyScope({ children }: Readonly<{ children: ReactNode }>) {
   const root = useContext(ModalRootContext);
   const id = root?.id;
@@ -152,6 +154,7 @@ export function ModalBusyScope({ children }: Readonly<{ children: ReactNode }>) 
     const self = entries.get(id);
     if (!self || reported.has(id)) return;
     for (const [otherId, other] of entries) {
+      if (self.kind === 'AlertDialog' && otherId === self.parentId) continue;
       if (otherId !== id && other.open && other.order < self.order) {
         reported.add(id);
         console.error(`Two modals are open at once: ${labelOf(otherId, other)} and ${labelOf(id, self)}. Open one modal at a time.`);

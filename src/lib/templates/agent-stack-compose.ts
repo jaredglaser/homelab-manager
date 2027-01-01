@@ -70,6 +70,8 @@ function buildSocketProxy(): Record<string, unknown> {
       INFO: 1,
       IMAGES: 1,
       ALLOW_LOGS: 1,
+      // Compose copies secrets and configs into the container unless they come from a file. Without this the proxy refuses the copy and the deploy fails.
+      ALLOW_ARCHIVE: 1,
       NETWORKS: 1,
       VOLUMES: 1,
       VERSION: 1,
@@ -80,7 +82,12 @@ function buildSocketProxy(): Record<string, unknown> {
       EXEC: 1,
       CONTAINERS_CREATE: 1,
       CONTAINERS_DELETE: 1,
+      // The proxy closes a connection after this many minutes without traffic. 0 means never, so that a terminal stays open while nobody types in it.
+      TIMEOUT_CLIENT: 0,
+      TIMEOUT_SERVER: 0,
     },
+    // The proxy logs every request. Docker's default log driver never deletes old lines, this one does.
+    logging: { driver: 'local' },
     networks: ['agent-internal'],
   };
 }
