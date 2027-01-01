@@ -120,6 +120,12 @@ const otherStackContainer: DockerInventorySnapshotContainer = {
   updatedAt: new Date('2026-04-16T08:00:00Z'),
 };
 
+function collectStatus(into: StackBroadcastEvent[]): (event: StackBroadcastEvent) => void {
+  return (event) => {
+    if (event.type === 'status') into.push(event);
+  };
+}
+
 describe('StackStatusBroadcastService', () => {
   let poolClient: MockPoolClient;
   let loadSnapshotFn: ReturnType<typeof mock>;
@@ -141,7 +147,7 @@ describe('StackStatusBroadcastService', () => {
 
   it('sends init with only compose rows grouped by (host, stack)', async () => {
     const received: StackBroadcastEvent[] = [];
-    service.subscribe((e) => received.push(e));
+    service.subscribe(collectStatus(received));
     await waitForCondition(() => received.length > 0);
 
     expect(received).toHaveLength(1);
@@ -977,7 +983,7 @@ describe('StackStatusBroadcastService', () => {
       loadSnapshot: async () => snapshot,
     });
     const received: StackBroadcastEvent[] = [];
-    reconnecting.subscribe((e) => received.push(e));
+    reconnecting.subscribe(collectStatus(received));
     await waitForCondition(() => received.length === 1);
 
     const stopped = { ...composeContainer1, state: 'exited' as const, updatedAt: new Date('2026-04-16T12:00:00Z') };
@@ -995,6 +1001,29 @@ describe('StackStatusBroadcastService', () => {
     await reconnecting.stop();
   });
 
+  it('reports missed deploys after the first load, to a page that joins later, and after it listens again', async () => {
+    const timers = skipBackoff();
+    const connections = [createMockPoolClient(), createMockPoolClient()];
+    const reconnecting = new StackStatusBroadcastService({
+      connect: async () => connections[connections.findIndex((c) => c.issuedQueries.length === 0)].connection,
+      loadSnapshot: async () => [composeContainer1],
+    });
+    const first: string[] = [];
+    const later: string[] = [];
+    reconnecting.subscribe((e) => first.push(e.type));
+    await waitForCondition(() => first.length === 2);
+    reconnecting.subscribe((e) => later.push(e.type));
+    expect(first).toEqual(['status', 'deploys_missed']);
+    expect(later).toEqual(['status', 'deploys_missed']);
+
+    connections[0].emit('error', new Error('connection lost'));
+    await waitForCondition(() => later.length === 4);
+    expect(first.slice(2)).toEqual(['status', 'deploys_missed']);
+    expect(later.slice(2)).toEqual(['status', 'deploys_missed']);
+    timers.mockRestore();
+    await reconnecting.stop();
+  });
+
   it('applies a change that arrives during the reload on top of the reloaded stacks', async () => {
     const timers = skipBackoff();
     const connections = [createMockPoolClient(), createMockPoolClient()];
@@ -1004,7 +1033,7 @@ describe('StackStatusBroadcastService', () => {
       loadSnapshot: () => new Promise((resolve) => loads.push(resolve)),
     });
     const received: StackBroadcastEvent[] = [];
-    reconnecting.subscribe((e) => received.push(e));
+    reconnecting.subscribe(collectStatus(received));
     await waitForCondition(() => loads.length === 1);
     loads[0]([composeContainer1]);
     await waitForCondition(() => received.length === 1);
@@ -1068,7 +1097,7 @@ describe('StackStatusBroadcastService', () => {
       },
     });
     const received: StackBroadcastEvent[] = [];
-    retrying.subscribe((e) => received.push(e));
+    retrying.subscribe(collectStatus(received));
     await waitForCondition(() => received.length === 1);
 
     expect(loads).toBe(2);
@@ -1100,7 +1129,7 @@ describe('StackStatusBroadcastService', () => {
     recovering.subscribe(() => undefined);
     await waitForCondition(() => backoffs.length === 1);
     const later: StackBroadcastEvent[] = [];
-    recovering.subscribe((e) => later.push(e));
+    recovering.subscribe(collectStatus(later));
     await waitForCondition(() => later.length === 1);
 
     expect(loads).toBe(2);
@@ -1146,7 +1175,7 @@ describe('StackStatusBroadcastService', () => {
       },
     });
     const first: StackBroadcastEvent[] = [];
-    recovering.subscribe((e) => first.push(e));
+    recovering.subscribe(collectStatus(first));
     await waitForCondition(() => backoffs.length === 1);
     recovering.subscribe(() => undefined);
     await waitForCondition(() => release !== undefined);
@@ -1165,10 +1194,10 @@ describe('StackStatusBroadcastService', () => {
 
   it('sends a subscriber that joins after the first load the stacks from memory, without another load', async () => {
     const first: StackBroadcastEvent[] = [];
-    service.subscribe((e) => first.push(e));
+    service.subscribe(collectStatus(first));
     await waitForCondition(() => first.length === 1);
     const second: StackBroadcastEvent[] = [];
-    service.subscribe((e) => second.push(e));
+    service.subscribe(collectStatus(second));
 
     expect(second).toEqual(first);
     expect(loadSnapshotFn).toHaveBeenCalledTimes(1);

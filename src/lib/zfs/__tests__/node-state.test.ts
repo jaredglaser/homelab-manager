@@ -83,6 +83,9 @@ describe('ZFS node copy', () => {
     expect(notice('error')).toBe(
       'Reading ZFS on pve1 failed. Run the setup script on the node again, then check the worker logs if it keeps failing. Showing the last data, from 10:42.',
     );
+    expect(zfsNodeNotice({ name: 'pve1', port: 22, state: 'error', lastSuccessAt: at1042 }, time, 'zfs-page', true)).toBe(
+      'No new ZFS data from pve1. Showing the last data, from 10:42.',
+    );
     expect(notice('pending')).toBe(ZFS_NODE_PENDING_MESSAGE);
     expect(ZFS_NODE_PENDING_MESSAGE).toBe('Waiting for the host key to be confirmed. Collection starts after that.');
     expect(notice('ok')).toBeNull();

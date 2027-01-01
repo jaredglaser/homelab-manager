@@ -14,7 +14,7 @@ interface ConfirmDialogProps {
   ref?: Ref<HTMLDivElement>;
   open: boolean;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   /** Shown under the description and scrolls with it. */
   children?: ReactNode;
   error?: string | null;
@@ -58,7 +58,7 @@ function ConfirmDialog({
             <div className="px-6 pb-5">{shown.children}</div>
           </div>
         ) : (
-          <AlertDialogDescription>{shown.description}</AlertDialogDescription>
+          shown.description && <AlertDialogDescription>{shown.description}</AlertDialogDescription>
         )}
         {shown.error && (
           <Alert variant="error" className="mx-6 mb-5 w-auto">

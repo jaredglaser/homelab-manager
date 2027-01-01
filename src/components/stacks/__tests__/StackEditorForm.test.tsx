@@ -267,7 +267,33 @@ describe('StackEditorForm', () => {
       }));
       const { queryClient } = await renderForm();
       await waitFor(() => expect(queryClient.getQueryData<StackDriftReport>(STACK_DRIFT_QUERY_KEY)?.items).toEqual([item]));
+      return queryClient;
     }
+
+    it('stays minimized while the host cannot be read or the user may not see it, and opens when the drift was solved and comes back', async () => {
+      const queryClient = await renderWithDrift({ kind: 'content', ...target, ...hashes, latestDeployStatus: 'succeeded' });
+      const drifted = queryClient.getQueryData<StackDriftReport>(STACK_DRIFT_QUERY_KEY)!;
+      const scan = (report: Partial<StackDriftReport>) => act(() => { queryClient.setQueryData(STACK_DRIFT_QUERY_KEY, { ...drifted, ...report }); });
+      const isShown = () => screen.queryByRole('button', { name: /^Out of sync/ }) !== null;
+      const isOpen = () => screen.queryByRole('button', { name: 'Minimize' }) !== null;
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Minimize' }));
+      scan({ items: [], scanErrors: [{ host: target.host, message: 'no answer' }] });
+      await waitFor(() => expect(isShown()).toBe(false));
+      scan({});
+      await waitFor(() => expect(isShown()).toBe(true));
+      mockCanWrite = false;
+      scan({ summary: { ...drifted.summary, total: 2 } });
+      await waitFor(() => expect(isShown()).toBe(false));
+      mockCanWrite = true;
+      scan({});
+      await waitFor(() => expect(isShown()).toBe(true));
+      expect(isOpen()).toBe(false);
+      scan({ items: [] });
+      await waitFor(() => expect(isShown()).toBe(false));
+      scan({});
+      await waitFor(() => expect(isOpen()).toBe(true));
+    });
 
     it.each<[StackDriftItem, string]>([
       [{ kind: 'content', ...target, ...hashes, latestDeployStatus: 'succeeded' }, 'Redeploy repo version'],
