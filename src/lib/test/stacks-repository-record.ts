@@ -4,10 +4,17 @@ import type * as RecordModule from '@/lib/database/repositories/stacks-repositor
 import { mockModule } from '@/lib/test/mock-module';
 
 /** Stands in for the database row that names the stacks repository. */
-export const recordedRepository: { id: string | null; claim: (id: string) => Promise<void> } = {
-  id: null,
+export const recordedRepository = {
+  id: null as string | null,
   claim: recordId,
+  pushBase: null as string | null,
+  savePushBase,
 };
+
+async function savePushBase(commit: string | null): Promise<void> {
+  recordedRepository.pushBase = commit;
+  return await Promise.resolve();
+}
 
 async function recordId(id: string): Promise<void> {
   recordedRepository.id ??= id;
@@ -16,6 +23,7 @@ async function recordId(id: string): Promise<void> {
 
 export function resetRecordedRepository(): void {
   recordedRepository.id = null;
+  recordedRepository.pushBase = null;
   recordedRepository.claim = recordId;
 }
 
@@ -35,6 +43,8 @@ export function mockStacksRepositoryRecord(): void {
       StacksRepositoryRecord: class {
         getId = () => Promise.resolve(recordedRepository.id);
         claim = (id: string) => recordedRepository.claim(id);
+        getPushBase = () => Promise.resolve(recordedRepository.pushBase);
+        setPushBase = (commit: string | null) => recordedRepository.savePushBase(commit);
       },
     }),
   );

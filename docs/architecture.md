@@ -273,18 +273,19 @@ DeployRequest -> Validate -> Resolve Secrets -> Dispatch to Agent -> Record Resu
 
 - **Change detection:** Content hashing to skip no-op deploys
 - **Secret resolution:** Pluggable `SecretResolver` interface. Finds every variable of the compose file with `parseVariables` ([`src/lib/stacks/parse-variables.ts`](../src/lib/stacks/parse-variables.ts)): `$NAME`, `${NAME}` in all its forms, and names listed under `environment` without a value. Values are stored JWE-encrypted in the `stack_secrets` table
-- **Concurrency control:** PostgreSQL partial unique index prevents concurrent deploys to the same stack+host. A git push blocked by an active deploy is persisted in `deploy_queue` (newest per stack+host wins) and dispatched once the active deploy reaches a terminal state, unless a newer commit already deployed successfully in the meantime; blocked UI deploys still get an immediate failed response that names the blocking deploy (awaiting approval, or in progress and for how long). The pipeline also broadcasts the `in_progress` transition on the stack-status channel, so the stack editor disables its actions while a pending or in-progress row exists instead of letting the click fail server-side. Every action from the UI runs in the background: the request returns `in_progress` as soon as the row is marked, because a deploy can take any time and a request that stays open for minutes can be sent again by a proxy or browser. The result reaches clients through the stack-status channel (`triggerDeploy` is a POST server function for the same reason). The stacks of one git push deploy one after the other on each host, so a deploy that waits for a health check holds back the later stacks of that push. The waiting ones go into `deploy_queue` before the first one starts, so they show as Queued. A waiting push is dropped without an entry in the history when a newer one deploys, or when the stack was removed from management or moved to another host
+- **Concurrency control:** PostgreSQL partial unique index prevents concurrent deploys to the same stack+host. A blocked UI deploy gets an immediate failed response that names the blocking deploy (awaiting approval, or in progress and for how long). The pipeline also broadcasts the `in_progress` transition on the stack-status channel, so the stack editor disables its actions while a pending or in-progress row exists instead of letting the click fail server-side. Every action from the UI runs in the background: the request returns `in_progress` as soon as the row is marked, because a deploy can take any time and a request that stays open for minutes can be sent again by a proxy or browser. The result reaches clients through the stack-status channel (`triggerDeploy` is a POST server function for the same reason)
+- **Waiting pushes:** every deploy of a git push goes through `deploy_queue`, which holds the newest push per stack+host. All of them are in the queue before git gets its answer, so they show as Queued and survive a restart. They deploy one after the other on each host, and hosts at the same time, so a deploy that waits for a health check holds back the later stacks of that push. A push whose stack has an active deploy waits until that one ends. Taking a push out of the queue and recording its deploy is one SQL statement, so a crash cannot lose it in between. A waiting push is dropped without an entry in the history when a newer push or a UI deploy replaces it, or when the stack was removed from management or moved to another host
 - **The user's own `.env`:** a stack folder can hold an `.env` file that the app did not write. With every deploy and image update the server sends `envFileCheck`: the SHA-256 of every `.env` it has sent for that stack and host (`deploy_history.env_hash`), and whether any variable has a value. A file whose hash is not among them is the user's. With no values the agent leaves it, and Compose reads it. With values the agent refuses before it changes a file or a container. An agent from before this check ignores the field and overwrites or deletes the file
 - **Host check:** before each deploy, image update and teardown, whatever started it, and before each Stack Drift action, the server asks the agent's `/health` for up to 5 seconds, again and again while the connection fails. With no answer at all nothing else is sent to the host, and the deploy or the drift action fails with a message that says so. Any answer counts, also from an unhealthy agent. The host's stored status is not used
 - **No time limit:** nothing in the app ends a deploy, an image update or a teardown because it takes long. The agent ends only a download that stands still (see [Agent Container](#agent-container-agent)). `followComposeRun` ([`src/lib/clients/agent-compose-stream.ts`](../src/lib/clients/agent-compose-stream.ts)) follows the run over the agent's event stream and gives up only when nothing arrives for 60 seconds, not even a heartbeat. An agent older than 0.4.0 answers with JSON at the end, and for it the limits of 5 minutes (16 for an image update) stay
-- **Interrupted deploys:** `startup-recovery.ts` runs when the web server starts, tries again until the database answers, and fails the deploys that the last process left `in_progress`, and those still `pending` that did not come from a git push. A git push that waits for approval keeps waiting. A push queued behind a deploy that a restart cut off stays queued until the next deploy of that stack ends, because the host can still be running the cut-off one. A result that the database does not take is written again until it does, so a deploy does not stay in progress while the server runs
+- **Interrupted deploys:** when the web server starts, it goes through three steps and tries each again until the database answers. First it queues the deploys of a git push that was cut off before its answer. Then `startup-recovery.ts` fails the deploys that the last process left `in_progress`, and those still `pending` that did not come from a git push. Last, `waiting-deploys.ts` deploys every push that still waits, once its host answers. A push that waits for approval keeps waiting for it. A push behind a deploy that the restart cut off stays queued until the next deploy of that stack (`deploy_queue.host_may_be_busy`), because the host can still be running the cut-off one. A result that the database does not take is written again until it does, so a deploy does not stay in progress while the server runs
 - **Agent client:** HTTP wrapper for communicating with agents (deploy/teardown/restart)
 - **Bounded logs:** `boundComposeLogs` (`bounded-log-buffer.ts`) runs on every compose output the manager records. Each line loses ANSI CSI/OSC sequences, control characters other than tab and bidi overrides, and is cut at 4096 characters. The run is then bounded to 256 KiB, marker included: whole lines for the first 32 KiB, an `[... N lines (X KiB) omitted ...]` marker, then the last lines that fit, so the tail uses any space the head left over. A run within 256 KiB is never cut, only sanitized. `deploy_history.logs` and `DeployResult.logs` carry the same string. Control and drift-teardown error text goes through the same function at 16 KiB (2 KiB head). Line breaks (`\r\n`, `\r`) are normalized to `\n`. The stack-status broadcast message and the 2000-character server log tail still read the agent's raw output. `failedDeployReason` (`src/lib/stacks/deploy-outcome-toast.ts`) turns that output into the one line that says why a deploy failed
 
 **Database tables:**
 - `managed_hosts`: registered Docker hosts with agent connection details and capabilities
-- `deploy_history`: deploy records with status tracking (pending -> in_progress -> succeeded/failed/no_change). A blocked git push is recorded as `queued`, which the active-deploy partial unique index excludes so the marker can coexist with the deploy it waits on
-- `deploy_queue`: newest git-push deploy request blocked by an active deploy, one row per stack+host, drained when the active deploy completes
+- `deploy_history`: deploy records with status tracking (pending -> in_progress -> succeeded/failed/no_change). A waiting git push is recorded as `queued`, which the active-deploy partial unique index excludes so the marker can coexist with the deploy it waits on
+- `deploy_queue`: newest git push that waits to deploy, one row per stack+host
 - `docker_container_events`: per-host container inventory events from agent `/containers/events`
 
 ### Stack Status Pipeline
@@ -344,27 +345,27 @@ Push:
 - Request body size limit (50MB)
 - Subprocess exit code checking
 
-**Post-receive flow** (after `git push`):
+**Push flow** (`receivePush` in `stacks-repository.ts`, under the repository lock):
 
 ```mermaid
 flowchart TD
-    A[Push accepted] --> B[Capture oldHead and newHead]
-    B --> C{oldHead != newHead?}
-    C -->|No| D[Done - no changes]
+    A[Store the current commit as push_base] --> B[git receive-pack]
+    B --> C{New commit?}
+    C -->|No| D[Clear push_base and answer git]
     C -->|Yes| E[diffCommits - compare tree snapshots]
     E --> F[identifyChangedStacks - extract top-level dirs]
     F --> G{Any stack dirs changed?}
-    G -->|No| H["Return [] - manifest-only changes skip"]
+    G -->|No| D
     G -->|Yes| I[Read manifest.yaml from newHead]
     I --> J[Validate manifest]
     J --> K{Stack in manifest?}
     K -->|No| L[Log: not in manifest - skip]
-    K -->|Yes| M[Build DeployRequest inline]
-    M --> N[Dispatch to DeployPipeline]
-    N --> O[Record result in deploy_history]
+    K -->|Yes| M[Queue the deploy in deploy_queue]
+    M --> D
+    D --> N[Start the queued deploys in the background]
 ```
 
-Pipeline errors do not block the git push; they are caught and logged.
+If the database does not answer before git changes the repository, the push fails and nothing is saved. If it goes away after that, git still reports success, because the commit is saved. `push_base` then stays set, and the server queues the changed stacks when the database answers again, at its next start, or before the next change of the repository, whichever comes first.
 
 **Manifest format** (`manifest.yaml`):
 
@@ -394,7 +395,7 @@ stacks:
 | `git-http.ts` | Path parsing and request type classification |
 | `manifest.ts` | YAML manifest parsing and validation |
 | `post-receive.ts` | Change detection and deploy request builder |
-| `post-receive-handler.ts` | Post-receive orchestration with pipeline dispatch |
+| `post-receive-handler.ts` | Queues a deploy for every stack a push changed |
 | `stacks-repository.ts` | Checks, creates and adopts the stacks repository, and guards every write |
 | `editor-operations.ts` | In-app file save/commit and manifest updates |
 | `git-server-functions.ts` | File tree builder for UI |

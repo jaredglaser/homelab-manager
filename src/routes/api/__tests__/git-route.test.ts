@@ -1,13 +1,8 @@
-import { describe, it, test, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, test, expect, beforeEach } from 'bun:test';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { mockModule } from '@/lib/test/mock-module';
 
 const pool = { marker: 'pool' };
-const processPostReceive = mock(async (..._args: unknown[]) => {});
-
-class FakeDeployRepository {
-  constructor(readonly pool: unknown) {}
-}
 
 mockModule<typeof import('@/lib/clients/database-client')>('@/lib/clients/database-client', (real) => ({
   ...real,
@@ -39,10 +34,6 @@ mockModule<typeof import('@/lib/git/git-token-auth')>('@/lib/git/git-token-auth'
   ...real,
   findMatchingGitToken: async () => ({ userId: 1, tokenId: 1 }),
 }));
-mockModule<typeof import('@/lib/database/repositories/deploy-repository')>(
-  '@/lib/database/repositories/deploy-repository',
-  (real) => ({ ...real, DeployRepository: FakeDeployRepository as never }),
-);
 let openRepository: () => Promise<string>;
 mockModule<typeof import('@/lib/git/stacks-repository')>('@/lib/git/stacks-repository', (real) => ({
   ...real,
@@ -50,15 +41,7 @@ mockModule<typeof import('@/lib/git/stacks-repository')>('@/lib/git/stacks-repos
 }));
 mockModule<typeof import('@/lib/git/git-server')>('@/lib/git/git-server', (real) => ({
   ...real,
-  handleReceivePack: async () => ({
-    response: new Response('ok'),
-    oldHead: 'a'.repeat(40),
-    newHead: 'b'.repeat(40),
-  }),
-}));
-mockModule<typeof import('@/lib/git/post-receive-handler')>('@/lib/git/post-receive-handler', (real) => ({
-  ...real,
-  processPostReceive: processPostReceive as never,
+  handleReceivePack: async () => new Response('pushed'),
 }));
 
 const { Route } = await import('../git.$');
@@ -105,25 +88,8 @@ describe('git route while the stacks repository is missing', () => {
 });
 
 describe('git route receive-pack', () => {
-  beforeEach(() => {
-    processPostReceive.mockClear();
-  });
-
-  it('passes a DeployRepository built on the database pool to processPostReceive', async () => {
+  it('answers a push with what git said', async () => {
     const response = await handlers.POST({ request: gitRequest('git-receive-pack', 'POST') });
-
-    expect(response.status).toBe(200);
-    expect(processPostReceive).toHaveBeenCalledTimes(1);
-    const [repoPath, oldHead, newHead, deps] = processPostReceive.mock.calls[0] as [
-      string,
-      string,
-      string,
-      { deployRepo: FakeDeployRepository },
-    ];
-    expect(repoPath).toBe('/tmp/stacks.git');
-    expect(oldHead).toBe('a'.repeat(40));
-    expect(newHead).toBe('b'.repeat(40));
-    expect(deps.deployRepo).toBeInstanceOf(FakeDeployRepository);
-    expect(deps.deployRepo.pool).toBe(pool);
+    expect(await response.text()).toBe('pushed');
   });
 });

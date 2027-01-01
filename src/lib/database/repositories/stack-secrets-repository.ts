@@ -4,8 +4,8 @@ import { encryptValue, decryptValue } from '@/lib/crypto/encrypted-value';
 
 /** Thrown when a stored secret can't be decrypted (wrong or rotated MASTER_KEY). The deploy secret resolver matches on the type to classify decryption failures apart from other errors (DB, etc.), since the operator fix differs. */
 export class SecretDecryptionError extends Error {
-  constructor() {
-    super('Secret decryption failed');
+  constructor(message = 'Secret decryption failed') {
+    super(message);
     this.name = 'SecretDecryptionError';
   }
 }

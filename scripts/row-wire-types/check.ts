@@ -5,6 +5,7 @@ import {
   isSelectStatement,
   probeDml,
   probeSelect,
+  mainStatement,
   resolveDynamicSql,
   returningItems,
   returningTable,
@@ -97,13 +98,13 @@ export async function checkSites(sites: QuerySite[], env: CheckEnv): Promise<Che
         }
       } else {
         const result = await probeDml(pool, sql);
-        const items = result.typeOids ? returningItems(sql, catalog.columnsOf) : null;
+        const items = result.typeOids ? returningItems(mainStatement(sql), catalog.columnsOf) : null;
         if (!result.typeOids) {
           problems.push(`${label} ${result.error ?? 'probe failed'}`);
         } else if (!items || items.length !== result.typeOids.length) {
           problems.push(`${label} RETURNING names (${items?.map((item) => item.name).join(',') ?? 'unresolved'}) do not line up with ${result.typeOids.length} reported types`);
         } else {
-          const table = returningTable(sql);
+          const table = returningTable(mainStatement(sql));
           columns = items.map((item, index) => {
             const oid = result.typeOids?.[index] ?? '';
             if (wireOf(oid) === undefined) problems.push(`${label} column ${item.name} is pg type ${pgTypeByOid.get(oid) ?? oid}, which is not in WIRE_TYPE_BY_PG_TYPE`);

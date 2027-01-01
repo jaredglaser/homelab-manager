@@ -1,14 +1,11 @@
 /**
  * Git HTTP smart protocol handlers.
- * Shells out to `git upload-pack` and `git receive-pack` via child_process.spawn(),
- * and uses isomorphic-git for ref resolution.
+ * Shells out to `git upload-pack` and `git receive-pack` via child_process.spawn().
  * Uses child_process (not Bun.spawn) for compatibility with Vite SSR dev mode
  * which runs under Node.js rather than Bun.
  */
-import git from 'isomorphic-git';
-import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { changeStacksRepository } from '@/lib/git/stacks-repository';
+import { receivePush } from '@/lib/git/stacks-repository';
 
 const VALID_SERVICES = ['git-upload-pack', 'git-receive-pack'] as const;
 
@@ -67,48 +64,11 @@ export async function handleUploadPack(
   return input ? runGitService('git-upload-pack', repoPath, input) : payloadTooLarge();
 }
 
-export interface ReceivePackResult {
-  response: Response;
-  /** HEAD before this push, observed under the repo lock. */
-  oldHead: string | null;
-  /** HEAD after this push, observed under the repo lock. */
-  newHead: string | null;
-}
-
-/**
- * Handle POST /git-receive-pack (client push).
- *
- * HEAD is captured before and after the receive-pack *inside* the repo lock so
- * the diff range reflects this push's own ref movement. Reading HEAD outside
- * the lock lets a concurrent push's ref update bleed in: a rejected non-ff push
- * would otherwise inherit the other push's newHead and re-trigger its deploy.
- */
-export async function handleReceivePack(body: ReadableStream<Uint8Array> | null): Promise<ReceivePackResult> {
+/** Handle POST /git-receive-pack (client push). */
+export async function handleReceivePack(body: ReadableStream<Uint8Array> | null): Promise<Response> {
   // Read before the lock: the repository is checked when the lock is taken, and an upload can take minutes.
   const input = await readBody(body);
-  if (!input) return { response: payloadTooLarge(), oldHead: null, newHead: null };
-  return changeStacksRepository(async (repoPath) => {
-    const oldHead = await getHeadOid(repoPath);
-    const response = await runGitService('git-receive-pack', repoPath, input);
-    const newHead = await getHeadOid(repoPath);
-    return { response, oldHead, newHead };
-  });
-}
-
-/**
- * Get HEAD ref before a receive-pack to enable post-receive diffing.
- */
-export async function getHeadOid(repoPath: string): Promise<string | null> {
-  try {
-    return await git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes('Could not resolve') || message.includes('Could not find') || message.includes('resolve ref')) {
-      return null;
-    }
-    console.error('[GitServer] Unexpected error resolving HEAD:', message);
-    return null;
-  }
+  return input ? receivePush((repoPath) => runGitService('git-receive-pack', repoPath, input)) : payloadTooLarge();
 }
 
 /** Null when the body cannot be read, which in practice means it is over the size limit. */

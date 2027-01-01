@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, spyOn } from 'bun:test';
 import { MAX_MESSAGE_LENGTH } from '@/lib/stacks/deploy-outcome-toast';
-import { DeployRepository } from '../deploy-repository';
+import type { Pool } from 'pg';
+import { DeployRepository, type InsertDeployParams } from '../deploy-repository';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 import { createMockPool } from '@/lib/test/mock-pool';
 import { computeHash } from '@/lib/deploy/change-detection';
@@ -340,7 +341,7 @@ describe('DeployRepository', () => {
     });
   });
 
-  describe('enqueueDeploy', () => {
+  describe('the queue of git pushes', () => {
     const request: DeployRequest = {
       stack: 'plex',
       host: 'homeserver',
@@ -351,80 +352,72 @@ describe('DeployRepository', () => {
       composeContent: 'services: {}',
       envContent: '',
     };
+    const started: InsertDeployParams = { ...request, composeHash: 'hash1', envHash: 'hash2', status: 'in_progress' };
 
-    it('upserts the request keyed by stack and host so the newest push wins', async () => {
-      mock.pushResult([]);
-      await repo.enqueueDeploy(request);
-
-      expect(mock.queries[0].sql).toContain('INSERT INTO deploy_queue');
-      expect(mock.queries[0].sql).toContain('ON CONFLICT (stack, host) DO UPDATE');
-      // Conditional update: an older request must not replace a newer queued one
-      expect(mock.queries[0].sql).toContain('deploy_queue.queued_at <= EXCLUDED.queued_at');
-      expect(mock.queries[0].params).toEqual([
-        'plex', 'homeserver', JSON.stringify(request), null,
-      ]);
-    });
-
-    it('passes the original queued_at when re-enqueueing a drained request', async () => {
-      mock.pushResult([]);
-      const queuedAt = new Date('2026-06-01T00:00:00Z');
-      await repo.enqueueDeploy(request, queuedAt);
-
-      expect(mock.queries[0].params[3]).toBe(queuedAt);
-    });
-
-    it('reports whether the request won the queue slot', async () => {
-      mock.pushResult([{ stack: 'plex' }]);
+    it('replaces an older push of the stack and its entry in one statement, and starts a new wait for the host', async () => {
+      mock.pushResult([{ id: 77 }]);
       expect(await repo.enqueueDeploy(request)).toBe(true);
 
+      expect(mock.queries).toHaveLength(1);
+      const [{ sql, params }] = mock.queries;
+      expect(sql).toContain('ON CONFLICT (stack, host) DO UPDATE');
+      expect(sql).toContain('host_may_be_busy = FALSE');
+      expect(sql).toContain("DELETE FROM deploy_history WHERE stack = $1 AND host = $2 AND status = 'queued'");
+      expect(params).toEqual(['plex', 'homeserver', JSON.stringify(request), 'abc123', 'git_push', 'deploy']);
+    });
+
+    it('reports a host that is not managed', async () => {
       mock.pushResult([]);
       expect(await repo.enqueueDeploy(request)).toBe(false);
+      expect(mock.queries[0].sql).toContain('FROM managed_hosts WHERE name = $2');
     });
-  });
 
-  describe('queued history markers', () => {
-    it('replaces any prior marker before inserting the new one', async () => {
+    it('takes a push out of the queue and records its deploy in one statement', async () => {
+      mock.pushResult([{ id: 78 }]);
+      expect(await repo.startQueuedDeploy(started)).toBe(78);
+
+      expect(mock.queries).toHaveLength(1);
+      const [{ sql, params }] = mock.queries;
+      expect(sql).toContain("DELETE FROM deploy_queue WHERE stack = $1 AND host = $2 AND request->>'commitSha' = $3");
+      expect(sql).toMatch(/INSERT INTO deploy_history [^;]*FROM waiting/);
+      expect(params).toEqual(['plex', 'homeserver', 'abc123', 'hash1', 'hash2', 'in_progress', 'git_push', 'deploy', false, null]);
+    });
+
+    it('does not start a push that something newer replaced', async () => {
       mock.pushResult([]);
-      mock.pushResult([{ id: 77 }]);
-      const id = await repo.recordQueuedDeploy({
-        stack: 'plex',
-        host: 'homeserver',
-        commitSha: 'abc123',
-        composeHash: 'hash1',
-        envHash: 'hash2',
-        status: 'pending',
-        trigger: 'git_push',
-        action: 'deploy',
-      });
-
-      expect(id).toBe(77);
-      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_history');
-      expect(mock.queries[0].sql).toContain("status = 'queued'");
-      expect(mock.queries[1].sql).toContain('INSERT INTO deploy_history');
-      expect(mock.queries[1].params[5]).toBe('queued');
+      expect(await repo.startQueuedDeploy(started)).toBe('gone');
     });
-  });
 
-  describe('dequeueDeploy', () => {
-    it('returns null when nothing is queued', async () => {
+    it('keeps a push in the queue while the stack has an active deploy', async () => {
+      const conflict = Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'idx_deploy_one_active_per_stack_host' });
+      const blocked = new DeployRepository({ query: () => Promise.reject(conflict) } as unknown as Pool);
+      expect(await blocked.startQueuedDeploy(started)).toBe('blocked');
+    });
+
+    it('drops the waiting push in the same statement that records a newer deploy', async () => {
+      mock.pushResult([{ id: 79 }]);
+      await repo.insertDeployIfNoActive({ ...started, trigger: 'ui' });
+      expect(mock.queries).toHaveLength(1);
+      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_queue WHERE stack = $1 AND host = $2)');
+    });
+
+    it('drops only the push that was asked for', async () => {
+      await repo.dropQueuedDeploy(request);
+      expect(mock.queries[0].sql).toContain("request->>'commitSha' = $3");
+      expect(mock.queries[0].params).toEqual(['plex', 'homeserver', 'abc123']);
+    });
+
+    it('reads the waiting push of a stack with its entry', async () => {
+      mock.pushResult([{ request, deploy_id: 77 }]);
+      expect(await repo.getQueuedDeploy('plex', 'homeserver')).toEqual({ request, deployId: 77 });
       mock.pushResult([]);
-      const result = await repo.dequeueDeploy('plex', 'homeserver');
-
-      expect(result).toBeNull();
-      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_queue');
-      expect(mock.queries[0].params).toEqual(['plex', 'homeserver']);
+      expect(await repo.getQueuedDeploy('plex', 'homeserver')).toBeNull();
     });
 
-    it('removes and returns the queued request with its timestamp', async () => {
-      const queuedAt = new Date('2026-06-01T00:00:00Z');
-      mock.pushResult([
-        { request: { stack: 'plex', host: 'homeserver', commitSha: 'def456' }, queued_at: queuedAt },
-      ]);
-
-      const result = await repo.dequeueDeploy('plex', 'homeserver');
-      expect(result).not.toBeNull();
-      expect(result!.request.commitSha).toBe('def456');
-      expect(result!.queuedAt).toBe(queuedAt);
+    it('leaves out the pushes whose host may still be busy when it lists what can start after a restart', async () => {
+      mock.pushResult([{ request }]);
+      expect(await repo.getWaitingStacks()).toEqual([{ stack: 'plex', host: 'homeserver', autoApproved: true }]);
+      expect(mock.queries[0].sql).toContain('WHERE NOT host_may_be_busy ORDER BY queued_at');
     });
   });
 
@@ -620,7 +613,7 @@ describe('DeployRepository', () => {
       expect(sql).toContain('UPDATE deploy_history');
       expect(sql).toContain("SET status = 'failed'");
       expect(sql).toContain('logs = $1');
-      expect(sql).toContain('RETURNING id, stack, host, action, trigger');
+      expect(sql).toContain('RETURNING deploy_history.id, deploy_history.stack, deploy_history.host, action, trigger');
       expect(mock.queries[0].params).toEqual(['boom', 12.5]);
     });
 
@@ -630,6 +623,12 @@ describe('DeployRepository', () => {
       const sql = mock.queries[0].sql;
       expect(sql).toContain("(status = 'in_progress' OR (status = 'pending' AND trigger <> 'git_push'))");
       expect(sql).toContain('COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2)');
+    });
+
+    it('marks the pushes that wait for the deploys it recovers', async () => {
+      mock.pushResult([]);
+      await repo.recoverStuckDeploys('boom', 12.5);
+      expect(mock.queries[0].sql).toMatch(/UPDATE deploy_queue SET host_may_be_busy = TRUE\s+FROM stuck/);
     });
 
     it('takes a deploy whose start lies in the future, because the clock came back wrong after a power cut', async () => {

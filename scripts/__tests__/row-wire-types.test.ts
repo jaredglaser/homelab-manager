@@ -16,6 +16,7 @@ import { outerJoinedTables, returningNullability, selectNullability, type Attrib
 import { checkSites, evaluate } from '../row-wire-types/check';
 import {
   isReturningDmlStatement,
+  mainStatement,
   isSelectStatement,
   probeDml,
   probeSelect,
@@ -284,6 +285,20 @@ describe('scrapeFile', () => {
   });
 });
 
+test('a constant in the SQL is filled in, and anything else is marked', () => {
+  const file = fixture('constant.ts', [
+    'interface IdRow { id: number }',
+    "const COLUMNS = 'id';",
+    'class Repo {',
+    '  constructor(private pool: Pool, private table: string) {}',
+    '  read() { return this.pool.query<IdRow>(`SELECT ${COLUMNS} FROM ${this.table}`); }',
+    '}',
+  ].join('\n'));
+  const [site] = scrapeFile(file);
+  expect(site.sql).toBe('SELECT id FROM <DYN:this.table>');
+  expect(site.dynamic).toEqual(['this.table']);
+});
+
 describe('resolveDynamicSql', () => {
   test('gives an interpolated host filter the next free parameter index', () => {
     const resolved = resolveDynamicSql('SELECT 1 FROM t WHERE time > $1 AND container_id = ANY($3) <DYN:boundsHostFilter>');
@@ -311,6 +326,14 @@ describe('statement shape', () => {
     expect(isReturningDmlStatement('DELETE FROM t RETURNING id')).toBe(true);
     expect(isReturningDmlStatement('INSERT INTO t (a) VALUES ($1)')).toBe(false);
     expect(isReturningDmlStatement('SELECT * FROM t')).toBe(false);
+  });
+
+  test('reads a statement with a WITH list by the statement after that list', () => {
+    const insert = 'WITH gone AS (DELETE FROM queue WHERE id = $1 RETURNING stack) INSERT INTO t (a) SELECT $2 FROM gone RETURNING id';
+    expect(isSelectStatement(insert)).toBe(false);
+    expect(isReturningDmlStatement(insert)).toBe(true);
+    expect(mainStatement(insert)).toBe('INSERT INTO t (a) SELECT $2 FROM gone RETURNING id');
+    expect(isReturningDmlStatement('WITH gone AS (DELETE FROM queue RETURNING id) INSERT INTO t (a) SELECT id FROM gone')).toBe(false);
   });
 
   test('a tier-interpolating row type is probed against all three relations', () => {

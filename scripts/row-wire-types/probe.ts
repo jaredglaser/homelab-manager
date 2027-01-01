@@ -20,12 +20,23 @@ export const TIER_BASE_BY_ROW_TYPE: Readonly<Record<string, string | undefined>>
   ProxmoxStatsQueryRow: 'proxmox_stats',
 };
 
+/** The statement whose rows come back: what follows the WITH list, or the whole statement without one. */
+export function mainStatement(sql: string): string {
+  let depth = 0;
+  for (const match of sql.matchAll(/[()]|\b(?:select|insert|update|delete)\b/gi)) {
+    if (match[0] === '(') depth += 1;
+    else if (match[0] === ')') depth -= 1;
+    else if (depth === 0) return sql.slice(match.index);
+  }
+  return sql;
+}
+
 export function isSelectStatement(sql: string): boolean {
-  return /^\s*(select|with)/i.test(sql);
+  return /^select/i.test(mainStatement(sql));
 }
 
 export function isReturningDmlStatement(sql: string): boolean {
-  return /^\s*(insert|update|delete)/i.test(sql) && /RETURNING/i.test(sql);
+  return /^(insert|update|delete)[\s\S]*RETURNING/i.test(mainStatement(sql));
 }
 
 export function tierRelationsFor(sql: string, rowType: string): (string | null)[] {
