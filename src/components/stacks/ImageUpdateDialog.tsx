@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ChevronRight, CircleHelp } from 'lucide-react';
@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import Markdown from '@/components/shared/Markdown';
+import { cn } from '@/lib/utils/cn';
 import { isSafeHttpUrl } from '@/lib/url-safety';
 import { checkImageUpdates, getImageChangelog } from '@/data/stacks/functions';
 import { IMAGE_CHANGELOG_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
@@ -48,6 +49,7 @@ function splitImage(image: string): { name: string; tag: string | null; digest: 
 const SHORT_DIGEST_LENGTH = 'sha256:'.length + 12;
 
 function tagNamesVersion(tag: string | null, version: string): boolean {
+  if (tag === version) return true;
   const fromTag = tag !== null ? normalizeVersion(tag) : null;
   const declared = normalizeVersion(version);
   return fromTag !== null && fromTag.patch !== null && declared !== null && compareVersions(fromTag, declared) === 0;
@@ -65,7 +67,7 @@ function stateBadge(summary: ImageUpdateSummary | null, tag: string | null, dige
     return { label: summary.latestMatchingTag ? `Update available: ${summary.latestMatchingTag}` : 'Update available', tone: 'success' };
   }
   if (summary === null || summary.updateAvailable === null) {
-    if (tag === null && digest !== null) return { label: 'Digest pin', tone: 'neutral' };
+    if (digest !== null) return { label: 'Digest pin', tone: 'neutral' };
     return { label: tag === null || constraintFromTag(tag) === null ? 'Floating tag' : 'No version info', tone: 'neutral' };
   }
   const newerVersion = newerVersionOutsideTag(summary);
@@ -73,19 +75,23 @@ function stateBadge(summary: ImageUpdateSummary | null, tag: string | null, dige
   return { label: newerVersionsUnknown(summary) ? 'Tag up to date' : 'Up to date', tone: 'neutral' };
 }
 
+function WrappingBadge({ className, ...props }: ComponentProps<typeof Badge>) {
+  return <Badge variant="secondary" className={cn('h-auto min-h-6 max-w-full shrink justify-start rounded-xl py-0.5 whitespace-normal wrap-anywhere', className)} {...props} />;
+}
+
 function ImageBadges({ summary, tag, digest }: Readonly<{ summary: ImageUpdateSummary | null; tag: string | null; digest: string | null }>) {
   const state = stateBadge(summary, tag, digest);
   const currentVersion = summary?.versionSource !== 'tag' ? summary?.currentVersion : null;
   return (
     <div className="flex flex-wrap gap-1.5">
-      {(tag !== null || digest === null) && <Badge variant="secondary">{tag ?? 'latest'}</Badge>}
-      {digest !== null && <Badge variant="secondary">{digest.slice(0, SHORT_DIGEST_LENGTH)}</Badge>}
-      {currentVersion && !tagNamesVersion(tag, currentVersion) && <Badge variant="secondary">Current: {currentVersion}</Badge>}
+      {(tag !== null || digest === null) && <WrappingBadge>{tag ?? 'latest'}</WrappingBadge>}
+      {digest !== null && <WrappingBadge>{digest.slice(0, SHORT_DIGEST_LENGTH)}</WrappingBadge>}
+      {currentVersion && !tagNamesVersion(tag, currentVersion) && <WrappingBadge>Current: {currentVersion}</WrappingBadge>}
       {summary?.versionSource === 'tag' && (
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger
-              render={<Badge variant="secondary" tabIndex={0} aria-label="Why the version is unknown" className="cursor-help" />}
+              render={<WrappingBadge tabIndex={0} aria-label="Why the version is unknown" className="cursor-help" />}
             >
               Version unknown
               <CircleHelp />
@@ -97,7 +103,7 @@ function ImageBadges({ summary, tag, digest }: Readonly<{ summary: ImageUpdateSu
           </Tooltip>
         </TooltipProvider>
       )}
-      {!summary?.notFromRegistry && <Badge variant="secondary" className={TONE_CLASS[state.tone]}>{state.label}</Badge>}
+      {!summary?.notFromRegistry && <WrappingBadge className={TONE_CLASS[state.tone]}>{state.label}</WrappingBadge>}
     </div>
   );
 }
@@ -106,10 +112,10 @@ function nextStep(summary: ImageUpdateSummary | null, digest: string | null): st
   if (summary?.notFromRegistry) return 'This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.';
   if (summary?.error) return 'Press "Re-check" to try again. "Update images" pulls the image again either way.';
   if (summary === null || summary.updateAvailable === null) {
-    return digest !== null
-      ? 'The check can\'t compare versions for a digest pin.'
-      : 'The check hasn\'t compared versions yet. "Update images" pulls the newest build either way.';
+    if (digest !== null) return 'The check can\'t compare versions for a digest pin.';
+    return `${summary === null ? 'The check hasn\'t compared versions yet.' : 'The check couldn\'t compare versions for this tag.'} "Update images" pulls the newest build either way.`;
   }
+  if (summary.updateAvailable && digest !== null) return 'To get it, change the image in your compose file and deploy.';
   if (summary.updateAvailable) return 'To get it, press "Update images" on the stack page.';
   if (newerVersionOutsideTag(summary) !== null) return 'To get it, change the tag in your compose file and deploy.';
   return newerVersionsUnknown(summary) ? 'Newer versions could not be checked.' : null;
@@ -171,7 +177,8 @@ export default function ImageUpdateDialog({
     const parsed = normalizeVersion(release.tagName);
     return parsed !== null && compareVersions(parsed, newer) === 0;
   });
-  const openReleaseIndex = Math.max(newerReleaseIndex, 0);
+  // With no release for the running tag, the first one in the list belongs to another version, so it stays closed.
+  const openReleaseIndex = matchingReleases.length === 0 ? newerReleaseIndex : Math.max(newerReleaseIndex, 0);
 
   const footerText = nextStep(summary, image.digest);
 

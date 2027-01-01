@@ -220,6 +220,7 @@ describe('ImageUpdateDialog', () => {
   it.each([
     { image: 'example-org/mock-app:2', badges: ['2', 'Current: 2.9.0', 'Update available: 2.9.4'] },
     { image: 'registry.lan:5000/app:v2.9.0-alpine', badges: ['v2.9.0-alpine', 'Update available: 2.9.4'] },
+    { image: 'registry.lan:5000/app:2.9.0', badges: ['2.9.0', 'Update available: 2.9.4'] },
     { image: 'registry.lan:5000/app', badges: ['latest', 'Current: 2.9.0', 'Update available: 2.9.4'] },
     { image: 'example-org/mock-app:2@sha256:0123456789abcdef', badges: ['2', 'sha256:0123456789ab', 'Current: 2.9.0', 'Update available: 2.9.4'] },
   ])('names the image without its tag and shows each fact about $image once', async ({ image, badges }) => {
@@ -239,6 +240,31 @@ describe('ImageUpdateDialog', () => {
       expect(screen.queryByRole('button', { name: 'My tag' })).toBeNull();
     },
   );
+
+  it('keeps the notes of another version closed when no release matches the tag', async () => {
+    mockGetImageChangelog.mockImplementation(async () => changelogResult({ releases: [releases[2]] }));
+    renderDialog();
+    expect(await screen.findByText('v3.0.0')).toBeDefined();
+    expect(screen.queryByText('Breaking changes')).toBeNull();
+  });
+
+  it('says to change the image when a digest in the image name keeps Update images from moving it', async () => {
+    const image = 'example-org/mock-app:2@sha256:0123456789abcdef';
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image } });
+    expect(await screen.findByText('To get it, change the image in your compose file and deploy.')).toBeDefined();
+  });
+
+  it('does not say that a finished check has yet to compare versions', async () => {
+    renderDialog({ summary: { ...summary, updateAvailable: null, checkedAt: '2026-10-01T12:00:00Z' } });
+    expect(await screen.findByText('The check couldn\'t compare versions for this tag. "Update images" pulls the newest build either way.')).toBeDefined();
+  });
+
+  it('does not repeat a version that the tag spells out in a format of its own', async () => {
+    const image = 'example-org/mock-app:RELEASE.2025-09-07';
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag: 'RELEASE.2025-09-07', currentVersion: 'RELEASE.2025-09-07' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.queryByText(/Current:/)).toBeNull();
+  });
 
   it('shows a Current badge with the version the image declares', async () => {
     renderDialog({ summary: { ...summary, currentVersion: '2.9.4' } });
