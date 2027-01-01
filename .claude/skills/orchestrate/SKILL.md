@@ -67,7 +67,7 @@ The maintainer decides when to release. The plan is one GitHub milestone per rel
 - **The release point** is when the current milestone has no open PR:
   1. Ask the maintainer to merge nothing until the release is out.
   2. Do the [release checks](release-checks.md) and the ones in the milestone's description. Fix what fails in a PR of the current milestone.
-  3. Tell the maintainer that the release PR can be merged. Give him the text about what users must do, because GitHub fills the release page from PR titles only.
+  3. If the milestone still has no open PR and the release PR's `Release plan` status is green, tell the maintainer that it can be merged. Give the maintainer the update steps from the milestone's description to add to the release notes, because GitHub writes the notes from PR titles only.
   4. When the release is out, do the checks after the release and close the milestone. The next one is then current.
 - **Only `ci` or `docs` PRs in a milestone** make no release PR. Move them to the next one and close it.
 - The `Release plan` status on each PR says what to do (`scripts/release-plan.ts`).
