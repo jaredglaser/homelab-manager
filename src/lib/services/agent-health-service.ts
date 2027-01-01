@@ -68,6 +68,7 @@ async function fetchAgentInfo(
   getToken: () => Promise<string>,
   caCertPem?: string | null,
 ): Promise<AgentHealthResult> {
+  const signingStartedAt = Date.now();
   let token: string;
   try {
     token = await getToken();
@@ -87,7 +88,7 @@ async function fetchAgentInfo(
       );
       return { healthy: true, infoSupported: false };
     }
-    const clock = clockRefusal(response);
+    const clock = await clockRefusal(response, signingStartedAt);
     if (clock) return { healthy: false, reason: 'clock-wrong', error: clock };
     if (!response.ok) {
       console.error(`[agent-health] /info returned ${response.status} for ${agentUrl}`);

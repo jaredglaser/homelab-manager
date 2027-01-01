@@ -248,6 +248,7 @@ export class AgentClient {
 
   private async attempt<T>(url: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
     // The token lives 30 seconds and a failed connection can take longer than that, so every attempt gets a new one.
+    const signingStartedAt = Date.now();
     const jwt = await this.signer();
     const timeout = AbortSignal.timeout(timeoutMs ?? this.timeoutMs);
     let response: Response;
@@ -276,7 +277,7 @@ export class AgentClient {
     }
 
     if (!response.ok) {
-      const clock = clockRefusal(response);
+      const clock = await clockRefusal(response, signingStartedAt);
       if (clock) throw new AgentClientError(hostActionFailureMessage('clock-wrong', clock), response.status, url, false, 'clock-wrong');
       const notAnswering = await readNotAnsweringFailure(response);
       if (notAnswering) {
