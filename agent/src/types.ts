@@ -134,10 +134,11 @@ export const TLS_FAILURE_CODES = [
   'unexpected_agent_response',
   'agent_not_answering',
   'unexpected_redirect',
+  'clock_wrong',
 ] as const;
 export type TlsFailureCode = (typeof TLS_FAILURE_CODES)[number];
 
-const MANAGER_ONLY_TLS_CODES: ReadonlySet<string> = new Set(['agent_not_answering', 'unexpected_redirect']);
+const MANAGER_ONLY_TLS_CODES: ReadonlySet<string> = new Set(['agent_not_answering', 'unexpected_redirect', 'clock_wrong']);
 
 /** Narrows a code an agent sent. Excludes the codes only the manager raises. */
 export function isTlsFailureCode(value: unknown): value is TlsFailureCode {

@@ -10,7 +10,7 @@ import {
 
 describe('failure code guards', () => {
   it('accept every code in their set and nothing else', () => {
-    for (const code of TLS_FAILURE_CODES) expect(isTlsFailureCode(code)).toBe(code !== 'agent_not_answering' && code !== 'unexpected_redirect');
+    for (const code of TLS_FAILURE_CODES) expect(isTlsFailureCode(code)).toBe(!['agent_not_answering', 'unexpected_redirect', 'clock_wrong'].includes(code));
     for (const code of AGENT_ROUTE_FAILURE_CODES) expect(isAgentRouteFailureCode(code)).toBe(true);
     for (const code of AGENT_UPDATE_FAILURE_CODES) expect(isAgentUpdateFailureCode(code)).toBe(true);
     for (const guard of [isTlsFailureCode, isAgentRouteFailureCode, isAgentUpdateFailureCode]) {

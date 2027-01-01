@@ -9,6 +9,7 @@ import { enrollmentPayload } from '@/lib/crypto/agent-jwt';
 import { mockModule } from '@/lib/test/mock-module';
 import { mockSetTimeout } from '@/lib/test/mock-timers';
 import type * as DnsPromises from 'node:dns/promises';
+import type { HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import type { TlsFailureCode } from '@homelab-manager/agent/types';
 
 // A real lookup waits out a lost UDP reply (2s resolver retry), which is the whole test budget.
@@ -53,6 +54,7 @@ async function expectFailure(promise: Promise<unknown>, code: TlsFailureCode): P
 interface DepsOptions {
   fetchResponses?: Array<Response | Error>;
   healthResults?: Array<boolean>;
+  healthBeforeRotation?: HealthCheckOutcome;
   resolveIp?: (hostname: string) => Promise<string | null>;
   caCertPem?: string | null;
   storeCertError?: Error;
@@ -72,7 +74,9 @@ function makeDeps(options: DepsOptions = {}) {
 
   const healthCalls: Array<{ url: string; caCertPem: string | null }> = [];
   const healthResults = [...(options.healthResults ?? [])];
-  const checkHealth = mock(async (url: string, _hostName: string, caCertPem: string | null) => {
+  const checkHealth = mock(async (url: string, _hostName: string, caCertPem: string | null): Promise<HealthCheckOutcome> => {
+    // With the old pin this is the check before a rotation, which healthResults leaves out.
+    if (caCertPem === OLD_CERT_PEM) return options.healthBeforeRotation ?? { healthy: true };
     healthCalls.push({ url, caCertPem });
     const next = healthResults.shift();
     return next === undefined || next
@@ -290,11 +294,32 @@ describe('provisionHostTls', () => {
 
   it('finishes with an agent that refuses the token only because of its clock, since it already serves the new cert', async () => {
     const { deps, stored, delays, checkHealth } = makeDeps({ fetchResponses: [challengeResponse(), selfRestartEnrollResponse()] });
-    checkHealth.mockImplementation(async () => ({ healthy: false, reason: 'clock-wrong', error: '30 seconds behind' }) as never);
+    checkHealth.mockImplementation(async () => ({ healthy: false, reason: 'clock-wrong', error: '30 seconds behind' }));
     const result = await provisionHostTls('myhost', 'http://myhost.lan:9090', deps);
     expect(result.agentUrl).toBe('https://myhost.lan:9090');
     expect(stored).toEqual([['myhost', CERT_PEM]]);
     expect(delays).toHaveLength(1);
+  });
+
+  it('stops a rotation before the agent changes anything when its clock is wrong, because it would refuse the restart', async () => {
+    const { deps, fetchCalls, stored } = makeDeps({
+      caCertPem: OLD_CERT_PEM,
+      healthBeforeRotation: { healthy: false, reason: 'clock-wrong', error: '30 seconds behind' },
+    });
+    const err = await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'clock_wrong');
+    expect(err.message).toBe('30 seconds behind');
+    expect(fetchCalls).toEqual([]);
+    expect(stored).toEqual([]);
+  });
+
+  it('still rotates when the check before it fails for another reason, which the rotation may repair', async () => {
+    const { deps, stored } = makeDeps({
+      fetchResponses: [challengeResponse(), selfRestartEnrollResponse()],
+      caCertPem: OLD_CERT_PEM,
+      healthBeforeRotation: { healthy: false, reason: 'certificate-rejected', error: 'expired' },
+    });
+    await provisionHostTls('myhost', 'https://myhost.lan:9090', deps);
+    expect(stored).toEqual([['myhost', CERT_PEM]]);
   });
 
   it('stores the cert only after the first https probe succeeds', async () => {
@@ -531,7 +556,7 @@ describe('provisionHostTls', () => {
   });
 
   it('fails on a restart transport error that is not connection loss', async () => {
-    const { deps, checkHealth } = makeDeps({
+    const { deps, healthCalls } = makeDeps({
       fetchResponses: [
         challengeResponse(),
         enrollResponse(),
@@ -542,7 +567,7 @@ describe('provisionHostTls', () => {
     await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
       /TLS restart failed: could not reach the agent to restart it \(permission denied\)/,
     );
-    expect(checkHealth).not.toHaveBeenCalled();
+    expect(healthCalls).toEqual([]);
   });
 
   it('surfaces a plain-text restart error body', async () => {
@@ -578,7 +603,7 @@ describe('provisionHostTls', () => {
   });
 
   it('fails with the agent-provided detail when the restart request answers an HTTP error', async () => {
-    const { deps, checkHealth } = makeDeps({
+    const { deps, healthCalls } = makeDeps({
       fetchResponses: [
         challengeResponse(),
         enrollResponse(),
@@ -589,7 +614,7 @@ describe('provisionHostTls', () => {
     await expect(provisionHostTls('myhost', 'https://myhost.lan:9090', deps)).rejects.toThrow(
       'Restart request: Container not found: hlm-agent',
     );
-    expect(checkHealth).not.toHaveBeenCalled();
+    expect(healthCalls).toEqual([]);
   });
 
   it('enrolls over https with the currently pinned cert during rotation', async () => {
@@ -1067,14 +1092,14 @@ describe('provisionHostTls when something other than the agent answers', () => {
   it.each([502, 503, 504])('treats a header-less %i on the restart request like a lost connection, so the HTTPS poll decides and stores the cert', async (status) => {
     const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      const { deps, checkHealth, stored } = makeDeps({
+      const { deps, healthCalls, stored } = makeDeps({
         fetchResponses: [challengeResponse(), enrollResponse(), proxyResponse(status)],
         caCertPem: OLD_CERT_PEM,
         healthResults: [false, true],
       });
       const result = await provisionHostTls('myhost', 'https://myhost.lan:9090', deps);
       expect(result.certPem).toBe(CERT_PEM);
-      expect(checkHealth).toHaveBeenCalledTimes(2);
+      expect(healthCalls).toHaveLength(2);
       expect(stored).toEqual([['myhost', CERT_PEM]]);
       expect(consoleError).toHaveBeenCalledWith(expect.stringContaining(`the TLS restart request at https://myhost.lan:9090: HTTP ${status}: ${PROXY_502_PAGE}`));
     } finally {
@@ -1101,25 +1126,25 @@ describe('provisionHostTls when something other than the agent answers', () => {
   it.each([403, 500])('keeps a header-less %i on the restart request as not the agent, without polling', async (status) => {
     const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
-      const { deps, checkHealth } = makeDeps({
+      const { deps, healthCalls } = makeDeps({
         fetchResponses: [challengeResponse(), enrollResponse(), proxyResponse(status)],
         caCertPem: OLD_CERT_PEM,
       });
       const err = await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'agent_not_answering');
       expect(err.message).toBe(`HTTP ${status}`);
-      expect(checkHealth).not.toHaveBeenCalled();
+      expect(healthCalls).toEqual([]);
     } finally {
       consoleError.mockRestore();
     }
   });
 
   it('does not let a header-bearing 502 on the restart request pass as a lost connection', async () => {
-    const { deps, checkHealth } = makeDeps({
+    const { deps, healthCalls } = makeDeps({
       fetchResponses: [challengeResponse(), enrollResponse(), agentResponse(PROXY_502_PAGE, { status: 502, headers: { 'Content-Type': 'text/html' } })],
       caCertPem: OLD_CERT_PEM,
     });
     await expectFailure(provisionHostTls('myhost', 'https://myhost.lan:9090', deps), 'unexpected_agent_response');
-    expect(checkHealth).not.toHaveBeenCalled();
+    expect(healthCalls).toEqual([]);
   });
 
   it('reads a header-less 404 on the restart request as not the agent instead of a missing Docker capability', async () => {
@@ -1149,12 +1174,12 @@ describe('provisionHostTls when something other than the agent answers', () => {
     it.each(cases)('fails the %s request with unexpected_redirect and the pinned copy, logging status and Location', async (step, fetchResponses, agentUrl) => {
       const consoleError = spyOn(console, 'error').mockImplementation(() => undefined);
       try {
-        const { deps, checkHealth, stored } = makeDeps({ fetchResponses, caCertPem: agentUrl.startsWith('https') ? OLD_CERT_PEM : null });
+        const { deps, healthCalls, stored } = makeDeps({ fetchResponses, caCertPem: agentUrl.startsWith('https') ? OLD_CERT_PEM : null });
         const err = await expectFailure(provisionHostTls('myhost', agentUrl, deps), 'unexpected_redirect');
         expect(tlsFailureMessage(err.code, 'verifiedRow', err.message)).toBe(REDIRECT_MESSAGE);
         expect(err.message).toBe(`TLS ${step} failed: the agent URL redirected the request (HTTP 301).`);
         expect(consoleError).toHaveBeenCalledWith(`[hosts] The TLS ${step} request at ${agentUrl} was redirected: HTTP 301 to https://proxy.lan/agent`);
-        expect(checkHealth).not.toHaveBeenCalled();
+        expect(healthCalls).toEqual([]);
         expect(stored).toEqual([]);
       } finally {
         consoleError.mockRestore();

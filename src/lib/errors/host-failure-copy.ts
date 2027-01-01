@@ -1,6 +1,6 @@
 import type { AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import type { AgentHealthFailureReason } from '@/lib/services/agent-health-service';
-import { REMOVE_CERTIFICATE_STEPS, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
+import { CLOCK_WRONG_COPY, REMOVE_CERTIFICATE_STEPS, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 
 /**
  * Why a host health check or agent update failed. The probe's own reasons are promoted as-is so its
@@ -111,8 +111,8 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
     includeDetail: true,
   },
   'clock-wrong': {
-    headline: (detail) => `This host's clock is ${detail ? `${detail} the app's clock` : 'wrong'}, so its agent refuses the app.`,
-    fix: thenRetry('Set the clock that is wrong'),
+    headline: CLOCK_WRONG_COPY.headline,
+    fix: thenRetry(CLOCK_WRONG_COPY.steps),
     includeDetail: false,
   },
   health_check_failed: {

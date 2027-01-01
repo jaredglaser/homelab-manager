@@ -47,6 +47,11 @@ const TLS_RECOVERY_ANCHOR = 'agent-tls-recovery-the-manager-lost-its-pinned-cert
 
 export const REMOVE_CERTIFICATE_STEPS = 'If the agent is running, remove its certificate files on the agent host, restart it';
 
+export const CLOCK_WRONG_COPY = {
+  headline: (detail?: string) => `This host's clock is ${detail ? `${detail} the app's clock` : 'wrong'}, so its agent refuses the app.`,
+  steps: 'Set the clock that is wrong',
+};
+
 // One copy for the four ways openssl or the filesystem can fail: the operator's next step is the same.
 const CERT_CREATION_FAILED: TlsFailureCopy = {
   headline: 'The agent could not create the certificate.',
@@ -182,6 +187,12 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   agent_not_answering: {
     headline: (detail) => (detail ? `Something other than the agent answered (${detail}).` : 'Something other than the agent answered.'),
     fix: checkAddress((address) => `Check that ${address} points at the agent and that any proxy in front of it is running`, 'Check that any proxy in front of the agent is running'),
+    retryUseless: false,
+    includeDetail: false,
+  },
+  clock_wrong: {
+    headline: CLOCK_WRONG_COPY.headline,
+    fix: thenRetry(CLOCK_WRONG_COPY.steps),
     retryUseless: false,
     includeDetail: false,
   },

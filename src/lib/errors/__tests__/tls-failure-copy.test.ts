@@ -95,6 +95,10 @@ const TEXTS: Record<(typeof TLS_FAILURE_CODES)[number], [row: string, dialog: st
     'The agent URL redirected the request instead of answering it. Check that the URL stored for this host uses the agent port and that no proxy redirects it, then use Rotate TLS again.',
     'The agent URL redirected the request instead of answering it. Check that the address above uses the agent port and that no proxy redirects it, then retry.',
   ],
+  clock_wrong: [
+    "This host's clock is wrong, so its agent refuses the app. Set the clock that is wrong, then use Rotate TLS again.",
+    "This host's clock is wrong, so its agent refuses the app. Set the clock that is wrong.",
+  ],
 };
 
 describe('tlsFailureMessage', () => {
@@ -143,6 +147,7 @@ describe('tlsFailureMessage', () => {
 
   it('appends the detail only where it carries the diagnosis', () => {
     expect(tlsFailureMessage('unexpected_agent_response', 'verifiedRow', 'the agent said no')).toContain('the agent said no');
+    expect(tlsFailureMessage('clock_wrong', 'verifiedRow', '30 seconds behind')).toStartWith("This host's clock is 30 seconds behind the app's clock");
     expect(tlsFailureMessage('no_keypair', 'verifiedRow', 'internal detail')).not.toContain('internal detail');
   });
 

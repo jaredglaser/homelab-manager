@@ -124,6 +124,13 @@ async function runProvisionHostTls(
   const fetchFn = deps.fetchFn ?? fetch;
   const sleepFn = deps.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
+  // The agent writes a new certificate without a token but needs one to restart. With a wrong clock it would do only the
+  // first, and at its next restart serve a certificate that the manager never stored.
+  if (pin !== null) {
+    const before = await deps.checkHealth(httpsUrl, hostName, pin);
+    if (!before.healthy && before.reason === 'clock-wrong') throw new TlsProvisionFailure('clock_wrong', before.error);
+  }
+
   const ip = await resolveHostIp(hostname, deps.resolveIp ?? defaultResolveIp);
   const sans = buildSans(hostname, ip);
 
