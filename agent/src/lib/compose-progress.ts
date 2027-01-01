@@ -121,14 +121,19 @@ export class ComposeProgress {
     });
   }
 
-  /** The image that wants data and gets none, with whether Docker has at least started to download it. */
-  waitingForData(): { image: string; started: boolean } | null {
-    const layers = [...this.layers.values()];
-    if (layers.some((layer) => UNPACKING.has(layer.text))) return null;
+  /** An image that is not done, with what Docker does for it, null when nothing is left to do. */
+  unfinished(): { image: string; state: 'unpacking' | 'downloading' | 'hidden' | 'queued' } | null {
+    // Docker may never report the end of an unpacking that another download did for this one, not even once the image is there.
+    const layers = [...this.layers.values()].filter((layer) => this.items.get(layer.image)?.text !== 'Pulled');
     const downloading = layers.find((layer) => layer.text === 'Downloading' && (layer.total === 0 || layer.bytes < layer.total));
-    if (downloading) return { image: imageName(downloading.image), started: true };
-    const waiting = layers.find((layer) => LAYER_WAITS.has(layer.text))?.image ?? this.imageWithoutLayers();
-    return waiting === undefined ? null : { image: imageName(waiting), started: false };
+    // Before the unpacking, which may have ended long ago.
+    if (downloading) return { image: imageName(downloading.image), state: 'downloading' };
+    const unpacking = layers.find((layer) => UNPACKING.has(layer.text));
+    if (unpacking) return { image: imageName(unpacking.image), state: 'unpacking' };
+    const hidden = this.imageWithoutLayers();
+    if (hidden !== undefined) return { image: imageName(hidden), state: 'hidden' };
+    const queued = layers.find((layer) => LAYER_WAITS.has(layer.text));
+    return queued ? { image: imageName(queued.image), state: 'queued' } : null;
   }
 
   /**
