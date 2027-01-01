@@ -82,7 +82,7 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
           {imageProgressText(image)}
         </span>
       )}
-      {note && <span className={cn('max-md:col-span-full', still && 'text-warning')}>{note}</span>}
+      {note && <span className={cn('max-lg:col-span-full', still && 'text-warning')}>{note}</span>}
     </li>
   );
 }
@@ -116,7 +116,7 @@ export default function DeployProgressPanel({ deployId, action, host }: Readonly
       <p className="text-sm">{deployStepText(progress, action)}</p>
       {progress?.agentOutdated && <p className="text-xs text-muted-foreground">{outdatedAgentText(host)}</p>}
       {images.length > 0 && (
-        <ul className="grid grid-cols-[minmax(0,1fr)_max-content] gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,max-content)_max-content_1fr]">
+        <ul className="grid grid-cols-[minmax(0,1fr)_max-content] gap-x-4 gap-y-2 sm:grid-cols-[fit-content(50%)_max-content_1fr]">
           {images.map((image) => <ImageRow key={image.name} image={image} />)}
         </ul>
       )}
