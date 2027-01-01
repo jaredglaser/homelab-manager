@@ -57,6 +57,12 @@ export function missingValuesMessage(names: string[]): string {
   return `This stack needs a value for ${names.join(', ')}. Enter it on the Secrets tab, then try again.`;
 }
 
+/** The deploy would take these values away from the running container. */
+export function emptiedValuesMessage(names: string[]): string {
+  const list = names.join(', ');
+  return `The running container has a value for ${list}, but the stack has none. Enter it on the Secrets tab and try again, or use Recreate to go on without it.`;
+}
+
 /**
  * Snapshot shape: emitted only on `op: 'init'`, sourced from `listContainers`
  * + inspect(). Labels are populated with real values.

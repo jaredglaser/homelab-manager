@@ -2210,7 +2210,7 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
   const ALLOWED = 'Error response from daemon: No such container: hlm-copy-check\n';
   const actions = { deploy: handleStackDeploy, update: handleStackUpdate, start: handleStackStart };
 
-  async function run(action: keyof typeof actions, copyAnswer: string) {
+  async function run(action: keyof typeof actions, copyAnswer: string, exitCodes: number[] = []) {
     const composeContent = 'services: {}';
     mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
     writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), composeContent);
@@ -2220,7 +2220,7 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
       if (opts.cmd.includes('ps')) return finishedProcess({ stdout: ['abc\n'] });
       if (opts.cmd.includes('cp')) { writeFileSync(opts.cmd.at(-1) ?? '', 'old'); return finishedProcess(); }
       cmds.push(opts.cmd.slice(4).join(' '));
-      return finishedProcess();
+      return finishedProcess({ exitCode: exitCodes[cmds.length - 1] });
     };
     const reads = { services: { web: { image: 'nginx:1', configs: [{ source: 'conf' }] } }, configs: { conf: { content: 'new' } }, images: { 'nginx:1': { RepoDigests: ['nginx@sha256:1'] } } };
     const request = new Request('http://localhost/stacks/x', { method: 'POST', body: JSON.stringify({ stack: 'app', composeContent, scope: 'stack' }) });
@@ -2238,6 +2238,13 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
     ['start', ['up -d --no-build']],
   ] as const)('on %s with a changed value runs %j', async (action, cmds) => {
     expect(await run(action, ALLOWED)).toMatchObject({ body: { status: 'success' }, cmds });
+  });
+
+  test.each([[0, 'success'], [1, 'failed']])('starts the whole stack when the changed service cannot start alone, and reports its exit code %p', async (exitCode, status) => {
+    const { body, cmds } = await run('deploy', ALLOWED, [1, exitCode]);
+    expect(cmds).toEqual(['up -d --no-build --remove-orphans --force-recreate web', 'up -d --no-build --remove-orphans']);
+    expect(body).toMatchObject({ status });
+    expect(body).toHaveProperty('stdout', 'The secret or config /conf of web differs from the stack, so its containers are replaced.\nThese services could not be started alone, so the whole stack is started now.\n');
   });
 });
 

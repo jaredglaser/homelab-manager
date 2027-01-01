@@ -6,7 +6,7 @@ import { checkCopiedValues } from '../copied-values';
 import { createBufferedIO, type SpawnFn } from '../compose-run';
 import type { StackProcess } from '../stack-process';
 import { finishedProcess } from '../test/fake-process';
-import { COPY_REFUSED, missingValuesMessage } from '../../types/protocol';
+import { COPY_REFUSED, emptiedValuesMessage, missingValuesMessage } from '../../types/protocol';
 
 const FORBIDDEN = 'Error response from daemon: <html><body><h1>403 Forbidden</h1>\n';
 const ALLOWED = 'Error response from daemon: No such container: hlm-copy-check\n';
@@ -108,6 +108,7 @@ describe('checkCopiedValues', () => {
 
   test('tells the user which values are missing and where to enter them', () => {
     expect(missingValuesMessage(['PW', 'KEY'])).toBe('This stack needs a value for PW, KEY. Enter it on the Secrets tab, then try again.');
+    expect(emptiedValuesMessage(['PW'])).toBe('The running container has a value for PW, but the stack has none. Enter it on the Secrets tab and try again, or use Recreate to go on without it.');
   });
 
   test.each([
@@ -152,8 +153,8 @@ describe('checkCopiedValues', () => {
 
     test('stops the run, also when another value changed', async () => {
       const result = await check({ config, raw: configOf('key=${KEY}'), env: { PW: 'new' }, held });
-      expect(result).toMatchObject({ refusal: missingValuesMessage(['KEY']), outdated: [], log: '' });
-      expect((await check({ config: SECRET, env: { PW: '' }, held })).refusal).toBe(missingValuesMessage(['PW']));
+      expect(result).toMatchObject({ refusal: emptiedValuesMessage(['KEY']), outdated: [], log: '' });
+      expect((await check({ config: SECRET, env: { PW: '' }, held })).refusal).toBe(emptiedValuesMessage(['PW']));
     });
 
     test('stays as it is when an included file may hold the value', async () => {
@@ -169,6 +170,12 @@ describe('checkCopiedValues', () => {
       ['is a line of its own', 'pw=$PW\n$OPT\nend', 'pw=new\n\nend', 'pw=old\n\nend', []],
       ['is on a new line', 'pw=${PW}\nopt=${OPT}', 'pw=new\nopt=', 'pw=old', []],
       ['had a value on its line', 'pw=${PW}\n[a.b] opt=${OPT};', 'pw=new\n[a.b] opt=;', 'pw=old\n[a.b] opt=x;', ['OPT']],
+      ['is empty in one of two lines that look alike', '[db]\npw=${PW}\n[smtp]\npw=${OPT}', '[db]\npw=new\n[smtp]\npw=', '[db]\npw=old\n[smtp]\npw=', []],
+      ['had a value in both lines that look alike', '[db]\npw=${PW}\n[smtp]\npw=${OPT}', '[db]\npw=new\n[smtp]\npw=', '[db]\npw=old\n[smtp]\npw=x', ['OPT']],
+      ['stands next to another variable', 'x=1 ${PW}${OPT}', 'x=1 new', 'x=2 new', []],
+      ['stands next to a default', 'pw=${PW} o=${X:-d}${OPT}', 'pw=new o=d', 'pw=old o=d', []],
+      ['had a value next to another variable', 'pw=${PW}${OPT}', 'pw=new', 'pw=newx', ['OPT']],
+      ['is one of several with a value', 'a ${OPT} b ${OPT2} ${PW}', 'a  b  new', 'a 1 b 2 old', ['OPT', 'OPT2']],
       ['was the whole text', '${OPT}', '', 'line 1\nline 2', ['OPT']],
     ])('counts only when its value would be lost: one that %s', async (_case, text, filledIn, inContainer, lost) => {
       const services = { web: { configs: [{ source: 'c' }] } };
@@ -178,8 +185,15 @@ describe('checkCopiedValues', () => {
         env: { PW: 'new' },
         held: { '/c': inContainer },
       });
-      expect(result).toMatchObject(lost.length > 0 ? { refusal: missingValuesMessage(lost), outdated: [] } : { outdated: ['web'] });
+      expect(result).toMatchObject(lost.length > 0 ? { refusal: emptiedValuesMessage(lost), outdated: [] } : { outdated: ['web'] });
     });
+  });
+
+  test('does not hang on a long line that does not fit', async () => {
+    const services = { web: { configs: [{ source: 'c' }] } };
+    const configs = (content: string) => ({ services, configs: { c: { content } } });
+    const result = await check({ config: configs('   x'), raw: configs('${A} ${B} ${C} ${D}x'), held: { '/c': ' '.repeat(50_000) } });
+    expect(result).toMatchObject({ outdated: ['web'] });
   });
 
   test('reads a file whose mode shuts out its owner', async () => {

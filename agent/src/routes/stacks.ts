@@ -298,10 +298,12 @@ function succeeded(outcome: ComposeFlowOutcome): outcome is ComposeFlowOutcome &
   return outcome.kind === 'finished' && !outcome.result.timedOut && outcome.result.exitCode === 0 && !outcome.result.readError;
 }
 
-/** Runs the second step only when the first one succeeded. The result holds the output of both. */
+/** Runs the second step only when the first one succeeded. */
 async function inTurn(first: ComposeFlowOutcome, second: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
-  if (!succeeded(first)) return first;
-  const last = await second();
+  return succeeded(first) ? withOutputOf(first, await second()) : first;
+}
+
+function withOutputOf(first: ComposeFlowOutcome & { kind: 'finished' }, last: ComposeFlowOutcome): ComposeFlowOutcome {
   if (last.kind === 'spawn_failed') return last;
   const outputIncomplete = first.result.outputIncomplete || last.result.outputIncomplete;
   return {
@@ -318,13 +320,18 @@ async function inTurn(first: ComposeFlowOutcome, second: () => Promise<ComposeFl
 /**
  * Starts the stack and replaces the containers of the `outdated` services, which Compose would leave alone. Those go first:
  * a service that shares the network of a replaced container has to be replaced too, which the second command does.
+ * The first one fails when a service takes over a port or a name that another service still holds. The second one replaces
+ * that other service as well, so its result counts.
  */
 async function startStack(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, timeoutMs: number, outdated: string[], options: string[] = []): Promise<ComposeFlowOutcome> {
   const startedAt = performance.now();
   const up = (limitMs: number, ...more: string[]) =>
     execPhase(io, stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...more]), limitMs);
   if (outdated.length === 0) return await up(timeoutMs, ...options);
-  return await inTurn(await up(timeoutMs, '--force-recreate', ...outdated), () => up(timeLeft(timeoutMs, startedAt)));
+  const first = await up(timeoutMs, '--force-recreate', ...outdated);
+  if (first.kind !== 'finished' || first.result.timedOut || first.result.readError) return first;
+  if (first.result.exitCode !== 0) io.log('These services could not be started alone, so the whole stack is started now.');
+  return withOutputOf(first, await up(timeLeft(timeoutMs, startedAt)));
 }
 
 /** The result of a run that stops here, with the reason as its last line. */
