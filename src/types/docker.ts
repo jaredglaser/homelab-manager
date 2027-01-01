@@ -55,10 +55,6 @@ export interface HostAggregatedStats {
 
   /** Count fields: include all containers regardless of state */
   runningCount: number;
-  stoppedCount: number;        // exited + dead
-  restartingCount: number;
-  pausedCount: number;
-  otherCount: number;          // created, removing, unknown
   staleContainerCount: number; // running but no recent stats
 }
 

@@ -1,5 +1,5 @@
 import { createContext, useContext, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { LogOut, Server, CircleUser } from 'lucide-react'
 import { Popover } from '@base-ui/react/popover'
@@ -91,6 +91,7 @@ export function StacksMenuContent() {
 
 export function DockerHostsMenuContent() {
   const close = useContext(NavMenuCloseContext)
+  const onDockerPage = useLocation({ select: (l) => l.pathname === '/docker' })
   const { data: hosts, isLoading, isError } = useQuery({
     queryKey: ['managed-host-names'],
     queryFn: () => listManagedHostNames(),
@@ -114,6 +115,8 @@ export function DockerHostsMenuContent() {
           key={host}
           to="/docker"
           hash={`host-${host}`}
+          // Otherwise Back would only step through the hosts chosen on the page.
+          replace={onDockerPage}
           className={MENU_ITEM_CLASSES}
           onClick={close}
           role="menuitem"

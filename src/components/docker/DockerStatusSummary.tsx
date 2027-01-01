@@ -1,25 +1,8 @@
 import { useMemo } from 'react';
-import { bucketContainerState } from '@/lib/utils/docker-hierarchy-builder';
+import { StateDot } from '@/components/docker/ContainerStateChip';
+import StatusCounts, { type StatusCount } from '@/components/StatusCounts';
+import { CONTAINER_STATES } from '@/lib/docker/container-state';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
-
-interface Segment {
-  label: string;
-  count: number;
-}
-
-function StatusSegment({ label, count }: Readonly<Segment>) {
-  return (
-    <span>
-      <span className="text-base font-mono tabular-nums text-foreground">
-        {count}
-      </span>
-      {' '}
-      <span className="text-base text-muted-foreground">
-        {label}
-      </span>
-    </span>
-  );
-}
 
 interface DockerStatusSummaryProps {
   inventory: Map<string, DockerInventorySnapshotContainer>;
@@ -27,38 +10,17 @@ interface DockerStatusSummaryProps {
 
 export default function DockerStatusSummary({ inventory }: Readonly<DockerStatusSummaryProps>) {
   const counts = useMemo(() => {
-    const states = { running: 0, stopped: 0, restarting: 0, paused: 0, other: 0 };
-    const hosts = new Set<string>();
-    for (const row of inventory.values()) {
-      hosts.add(row.host);
-      const bucket = bucketContainerState(row.state);
-      states[bucket]++;
+    const byLabel = new Map<string, StatusCount>();
+    for (const state of Object.values(CONTAINER_STATES)) {
+      byLabel.set(state.label, { label: state.label, count: 0, dot: <StateDot state={state} /> });
     }
-    return { ...states, hostCount: hosts.size };
+    const hosts = new Set<string>();
+    for (const { host, state } of inventory.values()) {
+      hosts.add(host);
+      byLabel.get(CONTAINER_STATES[state].label)!.count++;
+    }
+    return [...byLabel.values(), { label: 'hosts', count: hosts.size }];
   }, [inventory]);
 
-  const segments: Segment[] = [];
-
-  segments.push({ label: 'running', count: counts.running });
-
-  if (counts.stopped > 0) segments.push({ label: 'stopped', count: counts.stopped });
-  if (counts.restarting > 0) segments.push({ label: 'restarting', count: counts.restarting });
-  if (counts.paused > 0) segments.push({ label: 'paused', count: counts.paused });
-  if (counts.other > 0) segments.push({ label: 'other', count: counts.other });
-  if (counts.hostCount > 0) segments.push({ label: 'hosts', count: counts.hostCount });
-
-  return (
-    <span className="flex items-center gap-2 flex-wrap">
-      {segments.map((seg, i) => (
-        <span key={seg.label} className="flex items-center gap-2">
-          {i > 0 && (
-            <span className="text-base text-(--text-disabled) select-none">
-              ·
-            </span>
-          )}
-          <StatusSegment label={seg.label} count={seg.count} />
-        </span>
-      ))}
-    </span>
-  );
+  return <StatusCounts counts={counts.filter(({ label, count }) => count > 0 || label === 'running')} />;
 }

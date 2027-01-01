@@ -1,6 +1,7 @@
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 
 import type { ServerFailureCode } from '@/lib/errors/tagged-server-error';
+import type { ContainerState } from '@/types/docker-inventory';
 import { generateDockerInventorySnapshot } from '@/lib/mock/generators/docker';
 import { registeredServerFnNames } from '@/lib/mock/handlers/server-functions';
 
@@ -96,12 +97,12 @@ export async function expectLiveTextUpdate(
 }
 
 /** Replaces the containers of an open Docker page with this many per host, named many-000, many-001 and so on. */
-export async function showContainers(page: Page, countByHost: Record<string, number>): Promise<void> {
+export async function showContainers(page: Page, countByHost: Record<string, number>, stateOf: (index: number) => ContainerState = () => 'running'): Promise<void> {
   const [first] = generateDockerInventorySnapshot(new Date());
   const containers = Object.entries(countByHost).flatMap(([host, count]) =>
     Array.from({ length: count }, (_, i) => {
       const name = `many-${String(i).padStart(3, '0')}`;
-      return { ...first, host, containerId: name, name, serviceKey: name };
+      return { ...first, host, containerId: name, name, serviceKey: name, state: stateOf(i) };
     }),
   );
   await page.evaluate((payload) => {

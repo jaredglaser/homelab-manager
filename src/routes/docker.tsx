@@ -1,9 +1,10 @@
-import { useCallback, useEffect } from 'react'
-import { createFileRoute, Outlet, useMatchRoute, useLocation } from '@tanstack/react-router'
+import { useCallback, useEffect, useState } from 'react'
+import { createFileRoute, Outlet, useMatchRoute, useLocation, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query-client'
 import ContainerTable, { DOCKER_ENTITY_ICONS_QUERY_KEY } from '@/components/docker/ContainerTable'
 import PageStatusBar from '@/components/PageStatusBar'
+import { SearchInput } from '@/components/ui/search-input'
 import DockerStatusSummary from '@/components/docker/DockerStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
 import { hasRunningContainer, useDockerInventory } from '@/hooks/useDockerInventory'
@@ -35,21 +36,26 @@ function DockerContainersPage() {
   const { general, developer } = useGeneralSettings()
   const { docker } = useDockerSettings()
   const hash = useLocation({ select: (l) => l.hash })
+  const [search, setSearch] = useState('')
+  const [scrollToHost, setScrollToHost] = useState<string | null>(null)
+  const forgetScrollToHost = useCallback(() => setScrollToHost(null), [])
 
-  useEffect(() => {
-    if (!hash?.startsWith('host-')) return
-    const hostName = hash.slice(5)
-    const el = document.querySelector<HTMLElement>(`[data-host-id="${hostName}"]`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      return
+  // The Docker menu in the header links to a host. A search could hide that host, so it ends here.
+  const [followedHash, setFollowedHash] = useState('')
+  if (hash !== followedHash) {
+    setFollowedHash(hash)
+    if (hash.startsWith('host-')) {
+      setSearch('')
+      setScrollToHost(hash.slice(5))
     }
-    const raf = requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`[data-host-id="${hostName}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [hash])
+  }
+
+  // Choosing the same host again changes the address only if the host is no longer in it.
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (hash.startsWith('host-')) void navigate({ to: '.', hash: '', replace: true, resetScroll: false })
+  }, [hash, navigate])
+
   const windowSeconds = dockerStatsWindowSeconds(docker.chartWindowSeconds)
   const qc = useQueryClient()
 
@@ -106,8 +112,14 @@ function DockerContainersPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <PageStatusBar left={<DockerStatusSummary inventory={inventory} />} />
+      <PageStatusBar
+        left={<DockerStatusSummary inventory={inventory} />}
+        right={<SearchInput placeholder="Search containers" value={search} onValueChange={setSearch} />}
+      />
       <ContainerTable
+        search={search}
+        scrollToHost={scrollToHost}
+        onScrolledToHost={forgetScrollToHost}
         inventory={inventory}
         isInventoryConnected={isInventoryConnected}
         inventoryError={inventoryError}

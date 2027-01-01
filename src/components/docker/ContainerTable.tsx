@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef, ExpandedState } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import { Spinner } from '@/components/ui/spinner';
 import { useDockerSettings, useGeneralSettings } from '@/hooks/useSettings';
+import { toggledInSet } from '@/hooks/browserLayout';
 import { hasRunningContainer } from '@/hooks/useDockerInventory';
 import { StaleDataAlert } from '@/components/ui/datatable/StaleDataAlert';
 import { DataTable, type MetricGroup } from '@/components/ui/datatable/DataTable';
@@ -13,12 +14,14 @@ import type {
   DockerStatsRow,
   DockerStatsFromDB,
   DockerContainerTableRow,
+  DockerHostTableRow,
   DockerTableRow,
 } from '@/types/docker';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import {
   attachStatsToHierarchy,
   buildDockerInventoryHierarchy,
+  searchContainers,
   rowToDockerStats,
   shortContainerId,
 } from '@/lib/utils/docker-hierarchy-builder';
@@ -62,7 +65,32 @@ const rowClassName = (row: DockerTableRow) => {
 /** Per-entity chart derivations cached by chartData array identity */
 type ChartArtifacts = { chartData: DockerStatsRow[] } & ReturnType<typeof buildContainerChartData>;
 
+const SETTLED_FRAMES = 5;
+
+/** Waits until the list keeps its height. Hosts that come back after a search still grow for a moment, and a scroll that starts earlier stops too high. */
+function scrollToHostRow(hostName: string) {
+  let lastHeight = 0;
+  let framesLeft = SETTLED_FRAMES;
+  const check = () => {
+    const row = document.querySelector(`[data-host-id="${CSS.escape(hostName)}"]`);
+    const list = row?.closest('.overflow-y-auto');
+    if (!row || !list) return;
+    framesLeft = list.scrollHeight === lastHeight ? framesLeft - 1 : SETTLED_FRAMES;
+    lastHeight = list.scrollHeight;
+    if (framesLeft > 0) requestAnimationFrame(check);
+    else row.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  check();
+}
+
+const NO_HOSTS: ReadonlySet<string> = new Set();
+
 interface ContainerTableProps {
+  /** What the user typed to find containers. Empty shows all. */
+  search: string;
+  /** A host to bring into view once it is in the table and no search is active. */
+  scrollToHost: string | null;
+  onScrolledToHost: () => void;
   inventory: Map<string, DockerInventorySnapshotContainer>;
   /** Whether the inventory stream has connected (false until first event received) */
   isInventoryConnected: boolean;
@@ -89,6 +117,9 @@ interface ContainerTableProps {
  * running containers; stopped/paused containers show dashes and a state chip.
  */
 export default function ContainerTable({
+  search,
+  scrollToHost,
+  onScrolledToHost,
   inventory,
   isInventoryConnected,
   inventoryError = null,
@@ -173,7 +204,7 @@ export default function ContainerTable({
 
   const chartArtifactsRef = useRef<Map<string, ChartArtifacts>>(new Map());
 
-  const tableData = useMemo<DockerTableRow[]>(() => {
+  const tableData = useMemo<DockerHostTableRow[]>(() => {
     const { hosts } = attachStatsToHierarchy(inventoryHierarchy, statsByEntityId);
     const prevArtifacts = chartArtifactsRef.current;
     const nextArtifacts = new Map<string, ChartArtifacts>();
@@ -198,14 +229,40 @@ export default function ContainerTable({
     return data;
   }, [inventoryHierarchy, statsByEntityId, chartDataByEntityId, entityIcons]);
 
+  // Deferred, so a long list that is being filtered never holds up the next key press.
+  const query = useDeferredValue(search.trim());
+  const shownHosts = useMemo(() => searchContainers(tableData, query), [tableData, query]);
+
+  // Hosts closed by hand during a search are kept apart, so the saved layout stays as it was. Another text opens them again.
+  const [closedInSearch, setClosedInSearch] = useState({ query, hosts: NO_HOSTS });
+  if (closedInSearch.query !== query) setClosedInSearch({ query, hosts: NO_HOSTS });
+  const closedHosts = closedInSearch.hosts;
+
+  useEffect(() => {
+    if (scrollToHost === null || query || !shownHosts.some((host) => host.hostName === scrollToHost)) return;
+    onScrolledToHost();
+    scrollToHostRow(scrollToHost);
+  }, [scrollToHost, onScrolledToHost, query, shownHosts]);
+
   const expandedState = useMemo<ExpandedState>(() => {
     const state: Record<string, boolean> = {};
     const totalHosts = inventoryHierarchy.hostNames.length;
     for (const hostName of inventoryHierarchy.hostNames) {
-      state[`host:${hostName}`] = isHostExpanded(hostName, totalHosts);
+      state[`host:${hostName}`] = query ? !closedHosts.has(hostName) : isHostExpanded(hostName, totalHosts);
     }
     return state;
-  }, [inventoryHierarchy, isHostExpanded]);
+  }, [inventoryHierarchy, isHostExpanded, query, closedHosts]);
+
+  const toggleHost = useCallback(
+    (hostName: string) => {
+      if (!query) {
+        toggleHostExpanded(hostName);
+        return;
+      }
+      setClosedInSearch({ query, hosts: toggledInSet(closedHosts, hostName) });
+    },
+    [query, closedHosts, toggleHostExpanded],
+  );
 
   const handleExpandedChange = useCallback(
     (newExpanded: ExpandedState) => {
@@ -213,16 +270,16 @@ export default function ContainerTable({
       const currentExpanded = expandedState as Record<string, boolean>;
       for (const [id, value] of Object.entries(newExpanded)) {
         if (value !== (currentExpanded[id] ?? false) && id.startsWith('host:')) {
-          toggleHostExpanded(id.slice(5));
+          toggleHost(id.slice(5));
         }
       }
       for (const id of Object.keys(currentExpanded)) {
         if (currentExpanded[id] && !(id in newExpanded) && id.startsWith('host:')) {
-          toggleHostExpanded(id.slice(5));
+          toggleHost(id.slice(5));
         }
       }
     },
-    [expandedState, toggleHostExpanded],
+    [expandedState, toggleHost],
   );
 
   // Build columns with current settings
@@ -465,7 +522,9 @@ export default function ContainerTable({
     <div className="flex flex-col flex-1 min-h-0 w-full">
       <StaleDataAlert isStale={isStale && hasRunningContainer(inventory)} />
       <DataTable
-        data={tableData}
+        data={shownHosts}
+        emptyMessage={query ? <span className="text-center wrap-anywhere">No container name, image or stack contains "{query}".</span> : undefined}
+        scrollToTopKey={query}
         columns={columns}
         getRowId={(row) => row.id}
         renderDetailPanel={renderDetailPanel}

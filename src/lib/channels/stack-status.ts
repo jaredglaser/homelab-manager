@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { zContainerStateWeb } from '@/types/docker-inventory';
 import type { StackStatusEntry } from '@/types/stacks';
 import { zDeployChangeOutcome, type DeployChangeOutcome } from '@/lib/deploy/types';
 import type { StackBroadcastEvent } from '@/lib/stacks/stack-status-broadcast-service';
@@ -28,7 +29,7 @@ const zStackContainerMount = z.object({
 const zStackContainer = z.object({
   id: z.string(),
   name: z.string(),
-  status: z.string(),
+  status: zContainerStateWeb,
   image: z.string(),
   service: z.string().nullable(),
   ports: z.array(zStackContainerPort).default([]),

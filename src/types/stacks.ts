@@ -1,7 +1,7 @@
 // Re-export canonical types from deploy layer to avoid duplication (Issue 12)
 export type { DeployAction, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
 import type { DeployAction, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
-import type { ContainerPort, ContainerMount } from '@/types/docker-inventory';
+import type { ContainerPort, ContainerMount, ContainerState } from '@/types/docker-inventory';
 
 // Issue 15: use underscores consistently (in_sync, not in-sync)
 export type SyncStatus = 'in_sync' | 'pending' | 'in_progress' | 'failed' | 'unknown';
@@ -121,7 +121,7 @@ export interface UIDeployRequest {
 export interface StackContainer {
   id: string;
   name: string;
-  status: string;
+  status: ContainerState;
   image: string;
   /** Docker Compose service name from the container label, or null if the container has no compose service association. */
   service: string | null;

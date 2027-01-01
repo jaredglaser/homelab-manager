@@ -68,6 +68,10 @@ export type DataTableProps<TRow extends RowData> = {
   /** Custom HTML attributes for each row based on its data. Restricted to `data-*` / `aria-*`
    *  so callers cannot clobber load-bearing props like `className`, `onClick`, or `role`. */
   rowAttributes?: (row: TRow) => Record<`data-${string}` | `aria-${string}`, string>;
+  /** Shown instead of the rows when `data` is empty (default: "No data") */
+  emptyMessage?: ReactNode;
+  /** The table scrolls back to the top when this changes, such as the text its rows are filtered by. */
+  scrollToTopKey?: string;
   /** Toolbar actions rendered above the table */
   toolbarActions?: ReactNode;
 } & ExpansionControl;
@@ -136,10 +140,13 @@ export function DataTable<TRow extends RowData>({
   maxHeight,
   rowClassName,
   rowAttributes,
+  emptyMessage = 'No data',
+  scrollToTopKey,
   toolbarActions,
 }: Readonly<DataTableProps<TRow>>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const virtualListRef = useRef<HTMLDivElement>(null);
+  const ownScrollerRef = useRef<HTMLDivElement>(null);
 
   const [isMobile, setIsMobile] = useState(false);
   const [ownScroller, setOwnScroller] = useState<HTMLDivElement | null>(null);
@@ -176,6 +183,7 @@ export function DataTable<TRow extends RowData>({
 
   const attachScroller = useCallback((el: HTMLDivElement | null) => {
     if (!el || !measuresItself) return;
+    ownScrollerRef.current = el;
     setOwnScroller(el);
     // A row can be wider than the visible part of the table. Panels below a row, such as the details of an opened container, use this variable as their max width.
     const observer = new ResizeObserver(([entry]) => {
@@ -184,9 +192,14 @@ export function DataTable<TRow extends RowData>({
     observer.observe(el);
     return () => {
       observer.disconnect();
+      ownScrollerRef.current = null;
       setOwnScroller(null);
     };
   }, [measuresItself]);
+
+  useLayoutEffect(() => {
+    ownScrollerRef.current?.scrollTo({ top: 0 });
+  }, [scrollToTopKey]);
 
   /**
    * On mobile, hide every metric column outside the active group. The "name" column
@@ -324,8 +337,8 @@ export function DataTable<TRow extends RowData>({
     return (
       <div ref={containerRef} className="flex flex-col flex-1 min-h-0">
         {toolbar}
-        <div className="flex items-center justify-center flex-1 text-muted-foreground py-12">
-          No data
+        <div className="flex items-center justify-center flex-1 text-muted-foreground px-4 py-12">
+          {emptyMessage}
         </div>
       </div>
     );

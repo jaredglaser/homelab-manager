@@ -28,7 +28,7 @@ export type {
   AgentContainerEvent,
 } from '@homelab-manager/agent/types/protocol';
 
-const zContainerStateWeb = z.enum([
+export const zContainerStateWeb = z.enum([
   'running',
   'exited',
   'paused',

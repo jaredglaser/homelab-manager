@@ -515,7 +515,7 @@ export async function controlStack(opts: {
   const request = opts.data;
   const entry = generateStackStatusEntry(new Date(), request.host, request.stack);
   if (!entry) return;
-  const status = request.action === 'stop' ? 'exited' : 'running';
+  const status = request.action === 'stop' ? 'exited' as const : 'running' as const;
   const containers = entry.containers.map((c) =>
     request.scope === 'service' && c.service !== request.service ? c : { ...c, status },
   );
