@@ -52,7 +52,7 @@ function checkRow(overrides: Partial<ImageUpdateCheckRow> = {}): ImageUpdateChec
 interface CheckResult {
   summary: ImageUpdateSummary;
   etag: string | null;
-  versionsUnknown?: true;
+  versionsUnknown?: 'too-long' | 'broke-off';
 }
 
 const registryState: { results: Map<string, CheckResult>; calls: string[] } = { results: new Map(), calls: [] };
@@ -228,13 +228,13 @@ describe('runManualImageUpdateCheck', () => {
 
   describe('when the versions could not be read', () => {
     const prior = checkRow({ latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0', updateAvailable: true });
-    const verdict = async (updateAvailable: boolean | null, beforeUpdate: boolean) => {
+    const verdict = async (updateAvailable: boolean | null, versionsUnknown: 'too-long' | 'broke-off', beforeUpdate = false) => {
       containerRows = [containerRow()];
       repoMock = createRepoMock([prior]);
       registryState.results.set('redis:7', {
         summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable, sourceRepo: null, error: null },
         etag: null,
-        versionsUnknown: true,
+        versionsUnknown,
       });
       const runManualImageUpdateCheck = await buildManualCheck();
       await runManualImageUpdateCheck('web', 'host1', undefined, beforeUpdate);
@@ -242,12 +242,19 @@ describe('runManualImageUpdateCheck', () => {
     };
 
     it('the check before an update keeps the stored versions', async () => {
-      expect(await verdict(false, true)).toMatchObject({ updateAvailable: false, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
-      expect(await verdict(null, true)).toMatchObject({ updateAvailable: true, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
+      expect(await verdict(true, 'too-long', true)).toMatchObject({ updateAvailable: true, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
     });
 
-    it('a full check clears them', async () => {
-      expect(await verdict(false, false)).toMatchObject({ updateAvailable: false, latestMatchingTag: null, latestOverallTag: null });
+    it('a full check that broke off keeps them too, and the last answer if it has none', async () => {
+      expect(await verdict(null, 'broke-off')).toMatchObject({ updateAvailable: true, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
+    });
+
+    it('the version for the tag is dropped once the tag stands for another image', async () => {
+      expect(await verdict(false, 'broke-off')).toMatchObject({ updateAvailable: false, latestMatchingTag: null, latestOverallTag: '8.0.0' });
+    });
+
+    it('a full check of a list that is too long clears them', async () => {
+      expect(await verdict(false, 'too-long')).toMatchObject({ updateAvailable: false, latestMatchingTag: null, latestOverallTag: null });
     });
   });
 

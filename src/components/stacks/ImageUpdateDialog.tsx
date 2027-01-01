@@ -11,7 +11,7 @@ import Markdown from '@/components/shared/Markdown';
 import { isSafeHttpUrl } from '@/lib/url-safety';
 import { checkImageUpdates, getImageChangelog } from '@/data/stacks/functions';
 import { IMAGE_CHANGELOG_QUERY_KEY, IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
-import { compareVersions, constraintFromTag, matchesConstraint, newerVersionOutsideTag, normalizeVersion } from '@/lib/image-updates/version';
+import { compareVersions, constraintFromTag, matchesConstraint, newerVersionOutsideTag, newerVersionsUnknown, normalizeVersion } from '@/lib/image-updates/version';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import type { StackContainer } from '@/types/stacks';
 
@@ -76,7 +76,7 @@ function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSumma
     tone = 'muted';
   } else {
     const newerVersion = newerVersionOutsideTag(summary);
-    label = newerVersion !== null ? `Newer version: ${newerVersion}` : 'Up to date';
+    label = newerVersion !== null ? `Newer version: ${newerVersion}` : newerVersionsUnknown(summary) ? 'Tag up to date' : 'Up to date';
     tone = 'muted';
   }
   return (
@@ -187,9 +187,11 @@ export default function ImageUpdateDialog({
       : !summary.updateAvailable
         ? newerVersion !== null
           ? <>{unbreakable(newerVersion)} is out, but your tag {currentTag !== null && unbreakable(currentTag)} does not move to it. To use it, read its release notes, then change the tag in the compose file and deploy.</>
-          : constraint !== null
-            ? `You're on the newest version matching your tag.`
-            : <>You're on the newest published build of {unbreakable(imageBase)}.</>
+          : newerVersionsUnknown(summary)
+            ? 'This tag is up to date. Newer versions could not be checked.'
+            : constraint !== null
+              ? `You're on the newest version matching your tag.`
+              : <>You're on the newest published build of {unbreakable(imageBase)}.</>
         : constraint === null && currentTag !== null
           ? <>Click "Update images" in the stack action bar to pull the newest {unbreakable(currentTag)} build of {unbreakable(imageBase)}.</>
           : updateAvailable && summary.latestMatchingTag

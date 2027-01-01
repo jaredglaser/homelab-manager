@@ -345,6 +345,17 @@ describe('ImageUpdateDialog', () => {
     );
   });
 
+  it.each([
+    { image: 'example-org/mock-app:2', unknown: true },
+    { image: 'example-org/mock-app:2@sha256:abc', unknown: false },
+  ])('says that newer versions could not be checked for $image: $unknown', async ({ image, unknown }) => {
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, updateAvailable: false, latestOverallTag: null } });
+    await screen.findByText('v2.9.4');
+    expect(screen.queryByText('Tag up to date') !== null).toBe(unknown);
+    expect(screen.queryByText('Up to date') !== null).toBe(!unknown);
+    expect(screen.queryByText('This tag is up to date. Newer versions could not be checked.') !== null).toBe(unknown);
+  });
+
   it('opens the release notes of a newer version that the tag does not move to', async () => {
     const release = (tagName: string, body: string) => ({ tagName, name: null, publishedAt: null, url: null, body, prerelease: false });
     mockGetImageChangelog.mockImplementation(async () => changelogResult({

@@ -221,6 +221,12 @@ export function newestVersionLike(
   }, null);
 }
 
+/** Whether the tag has no update, but the check could not find out if a newer version exists outside it, for example because the tag list is too long. */
+export function newerVersionsUnknown(summary: ImageUpdateSummary | null | undefined): boolean {
+  if (!summary?.currentTag || summary.latestOverallTag !== null) return false;
+  return summary.error === null && summary.updateAvailable === false && !summary.image.includes('@') && constraintFromTag(summary.currentTag) !== null;
+}
+
 /** The version to name when the image has no update for its tag, but the registry has a newer version that the tag does not move to. */
 export function newerVersionOutsideTag(summary: ImageUpdateSummary | null | undefined): string | null {
   if (!summary?.currentTag || !summary.latestOverallTag) return null;

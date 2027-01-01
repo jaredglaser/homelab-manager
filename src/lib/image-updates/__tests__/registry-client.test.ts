@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
+import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
 const SOURCE_LABEL = 'org.opencontainers.image.source';
@@ -464,7 +465,7 @@ describe('checkImageUpdate', () => {
     ])('goes by the digest for $state and names no version', async ({ imageDigest, updateAvailable }) => {
       const { result } = await check({ imageDigest });
       expect(result.summary).toMatchObject({ updateAvailable, latestMatchingTag: null, latestOverallTag: null, error: null });
-      expect(result.versionsUnknown).toBe(true);
+      expect(result.versionsUnknown).toBe('too-long');
     });
 
     test('the check before an update stops earlier', async () => {
@@ -475,7 +476,7 @@ describe('checkImageUpdate', () => {
 
     test('a page that fails does not fail the check, unless it is the first', async () => {
       const later = await check({ imageDigest: 'sha256:new', brokenPage: 3 });
-      expect(later.result.summary).toMatchObject({ updateAvailable: false, error: null });
+      expect(later.result).toMatchObject({ summary: { updateAvailable: false, error: null }, versionsUnknown: 'broke-off' });
       const first = await check({ imageDigest: 'sha256:new', brokenPage: 1 });
       expect(first.result.summary.error).toContain('failed to list tags for owner/endless');
     });
@@ -483,6 +484,30 @@ describe('checkImageUpdate', () => {
     test('nothing is known when the digest cannot be read either', async () => {
       const { result } = await check({ imageDigest: 'sha256:old', manifest: 500 });
       expect(result.summary).toMatchObject({ updateAvailable: null, error: null });
+    });
+
+    test.each([
+      { refusals: 3, latestOverallTag: '2.0.0', versionsUnknown: undefined },
+      { refusals: 4, latestOverallTag: null, versionsUnknown: 'broke-off' as const },
+    ])('a page that is refused $refusals times', async ({ refusals, latestOverallTag, versionsUnknown }) => {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      let refused = 0;
+      const { restore } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/' || target.includes('/manifests/')) return Promise.resolve(new Response(null, { status: 200 }));
+        if (!target.includes('last=1')) {
+          return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0'] }), { headers: { Link: '</v2/owner/busy/tags/list?last=1>; rel="next"' } }));
+        }
+        return Promise.resolve(refused++ < refusals ? new Response(null, { status: 429 }) : jsonResponse({ tags: ['2.0.0'] }));
+      });
+      try {
+        const result = await checkImageUpdateWithMeta('ghcr.io/owner/busy:1.0.0', {});
+        expect(result.summary).toMatchObject({ latestOverallTag, error: null });
+        expect(result.versionsUnknown).toBe(versionsUnknown);
+      } finally {
+        restore();
+        timers.restore();
+      }
     });
 
     test('a tag that the registry does not have is reported', async () => {

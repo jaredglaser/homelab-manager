@@ -35,12 +35,15 @@ export async function checkAndPersistImage(
       beforeUpdate,
     );
     summary = result.summary;
-    // The quick check before an update may not have read the newest tags, so it keeps what the last full check found.
-    if (beforeUpdate && result.versionsUnknown && prior !== null) {
+    // The versions that the last full check found still exist, so a check that stopped early keeps them. A list that is
+    // too long for the full check never gets a better answer, so its versions are cleared instead of growing old.
+    if (prior !== null && (result.versionsUnknown === 'broke-off' || (beforeUpdate && result.versionsUnknown))) {
+      const updateAvailable = summary.updateAvailable ?? prior.updateAvailable;
       summary = {
         ...summary,
-        updateAvailable: summary.updateAvailable ?? prior.updateAvailable,
-        latestMatchingTag: prior.latestMatchingTag,
+        updateAvailable,
+        // When the tag has moved since, the stored version is the one that already runs.
+        latestMatchingTag: updateAvailable === prior.updateAvailable ? prior.latestMatchingTag : null,
         latestOverallTag: prior.latestOverallTag,
       };
     }

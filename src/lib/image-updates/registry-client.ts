@@ -20,6 +20,8 @@ const DOCKER_HUB_MAX_PAGES = 10;
 const TAG_LIST_MAX_PAGES = 60;
 const TAG_LIST_MAX_PAGES_BEFORE_UPDATE = 10;
 const TAG_LIST_PAGE_SIZE = 1000;
+const MAX_RETRIES_PER_TAG_LIST = 3;
+const RETRY_DELAY_MS = 1_000;
 const DOCKER_HUB_API = 'https://hub.docker.com/v2';
 const DOCKER_HUB_HOST = 'hub.docker.com';
 const DOCKER_HUB_REGISTRY = 'https://registry-1.docker.io';
@@ -164,6 +166,8 @@ function budgetedFetch(url: string, init: RequestInit, deadline: number, registr
   return fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(remaining) });
 }
 
+type TagListEnding = 'end' | 'too-long' | 'broke-off';
+
 /**
  * Reads a tag list page by page. Only the first page has to work. A list that breaks off later, or is longer than
  * maxPages, says so.
@@ -172,7 +176,7 @@ async function readTagPages(
   firstUrl: string,
   maxPages: number,
   readPage: (url: string) => Promise<string | null>,
-): Promise<'end' | 'too-long' | 'broke-off'> {
+): Promise<TagListEnding> {
   let url: string | null = firstUrl;
   for (let page = 0; page < maxPages && url; page++) {
     try {
@@ -214,7 +218,7 @@ async function fetchDockerHubTags(repo: string, deadline: number): Promise<Regis
     tags,
     sameAsLatest: latestDigest ? tags.filter((tag) => digests.get(tag) === latestDigest) : [],
     // Docker Hub sends the newest tags first, so its first 1000 hold every newer version.
-    complete: ending !== 'broke-off',
+    ending: ending === 'too-long' ? 'end' : ending,
   };
 }
 
@@ -241,10 +245,17 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
   const tags: string[] = [];
   const baseHost = new URL(base).host;
   const firstUrl = base + '/v2/' + repo + '/tags/list?n=' + TAG_LIST_PAGE_SIZE;
+  let retriesLeft = MAX_RETRIES_PER_TAG_LIST;
   const ending = await readTagPages(firstUrl, maxPages, async (url) => {
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = 'Bearer ' + token;
-    const response = await budgetedFetch(url, { headers }, deadline, registry);
+    let response = await budgetedFetch(url, { headers }, deadline, registry);
+    // ghcr.io refuses single pages of a long list when it is busy, and answers the same request a second later.
+    while (response.status === 429 && retriesLeft > 0) {
+      retriesLeft--;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      response = await budgetedFetch(url, { headers }, deadline, registry);
+    }
     if (saysUnknownImage(response)) throw unknownImageError(response, 'Registry ' + registry, repo);
     if (!response.ok) {
       console.error('[image-updates] registry ' + registry + ' returned ' + response.status + ' for ' + repo + ' tags');
@@ -257,7 +268,7 @@ async function fetchV2Tags(registry: string, repo: string, base: string, deadlin
     return nextLink(response.headers.get('link'), registry, baseHost);
   });
   // ghcr.io sends the oldest tags first, so a list that is cut short lacks the newest versions.
-  return { tags, sameAsLatest: [], complete: ending === 'end' };
+  return { tags, sameAsLatest: [], ending };
 }
 
 export interface TagListOptions {
@@ -270,8 +281,8 @@ export interface RegistryTags {
   tags: string[];
   /** The tags that point to the same image as `latest`. Empty for registries other than Docker Hub, whose lists hold no digests. */
   sameAsLatest: string[];
-  /** False when newer tags than the listed ones may exist. */
-  complete: boolean;
+  /** Newer tags than the listed ones may exist unless this is 'end'. */
+  ending: TagListEnding;
 }
 
 /** List the tags of a repository. Throws when the registry does not know the repository. */
@@ -359,7 +370,7 @@ export interface ImageUpdateCheckMeta {
   /** The manifest digest the etag was returned for; null whenever etag is null. The pair is atomic. */
   digest: string | null;
   /** Set when the tag list was too long or broke off. updateAvailable then comes from the digest, and no version is named. */
-  versionsUnknown?: true;
+  versionsUnknown?: 'too-long' | 'broke-off';
 }
 
 /** Running version from the OCI version label, leading `v` stripped for display. null when the image declares none. */
@@ -480,10 +491,10 @@ export async function checkImageUpdateWithMeta(
 
   let tags: string[];
   let sameAsLatest: string[];
-  let complete: boolean;
+  let ending: TagListEnding;
   try {
     const options = beforeUpdate ? { maxPages: TAG_LIST_MAX_PAGES_BEFORE_UPDATE } : {};
-    ({ tags, sameAsLatest, complete } = await listRegistryTags(ref.registry, ref.repo, options));
+    ({ tags, sameAsLatest, ending } = await listRegistryTags(ref.registry, ref.repo, options));
   } catch (err) {
     return { summary: failedSummary(base, err), etag: null, digest: null };
   }
@@ -515,7 +526,7 @@ export async function checkImageUpdateWithMeta(
   const mayBeInstalled = updateAvailable && versionSource === 'tag' && imageDigest !== null;
   // A tag missing from the list may still exist, because Docker Hub's list leaves out old tags. The registry knows.
   let remoteDigest: string | null = null;
-  if (!ref.digest && (mayBeInstalled || !complete || !tags.includes(ref.tag))) {
+  if (!ref.digest && (mayBeInstalled || ending !== 'end' || !tags.includes(ref.tag))) {
     try {
       remoteDigest = (await checkRemoteManifest(ref.registry, ref.repo, ref.tag)).digest;
     } catch (err) {
@@ -523,9 +534,9 @@ export async function checkImageUpdateWithMeta(
       console.error('[image-updates] could not compare ' + image + ' by digest:', err);
     }
   }
-  if (!complete) {
+  if (ending !== 'end') {
     const moved = remoteDigest !== null && imageDigest !== null ? remoteDigest !== imageDigest : null;
-    return { summary: { ...base, updateAvailable: moved, versionSource }, etag: null, digest: null, versionsUnknown: true };
+    return { summary: { ...base, updateAvailable: moved, versionSource }, etag: null, digest: null, versionsUnknown: ending };
   }
   if (mayBeInstalled && remoteDigest === imageDigest) updateAvailable = false;
 

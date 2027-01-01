@@ -15,7 +15,8 @@ export interface ImageUpdateSummary {
   /**
    * Newest registry tag that counts versions the way the running tag does (see
    * newestVersionLike), even when it falls outside the running tag's constraint
-   * (e.g. 3.0 while running :2). null when the registry has no such tag.
+   * (e.g. 3.0 while running :2). null when the registry has no such tag or
+   * its tag list could not be read to the end.
    */
   latestOverallTag: string | null;
   /**
