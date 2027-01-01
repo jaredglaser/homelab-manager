@@ -1,10 +1,13 @@
+import { cn } from '@/lib/utils/cn';
 import type { ContainerState } from '@/types/docker-inventory';
 
 interface Props {
   state: ContainerState;
+  /** On a phone under 400 px wide, only the dot is visible. */
+  compact?: boolean;
 }
 
-export default function ContainerStateChip({ state }: Readonly<Props>) {
+export default function ContainerStateChip({ state, compact = false }: Readonly<Props>) {
   return (
     <span
       className="inline-flex items-center gap-1.5 text-xs font-medium"
@@ -12,7 +15,7 @@ export default function ContainerStateChip({ state }: Readonly<Props>) {
       data-state={state}
     >
       <StateIndicator state={state} />
-      <span className="text-muted-foreground">{state}</span>
+      <span className={cn('text-muted-foreground', compact && 'max-[25rem]:sr-only')}>{state}</span>
     </span>
   );
 }

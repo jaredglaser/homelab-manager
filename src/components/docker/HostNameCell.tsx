@@ -28,7 +28,7 @@ const HostNameCell = memo(function HostNameCell({
       {row.isStale && (
         <WifiOff size={16} className="text-indicator-late shrink-0" />
       )}
-      <span className="font-bold">{row.hostName}</span>
+      <span className="font-bold truncate">{row.hostName}</span>
       {a.staleContainerCount > 0 && !row.isStale && (
         <Badge variant="warning">{`${a.staleContainerCount} stale`}</Badge>
       )}

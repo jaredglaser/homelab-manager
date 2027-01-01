@@ -66,11 +66,11 @@ interface StatusItemProps {
 
 function StatusItem({ label, value }: StatusItemProps) {
   return (
-    <div className="flex items-baseline gap-1 shrink-0">
+    <div className="flex items-baseline gap-1 shrink-0 max-w-full">
       <span className="text-xs font-medium text-muted-foreground">
         {label}
       </span>
-      <span className="font-mono text-xs tabular-nums text-foreground">
+      <span className="min-w-0 wrap-anywhere font-mono text-xs tabular-nums text-foreground">
         {value}
       </span>
     </div>
@@ -88,7 +88,7 @@ function ActionStripButton({ icon, label, onClick }: ActionStripButtonProps) {
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 px-2 h-[28px] rounded text-xs font-medium text-muted-foreground border border-border bg-transparent transition-colors cursor-pointer"
+      className="inline-flex items-center justify-center gap-1 px-2 h-[28px] max-sm:h-9 max-sm:flex-1 rounded text-xs font-medium text-muted-foreground border border-border bg-transparent transition-colors cursor-pointer"
     >
       {icon}
       {label}
@@ -141,7 +141,7 @@ function StatusStrip({
 
       <StatusItem label="ID" value={shortId} />
 
-      <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1">
+      <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1 max-sm:flex-wrap max-sm:gap-y-2">
         <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
         <div className="w-px h-4 mx-1 shrink-0 bg-border" />
@@ -151,35 +151,37 @@ function StatusStrip({
           variant="ghost"
           size="sm"
           onClick={onIconClick}
-          className="h-[28px] gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
+          className="h-[28px] max-sm:h-9 gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
         >
           <Image size={12} />
           Icon
         </Button>
 
-        <div className="w-px h-4 mx-1 shrink-0 bg-border" />
+        <div className="w-px h-4 mx-1 shrink-0 bg-border max-sm:hidden" />
 
-        <ActionStripButton
-          icon={<ScrollText size={12} />}
-          label="Logs"
-          onClick={() => onAction('logs')}
-        />
-        <Button
-          requires="write"
-          variant="ghost"
-          size="sm"
-          disabled={!isRunning}
-          onClick={() => onAction('terminal')}
-          className="h-[28px] gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
-        >
-          <Terminal size={12} />
-          Terminal
-        </Button>
-        <ActionStripButton
-          icon={<History size={12} />}
-          label="History"
-          onClick={() => onAction('history')}
-        />
+        <div className="flex items-center gap-1 max-sm:basis-full">
+          <ActionStripButton
+            icon={<ScrollText size={12} />}
+            label="Logs"
+            onClick={() => onAction('logs')}
+          />
+          <Button
+            requires="write"
+            variant="ghost"
+            size="sm"
+            disabled={!isRunning}
+            onClick={() => onAction('terminal')}
+            className="h-[28px] max-sm:h-9 max-sm:flex-1 gap-1 rounded px-2 text-xs font-medium normal-case tracking-normal text-muted-foreground border border-border bg-transparent hover:bg-transparent"
+          >
+            <Terminal size={12} />
+            Terminal
+          </Button>
+          <ActionStripButton
+            icon={<History size={12} />}
+            label="History"
+            onClick={() => onAction('history')}
+          />
+        </div>
       </div>
     </div>
   );
