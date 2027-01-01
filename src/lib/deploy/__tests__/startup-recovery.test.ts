@@ -16,7 +16,6 @@ function createRepo(overrides: Partial<StartupRecoveryRepo> = {}): StartupRecove
   };
 }
 
-const STARTED_AT = new Date('2026-01-01T00:00:00Z');
 
 describe('performStartupRecovery', () => {
   let timers: TimerMock;
@@ -33,10 +32,10 @@ describe('performStartupRecovery', () => {
   it('only looks at deploys from before the start, and notifies nobody when there are none', async () => {
     const repo = createRepo();
 
-    await performStartupRecovery(repo, STARTED_AT);
+    await performStartupRecovery(repo);
 
     expect(repo.recoverStuckDeploys).toHaveBeenCalledTimes(1);
-    expect(repo.recoverStuckDeploys).toHaveBeenCalledWith(STARTUP_RECOVERY_MESSAGE, STARTED_AT);
+    expect(repo.recoverStuckDeploys).toHaveBeenCalledWith(STARTUP_RECOVERY_MESSAGE, expect.any(Number));
     expect(repo.notifyStackChange).not.toHaveBeenCalled();
   });
 
@@ -46,7 +45,7 @@ describe('performStartupRecovery', () => {
       recoverStuckDeploys: recoverStuckDeploys as unknown as StartupRecoveryRepo['recoverStuckDeploys'],
     });
 
-    await performStartupRecovery(repo, STARTED_AT);
+    await performStartupRecovery(repo);
 
     const [msg] = recoverStuckDeploys.mock.calls[0] as [string];
     expect(msg).toContain('server restarted');
@@ -64,7 +63,7 @@ describe('performStartupRecovery', () => {
       notifyStackChange: notifyStackChange as unknown as StartupRecoveryRepo['notifyStackChange'],
     });
 
-    await performStartupRecovery(repo, STARTED_AT);
+    await performStartupRecovery(repo);
 
     expect(notifyStackChange).toHaveBeenCalledTimes(2);
     expect(notifyStackChange.mock.calls[0]).toEqual([
@@ -93,7 +92,7 @@ describe('performStartupRecovery', () => {
     });
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, STARTED_AT);
+    await performStartupRecovery(repo);
 
     expect(notifyStackChange).toHaveBeenCalledTimes(2);
     expect(notifyStackChange.mock.calls[1][0]).toBe('b');
@@ -107,7 +106,7 @@ describe('performStartupRecovery', () => {
     const repo = createRepo({ recoverStuckDeploys });
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, STARTED_AT, {
+    await performStartupRecovery(repo, {
       manifestReader: { listStackNames: () => Promise.resolve(new Set<string>()) },
       stackRepoWriter: { removeStackFromManifest: () => Promise.resolve({ commitSha: 'x' }) },
     });
@@ -131,7 +130,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set(['orphan-1', 'orphan-2'])),
       };
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -154,7 +153,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set<string>()), // empty: ghost isn't there
       };
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -168,7 +167,7 @@ describe('performStartupRecovery', () => {
       const repo = createRepo({ findSucceededPostSuccessDeploys: () => Promise.resolve([removal]) });
       const removeStackFromManifest = mock(() => Promise.resolve({ commitSha: 'x' }));
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader: { listStackNames: () => Promise.resolve(new Set(['plex'])) },
         stackRepoWriter: { removeStackFromManifest },
       });
@@ -192,7 +191,7 @@ describe('performStartupRecovery', () => {
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -215,7 +214,7 @@ describe('performStartupRecovery', () => {
         listStackNames: mock().mockResolvedValue(new Set(['dup'])),
       };
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -232,7 +231,7 @@ describe('performStartupRecovery', () => {
         findSucceededPostSuccessDeploys: findSucceededPostSuccessDeploys as unknown as StartupRecoveryRepo['findSucceededPostSuccessDeploys'],
       });
 
-      await performStartupRecovery(repo, STARTED_AT);
+      await performStartupRecovery(repo);
 
       expect(findSucceededPostSuccessDeploys).not.toHaveBeenCalled();
     });
@@ -246,7 +245,7 @@ describe('performStartupRecovery', () => {
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: (async () => ({ commitSha: 'x' })) },
       });
@@ -266,7 +265,7 @@ describe('performStartupRecovery', () => {
       };
       const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-      await performStartupRecovery(repo, STARTED_AT, {
+      await performStartupRecovery(repo, {
         manifestReader,
         stackRepoWriter: { removeStackFromManifest: removeStackFromManifest as unknown as (s: string) => Promise<{ commitSha: string }> },
       });
@@ -288,7 +287,7 @@ describe('performStartupRecovery', () => {
     });
     const errSpy = spyOn(console, 'error').mockImplementation(() => {});
 
-    await performStartupRecovery(repo, STARTED_AT, { signal: controller.signal });
+    await performStartupRecovery(repo, { signal: controller.signal });
 
     // fn ran once; abortableSleep rejected synchronously on the already-aborted signal.
     expect(recoverStuckDeploys).toHaveBeenCalledTimes(1);

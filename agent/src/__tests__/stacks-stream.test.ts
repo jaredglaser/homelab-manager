@@ -672,8 +672,8 @@ describe('SSE mode', () => {
     };
     const response = await handleStackDeploy(post('deploy', { ...validBody('deploy'), forceRecreate: true }, STREAM), DIR, spawn as unknown as SpawnArg, new ComposeRunRegistry());
     const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
-    expect(cmds).toHaveLength(1);
-    expect(cmds[0]).toContain('pull');
+    expect(cmds).toHaveLength(2);
+    expect(cmds[1]).toContain('pull');
     expect(frames.slice(-2).map((f) => f.data)).toMatchObject([
       { stream: 'stderr', text: 'manifest unknown' },
       { status: 'failed', exitCode: 1, failedPhase: 'pull' },

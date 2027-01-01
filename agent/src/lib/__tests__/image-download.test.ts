@@ -218,16 +218,20 @@ describe('a broken connection', () => {
 });
 
 describe('a download whose layers Docker hides', () => {
-  test('is started again every two minutes, however long it takes', async () => {
+  test('is started again, each time after twice as long, and is given up after about an hour', async () => {
     const { tries, log, done } = start();
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 5; i++) {
       tries[i].hidden();
-      await wait(STANDSTILL_MS + 5_000);
+      await wait(STANDSTILL_MS * 2 ** i - 10_000);
+      expect(tries[i].aborted()).toBe(false);
+      await wait(15_000);
+      expect(tries[i].aborted()).toBe(true);
     }
-    tries[40].end(0);
-    expect(await done).toMatchObject({ exitCode: 0 });
+    expect(await done).toMatchObject({ exitCode: 130 });
+    expect(tries).toHaveLength(5);
+    expect(log.at(-1)).toBe(STUCK);
     expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual([
-      'stdout: Docker shows no progress for this download. It is started again every 2 minutes and goes on where it was.',
+      'stdout: Docker shows no progress for this download. In case it is stuck, it is started again after 2, 4, 8 and 16 minutes, and ended 32 minutes after that.',
     ]);
   });
 

@@ -33,12 +33,11 @@ export const STARTUP_RECOVERY_MESSAGE =
  */
 export async function performStartupRecovery(
   repo: StartupRecoveryRepo,
-  processStartedAt: Date,
   options: StartupRecoveryOptions = {},
 ): Promise<void> {
   try {
     const recovered = await retry(
-      () => repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE, processStartedAt),
+      () => repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE, process.uptime()),
       {
         maxAttempts: Infinity,
         isRetryable: () => true,

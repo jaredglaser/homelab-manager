@@ -28,10 +28,11 @@ export interface UpdateReads {
   images?: Partial<Record<string, object>>;
 }
 
-/** Answers the check for containers that never started, and with `download` the download before a deploy. Every other command goes on to `spawn`. */
+/** Answers the check for containers that never started, and with `download` the reads and the download before a deploy. Every other command goes on to `spawn`. */
 export function withStartChecks<T extends { cmd: string[] }>(spawn: (opts: T) => unknown, { download = false } = {}) {
   return (opts: T): unknown => {
     if (opts.cmd.includes('ps')) return finishedProcess();
+    if (download && opts.cmd.includes('--format')) return finishedProcess({ stdout: ['{}'] });
     if (download && opts.cmd.includes('--policy')) return finishedProcess();
     return spawn(opts);
   };

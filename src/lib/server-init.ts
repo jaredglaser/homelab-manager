@@ -39,7 +39,7 @@ async function startDeployRecovery(): Promise<void> {
     },
   };
 
-  await performStartupRecovery(repo, new Date(performance.timeOrigin), {
+  await performStartupRecovery(repo, {
     manifestReader,
     stackRepoWriter: createStackRepoWriter(),
   });

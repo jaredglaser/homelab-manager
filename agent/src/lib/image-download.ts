@@ -5,6 +5,9 @@ import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from './compose-run';
 export const STANDSTILL_MS = 120_000;
 const CHECK_EVERY_MS = 5_000;
 
+/** The longest time without progress while Docker hides it: 2, 4, 8, 16 and 32 minutes, about an hour in all. */
+const MAX_HIDDEN_STANDSTILL_MS = 16 * STANDSTILL_MS;
+
 /** Broken connections in a row that did not get the download any further. */
 const MAX_BROKEN_IN_VAIN = 10;
 
@@ -26,13 +29,19 @@ class Download {
   waitsForTurn = false;
   private excusedAt = 0;
 
+  constructor(private readonly hiddenLimitMs: number) {}
+
   /** Returns true once the download has stood still for too long. */
   check(now: number): boolean {
     const waiting = this.progress.waitingForData();
     this.waitsForTurn = waiting?.started === false && [...running].some((other) => other !== this && this.mayBlockThis(other, now));
     if (!waiting || this.waitsForTurn) this.excusedAt = now;
-    else if (now - Math.max(this.progress.movedAt, this.excusedAt) >= STANDSTILL_MS) this.stuckImage ??= waiting.image;
+    else if (now - Math.max(this.progress.movedAt, this.excusedAt) >= this.limitMs()) this.stuckImage ??= waiting.image;
     return this.stuckImage !== null;
+  }
+
+  private limitMs(): number {
+    return this.progress.hidesLayers() ? this.hiddenLimitMs : STANDSTILL_MS;
   }
 
   private mayBlockThis(other: Download, now: number): boolean {
@@ -50,15 +59,16 @@ function stuckMessage(image: string): string {
  * ones before it, and up to ten broken connections in a row that may have got data. A try that was still waiting for its
  * turn is also repeated, because the socket proxy cuts a connection that stays silent for ten minutes.
  *
- * While Docker hides the layers, nobody can tell a frozen download from one that moves, so such a try is never the reason
- * to give up. Starting it again fixes a frozen one and costs nothing otherwise, because Docker goes on where it was.
+ * While Docker hides the layers, nobody can tell a frozen download from one that moves. Starting it again fixes a frozen
+ * one. Some registries cannot continue a layer in the middle, so a try that is ended loses what it got. Each try therefore
+ * gets twice the time of the one before, and the download is given up after about an hour.
  */
 export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Promise<ProcessOutcome> {
   let brokenInVain = 0;
-  let saidHidden = false;
+  let hiddenLimitMs = STANDSTILL_MS;
   const reached = new Map<string, number>();
   for (let attempt = 1; ; attempt++) {
-    const download = new Download();
+    const download = new Download(hiddenLimitMs);
     const { progress } = download;
     const stop = new AbortController();
     const watch = setInterval(() => {
@@ -79,9 +89,9 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
     const hidden = progress.hidesLayers();
     const gotData = progress.gotFurther(new Map());
     const further = progress.gotFurther(reached);
-    if (stuck !== null && hidden && !further) {
-      if (!saidHidden) io.log('Docker shows no progress for this download. It is started again every 2 minutes and goes on where it was.');
-      saidHidden = true;
+    if (stuck !== null && hidden && !further && hiddenLimitMs < MAX_HIDDEN_STANDSTILL_MS) {
+      if (hiddenLimitMs === STANDSTILL_MS) io.log('Docker shows no progress for this download. In case it is stuck, it is started again after 2, 4, 8 and 16 minutes, and ended 32 minutes after that.');
+      hiddenLimitMs *= 2;
       brokenInVain = 0;
       continue;
     }

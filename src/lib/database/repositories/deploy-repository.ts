@@ -397,17 +397,18 @@ export class DeployRepository {
   }
 
   /**
-   * Fails every pending or in_progress deploy that began before `processStartedAt`, overwriting its `logs` with
-   * `logMessage`. Safe only while a single web server uses the database. Returns the recovered rows.
+   * Fails every pending or in_progress deploy that this process did not start, overwriting its `logs` with `logMessage`.
+   * Safe only while a single web server uses the database. Returns the recovered rows. The process is `uptimeSeconds` old.
+   * A deploy from the future is an old one too: a computer without a clock battery can start with an earlier time.
    */
-  async recoverStuckDeploys(logMessage: string, processStartedAt: Date): Promise<StuckDeployRow[]> {
+  async recoverStuckDeploys(logMessage: string, uptimeSeconds: number): Promise<StuckDeployRow[]> {
     const result = await this.pool.query<StuckDeployQueryRow>(
       `UPDATE deploy_history
        SET status = 'failed', logs = $1
        WHERE status IN ('pending', 'in_progress')
-         AND COALESCE(started_at, created_at) < $2
+         AND (COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2) OR COALESCE(started_at, created_at) > NOW())
        RETURNING id, stack, host, action, trigger`,
-      [logMessage, processStartedAt],
+      [logMessage, uptimeSeconds],
     );
     return result.rows.flatMap(toStuckDeployRow);
   }

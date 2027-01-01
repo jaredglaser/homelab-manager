@@ -16,7 +16,7 @@ import { zAgentRouteErrorBody, zAgentStackComposeResponse, zAgentStackInventoryR
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, existsSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { withUpdateReads } from '../lib/test/fake-process';
+import { finishedProcess, withStartChecks, withUpdateReads } from '../lib/test/fake-process';
 import { readContractBody } from '../lib/test/read-contract-body';
 
 beforeAll(() => {
@@ -113,10 +113,11 @@ describe('handleStackDeploy', () => {
 
     const inStack = { cwd: join(TEST_STACKS_DIR, 'plex'), env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'plex' }) };
     const compose = ['docker', 'compose', '--progress', 'json', '-f', composePath];
-    expect(mockSpawn).toHaveBeenCalledTimes(3);
-    expect(mockSpawn).toHaveBeenNthCalledWith(1, expect.objectContaining({ cmd: [...compose, 'pull', '--ignore-buildable', '--policy', 'missing'], ...inStack }));
-    expect(mockSpawn).toHaveBeenNthCalledWith(2, expect.objectContaining({ cmd: [...compose, 'up', '-d', '--remove-orphans'], ...inStack }));
-    expect(mockSpawn).toHaveBeenNthCalledWith(3, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--quiet'], ...inStack }));
+    expect(mockSpawn).toHaveBeenCalledTimes(4);
+    expect(mockSpawn).toHaveBeenNthCalledWith(1, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'config', '--format', 'json'], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(2, expect.objectContaining({ cmd: [...compose, 'pull', '--ignore-buildable', '--policy', 'missing'], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(3, expect.objectContaining({ cmd: [...compose, 'up', '-d', '--remove-orphans'], ...inStack }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(4, expect.objectContaining({ cmd: ['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet'], ...inStack }));
   });
 
   test('tightens permissions on pre-existing files when overwriting', async () => {
@@ -182,6 +183,44 @@ describe('handleStackDeploy', () => {
     const response = await handleStackDeploy(request, TEST_STACKS_DIR, mockSpawn as any);
     expect(response.status).toBe(500);
     expect((await readContractBody(response, zAgentStackResponse)).status).toBe('failed');
+  });
+});
+
+describe('handleStackDeploy: pull policies', () => {
+  const plain = { image: 'nginx' };
+  const always = { image: 'nginx', pull_policy: 'always' };
+  const never = { image: 'mine', pull_policy: 'never' };
+  const MISSING = ['--policy', 'missing'];
+
+  async function pullsOf(config: string, pullExit = 0) {
+    const commands: string[][] = [];
+    const spawn = withStartChecks((options: { cmd: string[] }) => {
+      if (options.cmd.includes('config')) return finishedProcess({ stdout: [config] });
+      commands.push(options.cmd);
+      return finishedProcess({ exitCode: options.cmd.includes('pull') ? pullExit : 0 });
+    });
+    const request = new Request('http://localhost/stacks/deploy', { method: 'POST', body: JSON.stringify({ stack: 'plex', composeContent: 'services: {}' }) });
+    await handleStackDeploy(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
+    return commands.map((cmd) => (cmd.includes('pull') ? cmd.slice(cmd.indexOf('--ignore-buildable') + 1) : ['up']));
+  }
+
+  test.each([
+    ['no policy', { web: plain }, [MISSING, ['up']]],
+    ['a policy for one service', { web: plain, app: always, db: never }, [[...MISSING, '--', 'web'], ['--', 'app', 'db'], ['up']]],
+    ['a policy for every service', { app: always }, [['--', 'app'], ['up']]],
+  ])('%s', async (_name, services, expected) => {
+    expect(await pullsOf(JSON.stringify({ services }))).toEqual(expected);
+  });
+
+  test('downloads missing images when the policies cannot be read', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await pullsOf('not json')).toEqual([MISSING, ['up']]);
+    expect(errorSpy.mock.calls.flat().join()).toContain('Failed to read the pull policies of plex');
+    errorSpy.mockRestore();
+  });
+
+  test('a failed download ends the deploy before the next one', async () => {
+    expect(await pullsOf(JSON.stringify({ services: { web: plain, app: always } }), 1)).toEqual([[...MISSING, '--', 'web']]);
   });
 });
 
@@ -837,8 +876,8 @@ describe("a variable named like one of the agent's own", () => {
   const control = { stack: 'plex', scope: 'stack' };
 
   test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
-    ['deploy', 3, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
-    ['deploy with force recreate', 5, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['deploy', 4, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 6, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
     ['update', 4, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
     ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
     ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
@@ -1740,7 +1779,7 @@ describe('handleStackDeploy: force recreate', () => {
       body: JSON.stringify({ stack: 'myapp', composeContent: 'services: {}', forceRecreate: true }),
     });
     await handleStackDeploy(request, TEST_STACKS_DIR, spawn as unknown as SpawnFn);
-    expect(commands.find((cmd) => cmd.includes('config'))?.slice(-3)).toEqual(['--project-directory', join(TEST_STACKS_DIR, 'myapp'), 'config']);
+    expect(commands.find((cmd) => cmd.at(-1) === 'config')?.slice(-3)).toEqual(['--project-directory', join(TEST_STACKS_DIR, 'myapp'), 'config']);
   });
 
   test('uses resolved container names from docker compose config when force recreating', async () => {

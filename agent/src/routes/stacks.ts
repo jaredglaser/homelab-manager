@@ -395,7 +395,7 @@ function composeResultToResponse(result: SpawnResult, timeoutMs: number = COMPOS
 
 function logPrepareFailure(
   io: ComposeFlowIO,
-  step: 'forceRecreate' | 'update' | 'up',
+  step: 'deploy' | 'forceRecreate' | 'update' | 'up',
   stack: string,
   what: string,
   result: SpawnResult,
@@ -458,9 +458,23 @@ function succeeded(outcome: ComposeFlowOutcome): boolean {
   return outcome.kind === 'finished' && outcome.result.exitCode === 0 && !outcome.result.timedOut && !outcome.result.readError;
 }
 
-function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, options: string[]): Promise<ComposeFlowOutcome> {
-  const pull = inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--ignore-buildable', ...options]);
-  return execPhase(io, stack, 'pull', 'docker compose pull', () => downloadImages(io, pull));
+/** The options of each `docker compose pull` to run, one after the other. */
+type Pulls = [string[], ...string[][]];
+
+function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, pulls: Pulls): Promise<ComposeFlowOutcome> {
+  const pull = (options: string[]) =>
+    downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--ignore-buildable', ...options]));
+  return execPhase(io, stack, 'pull', 'docker compose pull', async () => {
+    const [first, ...others] = pulls;
+    let outcome = await pull(first);
+    for (const options of others) {
+      if (outcome.exitCode !== 0 || outcome.readError) return outcome;
+      const { outputIncomplete } = outcome;
+      outcome = await pull(options);
+      outcome.outputIncomplete ||= outputIncomplete;
+    }
+    return outcome;
+  });
 }
 
 /** Starts the stack. It has no time limit, because a container can take any time to stop or to become healthy. */
@@ -487,16 +501,46 @@ async function downloadThenStart(pull: Promise<ComposeFlowOutcome>, start: () =>
   return started;
 }
 
-/** When a deploy is cut off while it replaces a container, the next `up` succeeds but leaves the new container unstarted. Only the `up` after that starts it. */
+/**
+ * When a deploy is cut off while it replaces a container, the next `up` succeeds but leaves the new container unstarted.
+ * Only the `up` after that starts it. `--orphans=false` leaves out the services of a profile that is off.
+ */
 async function hasUnstartedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<boolean> {
   const what = 'docker compose ps';
   try {
-    const result = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--quiet']), PREPARE_TIMEOUT_MS);
+    const result = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet']), PREPARE_TIMEOUT_MS);
     logPrepareFailure(io, 'up', stack, what, result, PREPARE_TIMEOUT_MS, console.error);
     return result.exitCode === 0 && result.stdout.trim() !== '';
   } catch (error) {
     console.error(`[up] Failed to run ${what} for ${stack}:`, describeError(error));
     return false;
+  }
+}
+
+const zComposeConfig = z.object({
+  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional(), pull_policy: z.string().optional() })).default({}),
+});
+
+/**
+ * The pulls that download what `up` would download, each with its options. `--policy missing` is for services without a
+ * `pull_policy`, which `pull` would otherwise check for a newer image. It would overrule `always`, `daily` and `never`,
+ * so those get a pull of their own, in which Compose follows the policy.
+ */
+async function planDeployPulls(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<Pulls> {
+  const everything: Pulls = [['--policy', 'missing']];
+  try {
+    const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json']), PREPARE_TIMEOUT_MS);
+    logPrepareFailure(io, 'deploy', stack, 'docker compose config', config, PREPARE_TIMEOUT_MS, console.error);
+    if (config.exitCode !== 0) return everything;
+    const services = Object.entries(zComposeConfig.parse(JSON.parse(config.stdout)).services);
+    const own = services.filter(([, { pull_policy }]) => pull_policy !== undefined).map(([name]) => name);
+    if (own.length === 0) return everything;
+    const other = services.filter(([, { pull_policy }]) => pull_policy === undefined).map(([name]) => name);
+    return other.length > 0 ? [['--policy', 'missing', '--', ...other], ['--', ...own]] : [['--', ...own]];
+  } catch {
+    // The error is left out because it can quote the config, which holds resolved secrets.
+    console.error(`[deploy] Failed to read the pull policies of ${stack}, so only missing images are downloaded`);
+    return everything;
   }
 }
 
@@ -536,18 +580,15 @@ export async function handleStackDeploy(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const pull = pullPhase(io, parsed.stack, composePath, inStack, ['--policy', 'missing']);
-    return await downloadThenStart(pull, async () => {
+    const start = async () => {
       if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
       return await upPhase(io, parsed.stack, composePath, inStack, parsed.forceRecreate ? ['--force-recreate'] : []);
-    });
+    };
+    const pulls = await planDeployPulls(io, parsed.stack, composePath, inStack);
+    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, pulls), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
-
-const zComposeConfig = z.object({
-  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional() })).default({}),
-});
 
 interface PullPlan {
   /** Null pulls every service. An empty list must run no pull at all, since Compose pulls everything when no service is named. */
@@ -612,7 +653,7 @@ export async function handleStackUpdate(
 
     const start = () => upPhase(io, parsed.stack, composePath, inStack);
     if (plan.services?.length === 0) return await start();
-    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, plan.services ? ['--', ...plan.services] : []), start);
+    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, [plan.services ? ['--', ...plan.services] : []]), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'update', stack: parsed.stack }, flow);
 }
