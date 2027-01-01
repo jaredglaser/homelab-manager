@@ -34,6 +34,7 @@ const getClient = mock(() => Promise.resolve({ getPool: () => ({ query }) }));
 getClient.mockImplementationOnce(() => Promise.reject(new Error('connect ECONNREFUSED')));
 const settingProblems = mock((): string[] => []);
 settingProblems.mockImplementationOnce(() => ['MASTER_KEY_FILE cannot be read.']);
+let brokenChecks: Error | undefined;
 const stopImageUpdateChecks = mock(() => undefined);
 
 await mock.module('@/lib/clients/database-client', () => ({ databaseConnectionManager: { getClient, closeAll: () => Promise.resolve() } }));
@@ -43,10 +44,11 @@ await mock.module('@/lib/config/setting-problems', () => ({ settingProblems }));
 await mock.module('@/lib/git/git-token-auth', () => ({ backfillGitTokenHashes: () => run('Git token hash backfill') }));
 mockModule<typeof StacksRepository>('@/lib/git/stacks-repository', (real) => ({ ...real, finishInterruptedPush: () => run('Finishing an interrupted push') }));
 await mock.module('@/lib/deploy/waiting-deploys', () => ({ resumeWaitingDeploys: () => run(RESUMED) }));
-const createImageUpdateChecks = mock(() => undefined);
 await mock.module('@/lib/image-updates/update-refresher', () => ({
   ImageUpdateRefresher: class {
-    constructor() { createImageUpdateChecks(); }
+    constructor() {
+      if (brokenChecks) throw brokenChecks;
+    }
     start = () => run('Starting the image update checks');
     stop = stopImageUpdateChecks;
   },
@@ -109,14 +111,13 @@ describe('background services plugin', () => {
 
   it('keeps the web server running when the background work cannot start at all', async () => {
     const { initServer } = await import('@/lib/server-init');
-    const failure = new Error('checks broke');
-    createImageUpdateChecks.mockImplementationOnce(() => { throw failure; });
+    brokenChecks = new Error('no interval');
     const reported = Promise.withResolvers<unknown[]>();
     logged.mockImplementationOnce((...args: unknown[]) => reported.resolve(args));
     globalThis.backgroundServicesStarted = undefined;
 
     initServer();
 
-    expect(await reported.promise).toEqual(['[Server] Background work could not start:', failure]);
+    expect(await reported.promise).toEqual(['[Server] Background work could not start:', brokenChecks]);
   });
 });

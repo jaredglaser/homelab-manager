@@ -1039,11 +1039,6 @@
       "count": 1
     }
   },
-  "src/components/stacks/__tests__/stack-drift-notice.test.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
   "src/components/stacks/__tests__/StackEditorForm-deploy-guard.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 3
@@ -1089,6 +1084,11 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
+    }
+  },
+  "src/components/stacks/__tests__/stack-drift-notice.test.tsx": {
+    "@typescript-eslint/consistent-type-imports": {
+      "count": 1
     }
   },
   "src/components/ui/__tests__/date-time-picker.test.tsx": {
