@@ -1039,7 +1039,7 @@
       "count": 1
     }
   },
-  "src/components/stacks/__tests__/StackDriftWarning.test.tsx": {
+  "src/components/stacks/__tests__/stack-drift-notice.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     }
@@ -1517,11 +1517,6 @@
   },
   "src/hooks/useMediaQuery.ts": {
     "@typescript-eslint/no-empty-function": {
-      "count": 1
-    }
-  },
-  "src/hooks/useStackStatus.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
@@ -2159,9 +2154,6 @@
     }
   },
   "src/lib/deploy/__tests__/startup-recovery.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 5
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
     }

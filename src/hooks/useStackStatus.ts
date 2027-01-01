@@ -5,12 +5,6 @@ import { useToast } from '@/hooks/toastAtom';
 import { deployToastGate, formatDeployOutcome } from '@/lib/stacks/deploy-outcome-toast';
 import type { StackStatusEntry } from '@/types/stacks';
 
-type DeployChangedMessage = Extract<StackStatusWireMessage, { type: 'deploy_changed' }>;
-
-function isDeployChanged(data: StackStatusWireMessage): data is DeployChangedMessage {
-  return !Array.isArray(data) && 'type' in data && data.type === 'deploy_changed';
-}
-
 function shallowEqualContainers(
   prev: StackStatusEntry | undefined,
   next: StackStatusEntry,
@@ -29,14 +23,13 @@ function shallowEqualContainers(
 
 /**
  * Entry arrays merge into the map keyed by host/stack (an unchanged entry keeps the
- * previous Map reference). A deploy_changed frame carries no entry data and leaves the
- * map untouched.
+ * previous Map reference). The other messages carry no entry data and leave the map untouched.
  */
 export function foldStackStatus(
   prev: Map<string, StackStatusEntry>,
   data: StackStatusWireMessage,
 ): Map<string, StackStatusEntry> {
-  if (isDeployChanged(data)) return prev;
+  if (!Array.isArray(data)) return prev;
   let changed = false;
   const next = new Map(prev);
   for (const e of data) {
@@ -56,9 +49,9 @@ export function useStackStatus() {
   const { showToast } = useToast();
 
   const handleDeployChanged = useCallback((data: StackStatusWireMessage) => {
-    if (!isDeployChanged(data)) return;
+    if (Array.isArray(data)) return;
     setDeployVersion((v) => v + 1);
-    if (data.outcome !== undefined) {
+    if (data.type === 'deploy_changed' && data.outcome !== undefined) {
       const outcome = formatDeployOutcome({ host: data.host, stack: data.stack, ...data.outcome });
       // Gate only when there is a toast to show; a non-terminal frame must not
       // consume the deployId's one-shot gate and suppress the later terminal toast.
