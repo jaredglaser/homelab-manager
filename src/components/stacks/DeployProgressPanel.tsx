@@ -32,6 +32,16 @@ function imageBarColor(image: ComposeImageProgress, still: boolean): string {
   return still ? 'bg-warning' : 'bg-primary';
 }
 
+function placeInList({ state, bytes }: ComposeImageProgress): number {
+  if (state === 'downloaded') return 2;
+  return state === 'waiting' && bytes === 0 ? 1 : 0;
+}
+
+/** On a phone, a long list of waiting and finished images would push the running ones out of view. */
+function runningFirst(images: ComposeImageProgress[]): ComposeImageProgress[] {
+  return [...images].sort((a, b) => placeInList(a) - placeInList(b));
+}
+
 function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
   const still = stillText(image);
   return (
@@ -40,12 +50,14 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
         <code className="font-mono text-xs wrap-anywhere">{image.name}</code>
         <span className="text-xs tabular-nums text-muted-foreground">{imageProgressText(image)}</span>
       </div>
-      <Progress
-        value={Math.round(image.fraction * 100)}
-        aria-label={image.name}
-        className="bg-border"
-        indicatorClassName={cn('duration-500 ease-linear', imageBarColor(image, still !== null))}
-      />
+      {image.state !== 'hidden' && (
+        <Progress
+          value={Math.round(image.fraction * 100)}
+          aria-label={image.name}
+          className="bg-border"
+          indicatorClassName={cn('duration-500 ease-linear', imageBarColor(image, still !== null))}
+        />
+      )}
       {still && <span className="text-xs text-warning">{still}</span>}
     </li>
   );
@@ -69,7 +81,7 @@ interface DeployProgressPanelProps {
 
 export default function DeployProgressPanel({ deployId, action, host }: Readonly<DeployProgressPanelProps>) {
   const progress = useDeployProgress(deployId);
-  const images = progress?.phase === 'pull' ? progress.images : [];
+  const images = progress?.phase === 'pull' ? runningFirst(progress.images) : [];
   const containers = progress?.phase === 'prepare' || progress?.phase === 'up' ? progress.containers : [];
   const lines = progress?.lines ?? [];
   return (

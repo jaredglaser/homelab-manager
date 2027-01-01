@@ -63,6 +63,14 @@ describe('a running deploy', () => {
     expect(screen.queryByText('db')).toBeNull();
   });
 
+  it('lists the running images first and the finished ones last, and shows no bar while Docker hides the progress', () => {
+    show(list(RUNNING));
+    const [running, finished] = PULLING.images;
+    send({ ...PULLING, images: [finished, { ...running, name: 'redis:8', state: 'waiting', bytes: 0 }, running, { ...running, name: 'nginx:1', state: 'hidden', bytes: 0, totalBytes: null, fraction: 0 }] });
+    expect(screen.getByText('nginx:1')).toBeDefined();
+    expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual([running.name, 'redis:8', finished.name]);
+  });
+
   it('counts on between two messages', () => {
     show(list(RUNNING));
     send(PULLING);
