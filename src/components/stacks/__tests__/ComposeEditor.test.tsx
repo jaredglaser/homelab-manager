@@ -218,7 +218,7 @@ describe('ComposeEditor component', () => {
   it('handleEditorMount stores the editor instance without error', async () => {
     await renderComposeEditor();
     expect(mockEditorOnMount).toBeDefined();
-    const fakeEditor = { getModel: () => null };
+    const fakeEditor = { onDidLayoutChange: () => ({ dispose: () => {} }) };
     expect(() => { mockEditorOnMount?.(fakeEditor); }).not.toThrow();
   });
 
