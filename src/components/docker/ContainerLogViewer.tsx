@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useState } from 'react';
 import type { Terminal as TerminalType } from '@xterm/xterm';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TerminalTouchScroll } from '@/components/docker/TerminalTouchScroll';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
 import { useContainerLogs } from '@/hooks/useContainerLogs';
 import { logViewerTracker } from '@/lib/docker/log-viewer-count';
@@ -95,9 +96,11 @@ function CustomVerticalScrollbar({ terminal }: { terminal: TerminalType | null }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   return (
@@ -108,7 +111,7 @@ function CustomVerticalScrollbar({ terminal }: { terminal: TerminalType | null }
       {thumb && (
         <div
           onPointerDown={handlePointerDown}
-          className="absolute right-0 w-2 rounded-sm pointer-events-auto cursor-pointer"
+          className="absolute right-0 w-2 rounded-sm pointer-events-auto cursor-pointer touch-none any-pointer-coarse:before:absolute any-pointer-coarse:before:-inset-y-2 any-pointer-coarse:before:-left-4 any-pointer-coarse:before:right-0"
           style={{
             top: thumb.top,
             height: thumb.height,
@@ -170,10 +173,12 @@ export default memo(function ContainerLogViewer({
   return (
     <div className="relative rounded-sm bg-chart-bg! h-full min-h-0 flex flex-col overflow-hidden">
       <div className="relative flex-1 min-h-0">
-        <div
-          ref={containerRef}
-          className={`xterm-log-viewer absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
-        />
+        <TerminalTouchScroll terminal={terminal}>
+          <div
+            ref={containerRef}
+            className={`xterm-log-viewer absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+          />
+        </TerminalTouchScroll>
         {!showSkeleton && <CustomVerticalScrollbar terminal={terminal} />}
       </div>
       {showSkeleton && (

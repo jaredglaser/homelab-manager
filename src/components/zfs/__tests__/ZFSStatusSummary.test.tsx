@@ -16,6 +16,7 @@ function makeRow(overrides: Partial<ZFSStatsRow> & Pick<ZFSStatsRow, 'host' | 'e
     read_bytes_per_sec: null,
     write_bytes_per_sec: null,
     utilization_percent: null,
+    state: 'ONLINE',
     ...overrides,
   };
 }

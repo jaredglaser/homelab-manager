@@ -18,6 +18,7 @@ You own exactly one PR, or you create it for a follow-up task. Make it satisfy i
 ## Hard rules
 - Never merge, close, approve, or convert to draft. Push only to your own head branch.
 - Never rewrite published history: no force push, no rebase of pushed commits, no amend. Bring the branch current by merging the base. The repo squash-merges.
+- When you open a PR, set the milestone your prompt names. Never move a PR to another milestone.
 - Use the GitHub tools for PRs, check runs, job logs, the title and body, and review threads.
 - Work only in the clone your prompt names, `/home/claude/work/pr-<N>`. If it does not exist, clone with `git clone --depth 200 --branch <head> https://github.com/jaredglaser/homelab-manager /home/claude/work/pr-<N>`. On a git proxy 429, back off 15 to 60 seconds, at most 6 times. Push with `git -c push.negotiate=true push origin HEAD:<head>`.
 - Use the pinned Bun. Check that `bun --version` matches `.bun-version` before the first install.
