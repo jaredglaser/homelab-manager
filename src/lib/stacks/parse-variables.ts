@@ -26,39 +26,24 @@ function valuesOf(mapping: unknown): unknown[] {
   return isMapping(mapping) ? Object.values(mapping) : [];
 }
 
-function parseDocuments(content: string): Record<string, unknown>[] {
-  try {
-    return loadAll(content.replaceAll(COMPOSE_TAG_REGEX, ''), { schema: COMPOSE_SCHEMA }).filter(isMapping);
-  } catch {
-    return [];
-  }
-}
-
-function secretsAndConfigs(compose: Record<string, unknown>): unknown[] {
-  return [...valuesOf(compose.secrets), ...valuesOf(compose.configs)];
-}
-
 /**
  * Names that Compose looks up without a `$`: the ones a service lists under `environment` without a value (`- NAME` or
  * `NAME:`), and `environment: NAME` of an entry under the top-level `secrets` or `configs`.
  */
 function parseListedNames(content: string): string[] {
-  return parseDocuments(content)
+  let documents: unknown[];
+  try {
+    documents = loadAll(content.replaceAll(COMPOSE_TAG_REGEX, ''), { schema: COMPOSE_SCHEMA });
+  } catch {
+    return [];
+  }
+  return documents
+    .filter(isMapping)
     .flatMap((compose) => [
       ...valuesOf(compose.services).flatMap((service) => (isMapping(service) ? namesWithoutValue(service.environment) : [])),
-      ...secretsAndConfigs(compose).flatMap(nameInEnvironment),
+      ...[...valuesOf(compose.secrets), ...valuesOf(compose.configs)].flatMap(nameInEnvironment),
     ])
     .filter((name) => VARIABLE_NAME_REGEX.test(name));
-}
-
-/**
- * Whether the top-level `secrets` or `configs` hold a value that Compose copies into the containers, from `environment`
- * or `content`. Compose does not notice when such a value changes: the container keeps running with the old one.
- */
-export function copiesValuesIntoContainers(content: string): boolean {
-  return parseDocuments(content)
-    .flatMap(secretsAndConfigs)
-    .some((definition) => isMapping(definition) && (typeof definition.environment === 'string' || typeof definition.content === 'string'));
 }
 
 /**

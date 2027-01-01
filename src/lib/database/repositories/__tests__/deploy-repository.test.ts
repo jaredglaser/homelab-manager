@@ -308,18 +308,6 @@ describe('DeployRepository', () => {
     expect(mock.queries[0].params).toEqual([42, 'sent']);
   });
 
-  it.each([
-    ['succeeded with the same env', [{ status: 'succeeded', env_hash: 'h1' }], true],
-    ['succeeded with another env', [{ status: 'succeeded', env_hash: 'h0' }], false],
-    ['failed', [{ status: 'failed', env_hash: 'h1' }], false],
-    ['does not exist', [], false],
-  ])('tells whether the containers have the values of an env when the deploy before %s', async (_what, rows, expected) => {
-    mock.pushResult(rows);
-    expect(await repo.lastDeployUsedEnv('plex', 'homeserver', 42, 'h1')).toBe(expected);
-    expect(mock.queries[0].sql).toContain('id != $3');
-    expect(mock.queries[0].params).toEqual(['plex', 'homeserver', 42]);
-  });
-
   it('reads the hashes of what was sent whatever the outcome, without those of an empty env', async () => {
     mock.pushResult([{ env_hash: 'h1' }, { env_hash: 'h2' }]);
     expect(await repo.getSentEnvHashes('plex', 'homeserver')).toEqual(['h1', 'h2']);

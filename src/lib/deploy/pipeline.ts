@@ -5,7 +5,7 @@ import type { HostRepository, ManagedHost } from '@/lib/database/repositories/ho
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
-import { copiesValuesIntoContainers, parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
+import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
 import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -508,15 +508,6 @@ export class DeployPipeline {
     return { envContent: env.content, envFileCheck: { sentHashes, hasValues: env.hasValues } };
   }
 
-  /**
-   * Compose leaves a running container alone when only the value of a secret or config changed, so the container would
-   * keep the old password after a deploy that succeeded. After a failed deploy it is unknown which value a container has.
-   */
-  private async needsRecreate(request: Exclude<DeployRequest, { action: 'teardown' }>, env: ResolvedEnv, deployId: number): Promise<boolean> {
-    if (!copiesValuesIntoContainers(request.composeContent)) return false;
-    return !(await this.deployRepo.lastDeployUsedEnv(request.stack, request.host, deployId, computeHash(env.content)));
-  }
-
   private async dispatch(
     host: ManagedHost,
     request: DeployRequest,
@@ -536,7 +527,7 @@ export class DeployPipeline {
             composeContent: request.composeContent,
             ...(await this.prepareEnv(request, env, deployId)),
             action: 'deploy',
-            forceRecreate: request.forceRecreate || (await this.needsRecreate(request, env, deployId)),
+            forceRecreate: request.forceRecreate,
           });
           break;
         case 'teardown':
@@ -547,7 +538,6 @@ export class DeployPipeline {
             stack: request.stack,
             composeContent: request.composeContent,
             ...(await this.prepareEnv(request, env, deployId)),
-            forceRecreate: await this.needsRecreate(request, env, deployId),
           });
           break;
         default: {
