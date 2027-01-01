@@ -63,7 +63,7 @@ jobs:
           if [ -n "$URL" ] && [ "$MINUTES_SINCE_MERGE" -lt $((30 * 24 * 60)) ]; then
             FIX="Open $URL and choose \"Re-run all jobs\"."
           else
-            FIX="No run can tag it any more, so do it by hand. Run \"git push origin $SHA:refs/tags/v$VERSION\", change the label of the PR from \"autorelease: pending\" to \"autorelease: tagged\", then run the workflow \"Release Please\"."
+            FIX="No run can tag it any more, so do it by hand. Run \"git fetch origin && git push origin $SHA:refs/tags/v$VERSION\", change the label of the PR from \"autorelease: pending\" to \"autorelease: tagged\", then run the workflow \"Release Please\"."
           fi
           echo "::error title=Release $VERSION is not finished::PR #$NUMBER was merged, but the release was not tagged completely. $FIX Until then no new release PR opens."
           exit 1
