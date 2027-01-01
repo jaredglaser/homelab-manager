@@ -51,10 +51,10 @@ export const IMAGE_BUILD_REFUSED =
 
 /** Why a stack is refused when the socket proxy would stop Docker from copying its secrets or configs into the containers. */
 export const COPY_REFUSED =
-  "The Docker socket proxy on this host doesn't allow copying secrets or configs into containers. Add ALLOW_ARCHIVE: 1 to socket-proxy in the agent's compose file, recreate it, then deploy again.";
+  "The Docker socket proxy on this host doesn't allow copying secrets or configs into containers. Add ALLOW_ARCHIVE: 1 under environment of socket-proxy in the agent's compose file on that host, run docker compose up -d there, then try again.";
 
 export function missingValuesMessage(names: string[]): string {
-  return `This stack needs a value for ${names.join(', ')}. Enter it on the Secrets tab, then deploy again.`;
+  return `This stack needs a value for ${names.join(', ')}. Enter it on the Secrets tab, then try again.`;
 }
 
 /**

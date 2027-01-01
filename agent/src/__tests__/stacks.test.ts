@@ -2233,8 +2233,8 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
   });
 
   test.each([
-    ['deploy', ['up -d --no-build --remove-orphans --force-recreate']],
-    ['update', ['pull --ignore-buildable', 'up -d --no-build --remove-orphans --force-recreate']],
+    ['deploy', ['up -d --no-build --remove-orphans --force-recreate web', 'up -d --no-build --remove-orphans']],
+    ['update', ['pull --ignore-buildable', 'up -d --no-build --remove-orphans --force-recreate web', 'up -d --no-build --remove-orphans']],
     ['start', ['up -d --no-build']],
   ] as const)('on %s with a changed value runs %j', async (action, cmds) => {
     expect(await run(action, ALLOWED)).toMatchObject({ body: { status: 'success' }, cmds });
