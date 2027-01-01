@@ -71,7 +71,7 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
           <Progress
             value={Math.round(image.fraction * 100)}
             aria-label={image.name}
-            className="w-12 bg-border sm:w-25"
+            className="w-12 bg-border max-[359px]:hidden sm:w-25"
             indicatorClassName={cn('duration-500 ease-linear', still ? 'bg-warning' : 'bg-primary')}
           />
           <span className="min-w-[15ch] text-right tabular-nums">{imageProgressText(image)}</span>
@@ -82,7 +82,7 @@ function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
           {imageProgressText(image)}
         </span>
       )}
-      {note && <span className={cn('max-sm:col-span-full', still && 'text-warning')}>{note}</span>}
+      {note && <span className={cn('max-md:col-span-full', still && 'text-warning')}>{note}</span>}
     </li>
   );
 }
