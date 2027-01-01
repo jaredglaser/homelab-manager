@@ -185,6 +185,22 @@ describe('handleCheckHostHealth', () => {
     );
   });
 
+  it('ends the setup of a pending host whose agent answers with a wrong clock', async () => {
+    const updateHealth = mock(() => Promise.resolve());
+    const deps = {
+      ...baseDeps({ updateHealth }),
+      checkHealth: mock(() => Promise.resolve({ healthy: false as const, reason: 'clock-wrong' as const, error: '30 seconds behind' })),
+    };
+
+    await handleCheckHostHealth(deps, { hostId: 1 });
+
+    expect(updateHealth).toHaveBeenCalledWith(
+      1,
+      { status: 'unhealthy', failure: { code: 'clock-wrong', detail: '30 seconds behind' } },
+      'http://192.168.1.10:9090',
+    );
+  });
+
   it('records an awaiting-enrollment probe as that cause', async () => {
     const updateHealth = mock(() => Promise.resolve());
     const deps = { ...baseDeps({ updateHealth, findById: mock(() => Promise.resolve(mockRow({ status: 'healthy' }))) }), checkHealth: mock(() => Promise.resolve({ healthy: false as const, reason: 'awaiting-enrollment' as const, error: 'plain HTTP' })) };
@@ -712,6 +728,24 @@ describe('handleRotateHostTls', () => {
       state: 'done',
       result: { ok: true, agentUrl: 'https://new:9090', enrolledOverPlainHttp: false, firstVerification: true },
     });
+  });
+
+  it('records the clock on the host at once when it stops the rotation, so the row does not say Online beside it', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const updateHealth = mock(() => Promise.resolve());
+      const { deps, tasks } = enrollmentDeps({
+        repo: { ...enrollmentRepo(verifiedHost()), updateHealth },
+        provisionTls: mock(() => Promise.reject(new TlsProvisionFailure('clock_wrong', '30 seconds behind'))),
+        checkHealth: mock(async () => ({ healthy: false as const, reason: 'clock-wrong' as const, error: '30 seconds behind' })),
+      });
+      await handleRotateHostTls(deps, { hostId: 7 });
+      await tasks[0]();
+      expect(updateHealth).toHaveBeenCalledWith(7, { status: 'unhealthy', failure: { code: 'clock-wrong', detail: '30 seconds behind' } }, 'https://old:9090');
+      expect(settledWith(deps)).toEqual({ state: 'done', result: { ok: false, code: 'clock_wrong', message: '30 seconds behind' } });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('re-probes the rotated host and records its verdict, so a cause about the old certificate does not outlive the rotation', async () => {

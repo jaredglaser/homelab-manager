@@ -134,6 +134,7 @@ const FAILURE_STATUS: Record<HostProbeFailureCode, AgentInventoryStatus> = {
   'awaiting-enrollment': 'awaiting-enrollment',
   'agent-unhealthy': 'unreachable',
   'certificate-rejected': 'unreachable',
+  'clock-wrong': 'unreachable',
   health_check_failed: 'offline',
 };
 

@@ -434,6 +434,17 @@ describe('agent-health-service', () => {
       consoleSpy.mockRestore();
     });
 
+    it('fails with the difference when the agent refuses the token because of its clock', async () => {
+      const fetchFn = mock(async (url: string) =>
+        url.endsWith('/health')
+          ? new Response(healthBody)
+          : new Response('Unauthorized', { status: 401, headers: { Date: new Date(Date.now() - 600_000).toUTCString() } }),
+      ) as unknown as typeof fetch;
+
+      expect(await checkAgentHealth('http://agent:9090', undefined, fetchFn, async () => 'jwt-123'))
+        .toEqual({ healthy: false, reason: 'clock-wrong', error: '10 minutes behind' });
+    });
+
     it('stays healthy without version when getToken throws, and does not log', async () => {
       const consoleSpy = spyOn(console, 'error').mockImplementation(() => {});
       const fetchFn = mock(async () =>

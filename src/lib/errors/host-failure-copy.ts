@@ -1,6 +1,6 @@
 import type { AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import type { AgentHealthFailureReason } from '@/lib/services/agent-health-service';
-import { REMOVE_CERTIFICATE_STEPS, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
+import { CLOCK_WRONG_COPY, REMOVE_CERTIFICATE_STEPS, tlsFailureMessage } from '@/lib/errors/tls-failure-copy';
 
 /**
  * Why a host health check or agent update failed. The probe's own reasons are promoted as-is so its
@@ -26,13 +26,14 @@ export type HostFailureCode =
   | 'agent_did_not_restart'
   | 'update_already_running';
 
-/** The codes a host row can carry. The CHECK in migration 045 lists the same members, so a new one needs a migration. */
+/** The codes a host row can carry. The CHECK in migration 061 lists the same members, so a new one needs a migration. */
 export const HOST_PROBE_FAILURE_CODES = [
   'offline',
   'unreachable',
   'awaiting-enrollment',
   'agent-unhealthy',
   'certificate-rejected',
+  'clock-wrong',
   'health_check_failed',
 ] as const satisfies readonly (AgentHealthFailureReason | 'health_check_failed')[];
 
@@ -108,6 +109,11 @@ const HOST_FAILURE_COPY: Record<HostFailureCode, HostFailureCopy> = {
     fix: ({ retry, enrollButton }) =>
       `If the URL uses an address the certificate does not cover, change it to a host name the certificate does cover. Otherwise follow the agent TLS recovery steps in the self-hosting guide to enroll a fresh certificate${enrollButton ? ` with ${enrollButton}` : ''}, then ${retry}.`,
     includeDetail: true,
+  },
+  'clock-wrong': {
+    headline: CLOCK_WRONG_COPY.headline,
+    fix: thenRetry(CLOCK_WRONG_COPY.steps),
+    includeDetail: false,
   },
   health_check_failed: {
     headline: 'The host health check did not pass.',
@@ -223,8 +229,12 @@ export function composeFailureMessage(copy: HostFailureCopy, detail?: string, ac
 }
 
 export function hostFailureMessage(code: HostFailureCode, detail?: string): string {
-  const actions = isHostProbeFailureCode(code) ? CHECK_ACTIONS : { ...CHECK_ACTIONS, retry: 'try again' };
-  return composeFailureMessage(HOST_FAILURE_COPY[code], detail, actions);
+  return isHostProbeFailureCode(code) ? composeFailureMessage(HOST_FAILURE_COPY[code], detail) : hostActionFailureMessage(code, detail);
+}
+
+/** For a failed action on the host, such as a deploy, where there is no check to repeat. */
+export function hostActionFailureMessage(code: HostFailureCode, detail?: string): string {
+  return composeFailureMessage(HOST_FAILURE_COPY[code], detail, { ...CHECK_ACTIONS, retry: 'try again' });
 }
 
 export function hostUpdateFailureMessage(code: HostFailureCode, place: UpdatePlace, detail?: string): string {
@@ -232,7 +242,8 @@ export function hostUpdateFailureMessage(code: HostFailureCode, place: UpdatePla
   return composeFailureMessage(HOST_FAILURE_COPY[code], hostUpdateShowsDetail(code) ? detail : undefined, UPDATE_ACTIONS[place]);
 }
 
-/** A failed health check hides its detail after an update, because the row already says what to do about it. */
+/** After an update, a failed health check hides the detail that would follow its text, because the row already says what to do about it. */
 export function hostUpdateShowsDetail(code: HostFailureCode): boolean {
-  return !isHostProbeFailureCode(code) && showsDetail(HOST_FAILURE_COPY[code]);
+  const copy = HOST_FAILURE_COPY[code];
+  return isHostProbeFailureCode(code) ? typeof copy.headline === 'function' : showsDetail(copy);
 }

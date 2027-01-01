@@ -203,6 +203,12 @@ describe('DockerHostRow', () => {
       showsDetail: true,
     },
     {
+      code: 'clock-wrong',
+      status: 'unreachable',
+      copy: "This host's clock is raw probe detail 4521 the app's clock, so its agent refuses the app. Set the clock that is wrong, then check again.",
+      showsDetail: false,
+    },
+    {
       code: 'health_check_failed',
       status: 'offline',
       copy: 'The host health check did not pass. Check the agent logs, then check again.',

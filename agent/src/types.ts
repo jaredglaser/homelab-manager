@@ -13,6 +13,12 @@ export const AGENT_IDENTITY_HEADER = 'X-Homelab-Agent';
 /** The header's value: the agent wire protocol this agent speaks. Changes only on a breaking wire change, never with the release version, since unauthenticated responses carry it. */
 export const AGENT_PROTOCOL_VERSION = 1;
 
+/** How long the manager's token is valid. The agent compares its own clock with the time the manager wrote into the token. */
+export const AGENT_TOKEN_LIFETIME_SECONDS = 30;
+
+/** How far the two clocks may differ on top of that. */
+export const AGENT_TOKEN_CLOCK_TOLERANCE_SECONDS = 5;
+
 /** Image label CI stamps with the hash of the agent's build inputs, read from the registry to tell a rebuild from a change. */
 export const AGENT_SOURCE_HASH_LABEL = 'io.github.jaredglaser.homelab-manager.agent-source';
 
@@ -128,10 +134,11 @@ export const TLS_FAILURE_CODES = [
   'unexpected_agent_response',
   'agent_not_answering',
   'unexpected_redirect',
+  'clock_wrong',
 ] as const;
 export type TlsFailureCode = (typeof TLS_FAILURE_CODES)[number];
 
-const MANAGER_ONLY_TLS_CODES: ReadonlySet<string> = new Set(['agent_not_answering', 'unexpected_redirect']);
+const MANAGER_ONLY_TLS_CODES: ReadonlySet<string> = new Set(['agent_not_answering', 'unexpected_redirect', 'clock_wrong']);
 
 /** Narrows a code an agent sent. Excludes the codes only the manager raises. */
 export function isTlsFailureCode(value: unknown): value is TlsFailureCode {

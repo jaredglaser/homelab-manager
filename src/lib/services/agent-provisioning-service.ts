@@ -124,6 +124,13 @@ async function runProvisionHostTls(
   const fetchFn = deps.fetchFn ?? fetch;
   const sleepFn = deps.sleepFn ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
+  // The agent writes a new certificate without a token but needs one to restart. With a wrong clock it would do only the
+  // first, and at its next restart serve a certificate that the manager never stored.
+  if (pin !== null) {
+    const before = await deps.checkHealth(httpsUrl, hostName, pin);
+    if (!before.healthy && before.reason === 'clock-wrong') throw new TlsProvisionFailure('clock_wrong', before.error);
+  }
+
   const ip = await resolveHostIp(hostname, deps.resolveIp ?? defaultResolveIp);
   const sans = buildSans(hostname, ip);
 
@@ -156,7 +163,8 @@ async function runProvisionHostTls(
   for (const delay of TLS_HEALTH_CHECK_DELAYS_MS) {
     await sleepFn(delay);
     lastResult = await deps.checkHealth(httpsUrl, hostName, certPem);
-    if (lastResult.healthy) {
+    // An agent that refuses the token because of its clock was reached over HTTPS, so the new certificate works.
+    if (lastResult.healthy || lastResult.reason === 'clock-wrong') {
       // Store the pin only after the https probe proves the agent serves the
       // new certificate, so a failed rotation never leaves the DB pin pointing
       // at a certificate the agent is not serving.

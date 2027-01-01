@@ -1,7 +1,7 @@
+import { AGENT_TOKEN_LIFETIME_SECONDS } from '@homelab-manager/agent/types';
 import { SignJWT } from 'jose';
 
 export const AGENT_JWT_ISSUER = 'homelab-manager';
-const TTL_SECONDS = 30;
 
 /**
  * The payload both sides sign for enrollment: the agent rebuilds it from its own
@@ -27,6 +27,6 @@ export async function signAgentJwt(privateKey: CryptoKey, hostName: string): Pro
     .setAudience(hostName)
     .setIssuedAt()
     .setJti(crypto.randomUUID())
-    .setExpirationTime(`${TTL_SECONDS}s`)
+    .setExpirationTime(`${AGENT_TOKEN_LIFETIME_SECONDS}s`)
     .sign(privateKey);
 }
