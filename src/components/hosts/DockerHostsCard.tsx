@@ -38,19 +38,15 @@ export default function DockerHostsCard() {
   const [plaintextQuestions, setPlaintextQuestions] = useState<{ id: number; name: string; askedAt: string }[]>([])
   const [verifyingHostId, setVerifyingHostId] = useState<number | null>(null)
 
-  // Containers from before a lost connection still count, because a host's last known state is what the Remove dialog needs.
-  const containersKnown = containers.inventory.size > 0 || (containers.isConnected && !containers.error)
   const runningStacksOn = (hostName: string): string[] | null => {
-    if (!Array.isArray(stacks) || !containersKnown) return null
-    const running = new Set(
-      Array.from(containers.inventory.values())
-        .filter(({ host, state }) => host === hostName && state === 'running')
-        .map(({ composeProject }) => composeProject),
-    )
-    return stacks
-      .filter(({ host, name }) => host === hostName && running.has(name))
-      .map(({ name }) => name)
-      .sort((a, b) => a.localeCompare(b))
+    if (!Array.isArray(stacks)) return null
+    const names = stacks.filter(({ host }) => host === hostName).map(({ name }) => name)
+    if (names.length === 0) return []
+    // The agent runs in a container itself, so a host without any known container is one the app has not read yet.
+    const hostContainers = Array.from(containers.inventory.values()).filter(({ host }) => host === hostName)
+    if (hostContainers.length === 0) return null
+    const running = new Set(hostContainers.filter(({ state }) => state === 'running').map(({ composeProject }) => composeProject))
+    return names.filter((name) => running.has(name)).sort((a, b) => a.localeCompare(b))
   }
 
   // The snapshot's status is write-once from create-response time, but the server

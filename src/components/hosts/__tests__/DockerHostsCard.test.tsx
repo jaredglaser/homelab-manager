@@ -252,11 +252,10 @@ void mock.module('@/data/stacks/functions', () => ({ listStacks: () => listStack
 
 type InventoryContainer = Pick<DockerInventorySnapshotContainer, 'host' | 'composeProject' | 'state'>
 let containers: InventoryContainer[] = []
-let inventoryConnected = true
 void mock.module('@/hooks/useDockerInventory', () => ({
   useDockerInventory: () => ({
     inventory: new Map(containers.map((container, index) => [`${container.host}/${index}`, container])),
-    isConnected: inventoryConnected,
+    isConnected: true,
     error: null,
   }),
 }))
@@ -295,7 +294,6 @@ async function renderWizard(user: TestUser): Promise<void> {
 beforeEach(() => {
   listStacks = () => Promise.resolve([])
   containers = []
-  inventoryConnected = true
   rotateTlsCalls.length = 0
   rotateTlsStartError = null
   rotateTlsRefusal = null
@@ -374,16 +372,22 @@ describe('DockerHostsCard stacks named in the Remove dialog', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
-  it('does not mention running stacks on a host that has none', async () => {
+  it.each([
+    ['whose stacks are all stopped', () => { containers = seenContainers.filter(({ composeProject }) => composeProject === 'stopped') }],
+    ['without stacks in the app', () => { listStacks = () => Promise.resolve([{ name: 'elsewhere', host: 'server2' }]) }],
+  ])('does not mention running stacks on a host %s', async (_label, arrange) => {
     listStacks = () => Promise.resolve(appStacks)
-    containers = seenContainers.filter(({ host }) => host === 'server2')
+    arrange()
     const dialog = await openRemove(setupUser())
     await waitFor(() => expect(dialog.textContent).not.toMatch(/\bstacks? (keeps?|that|was|were)\b/i))
   })
 
   it.each([
     ['the stack list cannot be loaded', () => { listStacks = () => Promise.reject(new Error('no answer')) }],
-    ['no container list has arrived', () => { inventoryConnected = false }],
+    ['no container of the host is known', () => {
+      listStacks = () => Promise.resolve(appStacks)
+      containers = seenContainers.filter(({ host }) => host === 'server2')
+    }],
   ])('warns in general when %s', async (_label, arrange) => {
     arrange()
     const dialog = await openRemove(setupUser())
