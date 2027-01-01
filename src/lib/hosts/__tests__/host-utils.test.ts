@@ -6,6 +6,7 @@ import {
   normalizeAgentImageTag,
   DEFAULT_AGENT_IMAGE_TAG,
   isOlderAgentVersion,
+  isOlderRelease,
   outdatedEnvImageTag,
 } from '@/lib/hosts/host-utils';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
@@ -213,8 +214,26 @@ describe('isOlderAgentVersion', () => {
     ['0.5.0', '0.4', false],
     ['0.10.0', '0.9', false],
     ['main', '0.4', false],
+    ['0.5.0', '0.5.0-rc.1', false],
+    ['0.5.0-rc.2', '0.5.0-rc.10', true],
+    ['0.4.0', '0.5.0-rc.1', true],
   ])('an agent %s that differs from an app on %s: older is %p', (version, appTag, older) => {
     expect(isOlderAgentVersion(version, appTag)).toBe(older);
+  });
+});
+
+describe('isOlderRelease', () => {
+  test.each([
+    ['0.2.4', '0.4', true],
+    ['0.2.4', 'main', true],
+    ['0.4.1', '0.4', false],
+    ['0.4', '0.4.1', false],
+    ['0.5.0', '0.4', false],
+    ['main', '0.4', false],
+    ['dev', '0.4', false],
+    ['0.4.0', 'latest', false],
+  ])('%s is older than %s: %p', (a, b, older) => {
+    expect(isOlderRelease(a, b)).toBe(older);
   });
 });
 
@@ -227,7 +246,7 @@ describe('outdatedEnvImageTag', () => {
     ['0.4.0', '0.3', '0.4'],
     ['0.4.1', '0.4.0', '0.4'],
     ['0.10.0', '0.1', '0.10'],
-    ['0.4.0', 'main', '0.4'],
+    ['0.5.0', '0.5.0-rc.1', '0.5'],
   ])('version %s runs and .env names %s, with the app on %s', (version, tag, appTag) => {
     expect(envTag(version, tag, appTag)).toBe(tag);
   });
@@ -239,6 +258,9 @@ describe('outdatedEnvImageTag', () => {
     ['nothing the agent could read', '0.4.0', null, '0.4'],
     ['a tag, but the agent has not reported its version', null, '0.3', '0.4'],
     ['a tag of a self-built image', 'dev', 'my-build', 'main'],
+    ['a newer version', '0.4.0', '0.5', '0.4'],
+    ['main, which is newer than every release', '0.4.0', 'main', '0.4'],
+    ['a commit tag', 'main', 'a1b2c3d', 'main'],
   ])('is fine when .env names %s', (_label, version, tag, appTag) => {
     expect(envTag(version, tag, appTag)).toBeNull();
   });

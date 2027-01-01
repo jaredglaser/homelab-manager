@@ -345,7 +345,7 @@ describe('DockerHostsCard stacks named in the Remove dialog', () => {
   const seenContainers: InventoryContainer[] = [
     { host: 'server1', composeProject: 'immich', state: 'running' },
     { host: 'server1', composeProject: 'immich', state: 'running' },
-    { host: 'server1', composeProject: 'caddy', state: 'running' },
+    { host: 'server1', composeProject: 'caddy', state: 'restarting' },
     { host: 'server1', composeProject: 'stopped', state: 'exited' },
     { host: 'server2', composeProject: 'stopped', state: 'running' },
     { host: 'server2', composeProject: 'elsewhere', state: 'running' },

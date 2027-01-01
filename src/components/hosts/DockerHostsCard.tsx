@@ -45,7 +45,7 @@ export default function DockerHostsCard() {
     // The agent runs in a container itself, so a host without any known container is one the app has not read yet.
     const hostContainers = Array.from(containers.inventory.values()).filter(({ host }) => host === hostName)
     if (hostContainers.length === 0) return null
-    const running = new Set(hostContainers.filter(({ state }) => state === 'running').map(({ composeProject }) => composeProject))
+    const running = new Set(hostContainers.filter(({ state }) => state === 'running' || state === 'restarting').map(({ composeProject }) => composeProject))
     return names.filter((name) => running.has(name)).sort((a, b) => a.localeCompare(b))
   }
 

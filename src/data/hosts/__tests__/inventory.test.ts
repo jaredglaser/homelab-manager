@@ -360,9 +360,9 @@ describe('handleSweepAgentInventory', () => {
     expect(updateAgentInfo.mock.calls[0]?.[1]).toMatchObject({ imageDigest: null, outOfDate: false });
   });
 
-  it('leaves every host unflagged when the manager agent digest is unresolvable', async () => {
+  it('keeps the stored verdict through a sweep whose registry did not answer', async () => {
     const updateAgentInfo = mock<(id: number, fields: UpdateAgentInfoInput) => Promise<void>>(() => Promise.resolve());
-    const hosts = [mockRow({ id: 1, name: 'a' })];
+    const hosts = [mockRow({ id: 1, name: 'a', agentOutOfDate: true })];
     const d = deps(
       hosts,
       [{ healthy: true, infoSupported: true, agentImageDigest: 'sha256:' + 'c'.repeat(64) }],
@@ -372,7 +372,34 @@ describe('handleSweepAgentInventory', () => {
 
     await handleSweepAgentInventory(d, NOW);
 
-    expect(updateAgentInfo.mock.calls[0]?.[1]).toMatchObject({ outOfDate: false });
+    expect(updateAgentInfo.mock.calls[0]?.[1]).toMatchObject({ imageDigest: 'sha256:' + 'c'.repeat(64) });
+    expect(updateAgentInfo.mock.calls[0]?.[1]).not.toHaveProperty('outOfDate');
+  });
+
+  it('compares versions when the agent reports neither a source hash nor a digest', async () => {
+    const appTag = import.meta.env.VITE_AGENT_IMAGE_TAG;
+    import.meta.env.VITE_AGENT_IMAGE_TAG = '0.4';
+    try {
+      const updateAgentInfo = mock<(id: number, fields: UpdateAgentInfoInput) => Promise<void>>(() => Promise.resolve());
+      const d = deps(
+        [mockRow({ id: 1, name: 'older' }), mockRow({ id: 2, name: 'same-line' })],
+        [
+          { healthy: true, infoSupported: true, version: '0.2.4', agentImageTag: '0.2' },
+          { healthy: true, infoSupported: true, version: '0.4.1', agentImageTag: '0.4' },
+        ],
+        { updateAgentInfo },
+        mock(async () => 'sha256:' + 'd'.repeat(64)),
+        'a'.repeat(64),
+      );
+
+      await handleSweepAgentInventory(d, NOW);
+
+      expect(updateAgentInfo.mock.calls[0]?.[1]).toMatchObject({ outOfDate: true });
+      expect(updateAgentInfo.mock.calls[1]?.[1]).toMatchObject({ outOfDate: false });
+    } finally {
+      if (appTag === undefined) delete import.meta.env.VITE_AGENT_IMAGE_TAG;
+      else import.meta.env.VITE_AGENT_IMAGE_TAG = appTag;
+    }
   });
 
   it('leaves the stored digest and out-of-date verdict alone for a host whose probe fails', async () => {

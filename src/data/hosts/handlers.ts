@@ -1,5 +1,5 @@
 import type { ManagedHost, HostHealthVerdict, HostRepository, RunsLiveSince, SettledAgentUpdate, SettledRun, SettledTlsEnrollment } from '@/lib/database/repositories/host-repository';
-import { toHostListItem, getAgentImage } from '@/lib/hosts/host-utils';
+import { toHostListItem, getAgentImage, getAgentImageTag, isOlderRelease } from '@/lib/hosts/host-utils';
 import { MissingAgentKeypairError, missingAgentKeypairError } from '@/lib/errors/agent-messages';
 import { checkAgentHealth } from '@/lib/services/agent-health-service';
 import { TlsProvisionFailure } from '@/lib/services/agent-provisioning-service';
@@ -728,10 +728,11 @@ export interface AgentsInventoryDeps extends HostHandlerDeps {
 }
 
 // CI republishes the agent on every merge, so a digest alone flags rebuilds of unchanged source. The digest is the fallback for unstamped images.
-function agentOutOfDateFor(outcome: HealthCheckOutcome, expected: AgentImageRelease | null): boolean {
-  if (!outcome.healthy || !expected) return false;
+function agentOutOfDateFor(outcome: HealthCheckOutcome & { healthy: true }, expected: AgentImageRelease): boolean {
   if (expected.sourceHash && outcome.agentSourceHash) return outcome.agentSourceHash !== expected.sourceHash;
-  return !!outcome.agentImageDigest && outcome.agentImageDigest !== expected.digest;
+  if (outcome.agentImageDigest) return outcome.agentImageDigest !== expected.digest;
+  // Agents before 0.3.0 report neither, and a newer one reports neither when it cannot inspect its own container.
+  return !!outcome.version && isOlderRelease(outcome.version, getAgentImageTag());
 }
 
 /**
@@ -748,7 +749,6 @@ export async function handleSweepAgentInventory(
   now: Date = new Date(),
 ): Promise<void> {
   const hosts = await deps.repo.findAll();
-  // Absent resolver means no comparison this sweep: every host stays unflagged instead of guessing.
   // Resolved concurrently with the probes so a slow registry call cannot delay host health updates.
   const [expectedAgentRelease, probeOutcomes] = await Promise.all([
     deps.resolveAgentImageRelease
@@ -774,8 +774,9 @@ export async function handleSweepAgentInventory(
       }),
     ),
   ]);
-  // A failed label read keeps the stored verdict. Digests would flag every rebuild, and a stale hash would hide a real update.
-  const labelUnread = expectedAgentRelease !== null && expectedAgentRelease.sourceHash === undefined;
+  // Without an answer from the registry the stored verdict stays, or the update notice would vanish during its outage.
+  // The same goes for a failed label read: digests would flag every rebuild, and a stale hash would hide a real update.
+  const comparableRelease = expectedAgentRelease?.sourceHash === undefined ? null : expectedAgentRelease;
   await Promise.all(
     hosts.map(async (host, i) => {
       const outcome = probeOutcomes[i];
@@ -792,7 +793,7 @@ export async function handleSweepAgentInventory(
                   image: outcome.agentImage ?? null,
                   imageTag: outcome.agentImageTag ?? null,
                   imageDigest: outcome.agentImageDigest ?? null,
-                  ...(labelUnread ? {} : { outOfDate: agentOutOfDateFor(outcome, expectedAgentRelease) }),
+                  ...(comparableRelease && { outOfDate: agentOutOfDateFor(outcome, comparableRelease) }),
                 }
               : {}),
           });
