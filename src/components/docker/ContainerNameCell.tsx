@@ -57,7 +57,7 @@ function ContainerNameCell({
             />
           </div>
         ) : (
-          <ContainerStateChip state={inventory.state} />
+          <ContainerStateChip state={inventory.state} compact />
         )}
 
         <img

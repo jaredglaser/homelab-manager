@@ -3093,9 +3093,6 @@
     }
   },
   "src/routes/docker.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }

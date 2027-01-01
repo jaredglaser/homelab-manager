@@ -186,11 +186,11 @@ describe('StackContainersPanel', () => {
   });
 
   it('writes the state beside a container name unless it runs, and names the dot for a screen reader only then', () => {
-    const states = ['running', 'exited', 'paused', 'restarting'];
+    const states = ['running', 'exited', 'paused', 'restarting'] as const;
     renderPanel({ ...defaultProps, containers: states.map((status) => ({ ...mockContainers[0], id: status, name: `is-${status}`, status })) });
 
     const words = states.map((status) => screen.getByText(`is-${status}`).parentElement?.textContent);
-    expect(words).toEqual(['is-running', 'is-exitedexited', 'is-pausedpaused', 'is-restartingrestarting']);
+    expect(words).toEqual(['is-running', 'is-exitedstopped', 'is-pausedpaused', 'is-restartingrestarting']);
     expect(screen.queryByText('running', { ignore: '[data-slot="tooltip-content"]' })).toBeNull();
     expect(screen.getAllByRole('img').map((dot) => dot.getAttribute('aria-label'))).toEqual(['status: running']);
   });

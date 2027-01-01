@@ -19,9 +19,8 @@ export function SearchInput({ value, onValueChange, placeholder }: Readonly<Sear
   const [focused, setFocused] = useState(false);
   const inUse = focused || value !== '';
 
-  // From 768 px on, the width leaves 40rem for the counts at the left of the bar.
   return (
-    <div className="ml-3 h-8 w-[clamp(8rem,calc(100vw-40rem),16rem)] shrink-0 max-md:size-9">
+    <div className="ml-3 h-8 max-md:size-9 md:min-w-16 md:max-w-64 md:flex-1">
       <div className={cn('size-full', inUse && 'max-md:absolute max-md:inset-0 max-md:z-10 max-md:flex max-md:items-center max-md:bg-background max-md:px-4')}>
         <div className="relative h-full w-full max-md:h-9">
           <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60 pointer-events-none" />

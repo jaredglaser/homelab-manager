@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react'
-import { createFileRoute, Outlet, useMatchRoute, useLocation } from '@tanstack/react-router'
+import { useCallback, useEffect, useState } from 'react'
+import { createFileRoute, Outlet, useMatchRoute, useLocation, useNavigate } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/query-client'
 import ContainerTable, { DOCKER_ENTITY_ICONS_QUERY_KEY } from '@/components/docker/ContainerTable'
@@ -49,6 +49,12 @@ function DockerContainersPage() {
       setScrollToHost(hash.slice(5))
     }
   }
+
+  // Choosing the same host again changes the address only if the host is no longer in it.
+  const navigate = useNavigate()
+  useEffect(() => {
+    if (hash.startsWith('host-')) void navigate({ to: '.', hash: '', replace: true, resetScroll: false })
+  }, [hash, navigate])
 
   const windowSeconds = dockerStatsWindowSeconds(docker.chartWindowSeconds)
   const qc = useQueryClient()

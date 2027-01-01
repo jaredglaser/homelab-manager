@@ -73,35 +73,6 @@ export function rowToDockerStats(
   };
 }
 
-/**
- * Bucket a Docker container state into one of the summary categories.
- *
- * @param state - Raw container state string from Docker
- * @returns `"running"`, `"stopped"`, `"restarting"`, `"paused"`, or `"other"`
- */
-export function bucketContainerState(
-  state: string,
-): 'running' | 'stopped' | 'restarting' | 'paused' | 'other' {
-  switch (state) {
-    case 'running':
-      return 'running';
-    case 'exited':
-    case 'dead':
-      return 'stopped';
-    case 'restarting':
-      return 'restarting';
-    case 'paused':
-      return 'paused';
-    default:
-      return 'other';
-  }
-}
-
-/** Total container count derived from bucket counts (no separate field to drift). */
-export function totalContainers(agg: HostAggregatedStats): number {
-  return agg.runningCount + agg.stoppedCount + agg.restartingCount + agg.pausedCount + agg.otherCount;
-}
-
 /** State sort priority for container rows (lower = shown first) */
 const STATE_SORT_ORDER: Record<string, number> = {
   running: 0,
@@ -155,27 +126,11 @@ function computeHostAggregates(containers: DockerContainerTableRow[]): HostAggre
   let blockIoReadBytesPerSec = 0;
   let blockIoWriteBytesPerSec = 0;
   let runningCount = 0;
-  let stoppedCount = 0;
-  let restartingCount = 0;
-  let pausedCount = 0;
-  let otherCount = 0;
   let staleContainerCount = 0;
 
   for (const c of containers) {
     const { state } = c.inventory;
-
-    const bucket = bucketContainerState(state);
-    if (bucket === 'running') {
-      runningCount++;
-    } else if (bucket === 'stopped') {
-      stoppedCount++;
-    } else if (bucket === 'restarting') {
-      restartingCount++;
-    } else if (bucket === 'paused') {
-      pausedCount++;
-    } else {
-      otherCount++;
-    }
+    if (state === 'running') runningCount++;
 
     if (c.isStale) {
       staleContainerCount++;
@@ -206,10 +161,6 @@ function computeHostAggregates(containers: DockerContainerTableRow[]): HostAggre
     blockIoReadBytesPerSec,
     blockIoWriteBytesPerSec,
     runningCount,
-    stoppedCount,
-    restartingCount,
-    pausedCount,
-    otherCount,
     staleContainerCount,
   };
 }
@@ -315,8 +266,7 @@ export function attachStatsToHierarchy(
     const aggregated = computeHostAggregates(containers);
     const isStale =
       aggregated.staleContainerCount === aggregated.runningCount &&
-      aggregated.runningCount > 0 &&
-      totalContainers(aggregated) > 0;
+      aggregated.runningCount > 0;
 
     return {
       type: 'host',

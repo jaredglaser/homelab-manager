@@ -185,7 +185,7 @@ describe('ContainerDetailPanel', () => {
       },
     });
 
-    screen.getByText('exited');
+    screen.getByText('stopped');
     screen.getByText('137');
     screen.getByText('Finished');
     screen.getByText('Exit');

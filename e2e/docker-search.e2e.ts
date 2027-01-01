@@ -73,7 +73,32 @@ for (const text of ['zzz', 'nginx']) {
   });
 }
 
-/** An open page with this many running, stopped, restarting, paused and other containers on the first host. */
+test('the same host link works again after it was used', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 });
+  await overrideServerFn(page, 'listManagedHostNames', [SECOND]);
+  await openPage(page);
+  for (const text of ['', 'zzz']) {
+    await box(page).fill(text);
+    await page.getByRole('tab', { name: 'Docker' }).hover();
+    await page.getByRole('menuitem', { name: SECOND }).click();
+    await expect(host(page, SECOND)).toBeInViewport();
+    await expect(box(page)).toHaveValue('');
+  }
+});
+
+test('on a phone, a row shows the dot of its state and leaves the word to screen readers and the opened row', async ({ page }) => {
+  await openPageWithStates(page, [1, 1]);
+  const row = rows(page).filter({ hasText: 'many-001' });
+  const word = row.getByText('stopped');
+  expect((await word.boundingBox())!.width).toBeGreaterThan(20);
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(row.locator('[data-slot="state-dot"]')).toBeVisible();
+  expect((await word.boundingBox())!.width).toBeLessThan(2);
+  await row.click();
+  await expect.poll(async () => Math.max(...await Promise.all((await page.getByText('stopped').all()).map(async (el) => (await el.boundingBox())?.width ?? 0)))).toBeGreaterThan(20);
+});
+
+/** An open page with this many running, stopped, restarting, paused and not started containers on the first host. */
 async function openPageWithStates(page: Page, counts: number[]) {
   await openPage(page);
   const names = ['running', 'exited', 'restarting', 'paused', 'created'] as const;
@@ -89,6 +114,7 @@ const searchIsBesideCounts = async (page: Page, counts: Locator) => {
   const right = (await box(page).boundingBox())!;
   expect(bar).toBeLessThan(56);
   expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+  expect(right.x + right.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 };
 
@@ -111,7 +137,7 @@ test('the counts with their labels stay on one line beside the search in a wider
   await openPageWithStates(page, [120, 110, 105, 101, 100]);
   for (const width of [768, 844, 1024, 1440]) {
     await page.setViewportSize({ width, height: 600 });
-    await searchIsBesideCounts(page, page.getByText('other', { exact: true }));
+    await searchIsBesideCounts(page, page.getByText('not started', { exact: true }));
   }
 });
 

@@ -7,10 +7,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { CircleArrowUp, HardDrive, Play, RefreshCw, RotateCcw, RotateCw, ScrollText, Square, Terminal, X } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { StackContainer } from '@/types/stacks';
-import type { ContainerMount, ContainerPort } from '@/types/docker-inventory';
+import type { ContainerMount, ContainerPort, ContainerState } from '@/types/docker-inventory';
 import type { ImageUpdateSummary } from '@/types/image-updates';
 import { checkImageUpdates, controlStack, getImageUpdateInfo } from '@/data/stacks/functions';
 import { IMAGE_UPDATE_INFO_QUERY_KEY } from '@/lib/constants/stacks-keys';
+import { StateDot } from '@/components/docker/ContainerStateChip';
+import { CONTAINER_STATES } from '@/lib/docker/container-state';
 import { dedupeWildcardPorts, formatMountSource, formatPortMapping } from '@/components/docker/ContainerPortsMounts';
 import ContainerLogViewer from '@/components/docker/ContainerLogViewer';
 import ContainerTerminal from '@/components/docker/ContainerTerminal';
@@ -185,7 +187,7 @@ export default function StackContainersPanel({ containers, stackName, host, onRe
               <div className="flex min-w-0 flex-1 items-center gap-x-2 max-md:flex-wrap">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="font-medium text-sm truncate">{container.name}</span>
-                  {container.status !== 'running' && <span className="opacity-50 text-xs">{container.status}</span>}
+                  {container.status !== 'running' && <span className="opacity-50 text-xs">{CONTAINER_STATES[container.status].label}</span>}
                 </div>
                 <span className="opacity-30 text-xs truncate hidden grow shrink-0 basis-12 max-w-max md:block">{container.image}</span>
                 <ContainerPortsMountsInline ports={container.ports} mounts={container.mounts} />
@@ -263,7 +265,7 @@ const ACTION_PAST: Record<ControlAction, string> = {
   restart: 'restarted',
 };
 
-function StatusDot({ status }: { status: string }) {
+function StatusDot({ status }: { status: ContainerState }) {
   const isRunning = status === 'running';
   return (
     <TooltipProvider>
@@ -271,9 +273,9 @@ function StatusDot({ status }: { status: string }) {
         <TooltipTrigger
           render={<span {...(isRunning && { role: 'img', 'aria-label': 'status: running' })} className="-mx-1 flex h-5 w-4 shrink-0 items-center justify-center" />}
         >
-          <span className={`size-2 rounded-full ${isRunning ? 'bg-indicator-active' : 'bg-destructive'}`} />
+          <StateDot state={CONTAINER_STATES[status]} />
         </TooltipTrigger>
-        <TooltipContent>{status}</TooltipContent>
+        <TooltipContent>{CONTAINER_STATES[status].label}</TooltipContent>
       </Tooltip>
     </TooltipProvider>
   );

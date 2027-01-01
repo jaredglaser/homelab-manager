@@ -13,7 +13,7 @@ export default function PageStatusBar({ left, right }: Readonly<PageStatusBarPro
       <div className="flex items-center gap-3 text-sm text-muted-foreground">
         {left}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex grow items-center justify-end gap-3">
         {right}
       </div>
     </div>

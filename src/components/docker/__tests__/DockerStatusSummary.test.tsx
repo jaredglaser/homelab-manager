@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 import { render, screen } from '@testing-library/react';
+import ContainerStateChip from '../ContainerStateChip';
 import DockerStatusSummary from '../DockerStatusSummary';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
@@ -94,17 +95,15 @@ describe('DockerStatusSummary', () => {
     expect(screen.queryByText('hosts')).toBeNull();
   });
 
-  it('collapses created/removing/unknown into other', () => {
-    const inventory = new Map([
-      ['server1/c1', makeContainer({ host: 'server1', containerId: 'c1', state: 'created' })],
-      ['server1/c2', makeContainer({ host: 'server1', containerId: 'c2', state: 'removing' })],
-      ['server1/c3', makeContainer({ host: 'server1', containerId: 'c3', state: 'unknown' })],
-    ]);
-    renderSummary(inventory);
-    expect(screen.getByText('other')).toBeDefined();
-    expect(screen.queryByText('created')).toBeNull();
-    expect(screen.queryByText('removing')).toBeNull();
-    expect(screen.queryByText('unknown')).toBeNull();
+  it('counts every state under the name its rows carry', () => {
+    const states = ['running', 'exited', 'dead', 'restarting', 'paused', 'created', 'removing', 'unknown'] as const;
+    renderSummary(new Map(states.map((state) => [`server1/${state}`, makeContainer({ host: 'server1', containerId: state, state })])));
+    const counts = document.body.textContent;
+    const { container } = render(<>{states.map((state) => <ContainerStateChip key={state} state={state} />)}</>);
+    const names = [...container.querySelectorAll('[data-testid="container-state-chip"]')].map((chip) => chip.textContent);
+
+    expect(names).toEqual(['running', 'stopped', 'stopped', 'restarting', 'paused', 'not started', 'removing', 'unknown']);
+    expect(counts).toBe('1 running·2 stopped·1 restarting·1 paused·1 not started·1 removing·1 unknown·1 hosts');
   });
 
   it('renders middle-dot separators between segments', () => {

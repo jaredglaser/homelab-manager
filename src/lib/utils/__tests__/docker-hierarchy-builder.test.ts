@@ -5,7 +5,6 @@ import {
   buildDockerTableHierarchy,
   rowToDockerStats,
   computeServiceKey,
-  totalContainers,
 } from '../docker-hierarchy-builder';
 import type { DockerStatsFromDB, DockerStatsRow } from '@/types/docker';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
@@ -211,7 +210,7 @@ describe('buildDockerTableHierarchy', () => {
     expect(container.isStale).toBe(false);
   });
 
-  it('computes correct state counts in host aggregates', () => {
+  it('counts only running containers of a host as running', () => {
     const inventory = new Map([
       ['host1/c1', makeInventory('host1', 'c1', 'r', { state: 'running' })],
       ['host1/c2', makeInventory('host1', 'c2', 'ex', { state: 'exited' })],
@@ -223,12 +222,7 @@ describe('buildDockerTableHierarchy', () => {
     const stats = new Map([['host1/c1', makeStats('host1', 'c1', 'r')]]);
     const { hosts } = buildDockerTableHierarchy(inventory, stats);
     const agg = hosts[0].aggregated;
-    expect(totalContainers(agg)).toBe(6);
     expect(agg.runningCount).toBe(1);
-    expect(agg.stoppedCount).toBe(2); // exited + dead
-    expect(agg.restartingCount).toBe(1);
-    expect(agg.pausedCount).toBe(1);
-    expect(agg.otherCount).toBe(1); // created
   });
 
   it('computes metrics only from running containers with live stats', () => {

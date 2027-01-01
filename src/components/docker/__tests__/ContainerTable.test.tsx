@@ -327,7 +327,7 @@ describe('ContainerTable', () => {
 
     fireEvent.click(screen.getByText('old-app'));
 
-    expect(screen.getAllByText('exited').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('stopped').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Exit')).toBeDefined();
     expect(screen.getByText('137')).toBeDefined();
   });
