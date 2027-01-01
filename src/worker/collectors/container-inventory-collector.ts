@@ -231,8 +231,9 @@ export class ContainerInventoryCollector extends BaseCollector {
 
     // Before the diff: cache-hit containers get no writeEvent, so this loop is the
     // only retry path for a registration whose first attempt failed.
+    const runningIds = new Set(containers.filter((c) => c.state === 'running').map((c) => c.id));
     for (const container of containers) {
-      await this.registerContainerMetadata(container);
+      await this.registerContainerMetadata(container, runningIds);
     }
 
     for (const container of containers) {
@@ -342,10 +343,12 @@ export class ContainerInventoryCollector extends BaseCollector {
    * registration.
    *
    * A container without compose labels keeps the key it was first registered with. Its icon and the history of the
-   * containers it replaced are found by that key, so taking a new name into the key would lose both.
+   * containers it replaced are found by that key, so taking a new name into the key would lose both. See
+   * `splitSharedKey` for the exception.
    */
   private async registerContainerMetadata(
     container: InventorySnapshotContainer | InventoryUpdateContainer,
+    runningIds: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     const repository = this.metadataRepository;
     if (!repository || this.registeredContainers.has(container.id)) return;
@@ -353,7 +356,10 @@ export class ContainerInventoryCollector extends BaseCollector {
     const entity = `${this.host.name}/${container.id}`;
     try {
       const registeredKey = await this.useDatabase(() => repository.getServiceKeyForEntity(entity));
-      const serviceKey = computeServiceKey(labels, registeredKey ?? container.name);
+      let serviceKey = computeServiceKey(labels, registeredKey ?? container.name);
+      if (serviceKey === registeredKey && serviceKey !== computeServiceKey(labels, container.name)) {
+        serviceKey = await this.splitSharedKey(repository, container, serviceKey, runningIds);
+      }
       await this.useDatabase(() => repository.upsertEntityMetadataBatch([
         { entity, key: 'name', value: container.name },
         { entity, key: 'image', value: container.image },
@@ -364,6 +370,26 @@ export class ContainerInventoryCollector extends BaseCollector {
       if (isDatabaseAway(err)) throw err;
       console.error(`[ContainerInventoryCollector] Metadata registration failed for ${this.host.name}/${container.id}:`, err);
     }
+  }
+
+  /**
+   * Gives a renamed container its own key and a copy of its icon when another running container has the same key,
+   * because the history averages all containers of a key. This happens when a container is renamed and a new one is
+   * started under the old name. It is checked only when the worker starts. Tools such as Portainer replace a container
+   * that way and remove the old one seconds later, and the new one should then show the old one's history.
+   */
+  private async splitSharedKey(
+    repository: EntityMetadataRepository,
+    container: InventorySnapshotContainer,
+    sharedKey: string,
+    runningIds: ReadonlySet<string>,
+  ): Promise<string> {
+    if (!runningIds.has(container.id)) return sharedKey;
+    const host = this.host.name;
+    const linkedIds = await this.useDatabase(() => repository.getLinkedContainerIds(`${host}/${container.id}`, host));
+    if (!linkedIds.some((id) => id !== container.id && runningIds.has(id))) return sharedKey;
+    await this.useDatabase(() => repository.migrateServiceIcon({ from: `${host}/${sharedKey}`, to: `${host}/${container.name}` }));
+    return container.name;
   }
 
   private async writeDestroyEvent(containerId: string): Promise<void> {

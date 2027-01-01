@@ -273,6 +273,7 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     const failNextBatch = () => { failNext = true; };
     const repo = {
       getServiceKeyForEntity: () => Promise.resolve(registeredKey),
+      getLinkedContainerIds: () => Promise.resolve(['abc123', 'removed']),
       upsertEntityMetadataBatch: mock(async (entries: { entity: string; key: string; value: string }[]) => {
         if (failNext) {
           failNext = false;
@@ -320,6 +321,24 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
       { entity: 'homeserver/abc123', key: 'image', value: 'plexinc/pms-docker:latest' },
       { entity: 'homeserver/abc123', key: 'service_key', value: expectedKey },
     ]]);
+  });
+
+  it.each([
+    ['gets its own key and a copy of the icon when another running container has its key', 'running', 'running', 'plex-old'],
+    ['keeps its key while the other container with that key is stopped', 'running', 'exited', 'plex'],
+    ['keeps its key while it is stopped itself', 'exited', 'running', 'plex'],
+  ])('a renamed container %s', async (_title, state, otherState, expectedKey) => {
+    const { repo } = createMockRepo();
+    const { repo: metaRepo, batches } = createMockMetadataRepo('plex');
+    const migrateServiceIcon = mock(() => Promise.resolve());
+    const repository = { ...metaRepo, getLinkedContainerIds: () => Promise.resolve(['abc123', 'def456', 'removed']), migrateServiceIcon };
+    const streamConnector = fixedStream([{ op: 'init', containers: [makeContainer({ name: 'plex-old', state }), makeContainer({ id: 'def456', state: otherState })] }]);
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector, repository as unknown as EntityMetadataRepository);
+    await collector['collect']();
+
+    expect(batches.map((entries) => entries.find(({ key }) => key === 'service_key')?.value)).toEqual([expectedKey, 'plex']);
+    expect(migrateServiceIcon.mock.calls).toEqual(expectedKey === 'plex' ? [] : [[{ from: 'homeserver/plex', to: 'homeserver/plex-old' }]] as never);
   });
 
   it('compose labels register the project/service key on upsert, for both the event and the metadata', async () => {
