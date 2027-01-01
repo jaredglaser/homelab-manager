@@ -188,4 +188,16 @@ describe('TIMELINE_METRICS', () => {
     expect(byKey.networkRx.extract(baseRow)).toBe(3_000);
     expect(byKey.networkTx.extract(baseRow)).toBe(4_000);
   });
+
+  it('reports a metric that was not measured as null', () => {
+    const row = {
+      cpu_percent: null,
+      memory_percent: null,
+      block_io_read_bytes_per_sec: null,
+      block_io_write_bytes_per_sec: null,
+      network_rx_bytes_per_sec: null,
+      network_tx_bytes_per_sec: null,
+    } as DockerStatsRow;
+    expect(TIMELINE_METRICS.map((metric) => metric.extract(row))).toEqual([null, null, null, null, null, null]);
+  });
 });

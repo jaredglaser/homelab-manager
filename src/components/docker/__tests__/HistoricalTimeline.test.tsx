@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, spyOn, beforeEach, afterEach } from 'bun:test';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import type { DockerStatsRow } from '@/types/docker';
 import * as useSettingsModule from '@/hooks/useSettings';
 
@@ -126,6 +126,16 @@ beforeEach(() => {
 afterEach(() => {
   settingsSpy.mockRestore();
   cleanup();
+});
+
+describe('HistoricalTimeline gaps', () => {
+  it('breaks the line where no rows were measured', async () => {
+    const minute = 60_000;
+    renderTimeline({ timelineData: [0, 1, 4, 5].map((i) => makeRow(FROM + i * minute, 10)) });
+    await waitFor(() => expect(echartsCaptures.options).not.toBeEmpty());
+    const option = echartsCaptures.options.at(-1) as { series: { data: [number, number | null][] }[] };
+    expect(option.series[0].data.map(([, value]) => value)).toEqual([10, 10, null, null, 10, 10]);
+  });
 });
 
 describe('HistoricalTimeline presets', () => {

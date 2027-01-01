@@ -103,10 +103,20 @@ describe('HistoricalChartsGrid', () => {
 
   it('draws no point for a metric that was not measured', () => {
     renderGrid({
-      data: [makeRow({ cpu_percent: null })],
-      selectedMetrics: new Set<MetricType>(['cpu']),
+      data: [
+        makeRow({
+          cpu_percent: null,
+          memory_percent: null,
+          block_io_read_bytes_per_sec: null,
+          block_io_write_bytes_per_sec: null,
+          network_rx_bytes_per_sec: null,
+          network_tx_bytes_per_sec: null,
+        }),
+      ],
+      selectedMetrics: new Set<MetricType>(['cpu', 'memory', 'blockRead', 'blockWrite', 'networkRx', 'networkTx']),
     });
-    expect(screen.getByTestId('metric-chart').getAttribute('data-points')).toBe('[]');
+    const points = screen.getAllByTestId('metric-chart').map((chart) => chart.getAttribute('data-points'));
+    expect(points).toEqual(['[]', '[]', '[]', '[]', '[]', '[]']);
   });
 
   it('passes the from and to bounds and the metric color through to each chart', () => {
