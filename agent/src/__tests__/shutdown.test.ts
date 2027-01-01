@@ -38,17 +38,24 @@ describe('stopping the agent', () => {
   it.each([
     ['application/json', '"status":"success"'],
     ['text/event-stream', 'event: result'],
-  ])('finishes a running deploy and sends its result as %s first', async (accept, result) => {
-    const answer = Bun.fetch(`${agent.url}/stacks/deploy`, {
-      method: 'POST',
-      headers: { Authorization: agent.authorization, Accept: accept },
-      body: JSON.stringify({ stack: 'web', composeContent: 'services: {}' }),
-    }).then((response) => response.text());
+  ])('finishes a running deploy and sends its result as %s first, and refuses a new one', async (accept, result) => {
+    const deploy = async (stack: string) => {
+      const response = await Bun.fetch(`${agent.url}/stacks/deploy`, {
+        method: 'POST',
+        headers: { Authorization: agent.authorization, Accept: accept },
+        body: JSON.stringify({ stack, composeContent: 'services: {}' }),
+      });
+      return await response.text();
+    };
+    const answer = deploy('web');
     await waitForCondition(() => existsSync(join(dir, 'started')));
 
     agent.process.kill('SIGTERM');
     await waitForCondition(() => agent.output().includes('Stopping after the running action'));
     expect(agent.process.exitCode).toBeNull();
+    const refusal = await deploy('late').catch((error: unknown) => error);
+    expect(refusal).toMatchObject({ code: 'ECONNREFUSED' });
+    expect(existsSync(join(dir, 'stacks', 'late'))).toBe(false);
 
     writeFileSync(join(dir, 'finish'), 'Container web Started\n');
     expect(await answer).toContain(result);

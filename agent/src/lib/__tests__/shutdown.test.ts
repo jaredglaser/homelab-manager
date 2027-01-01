@@ -20,7 +20,7 @@ describe('exitOnShutdownSignals', () => {
         return undefined as never;
       }),
     ];
-    exitOnShutdownSignals();
+    exitOnShutdownSignals(() => undefined);
   });
 
   afterEach(() => {
