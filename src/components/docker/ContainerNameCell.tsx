@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ChevronRight } from 'lucide-react';
 import { getIconUrl, FALLBACK_ICON_URL } from '@/lib/utils/icon-resolver';
+import { RowName } from '@/components/ui/datatable/RowName';
 import ContainerStateChip from '@/components/docker/ContainerStateChip';
 import { usePulseIndicator } from '@/hooks/usePulseIndicator';
 import type { DockerContainerTableRow } from '@/types/docker';
@@ -68,7 +69,7 @@ function ContainerNameCell({
           className="w-5 h-5 shrink-0"
           onError={() => setIconError(true)}
         />
-        <span className="truncate">{inventory.name}</span>
+        <RowName>{inventory.name}</RowName>
       </div>
     </>
   );

@@ -9,7 +9,6 @@ import {
   type ColumnVisibilityState,
   type Row,
   type RowData,
-  type Column,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 
@@ -61,9 +60,6 @@ export type DataTableProps<TRow extends RowData> = {
   /** Metric groups for responsive column toggling */
   metricGroups?: MetricGroup[];
 
-  /** Uses the narrow column sizes while the normal ones would make the table scroll sideways. */
-  shrinkToFit?: boolean;
-
   /** Max height for the scroll container (px). Rows beyond this scroll. */
   maxHeight?: number;
   /** Custom class name for each row based on its data */
@@ -92,13 +88,15 @@ interface ColumnFit {
   narrow: boolean;
 }
 
-type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, unknown>;
+type TableColumnDef<TRow extends RowData> = ColumnDef<DataTableFeatures, TRow, unknown>;
+
+/** What TanStack Table uses for a column without a size. */
+const DEFAULT_COLUMN_SIZE = 150;
 
 /**
  * The smallest width of a column in pixels, and whether the column grows into free space.
  */
-function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, fit: ColumnFit): { least: number; grows: boolean } {
-  const meta = col.columnDef.meta;
+function columnWidth<TRow extends RowData>({ meta, size = DEFAULT_COLUMN_SIZE }: TableColumnDef<TRow>, fit: ColumnFit): { least: number; grows: boolean } {
   if (meta?.minWidth !== undefined) {
     return { least: (fit.narrow ? meta.minWidthNarrow : undefined) ?? meta.minWidth, grows: true };
   }
@@ -106,18 +104,27 @@ function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, fit: ColumnFi
     if (fit.sparklines) return { least: meta.sizeFull, grows: false };
     return { least: (fit.narrow ? meta.sizeNarrow : undefined) ?? meta.sizeCompact, grows: false };
   }
-  return { least: col.getSize(), grows: false };
+  return { least: size, grows: false };
 }
 
-function neededWidth<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): number {
+function neededWidth<TRow extends RowData>(columns: TableColumnDef<TRow>[], fit: ColumnFit): number {
   return columns.reduce((sum, col) => sum + columnWidth(col, fit).least, 0);
 }
 
-function sparklinesFitIn<TRow extends RowData>(columns: TableColumn<TRow>[], tableWidth: number): boolean {
+/** The width that the metric group with the widest columns needs, so that changing the group doesn't change the look of the rows. */
+function widestGroupWidth<TRow extends RowData>(columns: TableColumnDef<TRow>[], metricGroups: MetricGroup[] = []): number {
+  const normal = { sparklines: false, narrow: false };
+  const grouped = new Set(metricGroups.flatMap((group) => group.columnIds));
+  const inGroup = (group: MetricGroup) => columns.filter(({ id }) => id !== undefined && group.columnIds.includes(id));
+  const always = columns.filter(({ id }) => id === undefined || !grouped.has(id));
+  return neededWidth(always, normal) + Math.max(0, ...metricGroups.map((group) => neededWidth(inGroup(group), normal)));
+}
+
+function sparklinesFitIn<TRow extends RowData>(columns: TableColumnDef<TRow>[], tableWidth: number): boolean {
   return tableWidth >= Math.max(SPARKLINE_MIN_WIDTH, neededWidth(columns, { sparklines: true, narrow: false }));
 }
 
-function buildGridTemplate<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): string {
+function buildGridTemplate<TRow extends RowData>(columns: TableColumnDef<TRow>[], fit: ColumnFit): string {
   return columns
     .map((col) => {
       const { least, grows } = columnWidth(col, fit);
@@ -147,7 +154,6 @@ export function DataTable<TRow extends RowData>({
   enableColumnResizing = true,
   enableColumnVisibility = true,
   metricGroups,
-  shrinkToFit = false,
   maxHeight,
   rowClassName,
   rowAttributes,
@@ -222,9 +228,16 @@ export function DataTable<TRow extends RowData>({
   }, [isMobile, metricGroups, activeMetricGroupIndex]);
 
   const groupVisibility = inheritedLayout?.groupVisibility ?? ownGroupVisibility;
+  const narrow = inheritedLayout?.narrow ?? (isMobile && containerWidth < widestGroupWidth(columns, metricGroups));
   const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(
-    () => ({ ...columnVisibility, ...groupVisibility }),
-    [columnVisibility, groupVisibility],
+    () => {
+      const visibility: ColumnVisibilityState = { ...columnVisibility, ...groupVisibility };
+      for (const { id, meta } of columns) {
+        if (narrow && id !== undefined && meta?.hiddenWhenNarrow) visibility[id] = false;
+      }
+      return visibility;
+    },
+    [columns, narrow, columnVisibility, groupVisibility],
   );
 
   const expanded = controlledExpanded ?? internalExpanded;
@@ -275,10 +288,8 @@ export function DataTable<TRow extends RowData>({
 
   const { rows } = table.getRowModel();
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
-  const visibleColumns = table.getVisibleLeafColumns();
+  const visibleColumns = table.getVisibleLeafColumns().map((col) => col.columnDef);
   const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
-  const narrow = inheritedLayout?.narrow
-    ?? (shrinkToFit && containerWidth < neededWidth(visibleColumns, { sparklines: false, narrow: false }));
   const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit, narrow }), [groupVisibility, sparklinesFit, narrow]);
   const sparklinesVisible = sparklinesFit && showSparklines;
   const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, { sparklines: sparklinesVisible, narrow }), [visibleColumns, sparklinesVisible, narrow]);
@@ -319,7 +330,7 @@ export function DataTable<TRow extends RowData>({
   }
 
   return (
-    <div ref={containerRef} className="flex flex-col flex-1 min-h-0">
+    <div ref={containerRef} className="flex flex-col flex-1 min-h-0" data-narrow-table={narrow || undefined}>
       {toolbar}
 
       <DataTableLayoutContext value={layout}>
@@ -338,7 +349,7 @@ export function DataTable<TRow extends RowData>({
                     headerGroup.headers.map((header) => (
                       <div
                         key={header.id}
-                        className={`px-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
+                        className={`px-3 narrow-table:px-1.5 narrow-table:first:pl-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
                           header.column.getCanSort() ? 'cursor-pointer hover:bg-accent' : ''
                         }`}
                         onClick={header.column.getToggleSortingHandler()}
@@ -470,14 +481,14 @@ function DataTableRow<TRow extends RowData>({ row, gridTemplate, rowClassName, r
     <div
       role={canExpand ? 'button' : undefined}
       tabIndex={canExpand ? 0 : undefined}
-      className={`group grid border-t border-border hover:bg-(--row-hover-tint) hover:shadow-[inset_0_0_0_1px_var(--row-hover-ring)] transition-[background-color,box-shadow] duration-150 ${canExpand ? 'cursor-pointer' : ''} ${customClass}`}
+      className={`group grid narrow-table:items-center border-t border-border hover:bg-(--row-hover-tint) hover:shadow-[inset_0_0_0_1px_var(--row-hover-ring)] transition-[background-color,box-shadow] duration-150 ${canExpand ? 'cursor-pointer' : ''} ${customClass}`}
       style={{ gridTemplateColumns: gridTemplate }}
       onClick={canExpand ? () => row.toggleExpanded() : undefined}
       onKeyDown={canExpand ? (e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.toggleExpanded(); } } : undefined}
       {...extraAttributes}
     >
       {row.getVisibleCells().map((cell) => (
-        <div key={cell.id} className="px-3 py-2">
+        <div key={cell.id} className="px-3 py-2 narrow-table:px-1.5 narrow-table:first:pl-3 narrow-table:text-sm">
           {flexRender(cell.column.columnDef.cell, cell.getContext())}
         </div>
       ))}

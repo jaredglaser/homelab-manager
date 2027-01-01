@@ -30,7 +30,7 @@ function buildColumns(showSparklines: boolean, useAbbreviatedUnits: boolean): Co
     nameColumn<ProxmoxStorage>({
       getLabel: (row) => row.storage,
       cell: ({ row }) => (
-        <StorageCell name={row.original.storage} type={row.original.type} />
+        <StorageCell name={row.original.storage} type={row.original.type} active={row.original.active === 1} />
       ),
     }),
     statusColumn<ProxmoxStorage>({
@@ -51,6 +51,7 @@ function buildColumns(showSparklines: boolean, useAbbreviatedUnits: boolean): Co
     metricColumn<ProxmoxStorage>({
       id: 'available',
       header: 'Available',
+      minSizeNarrow: 80,
       showSparklines,
       useAbbreviatedUnits,
       getValue: (row) => {

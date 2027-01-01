@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { DataTable, SPARKLINE_MIN_WIDTH, type DataTableProps } from '../DataTable';
+import { DataTable, SPARKLINE_MIN_WIDTH, type DataTableProps, type MetricGroup } from '../DataTable';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import * as useSettingsModule from '@/hooks/useSettings';
@@ -669,14 +669,20 @@ describe('DataTable', () => {
       }
     });
 
-    it('with shrinkToFit, uses the narrow sizes only while the normal ones need more room than the table has', () => {
-      sparklines = false;
-      const originalResizeObserver = globalThis.ResizeObserver;
+    describe('in a table that is too small for its normal columns', () => {
       const narrowColumns = [
         { ...metricColumns[0], meta: { minWidth: 200, minWidthNarrow: 150 } },
-        { ...metricColumns[1], meta: { sizeCompact: SIZE_COMPACT, sizeFull: SIZE_FULL, sizeNarrow: 90 } },
+        { id: 'status', header: 'Status', cell: () => 'running', meta: { hiddenWhenNarrow: true } },
+        ...['cpu', 'read', 'write'].map((id) => ({
+          ...metricColumns[1], id, header: id, meta: { sizeCompact: SIZE_COMPACT, sizeFull: SIZE_FULL, sizeNarrow: 90 },
+        })),
       ];
-      const templateAt = (width: number, shrinkToFit: boolean) => {
+      const groups: MetricGroup[] = [{ label: 'CPU', columnIds: ['cpu'] }, { label: 'Disk', columnIds: ['read', 'write'] }];
+      const widestGroup = 200 + 150 + 2 * SIZE_COMPACT;
+
+      function renderAt(width: number) {
+        sparklines = false;
+        const originalResizeObserver = globalThis.ResizeObserver;
         globalThis.ResizeObserver = class {
           constructor(private readonly callback: ResizeObserverCallback) {}
           observe() {
@@ -685,20 +691,28 @@ describe('DataTable', () => {
           unobserve() {}
           disconnect() {}
         };
-        const { container } = render(
-          <DataTable data={testData} columns={narrowColumns} getRowId={(row) => row.id} shrinkToFit={shrinkToFit} />,
-        );
-        return getGridTemplate(container);
-      };
-      const normal = `minmax(200px, 1fr) ${SIZE_COMPACT}px`;
-
-      try {
-        expect(templateAt(200 + SIZE_COMPACT - 1, true)).toBe('minmax(150px, 1fr) 90px');
-        expect(templateAt(200 + SIZE_COMPACT, true)).toBe(normal);
-        expect(templateAt(200 + SIZE_COMPACT - 1, false)).toBe(normal);
-      } finally {
-        globalThis.ResizeObserver = originalResizeObserver;
+        try {
+          return render(<DataTable data={testData} columns={narrowColumns} getRowId={(row) => row.id} metricGroups={groups} />);
+        } finally {
+          globalThis.ResizeObserver = originalResizeObserver;
+        }
       }
+
+      it('uses the narrow sizes and leaves out the columns that say so, for every metric group', () => {
+        const { container } = renderAt(widestGroup - 1);
+        expect(getGridTemplate(container)).toBe('minmax(150px, 1fr) 90px');
+        expect(screen.queryByText('Status')).toBeNull();
+        expect(screen.queryByText('running')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Disk' }));
+        expect(getGridTemplate(container)).toBe('minmax(150px, 1fr) 90px 90px');
+      });
+
+      it('keeps the normal sizes and all columns as soon as the widest group fits', () => {
+        const { container } = renderAt(widestGroup);
+        expect(getGridTemplate(container)).toBe(`minmax(200px, 1fr) 150px ${SIZE_COMPACT}px`);
+        expect(screen.getByText('Status')).toBeTruthy();
+      });
     });
 
     it('forces sizeCompact when showSparklines=false even at wide containerWidth', () => {

@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import SparklineCell from '@/components/ui/datatable/SparklineCell';
-import { useSparklinesFit } from '@/components/ui/datatable/layout-context';
+import { useNarrowTable, useSparklinesFit } from '@/components/ui/datatable/layout-context';
 import { abbreviateUnit } from '@/lib/utils/abbreviate-unit';
 
 
@@ -45,7 +45,8 @@ export const MetricCell = memo(function MetricCell({
   // but allow growth for larger numbers (e.g., 5+ digit ops/s)
   const valueWidthClass = hasDecimals ? 'min-w-[6ch]' : 'min-w-[4ch]';
 
-  const displayUnit = useAbbreviatedUnits ? abbreviateUnit(unit) : unit;
+  const narrow = useNarrowTable();
+  const displayUnit = useAbbreviatedUnits || narrow ? abbreviateUnit(unit) : unit;
   // Abbreviated units are narrower, adjust width accordingly
   const unitWidthClass = useAbbreviatedUnits ? 'w-10' : 'w-14';
 
@@ -66,7 +67,7 @@ export const MetricCell = memo(function MetricCell({
   const staleClass = isStale ? 'opacity-50 saturate-50' : '';
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 narrow-table:gap-1">
       {sparklineElement || sparklinePlaceholder}
 
       <span className={`${valueWidthClass} shrink-0 text-right tabular-nums transition-opacity duration-200 ${staleClass}`}>

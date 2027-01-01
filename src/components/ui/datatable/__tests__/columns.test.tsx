@@ -4,6 +4,7 @@ import { flexRender, useTable } from '@tanstack/react-table';
 import { dataTableFeatures, type DataTableFeatures } from '@/components/ui/datatable/tableFeatures';
 import type { ColumnDef, RowData } from '@tanstack/react-table';
 import { createStore, Provider } from 'jotai';
+import { DataTableLayoutContext } from '@/components/ui/datatable/layout-context';
 import { metricColumn, nameColumn, statusColumn, progressColumn } from '../columns';
 
 /** Test row type */
@@ -71,6 +72,21 @@ describe('metricColumn', () => {
     render(<CellRenderer column={col} row={sampleRow} />);
     expect(screen.getByText('42')).toBeTruthy();
     expect(screen.getByText('MiB/s')).toBeTruthy();
+  });
+
+  it('shortens the unit in a narrow table, also while short units are turned off', () => {
+    const col = metricColumn<TestRow>({
+      id: 'speed',
+      header: 'Speed',
+      getValue: (r) => ({ value: String(r.value), unit: r.unit }),
+    });
+
+    render(
+      <DataTableLayoutContext value={{ groupVisibility: {}, sparklinesFit: false, narrow: true }}>
+        <CellRenderer column={col} row={sampleRow} />
+      </DataTableLayoutContext>,
+    );
+    expect(screen.getByText('M/s')).toBeTruthy();
   });
 
   it('renders MetricHeaderCell in the header', () => {

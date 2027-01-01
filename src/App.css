@@ -14,6 +14,8 @@
 @custom-variant landscape-mobile (@media (width >= 35rem) and (height < 30rem));
 /* The on-screen keyboard is open, so hide what nobody needs while typing. See useKeyboardAttribute. */
 @custom-variant keyboard-open (&:where([data-keyboard-open] *));
+/* Inside a DataTable that has too little room for its normal columns, as on a phone. */
+@custom-variant narrow-table (&:where([data-narrow-table] *));
 
 html {
   scrollbar-gutter: auto;

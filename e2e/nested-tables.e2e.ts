@@ -86,8 +86,9 @@ test('rows opened after the group was changed show that group', async ({ page })
   await expectRowsUnder(page, ['Disk Read', 'Disk Write'], /^(—|[\d.]+[KMGT]?B?\/s)$/);
 });
 
-test('on a phone, scrolling sideways shows the last column of every row', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 700 });
+test('in a window too small even for the narrow columns, scrolling sideways shows the last column of every row', async ({ page }) => {
+  await page.setViewportSize({ width: 300, height: 700 });
+  await page.addInitScript(() => localStorage.setItem('homelab-demo-settings', JSON.stringify({ 'zfs/decimals/diskSpeed': 'true' })));
   await page.goto('/zfs');
   await expect(row(page, /^rust/)).toBeVisible();
   await choose(page, 'Throughput');

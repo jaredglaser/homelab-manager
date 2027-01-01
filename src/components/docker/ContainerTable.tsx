@@ -297,6 +297,7 @@ export default function ContainerTable({
       metricColumn<DockerTableRow>({
         id: 'diskRead',
         header: 'Disk Read',
+        minSizeNarrow: 84,
         hasDecimals: docker.decimals.diskSpeed,
         showSparklines: general.showSparklines,
         useAbbreviatedUnits: general.useAbbreviatedUnits,
@@ -315,6 +316,7 @@ export default function ContainerTable({
       metricColumn<DockerTableRow>({
         id: 'diskWrite',
         header: 'Disk Write',
+        minSizeNarrow: 84,
         hasDecimals: docker.decimals.diskSpeed,
         showSparklines: general.showSparklines,
         useAbbreviatedUnits: general.useAbbreviatedUnits,
@@ -472,7 +474,6 @@ export default function ContainerTable({
         expandedState={expandedState}
         onExpandedChange={handleExpandedChange}
         metricGroups={METRIC_GROUPS}
-        shrinkToFit
         rowClassName={rowClassName}
         rowAttributes={rowAttributes}
         enableSorting={false}
