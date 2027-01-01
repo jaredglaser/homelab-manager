@@ -100,7 +100,7 @@ export default defineWebSocketHandler({
       if (session) {
         terminal.stopSessionWatch = sessionWatch.watch(session, TERMINAL_ROLES, (cause) => {
           endTerminal(peer, 1000);
-          // useContainerTerminal shows "Session ended" and a Reconnect button for codes 1000 and 1001. For every other code it shows the reason, without a button.
+          // useContainerTerminal shows "Terminal closed" for codes 1000 and 1001, and the reason for every other code. Only 1008 leaves out the Reconnect button.
           try {
             if (cause === 'role-changed') peer.close(1008, ROLE_CHANGED_CLOSE_REASON);
             else peer.close(1000, 'Session ended');

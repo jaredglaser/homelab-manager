@@ -13,6 +13,7 @@ export const BROWSER_LAYOUT_KEYS = {
   zfsChartsShare: 'zfs/chartsShare',
   proxmoxCollapsedHosts: 'proxmox/collapsedHosts',
   proxmoxCollapsedSections: 'proxmox/collapsedSections',
+  minimizedNotices: 'notices/minimized',
 } as const;
 
 export type BrowserLayoutKey = (typeof BROWSER_LAYOUT_KEYS)[keyof typeof BROWSER_LAYOUT_KEYS];
@@ -120,4 +121,5 @@ export const zfsExpandedPoolsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsExp
 export const zfsExpandedVdevsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsExpandedVdevs, stringSetCodec);
 export const zfsChartsShareAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.zfsChartsShare, shareCodec);
 export const proxmoxCollapsedHostsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.proxmoxCollapsedHosts, stringSetCodec);
+export const minimizedNoticesAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.minimizedNotices, stringRecordCodec);
 export const proxmoxCollapsedSectionsAtom = browserLayoutAtom(BROWSER_LAYOUT_KEYS.proxmoxCollapsedSections, stringSetCodec);

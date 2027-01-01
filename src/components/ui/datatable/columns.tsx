@@ -10,6 +10,8 @@ import { MetricHeaderCell } from '@/components/ui/datatable/MetricHeaderCell';
 
 const METRIC_COL_SIZE = 180;
 const METRIC_COL_SIZE_COMPACT = 115;
+/** Room for a number without decimals and the unit "MiB/s". */
+const METRIC_COL_SIZE_NARROW = 107;
 
 /**
  * Creates a metric column that renders MetricCell with an optional sparkline.
@@ -53,7 +55,11 @@ export function metricColumn<TRow extends RowData>(opts: {
       );
     },
     size: METRIC_COL_SIZE_COMPACT,
-    meta: { sizeCompact: METRIC_COL_SIZE_COMPACT, sizeFull: METRIC_COL_SIZE },
+    meta: {
+      sizeNarrow: opts.hasDecimals ? METRIC_COL_SIZE_COMPACT : METRIC_COL_SIZE_NARROW,
+      sizeCompact: METRIC_COL_SIZE_COMPACT,
+      sizeFull: METRIC_COL_SIZE,
+    },
   };
 }
 
@@ -102,7 +108,7 @@ export function nameColumn<TRow extends RowData>(opts: {
       );
     }),
     size: opts.size,
-    meta: { minWidth: 200 },
+    meta: { minWidth: 200, minWidthNarrow: 145 },
   };
 }
 

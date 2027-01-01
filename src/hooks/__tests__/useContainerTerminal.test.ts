@@ -331,6 +331,11 @@ describe('useContainerTerminal', () => {
     });
     expect(result.current.error).not.toBeNull();
     expect(result.current.error!.message).toContain('No supported shell found in container');
+    expect(result.current.canReconnect).toBe(true);
+    act(() => { result.current.reconnect(); });
+    await settleAndOpen();
+    act(() => { mockWsInstances.at(-1)!.onclose?.({ code: 1008, reason: 'Role changed' } as CloseEvent); });
+    expect(result.current.canReconnect).toBe(false);
   });
 
   it('sets error on ws.onerror and clears isConnected', async () => {
