@@ -132,7 +132,7 @@ describe('HistoricalTimeline gaps', () => {
   it('breaks the line where no rows were measured', async () => {
     const minute = 60_000;
     renderTimeline({ timelineData: [0, 1, 4, 5].map((i) => makeRow(FROM + i * minute, 10)) });
-    await waitFor(() => expect(echartsCaptures.options).not.toBeEmpty());
+    await waitFor(() => expect(echartsCaptures.options.length).toBeGreaterThan(0));
     const option = echartsCaptures.options.at(-1) as { series: { data: [number, number | null][] }[] };
     expect(option.series[0].data.map(([, value]) => value)).toEqual([10, 10, null, null, 10, 10]);
   });
