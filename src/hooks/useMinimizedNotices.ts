@@ -36,7 +36,7 @@ export function useMinimizedNotices(place: string, problems: Problem[] | undefin
     // Only when this page's own list changes. Another tab may have minimized a problem that this one
     // has not seen yet, and forgetting that problem here would open it again there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [problems && encode(problems), undecided.join('\n')]);
+  }, [problems && encode(problems), JSON.stringify(undecided)]);
 
   return {
     minimized: (problems ?? []).every(({ problem, rank }) => remembered.some((old) => old.problem === problem && old.rank <= rank)),
