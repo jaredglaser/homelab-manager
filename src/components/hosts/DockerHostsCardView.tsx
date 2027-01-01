@@ -4,7 +4,7 @@ import { Plus, RefreshCw, TriangleAlert } from 'lucide-react'
 
 import type { AgentInventoryEntry, AgentRowFeedback } from '@/lib/hosts/agent-inventory'
 import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
-import { DEFAULT_AGENT_IMAGE_TAG, getAgentImage, getAgentImageTag, isOlderAgentVersion } from '@/lib/hosts/host-utils'
+import { getAgentImageTag, isOlderAgentVersion } from '@/lib/hosts/host-utils'
 import { nameList } from '@/lib/utils/name-list'
 import { agentNeedsZfsNode, type ZfsNodeSummary } from '@/lib/zfs/node-state'
 import DockerHostRow, { AGENT_UPDATE_BADGE } from '@/components/hosts/DockerHostRow'
@@ -68,18 +68,6 @@ export interface DockerHostsCardViewProps {
   plaintextConfirmHost: { id: number; name: string } | null
   onConfirmPlaintextEnrollment: (host: { id: number; name: string }) => void
   onCancelPlaintextEnrollment: (host: { id: number; name: string }) => void
-}
-
-function AgentChannelNotice({ tag, image }: { tag: string; image: string }) {
-  return (
-    <Alert variant="info">
-      <AlertTitle className="line-clamp-none">Agents pinned to the {tag} channel</AlertTitle>
-      <AlertDescription>
-        This dashboard is a <code className="font-mono">{tag}</code> build, so hosts you add here
-        are enrolled on <code className="font-mono">{image}</code>.
-      </AlertDescription>
-    </Alert>
-  )
 }
 
 const MAX_NAMED_HOSTS = 3
@@ -186,8 +174,6 @@ export function DockerHostsCardView({
           <span className="ml-1">{ADD_DOCKER_HOST_LABEL}</span>
         </Button>
       </div>
-
-      {agentImageTag !== DEFAULT_AGENT_IMAGE_TAG && <AgentChannelNotice tag={agentImageTag} image={getAgentImage()} />}
 
       <AgentVersionNotice agents={agents} appImageTag={agentImageTag} />
 
