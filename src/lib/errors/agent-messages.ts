@@ -14,16 +14,16 @@ export function hostNotAnsweringMessage(hostName: string): string {
 }
 
 export const CANCEL_BLOCKED_MESSAGES: Record<CancelBlock, string> = {
-  starting: 'Containers are being started. Wait a moment, then try again.',
+  starting: "Can't cancel while containers are starting.",
   replacing: 'A container is being replaced. Stopping now could leave it off.',
-  must_finish: 'You can cancel once a container that runs once, such as a migration, has finished. To end the deploy now, stop the container it is waiting for on the Containers tab.',
+  must_finish: "Can't cancel until a one-time task, such as a migration, has finished. If the deploy is stuck, stop the container it's waiting for.",
 };
 
-export const DEPLOY_ALREADY_ENDED_MESSAGE = 'Too late to cancel, this deploy has already finished.';
+export const DEPLOY_ALREADY_ENDED_MESSAGE = 'This deploy has already ended.';
 
-export const PUSH_ALREADY_STARTED_MESSAGE = 'Too late to cancel, this push no longer waits.';
+export const PUSH_ALREADY_STARTED_MESSAGE = 'Too late to cancel. This push has already started or is no longer needed.';
 
-export const CANCEL_FAILED_MESSAGE = 'The deploy could not be cancelled. Try again.';
+export const CANCEL_FAILED_MESSAGE = "Couldn't cancel the deploy. Try again.";
 
 /** `waitedFor` is missing when the deploy was cancelled before it touched any container. */
 export function cancelledDeployMessage(waitedFor?: string): string {
