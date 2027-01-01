@@ -52,8 +52,9 @@ describe('unfinished', () => {
     expect(unfinished(item(IMAGE, 'Pulling'))).toEqual({ image: 'nginx:1', state: 'hidden' });
   });
 
-  test('says that Docker unpacks also while another layer downloads', () => {
-    expect(unfinished(layer('Downloading', 3, 9), layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'unpacking' });
+  test('says that Docker unpacks only when nothing downloads, because Docker may never report the end of it', () => {
+    expect(unfinished(layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'unpacking' });
+    expect(unfinished(layer('Downloading', 3, 9), layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'downloading' });
   });
 
   test('is null when everything is there, and before anything is known', () => {
