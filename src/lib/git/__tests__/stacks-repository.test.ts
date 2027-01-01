@@ -276,10 +276,11 @@ describe('stacks repository', () => {
       expect(await openStacksRepository()).toBe(repoPath);
     });
 
-    it.each(['..', '.', '.git', '.GIT'])('refuses a repository with an entry named %s, also next to a name with a backslash', async (name) => {
-      const manifestEntry = headEntries(repoPath).get('manifest.yaml')!.split(' ')[1];
-      const lines = ['a\\b.txt', name, 'manifest.yaml'].map((path) => `100644 blob ${manifestEntry}\t${path}\n`).join('');
-      const tree = Bun.spawnSync(['git', '--git-dir', repoPath, 'mktree'], { stdin: Buffer.from(lines) }).stdout.toString().trim();
+    it.each(['..', '.', '.git', '.GIT', '../../x', 'plex/evil'])('refuses a repository with an entry named %s, also next to a name with a backslash', async (name) => {
+      const oid = Buffer.from(headEntries(repoPath).get('manifest.yaml')!.split(' ')[1], 'hex');
+      const entries = ['a\\b.txt', name, 'manifest.yaml'].flatMap((path) => [Buffer.from(`100644 ${path}\0`), oid]);
+      const { stdout } = Bun.spawnSync(['git', '--git-dir', repoPath, 'hash-object', '-t', 'tree', '-w', '--literally', '--stdin'], { stdin: Buffer.concat(entries) });
+      const tree = stdout.toString().trim();
       const commit = await git.writeCommit({
         fs, gitdir: repoPath,
         commit: {
@@ -290,6 +291,7 @@ describe('stacks repository', () => {
       await git.writeRef({ fs, gitdir: repoPath, ref: 'refs/heads/main', value: commit, force: true });
 
       await expectRefused();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`"${name}"`));
     });
 
     it('checks again inside the lock, right before a commit', async () => {

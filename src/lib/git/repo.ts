@@ -159,13 +159,16 @@ async function readFolder(repoPath: string, oid: string): Promise<TreeEntry[]> {
   } catch (err) {
     if (!(err instanceof Errors.UnsafeFilepathError)) throw err;
     const entries = await listWithGit(repoPath, oid);
-    if (entries.some((entry) => RESERVED_NAMES.has(entry.path.toLowerCase()))) throw err;
+    const refused = entries.find(({ path }) => path.includes('/') || RESERVED_NAMES.has(path.toLowerCase()));
+    if (refused) throw new Errors.UnsafeFilepathError(refused.path);
     return entries;
   }
 }
 
 async function listWithGit(repoPath: string, oid: string): Promise<TreeEntry[]> {
-  const { stdout } = await promisify(execFile)('git', ['--git-dir', repoPath, 'ls-tree', '-z', oid], { maxBuffer: Infinity });
+  // Without --no-replace-objects, git follows refs/replace and could list another folder than isomorphic-git reads.
+  const args = ['--no-replace-objects', '--git-dir', repoPath, 'ls-tree', '-z', oid];
+  const { stdout } = await promisify(execFile)('git', args, { maxBuffer: Infinity });
   return stdout.split('\0').slice(0, -1).map((line) => {
     const tab = line.indexOf('\t');
     const [mode, type, entryOid] = line.slice(0, tab).split(' ');
