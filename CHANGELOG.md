@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.4.1](https://github.com/jaredglaser/homelab-manager/compare/v0.4.0...v0.4.1) (2027-01-01)
+
+
+### Features
+
+* **deploy:** check that the host answers before an action starts ([#820](https://github.com/jaredglaser/homelab-manager/issues/820)) ([66c313d](https://github.com/jaredglaser/homelab-manager/commit/66c313d41553dda1d68fc9b302cb4caba6e9ff19))
+* **docker:** ask before stopping or restarting a container ([#868](https://github.com/jaredglaser/homelab-manager/issues/868)) ([c9ac37a](https://github.com/jaredglaser/homelab-manager/commit/c9ac37a9505154f6c59938c8b0cba8e21a250bc9))
+* **ui:** fit the stack page on phones with a warning that minimizes ([#826](https://github.com/jaredglaser/homelab-manager/issues/826)) ([5090891](https://github.com/jaredglaser/homelab-manager/commit/50908918a5a21a1b6aaae225cd4d98913c80a242))
+* **zfs:** show the state of each pool and disk ([#821](https://github.com/jaredglaser/homelab-manager/issues/821)) ([ac0cbe3](https://github.com/jaredglaser/homelab-manager/commit/ac0cbe35039941bb60d8933843fef0cde761101f))
+
+
+### Bug Fixes
+
+* **agent:** bring container stats back after the socket proxy restarts ([#834](https://github.com/jaredglaser/homelab-manager/issues/834)) ([7a4b308](https://github.com/jaredglaser/homelab-manager/commit/7a4b308582d508df944f215f0265c10bad4c1959))
+* **agent:** find the shell of a container that just started ([#819](https://github.com/jaredglaser/homelab-manager/issues/819)) ([77f3f49](https://github.com/jaredglaser/homelab-manager/commit/77f3f4925ca4890dd2a34680abcb960e4aa02cce))
+* **agent:** refuse stacks that need an image build ([#831](https://github.com/jaredglaser/homelab-manager/issues/831)) ([4818863](https://github.com/jaredglaser/homelab-manager/commit/48188634b0779bf2d5797b02ac5556fba012470e))
+* **agent:** use the stack's value for variables like HOSTNAME and HOME ([#824](https://github.com/jaredglaser/homelab-manager/issues/824)) ([bf18e5f](https://github.com/jaredglaser/homelab-manager/commit/bf18e5f7e158b151e52e8e954fc7eb77af2d0c06))
+* **config:** leave the value out of the error for a wrong file path setting ([#816](https://github.com/jaredglaser/homelab-manager/issues/816)) ([6265387](https://github.com/jaredglaser/homelab-manager/commit/6265387ad633fb6d835b49a4e3352b70d0b39da1))
+* **db:** open one connection pool per process ([#813](https://github.com/jaredglaser/homelab-manager/issues/813)) ([ea878dc](https://github.com/jaredglaser/homelab-manager/commit/ea878dce44b59b32852291d5ff8c0fb716acd9f0))
+* **deploy:** mark interrupted deploys right after a restart ([#832](https://github.com/jaredglaser/homelab-manager/issues/832)) ([610c3af](https://github.com/jaredglaser/homelab-manager/commit/610c3af2643242d5775d95d183d3581bcee5f580))
+* **docker:** fit an opened container on a phone screen ([#871](https://github.com/jaredglaser/homelab-manager/issues/871)) ([96ae402](https://github.com/jaredglaser/homelab-manager/commit/96ae402f44f516a6a906500317ebdc7652b85fa5))
+* **docker:** let a swipe scroll container logs and the terminal ([#833](https://github.com/jaredglaser/homelab-manager/issues/833)) ([f524f63](https://github.com/jaredglaser/homelab-manager/commit/f524f635aac0c3595a3415258926790451192d5b))
+* **docker:** show the close button of the logs and terminal window on phones ([#864](https://github.com/jaredglaser/homelab-manager/issues/864)) ([9c0fc7f](https://github.com/jaredglaser/homelab-manager/commit/9c0fc7f917586ed3ca1efb2d2f504c4db704c097))
+* **docker:** stop an open log from keeping memory for every line ([#817](https://github.com/jaredglaser/homelab-manager/issues/817)) ([dd6f6fa](https://github.com/jaredglaser/homelab-manager/commit/dd6f6fa271fa2a43d10da0b62cbee5c01b34228a))
+* **server:** stop at once when no page was opened ([#825](https://github.com/jaredglaser/homelab-manager/issues/825)) ([4097fb5](https://github.com/jaredglaser/homelab-manager/commit/4097fb52ddc3868fb66aedcc7948f9cb0014d9ff))
+* **stacks:** say why a deploy failed ([#823](https://github.com/jaredglaser/homelab-manager/issues/823)) ([39676f6](https://github.com/jaredglaser/homelab-manager/commit/39676f629897410be3c6b5b76f6a5835269291b7))
+* **terminal:** keep the prompt visible above the phone keyboard ([#870](https://github.com/jaredglaser/homelab-manager/issues/870)) ([15c1911](https://github.com/jaredglaser/homelab-manager/commit/15c19118cc92567b98b73ae358d92403e6f5f05b))
+* **terminal:** say why a terminal failed and keep idle ones open ([#827](https://github.com/jaredglaser/homelab-manager/issues/827)) ([b2e752c](https://github.com/jaredglaser/homelab-manager/commit/b2e752c1481cbca1da450f77fd09f3534e12b382))
+
 ## [0.4.0](https://github.com/jaredglaser/homelab-manager/compare/v0.3.0...v0.4.0) (2026-12-31)
 
 

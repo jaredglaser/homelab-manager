@@ -20,6 +20,8 @@ interface TerminalTouchScrollProps {
  *
  * Writing `scrollTop` ends a swipe on iOS. New lines that arrive during a swipe therefore change `offset`,
  * the distance between `scrollTop` and the place in the buffer. `scrollTop` is corrected once the swipe has ended.
+ *
+ * When the keyboard makes the terminal lower, scroll anchoring would move `scrollTop` as a swipe does, away from the prompt.
  */
 export function TerminalTouchScroll({ terminal, children }: TerminalTouchScrollProps) {
   const hasTouch = useMediaQuery('(any-pointer: coarse)');
@@ -126,7 +128,7 @@ export function TerminalTouchScroll({ terminal, children }: TerminalTouchScrollP
   return (
     <div
       ref={scrollerRef}
-      className={`absolute inset-0 ${hasTouch ? 'overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:none]' : ''}`}
+      className={`absolute inset-0 ${hasTouch ? 'overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-width:none]' : ''}`}
     >
       <div className="sticky top-0 h-full flex flex-col overflow-hidden">{children}</div>
       <div ref={spacerRef} />

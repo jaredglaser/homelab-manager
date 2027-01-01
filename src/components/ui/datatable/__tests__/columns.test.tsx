@@ -108,6 +108,12 @@ describe('metricColumn', () => {
     expect(meta.sizeCompact).toBe(115);
     expect(meta.sizeFull).toBe(180);
   });
+
+  it('leaves room for decimals in the narrow size', () => {
+    const narrow = (hasDecimals: boolean) =>
+      metricColumn<TestRow>({ id: 'speed', header: 'Speed', hasDecimals, getValue: (r) => ({ value: String(r.value), unit: r.unit }) }).meta!.sizeNarrow!;
+    expect(narrow(false)).toBeLessThan(narrow(true));
+  });
 });
 
 describe('nameColumn', () => {
