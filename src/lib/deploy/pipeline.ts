@@ -213,6 +213,8 @@ export class DeployPipeline {
       return { status: 'failed', logs: await this.describeActiveDeploy(request.stack, request.host) };
     }
 
+    if (!queuedAt) await this.dropWaitingPush(request);
+
     // Deduplicate older pending deploys for this stack+host
     try {
       await this.deployRepo.deduplicatePending(request.stack, request.host, deployId);
@@ -265,7 +267,6 @@ export class DeployPipeline {
     }
 
     for (const request of [...startNow, ...inTurn.slice(0, 1)]) {
-      await this.dropOlderPush(request);
       try {
         const result = await this.execute(request);
         console.info(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}": ${result.status}`);
@@ -467,13 +468,13 @@ export class DeployPipeline {
     return newer && `commit ${newer.commitSha} is deployed`;
   }
 
-  /** Without this, an older push that still waits would deploy after this one if this one fails. */
-  private async dropOlderPush({ stack, host }: DeployRequest): Promise<void> {
-    const older = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to drop the older queued push of "${stack}" on "${host}":`, err);
+  /** Without this, a push that waits for the other stacks of its push would deploy after a newer deploy that fails. */
+  private async dropWaitingPush({ stack, host }: DeployRequest): Promise<void> {
+    const waiting = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to drop the queued push of "${stack}" on "${host}":`, err);
       return null;
     });
-    if (older) await this.clearQueuedMarker(stack, host);
+    if (waiting) await this.clearQueuedMarker(stack, host);
   }
 
   private async clearQueuedMarker(stack: string, host: string): Promise<void> {
