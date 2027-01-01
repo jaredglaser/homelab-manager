@@ -7,7 +7,8 @@ import type { MuxChannel } from '@/lib/mux/use-mux-channel';
 
 export type StackStatusWireMessage =
   | StackStatusEntry[]
-  | { type: 'deploy_changed'; stack: string; host: string; outcome?: DeployChangeOutcome };
+  | { type: 'deploy_changed'; stack: string; host: string; outcome?: DeployChangeOutcome }
+  | { type: 'deploys_missed' };
 
 /** Duplicated from docker-inventory.ts's zContainerPortWeb to keep the schemas co-located per channel. */
 const zStackContainerPort = z.object({
@@ -50,6 +51,7 @@ const zStackStatusWireMessage = z.union([
     host: z.string(),
     outcome: zDeployChangeOutcome.optional(),
   }),
+  z.object({ type: z.literal('deploys_missed') }),
 ]);
 
 export const stackStatusChannel: MuxChannel<typeof zStackStatusWireMessage> = {
@@ -67,5 +69,5 @@ export function toStackStatusWireMessage(event: StackBroadcastEvent): StackStatu
       ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
     };
   }
-  return event.entries;
+  return event.type === 'status' ? event.entries : event;
 }

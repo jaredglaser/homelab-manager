@@ -421,7 +421,7 @@ Full stack management interface at `/stacks` (top-level navigation).
 | `StackSettingsDialog` | Stack settings editor |
 | `ImageUpdateDialog` | Registry update check and release notes per container image |
 
-**Real-time updates:** The `useStackStatus` hook subscribes to the `stack-status` topic on the `/api/mux` WebSocket. Container status changes and deployment completions are broadcast to all connected browsers.
+**Real-time updates:** The `useStackStatus` hook subscribes to the `stack-status` topic on the `/api/mux` WebSocket. Container status changes and deployment completions are broadcast to all connected browsers. A page that was disconnected misses those messages, and so does every page while the server has no database connection. So the server sends `deploys_missed` when a page subscribes and after each (re)LISTEN, and the page then reads the deploys and the stack list again. `image-updates` does the same with `updates_missed`. The other topics send their current state instead.
 
 ### Image Update Checks ([`src/lib/image-updates/`](../src/lib/image-updates/))
 
