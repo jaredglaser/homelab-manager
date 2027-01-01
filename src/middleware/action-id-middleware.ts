@@ -10,7 +10,7 @@ function newActionId(): string {
 /**
  * Registered for every server function in `src/start.ts`.
  *
- * When the connection drops before the answer arrives, Chromium sends the same POST again on a new connection, and the page never knows.
+ * When the connection drops before the answer arrives, Chromium and Firefox send the same POST again on a new connection, and the page never knows.
  * The app would then run the action twice, for example two deploys for one press.
  * So the page gives each call its own id, and `roleMiddleware` on the server runs each id once.
  */
