@@ -4,5 +4,10 @@ import { QueryClient } from '@tanstack/react-query'
 const MAX_RETRY_DELAY_MS = 5_000
 
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { retryDelay: (failures) => Math.min(1000 * 2 ** failures, MAX_RETRY_DELAY_MS) } },
+  defaultOptions: {
+    queries: { retryDelay: (failures) => Math.min(1000 * 2 ** failures, MAX_RETRY_DELAY_MS) },
+    // By default the library holds an action back while the browser is offline and sends it once the network returns.
+    // A Remove or Deploy would then run minutes later, when nobody expects it. This makes it fail right away.
+    mutations: { networkMode: 'always' },
+  },
 })
