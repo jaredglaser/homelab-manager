@@ -1520,11 +1520,6 @@
       "count": 1
     }
   },
-  "src/hooks/useStackStatus.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/hooks/useTimeSeriesStream.ts": {
     "@typescript-eslint/no-empty-function": {
       "count": 6
