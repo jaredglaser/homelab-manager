@@ -96,7 +96,7 @@ describe('computeMetrics (unit)', () => {
   });
 
   test('returns 0 CPU when the container restarted and counts its CPU time from zero again', () => {
-    const stats = JSON.parse(makeStatsJson({ cpuTotal: 500, preCpuTotal: 9000, systemCpu: 20000, preSystemCpu: 10000 }));
+    const stats = JSON.parse(makeStatsJson({ cpuTotal: 500, preCpuTotal: 9000, systemCpu: 20000, preSystemCpu: 10000 })) as Record<string, unknown>;
     expect(computeMetrics('c1', 'test', 'img', stats, new Map())!.cpuPercent).toBe(0);
   });
 

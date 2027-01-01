@@ -158,7 +158,7 @@ interface StreamContext {
   /** A container may have started since the last container list was requested. */
   containerStarted: boolean;
   /** Ends the wait for the next poll early. */
-  wake: () => void;
+  wake?: () => void;
 }
 
 interface ContainerStream {
@@ -443,7 +443,6 @@ export function handleStatsStream(
         pollIntervalMs,
         retryDelayMs: pollIntervalMs,
         containerStarted: false,
-        wake: () => {},
       };
 
       // `init` comes again after the event feed reconnects, which is the only sign of a start it missed.
@@ -451,7 +450,7 @@ export function handleStatsStream(
       const subscription = subscribe(docker, (event) => {
         if (event.op === 'destroy' || (event.op === 'upsert' && event.container.State !== 'running')) return;
         ctx.containerStarted = true;
-        ctx.wake();
+        ctx.wake?.();
       });
 
       // Not awaited: the cleanup below has to be registered before the poll
