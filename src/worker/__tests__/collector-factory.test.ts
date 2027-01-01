@@ -39,9 +39,9 @@ describe('workerFetch', () => {
     ['https://localhost:9090/health', 'localhost'],
     ['https://127.0.0.1:9090/health', '127.0.0.1'],
     ['https://[::1]:9090/health', '::1'],
-  ])('sends %s to the setting\'s name, and has the pinned certificate checked for %s', async (url, serverName) => {
+  ])('sends %s to the setting\'s name, and has the pinned certificate checked for %s without following a redirect', async (url, serverName) => {
     process.env.WORKER_LOCALHOST_AGENT = 'hlm-agent';
-    await workerFetch(url, { redirect: 'manual', tls });
+    await workerFetch(url, { redirect: 'follow', tls });
     expect(fetchSpy).toHaveBeenCalledWith('https://hlm-agent:9090/health', { redirect: 'manual', tls: { ...tls, serverName } });
   });
 

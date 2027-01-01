@@ -17,7 +17,8 @@ export function workerFetch(url: string, init?: BunFetchRequestInit): Promise<Re
 
   target.hostname = agentName;
   if (target.protocol !== 'https:') return fetch(target.href, init);
-  return fetch(target.href, { ...init, tls: { ...init?.tls, serverName: savedName } });
+  // After a redirect, fetch would still check for the saved name, and so accept this certificate from another server.
+  return fetch(target.href, { ...init, redirect: 'manual', tls: { ...init?.tls, serverName: savedName } });
 }
 
 export interface DatabaseStartupDeps {
