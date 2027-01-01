@@ -58,6 +58,14 @@ describe('ingestSparklineData', () => {
     expect(getSparklinePoints('a')).toHaveLength(3);
   });
 
+  it('fills in the history when it arrives after the first live point', () => {
+    ingestSparklineData('a', makePoints([400], 7), NOW);
+    ingestSparklineData('a', [...makePoints([-2000, -1000, 0]), ...makePoints([1400], 7)], NOW);
+
+    // The point at 0 is the live point at 400 again, with its time rounded down to the second.
+    expect(getSparklinePoints('a')).toEqual([...makePoints([-2000, -1000]), ...makePoints([400, 1400], 7)]);
+  });
+
   it('is idempotent: replaying the same window keeps the same array reference', () => {
     const data = makePoints([-1000, 0]);
     ingestSparklineData('a', data, NOW);

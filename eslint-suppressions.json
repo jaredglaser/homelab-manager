@@ -3098,9 +3098,6 @@
   "src/routes/docker.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 1
     }
   },
   "src/routes/index.tsx": {
@@ -3141,7 +3138,7 @@
   },
   "src/types/docker.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 2
+      "count": 1
     }
   },
   "src/worker/__tests__/collector-factory.test.ts": {

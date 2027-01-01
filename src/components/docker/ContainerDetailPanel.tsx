@@ -11,11 +11,14 @@ import IconPickerDialog from '@/components/docker/IconPickerDialog';
 import ContainerPortsMounts from '@/components/docker/ContainerPortsMounts';
 import { useToast } from '@/hooks/toastAtom';
 import { shortContainerId } from '@/lib/utils/docker-hierarchy-builder';
-import type { ChartDataPoint } from '@/hooks/useContainerChartData';
+import { useContainerChartData } from '@/hooks/useContainerChartData';
+import { useContainerChartRows } from '@/components/docker/useContainerChartRows';
+import type { DockerStatsRow } from '@/types/docker';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 
 interface ContainerDetailPanelProps {
-  dataPoints: ChartDataPoint[];
+  /** The container's rows of the last seconds, which the table already holds. */
+  recentRows: DockerStatsRow[];
   containerId: string;
   host: string;
   inventory: DockerInventorySnapshotContainer;
@@ -221,7 +224,7 @@ function LogPreviewPanel({ containerId, host }: { containerId: string; host: str
 }
 
 export default memo(function ContainerDetailPanel({
-  dataPoints,
+  recentRows,
   containerId,
   host,
   inventory,
@@ -234,6 +237,7 @@ export default memo(function ContainerDetailPanel({
   const [modalTab, setModalTab] = useState<ModalTab>('logs');
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const { showToast } = useToast();
+  const { dataPoints } = useContainerChartData(useContainerChartRows(host, containerId, recentRows));
 
   const openModal = useCallback((tab: ModalTab) => {
     setModalTab(tab);

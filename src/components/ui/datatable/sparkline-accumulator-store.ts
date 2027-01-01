@@ -10,6 +10,8 @@ const SPARKLINE_WINDOW_MS = 35000;
 // segment (not a sliver at the left edge) and clears the pipeline's ~1-2.5s
 // end-to-end data age (worker insert + poll tick + flush) so the first window seeds.
 const MAX_SEED_AGE_MS = SPARKLINE_TIME_WINDOW_MS - 5_000;
+// History times are rounded down to the second, so a history point less than a second before the first live point is that same point.
+const HISTORY_STEP_MS = 1000;
 
 // Keep an accumulator briefly after its last subscriber leaves so the
 // unmount/remount the virtualizer triggers when repositioning rows resumes
@@ -42,9 +44,10 @@ export function getSparklinePoints(key: string): SparklinePoint[] {
  * Idempotent (replaying the same `data` keeps the same points array), so it is
  * safe to call during render. A series waits and shows a placeholder only while
  * its latest point is too old to draw inside the canvas window (older than
- * MAX_SEED_AGE_MS); the first drawable window seeds it, and later windows append
- * only points newer than the last seen timestamp, dropping anything older than
- * SPARKLINE_WINDOW_MS.
+ * MAX_SEED_AGE_MS); the first drawable window seeds it. Later windows add points
+ * after the last one, and points before the first one, because on a slow
+ * connection live points arrive before the history. Anything older than
+ * SPARKLINE_WINDOW_MS is dropped.
  */
 export function ingestSparklineData(key: string, data: SparklinePoint[], now: number): void {
   if (data.length === 0) return;
@@ -64,15 +67,17 @@ export function ingestSparklineData(key: string, data: SparklinePoint[], now: nu
     return;
   }
 
-  if (latest > prev.maxTs) {
-    const cutoff = latest - SPARKLINE_WINDOW_MS;
-    const newPoints = data.filter((d) => d.timestamp > prev.maxTs);
-    seriesByKey.set(key, {
-      points: [...prev.points, ...newPoints].filter((d) => d.timestamp >= cutoff),
-      maxTs: latest,
-      phase: 'seeded',
-    });
-  }
+  const maxTs = Math.max(latest, prev.maxTs);
+  const cutoff = maxTs - SPARKLINE_WINDOW_MS;
+  const firstTs = prev.points[0]?.timestamp ?? 0;
+  const earlier = data.filter((d) => d.timestamp >= cutoff && d.timestamp <= firstTs - HISTORY_STEP_MS);
+  const later = data.filter((d) => d.timestamp > prev.maxTs);
+  if (earlier.length === 0 && later.length === 0) return;
+  seriesByKey.set(key, {
+    points: [...earlier, ...prev.points, ...later].filter((d) => d.timestamp >= cutoff),
+    maxTs,
+    phase: 'seeded',
+  });
 }
 
 export function subscribeSparkline(key: string, callback: () => void): () => void {

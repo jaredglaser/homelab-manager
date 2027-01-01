@@ -56,7 +56,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDescriptor[] = [
 ]
 
 const PREFETCH_CONFIG: Partial<Record<RouteKey, { queryKey: readonly string[]; queryFn: () => Promise<unknown> }>> = {
-  '/docker': { queryKey: [...DOCKER_PRELOAD_KEY], queryFn: () => preloadDockerStats() },
+  '/docker': { queryKey: [...DOCKER_PRELOAD_KEY], queryFn: preloadDockerStats },
   '/stacks': { queryKey: [...STACKS_QUERY_KEY], queryFn: loadStacks },
   '/zfs': { queryKey: [...ZFS_PRELOAD_KEY], queryFn: preloadZFSStats },
   '/proxmox': { queryKey: [...PROXMOX_PRELOAD_KEY], queryFn: preloadProxmoxStats },

@@ -364,10 +364,13 @@ export class StatsRepository {
     return result.rows.flatMap((row) => toZFSStatsRow(row) ?? []);
   }
 
-  async getDockerStatsHistory(seconds: number): Promise<DockerStatsRow[]> {
+  /** History of every container, or of `container` alone. */
+  async getDockerStatsHistory(seconds: number, container?: { host: string; containerId: string }): Promise<DockerStatsRow[]> {
     const tier = resolveStatsTier('docker_stats', seconds);
-    const bucketSeconds = tierBucketSeconds(tier, seconds);
-    const cutoff = historyCutoff(seconds);
+    const params: PgParam[] = [historyCutoff(seconds), tierBucketSeconds(tier, seconds)];
+    const containerFilter = container
+      ? `AND host = $${params.push(container.host)} AND container_id = $${params.push(container.containerId)}`
+      : '';
     const result = await this.pool.query<DockerStatsQueryRow>(
       `SELECT
          time_bucket(make_interval(secs => $2), time) AS time,
@@ -385,9 +388,10 @@ export class StatsRepository {
          AVG(block_io_write_bytes_per_sec)       AS block_io_write_bytes_per_sec
        FROM ${tier.relation}
        WHERE time > $1
+         ${containerFilter}
        GROUP BY time_bucket(make_interval(secs => $2), time), host, container_id
        ORDER BY time ASC`,
-      [cutoff, bucketSeconds]
+      params
     );
     return result.rows.map(toDockerStatsRow);
   }

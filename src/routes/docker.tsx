@@ -8,8 +8,8 @@ import DockerStatusSummary from '@/components/docker/DockerStatusSummary'
 import { useTimeSeriesStream } from '@/hooks/useTimeSeriesStream'
 import { hasRunningContainer, useDockerInventory } from '@/hooks/useDockerInventory'
 import { getDockerEntityIcons, updateContainerIcon, clearContainerIcon } from '@/data/docker/functions'
-import { useDockerSettings, useGeneralSettings } from '@/hooks/useSettings'
-import { PRELOAD_STALE_TIME, dockerPreloadQueryKey, dockerStatsWindowSeconds, preloadDockerStats } from '@/lib/constants/preload-queries'
+import { useGeneralSettings } from '@/hooks/useSettings'
+import { DOCKER_PRELOAD_KEY, DOCKER_SPARKLINE_BUFFER_SECONDS, PRELOAD_STALE_TIME, preloadDockerStats } from '@/lib/constants/preload-queries'
 import { dockerStatsChannel } from '@/lib/channels/docker-stats'
 
 
@@ -33,7 +33,6 @@ function DockerLayout() {
 
 function DockerContainersPage() {
   const { general, developer } = useGeneralSettings()
-  const { docker } = useDockerSettings()
   const hash = useLocation({ select: (l) => l.hash })
 
   useEffect(() => {
@@ -50,23 +49,20 @@ function DockerContainersPage() {
     })
     return () => cancelAnimationFrame(raf)
   }, [hash])
-  const windowSeconds = dockerStatsWindowSeconds(docker.chartWindowSeconds)
   const qc = useQueryClient()
-
-  const dockerQueryKey = dockerPreloadQueryKey(windowSeconds)
 
   const preloadFn = useCallback(
     () => qc.query({
-      queryKey: dockerQueryKey,
-      queryFn: () => preloadDockerStats(windowSeconds),
+      queryKey: DOCKER_PRELOAD_KEY,
+      queryFn: preloadDockerStats,
       staleTime: 0,
     }),
-    [qc, windowSeconds],
+    [qc],
   )
 
   const { data: initialData } = useQuery({
-    queryKey: dockerQueryKey,
-    queryFn: () => preloadDockerStats(windowSeconds),
+    queryKey: DOCKER_PRELOAD_KEY,
+    queryFn: preloadDockerStats,
     staleTime: PRELOAD_STALE_TIME,
   })
 
@@ -96,7 +92,7 @@ function DockerContainersPage() {
     getKey: (row) => `${row.time}_${row.host}_${row.container_id}`,
     getTime: (row) => row.time,
     getEntity: (row) => `${row.host}/${row.container_id}`,
-    windowSeconds,
+    windowSeconds: DOCKER_SPARKLINE_BUFFER_SECONDS,
     updateIntervalMs: general.updateIntervalMs,
     refreshIntervalMs: 60_000,
     initialData,

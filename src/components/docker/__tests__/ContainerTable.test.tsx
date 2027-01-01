@@ -4,6 +4,7 @@ import { seedSession } from '@/lib/test/session';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
 import type { DockerStatsRow } from '@/types/docker';
+import type * as ContainerChartRows from '@/components/docker/useContainerChartRows';
 import { mockModule } from '@/lib/test/mock-module';
 
 mockModule<typeof import('@/hooks/toastAtom')>('@/hooks/toastAtom', (real) => ({ ...real, 
@@ -52,6 +53,11 @@ mock.module('@xterm/xterm/css/xterm.css', () => ({}));
 
 mockModule<typeof import('@/hooks/useContainerLogs')>('@/hooks/useContainerLogs', (real) => ({ ...real, 
   useContainerLogs: () => ({ isConnected: false, error: null }),
+}));
+
+// The details of an opened container would load their own history.
+mockModule<typeof ContainerChartRows>('@/components/docker/useContainerChartRows', (real) => ({ ...real,
+  useContainerChartRows: () => [],
 }));
 
 // Stub the chart renderer so echarts never loads

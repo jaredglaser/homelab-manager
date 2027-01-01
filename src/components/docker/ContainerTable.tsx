@@ -23,7 +23,7 @@ import {
   shortContainerId,
 } from '@/lib/utils/docker-hierarchy-builder';
 import ContainerDetailPanel from '@/components/docker/ContainerDetailPanel';
-import { buildContainerChartData } from '@/hooks/useContainerChartData';
+import { buildContainerChartData, type SparklineData } from '@/hooks/useContainerChartData';
 import HostNameCell from '@/components/docker/HostNameCell';
 import ContainerNameCell from '@/components/docker/ContainerNameCell';
 import ContainerSubTable from '@/components/docker/ContainerSubTable';
@@ -60,7 +60,7 @@ const rowClassName = (row: DockerTableRow) => {
 };
 
 /** Per-entity chart derivations cached by chartData array identity */
-type ChartArtifacts = { chartData: DockerStatsRow[] } & ReturnType<typeof buildContainerChartData>;
+type ChartArtifacts = { chartData: DockerStatsRow[]; sparklineData: SparklineData };
 
 interface ContainerTableProps {
   inventory: Map<string, DockerInventorySnapshotContainer>;
@@ -181,13 +181,13 @@ export default function ContainerTable({
     const data = hosts.map((hostRow) => {
       const enrichedChildren: DockerContainerTableRow[] = hostRow.children.map((c) => {
         const chartData = chartDataByEntityId.get(c.id) ?? EMPTY_CHART_DATA;
-        // Skip rebuilding sparkline/data point arrays when the chartData reference
+        // Skip rebuilding sparkline arrays when the chartData reference
         // is unchanged; stable references let memoized SparklineCells skip redraws.
         const prev = prevArtifacts.get(c.id);
         const artifacts =
           prev && prev.chartData === chartData
             ? prev
-            : { chartData, ...buildContainerChartData(chartData) };
+            : { chartData, sparklineData: buildContainerChartData(chartData).sparklineData };
         nextArtifacts.set(c.id, artifacts);
         return { ...c, ...artifacts, iconSlug: entityIcons[c.id]?.iconSlug };
       });
@@ -373,13 +373,13 @@ export default function ContainerTable({
   /** Render container detail panel (charts + logs) for the nested DataTable */
   const renderContainerDetail = useCallback(
     (row: DockerTableRow) => {
-      if (row.type !== 'container' || !row.dataPoints) return null;
+      if (row.type !== 'container') return null;
       const { host, containerId } = row.inventory;
       if (!host || !containerId) return null;
       const entityId = `${host}/${containerId}`;
       return (
         <ContainerDetailPanel
-          dataPoints={row.dataPoints}
+          recentRows={row.chartData ?? EMPTY_CHART_DATA}
           containerId={containerId}
           host={host}
           inventory={row.inventory}

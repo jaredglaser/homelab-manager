@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const getHistoricalDockerStatsSchema = z.object({
   /** Number of seconds of historical data to fetch. Default: 60 */
   seconds: z.number().min(1).max(3600).optional().default(60),
+  /** Only this container. Without it, every container. */
+  container: z.object({ host: z.string().min(1), containerId: z.string().min(1) }).optional(),
 });
 
 export const getContainerHistorySchema = z.object({

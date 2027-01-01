@@ -89,7 +89,6 @@ export interface DockerContainerTableRow extends DockerTableRowBase {
   iconSlug?: string | null;
   chartData?: DockerStatsRow[];
   sparklineData?: import('@/hooks/useContainerChartData').SparklineData;
-  dataPoints?: import('@/hooks/useContainerChartData').ChartDataPoint[];
 }
 
 export type DockerTableRow = DockerHostTableRow | DockerContainerTableRow;
