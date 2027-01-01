@@ -465,21 +465,20 @@ describe('stack-service repo-backed operations', () => {
   });
 
   describe('rollback', () => {
-    const execute = mock<(request: DeployRequest) => Promise<{ deployId: number; status: 'in_progress'; logs: string }>>(
-      () => Promise.resolve({ deployId: 99, status: 'in_progress', logs: '' }),
-    );
-    const findRefusal = mock((): Promise<string | null> => Promise.resolve(null));
+    let deployed: DeployRequest[];
+    const execute = mock<DeployPipeline['execute']>(async (request, _queuedAt, commit) => {
+      deployed.push({ ...request, commitSha: await commit!() });
+      return { deployId: 99, status: 'in_progress', logs: '' };
+    });
     const OLD = 'services:\n  plex:\n    image: plex:1\n';
     let pipelineSpy: Mock<typeof pipelineFactory.createDeployPipeline>;
     let oldSha: string;
     let newestSha: string;
 
     beforeEach(async () => {
-      execute.mockClear();
-      findRefusal.mockReset();
-      findRefusal.mockResolvedValue(null);
+      deployed = [];
       pipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline').mockResolvedValue({
-        pipeline: { execute, findRefusal } as unknown as DeployPipeline,
+        pipeline: { execute } as unknown as DeployPipeline,
         deployRepo: {} as never,
         stackRepoWriter: {} as never,
       });
@@ -527,7 +526,7 @@ describe('stack-service repo-backed operations', () => {
       const result = await rollBack(oldSha);
 
       expect(result.deployId).toBe(99);
-      expect(execute.mock.calls).toEqual([[{
+      expect(deployed).toEqual([{
         stack: 'plex',
         host: 'alpha',
         composeContent: OLD,
@@ -537,7 +536,7 @@ describe('stack-service repo-backed operations', () => {
         trigger: 'manual_rollback',
         autoApproved: true,
         forceRecreate: true,
-      }]]);
+      }]);
     });
 
     test('can go forward again to a version in between and to the newest one', async () => {
@@ -545,7 +544,7 @@ describe('stack-service repo-backed operations', () => {
       await rollBack(newestSha);
 
       expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe('image: plex:3');
-      expect(execute.mock.lastCall?.[0]).toMatchObject({ composeContent: 'image: plex:3', commitSha: await headSha() });
+      expect(deployed.at(-1)).toMatchObject({ composeContent: 'image: plex:3', commitSha: await headSha() });
     });
 
     test('to the version the repository already has adds no commit, and still recreates the containers', async () => {
@@ -554,18 +553,17 @@ describe('stack-service repo-backed operations', () => {
       await rollBack(oldSha);
 
       expect(await headSha()).toBe(latest);
-      expect(execute.mock.lastCall?.[0]).toMatchObject({ commitSha: latest, composeContent: OLD, forceRecreate: true });
+      expect(deployed.at(-1)).toMatchObject({ commitSha: latest, composeContent: OLD, forceRecreate: true });
     });
 
-    test('makes no commit and no deploy while another deploy blocks it', async () => {
-      findRefusal.mockResolvedValue('Stack "plex" has a deploy (#7) awaiting approval.');
+    test('makes no commit when the pipeline refuses the deploy', async () => {
+      execute.mockResolvedValueOnce({ status: 'failed', logs: 'Stack "plex" has a deploy (#7) awaiting approval.' });
 
       expect(await failure(rollBack(oldSha))).toMatchObject({
         message: 'Deploy of alpha/plex could not be started: Stack "plex" has a deploy (#7) awaiting approval.',
       });
 
       expect(await headSha()).toBe(newestSha);
-      expect(execute).not.toHaveBeenCalled();
     });
 
     test('deploys nothing and says why when the commit cannot be written', async () => {
@@ -577,10 +575,10 @@ describe('stack-service repo-backed operations', () => {
       errorSpy.mockRestore();
 
       expect(refusal).toEqual(new Error(
-        'plex was not rolled back, because the change could not be saved in the stacks repository. Check the server logs, then try again.',
+        'The change could not be saved in the stacks repository, so nothing was deployed. Check the server logs, then try again.',
       ));
       expect(await headSha()).toBe(newestSha);
-      expect(execute).not.toHaveBeenCalled();
+      expect(deployed).toEqual([]);
     });
 
     test('names the file that is in the way of the compose file, and deploys nothing', async () => {
@@ -592,7 +590,7 @@ describe('stack-service repo-backed operations', () => {
       });
 
       expect(await headSha()).toBe(blocked);
-      expect(execute).not.toHaveBeenCalled();
+      expect(deployed).toEqual([]);
     });
   });
 

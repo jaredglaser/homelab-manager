@@ -324,6 +324,11 @@ export async function getLog(
   }));
 }
 
+/** A commit does not count as its own ancestor. */
+export async function isAncestor(repoPath: string, ancestor: string, commitSha: string): Promise<boolean> {
+  return await git.isDescendent({ fs, gitdir: repoPath, oid: commitSha, ancestor, depth: -1 });
+}
+
 /**
  * Diff two commits and return a list of changed file paths.
  * Compares the full trees of both commits.

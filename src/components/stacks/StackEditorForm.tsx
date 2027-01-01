@@ -551,8 +551,6 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
                 }}
                 onRollbackError={(err) => {
                   showToast(err.message, 'error')
-                  // The commit can be there even when its deploy could not start.
-                  refetchAfterRollback()
                 }}
                 onApprove={(deployId) => approveMutation.mutate(deployId)}
                 onReject={(deployId) => rejectMutation.mutate(deployId)}

@@ -82,7 +82,7 @@ export function toStackDeployRecord(record: DeployRecord, cancelState?: CancelSt
 
 export interface DeployDeps {
   readCompose: (stack: string) => Promise<string>;
-  getCommitSha: (composeContent: string) => Promise<string>;
+  getCommitSha: () => Promise<string>;
   buildRequest: (input: { stack: string; host: string; composeContent: string; commitSha: string; action: DeployAction; forceRecreate?: boolean }) => DeployRequest;
   executePipeline: (request: DeployRequest) => Promise<{ deployId?: number; logs: string; status: DeployStatus }>;
 }
@@ -92,14 +92,6 @@ const TRIGGER_ACTION_NOUNS: Record<DeployAction, string> = {
   update: 'Image update',
   teardown: 'Teardown',
 };
-
-/** The pipeline refused to start, for example because another deploy of the stack is running. */
-export class DeployNotStartedError extends Error {
-  constructor({ stack, host, action }: { stack: string; host: string; action: DeployAction }, reason: string) {
-    super(`${TRIGGER_ACTION_NOUNS[action]} of ${host}/${stack} could not be started: ${reason}`);
-    this.name = 'DeployNotStartedError';
-  }
-}
 
 /** Testable deploy handler: takes deps instead of importing them. */
 export async function handleTriggerDeploy(
@@ -115,7 +107,7 @@ export async function handleTriggerDeploy(
     }
   }
 
-  const commitSha = await deps.getCommitSha(composeContent);
+  const commitSha = await deps.getCommitSha();
 
   const request = deps.buildRequest({
     stack: params.stack,
@@ -128,7 +120,7 @@ export async function handleTriggerDeploy(
 
   const result = await deps.executePipeline(request);
   if (result.deployId === undefined) {
-    throw new DeployNotStartedError(params, result.logs);
+    throw new Error(`${TRIGGER_ACTION_NOUNS[params.action]} of ${params.host}/${params.stack} could not be started: ${result.logs}`);
   }
   return { deployId: result.deployId, status: result.status, logs: result.logs };
 }

@@ -108,6 +108,12 @@ describe('DeployRepository', () => {
     });
   });
 
+  it('setCommitSha changes the commit of one deploy', async () => {
+    await repo.setCommitSha(42, 'abc123');
+    expect(mock.queries[0].sql).toBe('UPDATE deploy_history SET commit_sha = $2 WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([42, 'abc123']);
+  });
+
   describe('claimPending', () => {
     it('returns true when the deploy was successfully claimed', async () => {
       mock.pushResult([{}]); // 1 row affected

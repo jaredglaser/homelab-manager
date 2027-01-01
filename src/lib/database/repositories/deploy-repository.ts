@@ -158,6 +158,10 @@ export class DeployRepository {
     }
   }
 
+  async setCommitSha(id: number, commitSha: string): Promise<void> {
+    await this.pool.query('UPDATE deploy_history SET commit_sha = $2 WHERE id = $1', [id, commitSha]);
+  }
+
   /**
    * Atomically claim a pending deploy by transitioning it to 'in_progress'.
    * The WHERE clause guards against concurrent approvals: only one caller will

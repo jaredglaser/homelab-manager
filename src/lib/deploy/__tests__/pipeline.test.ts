@@ -35,6 +35,7 @@ function createMockStackRepoWriter(): StackRepoWriter & { removeStackFromManifes
   return {
     removeStackFromManifest: mock().mockResolvedValue({ commitSha: 'commit-xyz' }),
     hasStackOnHost: mock().mockResolvedValue(true),
+    commitContains: mock().mockResolvedValue(false),
   } as StackRepoWriter & { removeStackFromManifest: ReturnType<typeof mock> };
 }
 
@@ -671,26 +672,94 @@ describe('DeployPipeline', () => {
       );
     });
 
-    describe('findRefusal', () => {
-      it('refuses with the message of a blocked UI deploy', async () => {
+    describe('with a commit to write first', () => {
+      const rollback: DeployRequest = { ...testRequest, commitSha: 'old', trigger: 'manual_rollback' };
+      let steps: string[];
+      let deployedCommits: string[];
+      const commit = () => { steps.push('commit'); return Promise.resolve('new'); };
+      const fullDisk = () => Promise.reject(new Error('disk full'));
+
+      beforeEach(() => {
+        steps = [];
+        deployedCommits = [];
+        deployRepo.insertDeployIfNoActive = mock(async ({ commitSha }: { commitSha: string }) => {
+          steps.push('take the entry');
+          deployedCommits.push(commitSha);
+          return 7;
+        });
+        deployRepo.setCommitSha = mock(async (id: number, sha: string) => { steps.push(`entry ${id} has ${sha}`); });
+        deployRepo.recordSentEnv = mock(async () => { steps.push('deploy'); });
+      });
+
+      it('commits once the deploy can no longer be refused, and before it starts', async () => {
+        await runInBackground(pipeline.execute(rollback, undefined, commit));
+        expect(steps).toEqual(['take the entry', 'commit', 'entry 7 has new', 'deploy']);
+      });
+
+      it('makes no commit when another deploy is in the way', async () => {
         deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
-        deployRepo.getActiveDeploy = mock().mockResolvedValue({ ...defaultPendingRecord, id: 7, status: 'pending' });
-
-        const { logs } = await pipeline.execute({ ...testRequest, trigger: 'ui' });
-        expect(await pipeline.findRefusal('plex', 'homeserver')).toBe(logs);
+        expect(await pipeline.execute(rollback, undefined, commit)).not.toHaveProperty('deployId');
+        expect(steps).toEqual([]);
       });
 
-      it('refuses a host that execute would refuse', async () => {
-        hostsRepo.findByName = mock().mockResolvedValue(null);
-        const refusal = await pipeline.findRefusal('plex', 'homeserver');
-        expect(await pipeline.execute(testRequest).catch((err: unknown) => err)).toEqual(new Error(refusal!));
+      it('makes no commit and no entry when a secret cannot be read', async () => {
+        secretResolver.resolve = mock().mockRejectedValue(new Error('cannot decrypt'));
+        const attempt = pipeline.execute({ ...rollback, composeContent: 'image: plex:${TAG}' }, undefined, commit);
+        expect(await attempt.catch((err: unknown) => err)).toEqual(new Error('cannot decrypt'));
+        expect(steps).toEqual([]);
       });
 
-      it('returns null when nothing is in the way, and does not hide a database error', async () => {
-        deployRepo.getActiveDeploy = mock().mockResolvedValue(null);
-        expect(await pipeline.findRefusal('plex', 'homeserver')).toBeNull();
-        deployRepo.getActiveDeploy = mock().mockRejectedValue(new Error('db down'));
-        expect(await pipeline.findRefusal('plex', 'homeserver').catch((err: unknown) => err)).toEqual(new Error('db down'));
+      it('deploys nothing and records why when the commit fails', async () => {
+        const result = await pipeline.execute(rollback, undefined, fullDisk);
+        await drainDetached();
+        expect(result).toEqual({ status: 'failed', logs: 'disk full', deployId: 7 });
+        expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(7, 'failed', 'disk full');
+        expect(steps).toEqual(['take the entry']);
+      });
+
+      describe('and a push that waits', () => {
+        /** The database as the pipeline sees it once the rollback has ended. */
+        function pushWaits(rollbackCommit: string) {
+          deployRepo.dequeueDeploy = mock().mockResolvedValueOnce({ request: { ...testRequest, commitSha: 'pushed' }, queuedAt: new Date() }).mockResolvedValue(null);
+          deployRepo.getLatestRun = mock().mockResolvedValue({ ...defaultPendingRecord, trigger: 'manual_rollback', commitSha: rollbackCommit, status: 'succeeded' });
+          stackRepoWriter.commitContains = mock(async (commitSha: string, earlier: string) => commitSha === 'new' && earlier === 'pushed');
+        }
+
+        it.each([
+          ['succeeds', () => Promise.resolve({ success: true, logs: '' })],
+          ['fails', () => Promise.reject(new Error('agent gone'))],
+        ])('drops a push that landed before the commit, when the rollback %s', async (_name, answer) => {
+          const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+          agentClientFactory.mockResolvedValue({ ...mockAgentMethods(true), deploy: mock(answer) });
+          pushWaits('new');
+          await runInBackground(pipeline.execute(rollback, undefined, commit));
+          errorSpy.mockRestore();
+          expect(deployedCommits).toEqual(['old']);
+          expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('plex', 'homeserver');
+        });
+
+        it('deploys a push that landed after the commit', async () => {
+          pushWaits('new');
+          stackRepoWriter.commitContains = mock().mockResolvedValue(false);
+          await runInBackground(pipeline.execute(rollback, undefined, commit));
+          expect(deployedCommits).toEqual(['old', 'pushed']);
+        });
+
+        it('deploys the push when the commit fails', async () => {
+          pushWaits('old');
+          await pipeline.execute(rollback, undefined, fullDisk);
+          await drainDetached();
+          expect(deployedCommits).toEqual(['old', 'pushed']);
+        });
+
+        it('deploys the push when the repository cannot be read', async () => {
+          const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+          pushWaits('new');
+          stackRepoWriter.commitContains = mock().mockRejectedValue(new Error('no repository'));
+          await runInBackground(pipeline.execute(rollback, undefined, commit));
+          errorSpy.mockRestore();
+          expect(deployedCommits).toEqual(['old', 'pushed']);
+        });
       });
     });
 

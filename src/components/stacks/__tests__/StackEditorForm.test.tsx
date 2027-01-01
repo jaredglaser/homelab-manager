@@ -890,10 +890,8 @@ describe('StackEditorForm', () => {
     expect(mockShowToast).toHaveBeenCalledWith('Rollback of host1/web succeeded', 'success');
     expect(savedCompose()?.isInvalidated).toBe(true);
 
-    queryClient.setQueryData(['stack-detail', 'web'], detail);
     fireEvent.click(screen.getByRole('button', { name: 'rollback-err' }));
     expect(mockShowToast).toHaveBeenCalledWith('rollback boom', 'error');
-    expect(savedCompose()?.isInvalidated).toBe(true);
   });
 
   it('shows a viewer Stack settings disabled with the role reason, and a click opens nothing', async () => {

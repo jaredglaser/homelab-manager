@@ -22,17 +22,15 @@ import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homela
 import { tagDatabaseAway } from '@/lib/database/database-away';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
-import { adoptWouldReplaceMessage, isStacksRepositoryMissing, rollbackNotSavedMessage } from '@/lib/errors/server-fn-error-copy';
+import { adoptWouldReplaceMessage, isStacksRepositoryMissing, ROLLBACK_NOT_SAVED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
 import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
 import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { boundComposeLogs, ERROR_LOG_LIMITS } from '@/lib/deploy/bounded-log-buffer';
-import type { DeployPipeline } from '@/lib/deploy/pipeline';
 import { createStackRepoWriter } from '@/lib/deploy/stack-repo-writer';
 import {
-  DeployNotStartedError,
   manifestEntryToSummary,
   manifestEntryToDetail,
   toStackDeployRecord,
@@ -152,7 +150,7 @@ export async function triggerStackDeploy(params: {
     return handleTriggerDeploy({
       readCompose: (stack) =>
         readFileFromRepo(repoPath, composePath(stack), rollbackSha),
-      getCommitSha: (composeContent) => commitRollback(pipeline, params, rollbackSha, composeContent),
+      getCommitSha: () => Promise.resolve(rollbackSha),
       buildRequest: (input): DeployRequest => ({
         stack: input.stack,
         host: input.host,
@@ -164,7 +162,7 @@ export async function triggerStackDeploy(params: {
         autoApproved: true,
         forceRecreate: true,
       }),
-      executePipeline: (request) => pipeline.execute(request),
+      executePipeline: (request) => pipeline.execute(request, undefined, () => commitRollback(repoPath, params.stack, rollbackSha)),
     }, params);
   }
 
@@ -196,36 +194,29 @@ export async function triggerStackDeploy(params: {
  * Puts the old compose file back as a new commit, so that the repository holds what the rollback deploys. Otherwise the
  * next deploy would bring the newer version back. Returns the commit to deploy.
  */
-async function commitRollback(
-  pipeline: Pick<DeployPipeline, 'findRefusal'>,
-  target: { stack: string; host: string; action: DeployAction },
-  rollbackSha: string,
-  composeContent: string,
-): Promise<string> {
-  const path = composePath(target.stack);
+async function commitRollback(repoPath: string, stack: string, rollbackSha: string): Promise<string> {
+  const path = composePath(stack);
   try {
+    const composeContent = await readFileFromRepo(repoPath, path, rollbackSha);
     return await commitToStacksRepository(async (readCommittedFile) => {
-      // Asked here and not before, because waiting for the repository lock can take as long as someone else's push.
-      const refusal = await pipeline.findRefusal(target.stack, target.host);
-      if (refusal) throw new DeployNotStartedError(target, refusal);
       if ((await readCommittedFile(path)) === composeContent) return null;
       return {
         files: [{ path, content: composeContent }],
-        message: `Roll back ${target.stack} to ${rollbackSha.slice(0, 7)}`,
+        message: `Roll back ${stack} to ${rollbackSha.slice(0, 7)}`,
         author: SYSTEM_AUTHOR,
         action: 'rollback',
       };
     });
   } catch (err) {
-    if (err instanceof TaggedServerError || err instanceof DeployNotStartedError) throw err;
-    throw rollbackNotSaved(target.stack, err);
+    if (err instanceof TaggedServerError) throw err;
+    throw rollbackNotSaved(stack, err);
   }
 }
 
 /** Without the cause on the error, because the browser would get it too. */
 function rollbackNotSaved(stack: string, cause: unknown): Error {
   console.error(`[StackService] Failed to commit the rollback of "${stack}":`, cause);
-  return new Error(rollbackNotSavedMessage(stack));
+  return new Error(ROLLBACK_NOT_SAVED_MESSAGE);
 }
 
 /**

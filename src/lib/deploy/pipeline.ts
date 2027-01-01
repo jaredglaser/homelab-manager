@@ -26,6 +26,7 @@ export interface StackRepoWriter {
   /** The pipeline calls this after a successful teardown when `postSuccess: 'removeFromManifest'` is set. */
   removeStackFromManifest(stackName: string): Promise<{ commitSha: string }>;
   hasStackOnHost(stackName: string, host: string): Promise<boolean>;
+  commitContains(commitSha: string, earlierSha: string): Promise<boolean>;
 }
 
 interface PipelineDeps {
@@ -90,22 +91,19 @@ export class DeployPipeline {
     this.onUpdateSuccess = deps.onUpdateSuccess;
   }
 
-  /** Returns why `execute` would refuse a UI deploy now, or null. A rollback asks this before it commits. */
-  async findRefusal(stack: string, host: string): Promise<string | null> {
-    if (!(await this.hostsRepo.findByName(host))) return unknownHostMessage(host);
-    const active = await this.deployRepo.getActiveDeploy(stack, host);
-    return active && describeActiveDeploy(active);
-  }
-
   /**
    * @param queuedAt Original queue timestamp when redispatching a drained
    * request. Passed back to enqueueDeploy if the request gets re-queued so it
    * can never replace a newer queued push.
+   * @param commit Writes the version to deploy to the stacks repository and returns its commit. It runs once nothing can
+   * refuse the deploy any more, so a refused deploy leaves no commit.
    */
-  async execute(request: DeployRequest, queuedAt?: Date): Promise<PipelineResult> {
+  async execute(request: DeployRequest, queuedAt?: Date, commit?: () => Promise<string>): Promise<PipelineResult> {
     // 1. Validate: host exists in managed_hosts
     const host = await this.hostsRepo.findByName(request.host);
-    if (!host) throw new Error(unknownHostMessage(request.host));
+    if (!host) {
+      throw new Error(`Host "${request.host}" not found in managed_hosts. Add it via the Hosts page first.`);
+    }
 
     // 2. Change detection (skip for teardown -- always execute those)
     let composeHash = '';
@@ -222,10 +220,11 @@ export class DeployPipeline {
       if (request.trigger === 'git_push') {
         return this.queueBlockedPush(request, insertParams, queuedAt);
       }
-      return { status: 'failed', logs: await this.describeConflict(request.stack, request.host) };
+      return { status: 'failed', logs: await this.describeActiveDeploy(request.stack, request.host) };
     }
 
-    if (!queuedAt) await this.dropWaitingPush(request);
+    // With `commit`, the waiting push is still needed when the commit fails. Otherwise `drainQueue` drops it.
+    if (!queuedAt && !commit) await this.dropWaitingPush(request);
 
     // Deduplicate older pending deploys for this stack+host
     try {
@@ -247,6 +246,16 @@ export class DeployPipeline {
       console.error(errorMsg, err);
       this.detach(() => this.finishFailed(request, deployId, errorMsg));
       return { status: 'failed', logs: errorMsg, deployId };
+    }
+    if (commit) {
+      try {
+        request = { ...request, commitSha: await commit() };
+        await this.deployRepo.setCommitSha(deployId, request.commitSha);
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        this.detach(() => this.finishFailed(request, deployId, errorMsg));
+        return { status: 'failed', logs: errorMsg, deployId };
+      }
     }
     await this.notifyInProgress(request, deployId);
 
@@ -371,12 +380,17 @@ export class DeployPipeline {
     await this.notifyStatus(request, deployId, 'in_progress');
   }
 
-  private async describeConflict(stack: string, host: string): Promise<string> {
+  private async describeActiveDeploy(stack: string, host: string): Promise<string> {
     const active = await this.deployRepo.getActiveDeploy(stack, host).catch((err: unknown) => {
       console.error(`[Pipeline] Failed to look up the active deploy for "${stack}" on "${host}":`, err);
       return null;
     });
-    return active ? describeActiveDeploy(active) : `Stack "${stack}" already has an active deploy`;
+    if (!active) return `Stack "${stack}" already has an active deploy`;
+    const noun = ACTIVE_DEPLOY_NOUNS[active.action];
+    if (active.status === 'pending') {
+      return `Stack "${stack}" has ${noun} (#${active.id}) awaiting approval. Approve or reject it in the Deploys tab first.`;
+    }
+    return `Stack "${stack}" already has ${noun} (#${active.id}) in progress, running for ${formatElapsed(active.startedAt ?? active.createdAt)}. Wait for it to finish before starting another.`;
   }
 
   private async queueBlockedPush(
@@ -471,8 +485,20 @@ export class DeployPipeline {
       return true;
     });
     if (!managed) return 'the stack is no longer managed on this host';
+    if (await this.isUndoneByRollback(queued.request)) return 'a later rollback replaced it';
     const newer = await this.findSupersedingDeploy(queued);
     return newer && `commit ${newer.commitSha} is deployed`;
+  }
+
+  /** A rollback replaces every push that landed before its commit, also when its deploy failed. */
+  private async isUndoneByRollback({ stack, host, commitSha }: DeployRequest): Promise<boolean> {
+    try {
+      const latestRun = await this.deployRepo.getLatestRun(stack, host);
+      return latestRun?.trigger === 'manual_rollback' && (await this.stackRepoWriter.commitContains(latestRun.commitSha, commitSha));
+    } catch (err) {
+      console.error(`[Pipeline] Failed to check whether a rollback replaced the queued push of "${stack}":`, err);
+      return false;
+    }
   }
 
   /** Without this, a push that waits for the other stacks of its push would deploy after a newer deploy that fails. */
@@ -672,18 +698,6 @@ const ACTIVE_DEPLOY_NOUNS: Record<DeployRequest['action'], string> = {
   update: 'an image update',
   teardown: 'a teardown',
 };
-
-function unknownHostMessage(host: string): string {
-  return `Host "${host}" not found in managed_hosts. Add it via the Hosts page first.`;
-}
-
-function describeActiveDeploy({ id, stack, action, status, startedAt, createdAt }: DeployRecord): string {
-  const noun = ACTIVE_DEPLOY_NOUNS[action];
-  if (status === 'pending') {
-    return `Stack "${stack}" has ${noun} (#${id}) awaiting approval. Approve or reject it in the Deploys tab first.`;
-  }
-  return `Stack "${stack}" already has ${noun} (#${id}) in progress, running for ${formatElapsed(startedAt ?? createdAt)}. Wait for it to finish before starting another.`;
-}
 
 function formatElapsed(since: Date): string {
   const seconds = Math.max(0, Math.round((Date.now() - since.getTime()) / 1000));
