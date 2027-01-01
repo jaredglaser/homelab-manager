@@ -21,8 +21,8 @@ export function isUnlabeledFileRequest({ method, url = '/', headers }: DevReques
  * Browsers leave the Sec-Fetch-Dest header out when a page is opened over plain
  * HTTP at any address but localhost. Nitro sends every request without that
  * header to the app's server, which answers 404 for the scripts and styles that
- * Vite should serve, so the page stays blank. Any value that does not stand for
- * a page or a fetch() call makes Nitro leave the request to Vite.
+ * Vite should serve, so the page never stops loading. Any value that does not
+ * stand for a page or a fetch() call makes Nitro leave the request to Vite.
  */
 export function devServerByIp(): Plugin {
   return {
