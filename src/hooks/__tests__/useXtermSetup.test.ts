@@ -137,7 +137,7 @@ describe('useXtermSetup', () => {
   });
 
   it.each([
-    ['a shell', false, 512],
+    ['a shell', false, 500],
     ['a log', true, 12],
   ])('gives %s its width when word wrap is turned off', async (_name, disableStdin, cols) => {
     const { result } = renderHook(() => useXtermSetup({ disableStdin }));

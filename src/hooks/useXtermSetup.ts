@@ -7,7 +7,8 @@ import { RESIZE_DEBOUNCE_MS } from '@/lib/constants/ui-timing';
 
 // xterm has no native wordWrap option — wrapping is controlled by cols width.
 // Used as the initial cols when the buffer is empty, and as the least a terminal with a shell gets.
-const NO_WRAP_COLS = 512;
+// The server and the agent give a shell at most 500 columns.
+const NO_WRAP_COLS = 500;
 // Padding beyond the longest line so the cursor/last char isn't flush against the edge.
 const NO_WRAP_PADDING = 10;
 

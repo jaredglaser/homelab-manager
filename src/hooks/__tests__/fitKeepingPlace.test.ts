@@ -67,7 +67,7 @@ describe('fitKeepingPlace', () => {
 
   describe('the width while word wrap is off', () => {
     const writeText = (text: string) => new Promise<void>((resolve) => terminal.write(text, resolve));
-    const SHELL_COLS = 512;
+    const SHELL_COLS = 500;
 
     it('stays the same for a shell with only short lines on the screen', async () => {
       terminal.resize(SHELL_COLS, 20);

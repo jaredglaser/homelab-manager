@@ -56,6 +56,7 @@ async function settleAndOpen(): Promise<void> {
 describe('useContainerTerminal', () => {
   beforeEach(() => {
     mockWsInstances.length = 0;
+    Object.assign(mockTerminal, { cols: 80, rows: 24 });
     mockTerminal.write.mockClear();
     mockTerminal.onData.mockClear();
     mockTerminal.onResize.mockClear();
@@ -179,6 +180,7 @@ describe('useContainerTerminal', () => {
       }),
     );
     await settleAndOpen();
+    Object.assign(mockTerminal, { cols: 120, rows: 40 });
     act(() => { listeners['resize']?.({ cols: 120, rows: 40 }); });
     const allCalls = mockWsInstances[0]?.send.mock.calls as unknown as unknown[][];
     const call = allCalls?.find(
@@ -186,6 +188,28 @@ describe('useContainerTerminal', () => {
     );
     expect(call).toBeTruthy();
     expect(JSON.parse(call![0] as string)).toEqual({ type: 'resize', cols: 120, rows: 40 });
+  });
+
+  it('tells the shell the size that the terminal got while it was still connecting', async () => {
+    renderHook(() =>
+      useContainerTerminal({
+        containerId: 'abc123',
+        host: 'server1',
+        shell: 'bash',
+        terminal: mockTerminal as unknown as Parameters<typeof useContainerTerminal>[0]['terminal'],
+      }),
+    );
+    await waitFor(() => { expect(mockWsInstances.length).toBe(1); });
+    const ws = mockWsInstances[0];
+    expect(ws.url).toContain('rows=24');
+    Object.assign(mockTerminal, { cols: 500, rows: 54 });
+    act(() => { listeners['resize']({ cols: 500, rows: 54 }); });
+    expect(ws.send).not.toHaveBeenCalled();
+
+    act(() => { ws.triggerOpen(); });
+    act(() => { ws.onmessage?.({ data: JSON.stringify({ type: 'shell', name: 'bash' }) } as MessageEvent); });
+
+    expect(ws.send).toHaveBeenCalledWith(JSON.stringify({ type: 'resize', cols: 500, rows: 54 }));
   });
 
   it('marks sessionEnded (not error) on a clean close', async () => {
