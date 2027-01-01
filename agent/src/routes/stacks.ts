@@ -321,17 +321,26 @@ function withOutputOf(first: ComposeFlowOutcome & { kind: 'finished' }, last: Co
  * Starts the stack and replaces the containers of the `outdated` services, which Compose would leave alone. Those go first:
  * a service that shares the network of a replaced container has to be replaced too, which the second command does.
  * The first one fails when a service takes over a port or a name that another service still holds. The second one replaces
- * that other service as well, so its result counts.
+ * that other service as well, so its result counts. It also succeeds when Docker could not create the new container and the
+ * old one still runs with the old value, so then the result of the first one counts.
  */
 async function startStack(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, timeoutMs: number, outdated: string[], options: string[] = []): Promise<ComposeFlowOutcome> {
   const startedAt = performance.now();
   const up = (limitMs: number, ...more: string[]) =>
     execPhase(io, stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...more]), limitMs);
   if (outdated.length === 0) return await up(timeoutMs, ...options);
+  const listContainers = async () => {
+    const listed = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--quiet', ...outdated]), PREPARE_TIMEOUT_MS);
+    return listed.stdout.split('\n').filter(Boolean);
+  };
+  const before = await listContainers();
   const first = await up(timeoutMs, '--force-recreate', ...outdated);
   if (first.kind !== 'finished' || first.result.timedOut || first.result.readError) return first;
   if (first.result.exitCode !== 0) io.log('These services could not be started alone, so the whole stack is started now.');
-  return withOutputOf(first, await up(timeLeft(timeoutMs, startedAt)));
+  const last = withOutputOf(first, await up(timeLeft(timeoutMs, startedAt)));
+  if (first.result.exitCode === 0 || !succeeded(last)) return last;
+  const after = await listContainers();
+  return before.some((id) => after.includes(id)) ? first : last;
 }
 
 /** The result of a run that stops here, with the reason as its last line. */

@@ -2210,14 +2210,14 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
   const ALLOWED = 'Error response from daemon: No such container: hlm-copy-check\n';
   const actions = { deploy: handleStackDeploy, update: handleStackUpdate, start: handleStackStart };
 
-  async function run(action: keyof typeof actions, copyAnswer: string, exitCodes: number[] = []) {
+  async function run(action: keyof typeof actions, copyAnswer: string, exitCodes: number[] = [], replaced = true) {
     const composeContent = 'services: {}';
     mkdirSync(join(TEST_STACKS_DIR, 'app'), { recursive: true });
     writeFileSync(join(TEST_STACKS_DIR, 'app', 'docker-compose.yml'), composeContent);
     const cmds: string[] = [];
     const spawn = (opts: { cmd: string[] }) => {
       if (opts.cmd.includes('hlm-copy-check:/file')) return finishedProcess({ stderr: [copyAnswer], exitCode: 1 });
-      if (opts.cmd.includes('ps')) return finishedProcess({ stdout: ['abc\n'] });
+      if (opts.cmd.includes('ps')) return finishedProcess({ stdout: [cmds.length > 0 && replaced ? 'def\n' : 'abc\n'] });
       if (opts.cmd.includes('cp')) { writeFileSync(opts.cmd.at(-1) ?? '', 'old'); return finishedProcess(); }
       cmds.push(opts.cmd.slice(4).join(' '));
       return finishedProcess({ exitCode: exitCodes[cmds.length - 1] });
@@ -2240,11 +2240,16 @@ describe('a stack whose secrets Docker Compose copies into the containers', () =
     expect(await run(action, ALLOWED)).toMatchObject({ body: { status: 'success' }, cmds });
   });
 
-  test.each([[0, 'success'], [1, 'failed']])('starts the whole stack when the changed service cannot start alone, and reports its exit code %p', async (exitCode, status) => {
-    const { body, cmds } = await run('deploy', ALLOWED, [1, exitCode]);
+  test.each([
+    ['success', 'the second command succeeds', [1, 0], true],
+    ['failed', 'the second command fails', [1, 1], true],
+    ['failed', 'the old container is still there', [1, 0], false],
+  ])('starts the whole stack when the changed service cannot start alone: %s when %s', async (status, _case, exitCodes, replaced) => {
+    const { body, cmds } = await run('deploy', ALLOWED, exitCodes, replaced);
     expect(cmds).toEqual(['up -d --no-build --remove-orphans --force-recreate web', 'up -d --no-build --remove-orphans']);
     expect(body).toMatchObject({ status });
-    expect(body).toHaveProperty('stdout', 'The secret or config /conf of web differs from the stack, so its containers are replaced.\nThese services could not be started alone, so the whole stack is started now.\n');
+    const log = 'The secret or config /conf of web differs from the stack, so its containers are replaced.\n';
+    expect(body).toHaveProperty('stdout', replaced ? `${log}These services could not be started alone, so the whole stack is started now.\n` : log);
   });
 });
 

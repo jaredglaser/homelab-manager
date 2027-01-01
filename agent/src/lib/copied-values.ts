@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } fr
 import { join, posix } from 'node:path';
 import { z } from 'zod';
 import { agentEnv } from '../env';
-import { COPY_REFUSED, emptiedValuesMessage, missingValuesMessage } from '../types/protocol';
+import { COPY_REFUSED, emptyValuesMessage, missingValuesMessage } from '../types/protocol';
 import type { ComposeFlowIO } from './compose-run';
 import { readValuesCommand, unescapeDollars, zStackValues, type DockerCommand, type StackProcess } from './stack-process';
 
@@ -63,64 +63,10 @@ function withDependents(names: string[], services: z.infer<typeof zConfig>['serv
   return [...all];
 }
 
-/**
- * The texts that stand between the literals of a template line, for example `x` for `pw=` in `pw=x`. Null when the line
- * doesn't fit. Each literal is searched from left to right only once, so a long line cannot block the agent.
- */
-function textsBetween(literals: string[], line: string): string[] | null {
-  const last = literals.length - 1;
-  if (!line.startsWith(literals[0])) return null;
-  let position = literals[0].length;
-  const texts: string[] = [];
-  for (const [index, literal] of literals.entries()) {
-    if (index === 0) continue;
-    const found = index === last ? line.length - literal.length : line.indexOf(literal, position);
-    if (found < position || !line.startsWith(literal, found)) return null;
-    texts.push(line.slice(position, found));
-    position = found + literal.length;
-  }
-  return position === line.length ? texts : null;
-}
-
-/**
- * The variables of a config text that have no value, but had one when the text was copied into a container. A line of the
- * container's file shows it: `password=x`, where the stack's text is `password=${PW}`. When several lines fit, such as
- * the passwords of two sections, one without a value is enough to let the variable be empty.
- */
-function lostVariables(text: string, held: string, valueOf: ValueOf): string[] {
-  const lines = text.trimEnd().split('\n');
-  const heldLines = lines.length === 1 ? [held.trimEnd()] : held.split('\n');
-  return lines.flatMap((line) => {
-    const literals = [''];
-    /** What stands between two literals: the empty variables, and the text that the others give now. Null is unknown. */
-    const gaps: { empty: string[]; filled: string | null }[] = [];
-    let inGap = false;
-    for (const part of line.split(/(\$\$|\$\w+|\$\{[^}]*\})/)) {
-      if (part === '') continue;
-      if (part === '$$' || part === '$' || !part.startsWith('$')) {
-        literals[literals.length - 1] += part === '$$' ? '$' : part;
-        inGap = false;
-        continue;
-      }
-      if (!inGap) {
-        literals.push('');
-        gaps.push({ empty: [], filled: '' });
-        inGap = true;
-      }
-      const gap = gaps[gaps.length - 1];
-      const name = /^\$(?:\{(?=\w+\}))?(\w+)/.exec(part)?.[1];
-      const value = name && valueOf(name);
-      if (name && !value) gap.empty.push(name);
-      else gap.filled = value && gap.filled !== null ? gap.filled + value : null;
-    }
-    // A line that is only a variable looks like every other line.
-    if (lines.length > 1 && !literals.join('').trim()) return [];
-    const fitting = heldLines.flatMap((heldLine) => textsBetween(literals, heldLine) ?? []);
-    return gaps.flatMap(({ empty, filled }, index) => {
-      const texts = fitting.filter((_text, position) => position % gaps.length === index);
-      return filled !== null && texts.length > 0 && texts.every((found) => found && found !== filled) ? empty : [];
-    });
-  });
+/** The variables of a text that have no value. One with a default, such as `${NAME:-}`, may be empty. */
+function emptyVariables(text: string, valueOf: ValueOf): string[] {
+  const names = [...text.matchAll(/\$\$|\$\{\w+\}|\$\w+/g)].map(([part]) => part.replace(/\W/g, ''));
+  return names.filter((name) => name !== '' && !valueOf(name));
 }
 
 export interface CopiedValuesCheck {
@@ -170,8 +116,8 @@ export async function checkCopiedValues(
       running.set(service, listed.stdout.split('\n').filter(Boolean));
     }
     let copies = 0;
-    const lost = new Set<string>();
-    const unread = new Set<string>();
+    const empty = new Set<string>();
+    const notCompared = new Set<string>();
     const differing = new Map<string, string>();
     for (const { service, source, path, variable, value } of files) {
       if (value === undefined) continue;
@@ -180,20 +126,25 @@ export async function checkCopiedValues(
         if (held === value) continue;
         const file = `${path} of ${service}`;
         if (held === null) {
-          unread.add(file);
+          notCompared.add(file);
           continue;
         }
+        differing.set(file, service);
+        if (held === '') continue;
         const without = variable === undefined
-          ? lostVariables((await readJson(zConfig, [...compose, 'config', '--no-interpolate', '--format', 'json'])).configs[source]?.content ?? '', held, valueOf)
+          ? emptyVariables((await readJson(zConfig, [...compose, 'config', '--no-interpolate', '--format', 'json'])).configs[source]?.content ?? '', valueOf)
           : [variable].filter(() => !value);
-        for (const name of without) lost.add(name);
-        if (without.length === 0) differing.set(file, service);
+        for (const name of without) empty.add(name);
       }
     }
-    // Most likely the stack was started outside the app and not all its values are entered yet.
-    if (lost.size > 0) return includesFiles ? { outdated: [] } : { refusal: emptiedValuesMessage([...lost]), outdated: [] };
+    // The container may hold a value that is not entered in the app yet. Replacing the container would lose it.
+    if (empty.size > 0) {
+      if (!includesFiles) return { refusal: emptyValuesMessage([...empty]), outdated: [] };
+      for (const file of differing.keys()) notCompared.add(file);
+      differing.clear();
+    }
     for (const file of differing.keys()) io.log(`The secret or config ${file} differs from the stack, so its containers are replaced.`);
-    for (const file of unread) io.log(`The secret or config ${file} could not be read. If you changed its value, use Recreate.`);
+    for (const file of notCompared) io.log(`The secret or config ${file} could not be compared with the stack. If you changed its value, use Recreate.`);
     return { outdated: [...new Set(differing.values())] };
   }
 
