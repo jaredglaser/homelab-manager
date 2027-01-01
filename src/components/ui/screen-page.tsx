@@ -53,9 +53,10 @@ function ScreenPageContent({ fill, children }: Readonly<{ fill: boolean; childre
   );
 }
 
+/** Messages (Toasts) stay above this bar. On a phone in landscape this bar is in the top row, and messages stay at the bottom of the screen. */
 function ScreenPageActions({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <div className="shrink-0 border-t border-border bg-background py-3 sm:px-1 mobile:pt-2 mobile:pb-0 landscape-mobile:col-start-4 landscape-mobile:row-start-1 landscape-mobile:self-center landscape-mobile:border-0 landscape-mobile:p-0 keyboard-open:hidden">
+    <div className="shrink-0 border-t border-border bg-background py-3 [anchor-name:--page-actions] landscape-mobile:[anchor-name:none] sm:px-1 mobile:pt-2 mobile:pb-0 landscape-mobile:col-start-4 landscape-mobile:row-start-1 landscape-mobile:self-center landscape-mobile:border-0 landscape-mobile:p-0 keyboard-open:hidden">
       {children}
     </div>
   );
