@@ -1,5 +1,6 @@
 import { describe, it, expect, mock } from 'bun:test';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
+import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { resolveCollectionInterval } from '../resolve-collection-interval';
 
 function createMockSettingsRepo(getValue: string | null | Error = null) {
@@ -48,6 +49,12 @@ describe('resolveCollectionInterval', () => {
     const repo = createMockSettingsRepo(new Error('connection refused'));
     const result = await resolveCollectionInterval(repo, 1000);
     expect(result).toBe(1000);
+  });
+
+  it('throws when the database cannot be reached, so that the worker reads it again instead of keeping the default', async () => {
+    const away = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    const result = await resolveCollectionInterval({ get: () => Promise.reject(away) } as unknown as SettingsRepository, 1000).catch((err: unknown) => err);
+    expect(result).toBe(away);
   });
 
   it('should accept the minimum boundary value (100)', async () => {

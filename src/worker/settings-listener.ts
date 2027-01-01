@@ -42,7 +42,7 @@ export class SettingsListener implements AsyncDisposable {
 
   /**
    * Resolves once LISTEN is in place and every watched key has been read, or once shutdown stops it first.
-   * Rejects if the first attempt fails.
+   * Waits while the database cannot be reached, and rejects when it answers with an error.
    */
   async start(): Promise<void> {
     if (this.signal.aborted) this.controller.abort();

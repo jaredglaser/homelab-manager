@@ -18,6 +18,7 @@ import { AgentInventorySweeper } from './agent-inventory-sweeper';
 import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
 import { SettingsListener } from './settings-listener';
+import { untilDatabaseAnswers } from './until-database-answers';
 
 /** Docker kills a container that has not stopped after 10 seconds. */
 const SHUTDOWN_LIMIT_MS = 8_000;
@@ -56,52 +57,16 @@ async function main() {
   console.info('[Worker] Starting homelab-manager background collector');
 
   try {
-    const dbConfig = loadDatabaseConfig();
-    const workerConfig = loadWorkerConfig();
-
-    console.info('[Worker] Configuration loaded:', {
-      database: `${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`,
-      docker: workerConfig.docker.enabled,
-      collectionInterval: `${workerConfig.collection.interval}ms`,
-    });
-
-    console.info('[Worker] Connecting to PostgreSQL...');
-    const db = await databaseConnectionManager.getClient(dbConfig);
-    // A read that hangs would hold up every later reconcile.
-    const pool = timeLimitedPool(db.getPool());
-    const proxmoxStateStore = new ProxmoxStateRepository(pool);
-
-    console.info('[Worker] Running database migrations...');
-    await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
-
-    // Auto-seed localhost agent in dev mode (gated by DEV_AGENT_TOKEN env var)
-    const { seedDevAgent } = await import('./dev-seed');
-    await seedDevAgent(db);
-
-    // Override collection interval from database if configured
-    const settingsRepo = new SettingsRepository(pool);
-    const resolvedInterval = await resolveCollectionInterval(settingsRepo, workerConfig.collection.interval);
-    if (resolvedInterval !== workerConfig.collection.interval) {
-      workerConfig.collection.interval = resolvedInterval;
-      console.info(`[Worker] Using update interval from database: ${resolvedInterval}ms`);
-    } else {
-      console.info(`[Worker] Using update interval from config: ${workerConfig.collection.interval}ms`);
-    }
-
-    // Resolve Proxmox poll interval from DB settings (default 10s)
-    let proxmoxPollIntervalMs = 10_000;
-    try {
-      const raw = await settingsRepo.get(SETTINGS_KEYS.proxmox.updateInterval);
-      const parsed = raw ? parseInt(raw, 10) : 10_000;
-      if (parsed === 1000 || parsed === 10000) proxmoxPollIntervalMs = parsed;
-    } catch (err) {
-      console.error('[Worker] Failed to read Proxmox poll interval from settings, using default:', err instanceof Error ? err.message : err);
-    }
-
     // Shared AbortController - SIGTERM aborts all collectors instantly
     const shutdownController = new AbortController();
 
+    let started = false;
     const shutdown = () => {
+      if (!started) {
+        // PostgreSQL rolls back a migration that is cut off here, and the next start applies it.
+        console.info('[Worker] Shutdown signal received during the start, exiting');
+        process.exit(0);
+      }
       console.info('[Worker] Shutdown signal received, aborting collectors...');
       shutdownController.abort(new DOMException('Shutdown', 'AbortError'));
       // A last write to a database that does not answer can take longer than Docker waits.
@@ -112,6 +77,48 @@ async function main() {
     };
     process.on('SIGTERM', shutdown);
     process.on('SIGINT', shutdown);
+
+    const dbConfig = loadDatabaseConfig();
+    const workerConfig = loadWorkerConfig();
+
+    console.info('[Worker] Configuration loaded:', {
+      database: `${dbConfig.host}:${dbConfig.port}/${dbConfig.database}`,
+      docker: workerConfig.docker.enabled,
+      collectionInterval: `${workerConfig.collection.interval}ms`,
+    });
+
+    console.info('[Worker] Connecting to PostgreSQL...');
+    const db = await untilDatabaseAnswers(() => databaseConnectionManager.getClient(dbConfig));
+    // A read that hangs would hold up every later reconcile.
+    const pool = timeLimitedPool(db.getPool());
+    const proxmoxStateStore = new ProxmoxStateRepository(pool);
+
+    console.info('[Worker] Running database migrations...');
+    await untilDatabaseAnswers(() => migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations }));
+
+    // Auto-seed localhost agent in dev mode (gated by DEV_AGENT_TOKEN env var)
+    const { seedDevAgent } = await import('./dev-seed');
+    await untilDatabaseAnswers(() => seedDevAgent(db));
+
+    // Override collection interval from database if configured
+    const settingsRepo = new SettingsRepository(pool);
+    const resolvedInterval = await untilDatabaseAnswers(() => resolveCollectionInterval(settingsRepo, workerConfig.collection.interval));
+    if (resolvedInterval !== workerConfig.collection.interval) {
+      workerConfig.collection.interval = resolvedInterval;
+      console.info(`[Worker] Using update interval from database: ${resolvedInterval}ms`);
+    } else {
+      console.info(`[Worker] Using update interval from config: ${workerConfig.collection.interval}ms`);
+    }
+
+    // Resolve Proxmox poll interval from DB settings (default 10s)
+    let proxmoxPollIntervalMs = 10_000;
+    try {
+      const raw = await untilDatabaseAnswers(() => settingsRepo.get(SETTINGS_KEYS.proxmox.updateInterval));
+      const parsed = raw ? parseInt(raw, 10) : 10_000;
+      if (parsed === 1000 || parsed === 10000) proxmoxPollIntervalMs = parsed;
+    } catch (err) {
+      console.error('[Worker] Failed to read Proxmox poll interval from settings, using default:', err instanceof Error ? err.message : err);
+    }
 
     // Use AsyncDisposableStack for automatic cleanup of optional collectors
     {
@@ -198,6 +205,7 @@ async function main() {
         )
       );
       await settingsListener.start();
+      started = true;
 
       // Worker-owned agent inventory sweep: probes every host once per tick
       // regardless of how many clients are subscribed to /api/agent-inventory,

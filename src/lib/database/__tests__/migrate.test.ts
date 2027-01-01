@@ -2,6 +2,7 @@ import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { runMigrations, MIGRATIONS_ADVISORY_LOCK_KEY } from '@/lib/database/migrate';
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 
 const migrationFiles = readdirSync(join(import.meta.dir, '..', '..', '..', '..', 'migrations'))
@@ -15,12 +16,13 @@ interface QueryCall {
 
 interface FakeClient {
   calls: QueryCall[];
-  releaseCount: number;
+  releases: (boolean | undefined)[];
   listeners: Set<(notice: { message?: string }) => void>;
+  errorListeners: number;
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
-  on(event: 'notice', listener: (notice: { message?: string }) => void): void;
-  off(event: 'notice', listener: (notice: { message?: string }) => void): void;
-  release(): void;
+  on(event: 'notice' | 'error', listener: (notice: { message?: string }) => void): void;
+  off(event: 'notice' | 'error', listener: (notice: { message?: string }) => void): void;
+  release(destroy?: boolean): void;
 }
 
 function createFakeClient(
@@ -28,20 +30,23 @@ function createFakeClient(
 ): FakeClient {
   const client: FakeClient = {
     calls: [],
-    releaseCount: 0,
+    releases: [],
     listeners: new Set(),
-    on(_event, listener) {
-      client.listeners.add(listener);
+    errorListeners: 0,
+    on(event, listener) {
+      if (event === 'error') client.errorListeners += 1;
+      else client.listeners.add(listener);
     },
-    off(_event, listener) {
-      client.listeners.delete(listener);
+    off(event, listener) {
+      if (event === 'error') client.errorListeners -= 1;
+      else client.listeners.delete(listener);
     },
     async query(text: string, values?: unknown[]) {
       client.calls.push({ text, values });
       return handler(text, values) ?? { rows: [] };
     },
-    release() {
-      client.releaseCount += 1;
+    release(destroy) {
+      client.releases.push(destroy);
     },
   };
   return client;
@@ -70,7 +75,7 @@ describe('runMigrations', () => {
     errorSpy.mockRestore();
   });
 
-  test('takes the advisory lock first and releases it last on the same connection', async () => {
+  test('takes the advisory lock on a connection that PostgreSQL probes, and releases it last on the same connection', async () => {
     const client = createFakeClient((text) => {
       if (text.startsWith('SELECT name FROM migrations')) return { rows: [{ applied: 1 }] };
       return undefined;
@@ -78,7 +83,8 @@ describe('runMigrations', () => {
 
     await runMigrations(createFakeDb(client));
 
-    expect(client.calls[0]).toEqual({
+    expect(client.calls[0].text).toContain('SET tcp_keepalives_idle');
+    expect(client.calls[1]).toEqual({
       text: 'SELECT pg_advisory_lock($1)',
       values: [MIGRATIONS_ADVISORY_LOCK_KEY],
     });
@@ -86,7 +92,8 @@ describe('runMigrations', () => {
       text: 'SELECT pg_advisory_unlock($1)',
       values: [MIGRATIONS_ADVISORY_LOCK_KEY],
     });
-    expect(client.releaseCount).toBe(1);
+    expect(client.releases).toEqual([undefined]);
+    expect(client.errorListeners).toBe(0);
   });
 
   test('skips already-applied migrations without opening transactions', async () => {
@@ -127,7 +134,7 @@ describe('runMigrations', () => {
     expect(client.calls[insertIdx].values).toEqual([migrationFiles[0]]);
   });
 
-  test('rolls back on failure and still unlocks and releases the connection', async () => {
+  test('closes the connection on failure, which rolls back and gives the lock back, and logs the migration that failed', async () => {
     const client = createFakeClient((text) => {
       if (text.startsWith('SELECT name FROM migrations')) return { rows: [] };
       if (text.startsWith('INSERT INTO migrations')) throw new Error('insert failed');
@@ -136,13 +143,43 @@ describe('runMigrations', () => {
 
     await expect(runMigrations(createFakeDb(client))).rejects.toThrow('insert failed');
 
-    const texts = client.calls.map((c) => c.text);
-    expect(texts).toContain('ROLLBACK');
-    expect(client.calls[client.calls.length - 1]).toEqual({
-      text: 'SELECT pg_advisory_unlock($1)',
-      values: [MIGRATIONS_ADVISORY_LOCK_KEY],
+    expect(client.calls.map((c) => c.text)).not.toContain('COMMIT');
+    expect(client.releases).toEqual([true]);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('a connection lost during a migration gives the caller that error, with no log of its own, and keeps its error listener', async () => {
+    const lost = new Error('Connection terminated unexpectedly');
+    const client = createFakeClient((text) => {
+      if (text.startsWith('SELECT name FROM migrations')) return { rows: [] };
+      if (text.startsWith('INSERT INTO migrations')) throw lost;
+      return undefined;
     });
-    expect(client.releaseCount).toBe(1);
+
+    expect(await runMigrations(createFakeDb(client)).catch((err: unknown) => err)).toBe(lost);
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(client.releases).toEqual([true]);
+    expect(client.errorListeners).toBe(1);
+  });
+
+  test('gives up on a database that no longer answers while it looks up which migrations are applied', async () => {
+    const timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      queueMicrotask(fn);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }) as unknown as typeof setTimeout);
+    const client = createFakeClient(() => undefined);
+    const answer = client.query.bind(client);
+    client.query = (text, values) => text.startsWith('SELECT name FROM migrations') ? new Promise(() => undefined) : answer(text, values);
+
+    try {
+      const err = await runMigrations(createFakeDb(client)).catch((e: unknown) => e);
+      expect(isDatabaseAway(err)).toBe(true);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+
+    expect(client.releases).toEqual([true]);
   });
 
   test('logs a notice raised while a migration runs, then detaches the listener', async () => {
