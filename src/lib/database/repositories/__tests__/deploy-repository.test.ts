@@ -404,7 +404,9 @@ describe('DeployRepository', () => {
       mock.pushResult([{ id: 79 }]);
       await repo.insertDeployIfNoActive({ ...started, trigger: 'ui' });
       expect(mock.queries).toHaveLength(1);
-      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_queue WHERE stack = $1 AND host = $2)');
+      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_queue WHERE stack = $1 AND host = $2 RETURNING stack');
+      // Reading from `waiting` makes PostgreSQL take the row in deploy_queue first. The other order can deadlock with a Cancel.
+      expect(mock.queries[0].sql).toContain('DELETE FROM deploy_history USING waiting');
     });
 
     it('drops only the push that was asked for', async () => {
