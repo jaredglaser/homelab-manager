@@ -4,6 +4,10 @@ name: Release Plan
 # being worked on. A change to one PR can only turn its own status and that of
 # the release PR. A change to a milestone can turn all of them.
 on:
+  # Every merge looks at all open PRs. GitHub starts no pull_request run for a PR
+  # with a merge conflict, so this is what keeps the status of such a PR right.
+  push:
+    branches: [main]
   # Not pull_request_target: GitHub blocks it in public repositories by default.
   pull_request:
     types: [opened, reopened, synchronize, closed, milestoned, demilestoned]
@@ -23,8 +27,8 @@ jobs:
   set-statuses:
     name: Set the release plan statuses
     runs-on: ubuntu-latest
-    # Fork PRs get a read-only token, which can't set a status. Run this workflow
-    # by hand for them.
+    # Fork PRs get a read-only token, which can't set a status. The next merge
+    # sets theirs.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     timeout-minutes: 10
     permissions:
@@ -47,6 +51,6 @@ jobs:
       - name: Set the statuses
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Empty for a milestone or a manual run, which look at every open PR.
+          # Empty for every other event. The script then looks at all open PRs.
           CHANGED_PR: ${{ github.event.pull_request.number }}
         run: bun scripts/release-plan.ts
