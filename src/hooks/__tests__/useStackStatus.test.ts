@@ -83,6 +83,20 @@ describe('useStackStatus', () => {
     expect(result.current.statusMap.has('server1/traefik')).toBe(true);
   });
 
+  it('increments deployVersion without a toast when deploys may have been missed, and keeps the containers', () => {
+    const { result } = mountStackStatus();
+
+    act(() => {
+      fakeMux.setStatus({ connected: true, error: null });
+      sendEntries([entry()]);
+      sendDeployChanged({ type: 'deploys_missed' });
+    });
+
+    expect(result.current.deployVersion).toBe(1);
+    expect(result.current.statusMap.has('server1/plex')).toBe(true);
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+
   it('increments deployVersion on deploy_changed messages', () => {
     const { result } = mountStackStatus();
 
