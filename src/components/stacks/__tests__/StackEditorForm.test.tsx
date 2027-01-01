@@ -39,9 +39,11 @@ mockModule<typeof import('@/hooks/useAuth')>('@/hooks/useAuth', (real) => ({ ...
 
 // Compose/secrets panels are stubbed with inputs bound to the shared form so
 // tests can dirty the fields; the rest are inert stand-ins.
+let editorLoaded = true;
 mock.module('@/components/stacks/ComposeEditorLoader', () => ({
   default: () => {
     const { register } = useFormContext();
+    if (!editorLoaded) return null;
     return <input aria-label="compose-input" {...register('compose')} />;
   },
 }));
@@ -183,6 +185,7 @@ describe('StackEditorForm', () => {
     mockUpdateSettings.mockImplementation(() => Promise.resolve({ commitSha: 'x' }));
     mockResumeDeploy.mockImplementation(() => Promise.resolve({ deployId: nextResumeDeployId++, status: 'succeeded' as const, logs: '' }));
     mockRejectDeploy.mockImplementation(() => Promise.resolve({ deployId: 1 }));
+    editorLoaded = true;
     capturedBlockerOpts = undefined;
     blockerReturn = { status: 'idle', proceed: proceedSpy, reset: resetSpy };
     mockCanWrite = true;
@@ -341,6 +344,16 @@ describe('StackEditorForm', () => {
     await waitFor(() => expect(input.value).toBe('image: redis'));
   });
 
+  it('shows the newly saved compose content in an editor that had not loaded before', async () => {
+    editorLoaded = false;
+    const { rerenderWith } = await renderForm();
+    rerenderWith({ ...detail, composeContent: 'image: redis' });
+    editorLoaded = true;
+    fireEvent.click(screen.getByRole('tab', { name: /Deploys/ }));
+    fireEvent.click(screen.getByRole('tab', { name: /Compose/ }));
+    expect(screen.getByLabelText<HTMLInputElement>('compose-input').value).toBe('image: redis');
+  });
+
   it('preserves an in-progress compose draft when saved content changes underneath', async () => {
     const { rerenderWith } = await renderForm();
     const input = screen.getByLabelText('compose-input') as HTMLInputElement;
@@ -349,6 +362,11 @@ describe('StackEditorForm', () => {
     rerenderWith({ ...detail, composeContent: 'image: redis' });
     await waitFor(() => expect(capturedBlockerOpts?.shouldBlockFn()).toBe(true));
     expect(input.value).toBe('image: mine');
+
+    act(() => { fireEvent.change(input, { target: { value: 'image: nginx' } }); });
+    expect(capturedBlockerOpts?.shouldBlockFn()).toBe(true);
+    act(() => { fireEvent.change(input, { target: { value: 'image: redis' } }); });
+    await waitFor(() => expect(capturedBlockerOpts?.shouldBlockFn()).toBe(false));
   });
 
   it('tracks dirty state for edited secret values', async () => {
@@ -862,15 +880,20 @@ describe('StackEditorForm', () => {
     expect(deployToastGate.shouldToast(810002)).toBe(true);
   });
 
-  it('reports rollback outcomes via toast', async () => {
-    await renderForm();
+  it('reports rollback outcomes via toast, and loads the saved compose file again', async () => {
+    const { queryClient } = await renderForm();
+    const savedCompose = () => queryClient.getQueryState(['stack-detail', 'web']);
+    queryClient.setQueryData(['stack-detail', 'web'], detail);
     fireEvent.click(screen.getByRole('tab', { name: /Deploys/ }));
 
     fireEvent.click(screen.getByRole('button', { name: 'rollback-ok' }));
     expect(mockShowToast).toHaveBeenCalledWith('Rollback of host1/web succeeded', 'success');
+    expect(savedCompose()?.isInvalidated).toBe(true);
 
+    queryClient.setQueryData(['stack-detail', 'web'], detail);
     fireEvent.click(screen.getByRole('button', { name: 'rollback-err' }));
     expect(mockShowToast).toHaveBeenCalledWith('rollback boom', 'error');
+    expect(savedCompose()?.isInvalidated).toBe(true);
   });
 
   it('shows a viewer Stack settings disabled with the role reason, and a click opens nothing', async () => {

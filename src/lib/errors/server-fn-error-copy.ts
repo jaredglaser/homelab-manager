@@ -29,6 +29,7 @@ const REFUSED_COMMIT = {
   settings: "The settings can't be saved",
   delete: "The stack can't be deleted",
   archive: "The copy can't be saved",
+  rollback: "The stack can't be rolled back",
 };
 
 export type CommitAction = keyof typeof REFUSED_COMMIT;
@@ -39,6 +40,10 @@ export function stacksPathTakenMessage(path: string, action: CommitAction): stri
 
 export function stacksNameUnsupportedMessage(path: string, action: CommitAction): string {
   return `${REFUSED_COMMIT[action]}, because the name "${path}" in the stacks repository has a character that isn't supported. Rename it with git, then try again.`;
+}
+
+export function rollbackNotSavedMessage(stack: string): string {
+  return `${stack} was not rolled back, because the change could not be saved in the stacks repository. Check the server logs, then try again.`;
 }
 
 export function adoptWouldReplaceMessage(stack: string, host: string): string {

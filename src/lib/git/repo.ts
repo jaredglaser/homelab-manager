@@ -80,16 +80,19 @@ export interface CommitPlan {
 type ReadCommittedFile = (path: string) => Promise<string | undefined>;
 
 /**
- * Decides what to commit. It runs while the repository is locked, so read files with `readCommittedFile` in here.
+ * Decides what to commit, or returns null when nothing has to change. It runs while the repository is locked, so read files with `readCommittedFile` in here.
  * A file read earlier may be out of date, and committing it would undo someone else's change.
  */
-export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<CommitPlan> | CommitPlan;
+export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<CommitPlan | null> | CommitPlan | null;
 
-/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
+/**
+ * Returns the newest commit: the new one, or the one that was there when the callback returned null.
+ * Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them.
+ */
 export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
   const parentCommit = await resolveHead(repoPath);
 
-  const { files, filesToDelete, message, author, action = 'save' } = await callback(async (path) => {
+  const plan = await callback(async (path) => {
     if (!parentCommit) return undefined;
     try {
       return await readFileFromRepo(repoPath, path, parentCommit);
@@ -98,6 +101,11 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
       throw err;
     }
   });
+  if (!plan) {
+    if (!parentCommit) throw new Error('The repository has no commits yet, so there is none to return');
+    return parentCommit;
+  }
+  const { files, filesToDelete, message, author, action = 'save' } = plan;
 
   const changes: TreeChanges = new Map();
   for (const path of filesToDelete ?? []) changes.set(path, null);

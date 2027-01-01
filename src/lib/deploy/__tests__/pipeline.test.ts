@@ -671,6 +671,29 @@ describe('DeployPipeline', () => {
       );
     });
 
+    describe('findRefusal', () => {
+      it('refuses with the message of a blocked UI deploy', async () => {
+        deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
+        deployRepo.getActiveDeploy = mock().mockResolvedValue({ ...defaultPendingRecord, id: 7, status: 'pending' });
+
+        const { logs } = await pipeline.execute({ ...testRequest, trigger: 'ui' });
+        expect(await pipeline.findRefusal('plex', 'homeserver')).toBe(logs);
+      });
+
+      it('refuses a host that execute would refuse', async () => {
+        hostsRepo.findByName = mock().mockResolvedValue(null);
+        const refusal = await pipeline.findRefusal('plex', 'homeserver');
+        expect(await pipeline.execute(testRequest).catch((err: unknown) => err)).toEqual(new Error(refusal!));
+      });
+
+      it('returns null when nothing is in the way, and does not hide a database error', async () => {
+        deployRepo.getActiveDeploy = mock().mockResolvedValue(null);
+        expect(await pipeline.findRefusal('plex', 'homeserver')).toBeNull();
+        deployRepo.getActiveDeploy = mock().mockRejectedValue(new Error('db down'));
+        expect(await pipeline.findRefusal('plex', 'homeserver').catch((err: unknown) => err)).toEqual(new Error('db down'));
+      });
+    });
+
     it('falls back to the generic conflict message when the active row cannot be read', async () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
       deployRepo = createMockDeployRepo({

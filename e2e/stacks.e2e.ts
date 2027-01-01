@@ -110,6 +110,28 @@ test('a teardown starts only after its dialog is confirmed', async ({ page }) =>
   expect(started).toBe(1);
 });
 
+test('a rollback says what it does, and unsaved changes in the Compose tab stay', async ({ page }) => {
+  await page.goto('/stacks/plex');
+  const editor = page.locator('.monaco-editor .view-lines');
+  await editor.click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.type('# my draft ');
+  await page.getByRole('tab', { name: 'Deploys' }).click();
+  await page.getByRole('button', { name: 'Rollback', exact: true }).first().click();
+  const dialog = page.getByRole('alertdialog', { name: 'Rollback plex?' });
+  await expect(dialog.locator('p')).toHaveText([
+    'This puts the compose file of commit a1b2c3d back as a new commit and deploys it. The containers are recreated. If you push from your own clone, run git pull first.',
+    'You have unsaved changes in the Compose tab. They stay there. If you save them, they replace the version you roll back to.',
+  ]);
+
+  await dialog.getByRole('button', { name: 'Confirm Rollback' }).click();
+  await expect(page.locator('[data-sonner-toast]')).toBeVisible();
+  await expect(page.getByLabel('unsaved changes')).toBeVisible();
+  await page.getByRole('tab', { name: 'Compose' }).click();
+  await expect(editor).toContainText('# my draft');
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+});
+
 test.describe('when the host does not answer', () => {
   const NOT_ANSWERING = 'nas01 is not answering, so nothing was started. Check that it is on, then try again.';
 

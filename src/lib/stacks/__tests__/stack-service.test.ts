@@ -213,7 +213,7 @@ describe('triggerStackDeploy', () => {
     });
     executeMock = mock(() => Promise.resolve({ deployId: 42, status: 'succeeded' as const, logs: 'deployed ok' }));
     createDeployPipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline').mockResolvedValue({
-      pipeline: { execute: (request: DeployRequest) => executeMock(request) } as unknown as DeployPipeline,
+      pipeline: { execute: (request: DeployRequest) => executeMock(request), findRefusal: () => Promise.resolve(null) } as unknown as DeployPipeline,
       deployRepo: {} as never,
       stackRepoWriter: {} as never,
     });
