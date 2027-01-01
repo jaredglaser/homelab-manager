@@ -61,6 +61,9 @@ export type DataTableProps<TRow extends RowData> = {
   /** Metric groups for responsive column toggling */
   metricGroups?: MetricGroup[];
 
+  /** Uses the narrow column sizes while the normal ones would make the table scroll sideways. */
+  shrinkToFit?: boolean;
+
   /** Max height for the scroll container (px). Rows beyond this scroll. */
   maxHeight?: number;
   /** Custom class name for each row based on its data */
@@ -84,29 +87,40 @@ const VIRTUALIZATION_THRESHOLD = 150;
 /** A table that measures itself shows no sparklines below this width in pixels, and starts later if its columns need more room (`sparklinesFitIn`). At this width, six metric columns with sparklines leave 348 px for the name. */
 export const SPARKLINE_MIN_WIDTH = 1428;
 
+interface ColumnFit {
+  sparklines: boolean;
+  narrow: boolean;
+}
+
 type TableColumn<TRow extends RowData> = Column<typeof dataTableFeatures, TRow, unknown>;
 
 /**
  * The smallest width of a column in pixels, and whether the column grows into free space.
  */
-function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, sparklinesVisible: boolean): { least: number; grows: boolean } {
+function columnWidth<TRow extends RowData>(col: TableColumn<TRow>, fit: ColumnFit): { least: number; grows: boolean } {
   const meta = col.columnDef.meta;
-  if (meta?.minWidth !== undefined) return { least: meta.minWidth, grows: true };
+  if (meta?.minWidth !== undefined) {
+    return { least: (fit.narrow ? meta.minWidthNarrow : undefined) ?? meta.minWidth, grows: true };
+  }
   if (meta?.sizeCompact !== undefined && meta?.sizeFull !== undefined) {
-    return { least: sparklinesVisible ? meta.sizeFull : meta.sizeCompact, grows: false };
+    if (fit.sparklines) return { least: meta.sizeFull, grows: false };
+    return { least: (fit.narrow ? meta.sizeNarrow : undefined) ?? meta.sizeCompact, grows: false };
   }
   return { least: col.getSize(), grows: false };
 }
 
-function sparklinesFitIn<TRow extends RowData>(columns: TableColumn<TRow>[], tableWidth: number): boolean {
-  const neededWidth = columns.reduce((sum, col) => sum + columnWidth(col, true).least, 0);
-  return tableWidth >= Math.max(SPARKLINE_MIN_WIDTH, neededWidth);
+function neededWidth<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): number {
+  return columns.reduce((sum, col) => sum + columnWidth(col, fit).least, 0);
 }
 
-function buildGridTemplate<TRow extends RowData>(columns: TableColumn<TRow>[], sparklinesVisible: boolean): string {
+function sparklinesFitIn<TRow extends RowData>(columns: TableColumn<TRow>[], tableWidth: number): boolean {
+  return tableWidth >= Math.max(SPARKLINE_MIN_WIDTH, neededWidth(columns, { sparklines: true, narrow: false }));
+}
+
+function buildGridTemplate<TRow extends RowData>(columns: TableColumn<TRow>[], fit: ColumnFit): string {
   return columns
     .map((col) => {
-      const { least, grows } = columnWidth(col, sparklinesVisible);
+      const { least, grows } = columnWidth(col, fit);
       return grows ? `minmax(${least}px, 1fr)` : `${least}px`;
     })
     .join(' ');
@@ -133,6 +147,7 @@ export function DataTable<TRow extends RowData>({
   enableColumnResizing = true,
   enableColumnVisibility = true,
   metricGroups,
+  shrinkToFit = false,
   maxHeight,
   rowClassName,
   rowAttributes,
@@ -262,9 +277,11 @@ export function DataTable<TRow extends RowData>({
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
   const visibleColumns = table.getVisibleLeafColumns();
   const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
-  const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit }), [groupVisibility, sparklinesFit]);
+  const narrow = inheritedLayout?.narrow
+    ?? (shrinkToFit && containerWidth < neededWidth(visibleColumns, { sparklines: false, narrow: false }));
+  const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit, narrow }), [groupVisibility, sparklinesFit, narrow]);
   const sparklinesVisible = sparklinesFit && showSparklines;
-  const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, sparklinesVisible), [visibleColumns, sparklinesVisible]);
+  const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, { sparklines: sparklinesVisible, narrow }), [visibleColumns, sparklinesVisible, narrow]);
 
   const defaultEstimateSize = useCallback(() => DEFAULT_ROW_HEIGHT, []);
 

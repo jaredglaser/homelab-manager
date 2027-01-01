@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Spinner } from '@/components/ui/spinner';
 import { Play, Square, RotateCcw } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
@@ -8,6 +9,7 @@ import { controlContainer } from '@/data/docker/functions';
 
 interface ContainerActionButtonsProps {
   containerId: string;
+  containerName: string;
   host: string;
   isRunning: boolean;
 }
@@ -20,14 +22,17 @@ const ACTION_PAST: Record<ContainerAction, string> = {
   restart: 'restarted',
 };
 
+const CONFIRM_LABEL = { stop: 'Stop', restart: 'Restart' } as const;
 
 export default function ContainerActionButtons({
   containerId,
+  containerName,
   host,
   isRunning,
 }: ContainerActionButtonsProps) {
   const { showToast } = useToast();
   const [pendingAction, setPendingAction] = useState<ContainerAction | null>(null);
+  const [asking, setAsking] = useState<keyof typeof CONFIRM_LABEL | null>(null);
 
   const mutation = useMutation({
     mutationFn: (action: ContainerAction) =>
@@ -52,6 +57,7 @@ export default function ContainerActionButtons({
   }
 
   const isPending = mutation.isPending;
+  const confirmLabel = asking ? CONFIRM_LABEL[asking] : '';
 
   return (
     <div className="flex items-center gap-0.5">
@@ -78,7 +84,7 @@ export default function ContainerActionButtons({
         size="icon-sm"
         className={`p-1! ${isRunning && !isPending ? 'text-destructive' : ''}`}
         disabled={!isRunning || isPending}
-        onClick={() => trigger('stop')}
+        onClick={() => setAsking('stop')}
         aria-label="Stop container"
       >
         {pendingAction === 'stop' ? (
@@ -94,7 +100,7 @@ export default function ContainerActionButtons({
         size="icon-sm"
         className="p-1!"
         disabled={!isRunning || isPending}
-        onClick={() => trigger('restart')}
+        onClick={() => setAsking('restart')}
         aria-label="Restart container"
       >
         {pendingAction === 'restart' ? (
@@ -103,6 +109,17 @@ export default function ContainerActionButtons({
           <RotateCcw size={14} />
         )}
       </Button>
+      <ConfirmDialog
+        open={asking !== null}
+        title={`${confirmLabel} ${containerName}?`}
+        confirmLabel={confirmLabel}
+        busy={false}
+        onConfirm={() => {
+          setAsking(null);
+          if (asking) trigger(asking);
+        }}
+        onClose={() => setAsking(null)}
+      />
     </div>
   );
 }

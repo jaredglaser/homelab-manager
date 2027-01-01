@@ -53,7 +53,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="flex flex-col h-dvh overflow-hidden">
+      <div className="flex flex-col h-[var(--app-height,100dvh)] overflow-hidden">
         <Header user={user} />
         <LiveConnectionNotice />
         <div className="flex-1 flex flex-col min-h-0 [view-transition-name:page-content]">

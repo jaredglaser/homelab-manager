@@ -1,22 +1,20 @@
 import { z } from 'zod';
 import { IMAGE_UPDATES_TOPIC } from '@/lib/mux/protocol';
 import type { MuxChannel } from '@/lib/mux/use-mux-channel';
-import type { ImageUpdateChangedEvent } from '@/lib/stacks/image-update-broadcast-service';
 
-const zImageUpdateChanged = z.object({
-  type: z.literal('updates_changed'),
-  stack: z.string(),
-  host: z.string(),
-  image: z.string(),
-});
+const zImageUpdateWireMessage = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('updates_changed'),
+    stack: z.string(),
+    host: z.string(),
+    image: z.string(),
+  }),
+  z.object({ type: z.literal('updates_missed') }),
+]);
 
-export type ImageUpdateWireMessage = z.infer<typeof zImageUpdateChanged>;
+export type ImageUpdateWireMessage = z.infer<typeof zImageUpdateWireMessage>;
 
-export function toImageUpdateWireMessage(event: ImageUpdateChangedEvent): ImageUpdateWireMessage {
-  return { type: 'updates_changed', ...event };
-}
-
-export const imageUpdatesChannel: MuxChannel<typeof zImageUpdateChanged, ImageUpdateWireMessage> = {
+export const imageUpdatesChannel: MuxChannel<typeof zImageUpdateWireMessage, ImageUpdateWireMessage> = {
   topic: IMAGE_UPDATES_TOPIC,
-  schema: zImageUpdateChanged,
+  schema: zImageUpdateWireMessage,
 };

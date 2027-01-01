@@ -8,6 +8,13 @@
    the inline script in __root.tsx and toggled at runtime by useColorMode. */
 @custom-variant dark (&:where([data-color-scheme="dark"], [data-color-scheme="dark"] *));
 
+/* `mobile:` is a phone either way up: a window under 640 px wide or under 480 px high. `landscape-mobile:` is
+   a low one that is at least 560 px wide. A computer window of that size counts too. */
+@custom-variant mobile (@media (width < 40rem) or (height < 30rem));
+@custom-variant landscape-mobile (@media (width >= 35rem) and (height < 30rem));
+/* The on-screen keyboard is open, so hide what nobody needs while typing. See useKeyboardAttribute. */
+@custom-variant keyboard-open (&:where([data-keyboard-open] *));
+
 html {
   scrollbar-gutter: auto;
 }
