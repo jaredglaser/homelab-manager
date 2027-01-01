@@ -2099,16 +2099,16 @@
       "count": 1
     },
     "@typescript-eslint/no-explicit-any": {
-      "count": 43
+      "count": 20
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 110
+      "count": 83
     },
     "@typescript-eslint/no-unsafe-assignment": {
-      "count": 48
+      "count": 27
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 11
+      "count": 10
     }
   },
   "src/lib/deploy/__tests__/secret-resolver.test.ts": {
@@ -2139,12 +2139,6 @@
     }
   },
   "src/lib/deploy/pipeline.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/return-await": {
       "count": 2
     }
@@ -2208,40 +2202,17 @@
     }
   },
   "src/lib/git/__tests__/post-receive-handler-pipeline.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 10
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
+      "count": 7
+    },
+    "@typescript-eslint/no-unsafe-assignment": {
+      "count": 1
+    },
+    "@typescript-eslint/no-unsafe-call": {
       "count": 11
     },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 15
-    },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 15
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
-    }
-  },
-  "src/lib/git/__tests__/post-receive-handler.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 4
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
+      "count": 11
     }
   },
   "src/lib/git/__tests__/repo.test.ts": {
@@ -2261,11 +2232,6 @@
     },
     "@typescript-eslint/return-await": {
       "count": 2
-    }
-  },
-  "src/lib/git/post-receive-handler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
     }
   },
   "src/lib/git/post-receive.ts": {
@@ -3050,13 +3016,7 @@
   },
   "src/routes/api/__tests__/git-route.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
+      "count": 7
     }
   },
   "src/routes/docker.$containerId.tsx": {

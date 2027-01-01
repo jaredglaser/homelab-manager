@@ -7,8 +7,12 @@ import { failedDeployReason, truncateDeployMessage } from '@/lib/stacks/deploy-o
 
 export interface QueuedDeploy {
   request: DeployRequest;
-  queuedAt: Date;
+  /** Its entry in the history. */
+  deployId: number | null;
 }
+
+/** A git push that waits in `deploy_queue`. */
+export type WaitingStack = Pick<DeployRequest, 'stack' | 'host' | 'autoApproved'>;
 
 export interface StuckDeployRow {
   id: number;
@@ -54,6 +58,8 @@ interface DeployRow {
   /** Absent from the DISTINCT ON projection in getLatestDeployPerStack. */
   started_at?: Date | null;
   post_success: string | null;
+  /** Absent from the DISTINCT ON projection in getLatestDeployPerStack. */
+  rollback_to?: string | null;
 }
 
 interface DeployIdRow {
@@ -70,11 +76,11 @@ interface DeployCountRow {
 
 interface DeployQueueRow {
   request: DeployRequest;
-  queued_at: Date;
+  deploy_id: number | null;
 }
 
-interface DeployQueueMarkerRow {
-  stack: string;
+interface WaitingStackRow {
+  request: DeployRequest;
 }
 
 interface StuckDeployQueryRow {
@@ -92,6 +98,34 @@ interface PostSuccessDeployQueryRow {
   deployed_since: boolean;
 }
 
+const DEPLOY_COLUMNS = 'stack, host, commit_sha, compose_hash, env_hash, status, trigger, action, force_recreate, post_success, started_at';
+const DEPLOY_VALUES = `$1, $2, $3, $4, $5, $6::text, $7, $8, $9::boolean, $10, CASE WHEN $6::text = 'in_progress' THEN NOW() END`;
+
+function deployValues(params: InsertDeployParams): unknown[] {
+  return [
+    params.stack,
+    params.host,
+    params.commitSha,
+    params.composeHash,
+    params.envHash,
+    params.status,
+    params.trigger,
+    params.action,
+    params.forceRecreate ?? false,
+    params.postSuccess ?? null,
+  ];
+}
+
+/** The partial unique index idx_deploy_one_active_per_stack_host refuses a second active deploy, and with it the whole statement. */
+async function insertUnlessActive(insert: () => Promise<{ rows: DeployIdRow[] }>): Promise<number[] | null> {
+  try {
+    return (await insert()).rows.map((row) => row.id);
+  } catch (err: unknown) {
+    if (isActiveDeployConflict(err)) return null;
+    throw err;
+  }
+}
+
 export class DeployRecordMissingError extends Error {}
 
 export class DeployRepository {
@@ -99,37 +133,49 @@ export class DeployRepository {
 
   async insertDeploy(params: InsertDeployParams): Promise<number> {
     const result = await this.pool.query<DeployIdRow>(
-      `INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action, force_recreate, post_success)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO deploy_history (${DEPLOY_COLUMNS})
+       VALUES (${DEPLOY_VALUES})
        RETURNING id`,
-      [
-        params.stack,
-        params.host,
-        params.commitSha,
-        params.composeHash,
-        params.envHash,
-        params.status,
-        params.trigger,
-        params.action,
-        params.forceRecreate ?? false,
-        params.postSuccess ?? null,
-      ]
+      deployValues(params)
     );
     return result.rows[0].id;
   }
 
   /**
-   * Atomically insert a deploy record, relying on the partial unique index
-   * (idx_deploy_one_active_per_stack_host) to reject duplicates.
-   * Returns the new deploy id, or null if an active deploy already exists.
+   * Records a deploy and drops the git push that waits for the same stack, because this deploy is newer.
+   * Returns null, and drops nothing, if the stack already has a pending or running deploy.
    */
   async insertDeployIfNoActive(params: InsertDeployParams): Promise<number | null> {
-    try {
-      return await this.insertDeploy(params);
-    } catch (err: unknown) {
-      if (isActiveDeployConflict(err)) return null;
-      throw err;
-    }
+    const ids = await insertUnlessActive(() => this.pool.query<DeployIdRow>(
+      `WITH waiting AS (DELETE FROM deploy_queue WHERE stack = $1 AND host = $2),
+            marker AS (DELETE FROM deploy_history WHERE stack = $1 AND host = $2 AND status = 'queued')
+       INSERT INTO deploy_history (${DEPLOY_COLUMNS})
+       VALUES (${DEPLOY_VALUES})
+       RETURNING id`,
+      deployValues(params)
+    ));
+    return ids?.at(0) ?? null;
+  }
+
+  /**
+   * Takes a waiting push out of the queue and records its deploy, in one statement, so that a crash cannot lose it in
+   * between. It keeps waiting when the stack has a pending or running deploy. It is gone when a newer push or deploy replaced it.
+   */
+  async startQueuedDeploy(params: InsertDeployParams): Promise<number | 'blocked' | 'gone'> {
+    const ids = await insertUnlessActive(() => this.pool.query<DeployIdRow>(
+      `WITH waiting AS (
+         DELETE FROM deploy_queue WHERE stack = $1 AND host = $2 AND request->>'commitSha' = $3 RETURNING stack
+       ), marker AS (
+         DELETE FROM deploy_history USING waiting
+         WHERE deploy_history.stack = $1 AND deploy_history.host = $2 AND status = 'queued'
+       )
+       INSERT INTO deploy_history (${DEPLOY_COLUMNS})
+       SELECT ${DEPLOY_VALUES} FROM waiting
+       RETURNING id`,
+      deployValues(params)
+    ));
+    if (!ids) return 'blocked';
+    return ids.at(0) ?? 'gone';
   }
 
   async getById(id: number): Promise<DeployRecord | null> {
@@ -158,8 +204,9 @@ export class DeployRepository {
     }
   }
 
-  async setCommitSha(id: number, commitSha: string): Promise<void> {
-    await this.pool.query('UPDATE deploy_history SET commit_sha = $2 WHERE id = $1', [id, commitSha]);
+  /** Until here the row has the commit of the version to roll back to. */
+  async recordRollbackCommit(id: number, commitSha: string): Promise<void> {
+    await this.pool.query('UPDATE deploy_history SET rollback_to = commit_sha, commit_sha = $2 WHERE id = $1', [id, commitSha]);
   }
 
   /**
@@ -271,56 +318,59 @@ export class DeployRepository {
   }
 
   /**
-   * Queue a git-push deploy request that was blocked by an active deploy.
-   * One row per stack+host (PK): a newer request replaces the queued one, so
-   * only the newest blocked push survives. The conditional upsert keeps the
-   * row with the later queued_at, so a drained request that gets re-enqueued
-   * after losing a race cannot replace a newer queued push.
-   *
-   * @returns false when a newer queued request won and this one was dropped.
+   * Puts a git push in the queue, with its `queued` entry in the history. It replaces an older push of the same stack
+   * that still waits. Returns false when the host is not managed.
    */
-  async enqueueDeploy(request: DeployRequest, queuedAt?: Date): Promise<boolean> {
-    const result = await this.pool.query<DeployQueueMarkerRow>(
-      `INSERT INTO deploy_queue (stack, host, request, queued_at)
-       VALUES ($1, $2, $3, COALESCE($4, NOW()))
-       ON CONFLICT (stack, host) DO UPDATE
-         SET request = EXCLUDED.request, queued_at = EXCLUDED.queued_at
-         WHERE deploy_queue.queued_at <= EXCLUDED.queued_at
-       RETURNING stack`,
-      [request.stack, request.host, JSON.stringify(request), queuedAt ?? null]
+  async enqueueDeploy(request: DeployRequest): Promise<boolean> {
+    const result = await this.pool.query<DeployIdRow>(
+      `WITH waiting AS (
+         INSERT INTO deploy_queue (stack, host, request)
+         SELECT $1, name, $3 FROM managed_hosts WHERE name = $2
+         ON CONFLICT (stack, host) DO UPDATE
+           SET request = EXCLUDED.request, queued_at = NOW(), host_may_be_busy = FALSE
+         RETURNING stack, host
+       ), replaced AS (
+         DELETE FROM deploy_history WHERE stack = $1 AND host = $2 AND status = 'queued'
+       )
+       INSERT INTO deploy_history (stack, host, commit_sha, compose_hash, env_hash, status, trigger, action)
+       SELECT stack, host, $4, '', '', 'queued', $5, $6 FROM waiting
+       RETURNING id`,
+      [request.stack, request.host, JSON.stringify(request), request.commitSha, request.trigger, request.action]
     );
     return result.rows.length > 0;
   }
 
-  /** Remove and return the queued deploy for stack+host, or null when none is queued. */
-  async dequeueDeploy(stack: string, host: string): Promise<QueuedDeploy | null> {
+  async getQueuedDeploy(stack: string, host: string): Promise<QueuedDeploy | null> {
     const result = await this.pool.query<DeployQueueRow>(
-      `DELETE FROM deploy_queue
-       WHERE stack = $1 AND host = $2
-       RETURNING request, queued_at`,
+      `SELECT request, (
+         SELECT max(id) FROM deploy_history marker
+         WHERE marker.stack = waiting.stack AND marker.host = waiting.host AND marker.status = 'queued'
+       ) AS deploy_id
+       FROM deploy_queue waiting
+       WHERE stack = $1 AND host = $2`,
       [stack, host]
     );
-    if (result.rows.length === 0) return null;
-    return {
-      request: result.rows[0].request,
-      queuedAt: result.rows[0].queued_at,
-    };
+    const row = result.rows.at(0);
+    return row ? { request: row.request, deployId: row.deploy_id } : null;
   }
 
-  /**
-   * Insert the `queued` deploy_history marker that makes a blocked push visible
-   * in the history list, replacing any marker the superseded push left behind.
-   */
-  async recordQueuedDeploy(params: InsertDeployParams): Promise<number> {
-    await this.clearQueuedDeploy(params.stack, params.host);
-    return await this.insertDeploy({ ...params, status: 'queued' });
+  /** Every waiting push that can start after a restart, the oldest first. */
+  async getWaitingStacks(): Promise<WaitingStack[]> {
+    const result = await this.pool.query<WaitingStackRow>(
+      'SELECT request FROM deploy_queue WHERE NOT host_may_be_busy ORDER BY queued_at, stack'
+    );
+    return result.rows.map(({ request: { stack, host, autoApproved } }) => ({ stack, host, autoApproved }));
   }
 
-  async clearQueuedDeploy(stack: string, host: string): Promise<void> {
+  /** Does nothing when a newer push has replaced this one. */
+  async dropQueuedDeploy({ stack, host, commitSha }: DeployRequest): Promise<void> {
     await this.pool.query(
-      `DELETE FROM deploy_history
-       WHERE stack = $1 AND host = $2 AND status = 'queued'`,
-      [stack, host]
+      `WITH dropped AS (
+         DELETE FROM deploy_queue WHERE stack = $1 AND host = $2 AND request->>'commitSha' = $3 RETURNING stack, host
+       )
+       DELETE FROM deploy_history USING dropped
+       WHERE deploy_history.stack = dropped.stack AND deploy_history.host = dropped.host AND status = 'queued'`,
+      [stack, host, commitSha]
     );
   }
 
@@ -423,20 +473,27 @@ export class DeployRepository {
    * Fails the deploys that the previous web server process left unfinished, overwriting `logs` with `logMessage`.
    * Safe only with one web server on the database, because another one's deploys look the same. The age is measured
    * with the uptime of this process, so that a deploy it started itself is kept and only the database's clock counts.
+   *
+   * The host can still be working on such a deploy. A push that waits for the same stack is marked, so that it does not
+   * start beside it, also not after another restart.
    */
   async recoverStuckDeploys(logMessage: string, uptimeSeconds: number): Promise<StuckDeployRow[]> {
-    // A git push that waits for approval must survive a restart. Any other pending deploy was cut off in the moment
-    // before it started, and would block its stack for good. A pending push with Auto Deploy on was cut off in the
-    // same way, but looks like one that waits: it holds back later pushes until someone approves or rejects it.
+    // A git push that waits for approval must survive a restart. Any other pending deploy would block its stack for good.
     // A start in the future is from before a power cut, on a machine whose clock came back wrong, like a Raspberry Pi
     // without a battery. Without that condition, the deploy would stay in progress and block its stack.
     const result = await this.pool.query<StuckDeployQueryRow>(
-      `UPDATE deploy_history
-       SET status = 'failed', logs = $1
-       WHERE (status = 'in_progress' OR (status = 'pending' AND trigger <> 'git_push'))
-         AND (COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2)
-           OR COALESCE(started_at, created_at) > NOW())
-       RETURNING id, stack, host, action, trigger`,
+      `WITH stuck AS (
+         SELECT id, stack, host FROM deploy_history
+         WHERE (status = 'in_progress' OR (status = 'pending' AND trigger <> 'git_push'))
+           AND (COALESCE(started_at, created_at) < NOW() - make_interval(secs => $2)
+             OR COALESCE(started_at, created_at) > NOW())
+       ), waiting AS (
+         UPDATE deploy_queue SET host_may_be_busy = TRUE
+         FROM stuck WHERE deploy_queue.stack = stuck.stack AND deploy_queue.host = stuck.host
+       )
+       UPDATE deploy_history SET status = 'failed', logs = $1
+       FROM stuck WHERE deploy_history.id = stuck.id
+       RETURNING deploy_history.id, deploy_history.stack, deploy_history.host, action, trigger`,
       [logMessage, uptimeSeconds],
     );
     return result.rows.flatMap(toStuckDeployRow);
@@ -453,6 +510,15 @@ function toStuckDeployRow(row: StuckDeployQueryRow): StuckDeployRow[] {
     return [];
   }
   return [{ id: row.id, stack: row.stack, host: row.host, action, trigger }];
+}
+
+/**
+ * True when the database answered and refused the values themselves, so that the same statement always fails again. Any
+ * other error can pass, such as a lost connection or a table that the worker has not migrated yet. 22 is a value that
+ * the column type cannot hold, 23 a broken constraint and 54 a value that is too large.
+ */
+export function isRefusedByDatabase(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && /^(22|23|54)\w{3}$/.test(String(err.code));
 }
 
 /** Check for the specific active-deploy unique constraint violation. */
@@ -478,5 +544,6 @@ function toDeployRecord(row: DeployRow): DeployRecord {
     createdAt: row.created_at,
     startedAt: row.started_at ?? null,
     postSuccess: parseNullableRowEnum('deploy_history.post_success', row.post_success, DEPLOY_POST_SUCCESS_VALUES),
+    rollbackTo: row.rollback_to ?? undefined,
   };
 }

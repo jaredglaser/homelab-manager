@@ -87,6 +87,8 @@ export interface DeployRecord {
   createdAt: Date;
   startedAt: Date | null;
   postSuccess: DeployPostSuccess | null;
+  /** The commit whose compose file a rollback put back. `commitSha` is then the new commit. */
+  rollbackTo?: string;
 }
 
 export type {

@@ -5,13 +5,14 @@ import git from 'isomorphic-git';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
 import type { DeployPipeline } from '@/lib/deploy/pipeline';
+import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { StackManifest } from '@/lib/git/manifest';
 import * as agentHealth from '@/lib/services/agent-health-service';
 import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
-import { initBareRepo, commitFiles, readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
+import { initBareRepo, commitFiles, readFileFromRepo, withRepoLock, FileNotFoundError } from '@/lib/git/repo';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -466,7 +467,10 @@ describe('stack-service repo-backed operations', () => {
 
   describe('rollback', () => {
     let deployed: DeployRequest[];
-    const execute = mock<DeployPipeline['execute']>(async (request, _queuedAt, commit) => {
+    let waitingPush: DeployRequest | null;
+    const dropQueuedDeploy = mock<DeployRepository['dropQueuedDeploy']>(() => Promise.resolve());
+    const getQueuedDeploy = mock<DeployRepository['getQueuedDeploy']>(() => Promise.resolve(waitingPush && { request: waitingPush, deployId: 98 }));
+    const execute = mock<DeployPipeline['execute']>(async (request, commit) => {
       deployed.push({ ...request, commitSha: await commit!() });
       return { deployId: 99, status: 'in_progress', logs: '' };
     });
@@ -477,9 +481,11 @@ describe('stack-service repo-backed operations', () => {
 
     beforeEach(async () => {
       deployed = [];
+      waitingPush = null;
+      dropQueuedDeploy.mockClear();
       pipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline').mockResolvedValue({
         pipeline: { execute } as unknown as DeployPipeline,
-        deployRepo: {} as never,
+        deployRepo: { getQueuedDeploy, dropQueuedDeploy } as unknown as DeployRepository,
         stackRepoWriter: {} as never,
       });
       oldSha = await seed({ plex: { host: 'alpha', autoDeploy: true }, sonarr: { host: 'alpha', autoDeploy: true } }, [
@@ -554,6 +560,47 @@ describe('stack-service repo-backed operations', () => {
 
       expect(await headSha()).toBe(latest);
       expect(deployed.at(-1)).toMatchObject({ commitSha: latest, composeContent: OLD, forceRecreate: true });
+    });
+
+    describe('while a git push lands', () => {
+      const push = (): DeployRequest => ({
+        stack: 'plex', host: 'alpha', composeContent: 'image: plex:4', commitSha: 'pushed', envContent: '', action: 'deploy', trigger: 'git_push', autoApproved: true,
+      });
+
+      test('drops a push that landed before the commit, because the rollback replaces it', async () => {
+        const rollingBack = withRepoLock(repoPath, async () => {
+          const rollback = rollBack(oldSha);
+          await commit([{ path: composePath('plex'), content: 'image: plex:4' }]);
+          waitingPush = push();
+          return { rollback };
+        });
+        await (await rollingBack).rollback;
+
+        expect((await repoModule.getLog(repoPath, 2)).map(({ message }) => message)).toEqual([`Roll back plex to ${oldSha.slice(0, 7)}`, 'change']);
+        expect(dropQueuedDeploy.mock.calls).toEqual([[push()]]);
+      });
+
+      test('keeps a push that landed after the commit', async () => {
+        const writeRef = git.writeRef.bind(git);
+        const writeSpy = spyOn(git, 'writeRef').mockImplementation(async (args) => {
+          await writeRef(args);
+          waitingPush = push();
+        });
+        await rollBack(oldSha);
+        expect(writeSpy).toHaveBeenCalled();
+        writeSpy.mockRestore();
+        expect(dropQueuedDeploy).not.toHaveBeenCalled();
+      });
+
+      test('keeps the push when the commit cannot be written', async () => {
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+        const writeSpy = spyOn(git, 'writeCommit').mockRejectedValue(new Error('ENOSPC: no space left on device'));
+        waitingPush = push();
+        await failure(rollBack(oldSha));
+        writeSpy.mockRestore();
+        errorSpy.mockRestore();
+        expect(dropQueuedDeploy).not.toHaveBeenCalled();
+      });
     });
 
     test('makes no commit when the pipeline refuses the deploy', async () => {

@@ -107,9 +107,22 @@ async function startImageUpdateRefresher(pool: Pool): Promise<void> {
   await untilItWorks('Starting the image update checks', () => refresher.start());
 }
 
+async function resumeDeploys(repo: DeployRepository): Promise<void> {
+  const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
+  const { resumeWaitingDeploys } = await import('@/lib/deploy/waiting-deploys');
+  const { finishInterruptedPush } = await import('@/lib/git/stacks-repository');
+  const { isStacksRepositoryMissing } = await import('@/lib/errors/server-fn-error-copy');
+
+  // A push that was cut off has to be in the queue before the recovery, which holds back the pushes whose host may still be busy.
+  await untilItWorks('Finishing an interrupted push', () => finishInterruptedPush().catch((err: unknown) => {
+    if (!isStacksRepositoryMissing(err)) throw err;
+  }));
+  await untilItWorks('Deploy recovery', () => performStartupRecovery(repo));
+  await resumeWaitingDeploys();
+}
+
 async function startDatabaseWork(): Promise<void> {
   const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
-  const { performStartupRecovery } = await import('@/lib/deploy/startup-recovery');
   const { HostRepository } = await import('@/lib/database/repositories/host-repository');
   const { recoverInterruptedAgentUpdates, recoverInterruptedTlsEnrollments } = await import('@/data/hosts/handlers');
 
@@ -119,7 +132,7 @@ async function startDatabaseWork(): Promise<void> {
   const processStartedAt = new Date(performance.timeOrigin);
 
   await Promise.all([
-    untilItWorks('Deploy recovery', () => performStartupRecovery(deploys)),
+    resumeDeploys(deploys),
     untilItWorks('Finishing interrupted stack removals', () => finishRemovals(deploys)),
     untilItWorks('Agent update recovery', () => recoverInterruptedAgentUpdates(hosts, processStartedAt)),
     untilItWorks('Certificate enrollment recovery', () => recoverInterruptedTlsEnrollments(hosts, processStartedAt)),

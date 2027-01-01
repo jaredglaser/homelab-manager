@@ -20,6 +20,7 @@ import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { AgentClientError, type AgentClient, type AgentClientConfig, type StackControlRequest } from '@/lib/clients/agent-client';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
 import { tagDatabaseAway } from '@/lib/database/database-away';
+import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { adoptWouldReplaceMessage, isStacksRepositoryMissing, ROLLBACK_NOT_SAVED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
@@ -141,7 +142,7 @@ export async function triggerStackDeploy(params: {
   const fs = await import('node:fs');
   const { createDeployPipeline } = await import('@/lib/deploy/pipeline-factory');
 
-  const { pipeline } = await createDeployPipeline();
+  const { pipeline, deployRepo } = await createDeployPipeline();
   const repoPath = await openStacksRepository();
 
   if (params.commitSha) {
@@ -162,7 +163,7 @@ export async function triggerStackDeploy(params: {
         autoApproved: true,
         forceRecreate: true,
       }),
-      executePipeline: (request) => pipeline.execute(request, undefined, () => commitRollback(repoPath, params.stack, rollbackSha)),
+      executePipeline: (request) => pipeline.execute(request, () => commitRollback(request, repoPath, deployRepo)),
     }, params);
   }
 
@@ -194,15 +195,24 @@ export async function triggerStackDeploy(params: {
  * Puts the old compose file back as a new commit, so that the repository holds what the rollback deploys. Otherwise the
  * next deploy would bring the newer version back. Returns the commit to deploy.
  */
-async function commitRollback(repoPath: string, stack: string, rollbackSha: string): Promise<string> {
+async function commitRollback(
+  { stack, host, commitSha }: DeployRequest,
+  repoPath: string,
+  deployRepo: Pick<DeployRepository, 'getQueuedDeploy' | 'dropQueuedDeploy'>,
+): Promise<string> {
   const path = composePath(stack);
+  const olderPushes: DeployRequest[] = [];
+  let newCommit: string;
   try {
-    const composeContent = await readFileFromRepo(repoPath, path, rollbackSha);
-    return await commitToStacksRepository(async (readCommittedFile) => {
+    const composeContent = await readFileFromRepo(repoPath, path, commitSha);
+    newCommit = await commitToStacksRepository(async (readCommittedFile) => {
+      // A push enters the queue under the same lock, so this finds only one from before the new commit.
+      const waiting = await deployRepo.getQueuedDeploy(stack, host);
+      if (waiting) olderPushes.push(waiting.request);
       if ((await readCommittedFile(path)) === composeContent) return null;
       return {
         files: [{ path, content: composeContent }],
-        message: `Roll back ${stack} to ${rollbackSha.slice(0, 7)}`,
+        message: `Roll back ${stack} to ${commitSha.slice(0, 7)}`,
         author: SYSTEM_AUTHOR,
         action: 'rollback',
       };
@@ -211,6 +221,8 @@ async function commitRollback(repoPath: string, stack: string, rollbackSha: stri
     if (err instanceof TaggedServerError) throw err;
     throw rollbackNotSaved(stack, err);
   }
+  for (const push of olderPushes) await deployRepo.dropQueuedDeploy(push);
+  return newCommit;
 }
 
 /** Without the cause on the error, because the browser would get it too. */

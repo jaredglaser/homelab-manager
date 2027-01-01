@@ -1,8 +1,9 @@
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
-import { DeployRecordMissingError, type DeployRepository, type InsertDeployParams, type QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
+import { DeployRecordMissingError, type DeployRepository, type WaitingStack } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository, ManagedHost } from '@/lib/database/repositories/host-repository';
-import type { AgentDeployResponse, DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
+import type { AgentDeployResponse, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
+import { SecretDecryptionError } from '@/lib/database/repositories/stack-secrets-repository';
 import { liveDeploys } from '@/lib/deploy/live-deploys';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
@@ -15,6 +16,7 @@ import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
 import { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 
 const FAILURE_LOG_TAIL_CHARS = 2000;
+const PUSH_REPLACED = 'A newer push or deploy replaced this one';
 
 interface PipelineResult {
   status: DeployStatus;
@@ -26,7 +28,6 @@ export interface StackRepoWriter {
   /** The pipeline calls this after a successful teardown when `postSuccess: 'removeFromManifest'` is set. */
   removeStackFromManifest(stackName: string): Promise<{ commitSha: string }>;
   hasStackOnHost(stackName: string, host: string): Promise<boolean>;
-  commitContains(commitSha: string, earlierSha: string): Promise<boolean>;
 }
 
 interface PipelineDeps {
@@ -92,13 +93,11 @@ export class DeployPipeline {
   }
 
   /**
-   * @param queuedAt Original queue timestamp when redispatching a drained
-   * request. Passed back to enqueueDeploy if the request gets re-queued so it
-   * can never replace a newer queued push.
+   * A git push has to wait in the queue before this. Starting it takes it out.
    * @param commit Writes the version to deploy to the stacks repository and returns its commit. It runs once nothing can
    * refuse the deploy any more, so a refused deploy leaves no commit.
    */
-  async execute(request: DeployRequest, queuedAt?: Date, commit?: () => Promise<string>): Promise<PipelineResult> {
+  async execute(request: DeployRequest, commit?: () => Promise<string>): Promise<PipelineResult> {
     // 1. Validate: host exists in managed_hosts
     const host = await this.hostsRepo.findByName(request.host);
     if (!host) {
@@ -119,30 +118,23 @@ export class DeployPipeline {
       envHash = changeResult.envHash;
 
       if (!changeResult.changed && request.trigger === 'git_push' && !request.forceRecreate) {
-        if (!queuedAt) await this.dropWaitingPush(request);
-
-        let deployId: number | undefined;
-        try {
-          deployId = await this.deployRepo.insertDeploy({
-            stack: request.stack,
-            host: request.host,
-            commitSha: request.commitSha,
-            composeHash,
-            envHash,
-            status: 'no_change',
-            trigger: request.trigger,
-            action: request.action,
-            forceRecreate: request.action === 'deploy' ? request.forceRecreate : false,
-            postSuccess: request.postSuccess ?? null,
-          });
-        } catch (err) {
-          console.error(`Failed to insert no_change deploy record for stack "${request.stack}":`, err);
-          return { status: 'no_change', logs: 'No changes detected, skipping deploy', deployId: undefined };
-        }
+        const deployId = await this.deployRepo.startQueuedDeploy({
+          stack: request.stack,
+          host: request.host,
+          commitSha: request.commitSha,
+          composeHash,
+          envHash,
+          status: 'no_change',
+          trigger: request.trigger,
+          action: request.action,
+          forceRecreate: request.forceRecreate,
+          postSuccess: request.postSuccess ?? null,
+        });
+        if (typeof deployId === 'string') return { status: 'queued', logs: PUSH_REPLACED };
 
         // postSuccess is only set for teardown actions, which never reach the no_change path.
         // This branch exists only for future-proofing if new action types are added.
-        if (deployId !== undefined && request.postSuccess === 'removeFromManifest') {
+        if (request.postSuccess === 'removeFromManifest') {
           try {
             await this.removeFromManifest(request.stack, deployId);
           } catch (err) {
@@ -176,10 +168,8 @@ export class DeployPipeline {
         }
 
         try {
-          // deployId is always set here: the only early return above (insertDeploy
-          // failure) happens inside the try/catch before this point.
           await this.deployRepo.notifyStackChange(request.stack, request.host, {
-            deployId: deployId as number,
+            deployId,
             status: 'no_change',
             action: request.action,
             trigger: request.trigger,
@@ -202,7 +192,7 @@ export class DeployPipeline {
       commitSha: request.commitSha,
       composeHash,
       envHash,
-      status: 'pending' as DeployStatus,
+      status: (request.autoApproved ? 'in_progress' : 'pending') as DeployStatus,
       trigger: request.trigger,
       action: request.action,
       forceRecreate: request.action === 'deploy' ? request.forceRecreate : false,
@@ -210,21 +200,14 @@ export class DeployPipeline {
     };
 
     // 3. Atomic insert: the partial unique index rejects if an active deploy exists
-    const deployId = await this.deployRepo.insertDeployIfNoActive(insertParams);
-
-    if (deployId === null) {
-      // A git push blocked by an active deploy must not be dropped: the newest
-      // commit would silently never deploy. Queue it for dispatch after the
-      // active deploy reaches a terminal state. UI triggers keep the immediate
-      // failed response so the user sees the conflict right away.
-      if (request.trigger === 'git_push') {
-        return this.queueBlockedPush(request, insertParams, queuedAt);
-      }
-      return { status: 'failed', logs: await this.describeActiveDeploy(request.stack, request.host) };
-    }
-
-    // With `commit`, the waiting push is still needed when the commit fails. Otherwise `drainQueue` drops it.
-    if (!queuedAt && !commit) await this.dropWaitingPush(request);
+    const started = request.trigger === 'git_push'
+      ? await this.deployRepo.startQueuedDeploy(insertParams)
+      : await this.deployRepo.insertDeployIfNoActive(insertParams);
+    if (started === 'gone') return { status: 'queued', logs: PUSH_REPLACED };
+    // A git push waits for the active deploy. Everything else answers at once, so that the user sees the conflict right away.
+    if (started === 'blocked') return this.reportBlockedPush(request);
+    if (started === null) return { status: 'failed', logs: await this.describeActiveDeploy(request.stack, request.host) };
+    const deployId = started;
 
     // Deduplicate older pending deploys for this stack+host
     try {
@@ -238,19 +221,10 @@ export class DeployPipeline {
       return { status: 'pending', logs: 'Awaiting manual approval', deployId };
     }
 
-    // 6. Mark as in_progress
-    try {
-      await this.deployRepo.updateStatus(deployId, 'in_progress');
-    } catch (err) {
-      const errorMsg = `Failed to mark deploy as in_progress: ${err instanceof Error ? err.message : String(err)}`;
-      console.error(errorMsg, err);
-      this.detach(() => this.finishFailed(request, deployId, errorMsg));
-      return { status: 'failed', logs: errorMsg, deployId };
-    }
     if (commit) {
       try {
         request = { ...request, commitSha: await commit() };
-        await this.deployRepo.setCommitSha(deployId, request.commitSha);
+        await this.deployRepo.recordRollbackCommit(deployId, request.commitSha);
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : String(err);
         this.detach(() => this.finishFailed(request, deployId, errorMsg));
@@ -259,43 +233,33 @@ export class DeployPipeline {
     }
     await this.notifyInProgress(request, deployId);
 
-    // 7. Dispatch to agent. A push waits for the result, because the stacks of one push deploy one after the other on a
+    // 6. Dispatch to agent. A push waits for the result, because the stacks of one push deploy one after the other on a
     // host. Everything else answers at once: proxies and browsers can send a request again that stays open for minutes.
     if (request.trigger === 'git_push') return this.dispatch(host, request, resolvedEnv, deployId);
     return this.dispatchDetached(host, request, resolvedEnv, deployId);
   }
 
-  /**
-   * Deploys the stacks of one push on one host one after the other. The waiting ones are queued first, because the ones
-   * before them can take any time and nobody would see that they wait.
-   */
-  async executeInTurn(requests: DeployRequest[]): Promise<void> {
-    const inTurn = requests.filter((request) => request.autoApproved);
-    const startNow = requests.filter((request) => !request.autoApproved);
-    const queued: DeployRequest[] = [];
-    for (const request of inTurn.slice(1)) {
-      try {
-        if (!(await this.deployRepo.enqueueDeploy(request))) continue;
-        queued.push(request);
-      } catch (err) {
-        console.error(`[Pipeline] Failed to queue "${request.stack}" behind the other stacks of its push:`, err);
-        startNow.push(request);
-        continue;
-      }
-      await this.deployRepo.recordQueuedDeploy({ ...request, composeHash: '', envHash: '', status: 'queued' }).catch((err: unknown) => {
-        console.error(`[Pipeline] Failed to record queued deploy marker for stack "${request.stack}":`, err);
-      });
-    }
+  /** Deploys waiting pushes: the stacks of one host one after the other, and the hosts at the same time. */
+  async startWaiting(stacks: WaitingStack[], hostIsReady: (host: string) => Promise<void> = () => Promise.resolve()): Promise<void> {
+    await Promise.all([...new Set(stacks.map(({ host }) => host))].map(async (host) => {
+      const onHost = stacks.filter((waiting) => waiting.host === host);
+      // These only become Pending, so they need no turn and no host.
+      for (const { stack } of onHost.filter(({ autoApproved }) => !autoApproved)) await this.drainQueue(stack, host);
+      const inTurn = onHost.filter(({ autoApproved }) => autoApproved);
+      if (inTurn.length === 0) return;
+      await hostIsReady(host);
+      for (const { stack } of inTurn) await this.drainQueue(stack, host);
+    }));
+  }
 
-    for (const request of [...startNow, ...inTurn.slice(0, 1)]) {
-      try {
-        const result = await this.execute(request);
-        console.info(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}": ${result.status}`);
-      } catch (err) {
-        console.error(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}" failed:`, err);
-      }
-    }
-    for (const { stack, host } of queued) await this.drainQueue(stack, host);
+  /** Deploys what still waits after a restart. After a power cut a host can need longer to start than the web server, so this waits for it. */
+  async resumeWaiting(): Promise<void> {
+    await this.startWaiting(await this.deployRepo.getWaitingStacks(), async (name) => {
+      await this.untilItWorks(`Waiting pushes for "${name}" cannot start yet`, async () => {
+        const host = await this.hostsRepo.findByName(name);
+        if (host && !(await this.hostAnswers(host))) throw new Error(hostNotAnsweringMessage(name));
+      });
+    });
   }
 
   /**
@@ -342,16 +306,26 @@ export class DeployPipeline {
 
   /** Retries until the database takes the result. Otherwise the deploy would stay in progress and block the stack until the web server restarts. */
   private async recordResult(deployId: number, status: DeployStatus, logs: string): Promise<void> {
-    await retry(() => this.deployRepo.updateStatus(deployId, status, logs), {
+    try {
+      await this.untilItWorks(
+        `Failed to record deploy ${deployId} as ${status}`,
+        () => this.deployRepo.updateStatus(deployId, status, logs),
+        (err) => !(err instanceof DeployRecordMissingError),
+      );
+    } catch (err) {
+      console.error(`Failed to record deploy ${deployId} as ${status}:`, err);
+    }
+  }
+
+  private async untilItWorks(problem: string, run: () => Promise<void>, isRetryable: (err: unknown) => boolean = () => true): Promise<void> {
+    await retry(run, {
       maxAttempts: Infinity,
-      isRetryable: (err) => !(err instanceof DeployRecordMissingError),
+      isRetryable,
       baseMs: 1_000,
       capMs: 30_000,
       onRetry: (err, attempt, delayMs) => {
-        console.error(`Failed to record deploy ${deployId} as ${status} (attempt ${attempt}), trying again in ${delayMs}ms:`, err);
+        console.error(`${problem} (attempt ${attempt}), trying again in ${delayMs}ms: ${err instanceof Error ? err.message : String(err)}`);
       },
-    }).catch((err: unknown) => {
-      console.error(`Failed to record deploy ${deployId} as ${status}:`, err);
     });
   }
 
@@ -393,153 +367,55 @@ export class DeployPipeline {
     return `Stack "${stack}" already has ${noun} (#${active.id}) in progress, running for ${formatElapsed(active.startedAt ?? active.createdAt)}. Wait for it to finish before starting another.`;
   }
 
-  private async queueBlockedPush(
-    request: DeployRequest,
-    insertParams: InsertDeployParams,
-    queuedAt?: Date,
-  ): Promise<PipelineResult> {
+  private async reportBlockedPush(request: DeployRequest): Promise<PipelineResult> {
     const logs = `Stack "${request.stack}" has an active deploy; queued commit ${request.commitSha} for dispatch after it completes`;
-    let won: boolean;
-    try {
-      won = await this.deployRepo.enqueueDeploy(request, queuedAt);
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(`[Pipeline] Failed to queue blocked git push for stack "${request.stack}":`, err);
-      return { status: 'failed', logs: `Stack "${request.stack}" already has an active deploy and queueing failed: ${errMsg}` };
-    }
-
-    if (!won) {
-      return { status: 'no_change', logs: `Queued commit ${request.commitSha} superseded by a newer push` };
-    }
-
-    const deployId = await this.recordQueuedDeploy(request, insertParams, logs);
-    return deployId === null ? { status: 'queued', logs } : { status: 'queued', logs, deployId };
+    const queued = await this.deployRepo.getQueuedDeploy(request.stack, request.host);
+    if (!queued?.deployId) return { status: 'queued', logs };
+    await this.notifyStatus(request, queued.deployId, 'queued', logs);
+    return { status: 'queued', logs, deployId: queued.deployId };
   }
 
   /**
-   * Write the `queued` deploy_history marker so a blocked push is visible in the
-   * history list and on the stack-status channel. Best-effort: the queue row is
-   * the source of truth, so a marker failure must not fail the push.
-   */
-  private async recordQueuedDeploy(
-    request: DeployRequest,
-    insertParams: InsertDeployParams,
-    logs: string,
-  ): Promise<number | null> {
-    try {
-      const deployId = await this.deployRepo.recordQueuedDeploy({ ...insertParams, status: 'queued' });
-      await this.deployRepo.notifyStackChange(request.stack, request.host, {
-        deployId,
-        status: 'queued',
-        action: request.action,
-        trigger: request.trigger,
-        message: logs,
-      });
-      return deployId;
-    } catch (err) {
-      console.error(`[Pipeline] Failed to record queued deploy marker for stack "${request.stack}":`, err);
-      return null;
-    }
-  }
-
-  /**
-   * Dispatch the newest queued git push for stack+host, if one exists. Runs
-   * after a deploy reaches a terminal state. If the dequeued request loses a
-   * race against a concurrent push (its insert hits the active-deploy index
-   * again), execute re-enqueues it with the original queue timestamp so it
-   * cannot replace a newer queued push.
+   * Starts the git push that waits for this stack, if there is one. It runs after a push, after each deploy that ends and
+   * after a restart. The push stays in the queue until its deploy is recorded.
    */
   private async drainQueue(stack: string, host: string): Promise<void> {
-    const queued = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to read deploy queue for "${stack}" on "${host}":`, err);
-      return null;
+    await this.untilItWorks(`[Pipeline] The waiting push for "${stack}" on "${host}" could not start`, async () => {
+      const queued = await this.deployRepo.getQueuedDeploy(stack, host);
+      if (!queued) return;
+      const { request } = queued;
+      if (!(await this.isStillManaged(request))) {
+        await this.deployRepo.dropQueuedDeploy(request);
+        console.info(`[Pipeline] Dropped queued commit ${request.commitSha} for "${stack}" on "${host}": the stack is no longer managed on this host`);
+        // Open pages load the history again on this message, and would show the removed row without it.
+        await this.deployRepo.notifyStackChange(stack, host).catch((err: unknown) => {
+          console.error(`Failed to notify stack change for "${stack}" on "${host}":`, err);
+        });
+        return;
+      }
+      try {
+        const { status } = await this.execute(request);
+        console.info(`[Pipeline] Push deploy of "${stack}" on "${host}" (commit ${request.commitSha}): ${status}`);
+      } catch (err) {
+        if (!(err instanceof SecretDecryptionError)) throw err;
+        await this.failQueuedPush(request, err.message);
+      }
     });
-    if (!queued) return;
-
-    await this.clearQueuedMarker(stack, host);
-    const reason = await this.whyNoLongerNeeded(queued);
-    if (reason) {
-      console.info(`[Pipeline] Dropped queued commit ${queued.request.commitSha} for "${stack}" on "${host}": ${reason}`);
-      // Open pages load the history again on this message, and would show the removed row without it.
-      await this.deployRepo.notifyStackChange(stack, host).catch((err: unknown) => {
-        console.error(`Failed to notify stack change for "${stack}" on "${host}":`, err);
-      });
-      return;
-    }
-
-    console.info(
-      `[Pipeline] Dispatching queued deploy for "${stack}" on "${host}" (commit ${queued.request.commitSha})`,
-    );
-    try {
-      await this.execute(queued.request, queued.queuedAt);
-    } catch (err) {
-      console.error(`[Pipeline] Queued deploy dispatch failed for "${stack}" on "${host}":`, err);
-    }
   }
 
-  /** A stack can be removed from management, moved to another host or deployed in a newer version while it waits. */
-  private async whyNoLongerNeeded(queued: QueuedDeploy): Promise<string | null> {
-    const { stack, host } = queued.request;
-    const managed = await this.stackRepoWriter.hasStackOnHost(stack, host).catch((err: unknown) => {
+  private async isStillManaged({ stack, host }: DeployRequest): Promise<boolean> {
+    return await this.stackRepoWriter.hasStackOnHost(stack, host).catch((err: unknown) => {
       console.error(`[Pipeline] Failed to check whether "${stack}" is still on "${host}":`, err);
       return true;
     });
-    if (!managed) return 'the stack is no longer managed on this host';
-    if (await this.isUndoneByRollback(queued.request)) return 'a later rollback replaced it';
-    const newer = await this.findSupersedingDeploy(queued);
-    return newer && `commit ${newer.commitSha} is deployed`;
   }
 
-  /** A rollback replaces every push that landed before its commit, also when its deploy failed. */
-  private async isUndoneByRollback({ stack, host, commitSha }: DeployRequest): Promise<boolean> {
-    try {
-      const latestRun = await this.deployRepo.getLatestRun(stack, host);
-      return latestRun?.trigger === 'manual_rollback' && (await this.stackRepoWriter.commitContains(latestRun.commitSha, commitSha));
-    } catch (err) {
-      console.error(`[Pipeline] Failed to check whether a rollback replaced the queued push of "${stack}":`, err);
-      return false;
-    }
-  }
-
-  /** Without this, a push that waits for the other stacks of its push would deploy after a newer deploy that fails. */
-  private async dropWaitingPush({ stack, host }: DeployRequest): Promise<void> {
-    const waiting = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to drop the queued push of "${stack}" on "${host}":`, err);
-      return null;
-    });
-    if (waiting) await this.clearQueuedMarker(stack, host);
-  }
-
-  private async clearQueuedMarker(stack: string, host: string): Promise<void> {
-    await this.deployRepo.clearQueuedDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to clear queued marker for "${stack}" on "${host}":`, err);
-    });
-  }
-
-  /**
-   * A dequeued request must never deploy over a newer commit. Startup recovery
-   * fails an active deploy without draining, so a queued
-   * row can outlive the deploy it was waiting on and silently revert the stack.
-   */
-  private async findSupersedingDeploy(queued: QueuedDeploy): Promise<DeployRecord | null> {
-    const latest = await this.deployRepo
-      .getLatestSuccessful(queued.request.stack, queued.request.host)
-      .catch((err: unknown) => {
-        console.error(`[Pipeline] Failed to check deployed commit for "${queued.request.stack}":`, err);
-        return null;
-      });
-    if (!latest) return null;
-    if (latest.commitSha === queued.request.commitSha && (await this.isOnHost(latest))) return latest;
-    return latest.createdAt.getTime() >= queued.queuedAt.getTime() ? latest : null;
-  }
-
-  /** A later deploy that failed or was cancelled can have replaced some of the containers. */
-  private async isOnHost(deploy: DeployRecord): Promise<boolean> {
-    const latestRun = await this.deployRepo.getLatestRun(deploy.stack, deploy.host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to check what runs for "${deploy.stack}":`, err);
-      return null;
-    });
-    return latestRun?.id === deploy.id;
+  private async failQueuedPush(request: DeployRequest, reason: string): Promise<void> {
+    const { stack, host, commitSha, trigger, action } = request;
+    const deployId = await this.deployRepo.startQueuedDeploy({ stack, host, commitSha, composeHash: '', envHash: '', status: 'failed', trigger, action });
+    if (typeof deployId === 'string') return;
+    await this.recordResult(deployId, 'failed', reason);
+    await this.notifyStatus(request, deployId, 'failed', reason);
   }
 
   private async resolveEnv(request: DeployRequest): Promise<ResolvedEnv> {

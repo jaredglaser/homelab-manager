@@ -110,16 +110,6 @@ async function authenticateRequest(request: Request): Promise<AuthUser | Respons
   return user;
 }
 
-async function createDeployRepository() {
-  const { databaseConnectionManager } = await import('@/lib/clients/database-client');
-  const { loadDatabaseConfig } = await import('@/lib/config/database-config');
-  const { DeployRepository } = await import(
-    '@/lib/database/repositories/deploy-repository'
-  );
-  const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
-  return new DeployRepository(dbClient.getPool());
-}
-
 async function serveStacksRepository(serve: (repoPath: string) => Promise<Response>): Promise<Response> {
   const { openStacksRepository } = await import('@/lib/git/stacks-repository');
   const { isStacksRepositoryMissing, STACKS_REPOSITORY_MISSING_MESSAGE } = await import('@/lib/errors/server-fn-error-copy');
@@ -199,31 +189,7 @@ export const Route = createFileRoute('/api/git/$')({
         }
 
         if (isGitReceivePackRequest('POST', pathInfo.action)) {
-          const { processPostReceive } = await import(
-            '@/lib/git/post-receive-handler'
-          );
-
-          const { finishBeforeExit } = await import('@/lib/running-work');
-
-          const deployRepo = await createDeployRepository();
-
-          return await finishBeforeExit(serveStacksRepository(async (repoPath) => {
-            // HEAD before/after are captured inside the repo lock by
-            // handleReceivePack so a concurrent push can't skew the diff range.
-            const { response, oldHead, newHead } = await handleReceivePack(request.body);
-
-            if (oldHead && newHead && oldHead !== newHead) {
-              finishBeforeExit(processPostReceive(repoPath, oldHead, newHead, { deployRepo })).catch((err) => {
-                console.error(
-                  `[GitServer] Post-receive failed for ${oldHead}..${newHead}:`,
-                  err instanceof Error ? err.message : err,
-                  err instanceof Error ? err.stack : '',
-                );
-              });
-            }
-
-            return response;
-          }));
+          return await serveStacksRepository(() => handleReceivePack(request.body));
         }
 
         return new Response('Not Found', { status: 404 });

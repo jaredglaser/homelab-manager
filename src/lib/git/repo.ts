@@ -48,7 +48,7 @@ export async function initBareRepo(repoPath: string): Promise<void> {
 }
 
 /** The commit HEAD points to, or null in a repository without commits. Throws when HEAD itself is missing or unreadable. */
-async function resolveHead(repoPath: string): Promise<string | null> {
+export async function resolveHead(repoPath: string): Promise<string | null> {
   await readFile(`${repoPath}/HEAD`);
   try {
     return await git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' });
@@ -322,11 +322,6 @@ export async function getLog(
       timestamp: c.commit.author.timestamp,
     },
   }));
-}
-
-/** A commit does not count as its own ancestor. */
-export async function isAncestor(repoPath: string, ancestor: string, commitSha: string): Promise<boolean> {
-  return await git.isDescendent({ fs, gitdir: repoPath, oid: commitSha, ancestor, depth: -1 });
 }
 
 /**

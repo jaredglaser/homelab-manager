@@ -111,6 +111,8 @@ export interface StackDeployRecord {
   createdAt: string;
   /** Only on a running deploy that its agent can cancel. */
   cancelState?: CancelState;
+  /** The commit whose compose file a rollback put back. `commitSha` is then the new commit. */
+  rollbackTo?: string;
 }
 
 /** Request to trigger a deploy from the UI; reuses canonical DeployAction. */

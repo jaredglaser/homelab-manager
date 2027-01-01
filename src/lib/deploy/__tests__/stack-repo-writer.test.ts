@@ -68,16 +68,6 @@ describe('createStackRepoWriter', () => {
     expect(await writer.hasStackOnHost('sonarr', 'homeserver')).toBe(false);
   });
 
-  it('knows whether a commit came after another one', async () => {
-    const first = await seedRepo(repoPath, [{ path: 'manifest.yaml', content: MANIFEST_WITH_PLEX }]);
-    await seedRepo(repoPath, [{ path: 'notes.txt', content: 'second' }]);
-    const third = await seedRepo(repoPath, [{ path: 'notes.txt', content: 'third' }]);
-
-    const writer = createStackRepoWriter();
-    expect(await writer.commitContains(third, first)).toBe(true);
-    expect(await writer.commitContains(first, third)).toBe(false);
-  });
-
   it('propagates the underlying error when the manifest is missing', async () => {
     await seedRepo(repoPath, [
       { path: 'plex/docker-compose.yml', content: 'services:\n  plex: {}' },

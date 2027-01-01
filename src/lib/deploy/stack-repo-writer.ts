@@ -1,6 +1,6 @@
 import type { StackRepoWriter } from '@/lib/deploy/pipeline';
 import { parseManifest } from '@/lib/git/manifest';
-import { isAncestor, readFileFromRepo } from '@/lib/git/repo';
+import { readFileFromRepo } from '@/lib/git/repo';
 import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
 import { MANIFEST, removeStackFromManifest as buildRemoveStackFromManifestPlan } from '@/lib/stacks/stack-repo-layout';
 
@@ -18,9 +18,6 @@ export function createStackRepoWriter(): StackRepoWriter {
     async hasStackOnHost(stackName: string, host: string): Promise<boolean> {
       const manifest = parseManifest(await readFileFromRepo(await openStacksRepository(), MANIFEST));
       return Object.entries(manifest.stacks).some(([name, entry]) => name === stackName && entry.host === host);
-    },
-    async commitContains(commitSha: string, earlierSha: string): Promise<boolean> {
-      return await isAncestor(await openStacksRepository(), earlierSha, commitSha);
     },
   };
 }

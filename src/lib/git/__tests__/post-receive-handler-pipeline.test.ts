@@ -3,15 +3,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateKeyPair } from 'jose';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
-import * as repo from '@/lib/git/repo';
 import { initBareRepo, commitFiles } from '@/lib/git/repo';
-import { processPostReceive } from '@/lib/git/post-receive-handler';
-import { MANIFEST } from '@/lib/stacks/stack-repo-layout';
+import { queueChangedStacks } from '@/lib/git/post-receive-handler';
 
-// Pre-load all infrastructure modules that processPostReceive dynamically
+// Pre-load all infrastructure modules that createDeployPipeline dynamically
 // imports. Because dynamic `await import()` returns the same cached module
 // instance as a static import, spies attached at the static import sites
-// intercept the dynamic-import calls inside processPostReceive, giving
+// intercept the dynamic-import calls inside createDeployPipeline, giving
 // finer per-test control than mock.module() would.
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { DeployRepository } from '@/lib/database/repositories/deploy-repository';
@@ -19,7 +17,7 @@ import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentClient } from '@/lib/clients/agent-client';
 import { AgentKeypairsRepository } from '@/lib/database/repositories/agent-keypairs-repository';
 import { StackSecretsRepository } from '@/lib/database/repositories/stack-secrets-repository';
-import { DeployPipeline } from '@/lib/deploy/pipeline';
+import { createDeployPipeline } from '@/lib/deploy/pipeline-factory';
 import * as masterKey from '@/lib/crypto/master-key';
 import * as agentHealth from '@/lib/services/agent-health-service';
 import { AgentTlsCertificatesRepository } from '@/lib/database/repositories/agent-tls-certificates-repository';
@@ -78,20 +76,21 @@ async function buildPlexChangeCommits(repoPath: string): Promise<{ sha1: string;
 }
 
 
-describe('processPostReceive (pipeline paths)', () => {
+describe('a git push with the real deploy pipeline', () => {
   let testDir: string;
   let repoPath: string;
   let infoSpy: ReturnType<typeof spyOn>;
   let errorSpy: ReturnType<typeof spyOn>;
   let getClientSpy: ReturnType<typeof spyOn>;
 
-  let insertDeployIfNoActiveSpy: ReturnType<typeof spyOn>;
+  let startQueuedDeploySpy: Mock<DeployRepository['startQueuedDeploy']>;
+  let enqueueDeploySpy: Mock<DeployRepository['enqueueDeploy']>;
   let getLatestSuccessfulSpy: ReturnType<typeof spyOn>;
   let getLatestRunSpy: Mock<DeployRepository['getLatestRun']>;
   let updateStatusSpy: ReturnType<typeof spyOn>;
   let recordSentEnvSpy: Mock<DeployRepository['recordSentEnv']>;
   let getSentEnvHashesSpy: Mock<DeployRepository['getSentEnvHashes']>;
-  let dequeueDeploySpy: ReturnType<typeof spyOn>;
+  let getQueuedDeploySpy: Mock<DeployRepository['getQueuedDeploy']>;
   let notifyStackChangeSpy: ReturnType<typeof spyOn>;
   let findByNameSpy: ReturnType<typeof spyOn>;
   let agentDeploySpy: ReturnType<typeof spyOn>;
@@ -102,7 +101,11 @@ describe('processPostReceive (pipeline paths)', () => {
 
   const mockPool = {};
   const mockDbClient = { getPool: () => mockPool };
-  const deps = { deployRepo: new DeployRepository(mockPool as never) };
+
+  async function push(oldHead: string, newHead: string): Promise<void> {
+    const queued = await queueChangedStacks(repoPath, oldHead, newHead, new DeployRepository(mockPool as never));
+    await (await createDeployPipeline()).pipeline.startWaiting(queued);
+  }
 
   beforeEach(async () => {
     testDir = mkdtempSync(join(getTestTmpDir(), 'git-handler-pipeline-'));
@@ -122,11 +125,16 @@ describe('processPostReceive (pipeline paths)', () => {
       mockDbClient as never,
     );
 
-    // Spy on repository prototype methods: applies to all instances created by processPostReceive
-    insertDeployIfNoActiveSpy = spyOn(
-      DeployRepository.prototype,
-      'insertDeployIfNoActive',
-    ).mockResolvedValue(42 as never);
+    // Spy on repository prototype methods: applies to all instances created by createDeployPipeline
+    let waiting: DeployRequest | null = null;
+    enqueueDeploySpy = spyOn(DeployRepository.prototype, 'enqueueDeploy').mockImplementation((request) => {
+      waiting = request;
+      return Promise.resolve(true);
+    });
+    startQueuedDeploySpy = spyOn(DeployRepository.prototype, 'startQueuedDeploy').mockImplementation(() => {
+      waiting = null;
+      return Promise.resolve(42);
+    });
     getLatestSuccessfulSpy = spyOn(
       DeployRepository.prototype,
       'getLatestSuccessful',
@@ -138,10 +146,8 @@ describe('processPostReceive (pipeline paths)', () => {
       DeployRepository.prototype,
       'updateStatus',
     ).mockResolvedValue(undefined as never);
-    dequeueDeploySpy = spyOn(
-      DeployRepository.prototype,
-      'dequeueDeploy',
-    ).mockResolvedValue(null as never);
+    getQueuedDeploySpy = spyOn(DeployRepository.prototype, 'getQueuedDeploy').mockImplementation(() =>
+      Promise.resolve(waiting && { request: waiting, deployId: 41 }));
     notifyStackChangeSpy = spyOn(
       DeployRepository.prototype,
       'notifyStackChange',
@@ -178,13 +184,14 @@ describe('processPostReceive (pipeline paths)', () => {
     errorSpy.mockRestore();
     loadMasterKeyringSpy.mockRestore();
     getClientSpy.mockRestore();
-    insertDeployIfNoActiveSpy.mockRestore();
+    startQueuedDeploySpy.mockRestore();
+    enqueueDeploySpy.mockRestore();
     getLatestSuccessfulSpy.mockRestore();
     getLatestRunSpy.mockRestore();
     updateStatusSpy.mockRestore();
     recordSentEnvSpy.mockRestore();
     getSentEnvHashesSpy.mockRestore();
-    dequeueDeploySpy.mockRestore();
+    getQueuedDeploySpy.mockRestore();
     notifyStackChangeSpy.mockRestore();
     findByNameSpy.mockRestore();
     agentDeploySpy.mockRestore();
@@ -194,65 +201,11 @@ describe('processPostReceive (pipeline paths)', () => {
     rmSync(testDir, { recursive: true, force: true });
   });
 
-  it('returns early when all compose file reads fail (changedStacks.size === 0)', async () => {
-    // Non-compose file in plex/ triggers buildDeployRequests but compose read throws.
-    const sha1 = await commitFiles(repoPath, () => ({
-      files: [
-        { path: 'manifest.yaml', content: MANIFEST_WITH_PLEX },
-        { path: 'plex/readme.txt', content: 'info' },
-      ],
-      message: 'initial',
-      author: { name: 'test', email: 'test@test.com' },
-    }));
-    const sha2 = await commitFiles(repoPath, () => ({
-      files: [{ path: 'plex/readme.txt', content: 'updated info' }],
-      message: 'update plex readme',
-      author: { name: 'test', email: 'test@test.com' },
-    }));
-
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PostReceive] Failed to read compose file for stack "plex"'),
-      expect.anything(),
-    );
-    // Pipeline never initialized: getClient should not have been called
-    expect(getClientSpy).not.toHaveBeenCalled();
-  });
-
-  it('returns early when the manifest lookup filters out every changed stack (deployRequests.length === 0)', async () => {
-    // Simulate the two manifest reads disagreeing so the inline filter drops "plex".
-    const originalReadFileFromRepo = repo.readFileFromRepo;
-    let manifestReadCount = 0;
-    const readSpy = spyOn(repo, 'readFileFromRepo').mockImplementation(
-      async (repoPathArg: string, filePath: string, ref?: string) => {
-        if (filePath === MANIFEST) {
-          manifestReadCount += 1;
-          if (manifestReadCount > 1) {
-            return 'stacks: {}\n';
-          }
-        }
-        return originalReadFileFromRepo(repoPathArg, filePath, ref);
-      },
-    );
-
-    try {
-      const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
-
-      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-      // Pipeline never initialized
-      expect(getClientSpy).not.toHaveBeenCalled();
-    } finally {
-      readSpy.mockRestore();
-    }
-  });
-
   it('sends nothing to a host that does not answer at its own address and certificate', async () => {
     hostAnswersSpy.mockResolvedValue(false);
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await processPostReceive(repoPath, sha1, sha2, deps);
+    await push(sha1, sha2);
 
     expect(hostAnswersSpy).toHaveBeenCalledWith(TEST_HOST.agentUrl, 'pinned certificate');
     expect(agentDeploySpy).not.toHaveBeenCalled();
@@ -262,91 +215,26 @@ describe('processPostReceive (pipeline paths)', () => {
   it('executes the pipeline and logs success result', async () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
+    await push(sha1, sha2);
 
-    // Pipeline was set up; DB was accessed
-    expect(getClientSpy).toHaveBeenCalledTimes(1);
-    // Execute was called (pipeline ran)
-    expect(insertDeployIfNoActiveSpy).toHaveBeenCalledTimes(1);
+    expect(startQueuedDeploySpy).toHaveBeenCalledTimes(1);
     // Keypair was resolved and JWT was signed
     expect(getPrivateKeyForHostSpy).toHaveBeenCalledWith('homeserver');
     expect(agentDeploySpy).toHaveBeenCalled();
     // Result was logged as succeeded
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": succeeded'),
-    );
-  });
-
-  it('builds the exact git_push DeployRequest payload for a changed stack', async () => {
-    const executeSpy = spyOn(DeployPipeline.prototype, 'execute');
-    const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
-
-    try {
-      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-      expect(executeSpy).toHaveBeenCalledWith({
-        stack: 'plex',
-        host: 'homeserver',
-        composeContent: 'v2',
-        commitSha: sha2,
-        envContent: '',
-        action: 'deploy',
-        trigger: 'git_push',
-        autoApproved: true,
-      } satisfies DeployRequest);
-    } finally {
-      executeSpy.mockRestore();
-    }
-  });
-
-  it('queues a git push blocked by an active deploy', async () => {
-    const enqueueSpy = spyOn(
-      DeployRepository.prototype,
-      'enqueueDeploy',
-    ).mockResolvedValue(true as never);
-
-    try {
-      // Simulate the partial unique index rejecting the insert
-      insertDeployIfNoActiveSpy.mockResolvedValueOnce(null as never);
-      const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
-
-      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-      expect(enqueueSpy).toHaveBeenCalledTimes(1);
-      expect(agentDeploySpy).not.toHaveBeenCalled();
-      expect(infoSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": queued'),
-      );
-    } finally {
-      enqueueSpy.mockRestore();
-    }
-  });
-
-  it('logs error and resolves when pipeline initialization fails (outer catch)', async () => {
-    const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
-
-    getClientSpy.mockRejectedValueOnce(new Error('DB connection refused'));
-
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-    expect(errorSpy).toHaveBeenCalledWith(
-      '[PostReceive] Failed to initialize deploy pipeline:',
-      expect.objectContaining({ message: 'DB connection refused' }),
-    );
+    expect(infoSpy).toHaveBeenCalledWith(`[Pipeline] Push deploy of "plex" on "homeserver" (commit ${sha2}): succeeded`);
   });
 
   it('resolves agent keypair for token resolution and completes deploy', async () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
+    await push(sha1, sha2);
 
     // tokenResolver resolved the keypair
     expect(getPrivateKeyForHostSpy).toHaveBeenCalledWith('homeserver');
     // fetch was called, meaning the pipeline wired up the signer and AgentClient sent the request
     expect(agentDeploySpy).toHaveBeenCalled();
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": succeeded'),
-    );
+    expect(infoSpy).toHaveBeenCalledWith(`[Pipeline] Push deploy of "plex" on "homeserver" (commit ${sha2}): succeeded`);
   });
 
   it('secretResolver.resolve fetches secrets via StackSecretsRepository when variables are present', async () => {
@@ -378,7 +266,7 @@ describe('processPostReceive (pipeline paths)', () => {
         author: { name: 'test', email: 'test@test.com' },
       }));
 
-      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
+      await push(sha1, sha2);
 
       // secretResolver.resolve was called with the extracted variable names
       expect(getSecretSpy).toHaveBeenCalledWith('plex', 'API_TOKEN');
@@ -395,17 +283,15 @@ describe('processPostReceive (pipeline paths)', () => {
   it('tokenResolver throws when no keypair stored for host', async () => {
     // getPrivateKeyForHost returns null → tokenResolver throws "No agent keypair found".
     // pipeline.dispatch() catches the error and returns { status: 'failed' }.
-    // processPostReceive logs console.info with the result (not a thrown error).
+    // The pipeline logs console.info with the result (not a thrown error).
     getPrivateKeyForHostSpy.mockResolvedValue(null as never);
 
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
+    await push(sha1, sha2);
 
     // Deploy result was logged (failed status, not an exception)
-    expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": failed'),
-    );
+    expect(infoSpy).toHaveBeenCalledWith(`[Pipeline] Push deploy of "plex" on "homeserver" (commit ${sha2}): failed`);
   });
 
   it('secretResolver.resolve returns empty record when repo has no stored secrets', async () => {
@@ -437,10 +323,10 @@ describe('processPostReceive (pipeline paths)', () => {
         author: { name: 'test', email: 'test@test.com' },
       }));
 
-      await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
+      await push(sha1, sha2);
 
       // Pipeline ran (resolve was called with variables but returned {} because repo had nothing)
-      expect(insertDeployIfNoActiveSpy).toHaveBeenCalledTimes(1);
+      expect(startQueuedDeploySpy).toHaveBeenCalledTimes(1);
       expect(getSecretSpy).toHaveBeenCalledWith('plex', 'API_TOKEN');
     } finally {
       getSecretSpy.mockRestore();
