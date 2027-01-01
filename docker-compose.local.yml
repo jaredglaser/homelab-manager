@@ -22,6 +22,10 @@ x-postgres-env: &postgres-env
   POSTGRES_PORT: 5432
   POSTGRES_SSL: "false"
 
+# Docker's default log driver never deletes old lines. This one keeps at most about 100 MB for each container.
+x-logging: &logging
+  driver: local
+
 x-worker-dev: &worker-dev
   build:
     context: .
@@ -33,6 +37,7 @@ x-worker-dev: &worker-dev
   extra_hosts:
     - "host.docker.internal:host-gateway"
   restart: unless-stopped
+  logging: *logging
   networks:
     - homelab-network
   depends_on:
@@ -46,6 +51,7 @@ services:
     container_name: homelab-db-local
     mem_limit: 256m
     restart: unless-stopped
+    logging: *logging
     command: postgres -c synchronous_commit=off
     environment:
       <<: *postgres-required
@@ -97,6 +103,7 @@ services:
     image: lscr.io/linuxserver/socket-proxy:latest
     container_name: hlm-socket-proxy
     restart: unless-stopped
+    logging: *logging
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -117,8 +124,6 @@ services:
       DELETE: 1
       TIMEOUT_CLIENT: 0
       TIMEOUT_SERVER: 0
-    logging:
-      driver: local
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:2375/version"]
       interval: 10s
@@ -137,6 +142,7 @@ services:
       dockerfile: Dockerfile
     container_name: hlm-agent
     restart: unless-stopped
+    logging: *logging
     environment:
       DOCKER_HOST: "tcp://socket-proxy:2375"
       AGENT_PORT: "9090"
@@ -165,6 +171,7 @@ services:
     image: ghcr.io/pocket-id/pocket-id:v3
     container_name: hlm-pocket-id
     restart: unless-stopped
+    logging: *logging
     ports:
       - "127.0.0.1:1411:1411"
     volumes:
@@ -190,6 +197,7 @@ services:
   pocket-id-seeder:
     image: curlimages/curl:latest
     container_name: hlm-pocket-id-seeder
+    logging: *logging
     # The image's own user cannot write to the checkout on Linux.
     user: "0:0"
     entrypoint: ["/bin/sh"]

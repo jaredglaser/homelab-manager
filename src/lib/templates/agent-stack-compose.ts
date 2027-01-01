@@ -12,7 +12,7 @@ export interface AgentStackConfig {
 /** Generate a Docker Compose YAML string for the agent stack based on host capabilities. */
 export function generateAgentStackCompose(config: AgentStackConfig): string {
   const { docker } = config.capabilities;
-  const services: Record<string, unknown> = {};
+  const services: Record<string, Record<string, unknown>> = {};
 
   if (docker) {
     services['socket-proxy'] = buildSocketProxy();
@@ -20,6 +20,9 @@ export function generateAgentStackCompose(config: AgentStackConfig): string {
 
   services[STACKS_DIR_INIT_SERVICE] = buildStacksDirInit();
   services['agent'] = buildAgent(config);
+
+  // Docker's default log driver never deletes old lines. This one keeps at most about 100 MB for each container.
+  for (const service of Object.values(services)) service['logging'] = { driver: 'local' };
 
   const doc: Record<string, unknown> = { services };
 
@@ -86,8 +89,6 @@ function buildSocketProxy(): Record<string, unknown> {
       TIMEOUT_CLIENT: 0,
       TIMEOUT_SERVER: 0,
     },
-    // The proxy logs every request. Docker's default log driver never deletes old lines, this one does.
-    logging: { driver: 'local' },
     networks: ['agent-internal'],
   };
 }

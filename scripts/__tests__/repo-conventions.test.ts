@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { load, YAML11_SCHEMA } from 'js-yaml';
 import { Lexer, marked, type Token } from 'marked';
+import { generateAgentStackCompose } from '@/lib/templates/agent-stack-compose';
 
 const root = join(import.meta.dir, '..', '..');
 const TRACKED = Bun.spawnSync(['git', 'ls-files'], { cwd: root }).stdout.toString().trim().split('\n');
@@ -325,5 +327,40 @@ describe('paths quoted in the docs', () => {
       'docs/guide.md: ../README.md#no-such-heading',
       'docs/guide.md: ../README.md#100%',
     ]);
+  });
+});
+
+describe('log size of our containers', () => {
+  const servicesWithoutLimit = (composeFiles: Record<string, string>) =>
+    Object.entries(composeFiles).flatMap(([name, text]) => {
+      const { services } = load(text, { schema: YAML11_SCHEMA }) as { services: Record<string, { logging?: { driver?: string } }> };
+      return Object.entries(services)
+        .filter(([, { logging }]) => logging?.driver !== 'local')
+        .map(([service]) => `${name}: ${service}`);
+    });
+
+  // This one only changes services of docker-compose.local.yml.
+  const OVERLAY = 'scripts/cloud/docker-compose.cloud.yml';
+  const tracked = ON_DISK.filter((path) => /(^|\/)docker-compose[^/]*\.yml$/.test(path) && path !== OVERLAY);
+  const inGuides = ON_DISK.filter((path) => path.startsWith('self-hosting/') && path.endsWith('.md')).flatMap((path) =>
+    [...read(path).matchAll(/^<!-- file: (\S+\/docker-compose\.yml) -->\n```yaml\n([\s\S]*?)\n```/gm)].map(([, file, text]): [string, string] => [`${path} ${file}`, text]),
+  );
+
+  test('every service in our compose files uses the log driver that deletes old lines', () => {
+    const agentStack = generateAgentStackCompose({ hostName: 'host', agentTrustedPubkey: '{}', agentImage: 'agent', capabilities: { docker: true } });
+
+    expect(tracked.length).toBeGreaterThan(0);
+    expect(inGuides.length).toBeGreaterThan(0);
+    expect(
+      servicesWithoutLimit({
+        ...Object.fromEntries(tracked.map((path) => [path, read(path)])),
+        ...Object.fromEntries(inGuides),
+        'Add Docker host': agentStack,
+      }),
+    ).toEqual([]);
+  });
+
+  test('names a service without it', () => {
+    expect(servicesWithoutLimit({ 'a.yml': 'services:\n  web: { logging: { driver: local } }\n  db: { image: x }\n  old: { logging: { driver: json-file } }' })).toEqual(['a.yml: db', 'a.yml: old']);
   });
 });

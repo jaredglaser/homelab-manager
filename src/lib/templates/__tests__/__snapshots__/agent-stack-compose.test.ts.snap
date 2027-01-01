@@ -29,10 +29,10 @@ services:
       CONTAINERS_DELETE: 1
       TIMEOUT_CLIENT: 0
       TIMEOUT_SERVER: 0
-    logging:
-      driver: local
     networks:
       - agent-internal
+    logging:
+      driver: local
   stacks-dir-init:
     image: \${AGENT_IMAGE}
     user: "0:0"
@@ -58,6 +58,8 @@ services:
     labels:
       - hlm.managed=true
       - hlm.role=agent-init
+    logging:
+      driver: local
   agent:
     image: \${AGENT_IMAGE}
     container_name: hlm-agent
@@ -85,6 +87,8 @@ services:
     labels:
       - hlm.managed=true
       - hlm.role=agent
+    logging:
+      driver: local
 networks:
   agent-internal:
     driver: bridge

@@ -25,6 +25,8 @@ services:
   pocket-id:
     image: pocketid/pocket-id:v3
     restart: unless-stopped
+    logging:
+      driver: local # deletes old log lines, Docker's default keeps them all
     ports:
       - "1411:1411"
     environment:

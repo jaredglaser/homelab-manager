@@ -28,6 +28,10 @@ x-auth-env: &auth-env
   OIDC_ROLE_OPERATOR: ${OIDC_ROLE_OPERATOR:-homelab-operators}
   OIDC_ROLE_VIEWER: ${OIDC_ROLE_VIEWER:-homelab-viewers}
 
+# Docker's default log driver never deletes old lines. This one keeps at most about 100 MB for each container.
+x-logging: &logging
+  driver: local
+
 services:
   # PostgreSQL / TimescaleDB - persistent time-series database
   postgres:
@@ -45,6 +49,7 @@ services:
       retries: 5
       start_period: 60s
     restart: unless-stopped
+    logging: *logging
     networks:
       - homelab-network
 
@@ -65,6 +70,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+    logging: *logging
     networks:
       - homelab-network
     depends_on:
@@ -103,6 +109,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+    logging: *logging
     networks:
       - homelab-network
     depends_on:

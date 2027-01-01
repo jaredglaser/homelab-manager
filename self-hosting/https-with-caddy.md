@@ -51,6 +51,8 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    logging:
+      driver: local # deletes old log lines, Docker's default keeps them all
     ports:
       - "80:80"
       - "443:443"
