@@ -404,7 +404,7 @@ export default function ContainerTable({
     return { 'data-row-variant': 'stopped' };
   }, []);
 
-  /** Host detail panel: a nested DataTable of container rows with its own virtualized scroll */
+  /** Host detail panel: a nested DataTable of container rows */
   const renderDetailPanel = useCallback(
     (row: DockerTableRow) => {
       if (row.type !== 'host' || !row.children.length) return null;
