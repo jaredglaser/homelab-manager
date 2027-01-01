@@ -169,6 +169,18 @@ describe('runManualImageUpdateCheck', () => {
     expect(result.summaries.every((s) => typeof s.checkedAt === 'string')).toBe(true);
   });
 
+  it('stores the digest the containers run, also when an update is available', async () => {
+    containerRows = [containerRow({ image: 'redis:latest', imageDigest: 'sha256:running' })];
+    registryState.results.set('redis:latest', {
+      summary: { image: 'redis:latest', currentTag: 'latest', latestMatchingTag: null, latestOverallTag: null, updateAvailable: true, sourceRepo: null, error: null },
+      etag: null,
+    });
+    const run = await buildManualCheck();
+    await run('web', 'host1');
+
+    expect(repoMock.upserts.map((row) => [row.updateAvailable, row.manifestDigest])).toEqual([[true, 'sha256:running']]);
+  });
+
   it('scopes the check to one image when an image is given', async () => {
     containerRows = [
       containerRow({ image: 'redis:7' }),

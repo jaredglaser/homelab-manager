@@ -34,6 +34,7 @@ function toStackContainer(inv: DockerInventorySnapshotContainer): StackContainer
     name: inv.name,
     status: inv.state,
     image: inv.image,
+    imageDigest: inv.imageDigest,
     service,
     ports: inv.ports,
     mounts: inv.mounts,

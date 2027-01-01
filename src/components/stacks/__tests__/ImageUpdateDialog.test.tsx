@@ -49,6 +49,7 @@ const container: StackContainer = {
   name: 'app-1',
   status: 'running',
   image: 'example-org/mock-app:2',
+  imageDigest: null,
   service: 'app',
   ports: [],
   mounts: [],

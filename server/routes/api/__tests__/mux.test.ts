@@ -1168,6 +1168,7 @@ describe('control topics (settings, stack-status)', () => {
         name: 'plex',
         status: 'running',
         image: 'plexinc/pms-docker',
+        imageDigest: null,
         service: 'plex',
         ports: [],
         mounts: [],
