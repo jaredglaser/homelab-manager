@@ -48,6 +48,46 @@ test('the chart tooltip stays open and up to date while new values arrive', asyn
   }
 });
 
+test('a click on the chart holds its point, and Escape lets go', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  const chart = page.locator('.echarts-for-react').first();
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*CPU: [\d.]+%/);
+  await expect(async () => {
+    await chart.click({ position: { x: 350, y: 60 } });
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await page.mouse.move(0, 0);
+
+  const held = await tooltip.innerText();
+  const left = (await tooltip.boundingBox())!.x;
+  await expect.poll(async () => (await tooltip.boundingBox())!.x).toBeLessThan(left - 5);
+  await expect(tooltip).toHaveText(held, { useInnerText: true });
+
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toBeHidden();
+});
+
+test('Escape lets go of a point in the history charts before it closes their window', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  await page.getByRole('button', { name: 'History' }).first().click();
+  const chart = page.getByRole('dialog').locator('.echarts-for-react').first();
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*%/);
+  await expect(async () => {
+    await chart.click({ position: { x: 300, y: 80 } });
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass();
+
+  await page.mouse.move(0, 0);
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tooltip).toBeHidden();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+});
+
 test('the icon picker grid is a bounded scroll viewport', async ({ page }) => {
   await page.goto('/docker');
   await page.getByText('nginx-proxy').first().click();

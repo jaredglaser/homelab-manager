@@ -7,8 +7,6 @@ import { SLIDE_OVERSCAN_PX, useEChartSlide } from '../useEChartSlide';
 const START = 1700000000000;
 const WIDTH = 612;
 const GRID_RIGHT = 12;
-const LEFT = 40;
-const TOP = 300;
 const SPAN_MS = 60_000;
 
 /** A chart whose time axis ends at `drawnAt` at its right edge, 10 px for each second. */
@@ -19,26 +17,21 @@ function makeChart() {
   const upperCanvas = document.createElement('canvas');
   upperCanvas.dataset.zrDomId = 'zr_1.0';
   dom.append(canvas, upperCanvas);
-  dom.getBoundingClientRect = () => new DOMRect(LEFT, TOP, WIDTH, 200);
   let drawnAt = START;
-  let onRendered = () => {};
   let disposed = false;
   const setOption = mock(() => {});
-  const dispatchAction = mock(() => {});
-  const pointerHandlers: Record<string, (event: { offsetX: number; event: MouseEvent }) => void> = {};
+  const handlers: Partial<Record<string, (event?: unknown) => void>> = {};
+  const dispatchAction = ({ axesInfo }: { axesInfo?: { value: number }[] }) => { handlers.updateAxisPointer?.({ axesInfo }); };
   return {
     canvas,
     upperCanvas,
     setOption,
-    dispatchAction,
-    /** Puts the pointer on a place in the chart's container. As in a browser, `offsetX` counts from the shifted canvas. */
-    pointerTo: (x: number, y: number) => {
-      const shiftPx = Number(/-?[\d.]+/.exec(canvas.style.transform)?.[0] ?? 0);
-      pointerHandlers.mousemove({ offsetX: x - shiftPx, event: new MouseEvent('mousemove', { clientX: LEFT + x, clientY: TOP + y }) });
+    container: dom,
+    pointer: (type: string, clientX: number) => {
+      dom.dispatchEvent(new PointerEvent(type, { clientX, clientY: 50, isPrimary: true, pointerType: 'touch', bubbles: true }));
     },
-    pointerOut: () => { pointerHandlers.globalout({ offsetX: 0, event: new MouseEvent('mouseout') }); },
     dispose: () => { disposed = true; },
-    redraw: (at: number) => { drawnAt = at; onRendered(); },
+    redraw: (at: number) => { drawnAt = at; handlers.rendered?.(); },
     instance: {
       isDisposed: () => disposed,
       getWidth: () => WIDTH,
@@ -46,8 +39,13 @@ function makeChart() {
       convertToPixel: (_finder: unknown, time: number) => WIDTH - GRID_RIGHT + (time - drawnAt) / 100,
       setOption,
       dispatchAction,
-      getZr: () => ({ on: (event: string, handler: (typeof pointerHandlers)[string]) => { pointerHandlers[event] = handler; } }),
-      on: (_event: string, handler: () => void) => { onRendered = handler; },
+      convertFromPixel: (_finder: unknown, px: number) => drawnAt + (px - WIDTH + GRID_RIGHT) * 100,
+      containPixel: () => true,
+      on: (event: string, handler: (event?: unknown) => void) => {
+        const earlier = handlers[event];
+        handlers[event] = (payload) => { earlier?.(payload); handler(payload); };
+      },
+      off: () => {},
     },
   };
 }
@@ -144,38 +142,12 @@ describe('useEChartSlide', () => {
     expect(canvas.style.transform).toBe('translateX(0px)');
   });
 
-  it('moves the tooltip to the point under a resting pointer after each redraw', () => {
-    const { redraw, pointerTo, dispatchAction } = setup();
-    pointerTo(200, 50);
-    redraw(START + 1000);
-    redraw(START + 2000);
-    expect(dispatchAction).toHaveBeenCalledTimes(2);
-    expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'updateAxisPointer', x: 200, y: 50 });
-  });
-
-  it('keeps the place of a pointer that came to rest while the canvas was shifted', () => {
-    const { canvas, at, redraw, pointerTo, dispatchAction } = setup();
-    at(1000);
-    expect(canvas.style.transform).not.toBe('');
-    pointerTo(200, 50);
-    redraw(START + 2000);
-    expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'updateAxisPointer', x: 200, y: 50 });
-  });
-
-  it('leaves the tooltip alone when the chart is drawn again at the same time', () => {
-    const { redraw, pointerTo, dispatchAction } = setup();
-    pointerTo(200, 50);
-    redraw(START + 1000);
-    redraw(START + 1000);
-    expect(dispatchAction).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens no tooltip once the pointer has left the chart', () => {
-    const { redraw, pointerTo, pointerOut, dispatchAction } = setup();
-    pointerTo(200, 50);
-    pointerOut();
-    redraw(START + 1000);
-    expect(dispatchAction).not.toHaveBeenCalled();
+  it('moves a held tooltip along with the canvas', () => {
+    const { container, pointer, at } = setup();
+    pointer('pointerdown', 200);
+    pointer('pointerup', 200);
+    at(500);
+    expect(container.style.getPropertyValue('--chart-tooltip-shift')).toBe(`${(START - Date.now()) / 100}px`);
   });
 
   it('redraws before the strip beyond the left edge runs out when no data comes', () => {
