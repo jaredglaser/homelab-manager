@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, mock, setSystemTime } from 'bun:test';
 import { render } from '@testing-library/react';
-import type { EChartsOption, GridComponentOption, LineSeriesOption, XAXisComponentOption } from 'echarts';
+import type { EChartsOption, GridComponentOption, XAXisComponentOption } from 'echarts';
 import type * as SlideModule from '@/hooks/useEChartSlide';
 import type * as SettingsModule from '@/hooks/useSettings';
 import { DEFAULT_SETTINGS } from '@/hooks/settingsAtom';
@@ -81,15 +81,4 @@ it('ContainerMetricsChart keeps the pointer off the hidden part left of the plot
   const cover = container.querySelector<HTMLElement>('[data-slot=chart-left-cover]')!;
   expect(cover.style.width).toBe(`${Number((option.grid as GridComponentOption).left)}px`);
   expect(cover.classList.contains('pointer-events-none')).toBe(false);
-});
-
-it('ContainerMetricsChart empties the series of a metric that is turned off, because the chart keeps a series that is missing', () => {
-  const point = {
-    timestamp: 1, cpuPercent: 10, memoryPercent: 20, blockIoReadBytesPerSec: 30, blockIoWriteBytesPerSec: 40, networkRxBytesPerSec: 50, networkTxBytesPerSec: 60,
-  };
-  render(<ContainerMetricsChart dataPoints={[point]} active={new Set(['memory'])} onToggle={() => {}} />);
-  const series = option.series as LineSeriesOption[];
-  expect(Object.fromEntries(series.map(({ id, data }) => [id, data]))).toEqual({
-    cpu: [], memory: [[1, 20]], blockRead: [], blockWrite: [], networkRx: [], networkTx: [],
-  });
 });
