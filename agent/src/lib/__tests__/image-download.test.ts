@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ComposeProgress } from '../compose-progress';
 import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from '../compose-run';
-import { downloadImages, STANDSTILL_MS } from '../image-download';
+import { downloadImages, MAX_HIDDEN_MS, STANDSTILL_MS } from '../image-download';
 
 const PULL: ProcessSpec = { cmd: ['docker', 'compose', 'pull'] };
 const EOF = 'failed to copy: unexpected EOF';
@@ -65,6 +65,7 @@ function start() {
 }
 
 const STUCK = 'stderr: The download of big:1 stopped moving and a restart did not help, so the deploy was ended. Your containers were not changed. Deploy again to try again.';
+const HIDDEN_TOO_LONG = 'stderr: The download of big:1 took over an hour and showed no progress, so the deploy was ended. Your containers were not changed. Deploy again to try again.';
 const AGAIN = 'stdout: The download of big:1 stopped moving. Starting it again.';
 
 beforeEach(() => { jest.useFakeTimers(); });
@@ -124,13 +125,17 @@ describe('a download that takes long but works', () => {
     expect(log).toEqual([]);
   });
 
-  test('may unpack a layer for ten minutes without a word', async () => {
-    const { tries, done } = start();
-    tries[0].extracting();
-    await wait(600_000);
+  test('may unpack for two hours while Docker reports it, and for an hour without a word', async () => {
+    const { tries, log, done } = start();
+    for (let minute = 0; minute < 120; minute += 10) {
+      tries[0].extracting();
+      await wait(600_000);
+    }
+    await wait(MAX_HIDDEN_MS - 610_000);
     expect(tries[0].aborted()).toBe(false);
-    tries[0].end(0);
-    await done;
+    await wait(15_000);
+    expect(await done).toMatchObject({ stuck: true });
+    expect(log.at(-1)).toBe(HIDDEN_TOO_LONG);
   });
 
   test('may wait for its turn while another download moves, and gets its own two minutes after that', async () => {
@@ -218,63 +223,79 @@ describe('a broken connection', () => {
 });
 
 describe('a download whose layers Docker hides', () => {
-  test('is started again, each time after twice as long, and is given up after about an hour', async () => {
+  test('is left alone, and ended after an hour', async () => {
     const { tries, log, done } = start();
-    for (let i = 0; i < 5; i++) {
-      tries[i].hidden();
-      await wait(STANDSTILL_MS * 2 ** i - 10_000);
-      expect(tries[i].aborted()).toBe(false);
-      await wait(15_000);
-      expect(tries[i].aborted()).toBe(true);
-    }
-    expect(await done).toMatchObject({ exitCode: 130 });
-    expect(tries).toHaveLength(5);
-    expect(log.at(-1)).toBe(STUCK);
-    expect(log.filter((line) => line.startsWith('stdout: Docker'))).toEqual([
-      'stdout: Docker shows no progress for this download. In case it is stuck, it is started again after 2, 4, 8 and 16 minutes, and ended 32 minutes after that.',
-    ]);
+    tries[0].hidden();
+    await wait(MAX_HIDDEN_MS - 10_000);
+    expect(tries[0].aborted()).toBe(false);
+    await wait(15_000);
+    expect(await done).toMatchObject({ exitCode: 130, stuck: true });
+    expect(tries).toHaveLength(1);
+    expect(log).toEqual(['stdout: Image big:1 Pulling', HIDDEN_TOO_LONG]);
   });
 
-  test('is given up after about an hour also when the socket proxy cuts it every ten minutes', async () => {
+  test('has an hour over all tries when the socket proxy cuts it every ten minutes', async () => {
     const { tries, log, done } = start();
-    for (const minutes of [2, 4, 8, 10, 10, 10, 10, 10]) {
-      tries.at(-1)?.hidden();
-      await wait(minutes * 60_000 + 5_000);
-      if (minutes === 10) tries.at(-1)?.end(1, EOF);
+    for (let cut = 0; cut < 5; cut++) {
+      tries[cut].hidden();
+      await wait(600_000);
+      tries[cut].end(1, EOF);
       await settle();
     }
-    expect(await done).toMatchObject({ exitCode: 1 });
-    expect(tries).toHaveLength(8);
-    expect(log.at(-1)).toBe(STUCK);
+    tries[5].hidden();
+    await wait(595_000);
+    expect(tries[5].aborted()).toBe(false);
+    await wait(10_000);
+    expect(await done).toMatchObject({ stuck: true });
+    expect(tries).toHaveLength(6);
+    expect(log.at(-1)).toBe(HIDDEN_TOO_LONG);
   });
 
-  test('does not wait for another download that is started again and again without getting data', async () => {
+  test('gets an hour after a restart that hid the progress', async () => {
+    const { tries, log, done } = start();
+    tries[0].bytes(0);
+    tries[0].bytes(30);
+    await wait(STANDSTILL_MS + 5_000);
+    tries[1].hidden();
+    await wait(MAX_HIDDEN_MS - 15_000);
+    expect(tries[1].aborted()).toBe(false);
+    tries[1].end(0);
+    expect(await done).toMatchObject({ exitCode: 0 });
+    expect(log).toEqual([AGAIN, 'stdout: Image big:1 Pulling']);
+  });
+
+  test('does not save another image of the stack that visibly stands still', async () => {
+    const { tries, log, done } = start();
+    for (const attempt of [0, 1]) {
+      tries[attempt].hidden();
+      tries[attempt].bytes(30, 'visible:1');
+      await wait(STANDSTILL_MS + 5_000);
+    }
+    expect(await done).toMatchObject({ stuck: true });
+    expect(log.at(-1)).toContain('The download of visible:1 stopped moving and a restart did not help');
+  });
+
+  test('gets its hour from the end of a visible download it ran beside', async () => {
+    const { tries, done } = start();
+    tries[0].hidden();
+    for (let minute = 1; minute <= 90; minute++) {
+      tries[0].bytes(minute === 90 ? 1000 : minute, 'visible:1');
+      await wait(60_000);
+    }
+    await wait(MAX_HIDDEN_MS - 120_000);
+    expect(tries[0].aborted()).toBe(false);
+    tries[0].end(0);
+    await done;
+  });
+
+  test('does not wait for another hidden download', async () => {
     const other = start();
     const mine = start();
     mine.tries[0].hidden();
     other.tries[0].hidden();
-    await wait(60_000);
-    other.tries[0].end(1, EOF);
-    await settle();
-    other.tries[1].hidden();
-    await wait(65_000);
-    expect(mine.tries[0].aborted()).toBe(true);
-    mine.tries[1].end(0);
-    other.tries[1].end(0);
-    await Promise.all([mine.done, other.done]);
-  });
-
-  test('does not wait for another download that only went on where an earlier try had stopped', async () => {
-    const other = start();
-    const mine = start();
-    other.tries[0].waiting('other:1');
-    other.tries[0].bytes(300, 'other:1');
-    mine.tries[0].hidden();
-    await wait(STANDSTILL_MS + 5_000);
-    expect(mine.tries[0].aborted()).toBe(true);
-    mine.tries[1].end(0);
-    other.tries[1].end(0);
-    await Promise.all([mine.done, other.done]);
+    await wait(MAX_HIDDEN_MS + 5_000);
+    expect(await mine.done).toMatchObject({ stuck: true });
+    expect(await other.done).toMatchObject({ stuck: true });
   });
 
   test('may be the reason why another download waits for its turn', async () => {
@@ -282,10 +303,9 @@ describe('a download whose layers Docker hides', () => {
     const mine = start();
     hidden.tries[0].hidden();
     mine.tries[0].waiting('mine:1');
-    await wait(STANDSTILL_MS + 5_000);
-    expect(hidden.tries[0].aborted()).toBe(true);
+    await wait(MAX_HIDDEN_MS - 10_000);
     expect(mine.tries[0].aborted()).toBe(false);
-    hidden.tries[1].end(0);
+    hidden.tries[0].end(0);
     mine.tries[0].end(0);
     await Promise.all([hidden.done, mine.done]);
   });

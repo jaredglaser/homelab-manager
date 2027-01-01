@@ -114,11 +114,12 @@ test('a swipe scrolls a log that keeps getting lines', async ({ page }) => {
   await finger.release();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
+  // A swipe can end a row above the bottom. The newest line is visible there too, but the log doesn't follow new ones.
   await expect(async () => {
     await finger.press(x, y);
     await finger.moveBy(-300);
     await finger.release();
-    await expect(rows.filter({ hasText: `line ${FULL_LOG + 49}` })).toBeVisible({ timeout: 200 });
+    await expect.poll(() => lineNumber(rows.first()), { timeout: 200 }).toBe(bottom + 50);
   }).toPass();
   await sendLines(page, FULL_LOG + 50, FULL_LOG + 60);
   await expect(rows.filter({ hasText: `line ${FULL_LOG + 59}` })).toBeVisible();
