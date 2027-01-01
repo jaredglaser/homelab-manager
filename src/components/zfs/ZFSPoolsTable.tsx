@@ -12,6 +12,7 @@ import { useGeneralSettings, useZfsSettings } from '@/hooks/useSettings';
 import ZFSEntityCell from '@/components/zfs/ZFSEntityCell';
 import PoolSubTable from '@/components/zfs/subtables/PoolSubTable';
 import { buildHostRow } from '@/components/zfs/utils/zfs-row-builders';
+import type { ZfsDeviceState } from '@/lib/zfs/device-state';
 import { Spinner } from '@/components/ui/spinner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { CommandText } from '@/components/shared/CommandText';
@@ -32,6 +33,8 @@ export interface ZFSTableRow {
   utilizationPercent?: number;
   /** Display helpers */
   badge?: { label: string; tooltip?: string };
+  /** On a host row, the worst state of its pools, and only when one of them is not online. */
+  state?: ZfsDeviceState | null;
   /** Shown in the host's panel, above its pools. */
   notice?: string;
   /** The host's rows are its last data, not a live sample. */
@@ -61,6 +64,7 @@ function ZFSNameCell({ row }: Readonly<{ row: { original: ZFSTableRow; getIsExpa
       isExpanded={row.getIsExpanded()}
       canExpand={data.canExpand}
       badge={data.badge}
+      state={data.state}
     />
   );
 }
