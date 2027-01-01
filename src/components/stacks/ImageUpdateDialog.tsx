@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ChevronRight, CircleHelp } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogBody, DialogFooter } from '@/components/ui/dialog';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Spinner } from '@/components/ui/spinner';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import Markdown from '@/components/shared/Markdown';
 import { isSafeHttpUrl } from '@/lib/url-safety';
 import { checkImageUpdates, getImageChangelog } from '@/data/stacks/functions';
@@ -36,64 +38,57 @@ interface ImageUpdateDialogProps {
 
 type ReleaseView = 'matching' | 'all';
 
-function tagOfImage(image: string): string | null {
-  if (image.includes('@')) return null;
-  const slash = image.lastIndexOf('/');
-  const colon = image.lastIndexOf(':');
-  return colon > slash ? image.slice(colon + 1) : null;
+function splitImage(image: string): { name: string; tag: string | null; digest: string | null } {
+  const [ref, digest = null] = image.split('@');
+  const colon = ref.lastIndexOf(':');
+  if (colon <= ref.lastIndexOf('/')) return { name: ref, tag: null, digest };
+  return { name: ref.slice(0, colon), tag: ref.slice(colon + 1), digest };
 }
 
-function imageWithoutTag(image: string): string {
-  const at = image.indexOf('@');
-  if (at !== -1) return image.slice(0, at);
-  const slash = image.lastIndexOf('/');
-  const colon = image.lastIndexOf(':');
-  return colon > slash ? image.slice(0, colon) : image;
+const SHORT_DIGEST_LENGTH = 'sha256:'.length + 12;
+
+function tagNamesVersion(tag: string | null, version: string): boolean {
+  const fromTag = tag !== null ? normalizeVersion(tag) : null;
+  const declared = normalizeVersion(version);
+  return fromTag !== null && fromTag.patch !== null && declared !== null && compareVersions(fromTag, declared) === 0;
 }
 
 const TONE_CLASS = {
-  warning: 'text-warning bg-warning/10',
-  success: 'text-success bg-success/10',
-  muted: 'text-muted-foreground bg-level1',
+  neutral: '',
+  success: 'bg-success/15 text-success',
+  warning: 'bg-warning/15 text-warning',
 };
 
-function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSummary | null; currentTag: string | null; image: string }) {
-  let label: string;
-  let tone: keyof typeof TONE_CLASS;
-  if (summary?.error) {
-    label = 'Check failed';
-    tone = 'warning';
-  } else if (summary?.updateAvailable === true) {
-    // Floating tags have no matching version to name. The update is a re-pull.
-    label = summary.latestMatchingTag ? `Update available: ${summary.latestMatchingTag}` : 'Update available';
-    tone = 'success';
-  } else if (summary === null || summary.updateAvailable === null) {
-    // A digest ref has no tag at all. A tagless ref (nginx) is Docker's
-    // implicit latest, not a digest pin.
-    label = currentTag === null
-      ? (image.includes('@') ? 'Digest pin' : 'Floating tag (implicit latest)')
-      : constraintFromTag(currentTag) === null ? `Floating tag (${currentTag})` : 'No version info';
-    tone = 'muted';
-  } else {
-    const newerVersion = newerVersionOutsideTag(summary);
-    label = newerVersion !== null ? `Newer version: ${newerVersion}` : newerVersionsUnknown(summary) ? 'Tag up to date' : 'Up to date';
-    tone = 'muted';
+function stateBadge(summary: ImageUpdateSummary | null, tag: string | null, digest: string | null): { label: string; tone: keyof typeof TONE_CLASS } {
+  if (summary?.error) return { label: 'Check failed', tone: 'warning' };
+  if (summary?.updateAvailable === true) {
+    return { label: summary.latestMatchingTag ? `Update available: ${summary.latestMatchingTag}` : 'Update available', tone: 'success' };
   }
+  if (summary === null || summary.updateAvailable === null) {
+    if (tag === null && digest !== null) return { label: 'Digest pin', tone: 'neutral' };
+    return { label: tag === null || constraintFromTag(tag) === null ? 'Floating tag' : 'No version info', tone: 'neutral' };
+  }
+  const newerVersion = newerVersionOutsideTag(summary);
+  if (newerVersion !== null) return { label: `Newer version: ${newerVersion}`, tone: 'neutral' };
+  return { label: newerVersionsUnknown(summary) ? 'Tag up to date' : 'Up to date', tone: 'neutral' };
+}
+
+function ImageBadges({ summary, tag, digest }: Readonly<{ summary: ImageUpdateSummary | null; tag: string | null; digest: string | null }>) {
+  const state = stateBadge(summary, tag, digest);
+  const currentVersion = summary?.versionSource !== 'tag' ? summary?.currentVersion : null;
   return (
-    <>
-      {summary?.currentVersion && summary.versionSource !== 'tag' && (
-        <span className="text-xs font-normal rounded px-1.5 py-0.5 shrink-0 text-muted-foreground bg-level1">
-          Current: {summary.currentVersion}
-        </span>
-      )}
+    <div className="flex flex-wrap gap-1.5">
+      {(tag !== null || digest === null) && <Badge variant="secondary">{tag ?? 'latest'}</Badge>}
+      {digest !== null && <Badge variant="secondary">{digest.slice(0, SHORT_DIGEST_LENGTH)}</Badge>}
+      {currentVersion && !tagNamesVersion(tag, currentVersion) && <Badge variant="secondary">Current: {currentVersion}</Badge>}
       {summary?.versionSource === 'tag' && (
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger
-              render={<span tabIndex={0} aria-label="Why the version is unknown" className="text-xs font-normal rounded px-1.5 py-0.5 shrink-0 text-warning bg-warning/10 inline-flex items-center gap-1 cursor-help" />}
+              render={<Badge variant="secondary" tabIndex={0} aria-label="Why the version is unknown" className="cursor-help" />}
             >
               Version unknown
-              <CircleHelp size={12} className="shrink-0" />
+              <CircleHelp />
             </TooltipTrigger>
             <TooltipContent className="max-w-xs text-xs">
               This image doesn't say which version it is. The check guessed from the tag name, so it may show an update you
@@ -102,11 +97,22 @@ function StatusBadge({ summary, currentTag, image }: { summary: ImageUpdateSumma
           </Tooltip>
         </TooltipProvider>
       )}
-      <span className={`text-xs font-normal rounded px-1.5 py-0.5 shrink-0 ${TONE_CLASS[tone]}`}>
-        {label}
-      </span>
-    </>
+      {!summary?.notFromRegistry && <Badge variant="secondary" className={TONE_CLASS[state.tone]}>{state.label}</Badge>}
+    </div>
   );
+}
+
+function nextStep(summary: ImageUpdateSummary | null, digest: string | null): string | null {
+  if (summary?.notFromRegistry) return 'This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.';
+  if (summary?.error) return 'Press "Re-check" to try again. "Update images" pulls the image again either way.';
+  if (summary === null || summary.updateAvailable === null) {
+    return digest !== null
+      ? 'The check can\'t compare versions for a digest pin.'
+      : 'The check hasn\'t compared versions yet. "Update images" pulls the newest build either way.';
+  }
+  if (summary.updateAvailable) return 'To get it, press "Update images" on the stack page.';
+  if (newerVersionOutsideTag(summary) !== null) return 'To get it, change the tag in your compose file and deploy.';
+  return newerVersionsUnknown(summary) ? 'Newer versions could not be checked.' : null;
 }
 
 export default function ImageUpdateDialog({
@@ -117,11 +123,11 @@ export default function ImageUpdateDialog({
   container,
   summary,
 }: ImageUpdateDialogProps) {
-  const currentTag = summary?.currentTag ?? tagOfImage(container.image);
+  const image = splitImage(container.image);
+  const currentTag = summary?.currentTag ?? image.tag;
   const constraint = currentTag !== null ? constraintFromTag(currentTag) : null;
   const [view, setView] = useState<ReleaseView | null>(null);
   const newerVersion = newerVersionOutsideTag(summary);
-  const effectiveView: ReleaseView = view ?? (constraint && newerVersion === null ? 'matching' : 'all');
 
   const { data: changelog, isLoading, isError } = useQuery({
     queryKey: [...IMAGE_CHANGELOG_QUERY_KEY, host, stackName, container.image],
@@ -153,13 +159,13 @@ export default function ImageUpdateDialog({
   // release tags; dropped from BOTH sides (some repos publish v2.11.7-alpine
   // release tags, others v2.11.7).
   const releaseConstraint = constraint !== null ? { ...constraint, variant: null } : null;
-  const visibleReleases =
-    releaseConstraint !== null && effectiveView === 'matching'
-      ? releases.filter((release) => {
-          const parsed = normalizeVersion(release.tagName);
-          return parsed !== null && matchesConstraint({ ...parsed, variant: null }, releaseConstraint);
-        })
-      : releases;
+  const matchingReleases = releaseConstraint === null ? releases : releases.filter((release) => {
+    const parsed = normalizeVersion(release.tagName);
+    return parsed !== null && matchesConstraint({ ...parsed, variant: null }, releaseConstraint);
+  });
+  const canFilter = matchingReleases.length > 0 && matchingReleases.length < releases.length;
+  const effectiveView: ReleaseView = view ?? (newerVersion === null ? 'matching' : 'all');
+  const visibleReleases = canFilter && effectiveView === 'matching' ? matchingReleases : releases;
   const newer = newerVersion !== null ? normalizeVersion(newerVersion) : null;
   const newerReleaseIndex = newer === null ? -1 : visibleReleases.findIndex((release) => {
     const parsed = normalizeVersion(release.tagName);
@@ -167,63 +173,27 @@ export default function ImageUpdateDialog({
   });
   const openReleaseIndex = Math.max(newerReleaseIndex, 0);
 
-  // The footer names a version only when the check confirms an update exists.
-  // Without one it names only a version that the tag does not move to, and says
-  // to change the tag, because "Update images" cannot install that version.
-  const imageBase = imageWithoutTag(container.image);
-  const updateAvailable = summary?.updateAvailable === true;
-  // Hyphenated tokens (image names, tags like 2.11.7-alpine) must not split at
-  // the hyphen when the footer wraps, so each one renders as an unbreakable span.
-  const unbreakable = (value: string): ReactNode => <span className="whitespace-nowrap">{value}</span>;
-  // The error check is hoisted above the verdict branches: a served errored row
-  // keeps its last-good verdict, and a footer naming an update under a Check
-  // failed badge would contradict it.
-  const footerText: ReactNode = summary !== null && summary.error
-    ? <>The last registry check failed, so this panel can't tell whether an update exists. Use "Re-check" to try again; "Update images" re-pulls the image either way.</>
-    : summary === null || summary.updateAvailable === null
-      ? container.image.includes('@')
-        ? <>The registry check can't compare versions for a digest pin. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
-        : <>The registry check hasn't finished comparing versions yet. "Update images" re-pulls the newest published build of {unbreakable(imageBase)}.</>
-      : !summary.updateAvailable
-        ? newerVersion !== null
-          ? <>{unbreakable(newerVersion)} is out, but your tag {currentTag !== null && unbreakable(currentTag)} does not move to it. To use it, read its release notes, then change the tag in the compose file and deploy.</>
-          : newerVersionsUnknown(summary)
-            ? 'This tag is up to date. Newer versions could not be checked.'
-            : constraint !== null
-              ? `You're on the newest version matching your tag.`
-              : <>You're on the newest published build of {unbreakable(imageBase)}.</>
-        : constraint === null && currentTag !== null
-          ? <>Click "Update images" in the stack action bar to pull the newest {unbreakable(currentTag)} build of {unbreakable(imageBase)}.</>
-          : updateAvailable && summary.latestMatchingTag
-            ? <>Click "Update images" in the stack action bar to update {unbreakable(imageBase)} to {unbreakable(summary.latestMatchingTag)}.</>
-            : <>Click "Update images" in the stack action bar to update {unbreakable(imageBase)} to the newest published version.</>;
+  const footerText = nextStep(summary, image.digest);
 
   return (
     // busy stays false: closing mid-check loses nothing, and busy would lock Close for the whole registry round trip.
     <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
       <DialogContent className="max-w-5xl">
-        <DialogTitle className="flex items-center gap-2 py-3 text-sm font-medium min-w-0 max-sm:flex-wrap">
-          <span className="font-mono truncate min-w-0 max-sm:basis-full">{container.image}</span>
-          <StatusBadge summary={summary} currentTag={currentTag} image={container.image} />
-        </DialogTitle>
+        <DialogTitle className="pt-5 pb-2 text-base">{image.name}</DialogTitle>
+        <div className="px-6 pb-4">
+          <ImageBadges summary={summary} tag={currentTag} digest={image.digest} />
+        </div>
         <DialogBody>
-          {constraint !== null && (
-            <div className="flex flex-wrap items-center gap-1 mb-2">
-              <Button
-                variant={effectiveView === 'matching' ? 'secondary' : 'ghost'}
-                size="sm"
-                onClick={() => setView('matching')}
-              >
-                Matching {currentTag}
-              </Button>
-              <Button
-                variant={effectiveView === 'all' ? 'secondary' : 'ghost'}
-                size="sm"
-                onClick={() => setView('all')}
-              >
-                All releases
-              </Button>
-            </div>
+          {canFilter && (
+            <ToggleGroup
+              aria-label="Releases to show"
+              className="mb-3"
+              value={[effectiveView]}
+              onValueChange={([next]) => { if (next === 'matching' || next === 'all') setView(next); }}
+            >
+              <ToggleGroupItem value="matching" className="normal-case px-3">My tag</ToggleGroupItem>
+              <ToggleGroupItem value="all" className="normal-case px-3">All releases</ToggleGroupItem>
+            </ToggleGroup>
           )}
 
           {isLoading ? (
@@ -243,9 +213,7 @@ export default function ImageUpdateDialog({
             <p className="text-sm text-warning py-4">Failed to load release notes.</p>
           ) : visibleReleases.length === 0 ? (
             <p className="text-sm text-muted-foreground py-4">
-              {releases.length === 0
-                ? (changelog?.emptyStateMessage ?? 'No releases published')
-                : `No releases match your tag (${currentTag}). Switch to "All releases" to view every release.`}
+              {changelog?.emptyStateMessage ?? 'No releases published'}
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -257,7 +225,7 @@ export default function ImageUpdateDialog({
                         size={14}
                         className="transition-transform duration-200 shrink-0 group-data-open:rotate-90"
                       />
-                      <span className="font-mono text-xs">{release.tagName}</span>
+                      <span className="text-sm">{release.tagName}</span>
                       {release.prerelease && (
                         <span className="text-[10px] rounded bg-level1 px-1 py-0.5 text-muted-foreground">
                           Pre-release
@@ -293,36 +261,31 @@ export default function ImageUpdateDialog({
             </ul>
           )}
         </DialogBody>
-        {summary?.notFromRegistry ? (
-          <DialogFooter>
-            <p className="text-xs text-muted-foreground max-sm:basis-full sm:flex-1">
-              This image did not come from a registry, so it is not checked, and "Update images" leaves it alone.
-            </p>
-            <Button variant="neutral" onClick={onClose}>
-              Close
-            </Button>
-          </DialogFooter>
-        ) : (
-          <DialogFooter className="grid grid-cols-2 items-center gap-x-3 gap-y-1 sm:grid-cols-[1fr_auto_auto]">
-            <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-1">{footerText}</p>
+        <DialogFooter className="px-6 py-4">
+          <div className="flex flex-col gap-1 max-sm:basis-full sm:flex-1">
+            {footerText !== null && <p className="text-sm">{footerText}</p>}
+            {!summary?.notFromRegistry && (
+              <p className="text-xs text-muted-foreground">
+                {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
+              </p>
+            )}
+          </div>
+          {!summary?.notFromRegistry && (
             <Button
               requires="write"
               variant="neutral"
-              className="col-start-1 row-start-3 sm:col-start-2 sm:row-start-1 sm:row-span-2"
+              className="max-sm:grow"
               disabled={recheckMutation.isPending}
               onClick={() => recheckMutation.mutate()}
             >
               {recheckMutation.isPending ? <Spinner className="size-3" /> : null}
               Re-check
             </Button>
-            <p className="col-span-2 text-xs text-muted-foreground sm:col-span-1 sm:col-start-1 sm:row-start-2">
-              {summary?.checkedAt ? `Last checked ${relativeCheckedAt(summary.checkedAt)}` : 'Not checked yet'}
-            </p>
-            <Button variant="neutral" className="col-start-2 row-start-3 sm:col-start-3 sm:row-start-1 sm:row-span-2" onClick={onClose}>
-              Close
-            </Button>
-          </DialogFooter>
-        )}
+          )}
+          <Button variant="neutral" onClick={onClose}>
+            Close
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
