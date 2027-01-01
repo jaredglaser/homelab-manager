@@ -224,6 +224,21 @@ describe('subscribe: upsert events', () => {
     expect(upsert.container.Id).toBe('c1');
   });
 
+  test('rename event produces an upsert with the new name', async () => {
+    const eventsEmitter = new EventEmitter();
+    const container = makeContainer('c1', 'app1');
+    const docker = makeDocker([container], eventsEmitter);
+
+    const received: BroadcasterEvent[] = [];
+    const unsub = await subscribe(docker as unknown as Dockerode, (e) => received.push(e));
+    container.Names = ['/app2'];
+    eventsEmitter.emit('data', eventFrame('rename', 'c1'));
+
+    await waitForCondition(() => received.some((e) => e.op === 'upsert'));
+    unsub();
+    expect(received.at(-1)).toMatchObject({ op: 'upsert', container: { Id: 'c1', Names: ['/app2'] } });
+  });
+
   test('stop event produces an upsert with exited state', async () => {
     const eventsEmitter = new EventEmitter();
     const containers = [makeContainer('c1', 'app1', 'running')];

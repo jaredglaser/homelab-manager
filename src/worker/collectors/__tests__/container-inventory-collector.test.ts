@@ -160,6 +160,24 @@ describe('ContainerInventoryCollector: state-change dedup', () => {
     expect(inserted[0].eventType === 'upsert' && inserted[0].exitCode).toBe(0);
   });
 
+  it.each(['upsert', 'init'] as const)('records a new name that an %s frame reports, once, with nothing else changed', async (op) => {
+    const startedAt = '2026-04-16T10:00:00Z';
+    const { repo, inserted } = createMockRepo([makeRow({ startedAt: new Date(startedAt) })]);
+    const frame = (name: string) => {
+      const container = makeContainer({ name, startedAt });
+      return op === 'init' ? { op, containers: [container] } : { op, container };
+    };
+
+    const streams = [[frame('plex'), frame('jellyfin')], [frame('jellyfin')]];
+    const connect: StreamConnector = (options) => fixedStream(streams.shift() ?? [])(options);
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, connect);
+    await collector['collect']();
+    await waitForCondition(() => inserted.length > 0);
+    await collector['collect']();
+
+    expect(inserted).toMatchObject([{ eventType: 'upsert', state: 'running', name: 'jellyfin', serviceKey: 'jellyfin', startedAt: new Date(startedAt) }]);
+  });
+
   // A quick restart ends in the same state as before, so only the start time tells it apart.
   it.each(['upsert', 'init'] as const)('records a restart that an %s frame reports only through a new start time, once', async (op) => {
     const before = '2026-04-16T10:00:00.123456789Z';
@@ -249,11 +267,13 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     abortController.abort();
   });
 
-  function createMockMetadataRepo() {
+  function createMockMetadataRepo(registeredKey: string | null = null) {
     const batches: { entity: string; key: string; value: string }[][] = [];
     let failNext = false;
     const failNextBatch = () => { failNext = true; };
     const repo = {
+      getServiceKeyForEntity: () => Promise.resolve(registeredKey),
+      getLinkedContainerIds: () => Promise.resolve(['abc123', 'removed']),
       upsertEntityMetadataBatch: mock(async (entries: { entity: string; key: string; value: string }[]) => {
         if (failNext) {
           failNext = false;
@@ -283,6 +303,42 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
       { entity: 'homeserver/abc123', key: 'image', value: 'plexinc/pms-docker:latest' },
       { entity: 'homeserver/abc123', key: 'service_key', value: 'plex' },
     ]);
+  });
+
+  it.each([
+    ['keeps the key a renamed container was registered with', {}, 'plex'],
+    ['replaces a key made from the name once the compose labels are known', { 'com.docker.compose.project': 'media', 'com.docker.compose.service': 'plex' }, 'media/plex'],
+  ])('%s', async (_title, labels, expectedKey) => {
+    const { repo } = createMockRepo();
+    const { repo: metaRepo, batches } = createMockMetadataRepo('plex');
+    const streamConnector = fixedStream([{ op: 'init', containers: [makeContainer({ name: 'jellyfin', labels })] }]);
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector, metaRepo as unknown as EntityMetadataRepository);
+    await collector['collect']();
+
+    expect(batches).toEqual([[
+      { entity: 'homeserver/abc123', key: 'name', value: 'jellyfin' },
+      { entity: 'homeserver/abc123', key: 'image', value: 'plexinc/pms-docker:latest' },
+      { entity: 'homeserver/abc123', key: 'service_key', value: expectedKey },
+    ]]);
+  });
+
+  it.each([
+    ['gets its own key and a copy of the icon when another running container has its key', 'running', 'running', 'plex-old'],
+    ['keeps its key while the other container with that key is stopped', 'running', 'exited', 'plex'],
+    ['keeps its key while it is stopped itself', 'exited', 'running', 'plex'],
+  ])('a renamed container %s', async (_title, state, otherState, expectedKey) => {
+    const { repo } = createMockRepo();
+    const { repo: metaRepo, batches } = createMockMetadataRepo('plex');
+    const migrateServiceIcon = mock(() => Promise.resolve());
+    const repository = { ...metaRepo, getLinkedContainerIds: () => Promise.resolve(['abc123', 'def456', 'removed']), migrateServiceIcon };
+    const streamConnector = fixedStream([{ op: 'init', containers: [makeContainer({ name: 'plex-old', state }), makeContainer({ id: 'def456', state: otherState })] }]);
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector, repository as unknown as EntityMetadataRepository);
+    await collector['collect']();
+
+    expect(batches.map((entries) => entries.find(({ key }) => key === 'service_key')?.value)).toEqual([expectedKey, 'plex']);
+    expect(migrateServiceIcon.mock.calls).toEqual(expectedKey === 'plex' ? [] : [[{ from: 'homeserver/plex', to: 'homeserver/plex-old' }]] as never);
   });
 
   it('compose labels register the project/service key on upsert, for both the event and the metadata', async () => {
@@ -386,7 +442,7 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     const collector = new ContainerInventoryCollector(
       HOST, async () => 'tok', repo, abortController,
       fixedStream([{ op: 'init', containers: [makeContainer(), makeContainer({ id: 'def456' })] }]),
-      { upsertEntityMetadataBatch: upsert } as unknown as EntityMetadataRepository,
+      { getServiceKeyForEntity: () => Promise.resolve(null), upsertEntityMetadataBatch: upsert } as unknown as EntityMetadataRepository,
     );
 
     expect(String(await collector['collect']().catch((err: unknown) => err))).toContain('away');

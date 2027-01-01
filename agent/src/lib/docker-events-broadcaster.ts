@@ -20,7 +20,7 @@ function isHiddenContainer(labels: Record<string, string> | undefined): boolean 
 }
 
 /** Actions that trigger state updates. */
-const RELEVANT_ACTIONS = new Set(['start', 'stop', 'die', 'restart', 'create', 'destroy', 'pause', 'unpause']);
+const RELEVANT_ACTIONS = new Set(['start', 'stop', 'die', 'restart', 'create', 'destroy', 'pause', 'unpause', 'rename']);
 
 /** Minimal shape stored in the in-memory map. Avoids force-casting to the full Dockerode.ContainerInfo. */
 export interface MinimalContainerInfo {
