@@ -57,6 +57,13 @@ describe('unfinished', () => {
     expect(unfinished(layer('Downloading', 3, 9), layer('Extracting', 1, 0, { id: 'l2' }))).toEqual({ image: 'nginx:1', state: 'downloading' });
   });
 
+  test('leaves out an image that is there, also when Docker still reports that it unpacks', () => {
+    const other = 'Image redis:7';
+    const there = [item(IMAGE, 'Pulling'), layer('Extracting'), item(IMAGE, 'Pulled')];
+    expect(unfinished(...there)).toBeNull();
+    expect(unfinished(...there, item(other, 'Pulling'))).toEqual({ image: 'redis:7', state: 'hidden' });
+  });
+
   test('is null when everything is there, and before anything is known', () => {
     expect(unfinished(layer('Downloading', 9, 9))).toBeNull();
     expect(unfinished(item(IMAGE, 'Pulled'), layer('Pull complete', 0, 0, { status: 'Done' }))).toBeNull();

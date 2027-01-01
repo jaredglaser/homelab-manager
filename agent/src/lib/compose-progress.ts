@@ -96,9 +96,10 @@ export class ComposeProgress {
 
   /** An image that is not done, with what Docker does for it, null when nothing is left to do. */
   unfinished(): { image: string; state: 'unpacking' | 'downloading' | 'hidden' | 'queued' } | null {
-    const layers = [...this.layers.values()];
+    // Docker may never report the end of an unpacking that another download did for this one, not even once the image is there.
+    const layers = [...this.layers.values()].filter((layer) => this.items.get(layer.image)?.text !== 'Pulled');
     const downloading = layers.find((layer) => layer.text === 'Downloading' && (layer.total === 0 || layer.bytes < layer.total));
-    // First, because Docker never reports the end of an unpacking that another download did for it.
+    // Before the unpacking, which may have ended long ago.
     if (downloading) return { image: imageName(downloading.image), state: 'downloading' };
     const unpacking = layers.find((layer) => DOCKER_WORKS_ON_LAYER.has(layer.text));
     if (unpacking) return { image: imageName(unpacking.image), state: 'unpacking' };
