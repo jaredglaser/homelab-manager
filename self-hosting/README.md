@@ -111,40 +111,30 @@ Two more images run on **monitored hosts** (not in this compose file). The Add H
 
 ### Image tags
 
-> **Note:** Images are published to GitHub Container Registry ([web](https://github.com/jaredglaser/homelab-manager/pkgs/container/homelab-manager-web), [worker](https://github.com/jaredglaser/homelab-manager/pkgs/container/homelab-manager-worker), [agent](https://github.com/jaredglaser/homelab-manager/pkgs/container/homelab-manager-agent)) on every release tag and on every push to `main`. The project is on its `0.x` line, which makes no compatibility promise: a minor bump may change the agent protocol or the database schema.
-
-| Tag | Built from | Use it for |
-|-----|-----------|-----------|
-| `latest` | the newest stable release | Normal self-hosting. Prereleases do not advance it, so it stays on the prior stable until the next stable is cut. |
-| `0.3` | the newest `v0.3.x` release | Staying on the current minor line and taking its patches automatically. |
-| `0.2` | the newest `v0.2.x` release | Staying one minor behind on purpose, or pinning before an upgrade you don't trust. Note: once a bad release has run, there is no downgrade path (its worker already applied migrations) - recover from a backup instead. |
-| `0.3.0` | `v0.3.0` | Pinning to an exact release - to pin before upgrading, or to roll back a release that has not run yet (there is no downgrade path after one has). |
-| `main` | every push to `main` | Early access to work that has not been released yet. Expect breakage; run it on a throwaway stack, not your only one. |
-| `<short-sha>` | any push to `main` or a release tag | Pinning to an exact build. |
-
-Tag examples show the current stable minor. The GHCR package pages are authoritative if they lag.
-
-Set `HLM_IMAGE_TAG` in your `.env` to move the whole stack at once. Each version has its own compose file, so download the matching one too: in the command from step 1 of the Quick Start, replace the version with `main` or with the release, such as `v0.2.4`. For a tag such as `0.3`, use the newest `v0.3.x` on the [releases page](https://github.com/jaredglaser/homelab-manager/releases).
+Set the version of the app with this line in `.env`:
 
 ```env
-HLM_IMAGE_TAG=main
+HLM_IMAGE_TAG=0.4
 ```
 
-Mixing tags across images is not tested, and one mismatch in particular breaks the dashboard: only the `worker` applies database migrations, so a `web:main` running against a `worker:latest` that has not applied a newer schema fails every write it attempts. Use the one variable rather than editing image lines.
+With `0.4` you get every fix for 0.4, but never 0.5 by surprise.
 
-The `web` image knows which release it was built from, so the Add Host wizard on a `v0.N.x` dashboard generates an agent stack pinned to `ghcr.io/jaredglaser/homelab-manager-agent:0.N` - the same minor line as the dashboard. The agent takes patches but never crosses into the next minor, where the agent protocol is allowed to change. A `main` dashboard pins new agents to `main`. Hosts you enrolled before a tag change keep whatever tag their own `.env` pins.
+| Tag | What you get |
+|-----|-----------|
+| `0.4` | The newest 0.4 release |
+| `0.4.0` | Exactly this release |
+| `latest` | The newest release. This is the default if you don't set `HLM_IMAGE_TAG`. |
+| `main` | Work that is not released yet. Expect things to break, and use it only for a test installation. |
 
-Each agent reports the image it is running, so the **Hosts** page, under **Docker hosts**, shows every host's tag next to its version and flags the ones that do not match the dashboard. The notice names the tag the dashboard expects. To move a flagged host, set `AGENT_IMAGE` in the `.env` on that host to that tag:
+To change the version, follow [Updating Homelab Manager](updating/README.md). Once a newer version has started, you can only go back with a backup.
+
+Each agent has its own version, in the `.env` on its host:
 
 ```env
-AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as your dashboard
+AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.4
 ```
 
-Then run `docker compose up -d` in the agent stack directory.
-
-A host shows no tag until it has completed one health check against an agent new enough to report one. An agent works this out from the `AGENT_IMAGE` environment variable the generated compose passes it, falling back to inspecting its own container over the Docker socket.
-
-Hosts enrolled before this existed have no `AGENT_IMAGE` line in their compose file. They recover on their own through the self-inspection fallback.
+Use the same version as for the app. The **Hosts** page shows which agents run a different version.
 
 ---
 
