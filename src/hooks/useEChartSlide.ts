@@ -29,7 +29,12 @@ function followRestingPointer(instance: ECharts): () => void {
   let pointer: { x: number; y: number } | null = null;
   let drawnAxisPx: number | null = null;
   const zr = instance.getZr();
-  zr.on('mousemove', (event) => { pointer = { x: event.offsetX, y: event.offsetY }; });
+  zr.on('mousemove', ({ event }) => {
+    if (!(event instanceof MouseEvent)) return;
+    // The event's own offset counts from the canvas, which the slide has moved. The container stands still.
+    const container = instance.getDom().getBoundingClientRect();
+    pointer = { x: event.clientX - container.left, y: event.clientY - container.top };
+  });
   zr.on('globalout', () => { pointer = null; });
   return () => {
     // Moving the marker line renders the chart too. Only a moved time axis needs another look, or this would never end.

@@ -7,6 +7,8 @@ import { SLIDE_OVERSCAN_PX, useEChartSlide } from '../useEChartSlide';
 const START = 1700000000000;
 const WIDTH = 612;
 const GRID_RIGHT = 12;
+const LEFT = 40;
+const TOP = 300;
 const SPAN_MS = 60_000;
 
 /** A chart whose time axis ends at `drawnAt` at its right edge, 10 px for each second. */
@@ -17,19 +19,24 @@ function makeChart() {
   const upperCanvas = document.createElement('canvas');
   upperCanvas.dataset.zrDomId = 'zr_1.0';
   dom.append(canvas, upperCanvas);
+  dom.getBoundingClientRect = () => new DOMRect(LEFT, TOP, WIDTH, 200);
   let drawnAt = START;
   let onRendered = () => {};
   let disposed = false;
   const setOption = mock(() => {});
   const dispatchAction = mock(() => {});
-  const pointerHandlers: Record<string, (event: { offsetX: number; offsetY: number }) => void> = {};
+  const pointerHandlers: Record<string, (event: { offsetX: number; event: MouseEvent }) => void> = {};
   return {
     canvas,
     upperCanvas,
     setOption,
     dispatchAction,
-    pointerTo: (offsetX: number, offsetY: number) => { pointerHandlers.mousemove({ offsetX, offsetY }); },
-    pointerOut: () => { pointerHandlers.globalout({ offsetX: 0, offsetY: 0 }); },
+    /** Puts the pointer on a place in the chart's container. As in a browser, `offsetX` counts from the shifted canvas. */
+    pointerTo: (x: number, y: number) => {
+      const shiftPx = Number(/-?[\d.]+/.exec(canvas.style.transform)?.[0] ?? 0);
+      pointerHandlers.mousemove({ offsetX: x - shiftPx, event: new MouseEvent('mousemove', { clientX: LEFT + x, clientY: TOP + y }) });
+    },
+    pointerOut: () => { pointerHandlers.globalout({ offsetX: 0, event: new MouseEvent('mouseout') }); },
     dispose: () => { disposed = true; },
     redraw: (at: number) => { drawnAt = at; onRendered(); },
     instance: {
@@ -143,6 +150,15 @@ describe('useEChartSlide', () => {
     redraw(START + 1000);
     redraw(START + 2000);
     expect(dispatchAction).toHaveBeenCalledTimes(2);
+    expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'updateAxisPointer', x: 200, y: 50 });
+  });
+
+  it('keeps the place of a pointer that came to rest while the canvas was shifted', () => {
+    const { canvas, at, redraw, pointerTo, dispatchAction } = setup();
+    at(1000);
+    expect(canvas.style.transform).not.toBe('');
+    pointerTo(200, 50);
+    redraw(START + 2000);
     expect(dispatchAction).toHaveBeenLastCalledWith({ type: 'updateAxisPointer', x: 200, y: 50 });
   });
 
