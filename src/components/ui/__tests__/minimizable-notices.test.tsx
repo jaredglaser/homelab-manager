@@ -8,8 +8,8 @@ const old: Notice = { problem: 'old', severity: 'info', title: 'The disk is old.
 
 const page = (place: string, ...notices: Notice[]) => pageWith(place, notices);
 
-const pageWith = (place: string, notices: Notice[] | undefined) => (
-  <MinimizableNotices place={place} notices={notices}>
+const pageWith = (place: string, notices: Notice[] | undefined, undecided?: string[]) => (
+  <MinimizableNotices place={place} notices={notices} undecided={undecided}>
     <NoticeToggle />
     <NoticePanel />
   </MinimizableNotices>
@@ -64,6 +64,19 @@ describe('MinimizableNotices', () => {
     rerender(page('back'));
     rerender(page('back', full));
     expect(shown()).toEqual([full.title]);
+  });
+
+  it('keeps an undecided problem minimized, also when the others are minimized meanwhile, until it is decided', () => {
+    const { rerender } = render(page('undecided', full, old));
+    minimize();
+    rerender(pageWith('undecided', [old, broken], ['fu']));
+    minimize();
+    rerender(page('undecided', full, old, broken));
+    expect(shown()).toEqual([]);
+    rerender(pageWith('undecided', [old], ['fu']));
+    rerender(page('undecided', old));
+    rerender(page('undecided', full, old));
+    expect(shown()).toEqual([full.title, old.title]);
   });
 
   it('keeps what another tab minimized while this one has not seen the problem yet', () => {

@@ -1,17 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Notice } from '@/components/ui/minimizable-notices';
 import { latestSampleRows } from '@/lib/utils/zfs-hierarchy-builder';
 import { compareZfsStates, poolProblemMessage, zfsDeviceState } from '@/lib/zfs/device-state';
 import type { ZFSStatsRow } from '@/types/zfs';
 
 /**
- * One notice for each pool that is not online, the worst first. Undefined while the page can't tell yet.
- * Without the pools of every host, a minimized problem would count as solved and open again once its pool loads.
+ * One notice for each pool that is not online, the worst first.
+ * `undecided` covers the pools of each host in the list without a row on screen, such as one whose last data still loads, and all pools until the list is there.
  */
-export function useZfsPoolNotices(latestByEntity: Map<string, ZFSStatsRow>, isLoading: boolean): Notice[] | undefined {
-  const [hasLoaded, setHasLoaded] = useState(false);
-  if (!hasLoaded && !isLoading) setHasLoaded(true);
-
+export function useZfsPoolNotices(latestByEntity: Map<string, ZFSStatsRow>, nodes: readonly { name: string }[] | undefined): { notices: Notice[]; undecided: string[] } {
   const notices = useMemo(
     () =>
       latestSampleRows(latestByEntity.values())
@@ -29,5 +26,10 @@ export function useZfsPoolNotices(latestByEntity: Map<string, ZFSStatsRow>, isLo
         })),
     [latestByEntity],
   );
-  return hasLoaded && latestByEntity.size > 0 ? notices : undefined;
+  const undecided = useMemo(() => {
+    if (!nodes) return [''];
+    const hostsWithRows = new Set([...latestByEntity.values()].map((row) => row.host));
+    return nodes.filter(({ name }) => !hostsWithRows.has(name)).map(({ name }) => `${name}/`);
+  }, [latestByEntity, nodes]);
+  return { notices, undecided };
 }

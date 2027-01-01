@@ -25,7 +25,7 @@ function row(host: string, entity: string, state: string | null, overrides: Part
 }
 
 const byEntity = (...rows: ZFSStatsRow[]) => new Map(rows.map((r) => [`${r.host}/${r.entity}`, r]));
-const noticesFor = (...rows: ZFSStatsRow[]) => renderHook(() => useZfsPoolNotices(byEntity(...rows), false)).result.current;
+const noticesFor = (...rows: ZFSStatsRow[]) => renderHook(() => useZfsPoolNotices(byEntity(...rows), [])).result.current.notices;
 const title = (pool: string, host: string, state: string) => poolProblemMessage(pool, host, zfsDeviceState(state)!)!;
 
 describe('useZfsPoolNotices', () => {
@@ -54,15 +54,10 @@ describe('useZfsPoolNotices', () => {
     expect(noticesFor(row('pve1', 'tank', 'DEGRADED'), row('pve1', 'rpool', 'ONLINE', { time: 2000 }))).toEqual([]);
   });
 
-  it('can\'t tell before the page has loaded or without any pool, and stays once it has loaded', () => {
-    const rows = byEntity(row('pve1', 'tank', 'DEGRADED'));
-    const { result, rerender } = renderHook(({ shown, isLoading }) => useZfsPoolNotices(shown, isLoading), { initialProps: { shown: rows, isLoading: true } });
-    expect(result.current).toBeUndefined();
-    rerender({ shown: rows, isLoading: false });
-    expect(result.current).toHaveLength(1);
-    rerender({ shown: rows, isLoading: true });
-    expect(result.current).toHaveLength(1);
-    rerender({ shown: new Map(), isLoading: false });
-    expect(result.current).toBeUndefined();
+  it('can\'t tell about a listed host without a row, or about any host before the list is there', () => {
+    const undecided = (nodes: { name: string }[] | undefined) =>
+      renderHook(() => useZfsPoolNotices(byEntity(row('pve1', 'tank', 'ONLINE')), nodes)).result.current.undecided;
+    expect(undecided([{ name: 'pve1' }, { name: 'pve2' }])).toEqual(['pve2/']);
+    expect(undecided(undefined)).toEqual(['']);
   });
 });

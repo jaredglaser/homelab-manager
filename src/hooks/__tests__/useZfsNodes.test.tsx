@@ -219,11 +219,11 @@ describe('useZfsLastSamples', () => {
     answer('pve3', 5)
     answer('pve1', 7)
     answer('pve5', 8)
-    await waitFor(() => expect(result.current.rows.map((row) => row.host)).toEqual(['pve3', 'pve1', 'pve5']))
+    await waitFor(() => expect(result.current.map((row) => row.host)).toEqual(['pve3', 'pve1', 'pve5']))
     expect(calls).toEqual([['pve3', 5], ['pve1', 7], ['pve5', 8]])
 
     rerender({ list: [at('ok', 'pve1', 9), at('ok', 'pve3', 9), at('ok', 'pve5', 9)] })
-    expect(result.current.rows).toEqual([])
+    expect(result.current).toEqual([])
     expect(calls).toHaveLength(3)
   })
 
@@ -232,12 +232,12 @@ describe('useZfsLastSamples', () => {
     const { wrapper, fetchLastSample, answer } = lastSampleHarness()
     const { result, rerender } = renderHook(({ list }) => useZfsLastSamples(list, fetchLastSample), { wrapper, initialProps: { list: [at('unreachable', 'pve1', 5)] } })
     answer('pve1', 5)
-    await waitFor(() => expect(result.current.rows.map((row) => row.host)).toEqual(['pve1']))
+    await waitFor(() => expect(result.current.map((row) => row.host)).toEqual(['pve1']))
 
     rerender({ list: [at('unreachable', 'pve1', 5), at('timeout', 'pve3', 7)] })
-    expect(result.current.rows.map((row) => row.host)).toEqual(['pve1'])
+    expect(result.current.map((row) => row.host)).toEqual(['pve1'])
     answer('pve3', 7)
-    await waitFor(() => expect(result.current.rows.map((row) => row.host)).toEqual(['pve1', 'pve3']))
+    await waitFor(() => expect(result.current.map((row) => row.host)).toEqual(['pve1', 'pve3']))
   })
 
   it('shows the new sample when a node fails, recovers and fails again', async () => {
@@ -245,11 +245,11 @@ describe('useZfsLastSamples', () => {
     const { wrapper, calls, fetchLastSample, answer } = lastSampleHarness()
     const { result, rerender } = renderHook(({ list }) => useZfsLastSamples(list, fetchLastSample), { wrapper, initialProps: { list: [at('unreachable', 'pve1', 5)] } })
     answer('pve1', 5)
-    await waitFor(() => expect(result.current.rows.map((row) => row.time)).toEqual([5]))
+    await waitFor(() => expect(result.current.map((row) => row.time)).toEqual([5]))
     rerender({ list: [at('ok', 'pve1', 60)] })
     rerender({ list: [at('unreachable', 'pve1', 60)] })
     answer('pve1', 60)
-    await waitFor(() => expect(result.current.rows.map((row) => row.time)).toEqual([60]))
+    await waitFor(() => expect(result.current.map((row) => row.time)).toEqual([60]))
     expect(calls).toEqual([['pve1', 5], ['pve1', 60]])
   })
 
@@ -267,10 +267,10 @@ describe('useZfsLastSamples', () => {
     const list = [at('unreachable', 'pve1', 5)]
     const first = renderHook(() => useZfsLastSamples(list, fetchLastSample), { wrapper })
     answer('pve1', 5)
-    await waitFor(() => expect(first.result.current.rows).toHaveLength(1))
+    await waitFor(() => expect(first.result.current).toHaveLength(1))
     first.unmount()
     const second = renderHook(() => useZfsLastSamples(list, fetchLastSample), { wrapper })
-    expect(second.result.current.rows).toHaveLength(1)
+    expect(second.result.current).toHaveLength(1)
     expect(calls).toHaveLength(1)
   })
 
@@ -288,7 +288,7 @@ describe('useZfsLastSamples', () => {
         return Promise.resolve([sampleRow(host, 'tank', 'pool', lastAt)])
       }
       const { result } = renderHook(() => useZfsLastSamples([at('unreachable', 'pve1', 5)], fetchLastSample), { wrapper })
-      await waitFor(() => expect(result.current.rows).toHaveLength(1))
+      await waitFor(() => expect(result.current).toHaveLength(1))
       act(() => {
         jest.advanceTimersByTime(LAST_SAMPLE_RETRY_MS * 4)
       })
@@ -306,7 +306,7 @@ describe('useZfsLastSamples', () => {
       }
       const { result } = renderHook(() => useZfsLastSamples([at('unreachable', 'pve1', 5)], fetchLastSample), { wrapper })
       await waitFor(() => expect(client.getQueryState(['zfs-last-sample', 'pve1', 5, 'unreachable'])?.status).toBe('error'))
-      expect(result.current.rows).toEqual([])
+      expect(result.current).toEqual([])
       act(() => {
         jest.advanceTimersByTime(LAST_SAMPLE_RETRY_MS - 1000)
       })
@@ -315,7 +315,7 @@ describe('useZfsLastSamples', () => {
         jest.advanceTimersByTime(2000)
       })
       expect(attempts).toBe(2)
-      await waitFor(() => expect(result.current.rows).toHaveLength(1))
+      await waitFor(() => expect(result.current).toHaveLength(1))
     })
   })
 })

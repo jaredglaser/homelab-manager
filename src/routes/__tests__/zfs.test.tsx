@@ -186,11 +186,32 @@ describe('ZFS page, pool states', () => {
     const answer = Promise.withResolvers<ZFSStatsRow[]>();
     lastSample = answer.promise;
     renderPage();
-    await screen.findByText('pve2');
-    expect(screen.queryByRole('button', { name: /^(Faulted|Degraded)\./ })).toBeNull();
+    expect(await screen.findByRole('button', { name: /^Degraded\./ })).toBeTruthy();
     await act(async () => answer.resolve(pve1));
     expect(await screen.findByRole('button', { name: /^Faulted\./ })).toBeTruthy();
     expect(screen.queryByText(problemText('pve1', 'FAULTED'))).toBeNull();
     expect(screen.queryByText(problemText('pve2', 'DEGRADED'))).toBeNull();
+  });
+
+  it('keeps the notice of a host minimized while it sends nothing for longer than the page keeps rows', async () => {
+    nodes = [node({ id: 1, name: 'pve1' }), node({ id: 2, name: 'pve2' })];
+    const pve1 = { ...poolRow('pve1'), state: 'DEGRADED' };
+    const pve2 = { ...poolRow('pve2'), state: 'DEGRADED' };
+    history = [pve1, pve2];
+    const firstVisit = renderPage();
+    await screen.findByText(problemText('pve1', 'DEGRADED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    firstVisit.unmount();
+
+    for (const sending of [[pve2], [pve1, pve2]]) {
+      queryClient.clear();
+      history = sending;
+      const visit = renderPage();
+      expect(await screen.findByRole('button', { name: /^Degraded\./ })).toBeTruthy();
+      expect((await screen.findByText('hosts')).parentElement?.textContent).toBe(`${sending.length} hosts`);
+      expect(screen.queryByText(problemText('pve1', 'DEGRADED'))).toBeNull();
+      expect(screen.queryByText(problemText('pve2', 'DEGRADED'))).toBeNull();
+      visit.unmount();
+    }
   });
 });

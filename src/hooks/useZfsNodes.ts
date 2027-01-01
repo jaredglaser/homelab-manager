@@ -70,18 +70,12 @@ export type ZfsLastSampleFetcher = (host: string, at: number) => Promise<ZFSStat
 
 export const LAST_SAMPLE_RETRY_MS = 30_000
 
-export interface ZfsLastSamples {
-  rows: ZFSStatsRow[]
-  /** True until every sample has arrived or failed. */
-  isLoading: boolean
-}
-
-function combineLastSamples(results: { data?: ZFSStatsRow[]; isPending: boolean }[]): ZfsLastSamples {
-  return { rows: results.flatMap((result) => result.data ?? NO_ROWS), isLoading: results.some((result) => result.isPending) }
+function combineLastSamples(results: { data?: ZFSStatsRow[] }[]): ZFSStatsRow[] {
+  return results.flatMap((result) => result.data ?? NO_ROWS)
 }
 
 /** The last successful sample of each node whose notice says "Showing the last data", one query per node and failure. */
-export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, fetchLastSample: ZfsLastSampleFetcher): ZfsLastSamples {
+export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, fetchLastSample: ZfsLastSampleFetcher): ZFSStatsRow[] {
   const held = useMemo(() => (nodes ?? []).filter(showsLastData), [nodes])
   return useQueries({
     queries: held.map((node) => ({

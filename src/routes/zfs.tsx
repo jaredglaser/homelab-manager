@@ -27,13 +27,13 @@ function ZFSPageContent() {
 
   const preloadFn = useCallback(preloadZFSStats, [])
 
-  const { data: initialData, isPending: isHistoryPending } = useQuery({
+  const { data: initialData } = useQuery({
     queryKey: ZFS_PRELOAD_KEY,
     queryFn: preloadZFSStats,
     staleTime: PRELOAD_STALE_TIME,
   })
 
-  const { data: nodes, isPending: areNodesPending } = useZfsNodes()
+  const { data: nodes } = useZfsNodes()
 
   const stream = useTimeSeriesStream({
     channel: zfsStatsChannel,
@@ -48,16 +48,16 @@ function ZFSPageContent() {
   })
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
-  const shown = useShownZfsStats(live.latestByEntity, lastSamples.rows, nodes)
+  const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
   const nodeNotices = useZfsNodeNotices(shown.latestByEntity)
-  const poolNotices = useZfsPoolNotices(shown.latestByEntity, isHistoryPending || areNodesPending || lastSamples.isLoading)
+  const poolNotices = useZfsPoolNotices(shown.latestByEntity, nodes)
 
   // A node without a pool on screen counts only once it has worked: the others have a notice of their own.
   const expectsData = shown.latestByEntity.size > 0 || (nodes ?? []).some((node) => node.state === 'ok')
   const hasPools = shown.heldPools.length > 0 || live.rows.some((row) => row.entity_type === 'pool')
 
   return (
-    <MinimizableNotices place="zfs" notices={poolNotices}>
+    <MinimizableNotices place="zfs" {...poolNotices}>
       <div className="flex flex-col flex-1 min-h-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         <PageStatusBar
           left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />}
