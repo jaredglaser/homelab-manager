@@ -122,7 +122,7 @@ describe('generateAgentStackCompose', () => {
     expect(parsed.services.agent.depends_on['socket-proxy']).toEqual({ condition: 'service_started' });
     expect(parsed).toMatchObject({
       services: {
-        'socket-proxy': { environment: { TIMEOUT_CLIENT: 0, TIMEOUT_SERVER: 0 }, logging: { driver: 'local' } },
+        'socket-proxy': { environment: { ALLOW_ARCHIVE: 1, TIMEOUT_CLIENT: 0, TIMEOUT_SERVER: 0 }, logging: { driver: 'local' } },
       },
     });
 

@@ -442,11 +442,12 @@ Homelab Manager doesn't build images. It deploys a service with `build:` only if
 
 ### Socket proxy settings on older hosts
 
-Hosts added before 0.4.1 are missing settings for the socket proxy. Without them, a terminal nobody types in closes after 10 minutes, and the proxy's log grows by about 2.4 MB a day. Add the marked lines to `socket-proxy` in the agent's `docker-compose.yml`, then run `docker compose up -d --force-recreate`:
+For hosts added before 0.4.1, add the marked lines to the agent's `docker-compose.yml`, then run `docker compose up -d --force-recreate`:
 
 ```yaml
   socket-proxy:
     environment:
+      ALLOW_ARCHIVE: 1 # add
       TIMEOUT_CLIENT: 0 # add
       TIMEOUT_SERVER: 0 # add
     logging: # add
