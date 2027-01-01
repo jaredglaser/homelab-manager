@@ -142,7 +142,7 @@ function StatusStrip({
       <StatusItem label="ID" value={shortId} />
 
       <div className="w-full lg:w-auto lg:ml-auto flex items-center gap-1">
-        <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+        <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
         <div className="w-px h-4 mx-1 shrink-0 bg-border" />
 
