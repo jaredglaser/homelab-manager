@@ -39,6 +39,8 @@ interface Layer {
   /** What this try reported. Null before its first number, which also counts what an earlier try got. */
   reported: number | null;
   done: boolean;
+  /** Stays true when another try names the layer as not done for a moment, before it finds the layer on the disk. */
+  wasDone: boolean;
   unpacking: boolean;
   downloading: boolean;
 }
@@ -118,6 +120,7 @@ export class RunProgress implements ProgressWatcher {
       bytes: before?.bytes ?? 0,
       reported: before?.reported ?? null,
       done,
+      wasDone: done || (before?.wasDone ?? false),
       unpacking,
       downloading,
     };
@@ -127,7 +130,7 @@ export class RunProgress implements ProgressWatcher {
       layer.reported = event.current;
     } else if (done) {
       // The first report of a try can name a layer that an earlier try finished.
-      if (unpacking || (before !== undefined && !before.done)) image.movedAt = this.now();
+      if (unpacking || (before !== undefined && !before.wasDone)) image.movedAt = this.now();
       layer.bytes = layer.size;
     }
     image.layers.set(event.id, layer);

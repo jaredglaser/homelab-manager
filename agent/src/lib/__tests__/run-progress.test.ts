@@ -82,13 +82,16 @@ describe('how long a download stands still', () => {
   test('goes on over a restart that gets the same data again, and ends with new data', () => {
     const { layer, image, wait, newTry, images } = start();
     image('big:1', 'Pulling');
+    layer('big:1', 'base', 'Already exists');
     layer('big:1', 'a', 'Downloading', 5 * MB, 9 * MB);
     layer('big:1', 'a', 'Downloading', 6 * MB, 9 * MB);
     wait(120_000);
     layer('big:1', 'a', 'Downloading', 6 * MB, 9 * MB);
     newTry();
     image('big:1', 'Pulling');
+    layer('big:1', 'base', 'Pulling fs layer');
     layer('big:1', 'a', 'Pulling fs layer');
+    layer('big:1', 'base', 'Already exists');
     expect(images()[0]).toMatchObject({ bytes: 6 * MB, totalBytes: 9 * MB });
     layer('big:1', 'a', 'Downloading', 6 * MB, 9 * MB);
     wait(60_000);
