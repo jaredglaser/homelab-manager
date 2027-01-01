@@ -11,6 +11,7 @@ interface MockTerminalShape {
   onData: ReturnType<typeof mock>;
   onResize: ReturnType<typeof mock>;
   onLineFeed: ReturnType<typeof mock>;
+  onWriteParsed: ReturnType<typeof mock>;
   resize: ReturnType<typeof mock>;
   cols: number;
   rows: number;
@@ -29,6 +30,7 @@ mock.module('@xterm/xterm', () => ({
       onData = mock(() => ({ dispose: mock(() => {}) }));
       onResize = mock(() => ({ dispose: mock(() => {}) }));
       onLineFeed = mock(() => ({ dispose: mock(() => {}) }));
+      onWriteParsed = mock(() => ({ dispose: mock(() => {}) }));
       resize = mock(() => {});
       cols = 80;
       rows = 24;
@@ -144,6 +146,15 @@ describe('ContainerTerminal', () => {
     expect(screen.getByText('Container stopped')).toBeTruthy();
     // error overlay is gated on !frozen, so it must not appear
     expect(screen.queryByText('test error')).toBeNull();
+  });
+
+  it.each([[false], [true]])('has one scrollbar with wordWrap=%p', (wordWrap) => {
+    mockUseContainerTerminal.mockReturnValue({ ...defaultHookReturn, error: new Error('Connection refused') });
+    const { container } = render(
+      <ContainerTerminal containerId="abc123" host="server1" shell="bash" frozen={false} wordWrap={wordWrap} />,
+    );
+    expect(screen.queryAllByTestId('terminal-scrollbar')).toHaveLength(wordWrap ? 0 : 1);
+    expect(container.querySelectorAll('.xterm-own-scrollbar-hidden')).toHaveLength(wordWrap ? 0 : 1);
   });
 
   it('calls onShellResolved with the resolved shell name', async () => {

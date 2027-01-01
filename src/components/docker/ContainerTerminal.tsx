@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TerminalScrollbar } from '@/components/docker/TerminalScrollbar';
 import { TerminalTouchScroll } from '@/components/docker/TerminalTouchScroll';
 import { useKeyboardAttribute } from '@/hooks/useKeyboardAttribute';
 import { useXtermSetup } from '@/hooks/useXtermSetup';
@@ -78,9 +79,10 @@ export default memo(function ContainerTerminal({
         <TerminalTouchScroll terminal={terminal}>
           <div
             ref={containerRef}
-            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
+            className={`absolute inset-0 box-content p-2 transition-opacity duration-300 ${!wordWrap ? 'xterm-own-scrollbar-hidden overflow-x-auto overflow-y-hidden' : ''} ${showSkeleton ? 'opacity-0' : 'opacity-100'}`}
           />
         </TerminalTouchScroll>
+        {!wordWrap && !showSkeleton && <TerminalScrollbar terminal={terminal} />}
       </div>
       {showSkeleton && (
         <div className="absolute inset-0 px-3 pb-3 flex flex-col gap-1 pt-2">

@@ -167,6 +167,7 @@ describe('useXtermSetup', () => {
       rows: 24,
       resize,
       onLineFeed: () => ({ dispose: () => {} }),
+      onWriteParsed: () => ({ dispose: () => {} }),
       buffer: { active: { length: 1, getLine: () => ({ isWrapped: false, translateToString: () => '$ ' }) } },
     });
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { FitAddon as FitAddonType } from '@xterm/addon-fit';
-import type { Terminal as TerminalType, ITerminalOptions } from '@xterm/xterm';
+import type { IBufferLine, IDisposable, Terminal as TerminalType, ITerminalOptions } from '@xterm/xterm';
 import { getCssVar } from '@/lib/charts/css-vars';
 import { RESIZE_DEBOUNCE_MS } from '@/lib/constants/ui-timing';
 
@@ -11,15 +11,44 @@ import { RESIZE_DEBOUNCE_MS } from '@/lib/constants/ui-timing';
 const NO_WRAP_COLS = 500;
 // Padding beyond the longest line so the cursor/last char isn't flush against the edge.
 const NO_WRAP_PADDING = 10;
+// xterm gives every line in the scrollback the full width. At 5000 columns, 2000 lines take about 250 MB,
+// and one line of 200,000 characters would make the browser run out of memory. Longer lines wrap at this width.
+export const MAX_NO_WRAP_COLS = 5000;
+
+const withPadding = (textCols: number) => Math.min(textCols + NO_WRAP_PADDING, MAX_NO_WRAP_COLS);
+
+/** How many columns the text of a row takes. An emoji or a Chinese character takes two. */
+function getTextCols(line: IBufferLine): number {
+  const text = line.translateToString(true);
+  if (/^[\x20-\xff]*$/.test(text)) return text.length;
+  let cols = Math.min(line.length, text.length * 2);
+  while (cols > 0) {
+    const cell = line.getCell(cols - 1);
+    if (cell?.getChars() || cell?.getWidth() === 0) break;
+    cols--;
+  }
+  return cols;
+}
+
+function getLineStart({ buffer }: TerminalType, row: number): number {
+  let start = row;
+  while (start > 0 && buffer.active.getLine(start)?.isWrapped) start--;
+  return start;
+}
 
 function getBufferMaxWidth(term: TerminalType): number {
   const buffer = term.buffer.active;
+  const cursorRow = buffer.baseY + buffer.cursorY;
+  const cursorLineStart = getLineStart(term, cursorRow);
   let max = 0;
   let currentLen = 0;
   for (let i = 0; i < buffer.length; i++) {
     const line = buffer.getLine(i);
     if (!line) continue;
-    const segLen = line.translateToString(true).length;
+    // xterm never joins the rows of the line with the cursor. If the width changes anyway,
+    // that line gets gaps in its text once it is complete.
+    if (cursorLineStart < cursorRow && i >= cursorLineStart && i <= cursorRow) continue;
+    const segLen = getTextCols(line);
     // isWrapped=true means this segment continues the previous logical line.
     // Accumulate wrapped segments; reset on the start of each new logical line.
     currentLen = line.isWrapped ? currentLen + segLen : segLen;
@@ -38,20 +67,14 @@ function getNoWrapCols(term: TerminalType, hasShell: boolean): number {
     const cols = Math.max(term.cols, NO_WRAP_COLS);
     // vim and less use the alternate buffer and wrap long lines themselves, which says nothing about the width they need.
     if (term.buffer.active.type === 'alternate') return cols;
-    return contentWidth > cols ? contentWidth + NO_WRAP_PADDING : cols;
+    return contentWidth > cols ? Math.max(cols, withPadding(contentWidth)) : cols;
   }
-  return contentWidth > 0 ? contentWidth + NO_WRAP_PADDING : NO_WRAP_COLS;
+  return contentWidth > 0 ? withPadding(contentWidth) : NO_WRAP_COLS;
 }
 
 type Fitter = Pick<FitAddonType, 'fit' | 'proposeDimensions'>;
 
-function getLineStart({ buffer }: TerminalType, row: number): number {
-  let start = row;
-  while (start > 0 && buffer.active.getLine(start)?.isWrapped) start--;
-  return start;
-}
-
-export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean, hasShell: boolean): void {
+function resizeKeepingPlace(term: TerminalType, resize: () => void): void {
   const { viewportY, baseY, cursorY } = term.buffer.active;
   const { cols } = term;
   const cursorRow = baseY + cursorY;
@@ -60,12 +83,7 @@ export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: 
   const mark = (row: number) => (viewportY < baseY ? term.registerMarker(row - cursorRow) : undefined);
   const rowMarker = mark(viewportY);
   const lineMarker = mark(lineStart);
-  if (wordWrap) {
-    fitAddon.fit();
-  } else {
-    const rows = fitAddon.proposeDimensions()?.rows;
-    if (rows) term.resize(getNoWrapCols(term, hasShell), rows);
-  }
+  resize();
   // xterm rewraps a line when the width changes, except the one with the cursor, and only its first row keeps its text.
   const rewrapped = term.cols !== cols && !holdsCursor;
   const marker = rewrapped ? lineMarker : rowMarker;
@@ -78,6 +96,47 @@ export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: 
   lineMarker?.dispose();
 }
 
+export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean, hasShell: boolean): void {
+  resizeKeepingPlace(term, () => {
+    if (wordWrap) {
+      fitAddon.fit();
+      return;
+    }
+    const rows = fitAddon.proposeDimensions()?.rows;
+    if (rows) term.resize(getNoWrapCols(term, hasShell), rows);
+  });
+}
+
+/** Widens the terminal when a line arrives that is longer than it is wide, which makes xterm join the rows of that line. */
+export function widenForLongLines(term: TerminalType): IDisposable {
+  let needed = 0;
+  const lineFeed = term.onLineFeed(() => {
+    const buffer = term.buffer.active;
+    // vim and less use the alternate buffer and wrap long lines themselves.
+    if (buffer.type === 'alternate') return;
+    const lastRow = buffer.baseY + buffer.cursorY - 1;
+    if (!buffer.getLine(lastRow)?.isWrapped) return;
+    let width = 0;
+    for (let row = getLineStart(term, lastRow); row <= lastRow; row++) {
+      const line = buffer.getLine(row);
+      if (line) width += getTextCols(line);
+    }
+    needed = Math.max(needed, withPadding(width));
+  });
+  // A resize inside onLineFeed would run in the middle of a write. Here the write is done and not yet painted.
+  const writeParsed = term.onWriteParsed(() => {
+    const cols = needed;
+    needed = 0;
+    if (cols > term.cols) resizeKeepingPlace(term, () => term.resize(cols, term.rows));
+  });
+  return {
+    dispose: () => {
+      lineFeed.dispose();
+      writeParsed.dispose();
+    },
+  };
+}
+
 interface UseXtermSetupResult {
   containerRef: RefObject<HTMLDivElement | null>;
   terminal: TerminalType | null;
@@ -85,8 +144,8 @@ interface UseXtermSetupResult {
   error: Error | null;
   /**
    * Toggle word wrap. When disabled, cols is sized to the widest line in the
-   * buffer (expanding dynamically as new lines arrive), and with a shell it is
-   * never less than `NO_WRAP_COLS`. The parent container
+   * buffer (expanding as new lines arrive, up to `MAX_NO_WRAP_COLS`), and with a
+   * shell it is never less than `NO_WRAP_COLS`. The parent container
    * must set `overflow-x: auto; overflow-y: hidden` to provide horizontal
    * scroll (xterm has no native horizontal scroll widget). When enabled,
    * FitAddon refits to the container width. Safe to call before the terminal
@@ -106,8 +165,7 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
   const wordWrapEnabledRef = useRef(true);
   const hasShellRef = useRef(!options.disableStdin);
   const fitErrorLoggedRef = useRef(false);
-  // Disposable for the onLineFeed listener used to expand cols in no-wrap mode.
-  const lineFeedDisposableRef = useRef<{ dispose(): void } | null>(null);
+  const longLinesRef = useRef<IDisposable | null>(null);
 
   const fitNow = useCallback(() => {
     const term = terminalRef.current;
@@ -176,8 +234,8 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     return () => {
       disposed = true;
       fitAddonRef.current = null;
-      lineFeedDisposableRef.current?.dispose();
-      lineFeedDisposableRef.current = null;
+      longLinesRef.current?.dispose();
+      longLinesRef.current = null;
       terminalRef.current?.dispose();
       terminalRef.current = null;
     };
@@ -226,34 +284,13 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     const term = terminalRef.current;
     if (!term) return;
     if (enabled) {
-      lineFeedDisposableRef.current?.dispose();
-      lineFeedDisposableRef.current = null;
+      longLinesRef.current?.dispose();
+      longLinesRef.current = null;
       try { fitAddonRef.current?.fit(); } catch { /* ignore if not yet visible */ }
     } else {
       term.resize(getNoWrapCols(term, hasShellRef.current), term.rows);
-      // Expand cols as new lines arrive so long lines don't wrap in no-wrap mode.
-      lineFeedDisposableRef.current?.dispose();
-      lineFeedDisposableRef.current = term.onLineFeed(() => {
-        const t = terminalRef.current;
-        if (!t || wordWrapEnabledRef.current) return;
-        const buffer = t.buffer.active;
-        const cursorAbsY = buffer.viewportY + buffer.cursorY;
-        const cursorLine = buffer.getLine(cursorAbsY);
-        if (cursorLine?.isWrapped) {
-          // Soft wrap: a line overflowed current cols. Scan the full buffer to
-          // find the true maximum logical line width (accounting for all isWrapped
-          // segments) and resize once rather than growing incrementally.
-          const maxWidth = getBufferMaxWidth(t);
-          const needed = maxWidth + NO_WRAP_PADDING;
-          if (needed > t.cols) t.resize(needed, t.rows);
-        } else {
-          // Hard line feed (\n): check if the just-completed line needs more room.
-          const prevLine = buffer.getLine(Math.max(0, cursorAbsY - 1));
-          if (!prevLine) return;
-          const width = prevLine.translateToString(true).length + NO_WRAP_PADDING;
-          if (width > t.cols) t.resize(width, t.rows);
-        }
-      });
+      longLinesRef.current?.dispose();
+      longLinesRef.current = widenForLongLines(term);
     }
   }, []);
 

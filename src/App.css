@@ -208,14 +208,9 @@ body {
 }
 
 
-/* Hide xterm's vertical scrollbar inside the log viewer. The DOM renderer
-   draws its own DIV-based scrollbar (.scrollbar.vertical) inside
-   .xterm-scrollable-element, which scrolls horizontally with the rest of
-   the content. We render an overlay scrollbar outside the scroll container
-   instead so it stays pinned to the visible right edge.
-   xterm.css is dynamically imported at runtime; !important guarantees the
-   rule wins regardless of injection order. */
-@utility xterm-log-viewer {
+/* TerminalScrollbar takes the place of xterm's own scrollbar. xterm.css is
+   loaded later at runtime, so only !important is sure to win. */
+@utility xterm-own-scrollbar-hidden {
   & .scrollbar.vertical {
     display: none !important;
   }
