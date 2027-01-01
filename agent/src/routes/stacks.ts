@@ -20,7 +20,6 @@ import {
 import { ComposeProgress } from '../lib/compose-progress';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { downloadImages, logProgress } from '../lib/image-download';
-import type { ComposeService } from '../lib/run-progress';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import type { ComposeAction, ComposeCancelFrame, ComposePhase, ComposeStartFrame } from '../types/protocol';
@@ -500,9 +499,8 @@ async function upPhase(
   const up = async (upOptions: string[]) => {
     const progress = new ComposeProgress(Date.now, () => {
       if (io.cancel.requested) return;
-      const awaited = progress.awaitedContainers().map((container) => io.serviceOf(container));
-      waiting.service = awaited[0]?.name;
-      io.cancel.setState(cancelStateOfUp(progress, awaited, runningBefore !== null));
+      waiting.service = progress.awaitedContainers().map((container) => io.serviceOf(container)?.name)[0];
+      io.cancel.setState(cancelStateOfUp(io, progress, runningBefore));
     });
     const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--remove-orphans', ...upOptions]), undefined, progress);
     logProgress(io, progress);
@@ -520,10 +518,16 @@ async function upPhase(
   return { kind: 'cancelled', waitedFor: waiting.service };
 }
 
-/** While a migration runs, a cancel would start the app that waits for it. An unknown service could be one. */
-function cancelStateOfUp(progress: ComposeProgress, awaited: (ComposeService | undefined)[], knowsWhatRanBefore: boolean): ComposeCancelFrame['state'] {
+/**
+ * A cancel starts the containers that ran before. An app whose migration has not finished must not start yet, so the
+ * cancel is refused. An awaited container of an unknown service could be a migration.
+ */
+function cancelStateOfUp(io: ComposeFlowIO, progress: ComposeProgress, runningBefore: Set<string> | null): ComposeCancelFrame['state'] {
+  const awaited = progress.awaitedContainers().map((container) => io.serviceOf(container));
   if (awaited.some((service) => service?.runsOnce)) return 'must_finish';
-  if (awaited.length > 0 && knowsWhatRanBefore && !awaited.includes(undefined)) return 'possible';
+  if (awaited.length > 0 && !awaited.includes(undefined) && runningBefore !== null) {
+    return io.servicesBehindRunOnce().some((service) => runningBefore.has(service)) ? 'replacing' : 'possible';
+  }
   return progress.replacesContainers ? 'replacing' : 'starting';
 }
 

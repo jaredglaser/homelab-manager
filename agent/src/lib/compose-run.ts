@@ -281,6 +281,7 @@ export interface ComposeFlowIO {
   expect(config: unknown): void;
   /** The service of a container, as far as the output given to `expect` names it. */
   serviceOf(container: string): ComposeService | undefined;
+  servicesBehindRunOnce(): string[];
 }
 
 export type ComposeFlowOutcome =
@@ -310,6 +311,7 @@ export function createBufferedIO(spawn: SpawnFn, context?: string): { io: Compos
     runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
     expect: noop,
     serviceOf: () => undefined,
+    servicesBehindRunOnce: () => [],
   };
   return { io, output: sink };
 }
@@ -390,6 +392,7 @@ export class ComposeRun {
       runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, this.limits, this.where()),
       expect: (config) => this.progress.expect(config),
       serviceOf: (container) => this.progress.serviceOf(container),
+      servicesBehindRunOnce: () => this.progress.servicesBehindRunOnce(),
     };
 
     let outcome: ComposeFlowOutcome | undefined;

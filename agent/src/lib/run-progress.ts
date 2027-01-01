@@ -36,6 +36,8 @@ export interface ComposeService {
   runsOnce: boolean;
 }
 
+const ON = new Set<ComposeContainerProgress['state']>(['running', 'started', 'healthy', 'waiting_healthy', 'waiting_finished']);
+
 interface Layer {
   /** Bytes, 0 while Docker did not say. Docker never names the size of a small layer. */
   size: number;
@@ -161,6 +163,27 @@ export class RunProgress implements ProgressWatcher {
     });
     if (name === undefined) return undefined;
     return { name, runsOnce: Object.values(services).some(({ depends_on }) => depends_on?.[name]?.condition === 'service_completed_successfully') };
+  }
+
+  /**
+   * The services, as `project/service`, that are off now and start only after a container that runs once, such as a
+   * migration, and that container has not finished in this run.
+   */
+  servicesBehindRunOnce(): string[] {
+    const { name: project, services } = this.project;
+    // `services` can lack a dependency, because Compose allows an optional one that is not in the file.
+    const dependencies = new Map(Object.entries(services).map(([service, { depends_on }]) => [service, Object.entries(depends_on ?? {})]));
+    const states = new Map<string, ComposeContainerProgress['state'][]>();
+    for (const [container, { state }] of this.containers) {
+      const service = this.serviceOf(container)?.name;
+      if (service !== undefined) states.set(service, [...(states.get(service) ?? []), state]);
+    }
+    const isOn = (service: string) => states.get(service)?.every((state) => ON.has(state)) ?? false;
+    const hasFinished = (service: string) => states.get(service)?.every((state) => state === 'finished') ?? false;
+    const waitsForRunOnce = (service: string): boolean =>
+      (dependencies.get(service) ?? []).some(([dependency, { condition }]) =>
+        (condition === 'service_completed_successfully' && !hasFinished(dependency)) || waitsForRunOnce(dependency));
+    return Object.keys(services).filter((service) => !isOn(service) && waitsForRunOnce(service)).map((service) => `${project}/${service}`);
   }
 
   snapshot(): Omit<ComposeProgressFrame, 'seq'> {

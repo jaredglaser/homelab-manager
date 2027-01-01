@@ -40,6 +40,7 @@ function start() {
     runQuiet: unused,
     expect: unused,
     serviceOf: unused,
+    servicesBehindRunOnce: unused,
     log: (line, stream = 'stdout') => { log.push(`${stream}: ${line}`); },
     run: (spec, timeoutMs, progress) => {
       expect(timeoutMs).toBeUndefined();

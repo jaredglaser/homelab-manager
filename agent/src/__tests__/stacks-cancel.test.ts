@@ -215,6 +215,20 @@ describe('cancel while the stack starts', () => {
     await run.frames();
   });
 
+  test.each([
+    ['is refused while the migration of a replaced app has not run yet', 'app-app-1 app/app', 'Recreated', 'replacing'],
+    ['is possible while the migration of an app that did not run before has not run yet', '', 'Created', 'possible'],
+    ['is possible while an app that keeps running has its migration ahead', 'app-app-1 app/app', 'Running', 'possible'],
+  ])('%s', async (_what, runningBefore, app, state) => {
+    const docker = fakeDocker({ runningBefore });
+    const run = await start(docker);
+    await reachUp(docker, run);
+    docker.up.write('stderr', item('Container app-app-1', 'Done', app) + DB_WAITS);
+    await run.isNow(state);
+    docker.up.exit(0);
+    await run.frames();
+  });
+
   test('is refused while it waits for a container of an unknown service', async () => {
     const docker = fakeDocker({ config: { name: 'app', services: {} } });
     const run = await start(docker);
