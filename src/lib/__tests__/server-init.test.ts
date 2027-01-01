@@ -21,12 +21,17 @@ await mock.module('@/lib/image-updates/update-refresher', () => ({
   },
 }));
 
+const cleanups: Array<() => void | Promise<void>> = [];
+await mock.module('@/lib/server-shutdown', () => ({
+  onShutdown: (cleanup: () => void | Promise<void>) => void cleanups.push(cleanup),
+}));
+
 describe('initServer', () => {
   let spies: Array<{ mockRestore: () => void }> = [];
   let logged: Mock<typeof console.error>;
   beforeEach(() => {
     logged = spyOn(console, 'error').mockImplementation(() => undefined);
-    spies = [logged, spyOn(console, 'info').mockImplementation(() => undefined), spyOn(process, 'on').mockImplementation(() => process)];
+    spies = [logged, spyOn(console, 'info').mockImplementation(() => undefined)];
   });
   afterEach(() => {
     for (const spy of spies) spy.mockRestore();
@@ -37,5 +42,15 @@ describe('initServer', () => {
     initServer();
     await waitForCondition(() => logged.mock.calls.length > 0 && queries.some((sql) => sql.includes("SET tls_enrollment_state = 'interrupted'")));
     expect(logged.mock.calls).toEqual([['[Server] Agent update recovery failed:', new Error('database went away')]]);
+  });
+
+  it('stops its services at a shutdown', async () => {
+    await import('@/lib/server-init');
+    const { statsPollService } = await import('@/lib/database/subscription-service');
+    const stop = spyOn(statsPollService, 'stop').mockImplementation(() => Promise.resolve());
+    spies.push(stop);
+    expect(cleanups).toHaveLength(1);
+    await cleanups[0]?.();
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });
