@@ -34,12 +34,15 @@ export function pointsWithGaps<Row extends { time: number }>(
   }
 
   return lines.flatMap((line, i) => {
-    const [firstTime] = line[0];
+    const points: ChartPoint[] = line;
     const [lastTime, lastValue] = line[line.length - 1];
-    const points: ChartPoint[] = i === 0 ? line : [[firstTime - step, null], ...line];
     // A line needs two points, so a lone measurement is drawn over the whole step it stands for.
     if (line.length === 1 && Number.isFinite(step)) points.push([lastTime + step, lastValue]);
-    if (i < lines.length - 1) points.push([lastTime + step, null]);
+    // One null per step: the small preview in the range slider reads only every few points and would miss a single null.
+    const nextLine = lines.at(i + 1);
+    if (nextLine) {
+      for (let time = lastTime + step; time < nextLine[0][0]; time += step) points.push([time, null]);
+    }
     return points;
   });
 }
