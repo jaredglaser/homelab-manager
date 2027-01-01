@@ -67,7 +67,9 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
-    const proxmoxStateStore = new ProxmoxStateRepository(timeLimitedPool(db.getPool()));
+    // A read that hangs would hold up every later reconcile.
+    const pool = timeLimitedPool(db.getPool());
+    const proxmoxStateStore = new ProxmoxStateRepository(pool);
 
     console.info('[Worker] Running database migrations...');
     await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
@@ -77,7 +79,7 @@ async function main() {
     await seedDevAgent(db);
 
     // Override collection interval from database if configured
-    const settingsRepo = new SettingsRepository(db.getPool());
+    const settingsRepo = new SettingsRepository(pool);
     const resolvedInterval = await resolveCollectionInterval(settingsRepo, workerConfig.collection.interval);
     if (resolvedInterval !== workerConfig.collection.interval) {
       workerConfig.collection.interval = resolvedInterval;
@@ -115,19 +117,19 @@ async function main() {
     {
       await using stack = new AsyncDisposableStack();
 
-      const hostRepo = new HostRepository(db.getPool());
+      const hostRepo = new HostRepository(pool);
 
       const { AgentKeypairsRepository } = await import('@/lib/database/repositories/agent-keypairs-repository');
       const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
       const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
       const keyring = await loadMasterKeyring();
-      const keypairs = new AgentKeypairsRepository(db.getPool(), keyring);
+      const keypairs = new AgentKeypairsRepository(pool, keyring);
 
       const proxmox = await startProxmoxCollection(
         db, workerConfig, keyring, proxmoxStateStore, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
       );
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
-      const tlsCerts = new AgentTlsCertificatesRepository(db.getPool());
+      const tlsCerts = new AgentTlsCertificatesRepository(pool);
       const getCaCert = (hostname: string) => tlsCerts.getCertForHost(hostname);
       const getSigner = async (hostname: string): Promise<(() => Promise<string>) | null> => {
         const privateKey = await keypairs.getPrivateKeyForHost(hostname);
@@ -212,7 +214,7 @@ async function main() {
                 checkHealth: createCheckHealth(getCaCert, getSigner),
               }),
             notifySweep: async (at) => {
-              await db.getPool().query('SELECT pg_notify($1, $2)', [
+              await pool.query('SELECT pg_notify($1, $2)', [
                 AGENT_INVENTORY_NOTIFY_CHANNEL,
                 JSON.stringify({ at: at.toISOString() }),
               ]);

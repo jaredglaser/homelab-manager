@@ -5,6 +5,7 @@ import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
+import { fakePool } from '@/lib/test/fake-pool';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { mockSetTimeout, mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 
@@ -101,6 +102,23 @@ describe('AgentStatsCollector', () => {
       mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController,
     );
     expect(collector.name).toBe('AgentStatsCollector[homeserver]');
+  });
+
+  it('writes stats and container details with a time limit', async () => {
+    const written: string[] = [];
+    const pool = fakePool((sql) => {
+      const table = /INSERT INTO (\w+)/.exec(sql)?.[1];
+      if (table) written.push(table);
+      return Promise.resolve({ rows: [], rowCount: 0 });
+    });
+    const collector = new AgentStatsCollector(
+      { getPool: () => pool } as unknown as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, () => Promise.resolve('test-token'),
+      abortController, fixedStream([sampleAgentEvent]),
+    );
+
+    await collector['collect']();
+
+    expect(written).toEqual(['entity_metadata', 'docker_stats']);
   });
 
   it('shapes SSE events into a domain-shaped NewDockerStat', async () => {

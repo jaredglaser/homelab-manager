@@ -1,8 +1,13 @@
 import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import type { DatabaseClient } from '@/lib/clients/database-client';
+import { fakePool } from '@/lib/test/fake-pool';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import type { WorkerConfig } from '@/lib/config/worker-config';
+import type { NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
+import { ContainerInventoryCollector } from '../collectors/container-inventory-collector';
 import {
+  defaultHostCollectorFactory,
   HostCollectorManager,
   type HostCollectorBundle,
   type HostCollectorFactory,
@@ -627,5 +632,30 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
     // 'a' detaches on dispose
     expect(detached).toBe(3);
+  });
+
+  it('reads and writes the container inventory with a time limit', async () => {
+    const statements: string[] = [];
+    const pool = fakePool((sql) => {
+      statements.push(sql);
+      return Promise.resolve({ rows: [{ event_type: 'upsert' }], rowCount: 1 });
+    });
+    const stopped = new AbortController();
+    stopped.abort();
+    await using stack = new AsyncDisposableStack();
+    const factory = defaultHostCollectorFactory({ getPool: () => pool } as unknown as DatabaseClient, makeWorkerConfig());
+    const { collectors } = factory(makeHost('a'), () => Promise.resolve('token'), stopped, stack, null);
+    const inventory = collectors.find((collector) => collector instanceof ContainerInventoryCollector);
+    if (!inventory) throw new Error('no inventory collector');
+
+    await inventory['metadataRepository']?.upsertEntityMetadata('a/1', 'name', 'web');
+    await inventory['eventRepository'].insert({} as NewContainerEvent);
+    await inventory['eventRepository'].getCurrentSnapshot();
+
+    expect(statements.filter((sql) => sql.startsWith('BEGIN'))).toEqual([
+      'BEGIN; SET LOCAL statement_timeout = 4500',
+      'BEGIN; SET LOCAL statement_timeout = 4500',
+      'BEGIN; SET LOCAL statement_timeout = 59500',
+    ]);
   });
 });
