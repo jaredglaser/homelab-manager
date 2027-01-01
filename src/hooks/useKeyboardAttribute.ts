@@ -13,7 +13,7 @@ const isTextField = (element: Element | null) => element instanceof HTMLElement 
 const visibleSize = ({ width, height, scale }: VisualViewport) => ({ width: Math.round(width * scale), height: Math.round(height * scale) });
 
 /**
- * While an on-screen keyboard covers part of the page, sets `data-keyboard-open` on the document for the `keyboard-open:` variant and `--app-height` for the app shell.
+ * While an on-screen keyboard covers part of the page, sets `data-keyboard-open` on the document for the `keyboard-open:` variant and `--app-height` for what fills the screen, such as the app shell.
  * Browsers don't report the keyboard, so this takes a text field with the focus in a window that got much lower.
  */
 export function useKeyboardAttribute() {
@@ -46,9 +46,14 @@ export function useKeyboardAttribute() {
       root.style.setProperty('--app-height', `${visible.height}px`);
       window.scrollTo(0, 0);
     };
+    // Safari can also push the page up after the keyboard has opened. A page that is zoomed in must stay movable.
+    const undoPush = () => {
+      if (root.hasAttribute('data-keyboard-open') && viewport.scale <= 1) window.scrollTo(0, 0);
+    };
     const listeners = new AbortController();
     const { signal } = listeners;
     viewport.addEventListener('resize', update, { signal });
+    viewport.addEventListener('scroll', undoPush, { signal });
     document.addEventListener('focusin', update, { signal });
     return () => {
       listeners.abort();
