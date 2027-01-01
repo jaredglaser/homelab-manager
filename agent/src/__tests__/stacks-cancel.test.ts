@@ -227,7 +227,7 @@ describe('cancel while the stack starts', () => {
   });
 
   test.each([
-    ['is refused while the migration of a replaced app has not run yet', 'app-app-1 app/app', 'Recreated', 'replacing'],
+    ['is refused while the migration of a replaced app has not run yet', 'app-app-1 app/app', 'Recreated', 'must_finish'],
     ['is possible while the migration of an app that did not run before has not run yet', '', 'Created', 'possible'],
     ['is possible while an app that keeps running has its migration ahead', 'app-app-1 app/app', 'Running', 'possible'],
   ])('%s', async (_what, runningBefore, app, state) => {

@@ -615,7 +615,7 @@ function cancelStateOfUp(io: ComposeFlowIO, progress: ComposeProgress, runningBe
   const awaited = progress.awaitedContainers().map((container) => io.serviceOf(container));
   if (awaited.some((service) => service?.runsOnce)) return 'must_finish';
   if (awaited.length > 0 && !awaited.includes(undefined) && runningBefore !== null) {
-    return io.servicesBehindRunOnce().some((service) => runningBefore.has(service)) ? 'replacing' : 'possible';
+    return io.servicesBehindRunOnce().some((service) => runningBefore.has(service)) ? 'must_finish' : 'possible';
   }
   return progress.replacesContainers ? 'replacing' : 'starting';
 }

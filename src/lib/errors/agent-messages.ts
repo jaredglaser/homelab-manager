@@ -16,7 +16,7 @@ export function hostNotAnsweringMessage(hostName: string): string {
 export const CANCEL_BLOCKED_MESSAGES: Record<CancelBlock, string> = {
   starting: 'Containers are being started. Wait a moment, then try again.',
   replacing: 'A container is being replaced. Stopping now could leave it off.',
-  must_finish: 'The deploy waits for a container that runs once, such as a migration. To end the deploy, stop that container on the Containers tab.',
+  must_finish: 'You can cancel once a container that runs once, such as a migration, has finished. To end the deploy now, stop the container it is waiting for on the Containers tab.',
 };
 
 export const DEPLOY_ALREADY_ENDED_MESSAGE = 'Too late to cancel, this deploy has already finished.';

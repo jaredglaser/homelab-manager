@@ -164,7 +164,7 @@ export const zComposeLineFrame = z.object({
 });
 export type ComposeLineFrame = z.infer<typeof zComposeLineFrame>;
 
-/** Why a run can't be cancelled at this moment. `must_finish` means that it waits for a container that runs once, such as a migration. */
+/** Why a run can't be cancelled at this moment. `must_finish` means that a container that runs once, such as a migration, has to finish first. */
 export const zCancelBlock = z.enum(['starting', 'replacing', 'must_finish']);
 export type CancelBlock = z.infer<typeof zCancelBlock>;
 
