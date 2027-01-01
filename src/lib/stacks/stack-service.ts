@@ -23,10 +23,10 @@ import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, DRIFT_HOST_UNREACHABLE_MESSAGE, type RepoStackSnapshot } from '@/lib/stacks/stack-drift-service';
 import { adoptWouldReplaceMessage, isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy';
 import { readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
-import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
+import { checkStacksCommit, commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
 import { parseManifest } from '@/lib/git/manifest';
 import { saveAndCommitFile } from '@/lib/git/editor-operations';
-import { MANIFEST, composePath, driftRecoveryPath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
+import { MANIFEST, composePath, driftRecoveryPath, removeStackFromManifest, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { boundComposeLogs, ERROR_LOG_LIMITS } from '@/lib/deploy/bounded-log-buffer';
 import { createStackRepoWriter } from '@/lib/deploy/stack-repo-writer';
 import {
@@ -412,6 +412,9 @@ export async function deleteStackFromRepo(
   if (hasActive) {
     throw new Error(`Stack "${host}/${stackName}" has an active deploy in progress, cannot delete`);
   }
+
+  // The teardown removes the containers before the stack leaves the repository.
+  if (teardown) await checkStacksCommit(removeStackFromManifest(stackName));
 
   return resolveDeleteStack(stackName, host, teardown, {
     triggerDeploy: (params) => triggerStackDeploy(params),

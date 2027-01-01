@@ -84,6 +84,15 @@ describe('readFileFromRepo', () => {
     const files = [...headEntries(repoPath).keys()].filter((path) => path !== 'plex/vendor');
     expect((await listFilesInRepo(repoPath)).sort()).toEqual(files.sort());
   });
+
+  it('reads the stored folder when git has a replacement for it', async () => {
+    const rootTree = () => Bun.spawnSync(['git', '--git-dir', repoPath, 'rev-parse', 'HEAD^{tree}']).stdout.toString().trim();
+    const other = rootTree();
+    seedForeignFiles(repoPath, [], { 'a\\b.txt': '100644' });
+    Bun.spawnSync(['git', '--git-dir', repoPath, 'replace', rootTree(), other]);
+
+    expect(await readFileFromRepo(repoPath, 'a\\b.txt')).toBe('extra\n');
+  });
 });
 
 describe('listFilesInRepo', () => {

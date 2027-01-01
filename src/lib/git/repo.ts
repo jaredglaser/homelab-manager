@@ -87,8 +87,7 @@ type ReadCommittedFile = (path: string) => Promise<string | undefined>;
  */
 export type CommitCallback = (readCommittedFile: ReadCommittedFile) => Promise<CommitPlan> | CommitPlan;
 
-/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
-export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
+async function prepareCommit(repoPath: string, callback: CommitCallback) {
   const parentCommit = await resolveHead(repoPath);
 
   const { files, filesToDelete, message, author, action = 'save' } = await callback(async (path) => {
@@ -109,6 +108,17 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   }
 
   const treeOid = (await changeTree(repoPath, parentCommit, changes, action)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  return { parentCommit, treeOid, message, author };
+}
+
+/** Throws what `commitFiles` would throw for the same change, and commits nothing. */
+export async function checkCommit(repoPath: string, callback: CommitCallback): Promise<void> {
+  await prepareCommit(repoPath, callback);
+}
+
+/** Call this only inside `withRepoLock`. Without the lock, two commits at the same time can lose one of them. */
+export async function commitFiles(repoPath: string, callback: CommitCallback): Promise<string> {
+  const { parentCommit, treeOid, message, author } = await prepareCommit(repoPath, callback);
 
   const commitOid = await git.writeCommit({
     fs,
