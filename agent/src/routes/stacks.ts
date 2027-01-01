@@ -16,6 +16,7 @@ import {
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
+import { checkCopiedValues } from '../lib/copied-values';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
@@ -252,7 +253,7 @@ async function checkImageBuild(
   };
   const refuse = (images: string[], remainingMs: number): ImageBuildCheck => {
     for (const image of images) io.log(`Image ${image} would have to be built.`);
-    return { outcome: { kind: 'finished', phase: 'prepare', timeoutMs, result: io.refuse(IMAGE_BUILD_REFUSED) }, remainingMs };
+    return { outcome: refusedRun(io, IMAGE_BUILD_REFUSED, timeoutMs), remainingMs };
   };
   let remainingMs = timeoutMs;
   try {
@@ -289,6 +290,11 @@ async function checkImageBuild(
   }
 }
 
+/** The result of a run that stops here, with the reason as its last line. */
+function refusedRun(io: ComposeFlowIO, reason: string, timeoutMs: number): ComposeFlowOutcome {
+  return { kind: 'finished', phase: 'prepare', timeoutMs, result: io.refuse(reason) };
+}
+
 async function runComposeControl(
   subcommand: 'start' | 'stop' | 'restart',
   request: Request,
@@ -318,8 +324,11 @@ async function runComposeControl(
     spawn,
     { action: subcommand, stack: parsed.stack },
     async (io) => {
+      const service = parsed.scope === 'service' ? parsed.service : undefined;
+      const { refusal }: { refusal?: string } = subcommand === 'start' ? await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack, service) : {};
+      if (refusal) return refusedRun(io, refusal, timeoutMs);
       const check: ImageBuildCheck = subcommand === 'start'
-        ? await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs, parsed.scope === 'service' ? parsed.service : undefined)
+        ? await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs, service)
         : { remainingMs: timeoutMs };
       return check.outcome ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, spec, check.remainingMs);
     },
@@ -567,10 +576,12 @@ export async function handleStackDeploy(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
+    const { refusal, outdated } = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack);
+    if (refusal) return refusedRun(io, refusal, timeoutMs);
     const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs);
     if (outcome) return outcome;
     if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
-    const up = inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...(parsed.forceRecreate ? ['--force-recreate'] : [])]);
+    const up = inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...(parsed.forceRecreate || outdated ? ['--force-recreate'] : [])]);
     return await execPhase(io, parsed.stack, 'up', 'docker compose', up, remainingMs);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
@@ -643,6 +654,8 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
+    const { refusal, outdated } = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack);
+    if (refusal) return refusedRun(io, refusal, pullTimeoutMs);
     const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, pullTimeoutMs);
     if (outcome) return outcome;
     const plan = await planPull(io, parsed.stack, composePath, inStack);
@@ -653,7 +666,7 @@ export async function handleStackUpdate(
     ), remainingMs);
     if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
 
-    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans']), timeoutMs);
+    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...(outdated ? ['--force-recreate'] : [])]), timeoutMs);
     if (up.kind === 'spawn_failed') return up;
 
     return {
