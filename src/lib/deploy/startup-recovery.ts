@@ -1,99 +1,38 @@
-import type { PostSuccessDeployRow, StuckDeployRow } from '@/lib/database/repositories/deploy-repository';
-import type { WatchdogRepo } from '@/lib/deploy/deploy-watchdog';
+import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { StackRepoWriter } from '@/lib/deploy/pipeline';
-import { retry } from '@/lib/utils/backoff';
 
-export interface StartupRecoveryRepo extends WatchdogRepo {
-  // Fails ALL pending/in_progress rows, so it is safe only when exactly one
-  // web process runs against the database.
-  recoverStuckDeploys(logMessage: string): Promise<StuckDeployRow[]>;
-  findSucceededPostSuccessDeploys(kind: 'removeFromManifest'): Promise<PostSuccessDeployRow[]>;
-  clearPostSuccess(id: number): Promise<void>;
-}
-
-export interface WatchdogController {
-  start(repo: WatchdogRepo): void;
-}
+export type StartupRecoveryRepo = Pick<DeployRepository, 'recoverStuckDeploys' | 'notifyStackChange'>;
+export type StackRemovalRepo = Pick<DeployRepository, 'findSucceededPostSuccessDeploys' | 'clearPostSuccess'>;
 
 /**
- * Narrow view of the manifest required by the orphaned-sweep. Kept separate
+ * Narrow view of the manifest required by finishInterruptedRemovals. Kept separate
  * from the git module so tests don't pull in isomorphic-git.
  */
 export interface ManifestReader {
   listStackNames(): Promise<Set<string>>;
 }
 
-export interface StartupRecoveryOptions {
-  /** Aborts the retry loop during graceful shutdown. */
-  signal?: AbortSignal;
-  /** Optional: enables the orphaned manifest-delete sweep. */
-  manifestReader?: ManifestReader;
-  /** Optional: writer used by the orphaned sweep to remove manifest entries. */
-  stackRepoWriter?: StackRepoWriter;
-}
-
 export const STARTUP_RECOVERY_MESSAGE =
   'Deploy interrupted: server restarted while this deploy was in progress. The actual outcome on the host is unknown. Please verify stack status and re-trigger if needed.';
 
-const MAX_ATTEMPTS = 3;
+/** Rejects only when the interrupted deploys could not be read, so that the caller can run it again. */
+export async function performStartupRecovery(repo: StartupRecoveryRepo): Promise<void> {
+  const recovered = await repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE, process.uptime());
 
-/**
- * Orchestrates startup recovery: retry `recoverStuckDeploys` on transient errors,
- * broadcast stack changes for recovered rows, then start the watchdog. The watchdog
- * is started even if recovery ultimately fails so future recoveries still happen.
- */
-export async function performStartupRecovery(
-  repo: StartupRecoveryRepo,
-  watchdog: WatchdogController,
-  options: StartupRecoveryOptions = {},
-): Promise<void> {
-  try {
-    const recovered = await retry(
-      () => repo.recoverStuckDeploys(STARTUP_RECOVERY_MESSAGE),
-      {
-        maxAttempts: MAX_ATTEMPTS,
-        isRetryable: () => true,
-        signal: options.signal,
-        onRetry: (err, attempt) => {
-          console.error(`[Server] Startup recovery attempt ${attempt}/${MAX_ATTEMPTS} failed:`, err);
-        },
-      },
-    );
-
-    if (recovered.length > 0) {
-      console.info(`[Server] Recovered ${recovered.length} stuck deploy(s) on startup`);
-      for (const r of recovered) {
-        try {
-          await repo.notifyStackChange(r.stack, r.host, {
-            deployId: r.id,
-            status: 'failed',
-            action: r.action,
-            trigger: r.trigger,
-            message: STARTUP_RECOVERY_MESSAGE,
-          });
-        } catch (err) {
-          console.error(`[Server] Failed to notify stack change for ${r.stack}/${r.host}:`, err);
-        }
-      }
-    }
-  } catch (err) {
-    console.error(
-      `[Server] Startup recovery exhausted after ${MAX_ATTEMPTS} attempts, watchdog will keep retrying:`,
-      err,
-    );
-  }
-
-  // Second pass: orphaned manifest-delete sweep. Runs best-effort; a failure
-  // here must not prevent the watchdog from starting.
-  if (options.manifestReader && options.stackRepoWriter) {
+  if (recovered.length > 0) console.info(`[Server] Recovered ${recovered.length} stuck deploy(s) on startup`);
+  for (const r of recovered) {
     try {
-      await sweepOrphanedManifestDeletes(repo, options.manifestReader, options.stackRepoWriter);
+      await repo.notifyStackChange(r.stack, r.host, {
+        deployId: r.id,
+        status: 'failed',
+        action: r.action,
+        trigger: r.trigger,
+        message: STARTUP_RECOVERY_MESSAGE,
+      });
     } catch (err) {
-      console.error('[Server] Orphaned manifest-delete sweep failed:', err);
+      console.error(`[Server] Failed to notify stack change for ${r.stack}/${r.host}:`, err);
     }
   }
-
-  watchdog.start(repo);
 }
 
 /**
@@ -102,23 +41,18 @@ export async function performStartupRecovery(
  * agent ACK and the manifest delete). Runs the manifest delete for each.
  * A finished row is cleared, also when its stack is already gone or was deployed again
  * since, so a later stack with the same name is not removed.
+ * Rejects when a removal is left over, so that the caller can run it again.
  */
-async function sweepOrphanedManifestDeletes(
-  repo: StartupRecoveryRepo,
+export async function finishInterruptedRemovals(
+  repo: StackRemovalRepo,
   manifestReader: ManifestReader,
   stackRepoWriter: StackRepoWriter,
 ): Promise<void> {
   const orphaned = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
   if (orphaned.length === 0) return;
 
-  let manifestStacks: Set<string>;
-  try {
-    manifestStacks = await manifestReader.listStackNames();
-  } catch (err) {
-    console.error('[Server] Failed to read manifest during orphaned-sweep, aborting sweep:', err);
-    return;
-  }
-
+  const manifestStacks = await manifestReader.listStackNames();
+  const failures: string[] = [];
   let removed = 0;
   for (const row of orphaned) {
     try {
@@ -129,14 +63,12 @@ async function sweepOrphanedManifestDeletes(
       }
       await repo.clearPostSuccess(row.id);
     } catch (err) {
-      console.error(
-        `[Server] Orphaned manifest-delete failed for stack "${row.stack}":`,
-        err,
-      );
+      failures.push(`${row.stack}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
   if (removed > 0) {
     console.info(`[Server] Orphaned sweep removed ${removed} stack(s) from manifest`);
   }
+  if (failures.length > 0) throw new Error(failures.join(', '));
 }
