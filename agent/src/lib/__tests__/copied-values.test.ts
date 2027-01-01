@@ -82,7 +82,7 @@ describe('checkCopiedValues', () => {
     ['only defines one', { services: { web: {} }, secrets: SECRET.secrets }],
     ['runs no container with it', { ...SECRET, services: { web: { ...SECRET.services.web, scale: 0 } } }],
   ])('asks the proxy nothing when the stack %s', async (_case, config) => {
-    expect(await check({ config, copy: FORBIDDEN })).toEqual({ outdated: [], cmds: ['docker compose -f config --format json'], log: '' });
+    expect(await check({ config, copy: FORBIDDEN })).toEqual({ outdated: [], services: [], cmds: ['docker compose -f config --format json'], log: '' });
   });
 
   test.each([
@@ -113,8 +113,8 @@ describe('checkCopiedValues', () => {
 
   test.each([
     ['the same value', { '/run/secrets/pw': 'a$b' }, []],
-    ['another value', { '/run/secrets/pw': 'old' }, ['web']],
-    ['no such file', {}, ['web']],
+    ['another value', { '/run/secrets/pw': 'old' }, ['abc']],
+    ['no such file', {}, ['abc']],
     ['nothing, because it does not run', undefined, []],
   ])('compares the stack with a container that holds %s', async (_case, held, outdated) => {
     expect(await check({ config: SECRET, env: { PW: 'a$$b' }, held })).toMatchObject({ outdated });
@@ -135,10 +135,10 @@ describe('checkCopiedValues', () => {
     expect(log).toBe('The secret or config /run/secrets/pw of web differs from the stack, so its containers are replaced.\n');
   });
 
-  test('replaces no other service than those that ask to be restarted with it', async () => {
+  test('names the services to replace with it, and no others', async () => {
     const on = (name: string, restart: boolean) => ({ depends_on: { [name]: { restart } } });
-    const services = { ...SECRET.services, db: {}, proxy: on('web', true), cache: on('proxy', true), other: on('web', false) };
-    expect(await check({ config: { ...SECRET, services }, env: { PW: 'new' }, held: {} })).toMatchObject({ outdated: ['web', 'proxy', 'cache'] });
+    const services = { ...SECRET.services, db: {}, proxy: on('web', true), cache: on('proxy', true), other: on('web', false), backup: { volumes_from: ['web:ro'] } };
+    expect(await check({ config: { ...SECRET, services }, env: { PW: 'new' }, held: {} })).toMatchObject({ outdated: ['abc'], services: ['web', 'proxy', 'backup', 'cache'] });
   });
 
   test('compares nothing for a run that does not ask for it', async () => {
@@ -172,15 +172,15 @@ describe('checkCopiedValues', () => {
       ['is only text', 'pw=${PW} opt=$${OPT}', []],
     ])('stops the run for a changed text with a variable that %s', async (_case, text, empty) => {
       const result = await check({ config: configOf('pw=new opt='), raw: configOf(text), env: { PW: 'new' }, held: { '/run/secrets/pw': 'new', '/c': 'pw=old opt=' } });
-      expect(result).toMatchObject(empty.length > 0 ? { refusal: emptyValuesMessage(empty), outdated: [] } : { outdated: ['web'] });
+      expect(result).toMatchObject(empty.length > 0 ? { refusal: emptyValuesMessage(empty), outdated: [] } : { outdated: ['abc'] });
     });
 
     test('goes ahead while the text with that variable is unchanged or new to the container', async () => {
       const result = await check({ config, raw: configOf('key=${KEY}'), env: { PW: 'new' }, held: { '/run/secrets/pw': 'old', '/c': 'key=' } });
-      expect(result.outdated).toEqual(['web']);
+      expect(result.services).toEqual(['web']);
       expect(result.refusal).toBeUndefined();
       const added = await check({ config, raw: configOf('key=${KEY}'), env: { PW: 'new' }, held: { '/run/secrets/pw': 'new' } });
-      expect(added.outdated).toEqual(['web']);
+      expect(added.services).toEqual(['web']);
       expect(added.refusal).toBeUndefined();
     });
   });

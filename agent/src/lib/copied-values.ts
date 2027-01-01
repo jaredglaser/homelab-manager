@@ -21,6 +21,7 @@ const zConfig = z.object({
     secrets: zUses,
     configs: zUses,
     depends_on: z.partialRecord(z.string(), z.object({ restart: z.boolean().optional() })).optional(),
+    volumes_from: z.array(z.string()).nullish(),
     scale: z.number().optional(),
     deploy: z.object({ replicas: z.number().optional() }).nullish(),
   })).default({}),
@@ -54,11 +55,16 @@ function listCopiedFiles({ services, secrets, configs }: z.infer<typeof zConfig>
   });
 }
 
-/** Adds the services that ask for a restart whenever one of these is replaced (`depends_on` with `restart: true`). */
+/**
+ * Adds the services that have to be replaced with these: the ones that use their volumes, and the ones with `restart: true`
+ * in their `depends_on`. Compose writes that itself for a service that shares the network of another one.
+ */
 function withDependents(names: string[], services: z.infer<typeof zConfig>['services']): string[] {
   const all = new Set(names);
   for (const name of all) {
-    for (const [dependent, { depends_on }] of Object.entries(services)) if (depends_on?.[name]?.restart) all.add(dependent);
+    for (const [dependent, { depends_on, volumes_from }] of Object.entries(services)) {
+      if (depends_on?.[name]?.restart || volumes_from?.some((from) => from.split(':')[0] === name)) all.add(dependent);
+    }
   }
   return [...all];
 }
@@ -72,9 +78,13 @@ function emptyVariables(text: string, valueOf: ValueOf): string[] {
 export interface CopiedValuesCheck {
   /** Why the run has to stop here. */
   refusal?: string;
-  /** The services to replace, because a running container holds another value than the one the stack has now. */
+  /** The containers that hold another value than the one the stack has now. */
   outdated: string[];
+  /** The services of those containers, and the ones that have to be replaced with them. */
+  services: string[];
 }
+
+const UP_TO_DATE: CopiedValuesCheck = { outdated: [], services: [] };
 
 /**
  * Looks at the secrets and configs whose value is in a variable or in the compose file itself. Compose copies these into
@@ -119,6 +129,7 @@ export async function checkCopiedValues(
     const empty = new Set<string>();
     const notCompared = new Set<string>();
     const differing = new Map<string, string>();
+    const outdated = new Set<string>();
     for (const { service, source, path, variable, value } of files) {
       if (value === undefined) continue;
       for (const id of running.get(service) ?? []) {
@@ -130,6 +141,7 @@ export async function checkCopiedValues(
           continue;
         }
         differing.set(file, service);
+        outdated.add(id);
         if (held === '') continue;
         const without = variable === undefined
           ? emptyVariables((await readJson(zConfig, [...compose, 'config', '--no-interpolate', '--format', 'json'])).configs[source]?.content ?? '', valueOf)
@@ -139,20 +151,21 @@ export async function checkCopiedValues(
     }
     // The container may hold a value that is not entered in the app yet. Replacing the container would lose it.
     if (empty.size > 0) {
-      if (!includesFiles) return { refusal: emptyValuesMessage([...empty]), outdated: [] };
+      if (!includesFiles) return { ...UP_TO_DATE, refusal: emptyValuesMessage([...empty]) };
       for (const file of differing.keys()) notCompared.add(file);
       differing.clear();
+      outdated.clear();
     }
     for (const file of differing.keys()) io.log(`The secret or config ${file} differs from the stack, so its containers are replaced.`);
     for (const file of notCompared) io.log(`The secret or config ${file} could not be compared with the stack. If you changed its value, use Recreate.`);
-    return { outdated: [...new Set(differing.values())] };
+    return { outdated: [...outdated], services: [...new Set(differing.values())] };
   }
 
   try {
     const printed = await read([...compose, 'config', '--format', 'json', ...(service ? [service] : [])]);
-    if (printed.exitCode !== 0) return { outdated: [] };
+    if (printed.exitCode !== 0) return UP_TO_DATE;
     const config = zConfig.parse(JSON.parse(printed.stdout));
-    if (listCopiedFiles(config, () => undefined).length === 0) return { outdated: [] };
+    if (listCopiedFiles(config, () => undefined).length === 0) return UP_TO_DATE;
 
     const envFile = existsSync(join(stackDir, '.env')) ? (await readJson(zStackValues, readValuesCommand(stackDir))).services.stack.environment : {};
     const agentValues = inStack(['docker']).env ?? {};
@@ -161,24 +174,24 @@ export async function checkCopiedValues(
     // The socket proxy judges the address alone, so a container that does not exist shows whether it lets a copy through. Nothing is copied.
     const copy = await read(['docker', 'cp', composePath, `${NO_SUCH_CONTAINER}:/file`]);
     // Compose copies nothing for an empty value.
-    if (/\b403 Forbidden\b/i.test(copy.stderr) && files.some(({ value }) => value !== '')) return { refusal: COPY_REFUSED, outdated: [] };
+    if (/\b403 Forbidden\b/i.test(copy.stderr) && files.some(({ value }) => value !== '')) return { ...UP_TO_DATE, refusal: COPY_REFUSED };
 
     const missing = files.flatMap(({ variable, value }) => (variable !== undefined && value === undefined ? [variable] : []));
     // An included file can have an .env of its own next to it, which is not read here.
     const includesFiles = /^["']?include["']?\s*:/m.test(readFileSync(composePath, 'utf-8'));
-    if (missing.length > 0 && !includesFiles) return { refusal: missingValuesMessage([...new Set(missing)]), outdated: [] };
-    if (!compare || !/no such container/i.test(copy.stderr)) return { outdated: [] };
+    if (missing.length > 0 && !includesFiles) return { ...UP_TO_DATE, refusal: missingValuesMessage([...new Set(missing)]) };
+    if (!compare || !/no such container/i.test(copy.stderr)) return UP_TO_DATE;
 
     const folder = mkdtempSync(join(agentEnv.TMPDIR, 'hlm-values-'));
     try {
       const result = await compareWithContainers(files, valueOf, includesFiles, folder);
-      return { ...result, outdated: withDependents(result.outdated, config.services) };
+      return { ...result, services: withDependents(result.services, config.services) };
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
   } catch {
     // The error is left out because it can quote the config, which holds resolved secrets.
     console.error(`Failed to check the secrets and configs of ${stack}, so docker compose decides`);
-    return { outdated: [] };
+    return UP_TO_DATE;
   }
 }

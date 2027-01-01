@@ -16,7 +16,7 @@ import {
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
-import { checkCopiedValues } from '../lib/copied-values';
+import { checkCopiedValues, type CopiedValuesCheck } from '../lib/copied-values';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
@@ -318,29 +318,18 @@ function withOutputOf(first: ComposeFlowOutcome & { kind: 'finished' }, last: Co
 }
 
 /**
- * Starts the stack and replaces the containers of the `outdated` services, which Compose would leave alone. Those go first:
- * a service that shares the network of a replaced container has to be replaced too, which the second command does.
- * The first one fails when a service takes over a port or a name that another service still holds. The second one replaces
- * that other service as well, so its result counts. It also succeeds when Docker could not create the new container and the
- * old one still runs with the old value, so then the result of the first one counts.
+ * Starts the stack, and then replaces the containers that still run with an outdated secret or config, which Compose leaves
+ * alone. The normal start goes first, because only that can hand a port or a name over from one service to another.
  */
-async function startStack(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, timeoutMs: number, outdated: string[], options: string[] = []): Promise<ComposeFlowOutcome> {
+async function startStack(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, timeoutMs: number, check: CopiedValuesCheck, options: string[] = []): Promise<ComposeFlowOutcome> {
   const startedAt = performance.now();
   const up = (limitMs: number, ...more: string[]) =>
     execPhase(io, stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...more]), limitMs);
-  if (outdated.length === 0) return await up(timeoutMs, ...options);
-  const listContainers = async () => {
-    const listed = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--quiet', ...outdated]), PREPARE_TIMEOUT_MS);
-    return listed.stdout.split('\n').filter(Boolean);
-  };
-  const before = await listContainers();
-  const first = await up(timeoutMs, '--force-recreate', ...outdated);
-  if (first.kind !== 'finished' || first.result.timedOut || first.result.readError) return first;
-  if (first.result.exitCode !== 0) io.log('These services could not be started alone, so the whole stack is started now.');
-  const last = withOutputOf(first, await up(timeLeft(timeoutMs, startedAt)));
-  if (first.result.exitCode === 0 || !succeeded(last)) return last;
-  const after = await listContainers();
-  return before.some((id) => after.includes(id)) ? first : last;
+  const started = await up(timeoutMs, ...options);
+  if (check.outdated.length === 0 || !succeeded(started)) return started;
+  const listed = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--quiet']), PREPARE_TIMEOUT_MS);
+  if (listed.exitCode === 0 && !check.outdated.some((id) => listed.stdout.includes(id))) return started;
+  return withOutputOf(started, await up(timeLeft(timeoutMs, startedAt), '--force-recreate', '--no-deps', ...check.services));
 }
 
 /** The result of a run that stops here, with the reason as its last line. */
@@ -629,12 +618,12 @@ export async function handleStackDeploy(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { refusal, outdated } = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack, { compare: !parsed.forceRecreate });
-    if (refusal) return refusedRun(io, refusal, timeoutMs);
+    const check = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack, { compare: !parsed.forceRecreate });
+    if (check.refusal) return refusedRun(io, check.refusal, timeoutMs);
     const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs);
     if (outcome) return outcome;
     if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
-    return await startStack(io, parsed.stack, composePath, inStack, remainingMs, outdated, parsed.forceRecreate ? ['--force-recreate'] : []);
+    return await startStack(io, parsed.stack, composePath, inStack, remainingMs, check, parsed.forceRecreate ? ['--force-recreate'] : []);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
@@ -706,14 +695,14 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { refusal, outdated } = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack, { compare: true });
-    if (refusal) return refusedRun(io, refusal, pullTimeoutMs);
+    const check = await checkCopiedValues(io, parsed.stack, stackDir, composePath, inStack, { compare: true });
+    if (check.refusal) return refusedRun(io, check.refusal, pullTimeoutMs);
     const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, pullTimeoutMs);
     if (outcome) return outcome;
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
-    const start = () => startStack(io, parsed.stack, composePath, inStack, timeoutMs, outdated);
+    const start = () => startStack(io, parsed.stack, composePath, inStack, timeoutMs, check);
     if (plan.services?.length === 0) return await start();
     const pull = await execPhase(io, parsed.stack, 'pull', 'docker compose pull', inStack(
       ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ? ['--', ...plan.services] : [])],
