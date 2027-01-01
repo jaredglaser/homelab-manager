@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useQuery, type Query } from '@tanstack/react-query';
 import { getSession } from '@/data/auth.functions';
 import { queryClient } from '@/lib/query-client';
@@ -64,11 +64,13 @@ export function useSession({ page = false, awaitSignIn = false }: { page?: boole
 function usePageSession(): { session: SessionState; mustLogIn: boolean } {
   const session = useSession({ page: true });
   const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const mustLogIn = session.status === 'signed-out' || session.status === 'failed';
 
+  // Runs again when the address changes, because a click on a link while /login still loads cancels the way there.
   useEffect(() => {
-    if (mustLogIn) void navigate({ to: '/login' });
-  }, [mustLogIn, navigate]);
+    if (mustLogIn && pathname !== '/login') void navigate({ to: '/login' });
+  }, [mustLogIn, pathname, navigate]);
 
   return { session, mustLogIn };
 }

@@ -19,7 +19,11 @@ const navigate = mock(() => Promise.resolve());
 const preload = mock(() => Promise.resolve([]));
 
 mockModule<typeof AuthFunctions>('@/data/auth.functions', (real) => ({ ...real, getSession: () => sessionResult() }));
-mockModule<typeof Router>('@tanstack/react-router', (real) => ({ ...real, useNavigate: () => navigate }));
+mockModule<typeof Router>('@tanstack/react-router', (real) => ({
+  ...real,
+  useNavigate: () => navigate,
+  useLocation: ({ select }: { select: (location: { pathname: string }) => string }) => select({ pathname: '/docker' }),
+}));
 mockModule<typeof Preload>('@/lib/constants/preload-queries', (real) => ({
   ...real,
   preloadDockerStats: preload,

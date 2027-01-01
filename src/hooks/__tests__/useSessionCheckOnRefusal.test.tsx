@@ -11,7 +11,11 @@ let session: AuthUser | null;
 const mockGetSession = mock(async () => session);
 mockModule<typeof AuthFunctions>('@/data/auth.functions', (real) => ({ ...real, getSession: mockGetSession }));
 const mockNavigate = mock(() => Promise.resolve());
-mockModule<typeof Router>('@tanstack/react-router', (real) => ({ ...real, useNavigate: () => mockNavigate }));
+mockModule<typeof Router>('@tanstack/react-router', (real) => ({
+  ...real,
+  useNavigate: () => mockNavigate,
+  useLocation: ({ select }: { select: (location: { pathname: string }) => string }) => select({ pathname: '/docker' }),
+}));
 
 const { useAuth } = await import('@/hooks/useAuth');
 const { useSessionCheckOnRefusal } = await import('@/hooks/useSessionCheckOnRefusal');

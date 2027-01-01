@@ -16,10 +16,12 @@ mockModule<typeof AuthFunctions>('@/data/auth.functions', (real) => ({
   getSession: mockGetSession,
 }));
 
+let pathname = '/docker';
 const mockNavigate = mock(() => Promise.resolve());
 mockModule<typeof Router>('@tanstack/react-router', (real) => ({
   ...real,
   useNavigate: () => mockNavigate,
+  useLocation: ({ select }: { select: (location: { pathname: string }) => string }) => select({ pathname }),
 }));
 
 const { useAuth, useCanWrite, useSession, SESSION_QUERY_KEY } = await import('@/hooks/useAuth');
@@ -77,6 +79,7 @@ describe('useAuth shared session', () => {
   });
 
   beforeEach(() => {
+    pathname = '/docker';
     clearSession();
     mockGetSession.mockClear();
     mockNavigate.mockClear();
@@ -234,6 +237,21 @@ describe('useAuth shared session', () => {
     render(<Probe id={1} />);
     expect(await settled()).toBe('none|true|false');
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' }));
+  });
+
+  it('redirects again when a click on another page cancels the way to /login', async () => {
+    sessionResult = () => Promise.resolve(null);
+    const { rerender } = render(<Probe id={1} />);
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' }));
+
+    mockNavigate.mockClear();
+    pathname = '/login';
+    rerender(<Probe id={1} />);
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    pathname = '/zfs';
+    rerender(<Probe id={1} />);
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/login' });
   });
 
   it('reports the synthetic admin as auth disabled with write access and no redirect', async () => {
