@@ -98,12 +98,11 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
   // stays serveable within the freshness window instead of forcing live
   // registry checks for the whole stack.
   // An image that did not come from a registry never uses its row, which may hold the check of another image with that name.
+  const stillHolds = (row: ImageUpdateCheckRow, group: StackImageGroup) =>
+    row.checkedAt.getTime() > freshCutoff && !checkedOtherImage(row, group);
   const serveable = (group: StackImageGroup) => {
     const row = rowsByImage.get(group.image);
-    return row !== undefined
-      && row.checkedAt.getTime() > freshCutoff
-      && group.imageDigest !== NOT_FROM_REGISTRY
-      && (!checkedOtherImage(row, group) || failedJustNow(row, now));
+    return row !== undefined && group.imageDigest !== NOT_FROM_REGISTRY && (stillHolds(row, group) || failedJustNow(row, now));
   };
   const persistedGroups = groups.filter(serveable);
   const liveGroups = groups.filter((group) => !serveable(group));
@@ -112,7 +111,7 @@ export async function getImageUpdateSummaries(stack: string, host: string): Prom
     const row = rowsByImage.get(group.image);
     if (!row) return [];
     const summary = { ...rowToSummary(row), ...declaredVersionFields(group.image, group.labels) };
-    return [checkedOtherImage(row, group) ? { ...summary, updateAvailable: null } : summary];
+    return [stillHolds(row, group) ? summary : { ...summary, updateAvailable: null }];
   });
 
   if (liveGroups.length === 0) {

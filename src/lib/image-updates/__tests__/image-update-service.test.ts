@@ -318,14 +318,15 @@ describe('getImageUpdateSummaries', () => {
   });
 
   test.each([
-    { failedSecondsAgo: 5, asks: false },
-    { failedSecondsAgo: 120, asks: true },
-  ])('a changed image whose check failed $failedSecondsAgo seconds ago asks the registry again: $asks', async ({ failedSecondsAgo, asks }) => {
+    { failedSecondsAgo: 5, lastGoodDaysAgo: 0, asks: false },
+    { failedSecondsAgo: 5, lastGoodDaysAgo: 3, asks: false },
+    { failedSecondsAgo: 120, lastGoodDaysAgo: 0, asks: true },
+  ])('a changed image, last good check $lastGoodDaysAgo days ago, failed $failedSecondsAgo seconds ago, asks the registry again: $asks', async ({ failedSecondsAgo, lastGoodDaysAgo, asks }) => {
     mockSnapshot([containerRow({ image: 'redis:latest', imageDigest: 'sha256:new' })]);
     checkRepoState.rows = [persistedRow({
       image: 'redis:latest',
       manifestDigest: 'sha256:old',
-      checkedAt: new Date(),
+      checkedAt: new Date(Date.now() - lastGoodDaysAgo * 86_400_000),
       error: 'too many requests',
       lastErrorAt: new Date(Date.now() - failedSecondsAgo * 1000),
     })];
