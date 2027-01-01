@@ -278,7 +278,7 @@ export default memo(function ContainerModal({
         onClose={requestClose}
       />
 
-      <div className="flex-1 min-h-0 flex flex-col min-h-[480px]">
+      <div className={`flex-1 flex flex-col ${activeTab === 'history' ? 'min-h-[480px]' : 'min-h-0'}`}>
         <div className={activeTab === 'logs' ? 'flex-1 min-h-0' : 'hidden'}>
           <ContainerLogViewer containerId={containerId} host={host} wordWrap={wordWrap} paused={closing} />
         </div>
