@@ -25,7 +25,47 @@ jobs:
     # run skips the tag job, and this job still runs.
     needs: [tag]
     if: ${{ !cancelled() && (needs.tag.result == 'success' || needs.tag.result == 'skipped') }}
+    permissions:
+      actions: read
+      issues: read
+      pull-requests: read
     steps:
+      # The tag job takes the pending label off a merged release PR when the
+      # release is tagged. If that job failed, release-please opens no release PR
+      # and reports no error, so this step fails until the release is tagged.
+      - name: Check that the last release was tagged
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl -fsS --retry 5 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+          }
+          # GitHub starts the run of a merge a few seconds after it, so a release
+          # merged in the last minute may have no run yet.
+          PR="$(api "issues?state=closed&labels=autorelease:%20pending" | jq -c 'first(.[] | select(.pull_request.merged_at and (.pull_request.merged_at | fromdate) < now - 60))')"
+          if [ -z "$PR" ]; then
+            echo "No merged release waits for its tag"
+            exit 0
+          fi
+          NUMBER="$(jq -r .number <<<"$PR")"
+          VERSION="$(jq -r '.title | split(" ") | last' <<<"$PR")"
+          SHA="$(api "pulls/$NUMBER" | jq -r .merge_commit_sha)"
+          # Only a push run tags. A manual run can be on the same commit.
+          RUNS="$(api "actions/workflows/release-please.yml/runs?event=push&head_sha=$SHA")"
+          # GitHub may start waiting runs in a different order than they came in.
+          if jq -e 'any(.workflow_runs[]; .status != "completed")' <<<"$RUNS" >/dev/null; then
+            echo "The run that tags release $VERSION is not done yet"
+            exit 0
+          fi
+          URL="$(jq -r 'first(.workflow_runs[].html_url)' <<<"$RUNS")"
+          FIX="Open $URL and choose \"Re-run all jobs\"."
+          if [ -z "$URL" ]; then
+            FIX="GitHub started no run for it. Push the tag v$VERSION at $SHA, then change the label of the PR to \"autorelease: tagged\"."
+          fi
+          echo "::error title=Release $VERSION is not finished::PR #$NUMBER was merged, but the release was not tagged completely. $FIX Until then no new release PR opens."
+          exit 1
+
       # App token so the Release PR triggers workflows: a GITHUB_TOKEN-created
       # PR reports no checks and the ruleset can never merge it.
       - name: Generate an app token
@@ -126,8 +166,8 @@ jobs:
         # Runs only when the tagging step succeeded, which includes its
         # "already dispatched" early exit on reruns: the label may only assert
         # a tag that actually exists. A tagging failure leaves the pending
-        # label in place, and release-please then opens no release PR until
-        # this run is rerun. Only this run is red. Later runs stay green.
+        # label in place. Until this run is rerun, release-please opens no
+        # release PR, and later runs fail and say so.
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
