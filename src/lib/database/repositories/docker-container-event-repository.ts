@@ -14,7 +14,7 @@ export type NewContainerEvent =
       state: ContainerState;
       name: string;
       image: string;
-      /** The digest the agent reported for this container's image, stored exactly as it arrived. */
+      /** The digest the agent reported, or the last known one when the agent could not read it. */
       imageDigest: string | null;
       labels: Record<string, string>;
       ports: ContainerPort[];
