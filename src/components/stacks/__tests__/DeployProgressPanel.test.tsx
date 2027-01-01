@@ -72,6 +72,19 @@ describe('a running deploy', () => {
     expect(screen.getAllByRole('progressbar').map((bar) => bar.getAttribute('aria-label'))).toEqual(['plex:1']);
   });
 
+  it('turns a spinner only where something is going on without a bar', () => {
+    const { container } = show(list(RUNNING));
+    const busy = () => [...container.querySelectorAll('li')].filter((row) => row.querySelector('[data-slot="spinner"]')).map((row) => row.querySelector('code')?.textContent);
+    const [running] = PULLING.images;
+    const states = ['waiting', 'hidden', 'unpacking', 'downloaded', 'failed'] as const;
+    send({ ...PULLING, images: [running, { ...running, name: 'size-unknown', totalBytes: null }, ...states.map((state) => ({ ...running, name: state, state, bytes: 0 }))] });
+    expect(busy()).toEqual(['size-unknown', 'hidden', 'unpacking']);
+
+    const containerStates = ['not_started', 'replacing', 'starting', 'waiting_healthy', 'healthy', 'failed'] as const;
+    send({ ...PULLING, phase: 'up', containers: containerStates.map((state) => ({ name: state, state, sinceMs: 0 })) });
+    expect(busy()).toEqual(['replacing', 'starting']);
+  });
+
   it('counts on between two messages', () => {
     show(list(RUNNING));
     send(PULLING);
