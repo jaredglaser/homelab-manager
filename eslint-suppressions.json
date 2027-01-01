@@ -37,17 +37,14 @@
     "@typescript-eslint/await-thenable": {
       "count": 5
     },
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 8
-    },
     "@typescript-eslint/no-explicit-any": {
-      "count": 39
+      "count": 28
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 17
+      "count": 15
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 39
+      "count": 28
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 3
@@ -1039,7 +1036,7 @@
       "count": 1
     }
   },
-  "src/components/stacks/__tests__/StackDriftWarning.test.tsx": {
+  "src/components/stacks/__tests__/stack-drift-notice.test.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     }
@@ -1517,11 +1514,6 @@
   },
   "src/hooks/useMediaQuery.ts": {
     "@typescript-eslint/no-empty-function": {
-      "count": 1
-    }
-  },
-  "src/hooks/useStackStatus.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
@@ -2156,9 +2148,6 @@
     }
   },
   "src/lib/deploy/__tests__/startup-recovery.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 5
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
     }
@@ -2608,9 +2597,6 @@
     }
   },
   "src/lib/server-init.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "@typescript-eslint/return-await": {
       "count": 1
     }

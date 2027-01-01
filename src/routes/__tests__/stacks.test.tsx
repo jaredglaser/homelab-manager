@@ -6,15 +6,16 @@ import { useFormContext } from 'react-hook-form';
 import type * as ComposeLoader from '@/components/stacks/ComposeEditorLoader';
 import type * as StackFunctions from '@/data/stacks/functions';
 import type * as ImageUpdateRefetch from '@/hooks/useImageUpdateRefetch';
-import type * as StackStatus from '@/hooks/useStackStatus';
+import type * as Mux from '@/lib/mux/mux-connection';
 import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys';
 import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_DATABASE_AWAY_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { queryClient } from '@/lib/query-client';
+import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { mockModule } from '@/lib/test/mock-module';
 import { seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
-import type { StackDetail, StackDriftReport, StackSummary } from '@/types/stacks';
+import type { StackDeployRecord, StackDetail, StackDriftReport, StackSummary } from '@/types/stacks';
 
 const summary: StackSummary = {
   name: 'plex',
@@ -49,6 +50,7 @@ const untracked: StackDriftReport = {
 };
 const noDrift: StackDriftReport = { ...untracked, items: [], summary: { total: 0, ghost: 0, untracked: 0, content: 0 } };
 const scanDrift = mock((): Promise<StackDriftReport> => Promise.resolve(noDrift));
+const getDeployHistory = mock((): Promise<StackDeployRecord[]> => Promise.resolve([]));
 const getStackDetail = mock((): Promise<StackDetail | null> => Promise.resolve(detail));
 
 function ComposeInput() {
@@ -60,13 +62,11 @@ mockModule<typeof StackFunctions>('@/data/stacks/functions', (real) => ({
   listStacks,
   getStackDetail,
   listManagedHostNames,
-  getDeployHistory: () => Promise.resolve([]),
+  getDeployHistory,
   scanDrift,
 }));
-mockModule<typeof StackStatus>('@/hooks/useStackStatus', (real) => ({
-  ...real,
-  useStackStatus: () => ({ statusMap: new Map(), deployVersion: 0 }),
-}));
+const fakeMux = new FakeMuxConnection();
+mockModule<typeof Mux>('@/lib/mux/mux-connection', (real) => ({ ...real, muxConnection: fakeMux }));
 mockModule<typeof ImageUpdateRefetch>('@/hooks/useImageUpdateRefetch', (real) => ({ ...real, useImageUpdateRefetch: () => {} }));
 mockModule<typeof ComposeLoader>('@/components/stacks/ComposeEditorLoader', (real) => ({
   ...real,
@@ -309,5 +309,36 @@ describe('stack pages when a load fails', () => {
     await user.click(checkAgain()[0]);
     await screen.findByText('No stacks yet.');
     await screen.findByText('alpha/grafana');
+  });
+});
+
+describe('an open stack page that was disconnected while its deploy ended', () => {
+  const deploy = (status: 'in_progress' | 'failed'): StackDeployRecord => ({
+    id: 1, stack: 'plex', host: 'alpha', commitSha: 'abc', envHash: 'env', status, trigger: 'ui', action: 'deploy', forceRecreate: false, logs: null, createdAt: '2026-03-21T00:00:00Z',
+  });
+
+  beforeEach(() => {
+    queryClient.clear();
+    seedSession('admin');
+    succeedBoth();
+  });
+
+  afterEach(() => {
+    cleanup();
+    queryClient.clear();
+    getDeployHistory.mockImplementation(() => Promise.resolve([]));
+  });
+
+  test('reads the deploys and the stack list again and frees the buttons', async () => {
+    getDeployHistory.mockImplementation(() => Promise.resolve([deploy('in_progress')]));
+    open('/stacks/plex');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Deploy' }).hasAttribute('disabled')).toBe(true));
+    queryClient.setQueryData(STACKS_QUERY_KEY, [summary]);
+
+    getDeployHistory.mockImplementation(() => Promise.resolve([deploy('failed')]));
+    act(() => { fakeMux.emitWire('stack-status', 'data', { type: 'deploys_missed' }); });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Deploy' }).hasAttribute('disabled')).toBe(false));
+    expect(queryClient.getQueryState(STACKS_QUERY_KEY)?.isInvalidated).toBe(true);
   });
 });

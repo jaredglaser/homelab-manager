@@ -68,7 +68,7 @@ const AFTER_SETUP_SCRIPT: Record<ZfsNoticePlace, string> = {
   dialog: 'press Try again',
 };
 
-function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>, place: ZfsNoticePlace): string | null {
+function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>, place: ZfsNoticePlace, hasBrokenPool: boolean): string | null {
   const { name, port } = node;
   switch (node.state) {
     case 'ok':
@@ -86,6 +86,7 @@ function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>, pla
     case 'timeout':
       return `${name} stopped answering ZFS reads, so a pool may be suspended or a disk may be hanging. Check \`zpool status\` on the node.`;
     case 'error':
+      if (hasBrokenPool) return `No new ZFS data from ${name}.`;
       return `Reading ZFS on ${name} failed. Run the setup script on the node again, then check the worker logs if it keeps failing.`;
     case 'no_ed25519_key':
       return `${name} has no ed25519 SSH host key, which the app needs. Run \`ssh-keygen -A\` on the node as root, then run the setup script again.`;
@@ -96,13 +97,17 @@ function stateMessage(node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state'>, pla
   }
 }
 
-/** Commands in the notice are marked with backticks for `CommandText`. */
+/**
+ * Commands in the notice are marked with backticks for `CommandText`.
+ * With `hasBrokenPool`, a failed read no longer advises the setup script, which cannot repair a pool.
+ */
 export function zfsNodeNotice(
   node: Pick<ZfsNodeSummary, 'name' | 'port' | 'state' | 'lastSuccessAt'>,
   formatTime: (ms: number) => string,
   place: ZfsNoticePlace,
+  hasBrokenPool = false,
 ): string | null {
-  const message = stateMessage(node, place);
+  const message = stateMessage(node, place, hasBrokenPool);
   if (message === null || !showsLastData(node)) return message;
   return `${message} Showing the last data, from ${formatTime(node.lastSuccessAt)}.`;
 }

@@ -11,10 +11,13 @@ import {
 } from '@tanstack/react-table';
 
 /** The layout keys a column may carry. A column with `minWidth` grows into free space. A metric column has a fixed
- *  width instead: `sizeFull` with sparklines, `sizeCompact` without. */
+ *  width instead: `sizeFull` with sparklines, `sizeCompact` without. The `Narrow` sizes are for a table with
+ *  `shrinkToFit` that has too little room for the others. */
 export interface DataTableColumnMeta {
   minWidth?: number;
+  minWidthNarrow?: number;
   sizeCompact?: number;
+  sizeNarrow?: number;
   sizeFull?: number;
 }
 

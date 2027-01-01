@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { fakeListenerConnection, type FakeListenerConnection } from '@/lib/test/fake-listener-connection';
+import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
-import { ImageUpdateBroadcastService, type ImageUpdateChangedEvent } from '../image-update-broadcast-service';
+import { ImageUpdateBroadcastService, type ImageUpdateBroadcastEvent, type ImageUpdateChangedEvent } from '../image-update-broadcast-service';
 
 const event: ImageUpdateChangedEvent = {
   stack: 'web',
   host: 'host1',
   image: 'redis:7',
 };
+
+function collectChanges(into: ImageUpdateChangedEvent[]): (event: ImageUpdateBroadcastEvent) => void {
+  return (event) => {
+    if (event.type === 'updates_missed') return;
+    const { stack, host, image } = event;
+    into.push({ stack, host, image });
+  };
+}
 
 describe('ImageUpdateBroadcastService', () => {
   let connections: FakeListenerConnection[];
@@ -43,8 +52,8 @@ describe('ImageUpdateBroadcastService', () => {
     const listening = serviceCopy();
     const first: ImageUpdateChangedEvent[] = [];
     const second: ImageUpdateChangedEvent[] = [];
-    const unsubscribeFirst = listening.subscribe((e) => first.push(e));
-    const unsubscribeSecond = listening.subscribe((e) => second.push(e));
+    const unsubscribeFirst = listening.subscribe(collectChanges(first));
+    const unsubscribeSecond = listening.subscribe(collectChanges(second));
     await waitForCondition(() => connections[0]?.listened().length === 1);
     const other = { ...event, image: 'nginx:1' };
 
@@ -73,6 +82,26 @@ describe('ImageUpdateBroadcastService', () => {
     unsubscribeThird();
   });
 
+  it('reports missed changes once it listens, to a page that joins later, and after it listens again', async () => {
+    const service = serviceCopy();
+    const first: string[] = [];
+    const later: string[] = [];
+    service.subscribe((e) => first.push(e.type));
+    await waitForCondition(() => first.length === 1);
+    service.subscribe((e) => later.push(e.type));
+    expect(first).toEqual(['updates_missed']);
+    expect(later).toEqual(['updates_missed']);
+
+    const timers = mockSetTimeout({ fireImmediately: true });
+    connections[0].fail(new Error('connection lost'));
+    await service.publish([]);
+    timers.restore();
+    await waitForCondition(() => later.length === 2);
+    expect(first).toEqual(['updates_missed', 'updates_missed']);
+    expect(later).toEqual(['updates_missed', 'updates_missed']);
+    await service.stop();
+  });
+
   it('closes its listener on stop, so the server can close the database', async () => {
     const service = serviceCopy();
     service.subscribe(() => {});
@@ -84,8 +113,8 @@ describe('ImageUpdateBroadcastService', () => {
   it('skips a malformed payload and a page that throws, and still delivers to the others', async () => {
     const service = serviceCopy();
     const received: ImageUpdateChangedEvent[] = [];
-    const unsubscribeThrowing = service.subscribe(() => { throw new Error('page gone'); });
-    const unsubscribe = service.subscribe((e) => received.push(e));
+    const unsubscribeThrowing = service.subscribe((e) => { if (e.type === 'updates_changed') throw new Error('page gone'); });
+    const unsubscribe = service.subscribe(collectChanges(received));
     await waitForCondition(() => connections[0]?.listened().length === 1);
 
     connections[0].notify('image_update_change', '{"stack":"web"}');

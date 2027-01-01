@@ -22,6 +22,8 @@ export interface ZFSStatsRow {
   read_bytes_per_sec: number | null;
   write_bytes_per_sec: number | null;
   utilization_percent: number | null;
+  /** As zpool prints it (`ONLINE`, `DEGRADED`, ...). Null for a device group and in history read from a rollup. */
+  state: string | null;
 }
 
 /** A device or device group below a pool. `id` is host-prefixed, so it is unique across hosts. */

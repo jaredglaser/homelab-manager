@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { useQueries, useQuery, type Query } from '@tanstack/react-query'
 import { listZfsNodes } from '@/data/zfs/functions'
 import { formatNoticeTime, showsLastData, zfsNodeNotice, type ZfsNodeSummary, type ZfsNoticePlace } from '@/lib/zfs/node-state'
+import { zfsDeviceState } from '@/lib/zfs/device-state'
+import { latestSampleRows } from '@/lib/utils/zfs-hierarchy-builder'
 import type { ZFSStatsRow } from '@/types/zfs'
 import { useGeneralSettings } from '@/hooks/useSettings'
 
@@ -18,25 +20,34 @@ export function useZfsNodes() {
   })
 }
 
-export function useZfsNodeNoticeFormatter(place: ZfsNoticePlace): (node: ZfsNodeSummary) => string | null {
+export function useZfsNodeNoticeFormatter(place: ZfsNoticePlace): (node: ZfsNodeSummary, hasBrokenPool?: boolean) => string | null {
   const { general } = useGeneralSettings()
   return useMemo(
-    () => (node: ZfsNodeSummary) => zfsNodeNotice(node, (ms) => formatNoticeTime(ms, general.use12HourTime), place),
+    () => (node: ZfsNodeSummary, hasBrokenPool?: boolean) =>
+      zfsNodeNotice(node, (ms) => formatNoticeTime(ms, general.use12HourTime), place, hasBrokenPool),
     [general.use12HourTime, place],
   )
 }
 
-export function useZfsNodeNotices(): ReadonlyMap<string, string> {
+function hostsWithBrokenPool(latestByEntity: ReadonlyMap<string, ZFSStatsRow>): ReadonlySet<string> {
+  const broken = latestSampleRows(latestByEntity.values()).filter(
+    (row) => row.entity_type === 'pool' && zfsDeviceState(row.state)?.tone === 'error',
+  )
+  return new Set(broken.map((row) => row.host))
+}
+
+export function useZfsNodeNotices(latestByEntity: ReadonlyMap<string, ZFSStatsRow>): ReadonlyMap<string, string> {
   const { data } = useZfsNodes()
   const format = useZfsNodeNoticeFormatter('zfs-page')
   return useMemo(() => {
     const notices = new Map<string, string>()
+    const broken = hostsWithBrokenPool(latestByEntity)
     for (const node of data ?? []) {
-      const notice = format(node)
+      const notice = format(node, broken.has(node.name))
       if (notice !== null) notices.set(node.name, notice)
     }
     return notices
-  }, [data, format])
+  }, [data, format, latestByEntity])
 }
 
 /** Rows of the nodes still added, so a removed node drops off the live view. Everything is kept until the list has loaded. */
@@ -68,7 +79,8 @@ export function useZfsLastSamples(nodes: readonly ZfsNodeSummary[] | undefined, 
   const held = useMemo(() => (nodes ?? []).filter(showsLastData), [nodes])
   return useQueries({
     queries: held.map((node) => ({
-      queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt],
+      // The node's state is in the key so that a change fetches again: its pools can have new states by then.
+      queryKey: ['zfs-last-sample', node.name, node.lastSuccessAt, node.state],
       queryFn: () => fetchLastSample(node.name, node.lastSuccessAt),
       staleTime: Infinity,
       refetchInterval: (query: Query) => (query.state.status === 'error' ? LAST_SAMPLE_RETRY_MS : false),
@@ -136,7 +148,10 @@ export function holdLastSamples(
   const heldPools: ZFSStatsRow[] = []
   for (const rows of held.values()) {
     for (const row of rows) {
-      merged.set(`${row.host}/${row.entity}`, row)
+      const key = `${row.host}/${row.entity}`
+      const live = latestByEntity.get(key)
+      // The numbers can stop while the states still arrive, so the last numbers are shown with the newest state.
+      merged.set(key, live && live.state !== null && live.time > row.time ? { ...row, state: live.state } : row)
       if (row.entity_type === 'pool') heldPools.push(row)
     }
   }

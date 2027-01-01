@@ -472,6 +472,7 @@ export default function ContainerTable({
         expandedState={expandedState}
         onExpandedChange={handleExpandedChange}
         metricGroups={METRIC_GROUPS}
+        shrinkToFit
         rowClassName={rowClassName}
         rowAttributes={rowAttributes}
         enableSorting={false}

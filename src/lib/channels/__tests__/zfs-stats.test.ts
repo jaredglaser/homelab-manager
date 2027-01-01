@@ -15,6 +15,7 @@ const wireRow = {
   read_bytes_per_sec: 1024,
   write_bytes_per_sec: 512,
   utilization_percent: 33.3,
+  state: 'ONLINE',
 };
 
 describe('zfsStatsChannel', () => {

@@ -58,11 +58,11 @@ function TabSwitch({
               disabled={disabled}
               onClick={() => onChange(key)}
               className={cn(
-                'h-auto gap-1.5 px-3 py-1 rounded-full text-xs font-medium normal-case tracking-normal transition-all hover:bg-transparent',
+                'h-auto gap-1.5 px-3 @max-md:px-2 @max-[22rem]:px-1.5 py-1 rounded-full text-xs font-medium normal-case tracking-normal transition-all hover:bg-transparent',
                 active ? 'bg-popover shadow-(--shadow-1) text-foreground' : 'text-muted-foreground',
               )}
             >
-              <Icon size={12} />
+              <Icon size={12} className="@max-md:hidden" />
               {label}
             </Button>
           );
@@ -74,7 +74,7 @@ function TabSwitch({
             disabled={disabled}
             onClick={() => onChange(key)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-all',
+              'inline-flex items-center gap-1.5 px-3 @max-md:px-2 @max-[22rem]:px-1.5 py-1 rounded-full text-xs font-medium transition-all',
               active && 'bg-popover shadow-(--shadow-1)',
               disabled
                 ? 'text-(--text-disabled) cursor-not-allowed'
@@ -83,7 +83,7 @@ function TabSwitch({
                   : 'text-muted-foreground cursor-pointer',
             )}
           >
-            <Icon size={12} />
+            <Icon size={12} className="@max-md:hidden" />
             {label}
           </button>
         );
@@ -127,62 +127,68 @@ function ModalHeader({
   const shortId = shortContainerId(inventory.containerId);
 
   return (
-    <div
-      className="grid [grid-template-columns:1fr_auto_1fr] px-3 py-2 border-b border-border shrink-0 bg-popover min-h-[52px] items-center gap-2"
-    >
-      <div className="flex items-center gap-3 min-w-0">
-        <img
-          src={iconError ? FALLBACK_ICON_URL : iconUrl}
-          alt=""
-          className="w-6 h-6 shrink-0 rounded-sm"
-          onError={onIconError}
-        />
-        <div className="flex flex-col gap-0 min-w-0 shrink-0">
-          <span className="text-sm font-semibold leading-tight truncate max-w-[160px]">
-            {inventory.name}
-          </span>
-          <span className="font-mono text-[10px] leading-tight text-(--text-disabled)">
-            {inventory.host} / {shortId}
-          </span>
+    <div className="@container shrink-0 border-b border-border bg-popover">
+      <div className="flex flex-wrap items-center gap-x-2 @max-[22rem]:gap-x-1 gap-y-1.5 px-2 py-1.5 @3xl:grid @3xl:min-h-[51px] @3xl:grid-cols-[1fr_auto_1fr] @3xl:px-3 @3xl:py-2">
+        <div className="flex flex-[1_1_calc(100%-10rem)] items-center gap-2 min-w-0 @3xl:gap-3">
+          <img
+            src={iconError ? FALLBACK_ICON_URL : iconUrl}
+            alt=""
+            className="w-6 h-6 shrink-0 rounded-sm @max-[22rem]:hidden"
+            onError={onIconError}
+          />
+          <div className="flex flex-col gap-0 min-w-0">
+            <span className="text-sm font-semibold leading-tight truncate @3xl:max-w-[160px]">
+              {inventory.name}
+            </span>
+            <span className="font-mono text-[10px] leading-tight whitespace-nowrap text-ellipsis overflow-x-clip text-(--text-disabled)">
+              {inventory.host} / {shortId}
+            </span>
+          </div>
+          <ContainerStateChip state={inventory.state} />
         </div>
-        <ContainerStateChip state={inventory.state} />
-      </div>
 
-      <TabSwitch value={activeTab} onChange={onTabChange} isRunning={isRunning} />
+        <div className="order-2 flex min-h-8 items-center @3xl:order-none">
+          <TabSwitch value={activeTab} onChange={onTabChange} isRunning={isRunning} />
+        </div>
 
-      <div className="flex items-center justify-end gap-2">
-      {activeTab === 'terminal' && (
-        <ShellSelect
-          value={shell}
-          onChange={onShellChange}
-          resolvedShell={resolvedShell}
-          className="shrink-0"
-        />
-      )}
+        <div className="contents @3xl:flex @3xl:items-center @3xl:justify-end @3xl:gap-2">
+          <div className="order-3 ml-auto flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
+            {activeTab === 'terminal' && (
+              <ShellSelect
+                value={shell}
+                onChange={onShellChange}
+                resolvedShell={resolvedShell}
+                className="shrink-0 @max-md:px-2 @max-[22rem]:px-1.5"
+              />
+            )}
 
-      {(activeTab === 'logs' || activeTab === 'terminal') && (
-        <IconTooltip label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={onWrapToggle}
-            className={`p-1! shrink-0 ${wordWrap ? 'text-primary!' : 'text-(--text-disabled)!'}`}
-            aria-label="Toggle word wrap"
-          >
-            <WrapText size={16} />
-          </Button>
-        </IconTooltip>
-      )}
+            {(activeTab === 'logs' || activeTab === 'terminal') && (
+              <IconTooltip label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={onWrapToggle}
+                  className={`p-1! shrink-0 ${wordWrap ? 'text-primary!' : 'text-(--text-disabled)!'}`}
+                  aria-label="Toggle word wrap"
+                >
+                  <WrapText size={16} />
+                </Button>
+              </IconTooltip>
+            )}
+          </div>
 
-      <ContainerActionButtons containerId={containerId} host={host} isRunning={isRunning} />
+          <div className="order-1 flex items-center gap-2 @max-md:gap-1 @3xl:order-none">
+            <ContainerActionButtons containerId={containerId} containerName={inventory.name} host={host} isRunning={isRunning} />
 
-      <div className="w-px h-5 shrink-0 bg-border" />
+            <div className="w-px h-5 shrink-0 bg-border" />
 
-      <IconTooltip label="Close">
-        <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close modal" className="p-1! shrink-0">
-          <X size={16} />
-        </Button>
-      </IconTooltip>
+            <IconTooltip label="Close">
+              <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close modal" className="p-1! shrink-0">
+                <X size={16} />
+              </Button>
+            </IconTooltip>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -260,7 +266,7 @@ export default memo(function ContainerModal({
 
   return (
     <Dialog open={open} busy={false} onOpenChange={(isOpen) => { if (!isOpen) requestClose(); }}>
-      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] h-[calc(100dvh-80px)] p-0">
+      <DialogContent className="flex flex-col min-h-0 overflow-hidden rounded-lg bg-popover w-[calc(100%-64px)] max-w-[1200px] top-[calc(var(--app-height,100dvh)/2)] h-[calc(var(--app-height,100dvh)-80px)] p-0 mobile:h-[var(--app-height,100dvh)] mobile:max-h-none mobile:w-full mobile:max-w-none mobile:rounded-none mobile:pt-[env(safe-area-inset-top)] mobile:pr-[env(safe-area-inset-right)] mobile:pb-[env(safe-area-inset-bottom)] mobile:pl-[env(safe-area-inset-left)] keyboard-open:pb-0">
       <ModalHeader
         inventory={inventory}
         containerId={containerId}
@@ -278,7 +284,7 @@ export default memo(function ContainerModal({
         onClose={requestClose}
       />
 
-      <div className="flex-1 min-h-0 flex flex-col min-h-[480px]">
+      <div className={`flex-1 flex flex-col ${activeTab === 'history' ? 'min-h-[480px]' : 'min-h-0'}`}>
         <div className={activeTab === 'logs' ? 'flex-1 min-h-0' : 'hidden'}>
           <ContainerLogViewer containerId={containerId} host={host} wordWrap={wordWrap} paused={closing} />
         </div>

@@ -115,6 +115,7 @@ export class DatabaseClient implements StreamingClient {
  */
 class DatabaseConnectionManager {
   private connections = new Map<string, Promise<DatabaseClient>>();
+  private readonly opened = new Set<DatabaseClient>();
 
   /**
    * Get or create a database client for the given config
@@ -149,6 +150,7 @@ class DatabaseConnectionManager {
       await client.close().catch(() => {});
       throw err;
     }
+    this.opened.add(client);
     return client;
   }
 
@@ -160,15 +162,17 @@ class DatabaseConnectionManager {
     if (client) {
       await client.close();
       this.connections.delete(id);
+      this.opened.delete(client);
     }
   }
 
   /**
-   * Close all connections
+   * Closes all connections. One that is still being opened is left out: nothing uses it yet, and waiting for a
+   * database that does not answer would hold up the shutdown for 5 seconds.
    */
   async closeAll(): Promise<void> {
-    const opened = await Promise.allSettled(this.connections.values());
-    await Promise.all(opened.filter((result) => result.status === 'fulfilled').map(({ value }) => value.close()));
+    await Promise.all([...this.opened].map((client) => client.close()));
+    this.opened.clear();
     this.connections.clear();
   }
 }

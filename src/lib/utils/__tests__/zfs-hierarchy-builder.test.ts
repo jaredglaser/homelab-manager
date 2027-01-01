@@ -22,6 +22,7 @@ function row(
     read_bytes_per_sec: 3,
     write_bytes_per_sec: 4,
     utilization_percent: null,
+    state: 'ONLINE',
     ...overrides,
   };
 }

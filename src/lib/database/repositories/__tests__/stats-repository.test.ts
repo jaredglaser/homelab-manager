@@ -360,6 +360,14 @@ describe('StatsRepository', () => {
       expect(mockPool.queries[0].params).toEqual([cutoffFor(1800), 6]);
     });
 
+    it('reads the state from raw samples, and none from the rollups, which have no such column', async () => {
+      await repo.getZFSStatsHistory(90);
+      await repo.getZFSStatsHistory(3600);
+
+      expect(mockPool.queries[0].sql).toContain('last(state, time) AS state');
+      expect(mockPool.queries[1].sql).toContain('NULL::text AS state');
+    });
+
     it('should return rows set via setDefault', async () => {
       const rawRow = {
         time: new Date('2024-01-01T00:00:00.000Z'),
@@ -375,6 +383,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: null,
         write_bytes_per_sec: null,
         utilization_percent: null,
+        state: 'ONLINE',
       };
       mockPool.setDefault([rawRow]);
       const result = await repo.getZFSStatsHistory(60);
@@ -398,6 +407,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: null,
         write_bytes_per_sec: null,
         utilization_percent: null,
+        state: 'ONLINE',
       });
       mockPool.pushResult([row('pool'), row('future_type'), row('group')]);
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
@@ -423,6 +433,7 @@ describe('StatsRepository', () => {
         read_bytes_per_sec: 1048576,
         write_bytes_per_sec: 512,
         utilization_percent: null,
+        state: 'ONLINE',
       };
       mockPool.pushResult([rawRow]);
 
