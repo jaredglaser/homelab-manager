@@ -155,8 +155,11 @@ interface ResizeMessage {
   rows: number;
 }
 
+/** The words for the user, and whether a retry could ever work: only a container with no shell at all is beyond one. */
+export type ShellProbeFailure = { failure: string; retryIsUseless: boolean };
+
 /** `startedAt` is when the container started, so that a later restart can be told from other ends of the shell. */
-export type ShellProbe = { shell: string; startedAt: string } | { failure: string };
+export type ShellProbe = { shell: string; startedAt: string } | ShellProbeFailure;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -246,17 +249,17 @@ export async function probeShell(
   userLeft: () => boolean,
 ): Promise<ShellProbe> {
   if (preferred !== 'auto' && !ALLOWED_EXPLICIT_SHELLS.has(preferred)) {
-    return { failure: EXEC_CLOSE_REASON.startFailed };
+    return { failure: EXEC_CLOSE_REASON.startFailed, retryIsUseless: false };
   }
 
   try {
     const { startedAt } = await readRunState(container);
-    let failure = missingShellReason(preferred);
+    let failure: ShellProbeFailure = { failure: missingShellReason(preferred), retryIsUseless: true };
     for (const shell of preferred === 'auto' ? PROBE_SHELLS : [preferred]) {
       let reason: string = EXEC_CLOSE_REASON.startFailed;
       try {
         const exitCode = await checkShell(container, shell, userLeft);
-        if (userLeft()) return { failure };
+        if (userLeft()) return failure;
         if (exitCode === 0) return { shell, startedAt };
         if (exitCode !== null && COMMAND_MISSING_EXIT_CODES.includes(exitCode)) continue;
         console.error('exec probe: shell did not start', { shell, containerId: container.id, exitCode });
@@ -282,15 +285,15 @@ export async function probeShell(
       // a moment before that of the container.
       await nextCheck();
       const now = await readRunState(container);
-      if (!now.canRunShell) return { failure: EXEC_CLOSE_REASON.containerNotRunning };
+      if (!now.canRunShell) return { failure: EXEC_CLOSE_REASON.containerNotRunning, retryIsUseless: false };
       if (now.startedAt !== startedAt) return await probeShell(container, preferred, userLeft);
-      if (reason === EXEC_CLOSE_REASON.containerNotRunning) return { failure: reason };
-      if (failure !== EXEC_CLOSE_REASON.shellKilled) failure = reason;
+      if (reason === EXEC_CLOSE_REASON.containerNotRunning) return { failure: reason, retryIsUseless: false };
+      if (failure.failure !== EXEC_CLOSE_REASON.shellKilled) failure = { failure: reason, retryIsUseless: false };
     }
-    return { failure };
+    return failure;
   } catch (err) {
     console.error('exec probe: container could not be read', { containerId: container.id, err: errorMessage(err) });
-    return { failure: reasonForDockerError(err) };
+    return { failure: reasonForDockerError(err), retryIsUseless: false };
   }
 }
 
@@ -452,7 +455,7 @@ export async function handleExecSocket(
   if (userLeft()) return;
 
   if ('failure' in probe) {
-    ws.close(probe.failure === missingShellReason(preferredShell) ? RETRY_IS_USELESS : 1011, probe.failure);
+    ws.close(probe.retryIsUseless ? RETRY_IS_USELESS : 1011, probe.failure);
     return;
   }
   const { shell, startedAt } = probe;
