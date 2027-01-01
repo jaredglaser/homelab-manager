@@ -2,16 +2,22 @@ import type { DatabaseClient } from '@/lib/clients/database-client';
 import { serverEnv } from '@/lib/config/env';
 import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 
+const OWN_MACHINE_NAMES: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1']);
+
 /**
- * Rewrite localhost agent URLs so the worker container can reach agents
- * on the same Docker network. Uses WORKER_LOCALHOST_AGENT env var as the
- * Docker-internal hostname (e.g. "hlm-agent"). Remote agent URLs
- * (e.g. 192.168.1.50:9090) pass through unchanged.
+ * The fetch for every agent request of the worker. Inside the worker's container, an agent saved as localhost is not at
+ * localhost, so the request goes to WORKER_LOCALHOST_AGENT instead. The certificate is still checked for the saved name,
+ * because that is the name it was made for.
  */
-export function resolveAgentUrl(url: string): string {
-  const dockerHost = serverEnv.WORKER_LOCALHOST_AGENT;
-  if (!dockerHost) return url;
-  return url.replace(/:\/\/(\[?::1\]?|localhost|127\.0\.0\.1):/, `://${dockerHost}:`);
+export function workerFetch(url: string, init?: BunFetchRequestInit): Promise<Response> {
+  const agentName = serverEnv.WORKER_LOCALHOST_AGENT;
+  const target = URL.parse(url);
+  const savedName = target?.hostname.replace(/^\[(.+)\]$/, '$1');
+  if (!agentName || !target || !savedName || !OWN_MACHINE_NAMES.has(savedName)) return fetch(url, init);
+
+  target.hostname = agentName;
+  if (target.protocol !== 'https:') return fetch(target.href, init);
+  return fetch(target.href, { ...init, tls: { ...init?.tls, serverName: savedName } });
 }
 
 export interface DatabaseStartupDeps {

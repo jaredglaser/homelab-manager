@@ -6,7 +6,8 @@ export interface AgentTlsContext {
   caCertPem?: string | null;
 }
 
-type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+/** The part of fetch that agent requests use, without statics such as `preconnect`. */
+export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 interface RequestInitWithTls extends RequestInit {
   tls?: { ca?: string; rejectUnauthorized: boolean };

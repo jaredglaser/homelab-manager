@@ -9,7 +9,7 @@ import { TaggedServerError, tagUnsavedChange } from '@/lib/errors/tagged-server-
 import { shownUpdateDetail, type UpdateFailureCode } from '@/lib/errors/agent-route-failure-copy';
 import type { HostListItem, HealthCheckOutcome } from '@/lib/hosts/host-utils';
 import { resolveAgentImageRelease, type AgentImageRelease } from '@/lib/hosts/agent-image-digest';
-import { AgentCertificateUnreadError, agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readAgentReply, readBoundedBody, readPinnedCert, singleLine } from '@/lib/clients/agent-http';
+import { AgentCertificateUnreadError, agentFetch, isMissingPinError, MAX_AGENT_FAILURE_BODY_BYTES, readAgentReply, readBoundedBody, readPinnedCert, singleLine, type FetchFn } from '@/lib/clients/agent-http';
 import { carriesAgentIdentity, notAnsweringLogLine, readNotAnsweringFailure } from '@/lib/clients/agent-identity';
 import { certificateFingerprint } from '@/lib/crypto/cert-fingerprint';
 import { buildStoredAgentInventoryEntry } from '@/lib/hosts/agent-inventory';
@@ -171,10 +171,11 @@ type CheckHealthDep = (url: string, hostName: string) => Promise<HealthCheckOutc
 export function createCheckHealth(
   readCert: (hostName: string) => Promise<string | null>,
   getSigner?: (hostName: string) => Promise<(() => Promise<string>) | null>,
+  fetchFn: FetchFn = fetch,
 ): CheckHealthDep {
   return async (url, hostName) => {
     const caCertPem = await readPinnedCert(url, () => readCert(hostName));
-    return await checkAgentHealth(url, undefined, fetch, getSigner && (async () => {
+    return await checkAgentHealth(url, undefined, fetchFn, getSigner && (async () => {
       const signer = await getSigner(hostName);
       if (!signer) throw missingAgentKeypairError(hostName);
       return await signer();

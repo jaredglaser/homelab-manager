@@ -9,7 +9,7 @@ import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
 import type { BaseCollector } from './collectors/base-collector';
 import { ProxmoxCollector } from './collectors/proxmox-collector';
-import { migrateThenClearOrphanStates } from './collector-factory';
+import { migrateThenClearOrphanStates, workerFetch } from './collector-factory';
 import { startProxmoxCollection } from './proxmox-connection-manager';
 import { HostCollectorManager, defaultHostCollectorFactory } from './host-collector-manager';
 import { HostsListener } from './hosts-listener';
@@ -211,7 +211,7 @@ async function main() {
               handleSweepAgentInventory({
                 repo: hostRepo,
                 resolveAgentImageRelease,
-                checkHealth: createCheckHealth(getCaCert, getSigner),
+                checkHealth: createCheckHealth(getCaCert, getSigner, workerFetch),
               }),
             notifySweep: async (at) => {
               await pool.query('SELECT pg_notify($1, $2)', [

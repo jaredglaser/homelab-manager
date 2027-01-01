@@ -211,6 +211,16 @@ describe('createCheckHealth', () => {
     }
   });
 
+  it('asks the agent through the fetch it was given', async () => {
+    const asked: string[] = [];
+    const check = createCheckHealth(async () => 'PINNED', undefined, async (url) => {
+      asked.push(url);
+      return Response.json({ status: 'healthy' });
+    });
+    expect(await check('https://localhost:9090', 'test-host')).toEqual({ healthy: true });
+    expect(asked).toEqual(['https://localhost:9090/health']);
+  });
+
   it('makes Check name the failed read of a certificate and store no status', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
     try {
