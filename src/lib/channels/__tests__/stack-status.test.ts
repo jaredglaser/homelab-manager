@@ -126,6 +126,11 @@ describe('toStackStatusWireMessage', () => {
     expect('outcome' in toStackStatusWireMessage(event)).toBe(false);
   });
 
+  it('sends deploys_missed in a shape the page accepts', () => {
+    const message = toStackStatusWireMessage({ type: 'deploys_missed' });
+    expect(stackStatusChannel.schema.parse(message)).toEqual({ type: 'deploys_missed' });
+  });
+
   it('keeps a present outcome nested as one object', () => {
     const event: StackBroadcastEvent = {
       type: 'deploy_changed',
