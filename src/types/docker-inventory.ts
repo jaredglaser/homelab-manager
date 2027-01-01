@@ -64,7 +64,7 @@ const zInventoryContainerBase = z.object({
   containerId: z.string(),
   name: z.string(),
   image: z.string(),
-  /** Manifest digest the image was pulled by; null for locally built images or pre-039 rows. */
+  /** Manifest digest the image was pulled by; empty when the image never came from a registry under the name the container uses, null when its origin could not be read or the row is pre-039. */
   imageDigest: z.string().nullable(),
   state: zContainerStateWeb,
   composeProject: z.string().nullable(),

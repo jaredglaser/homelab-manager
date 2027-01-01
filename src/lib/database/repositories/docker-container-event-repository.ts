@@ -14,7 +14,7 @@ export type NewContainerEvent =
       state: ContainerState;
       name: string;
       image: string;
-      /** Manifest digest the image was pulled by, null for locally built images. */
+      /** Manifest digest the image was pulled by; empty when the image never came from a registry under the name the container uses, null when its origin could not be read. */
       imageDigest: string | null;
       labels: Record<string, string>;
       ports: ContainerPort[];
