@@ -369,7 +369,7 @@ describe('PostUpdateWatcher', () => {
         mounts: [],
         updatedAt: new Date(nowMs),
       },
-    } as DockerInventoryBroadcastEvent);
+    });
   }
 
   it('runs the check once the snapshot reflects the update', async () => {
