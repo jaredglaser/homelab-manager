@@ -2223,19 +2223,19 @@
   },
   "src/lib/git/__tests__/post-receive-handler-pipeline.test.ts": {
     "@typescript-eslint/await-thenable": {
-      "count": 11
+      "count": 10
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 12
+      "count": 11
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
     "@typescript-eslint/no-unsafe-call": {
-      "count": 17
+      "count": 15
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 17
+      "count": 15
     },
     "@typescript-eslint/return-await": {
       "count": 1

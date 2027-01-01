@@ -245,6 +245,39 @@ export class DeployPipeline {
   }
 
   /**
+   * Deploys the stacks of one push on one host one after the other. The waiting ones are queued first, because the ones
+   * before them can take any time and nobody would see that they wait.
+   */
+  async executeInTurn(requests: DeployRequest[]): Promise<void> {
+    const inTurn = requests.filter((request) => request.autoApproved);
+    const startNow = requests.filter((request) => !request.autoApproved);
+    const queued: DeployRequest[] = [];
+    for (const request of inTurn.slice(1)) {
+      try {
+        if (!(await this.deployRepo.enqueueDeploy(request))) continue;
+        queued.push(request);
+      } catch (err) {
+        console.error(`[Pipeline] Failed to queue "${request.stack}" behind the other stacks of its push:`, err);
+        startNow.push(request);
+        continue;
+      }
+      await this.deployRepo.recordQueuedDeploy({ ...request, composeHash: '', envHash: '', status: 'queued' }).catch((err: unknown) => {
+        console.error(`[Pipeline] Failed to record queued deploy marker for stack "${request.stack}":`, err);
+      });
+    }
+
+    for (const request of [...startNow, ...inTurn.slice(0, 1)]) {
+      try {
+        const result = await this.execute(request);
+        console.info(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}": ${result.status}`);
+      } catch (err) {
+        console.error(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}" failed:`, err);
+      }
+    }
+    for (const { stack, host } of queued) await this.drainQueue(stack, host);
+  }
+
+  /**
    * Resume a pending deploy (after manual approval).
    * Performs the same env merge / secret resolution that execute uses.
    */
@@ -403,6 +436,12 @@ export class DeployPipeline {
     if (!queued) return;
 
     const stale = await this.findSupersedingDeploy(queued);
+    if (stale?.commitSha === queued.request.commitSha) {
+      await this.clearQueuedMarker(stack, host);
+      // Open pages load the history again on this message, and would show the removed row without it.
+      await this.notifyStatus(queued.request, stale.id, 'no_change');
+      return;
+    }
     if (stale) {
       const logs = `Discarded queued commit ${queued.request.commitSha}: commit ${stale.commitSha} deployed successfully after it was queued`;
       console.info(`[Pipeline] ${logs}`);
@@ -413,14 +452,18 @@ export class DeployPipeline {
     console.info(
       `[Pipeline] Dispatching queued deploy for "${stack}" on "${host}" (commit ${queued.request.commitSha})`,
     );
-    await this.deployRepo.clearQueuedDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to clear queued marker for "${stack}" on "${host}":`, err);
-    });
+    await this.clearQueuedMarker(stack, host);
     try {
       await this.execute(queued.request, queued.queuedAt);
     } catch (err) {
       console.error(`[Pipeline] Queued deploy dispatch failed for "${stack}" on "${host}":`, err);
     }
+  }
+
+  private async clearQueuedMarker(stack: string, host: string): Promise<void> {
+    await this.deployRepo.clearQueuedDeploy(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to clear queued marker for "${stack}" on "${host}":`, err);
+    });
   }
 
   /**

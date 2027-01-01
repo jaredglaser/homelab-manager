@@ -1020,6 +1020,74 @@ describe('DeployPipeline', () => {
       });
     });
 
+    describe('the stacks of one push', () => {
+      const plex = testRequest;
+      const sonarr: DeployRequest = { ...testRequest, stack: 'sonarr' };
+      const gitea: DeployRequest = { ...testRequest, stack: 'gitea', autoApproved: false };
+
+      function trackQueue(): string[] {
+        const order: string[] = [];
+        const queue = new Map<string, DeployRequest>();
+        deployRepo.enqueueDeploy = mock(async (request: DeployRequest) => { queue.set(request.stack, request); return true; });
+        deployRepo.recordQueuedDeploy = mock(async ({ stack }: { stack: string }) => { order.push(`${stack} queued`); return 99; });
+        deployRepo.dequeueDeploy = mock(async (stack: string) => {
+          const request = queue.get(stack);
+          queue.delete(stack);
+          return request ? { request, queuedAt: new Date('2026-06-01') } : null;
+        });
+        deployRepo.insertDeployIfNoActive = mock(async ({ stack }: { stack: string }) => { order.push(`${stack} starts`); return 1; });
+        return order;
+      }
+
+      it('shows the waiting stacks as queued before the first one starts, and then deploys them in turn', async () => {
+        const order = trackQueue();
+        await pipeline.executeInTurn([plex, sonarr]);
+        expect(order).toEqual(['sonarr queued', 'plex starts', 'sonarr starts']);
+      });
+
+      it('does not let a stack that needs approval wait', async () => {
+        const order = trackQueue();
+        await pipeline.executeInTurn([plex, sonarr, gitea]);
+        expect(order).toEqual(['sonarr queued', 'gitea starts', 'plex starts', 'sonarr starts']);
+      });
+
+      it('goes on with the next stack when one cannot start', async () => {
+        const order = trackQueue();
+        hostsRepo.findByName = mock().mockRejectedValueOnce(new Error('db down')).mockResolvedValue(testHost);
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        await pipeline.executeInTurn([plex, sonarr]);
+        errorSpy.mockRestore();
+        expect(order).toEqual(['sonarr queued', 'sonarr starts']);
+      });
+
+      it('deploys a stack that could not be queued', async () => {
+        const order = trackQueue();
+        deployRepo.enqueueDeploy = mock().mockRejectedValue(new Error('db down'));
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        await pipeline.executeInTurn([plex, sonarr]);
+        errorSpy.mockRestore();
+        expect(order).toEqual(['sonarr starts', 'plex starts']);
+      });
+
+      it('leaves a stack to a newer push that is already queued', async () => {
+        const order = trackQueue();
+        deployRepo.enqueueDeploy = mock().mockResolvedValue(false);
+        await pipeline.executeInTurn([plex, sonarr]);
+        expect(order).toEqual(['plex starts']);
+      });
+
+      it('reports no failure for a waiting stack that someone deployed by hand meanwhile', async () => {
+        const order = trackQueue();
+        deployRepo.getLatestSuccessful = mock(async (stack: string) =>
+          stack === 'sonarr' ? { ...defaultPendingRecord, stack, status: 'succeeded' as const, commitSha: sonarr.commitSha } : null);
+        await pipeline.executeInTurn([plex, sonarr]);
+        expect(order).toEqual(['sonarr queued', 'plex starts']);
+        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
+        expect(deployRepo.failQueuedDeploy).not.toHaveBeenCalled();
+        expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver', expect.objectContaining({ deployId: 42, status: 'no_change' }));
+      });
+    });
+
     it('drains the queued push after a successful deploy', async () => {
       const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
       deployRepo = createMockDeployRepo({
@@ -1203,7 +1271,7 @@ describe('DeployPipeline', () => {
 
       await pipeline.execute(testRequest);
       expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
-      expect(deployRepo.failQueuedDeploy).toHaveBeenCalled();
+      expect(deployRepo.clearQueuedDeploy).toHaveBeenCalled();
     });
 
     it('dispatches a queued request that predates the last successful deploy', async () => {

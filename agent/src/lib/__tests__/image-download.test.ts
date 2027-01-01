@@ -251,6 +251,19 @@ describe('a download whose layers Docker hides', () => {
     await Promise.all([mine.done, other.done]);
   });
 
+  test('does not wait for another download that only went on where an earlier try had stopped', async () => {
+    const other = start();
+    const mine = start();
+    other.tries[0].waiting('other:1');
+    other.tries[0].bytes(300, 'other:1');
+    mine.tries[0].hidden();
+    await wait(STANDSTILL_MS + 5_000);
+    expect(mine.tries[0].aborted()).toBe(true);
+    mine.tries[1].end(0);
+    other.tries[1].end(0);
+    await Promise.all([mine.done, other.done]);
+  });
+
   test('may be the reason why another download waits for its turn', async () => {
     const hidden = start();
     const mine = start();

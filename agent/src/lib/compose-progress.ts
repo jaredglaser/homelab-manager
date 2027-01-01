@@ -82,7 +82,8 @@ export class ComposeProgress {
     const done = event.status === 'Done' || DOCKER_WORKS_ON_LAYER.has(event.text);
     const bytes = done ? DOWNLOADED : event.current;
     if (before?.text !== event.text || bytes > before.bytes || DOCKER_WORKS_ON_LAYER.has(event.text)) this.movedAt = this.now();
-    if (before && bytes > before.bytes) this.gotDataAt = this.now();
+    // The first download report does not count, because it also contains what an earlier try got.
+    if (before?.startedAt !== undefined && bytes > before.bytes) this.gotDataAt = this.now();
     const firstReport = before === undefined && done ? DOWNLOADED : undefined;
     this.layers.set(key, {
       image,
