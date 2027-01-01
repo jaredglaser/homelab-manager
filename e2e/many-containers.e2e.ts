@@ -92,6 +92,18 @@ test('closing and opening hosts while scrolled down leaves no gap', async ({ pag
   await expectNoGaps(page);
 });
 
+test('scrolling after closing a long host above leaves no gap', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 700 });
+  await page.goto('/docker');
+  await expect(page.getByText('nginx-proxy').first()).toBeVisible();
+  await showContainers(page, { [SMALL_HOST]: 60, [BIG_HOST]: COUNT });
+  await expect(host(page, BIG_HOST)).toBeAttached();
+  await host(page, SMALL_HOST).click();
+  await expect(host(page, BIG_HOST)).toBeInViewport();
+  await wheelOverTable(page, 4000);
+  await expectNoGaps(page);
+});
+
 test('opened details and the keyboard focus survive scrolling away', async ({ page }) => {
   await openPage(page, 1600);
   const opened = page.locator('[data-index="3"]');
