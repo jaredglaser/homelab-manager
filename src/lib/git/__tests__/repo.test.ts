@@ -431,8 +431,9 @@ describe('commitFiles next to files it does not change', () => {
   it.each([
     ['plex/caf\xe9.txt', 'plex/docker-compose.yml', 'plex/caf\uFFFD.txt'],
     ['plex/a\\b.txt', 'plex/docker-compose.yml', 'plex/a\\b.txt'],
+    ['plex/...', 'plex/docker-compose.yml', 'plex/...'],
     ['\xe9/a.txt', 'plex/docker-compose.yml', '\uFFFD'],
-  ])('refuses to rewrite the folder that holds %j, a name with an unsupported character, to save %s', async (oldName, path, shown) => {
+  ])('refuses to rewrite the folder that holds %j, a name that cannot be written back, to save %s', async (oldName, path, shown) => {
     seedForeignFiles(repoPath, [], { [oldName]: '100644' });
     const seeded = await getLog(repoPath, 1);
     const attempt = commitFiles(repoPath, () => ({ files: [{ path, content: 'x' }], message: 'save', author }));

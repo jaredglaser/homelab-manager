@@ -267,7 +267,7 @@ async function changeTree(
 ): Promise<string | null> {
   const { tree } = oid
     ? await git.readTree({ fs, gitdir: repoPath, oid }).catch((err: unknown) => {
-      if (err instanceof Errors.UnsafeFilepathError && err.data.filepath.includes('\\')) {
+      if (err instanceof Errors.UnsafeFilepathError) {
         throw refusedPath(stacksNameUnsupportedMessage(prefix + err.data.filepath, action));
       }
       throw err;
