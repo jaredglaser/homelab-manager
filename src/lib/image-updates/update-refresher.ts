@@ -7,7 +7,7 @@ import { RETRY_FAILED_CHECK_AFTER_MS } from './refresher-config';
 import { groupStackContainersByImage, type StackImageGroup } from './snapshot-groups';
 import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast-service';
 
-const LOOK_FOR_FAILED_CHECKS_EVERY_MS = 2 * 60_000;
+const LOOK_FOR_FAILED_CHECKS_EVERY_MS = 60_000;
 const MAX_WAIT_FOR_ONE_IMAGE_MS = 10 * 60_000;
 const RETRY_AFTER_GIVING_UP_MS = 60 * 60_000;
 
