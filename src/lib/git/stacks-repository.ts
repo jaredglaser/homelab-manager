@@ -7,6 +7,7 @@ import { loadGitConfig } from '@/lib/config/git-config';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { finishBeforeExit } from '@/lib/running-work';
 import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 
 const ID_FILE = 'homelab-manager-id';
@@ -25,7 +26,7 @@ export async function openStacksRepository(): Promise<string> {
 export async function changeStacksRepository<T>(change: (repoPath: string, recordedId: string | null) => Promise<T>): Promise<T> {
   const { repoPath } = loadGitConfig();
   const record = await connectRecord();
-  return await withRepoLock(repoPath, async () => {
+  return await finishBeforeExit(withRepoLock(repoPath, async () => {
     let recordedId = await record.getId();
     if (recordedId === null) {
       await record.claim(await adoptRepository(repoPath));
@@ -33,7 +34,7 @@ export async function changeStacksRepository<T>(change: (repoPath: string, recor
     }
     await requireRepository(repoPath, recordedId);
     return await change(repoPath, recordedId);
-  });
+  }));
 }
 
 export async function commitToStacksRepository(callback: CommitCallback): Promise<string> {
