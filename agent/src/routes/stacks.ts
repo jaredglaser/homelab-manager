@@ -571,9 +571,9 @@ async function findRunningContainers(io: ComposeFlowIO, stack: string, inStack: 
 }
 
 /**
- * `up` removes every container it replaces, and stops those that `depends_on` with `restart: true` ties to a replaced one,
- * before it starts the first new one. So while it waits for a container to
- * become healthy, others that ran before are off. This starts those.
+ * `up` removes every container it replaces before it starts the first new one. It also stops those that `depends_on`
+ * with `restart: true` ties to a replaced one. So while it waits for a container to become healthy, others that ran
+ * before are off. This starts those.
  */
 async function startReplacedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, runningBefore: Set<string>): Promise<void> {
   const off = await runCheck(io, stack, 'docker compose ps', inStack([
