@@ -3,7 +3,7 @@ import type { ContainerState } from '@/types/docker-inventory';
 
 interface Props {
   state: ContainerState;
-  /** On a phone under 400 px wide, only the dot is visible. */
+  /** In a narrow window only the dot is visible, so that the name beside it has room. */
   compact?: boolean;
 }
 
@@ -15,7 +15,7 @@ export default function ContainerStateChip({ state, compact = false }: Readonly<
       data-state={state}
     >
       <StateIndicator state={state} />
-      <span className={cn('text-muted-foreground', compact && 'max-[25rem]:sr-only')}>{state}</span>
+      <span className={cn('text-muted-foreground', compact && 'max-md:sr-only')}>{state}</span>
     </span>
   );
 }

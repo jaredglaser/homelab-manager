@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { cn } from '@/lib/utils/cn';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Spinner } from '@/components/ui/spinner';
@@ -12,6 +13,7 @@ interface ContainerActionButtonsProps {
   containerName: string;
   host: string;
   isRunning: boolean;
+  className?: string;
 }
 
 type ContainerAction = 'start' | 'stop' | 'restart';
@@ -29,6 +31,7 @@ export default function ContainerActionButtons({
   containerName,
   host,
   isRunning,
+  className,
 }: ContainerActionButtonsProps) {
   const { showToast } = useToast();
   const [pendingAction, setPendingAction] = useState<ContainerAction | null>(null);
@@ -60,7 +63,7 @@ export default function ContainerActionButtons({
   const confirmLabel = asking ? CONFIRM_LABEL[asking] : '';
 
   return (
-    <div className="flex items-center gap-0.5">
+    <div className={cn('flex items-center gap-0.5', className)}>
       <Button
         requires="write"
         tooltip="Start"

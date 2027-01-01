@@ -17,18 +17,18 @@ const HostNameCell = memo(function HostNameCell({
   return (
     <div className="flex items-center gap-2">
       {canToggle && (
-        <span className="inline-flex items-center justify-center p-1" aria-hidden="true">
+        <span className="inline-flex items-center justify-center p-1 max-sm:-mx-1" aria-hidden="true">
           <ChevronRight
             size={18}
             className={`transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
           />
         </span>
       )}
-      <Server size={18} className="shrink-0" />
+      <Server size={18} className="shrink-0 max-[25rem]:hidden" />
       {row.isStale && (
         <WifiOff size={16} className="text-indicator-late shrink-0" />
       )}
-      <span className="font-bold truncate">{row.hostName}</span>
+      <span className="min-w-0 wrap-anywhere font-bold">{row.hostName}</span>
       {a.staleContainerCount > 0 && !row.isStale && (
         <Badge variant="warning">{`${a.staleContainerCount} stale`}</Badge>
       )}
