@@ -19,12 +19,10 @@ interface PipelineResult {
   deployId?: number;
 }
 
-/**
- * Writes to the stacks git repo. The pipeline calls this after a successful
- * teardown when `postSuccess: 'removeFromManifest'` is set.
- */
 export interface StackRepoWriter {
+  /** The pipeline calls this after a successful teardown when `postSuccess: 'removeFromManifest'` is set. */
   removeStackFromManifest(stackName: string): Promise<{ commitSha: string }>;
+  hasStackOnHost(stackName: string, host: string): Promise<boolean>;
 }
 
 interface PipelineDeps {
@@ -267,6 +265,7 @@ export class DeployPipeline {
     }
 
     for (const request of [...startNow, ...inTurn.slice(0, 1)]) {
+      await this.dropOlderPush(request);
       try {
         const result = await this.execute(request);
         console.info(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}": ${result.status}`);
@@ -435,29 +434,46 @@ export class DeployPipeline {
     });
     if (!queued) return;
 
-    const stale = await this.findSupersedingDeploy(queued);
-    if (stale?.commitSha === queued.request.commitSha) {
-      await this.clearQueuedMarker(stack, host);
+    await this.clearQueuedMarker(stack, host);
+    const reason = await this.whyNoLongerNeeded(queued);
+    if (reason) {
+      console.info(`[Pipeline] Dropped queued commit ${queued.request.commitSha} for "${stack}" on "${host}": ${reason}`);
       // Open pages load the history again on this message, and would show the removed row without it.
-      await this.notifyStatus(queued.request, stale.id, 'no_change');
-      return;
-    }
-    if (stale) {
-      const logs = `Discarded queued commit ${queued.request.commitSha}: commit ${stale.commitSha} deployed successfully after it was queued`;
-      console.info(`[Pipeline] ${logs}`);
-      await this.resolveQueuedMarker(queued.request, logs);
+      await this.deployRepo.notifyStackChange(stack, host).catch((err: unknown) => {
+        console.error(`Failed to notify stack change for "${stack}" on "${host}":`, err);
+      });
       return;
     }
 
     console.info(
       `[Pipeline] Dispatching queued deploy for "${stack}" on "${host}" (commit ${queued.request.commitSha})`,
     );
-    await this.clearQueuedMarker(stack, host);
     try {
       await this.execute(queued.request, queued.queuedAt);
     } catch (err) {
       console.error(`[Pipeline] Queued deploy dispatch failed for "${stack}" on "${host}":`, err);
     }
+  }
+
+  /** A stack can be removed from management, moved to another host or deployed in a newer version while it waits. */
+  private async whyNoLongerNeeded(queued: QueuedDeploy): Promise<string | null> {
+    const { stack, host } = queued.request;
+    const managed = await this.stackRepoWriter.hasStackOnHost(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to check whether "${stack}" is still on "${host}":`, err);
+      return true;
+    });
+    if (!managed) return 'the stack is no longer managed on this host';
+    const newer = await this.findSupersedingDeploy(queued);
+    return newer && `commit ${newer.commitSha} is deployed`;
+  }
+
+  /** Without this, an older push that still waits would deploy after this one if this one fails. */
+  private async dropOlderPush({ stack, host }: DeployRequest): Promise<void> {
+    const older = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to drop the older queued push of "${stack}" on "${host}":`, err);
+      return null;
+    });
+    if (older) await this.clearQueuedMarker(stack, host);
   }
 
   private async clearQueuedMarker(stack: string, host: string): Promise<void> {
@@ -481,22 +497,6 @@ export class DeployPipeline {
     if (!latest) return null;
     if (latest.commitSha === queued.request.commitSha) return latest;
     return latest.createdAt.getTime() >= queued.queuedAt.getTime() ? latest : null;
-  }
-
-  private async resolveQueuedMarker(request: DeployRequest, logs: string): Promise<void> {
-    try {
-      const deployId = await this.deployRepo.failQueuedDeploy(request.stack, request.host, logs);
-      if (deployId === null) return;
-      await this.deployRepo.notifyStackChange(request.stack, request.host, {
-        deployId,
-        status: 'failed',
-        action: request.action,
-        trigger: request.trigger,
-        message: logs,
-      });
-    } catch (err) {
-      console.error(`[Pipeline] Failed to resolve queued marker for stack "${request.stack}":`, err);
-    }
   }
 
   private async resolveEnv(request: DeployRequest): Promise<ResolvedEnv> {

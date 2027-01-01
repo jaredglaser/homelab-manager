@@ -31,6 +31,7 @@ const defaultPendingRecord = {
 function createMockStackRepoWriter(): StackRepoWriter & { removeStackFromManifest: ReturnType<typeof mock> } {
   return {
     removeStackFromManifest: mock().mockResolvedValue({ commitSha: 'commit-xyz' }),
+    hasStackOnHost: mock().mockResolvedValue(true),
   } as StackRepoWriter & { removeStackFromManifest: ReturnType<typeof mock> };
 }
 
@@ -52,7 +53,6 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     dequeueDeploy: mock().mockResolvedValue(null),
     recordQueuedDeploy: mock().mockResolvedValue(99),
     clearQueuedDeploy: mock().mockResolvedValue(undefined),
-    failQueuedDeploy: mock().mockResolvedValue(99),
     getDeployHistory: mock().mockResolvedValue([]),
     getPendingDeploys: mock().mockResolvedValue([]),
     getLatestDeployPerStack: mock().mockResolvedValue([]),
@@ -126,6 +126,7 @@ describe('DeployPipeline', () => {
   let agentClientFactory: ReturnType<typeof mock>;
   let secretResolver: SecretResolver;
   let pipeline: DeployPipeline;
+  let stackRepoWriter: ReturnType<typeof createMockStackRepoWriter>;
   let detached: Array<Promise<void>>;
 
   function detachCollector() {
@@ -159,6 +160,7 @@ describe('DeployPipeline', () => {
     const mockAgent = createMockAgentClient(true);
     agentClientFactory = mock().mockReturnValue(mockAgent);
     secretResolver = createMockSecretResolver();
+    stackRepoWriter = createMockStackRepoWriter();
     pipeline = new DeployPipeline({
       hostAnswers: async () => true,
       deployRepo: deployRepo as unknown as DeployRepository,
@@ -166,7 +168,7 @@ describe('DeployPipeline', () => {
       agentClientFactory,
       secretResolver,
       tokenResolver: async () => async () => 'mock-jwt',
-      stackRepoWriter: createMockStackRepoWriter(),
+      stackRepoWriter,
       runDetached: detachCollector(),
     });
   });
@@ -1076,6 +1078,52 @@ describe('DeployPipeline', () => {
         expect(order).toEqual(['plex starts']);
       });
 
+      it('does not deploy a waiting stack that was removed from management or moved to another host', async () => {
+        const order = trackQueue();
+        stackRepoWriter.hasStackOnHost = mock().mockResolvedValue(false);
+        await pipeline.executeInTurn([plex, sonarr]);
+        expect(order).toEqual(['sonarr queued', 'plex starts']);
+        expect(stackRepoWriter.hasStackOnHost).toHaveBeenCalledWith('sonarr', 'homeserver');
+        expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver');
+      });
+
+      it('deploys a waiting stack when the repository cannot be read', async () => {
+        const order = trackQueue();
+        stackRepoWriter.hasStackOnHost = mock().mockRejectedValue(new Error('no repository'));
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        await pipeline.executeInTurn([plex, sonarr]);
+        errorSpy.mockRestore();
+        expect(order).toEqual(['sonarr queued', 'plex starts', 'sonarr starts']);
+      });
+
+      it.each([
+        ['fails', () => Promise.reject(new Error('agent gone'))],
+        ['succeeds', () => Promise.resolve({ success: true, logs: '' })],
+      ])('never deploys an older waiting push after a newer one that %s', async (_name, sonarrAnswer) => {
+        trackQueue();
+        const started: string[] = [];
+        const plexRuns = Promise.withResolvers<undefined>();
+        const plexMayEnd = Promise.withResolvers<undefined>();
+        agentClientFactory.mockReturnValue({
+          deploy: async (payload: { stack: string }) => {
+            started.push(payload.stack);
+            if (payload.stack === 'sonarr') return await sonarrAnswer();
+            plexRuns.resolve(undefined);
+            await plexMayEnd.promise;
+            return { success: true, logs: '' };
+          },
+        });
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        const olderPush = pipeline.executeInTurn([plex, sonarr]);
+        await plexRuns.promise;
+        await pipeline.executeInTurn([{ ...sonarr, commitSha: 'newer' }]);
+        plexMayEnd.resolve(undefined);
+        await olderPush;
+        errorSpy.mockRestore();
+        expect(started).toEqual(['plex', 'sonarr']);
+        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
+      });
+
       it('reports no failure for a waiting stack that someone deployed by hand meanwhile', async () => {
         const order = trackQueue();
         deployRepo.getLatestSuccessful = mock(async (stack: string) =>
@@ -1083,8 +1131,7 @@ describe('DeployPipeline', () => {
         await pipeline.executeInTurn([plex, sonarr]);
         expect(order).toEqual(['sonarr queued', 'plex starts']);
         expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
-        expect(deployRepo.failQueuedDeploy).not.toHaveBeenCalled();
-        expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver', expect.objectContaining({ deployId: 42, status: 'no_change' }));
+        expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver');
       });
     });
 
@@ -1230,18 +1277,8 @@ describe('DeployPipeline', () => {
       expect(result.status).toBe('succeeded');
       // The stale commit never reached a second pipeline run, so it cannot revert the stack
       expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
-      expect(deployRepo.failQueuedDeploy).toHaveBeenCalledWith(
-        'plex',
-        'homeserver',
-        expect.stringContaining('old111'),
-      );
-      expect(deployRepo.notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
-        deployId: 99,
-        status: 'failed',
-        action: 'deploy',
-        trigger: 'git_push',
-        message: expect.stringContaining('new999'),
-      });
+      expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('plex', 'homeserver');
+      expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('plex', 'homeserver');
     });
 
     it('discards a queued request whose commit is already the deployed one', async () => {
@@ -1302,7 +1339,6 @@ describe('DeployPipeline', () => {
 
       await pipeline.execute(testRequest);
       expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
-      expect(deployRepo.failQueuedDeploy).not.toHaveBeenCalled();
     });
 
     it('returns the deploy result even when the drained request throws', async () => {
@@ -2010,7 +2046,7 @@ describe('DeployPipeline', () => {
         agentClientFactory,
         secretResolver,
         tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: { removeStackFromManifest: () => Promise.reject(refusal) },
+        stackRepoWriter: { ...stackRepoWriter, removeStackFromManifest: () => Promise.reject(refusal) },
         runDetached: detachCollector(),
       });
 

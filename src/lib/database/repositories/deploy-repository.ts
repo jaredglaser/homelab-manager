@@ -307,19 +307,6 @@ export class DeployRepository {
     );
   }
 
-  /** Resolve the `queued` marker to a terminal status. Returns its id, or null when no marker exists. */
-  async failQueuedDeploy(stack: string, host: string, logs: string): Promise<number | null> {
-    const result = await this.pool.query<DeployIdRow>(
-      `UPDATE deploy_history
-       SET status = 'failed', logs = $3
-       WHERE stack = $1 AND host = $2 AND status = 'queued'
-       RETURNING id`,
-      [stack, host, logs]
-    );
-    if (result.rows.length === 0) return null;
-    return result.rows[0].id;
-  }
-
   async getPendingDeploys(): Promise<DeployRecord[]> {
     const result = await this.pool.query<DeployRow>(
       `SELECT * FROM deploy_history

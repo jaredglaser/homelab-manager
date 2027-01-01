@@ -1,6 +1,8 @@
 import type { StackRepoWriter } from '@/lib/deploy/pipeline';
-import { commitToStacksRepository } from '@/lib/git/stacks-repository';
-import { removeStackFromManifest as buildRemoveStackFromManifestPlan } from '@/lib/stacks/stack-repo-layout';
+import { parseManifest } from '@/lib/git/manifest';
+import { readFileFromRepo } from '@/lib/git/repo';
+import { commitToStacksRepository, openStacksRepository } from '@/lib/git/stacks-repository';
+import { MANIFEST, removeStackFromManifest as buildRemoveStackFromManifestPlan } from '@/lib/stacks/stack-repo-layout';
 
 /**
  * Create a StackRepoWriter backed by the configured git repo.
@@ -12,6 +14,10 @@ export function createStackRepoWriter(): StackRepoWriter {
     async removeStackFromManifest(stackName: string): Promise<{ commitSha: string }> {
       const commitSha = await commitToStacksRepository(buildRemoveStackFromManifestPlan(stackName));
       return { commitSha };
+    },
+    async hasStackOnHost(stackName: string, host: string): Promise<boolean> {
+      const manifest = parseManifest(await readFileFromRepo(await openStacksRepository(), MANIFEST));
+      return Object.entries(manifest.stacks).some(([name, entry]) => name === stackName && entry.host === host);
     },
   };
 }

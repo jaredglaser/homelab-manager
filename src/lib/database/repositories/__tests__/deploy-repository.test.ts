@@ -403,20 +403,6 @@ describe('DeployRepository', () => {
       expect(mock.queries[1].sql).toContain('INSERT INTO deploy_history');
       expect(mock.queries[1].params[5]).toBe('queued');
     });
-
-    it('resolves the marker to failed and returns its id', async () => {
-      mock.pushResult([{ id: 77 }]);
-      const id = await repo.failQueuedDeploy('plex', 'homeserver', 'superseded');
-
-      expect(id).toBe(77);
-      expect(mock.queries[0].sql).toContain('UPDATE deploy_history');
-      expect(mock.queries[0].params).toEqual(['plex', 'homeserver', 'superseded']);
-    });
-
-    it('returns null when there is no marker to resolve', async () => {
-      mock.pushResult([]);
-      expect(await repo.failQueuedDeploy('plex', 'homeserver', 'superseded')).toBeNull();
-    });
   });
 
   describe('dequeueDeploy', () => {

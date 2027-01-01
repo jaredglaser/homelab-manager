@@ -21,7 +21,7 @@ export interface StartupRecoveryOptions {
   /** Optional: enables the orphaned manifest-delete sweep. */
   manifestReader?: ManifestReader;
   /** Optional: writer used by the orphaned sweep to remove manifest entries. */
-  stackRepoWriter?: StackRepoWriter;
+  stackRepoWriter?: Pick<StackRepoWriter, 'removeStackFromManifest'>;
 }
 
 export const STARTUP_RECOVERY_MESSAGE =
@@ -90,7 +90,7 @@ export async function performStartupRecovery(
 async function sweepOrphanedManifestDeletes(
   repo: StartupRecoveryRepo,
   manifestReader: ManifestReader,
-  stackRepoWriter: StackRepoWriter,
+  stackRepoWriter: Pick<StackRepoWriter, 'removeStackFromManifest'>,
 ): Promise<void> {
   const orphaned = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
   if (orphaned.length === 0) return;
