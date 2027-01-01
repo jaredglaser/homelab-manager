@@ -1117,6 +1117,7 @@ describe('agent version notice', () => {
   it('pins its words for one host and for several', () => {
     expect(olderAgentsMessage(['nas01'])).toBe('nas01 runs an older agent. Press Update agent on its row.')
     expect(olderAgentsMessage(['nas01', 'nas02', 'pve1'])).toBe('nas01, nas02 and pve1 run an older agent. Press Update agent on their rows.')
+    expect(olderAgentsMessage(['a', 'b', 'c', 'd'])).toBe('4 hosts run an older agent. Press Update agent on each row marked "agent update available".')
     expect(otherAgentsMessage(['nas01'])).toBe('nas01 runs another agent version than the app. Press Update agent on its row to change it.')
     expect(otherAgentsMessage(['nas01', 'nas02'])).toBe('nas01 and nas02 run another agent version than the app. Press Update agent on their rows to change it.')
   })
@@ -1124,6 +1125,11 @@ describe('agent version notice', () => {
   it('names only the hosts whose agent differs from the app', () => {
     render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ name: 'nas01', agentOutOfDate: true }), makeHost({ id: 2, name: 'nas02' })] })} />)
     expect(screen.getByRole('alert').textContent).toBe(olderAgentsMessage(['nas01']))
+  })
+
+  it.each(['offline', 'unreachable'] as const)('leaves out a host that is %s, where Update agent would fail', (status) => {
+    render(<DockerHostsCardView {...makeProps({ agents: [makeHost({ status, agentOutOfDate: true })] })} />)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('goes away once the update is done, although .env on the host still names the old version', () => {

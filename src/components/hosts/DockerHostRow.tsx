@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils/cn'
 export const AGENT_STORED_VERSION_MESSAGE =
   'Last version the agent reported. It is not online right now, so this may be out of date.'
 
+export const AGENT_UPDATE_BADGE = 'agent update available'
+
 const STATUS_BADGE: Record<AgentInventoryStatus, { label: string; variant: 'success' | 'destructive' | 'warning' | 'outline' }> = {
   online: { label: 'Online', variant: 'success' },
   offline: { label: 'Offline', variant: 'destructive' },
@@ -163,7 +165,7 @@ export default function DockerHostRow({
             <StatusBadge status={shownStatus(agent)} />
             <VersionCell agent={agent} />
             {agent.agentOutOfDate && isOlderAgentVersion(agent.version, appImageTag) && (
-              <Badge variant="warning" className="h-4 text-[10px]">agent update available</Badge>
+              <Badge variant="warning" className="h-4 text-[10px]">{AGENT_UPDATE_BADGE}</Badge>
             )}
           </div>
           <span className="text-xs font-mono text-muted-foreground block truncate">{agent.agentUrl}</span>

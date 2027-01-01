@@ -136,7 +136,7 @@ The `web` image knows which release it was built from, so the Add Host wizard on
 
 The **Hosts** page, under **Docker hosts**, shows the version each agent runs and names the hosts whose agent differs from the app. Press **Update agent** on such a host's row.
 
-**Update agent** replaces the running agent, but it cannot change the `.env` on that host. If `.env` names an older version, the row says so, because `docker compose up -d` would bring that version back. Change the line in the `.env` in the agent's directory:
+**Update agent** replaces the running agent, but it cannot change the `.env` on that host. If `.env` still names the version from before, the row says so, because that version comes back as soon as the agent is recreated, for example with `docker compose down` and `docker compose up -d`. Change the line in the `.env` in the agent's directory:
 
 ```env
 AGENT_IMAGE=ghcr.io/jaredglaser/homelab-manager-agent:0.N   # same minor line as the app

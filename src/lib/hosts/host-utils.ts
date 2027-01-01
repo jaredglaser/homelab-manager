@@ -89,7 +89,8 @@ export function isOlderAgentVersion(version: string | null, appTag: string): boo
 }
 
 /**
- * The older version that `.env` on the host still names after Update agent replaced the image, or null.
+ * The version that `.env` on the host still names after Update agent replaced the image, or null when it may stay.
+ * That is an older release, or `main` after the app moved from `main` to a release.
  * Update agent keeps the container's variables, so `agentImageTag`, which the agent reads from its AGENT_IMAGE
  * variable, stays at the old value while `version` belongs to the image that runs.
  */
@@ -99,7 +100,8 @@ export function outdatedEnvImageTag(
 ): string | null {
   const { version, agentImageTag: tag, agentOutOfDate } = agent;
   if (agentOutOfDate || version === null || tag === null || tag === appTag) return null;
-  return isOlderRelease(tag, version) ? tag : null;
+  const leftMain = tag === 'main' && RELEASE_PATTERN.test(version);
+  return leftMain || isOlderRelease(tag, version) ? tag : null;
 }
 
 export function getAgentImage(): string {

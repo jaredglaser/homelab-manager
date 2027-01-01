@@ -2,6 +2,7 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test'
 import { fireEvent, render, screen } from '@testing-library/react'
 import DockerHostRow, {
   AGENT_STORED_VERSION_MESSAGE,
+  AGENT_UPDATE_BADGE,
   shownStatus,
   type DockerHostRowProps,
 } from '@/components/hosts/DockerHostRow'
@@ -236,11 +237,11 @@ describe('DockerHostRow', () => {
 
   it('marks an agent that is older than the app, and no other', () => {
     const view = render(<DockerHostRow {...makeProps({ appImageTag: '0.4' })} />)
-    expect(screen.queryByText('agent update available')).toBeNull()
+    expect(screen.queryByText(AGENT_UPDATE_BADGE)).toBeNull()
     view.rerender(<DockerHostRow {...makeProps({ agent: makeAgent({ version: '0.3.0', agentOutOfDate: true }), appImageTag: '0.4' })} />)
-    expect(screen.getByText('agent update available')).toBeDefined()
+    expect(screen.getByText(AGENT_UPDATE_BADGE)).toBeDefined()
     view.rerender(<DockerHostRow {...makeProps({ agent: makeAgent({ version: '0.5.0', agentOutOfDate: true }), appImageTag: '0.4' })} />)
-    expect(screen.queryByText('agent update available')).toBeNull()
+    expect(screen.queryByText(AGENT_UPDATE_BADGE)).toBeNull()
   })
 
   it('tells the user to add a ZFS node only when the row is told to', () => {

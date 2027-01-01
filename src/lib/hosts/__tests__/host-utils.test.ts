@@ -247,6 +247,7 @@ describe('outdatedEnvImageTag', () => {
     ['0.4.1', '0.4.0', '0.4'],
     ['0.10.0', '0.1', '0.10'],
     ['0.5.0', '0.5.0-rc.1', '0.5'],
+    ['0.4.0', 'main', '0.4'],
   ])('version %s runs and .env names %s, with the app on %s', (version, tag, appTag) => {
     expect(envTag(version, tag, appTag)).toBe(tag);
   });
@@ -259,7 +260,6 @@ describe('outdatedEnvImageTag', () => {
     ['a tag, but the agent has not reported its version', null, '0.3', '0.4'],
     ['a tag of a self-built image', 'dev', 'my-build', 'main'],
     ['a newer version', '0.4.0', '0.5', '0.4'],
-    ['main, which is newer than every release', '0.4.0', 'main', '0.4'],
     ['a commit tag', 'main', 'a1b2c3d', 'main'],
   ])('is fine when .env names %s', (_label, version, tag, appTag) => {
     expect(envTag(version, tag, appTag)).toBeNull();

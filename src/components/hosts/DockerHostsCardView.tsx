@@ -7,7 +7,7 @@ import type { TlsFailureGuidance } from '@/lib/errors/tls-failure-copy'
 import { DEFAULT_AGENT_IMAGE_TAG, getAgentImage, getAgentImageTag, isOlderAgentVersion } from '@/lib/hosts/host-utils'
 import { nameList } from '@/lib/utils/name-list'
 import { agentNeedsZfsNode, type ZfsNodeSummary } from '@/lib/zfs/node-state'
-import DockerHostRow from '@/components/hosts/DockerHostRow'
+import DockerHostRow, { AGENT_UPDATE_BADGE } from '@/components/hosts/DockerHostRow'
 import { KeypairDialog } from '@/components/hosts/KeypairDialog'
 import { RemoveDialog, EditDialog, PlaintextEnrollDialog } from '@/components/hosts/HostDialogs'
 import AddHostWizard, { type PendingHostState } from '@/components/hosts/AddHostWizard'
@@ -82,7 +82,10 @@ function AgentChannelNotice({ tag, image }: { tag: string; image: string }) {
   )
 }
 
+const MAX_NAMED_HOSTS = 3
+
 export function olderAgentsMessage(hostNames: string[]): string {
+  if (hostNames.length > MAX_NAMED_HOSTS) return `${hostNames.length} hosts run an older agent. Press Update agent on each row marked "${AGENT_UPDATE_BADGE}".`
   return hostNames.length === 1
     ? `${hostNames[0]} runs an older agent. Press Update agent on its row.`
     : `${nameList(hostNames)} run an older agent. Press Update agent on their rows.`
@@ -95,8 +98,10 @@ export function otherAgentsMessage(hostNames: string[]): string {
 }
 
 function AgentVersionNotice({ agents, appImageTag }: { agents: AgentInventoryEntry[]; appImageTag: string }) {
+  // Update agent fails on a host that is not online.
+  const updatable = agents.filter(({ agentOutOfDate, status }) => agentOutOfDate && status === 'online')
   const [older, other] = [true, false].map((isOlder) =>
-    agents.filter((agent) => agent.agentOutOfDate && isOlderAgentVersion(agent.version, appImageTag) === isOlder).map(({ name }) => name))
+    updatable.filter((agent) => isOlderAgentVersion(agent.version, appImageTag) === isOlder).map(({ name }) => name))
   if (older.length === 0 && other.length === 0) return null
   return (
     <Alert variant="warning" data-testid="agent-version-notice">
