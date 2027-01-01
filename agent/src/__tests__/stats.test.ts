@@ -1,8 +1,10 @@
-import { describe, expect, test, mock, beforeAll } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test, mock, beforeAll, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import type Dockerode from 'dockerode';
 import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
+import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
 import { zAgentStatsEvent, type AgentStatsEvent } from '../types/protocol';
-import { readUntil } from '../lib/test/sse-test-utils';
+import { parseDataFrames, readUntil } from '../lib/test/sse-test-utils';
 import { waitForCondition } from '../lib/test/wait-for-condition';
 
 beforeAll(() => {
@@ -653,5 +655,164 @@ describe('handleStatsStream: container refresh', () => {
     } finally {
       globalThis.setInterval = realSetInterval;
     }
+  });
+});
+
+describe('handleStatsStream: broken container streams', () => {
+  const POLL_MS = 5_000;
+  let clock: number;
+  let nextPoll: PromiseWithResolvers<() => void>;
+  let restoreTimers: () => void;
+  let abort: AbortController;
+
+  beforeEach(() => {
+    clock = 1_000_000;
+    nextPoll = Promise.withResolvers();
+    abort = new AbortController();
+    const now = spyOn(Date, 'now').mockImplementation(() => clock);
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      nextPoll.resolve(callback);
+      return 0;
+    }) as unknown as typeof setTimeout);
+    restoreTimers = () => {
+      now.mockRestore();
+      timeout.mockRestore();
+    };
+  });
+
+  afterEach(() => {
+    abort.abort();
+    restoreTimers();
+  });
+
+  /** Lets the poll loop run once, five seconds later, and waits until it sleeps again. */
+  async function poll(): Promise<void> {
+    const wake = await nextPoll.promise;
+    nextPoll = Promise.withResolvers();
+    clock += POLL_MS;
+    wake();
+    await nextPoll.promise;
+  }
+
+  function startStream(openStats: () => Promise<EventEmitter>) {
+    const docker = {
+      listContainers: mock(() => Promise.resolve([{ Id: 'c1', Names: ['/web'], Image: 'web:1' }])),
+      getContainer: () => ({ stats: openStats }),
+    };
+    const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
+    return { docker, response: handleStatsStream(docker as unknown as Dockerode, request) };
+  }
+
+  function recordedStreams() {
+    const opened: EventEmitter[] = [];
+    const open = () => {
+      const stream = new EventEmitter();
+      opened.push(stream);
+      return Promise.resolve(stream);
+    };
+    return { opened, open };
+  }
+
+  test('opens a broken stream again at the next poll and sends its stats', async () => {
+    const { opened, open } = recordedStreams();
+    const { response } = startStream(open);
+    await poll();
+
+    opened[0].emit('error', new Error('aborted'));
+    await poll();
+    expect(opened).toHaveLength(2);
+
+    opened[1].emit('data', Buffer.from(makeStatsJson() + '\n'));
+    restoreTimers();
+    expect(await readUntil(response, (text) => text.includes('"containerName":"web"'))).toContain('"cpuPercent"');
+  });
+
+  test('keeps one stream when the broken one ends late', async () => {
+    const { opened, open } = recordedStreams();
+    startStream(open);
+    await poll();
+    opened[0].emit('error', new Error('aborted'));
+    await poll();
+
+    opened[0].emit('end');
+    opened[0].emit('close');
+    for (let i = 0; i < 15; i++) await poll();
+
+    expect(opened).toHaveLength(2);
+  });
+
+  test('asks for one stream while Docker has not answered', async () => {
+    const openStats = mock(() => new Promise<EventEmitter>(() => {}));
+    const { docker } = startStream(openStats);
+    for (let i = 0; i < 15; i++) await poll();
+
+    expect(docker.listContainers).toHaveBeenCalledTimes(2);
+    expect(openStats).toHaveBeenCalledTimes(1);
+  });
+
+  test('waits longer after each try while the stream keeps breaking', async () => {
+    const { opened, open } = recordedStreams();
+    startStream(open);
+    await poll();
+
+    const triedAt: number[] = [];
+    const start = clock;
+    for (let i = 0; i < 40; i++) {
+      const before = opened.length;
+      opened.at(-1)?.emit('error', new Error('connect ECONNREFUSED'));
+      await poll();
+      if (opened.length > before) triedAt.push((clock - start) / 1000);
+    }
+
+    expect(triedAt).toEqual([5, 15, 35, 75, 135, 195]);
+  });
+
+  test('opens the stream of a working container again at the next poll while another one always fails', async () => {
+    const opened: EventEmitter[] = [];
+    const docker = {
+      listContainers: () => Promise.resolve([
+        { Id: 'good', Names: ['/good'], Image: 'web:1' },
+        { Id: 'bad', Names: ['/bad'], Image: 'web:1' },
+      ]),
+      getContainer: (id: string) => ({
+        stats: () => {
+          if (id === 'bad') return Promise.reject(new Error('(HTTP code 500) server error'));
+          const stream = new EventEmitter();
+          opened.push(stream);
+          return Promise.resolve(stream);
+        },
+      }),
+    };
+    const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
+    handleStatsStream(docker as unknown as Dockerode, request);
+    for (let i = 0; i < 40; i++) await poll();
+    opened[0].emit('data', Buffer.from(makeStatsJson() + '\n'));
+
+    opened[0].emit('error', new Error('aborted'));
+    await poll();
+
+    expect(opened).toHaveLength(2);
+  });
+
+  test('leaves out samples that have no earlier CPU sample, at the start and after a stop', async () => {
+    const { opened, open } = recordedStreams();
+    const { response } = startStream(open);
+    await poll();
+
+    const sample = (read: string) => makeStatsJson({ read });
+    const sampleWithoutEarlierCpu = (read: string) =>
+      JSON.stringify({ ...(JSON.parse(sample(read)) as Record<string, unknown>), precpu_stats: { cpu_usage: { total_usage: 0 } } });
+    const frames = [
+      sampleWithoutEarlierCpu('2026-03-29T12:00:00Z'),
+      sample('2026-03-29T12:00:01Z'),
+      sampleWithoutEarlierCpu(ZERO_TIMESTAMP),
+      sampleWithoutEarlierCpu('2026-03-29T12:00:03Z'),
+      sample('2026-03-29T12:00:04Z'),
+    ];
+    opened[0].emit('data', Buffer.from(frames.map((frame) => `${frame}\n`).join('')));
+    restoreTimers();
+
+    const events = parseDataFrames(await readUntil(response, (text) => text.includes('12:00:04Z')));
+    expect(events.map((event) => zAgentStatsEvent.parse(event).timestamp)).toEqual(['2026-03-29T12:00:01Z', '2026-03-29T12:00:04Z']);
   });
 });
