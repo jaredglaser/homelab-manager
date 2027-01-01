@@ -21,12 +21,14 @@ mock.module('@/data/zfs/functions', () => ({
   listZfsNodes: () => Promise.resolve([node('pve1', 'ok'), node('pve2', 'unreachable'), node('pve3', 'key_refused')]),
 }))
 
+const NO_ROWS = new Map<string, ZFSStatsRow>()
+
 describe('useZfsNodeNotices', () => {
   it('maps each node that is not collecting normally to its notice, by name', async () => {
     const { useZfsNodeNotices } = await import('@/hooks/useZfsNodes')
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    const { result } = renderHook(() => useZfsNodeNotices(), { wrapper })
+    const { result } = renderHook(() => useZfsNodeNotices(NO_ROWS), { wrapper })
     await waitFor(() => expect(result.current.size).toBe(2))
     const noticeOf = (summary: ZfsNodeSummary) => zfsNodeNotice(summary, () => '', 'zfs-page') ?? ''
     expect([...result.current.entries()]).toEqual([
@@ -65,6 +67,7 @@ function sampleRow(host: string, entity: string, entityType: ZFSStatsRow['entity
     read_bytes_per_sec: 4096,
     write_bytes_per_sec: 2048,
     utilization_percent: null,
+    state: 'ONLINE',
   }
 }
 
@@ -93,6 +96,17 @@ describe('holdLastSamples', () => {
     const shown = holdLastSamples(live, lastSample, [at('error', 'pve1', failedAt)], NONE)
     expect([...shown.latestByEntity.values()]).toEqual(lastSample)
     expect([...shown.oldHosts]).toEqual(['pve1'])
+  })
+
+  it('gives the held sample the newest known states, and keeps its own where no newer one came', async () => {
+    const { holdLastSamples } = await import('@/hooks/useZfsNodes')
+    const faulted = { ...blank(sampleRow('pve1', 'tank', 'pool', failedAt + 5000)), state: 'FAULTED' }
+    const stateless = { ...blank(sampleRow('pve1', 'tank/mirror-0', 'vdev', failedAt + 5000)), state: null }
+    const older = { ...sampleRow('pve1', 'tank/mirror-0', 'vdev', failedAt - 5000), state: 'FAULTED' }
+    const states = (rows: ZFSStatsRow[]) =>
+      [...holdLastSamples(byEntity(rows), lastSample, [at('error', 'pve1', failedAt)], NONE).latestByEntity.values()].map((row) => row.state)
+    expect(states([faulted, stateless])).toEqual(['FAULTED', 'ONLINE'])
+    expect(states([older])).toEqual(['ONLINE', 'ONLINE'])
   })
 
   it('shows a failed node\'s live rows, marked old, until its sample has loaded', async () => {
@@ -239,6 +253,14 @@ describe('useZfsLastSamples', () => {
     expect(calls).toEqual([['pve1', 5], ['pve1', 60]])
   })
 
+  it('asks for the sample again when the node fails in another way, for the states that came since', async () => {
+    const { useZfsLastSamples } = await import('@/hooks/useZfsNodes')
+    const { wrapper, calls, fetchLastSample } = lastSampleHarness()
+    const { rerender } = renderHook(({ list }) => useZfsLastSamples(list, fetchLastSample), { wrapper, initialProps: { list: [at('error', 'pve1', 5)] } })
+    rerender({ list: [at('unreachable', 'pve1', 5)] })
+    await waitFor(() => expect(calls).toEqual([['pve1', 5], ['pve1', 5]]))
+  })
+
   it('does not fetch a held sample again when the page is opened again', async () => {
     const { useZfsLastSamples } = await import('@/hooks/useZfsNodes')
     const { wrapper, calls, fetchLastSample, answer } = lastSampleHarness()
@@ -283,7 +305,7 @@ describe('useZfsLastSamples', () => {
         return attempts === 1 ? Promise.reject(new Error('database down')) : Promise.resolve([sampleRow(host, 'tank', 'pool', lastAt)])
       }
       const { result } = renderHook(() => useZfsLastSamples([at('unreachable', 'pve1', 5)], fetchLastSample), { wrapper })
-      await waitFor(() => expect(client.getQueryState(['zfs-last-sample', 'pve1', 5])?.status).toBe('error'))
+      await waitFor(() => expect(client.getQueryState(['zfs-last-sample', 'pve1', 5, 'unreachable'])?.status).toBe('error'))
       expect(result.current).toEqual([])
       act(() => {
         jest.advanceTimersByTime(LAST_SAMPLE_RETRY_MS - 1000)

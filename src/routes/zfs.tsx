@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import ZFSPoolsTable from '@/components/zfs/ZFSPoolsTable'
+import ZFSPoolAlerts from '@/components/zfs/ZFSPoolAlerts'
 import ZFSPoolSpeedCharts from '@/components/zfs/ZFSPoolSpeedCharts'
 import ZFSChartsSplit from '@/components/zfs/ZFSChartsSplit'
 import PageStatusBar from '@/components/PageStatusBar'
@@ -24,7 +25,6 @@ function ZFSPageContent() {
   const { general } = useGeneralSettings()
 
   const preloadFn = useCallback(preloadZFSStats, [])
-  const nodeNotices = useZfsNodeNotices()
 
   const { data: initialData } = useQuery({
     queryKey: ZFS_PRELOAD_KEY,
@@ -48,6 +48,7 @@ function ZFSPageContent() {
   const live = useAddedZfsStats(stream.latestByEntity, stream.rows)
   const lastSamples = useZfsLastSamples(nodes, fetchLastSample)
   const shown = useShownZfsStats(live.latestByEntity, lastSamples, nodes)
+  const nodeNotices = useZfsNodeNotices(shown.latestByEntity)
 
   // A node without a pool on screen counts only once it has worked: the others have a notice of their own.
   const expectsData = shown.latestByEntity.size > 0 || (nodes ?? []).some((node) => node.state === 'ok')
@@ -56,6 +57,7 @@ function ZFSPageContent() {
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
       <PageStatusBar left={<ZFSStatusSummary latestByEntity={shown.latestByEntity} nodeNotices={nodeNotices} />} />
+      <ZFSPoolAlerts latestByEntity={shown.latestByEntity} />
       <ZFSChartsSplit
         table={
           <ZFSPoolsTable

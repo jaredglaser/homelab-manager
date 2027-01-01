@@ -1,5 +1,6 @@
 import type { ZfsGroupKind, ZFSHostStats, ZFSPoolNode, ZFSStatsRow, ZFSTreeNode } from '@/types/zfs';
 import type { ZFSTableRow } from '@/components/zfs/ZFSPoolsTable';
+import { worstZfsState, zfsDeviceState } from '@/lib/zfs/device-state';
 
 export const ZFS_GROUP_LABELS: Readonly<Record<ZfsGroupKind, string>> = {
   special: 'Special devices',
@@ -24,6 +25,7 @@ export function buildHostRow(host: ZFSHostStats, totalHosts: number, notice?: st
   const a = host.aggregated;
   const totalPools = host.pools.size;
   const children = Array.from(host.pools.values()).map((pool) => buildPoolRow(pool, totalPools));
+  const worstState = worstZfsState(children.map((pool) => pool.state ?? null));
 
   return {
     type: 'host',
@@ -37,6 +39,7 @@ export function buildHostRow(host: ZFSHostStats, totalHosts: number, notice?: st
     readBytesPerSec: a.readBytesPerSec ?? undefined,
     writeBytesPerSec: a.writeBytesPerSec ?? undefined,
     badge: { label: `${a.poolCount} pool${a.poolCount === 1 ? '' : 's'}` },
+    state: worstState?.tone === 'ok' ? null : worstState,
     notice,
     old,
     canExpand: totalHosts > 1 && (totalPools > 0 || notice !== undefined),
@@ -84,6 +87,7 @@ export function buildPoolRow(pool: ZFSPoolNode, totalPools: number): ZFSTableRow
     capacityFree: pool.row.capacity_free ?? undefined,
     ...metrics(pool.row),
     badge,
+    state: zfsDeviceState(pool.row.state),
     canExpand,
     totalPools,
     children: canExpand ? children : undefined,
@@ -111,5 +115,6 @@ export function buildDeviceRow(node: ZFSTreeNode): ZFSTableRow {
     capacityAlloc: node.row.capacity_alloc ?? undefined,
     capacityFree: node.row.capacity_free ?? undefined,
     ...metrics(node.row),
+    state: zfsDeviceState(node.row.state),
   };
 }
