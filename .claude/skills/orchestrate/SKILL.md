@@ -66,11 +66,11 @@ The maintainer decides when to release. The plan is one GitHub milestone per rel
 - **Optional work never holds a release up.** Move what is not ready to the next milestone. An urgent fix goes into the current one.
 - **The release point** is when the current milestone has no open PR:
   1. Ask the maintainer to merge nothing until the release is out.
-  2. Do the [release checks](release-checks.md), and fix what fails in a PR of the current milestone.
+  2. Do the [release checks](release-checks.md) and the ones in the milestone's description. Fix what fails in a PR of the current milestone.
   3. Tell the maintainer that the release PR can be merged. Give him the text about what users must do, because GitHub fills the release page from PR titles only.
   4. When the release is out, do the checks after the release and close the milestone. The next one is then current.
 - **Only `ci` or `docs` PRs in a milestone** make no release PR. Move them to the next one and close it.
-- The `Release plan` status on each PR checks this, and its text says what to do (`scripts/release-plan.ts`).
+- The `Release plan` status on each PR says what to do (`scripts/release-plan.ts`).
 
 ## 2. Acceptance criteria (before any agent starts)
 Criteria come from a plan page the maintainer answers before any agent starts. The orchestrator publishes one per PR or task with the `plan-page` skill. The agent that will do the work does not write its own.
