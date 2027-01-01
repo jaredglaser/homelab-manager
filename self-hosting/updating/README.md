@@ -3,6 +3,7 @@
 For these updates, follow their own page:
 
 - [From 0.3 to 0.4](0.3-to-0.4.md)
+- [From 0.4.0 to 0.4.1](0.4.0-to-0.4.1.md)
 
 For every other update, follow the steps below. The examples update to version 0.5.0. Replace `0.5` and `v0.5.0` with your new version.
 
