@@ -73,9 +73,9 @@ function MobileNavItem({
 }
 
 /**
- * Header navigation below the `md` breakpoint. The desktop tab bar opens its
- * submenus on hover, which a touch device can never trigger, so the drawer
- * turns each one into a tap-expandable section instead.
+ * Header navigation below `NAV_BREAKPOINT` and on phones in landscape. The desktop tab bar
+ * opens its submenus on hover, which a touch device can never trigger, so the drawer turns
+ * each one into a tap-expandable section instead.
  */
 export default function MobileNav() {
   const [open, setOpen] = useState(false)
