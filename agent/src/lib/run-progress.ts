@@ -68,7 +68,7 @@ export class RunProgress implements ProgressWatcher {
     const project = zProject.safeParse(config);
     if (!project.success) return;
     this.project = project.data;
-    this.onChange();
+    if (Object.keys(project.data.services).length > 0) this.onChange();
   }
 
   newTry(): void {

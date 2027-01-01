@@ -382,6 +382,7 @@ describe('processPostReceive (pipeline paths)', () => {
       // Agent deploy received env content with the resolved secret substituted
       expect(agentDeploySpy).toHaveBeenCalledWith(
         expect.objectContaining({ envContent: expect.stringContaining("API_TOKEN='secret-value'") }),
+        expect.any(Function),
       );
     } finally {
       getSecretSpy.mockRestore();

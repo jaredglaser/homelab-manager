@@ -1,3 +1,5 @@
+import type { ComposeProgressFrame } from '@homelab-manager/agent/types/protocol';
+import type { ComposeRunEvent, ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { describe, it, expect, beforeEach, afterEach, jest, mock, spyOn } from 'bun:test';
 import { AgentClient, AgentClientError } from '../agent-client';
 import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
@@ -1706,6 +1708,19 @@ describe('AgentClient following a streamed run', () => {
     answer(START, HEARTBEAT, line('Image plex Pulled'), line('a warning', 'stderr'), result());
     expect(await run()).toEqual({ success: true, logs: 'Image plex Pulled\na warning', exitCode: 0 });
     expect(requestHeaders().get('Accept')).toBe('text/event-stream');
+  });
+
+  it.each([
+    ['deploy', (onEvent: ComposeRunListener) => client.deploy(payload, onEvent)],
+    ['update', (onEvent: ComposeRunListener) => client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck }, onEvent)],
+    ['teardown', (onEvent: ComposeRunListener) => client.teardown('plex', onEvent)],
+  ] as const)('%s passes on what the run reports, and skips a frame it cannot read', async (_name, run) => {
+    const progress = { seq: 3, images: [], containers: [{ name: 'web', state: 'started', sinceMs: 5 }] };
+    answer(START, frame('phase', { seq: 1, phase: 'up' }), frame('progress', progress), frame('progress', { seq: 4 }), frame('from_the_future', {}), line('done'), result());
+    const events: ComposeRunEvent[] = [];
+    await run((event) => { events.push(event); });
+    expect(events.map(({ event }) => event)).toEqual(['start', 'phase', 'progress', 'line']);
+    expect(events[2].data).toEqual(progress as ComposeProgressFrame);
   });
 
   it('restart asks for plain JSON', async () => {

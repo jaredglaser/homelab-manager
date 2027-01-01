@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, beforeEach, mock, spyOn } from 'bun:test';
+import { liveDeploys } from '@/lib/deploy/live-deploys';
+import type { ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
 import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
@@ -897,6 +899,7 @@ describe('DeployPipeline', () => {
 
           expect(agent[action]).toHaveBeenCalledWith(
             expect.objectContaining({ envContent, envFileCheck: { sentHashes: ['earlier', 'this'], hasValues } }),
+            expect.any(Function),
           );
           expect(deployRepo.getSentEnvHashes).toHaveBeenCalledWith('plex', 'homeserver');
         });
@@ -1658,8 +1661,36 @@ describe('DeployPipeline', () => {
         composeContent: testUpdateRequest.composeContent,
         envContent: '',
         envFileCheck: { sentHashes: [], hasValues: false },
-      });
+      }, expect.any(Function));
       expect(mockAgent.deploy).not.toHaveBeenCalled();
+    });
+
+    it.each(['deploy', 'update', 'teardown'] as const)('shows what a running %s reports until it has ended', async (action) => {
+      const agent = createMockAgentClient();
+      const seen: (string | null)[] = [];
+      const stopWatching = liveDeploys.subscribe(({ phase }) => { seen.push(phase); }, 1);
+      (agent[action] as ReturnType<typeof mock>).mockImplementation((...args: unknown[]) => {
+        (args.at(-1) as ComposeRunListener)({ event: 'phase', data: { seq: 1, phase: 'up' } });
+        return Promise.resolve({ success: true, logs: '' });
+      });
+      pipeline = new DeployPipeline({
+        hostAnswers: async () => true,
+        deployRepo,
+        hostsRepo,
+        agentClientFactory: () => agent,
+        secretResolver,
+        tokenResolver: async () => async () => 'mock-jwt',
+        stackRepoWriter: createMockStackRepoWriter(),
+        runDetached: detachCollector(),
+      });
+      await pipeline.execute({ ...testUpdateRequest, action });
+      await drainDetached();
+      stopWatching();
+
+      expect(seen).toEqual(['up']);
+      const late = mock();
+      liveDeploys.subscribe(late, 1)();
+      expect(late).not.toHaveBeenCalled();
     });
 
     it('records forceRecreate:false on the deploy_history row', async () => {
