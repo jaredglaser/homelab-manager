@@ -30,8 +30,10 @@ import {
   singleLine,
   type AgentReply,
 } from '@/lib/clients/agent-http';
+import { clockRefusal } from '@/lib/clients/agent-clock';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
+import { hostActionFailureMessage } from '@/lib/errors/host-failure-copy';
 
 /** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
@@ -41,8 +43,8 @@ const WHOLE_BODY = Number.POSITIVE_INFINITY;
 /** When `docker compose` fails, the agent answers HTTP 500 with the result of the run instead of its usual error body. */
 const zFailedStackRun = zAgentStackResponse.extend({ status: z.literal('failed') });
 
-/** The codes the agent sends, plus the one this manager raises when something else answered. */
-export type AgentClientFailureCode = AgentRouteFailureCode | AgentNotAnsweringCode;
+/** The codes the agent sends, plus the two this manager raises: something else answered, or the agent's clock is wrong. */
+export type AgentClientFailureCode = AgentRouteFailureCode | AgentNotAnsweringCode | 'clock-wrong';
 
 export class AgentClientError extends Error {
   constructor(
@@ -274,6 +276,8 @@ export class AgentClient {
     }
 
     if (!response.ok) {
+      const clock = clockRefusal(response);
+      if (clock) throw new AgentClientError(hostActionFailureMessage('clock-wrong', clock), response.status, url, false, 'clock-wrong');
       const notAnswering = await readNotAnsweringFailure(response);
       if (notAnswering) {
         console.error(`[AgentClient] ${notAnsweringLogLine(notAnswering, url)}`);

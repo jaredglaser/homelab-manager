@@ -102,7 +102,7 @@ function AgentFailure({ failure }: { failure: NonNullable<AgentInventoryEntry['f
   const detail = hostFailureDetail(failure.code, failure.message)
   return (
     <>
-      <p className="text-xs text-muted-foreground break-words">{hostFailureMessage(failure.code)}</p>
+      <p className="text-xs text-muted-foreground break-words">{hostFailureMessage(failure.code, detail ? undefined : failure.message)}</p>
       {detail && (
         <p className="text-xs font-mono text-muted-foreground line-clamp-2 break-words" title={detail}>{detail}</p>
       )}

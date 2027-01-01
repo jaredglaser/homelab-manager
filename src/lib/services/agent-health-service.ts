@@ -3,6 +3,7 @@ import {
   zAgentHealthCheckResponseFromAnyAgent,
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
+import { clockRefusal } from '@/lib/clients/agent-clock';
 import { retry } from '@/lib/utils/backoff';
 import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
 
@@ -22,13 +23,15 @@ export interface AgentInfoDetail {
  * answered on plain HTTP because it holds no certificate, whether or not the manager still has a pin for it.
  * `agent-unhealthy` means the agent answered /health and reported itself unhealthy (it cannot reach Docker).
  * `certificate-rejected` means TLS verification refused the agent's certificate (pin mismatch, expired, or a name the URL uses that it does not cover).
+ * `clock-wrong` means the agent refuses the manager's token because the two clocks differ too much.
  */
 export type AgentHealthFailureReason =
   | 'offline'
   | 'unreachable'
   | 'awaiting-enrollment'
   | 'agent-unhealthy'
-  | 'certificate-rejected';
+  | 'certificate-rejected'
+  | 'clock-wrong';
 
 export type AgentHealthResult =
   | ({ healthy: true } & AgentInfoDetail)
@@ -48,8 +51,8 @@ const MAX_UNHEALTHY_BODY_BYTES = 4096;
 
 /**
  * Fetch version and capability detail from the agent's authenticated /info
- * endpoint. Best-effort: returns an empty object on any failure so liveness
- * reporting is never blocked by missing detail.
+ * endpoint. Best-effort: missing detail leaves the agent healthy. Only a wrong clock does
+ * not, because the agent then refuses every other request of the manager too.
  * getToken failures are silent (expected for pending/unenrolled hosts).
  * HTTP errors and network failures are logged so operators can diagnose why
  * version info is missing on the Hosts page.
@@ -64,12 +67,12 @@ async function fetchAgentInfo(
   fetchFn: typeof fetch,
   getToken: () => Promise<string>,
   caCertPem?: string | null,
-): Promise<AgentInfoDetail> {
+): Promise<AgentHealthResult> {
   let token: string;
   try {
     token = await getToken();
   } catch {
-    return {};
+    return { healthy: true };
   }
 
   try {
@@ -82,19 +85,22 @@ async function fetchAgentInfo(
       console.info(
         `[agent-health] ${agentUrl} has no /info endpoint; agent predates authenticated version reporting`
       );
-      return { infoSupported: false };
+      return { healthy: true, infoSupported: false };
     }
+    const clock = clockRefusal(response);
+    if (clock) return { healthy: false, reason: 'clock-wrong', error: clock };
     if (!response.ok) {
       console.error(`[agent-health] /info returned ${response.status} for ${agentUrl}`);
-      return {};
+      return { healthy: true };
     }
     const reply = await readAgentReply(response, zAgentInfoResponse);
     if (!reply.ok) {
       console.error(`[agent-health] Could not read the /info reply from ${agentUrl}: ${reply.problem}`);
-      return {};
+      return { healthy: true };
     }
     const { agentVersion, capabilities, agentImage = null, agentImageTag = null, agentImageDigest = null, agentSourceHash = null } = reply.data;
     return {
+      healthy: true,
       version: agentVersion,
       dockerVersion: capabilities.docker.version,
       agentImage,
@@ -108,7 +114,7 @@ async function fetchAgentInfo(
       `[agent-health] /info request failed for ${agentUrl}:`,
       err instanceof Error ? err.message : err
     );
-    return {};
+    return { healthy: true };
   }
 }
 
@@ -116,7 +122,7 @@ async function fetchAgentInfo(
  * Check the health of an agent by calling its unauthenticated /health endpoint
  * (liveness only, the agent strips version and capability detail from it).
  * When `getToken` is provided, version info is fetched from the authenticated
- * /info endpoint; failures there do not affect the healthy verdict.
+ * /info endpoint; of the failures there, only a wrong clock changes the healthy verdict.
  * Never throws: all errors are captured in the result.
  *
  * @param fetchFn - Injectable fetch function for testing (defaults to globalThis.fetch)
@@ -163,11 +169,7 @@ export async function checkAgentHealth(
       return { healthy: false, reason: 'unreachable', error: 'Agent /health response missing expected status field' };
     }
 
-    const info = getToken
-      ? await fetchAgentInfo(agentUrl, timeoutMs, fetchFn, getToken, caCertPem)
-      : {};
-
-    return { healthy: true, ...info };
+    return getToken ? await fetchAgentInfo(agentUrl, timeoutMs, fetchFn, getToken, caCertPem) : { healthy: true };
   } catch (err: unknown) {
     if (isTimeoutError(err)) {
       return {

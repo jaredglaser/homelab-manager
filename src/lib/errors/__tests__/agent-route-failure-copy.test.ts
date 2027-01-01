@@ -139,6 +139,7 @@ describe('agentRouteFailureCopy', () => {
         verified: `${REJECTED} with Rotate TLS, then use Update agent again.`,
         halfSetUp: `${REJECTED} with Finish setup, then use Update agent again.`,
       },
+      'clock-wrong': "This host's clock is raw detail the app's clock, so its agent refuses the app. Set the clock that is wrong, then use Update agent again.",
       health_check_failed: 'The host health check did not pass. Check the agent logs, then use Update agent again.',
       pin_missing: { verified: `${REMOVE} use Rotate TLS.`, halfSetUp: `${REMOVE} use Finish setup.` },
       image_digest_unresolved:

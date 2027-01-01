@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'bun:test';
 import { AGENT_ROUTE_FAILURE_CODES, isAgentRouteFailureCode, isAgentUpdateFailureCode } from '@homelab-manager/agent/types';
-import { HOST_PROBE_FAILURE_CODES, hostFailureDetail, hostFailureMessage, isHostFailureCode, probeFailureCode } from '../host-failure-copy';
+import { HOST_PROBE_FAILURE_CODES, hostActionFailureMessage, hostFailureDetail, hostFailureMessage, isHostFailureCode, probeFailureCode } from '../host-failure-copy';
 
 describe('probeFailureCode', () => {
   it('keeps the probe reason and falls back when the probe named none', () => {
@@ -45,6 +45,20 @@ describe('hostFailureMessage', () => {
 
   it('ends every probe code in the check, which is the button that shows this text', () => {
     for (const code of HOST_PROBE_FAILURE_CODES) expect(hostFailureMessage(code)).toEndWith(', then check again.');
+  });
+});
+
+describe('clock-wrong', () => {
+  it('pins the sentence after a failed deploy, with the difference in it', () => {
+    expect(hostActionFailureMessage('clock-wrong', '30 seconds behind')).toBe(
+      "This host's clock is 30 seconds behind the app's clock, so its agent refuses the app. Set the clock that is wrong, then try again.",
+    );
+  });
+
+  it('reads whole when the difference is not known', () => {
+    expect(hostFailureMessage('clock-wrong')).toBe(
+      "This host's clock is wrong, so its agent refuses the app. Set the clock that is wrong, then check again.",
+    );
   });
 });
 

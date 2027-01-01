@@ -1,4 +1,5 @@
 import { jwtVerify, importJWK, type JWK } from 'jose';
+import { AGENT_TOKEN_CLOCK_TOLERANCE_SECONDS, AGENT_TOKEN_LIFETIME_SECONDS } from '../types';
 
 export const AGENT_JWT_ISSUER = 'homelab-manager';
 
@@ -33,8 +34,7 @@ export async function verifyAgentJwt(
     issuer: AGENT_JWT_ISSUER,
     audience: expectedAudience,
     algorithms: ['EdDSA'],
-    maxTokenAge: '30s',
-    // Manager and agent clocks drift; allow a little skew to avoid 401s.
-    clockTolerance: '5s',
+    maxTokenAge: AGENT_TOKEN_LIFETIME_SECONDS,
+    clockTolerance: AGENT_TOKEN_CLOCK_TOLERANCE_SECONDS,
   });
 }

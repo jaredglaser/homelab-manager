@@ -45,6 +45,7 @@ describe('inventory status for a failure', () => {
     expect(statusOf('unreachable')).toBe('unreachable');
     expect(statusOf('agent-unhealthy')).toBe('unreachable');
     expect(statusOf('certificate-rejected')).toBe('unreachable');
+    expect(statusOf('clock-wrong')).toBe('unreachable');
     expect(statusOf('awaiting-enrollment')).toBe('awaiting-enrollment');
   });
 

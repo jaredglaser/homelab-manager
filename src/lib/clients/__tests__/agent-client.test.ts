@@ -6,6 +6,7 @@ import type { AgentDeployResponse } from '@/lib/deploy/types';
 import { agentResponse } from '@/lib/test/agent-response';
 import { failedDeployReason } from '@/lib/stacks/deploy-outcome-toast';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
+import { hostActionFailureMessage } from '@/lib/errors/host-failure-copy';
 
 function chunkedBody(chunks: Array<Uint8Array | Error>): { body: ReadableStream<Uint8Array>; cancelled: () => boolean } {
   let index = 0;
@@ -1609,6 +1610,17 @@ describe('AgentClient', () => {
           expect(fetchMock).toHaveBeenCalledTimes(2);
         }
         expect(timers.delays).toEqual([]);
+      });
+
+      it('names the clock when the agent refuses the token because of it, and sends the call once', async () => {
+        const refuseForClock = async () => new Response('Unauthorized', { status: 401, headers: { Date: new Date(Date.now() - 600_000).toUTCString() } });
+        for (const [name, { reply }] of Object.entries(CALLS)) {
+          fetchMock.mockClear();
+
+          expect([name, await failureOf(reply, refuseForClock)])
+            .toMatchObject([name, { message: hostActionFailureMessage('clock-wrong', '10 minutes behind'), code: 'clock-wrong', statusCode: 401 }]);
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+        }
       });
 
       it('sends a call once when a 401 did not come from the agent', async () => {
