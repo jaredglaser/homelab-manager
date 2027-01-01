@@ -50,6 +50,18 @@ test('a running deploy shows its downloads, then its containers', async ({ page 
   await expect(page.getByText('Image plex Pulling')).toBeVisible();
 });
 
+for (const width of [375, 1280]) {
+  test(`each image has one line with a small bar at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const send = await openRunningDeploy(page);
+    await send({ images: [IMAGE, { ...IMAGE, name: 'mariadb:11', state: 'unpacking' }] });
+    const row = page.getByRole('listitem').filter({ hasText: '214 MB of 497 MB' });
+    expect((await row.boundingBox())?.height).toBeLessThan(20);
+    expect((await row.getByRole('progressbar').boundingBox())?.width).toBeLessThanOrEqual(100);
+    await expect(page.getByRole('listitem').filter({ hasText: 'Unpacking' }).locator('[data-slot="spinner"]')).toBeVisible();
+  });
+}
+
 test('a page that was offline when the deploy ended shows its end', async ({ page }) => {
   const send = await openRunningDeploy(page);
   await send({});
