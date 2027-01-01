@@ -4,6 +4,8 @@ import { useDeployProgress } from '@/hooks/useDeployProgress';
 import {
   containerProgressText,
   deployStepText,
+  hasKnownSize,
+  hiddenText,
   imageProgressText,
   outdatedAgentText,
   stillText,
@@ -26,12 +28,6 @@ const CONTAINER_DOT: Record<ComposeContainerProgress['state'], string> = {
   failed: 'bg-destructive',
 };
 
-function imageBarColor(image: ComposeImageProgress, still: boolean): string {
-  if (image.state === 'downloaded') return 'bg-success';
-  if (image.state === 'failed') return 'bg-destructive';
-  return still ? 'bg-warning' : 'bg-primary';
-}
-
 function placeInList({ state, bytes }: ComposeImageProgress): number {
   if (state === 'downloaded') return 2;
   return state === 'waiting' && bytes === 0 ? 1 : 0;
@@ -42,23 +38,42 @@ function runningFirst(images: ComposeImageProgress[]): ComposeImageProgress[] {
   return [...images].sort((a, b) => placeInList(a) - placeInList(b));
 }
 
+/** On a phone only the last part has room, and it is the one that tells the images of a registry apart. */
+function ImageName({ name }: Readonly<{ name: string }>) {
+  const lastPart = name.lastIndexOf('/') + 1;
+  return (
+    <code title={name} className="truncate font-mono text-foreground">
+      {lastPart > 0 && (
+        <>
+          <span className="max-sm:hidden">{name.slice(0, lastPart)}</span>
+          <span aria-hidden className="sm:hidden">…/</span>
+        </>
+      )}
+      {name.slice(lastPart)}
+    </code>
+  );
+}
+
 function ImageRow({ image }: Readonly<{ image: ComposeImageProgress }>) {
   const still = stillText(image);
+  const note = still ?? hiddenText(image);
   return (
-    <li className="flex flex-col gap-1.5">
-      <div className="flex flex-col gap-x-4 sm:flex-row sm:items-baseline sm:justify-between">
-        <code className="font-mono text-xs wrap-anywhere">{image.name}</code>
-        <span className="text-xs tabular-nums text-muted-foreground">{imageProgressText(image)}</span>
-      </div>
-      {image.state !== 'hidden' && (
-        <Progress
-          value={Math.round(image.fraction * 100)}
-          aria-label={image.name}
-          className="bg-border"
-          indicatorClassName={cn('duration-500 ease-linear', imageBarColor(image, still !== null))}
-        />
+    <li className="col-span-full grid grid-cols-subgrid items-center gap-y-0.5 text-xs text-muted-foreground">
+      <ImageName name={image.name} />
+      {hasKnownSize(image) ? (
+        <span className="flex items-center gap-2">
+          <Progress
+            value={Math.round(image.fraction * 100)}
+            aria-label={image.name}
+            className="w-12 bg-border sm:w-25"
+            indicatorClassName={cn('duration-500 ease-linear', still ? 'bg-warning' : 'bg-primary')}
+          />
+          <span className="min-w-[15ch] text-right tabular-nums">{imageProgressText(image)}</span>
+        </span>
+      ) : (
+        <span className={cn('tabular-nums max-sm:text-right', image.state === 'failed' && 'text-destructive')}>{imageProgressText(image)}</span>
       )}
-      {still && <span className="text-xs text-warning">{still}</span>}
+      {note && <span className={cn('max-sm:col-span-full', still && 'text-warning')}>{note}</span>}
     </li>
   );
 }
@@ -89,7 +104,7 @@ export default function DeployProgressPanel({ deployId, action, host }: Readonly
       <p className="text-sm">{deployStepText(progress, action)}</p>
       {progress?.agentOutdated && <p className="text-xs text-muted-foreground">{outdatedAgentText(host)}</p>}
       {images.length > 0 && (
-        <ul className="flex flex-col gap-3">
+        <ul className="grid grid-cols-[minmax(0,1fr)_max-content] gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,max-content)_max-content_1fr]">
           {images.map((image) => <ImageRow key={image.name} image={image} />)}
         </ul>
       )}
