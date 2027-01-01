@@ -49,7 +49,7 @@ export const Route = createRootRoute({
       },
       {
         name: 'viewport',
-        content: 'initial-scale=1, width=device-width, viewport-fit=cover',
+        content: 'initial-scale=1, width=device-width, viewport-fit=cover, interactive-widget=resizes-content',
       },
       {
         title: 'Homelab Manager',

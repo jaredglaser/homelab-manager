@@ -43,6 +43,7 @@ export function resolveDynamicSql(sql: string): string {
     .replace(/<DYN:containerFilter>/g, `AND host = $${nextParameter} AND container_id = $${nextParameter + 1}`)
     .replace(/<DYN:params\.length>/g, '1')
     .replace(/<DYN:setClauses\.join\(', '\)>/g, 'agent_version = $1')
+    .replace(/<DYN:zfsState>/g, 'NULL::text')
     .replace(/<DYN:table>/g, 'docker_stats')
     .replace(/<DYN:op>/g, 'update')
     .replace(/<DYN:HOSTS_NOTIFY_CHANNEL>/g, 'hosts_changed');

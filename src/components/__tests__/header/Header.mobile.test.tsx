@@ -56,7 +56,7 @@ beforeAll(() => {
     configurable: true,
     writable: true,
     value: (query: string) => ({
-      matches: query === '(max-width: 767px)',
+      matches: query.startsWith('(max-width: 895px)'),
       media: query,
       addEventListener: () => {},
       removeEventListener: () => {},
@@ -85,7 +85,7 @@ function renderHeader() {
   )
 }
 
-describe('Header below the md breakpoint', () => {
+describe('Header where the tabs do not fit', () => {
   it('replaces the tab bar with the drawer trigger', () => {
     renderHeader()
     expect(screen.getByRole('button', { name: 'Open navigation menu' })).not.toBeNull()

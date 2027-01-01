@@ -103,7 +103,7 @@
                   "guid": 100000000000190057,
                   "path": "/dev/disk/by-id/ata-HDD_5-part1",
                   "class": "normal",
-                  "state": "UNAVAIL",
+                  "state": "CANT_OPEN",
                   "rep_dev_size": 1000204886016,
                   "phys_space": 1000204886016,
                   "read_errors": 0,

@@ -19,6 +19,7 @@ function row(entity: string, entityType: ZFSEntityType, overrides: Partial<ZFSSt
     read_bytes_per_sec: 3,
     write_bytes_per_sec: 4,
     utilization_percent: null,
+    state: 'ONLINE',
     ...overrides,
   };
 }
@@ -133,5 +134,39 @@ describe('buildHostRow', () => {
   it('carries no notice for a host that reports pools and has no notice', () => {
     const host = buildZFSHostHierarchy([row('tank', 'pool')]).get('pve1')!;
     expect(buildHostRow(host, 1).notice).toBeUndefined();
+  });
+});
+
+describe('device states', () => {
+  const host = (...states: (string | null)[]) => {
+    const rows = states.map((state, i) => row(`pool${i}`, 'pool', { state }));
+    return buildHostRow(buildZFSHostHierarchy(rows).get('pve1')!, 1).state?.label ?? null;
+  };
+
+  it('gives a host the worst state of its pools, and none while they are all online', () => {
+    expect(host('ONLINE', 'FAULTED', 'DEGRADED')).toBe('Faulted');
+    expect(host('ONLINE', null)).toBeNull();
+  });
+
+  it('gives a pool its own state when its only disk or vdev has no row of its own', () => {
+    const single = buildPoolRow(pool([row('rpool', 'pool', { state: 'DEGRADED' }), row('rpool/sda', 'disk')], 'rpool'), 1);
+    expect(single.children).toBeUndefined();
+    expect(single.state?.label).toBe('Degraded');
+
+    const mirror = buildPoolRow(pool([
+      row('tank', 'pool', { state: 'DEGRADED' }),
+      row('tank/mirror-0', 'vdev', { state: 'DEGRADED' }),
+      row('tank/mirror-0/sda', 'disk'),
+      row('tank/mirror-0/sdb', 'disk', { state: 'OFFLINE' }),
+      row('tank/@spares', 'group', { state: null }),
+      row('tank/@spares/sdc', 'disk', { state: 'AVAIL' }),
+      row('tank/@spares/sdd', 'disk', { state: 'INUSE' }),
+      row('tank/@spares/sde', 'disk', { state: 'UNAVAIL' }),
+    ], 'tank'), 1);
+    expect(mirror.state?.label).toBe('Degraded');
+    const [sda, sdb, spares] = mirror.children!;
+    expect([sda, sdb].map((disk) => disk.state?.label)).toEqual(['Online', 'Offline']);
+    expect(spares.state).toBeUndefined();
+    expect(spares.children!.map((spare) => spare.state?.label ?? null)).toEqual([null, null, 'Unavailable']);
   });
 });

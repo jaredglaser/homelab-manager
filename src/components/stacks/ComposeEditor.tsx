@@ -73,6 +73,11 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
 
   const handleEditorMount = useCallback((editorInstance: editor.IStandaloneCodeEditor) => {
     editorRef.current = editorInstance;
+    // An opening keyboard makes the editor lower, and Monaco does not keep the cursor in view then.
+    editorInstance.onDidLayoutChange(() => {
+      const position = editorInstance.getPosition();
+      if (position && editorInstance.hasTextFocus()) editorInstance.revealPositionInCenterIfOutsideViewport(position);
+    });
   }, []);
 
   // Reads the current theme on each render. Theme toggles trigger re-renders
@@ -81,19 +86,20 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
     && document.documentElement.dataset.colorScheme === 'dark';
 
   return (
-    <div className="mb-4 bg-chart-bg rounded-sm overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-sm bg-chart-bg">
       {/* Toolbar */}
-      <div className="flex items-center gap-3 px-3 py-2 border-b border-border max-sm:flex-wrap max-sm:gap-x-1">
+      <div className="flex items-center gap-3 px-3 py-2 border-b border-border mobile:py-1 max-sm:flex-wrap max-sm:gap-x-1">
         <p className="text-sm font-medium flex-1 whitespace-nowrap">
           docker-compose.yml
+          {isDirty && <span aria-hidden className="ml-1.5 inline-block size-1.5 rounded-full bg-primary align-middle sm:hidden" />}
         </p>
         {isDirty && contentError && (
-          <span role="alert" className="text-xs text-destructive">
+          <span role="alert" className="text-xs text-destructive max-sm:order-last max-sm:basis-full">
             {contentError}
           </span>
         )}
         {isDirty && !contentError && (
-          <span className="text-xs opacity-60">
+          <span className="text-xs opacity-60 max-sm:sr-only">
             Unsaved changes
           </span>
         )}
@@ -102,7 +108,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
           size="sm"
           onClick={() => saveMutation.mutate(getValues('compose'))}
           disabled={!isDirty || contentError !== null || saveMutation.isPending}
-          className="ml-auto normal-case max-sm:w-full"
+          className="ml-auto normal-case"
         >
           {saveMutation.isPending ? <Spinner className="size-3.5" /> : <Save size={14} />}
           Save &amp; Commit
@@ -110,9 +116,9 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
       </div>
 
       {/* Editor */}
-      <div className="min-h-[400px]">
+      <div className="min-h-0 flex-1">
         {monacoLoadFailed ? (
-          <div className="flex items-center justify-center h-[400px]">
+          <div className="flex items-center justify-center h-full">
             <p className="text-sm opacity-50">
               Failed to load editor. Please refresh the page.
             </p>
@@ -123,7 +129,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
             name="compose"
             render={({ field }) => (
               <Editor
-                height="400px"
+                height="100%"
                 language="yaml"
                 theme={isDark ? 'vs-dark' : 'light'}
                 value={field.value}
@@ -150,7 +156,7 @@ export default function ComposeEditor({ stackName, _monacoLoader, _saveCompose }
             )}
           />
         ) : (
-          <div className="flex items-center justify-center h-[400px]">
+          <div className="flex items-center justify-center h-full">
             <Spinner className="size-6" />
           </div>
         )}
