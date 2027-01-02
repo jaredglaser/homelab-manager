@@ -140,11 +140,13 @@ export const TLS_FAILURE_CODES = [
 ] as const;
 export type TlsFailureCode = (typeof TLS_FAILURE_CODES)[number];
 
-const MANAGER_ONLY_TLS_CODES: ReadonlySet<string> = new Set(['agent_not_answering', 'unexpected_redirect']);
+const MANAGER_ONLY_TLS_CODES = ['agent_not_answering', 'unexpected_redirect'] as const satisfies readonly TlsFailureCode[];
 
 /** Narrows a code an agent sent. Excludes the codes only the manager raises. */
 export function isTlsFailureCode(value: unknown): value is TlsFailureCode {
-  return typeof value === 'string' && !MANAGER_ONLY_TLS_CODES.has(value) && (TLS_FAILURE_CODES as readonly string[]).includes(value);
+  return typeof value === 'string'
+    && !MANAGER_ONLY_TLS_CODES.some((code) => code === value)
+    && TLS_FAILURE_CODES.some((code) => code === value);
 }
 
 export const AGENT_ROUTE_FAILURE_CODES = [
@@ -182,7 +184,7 @@ export const zAgentRouteFailureCode = z.enum(AGENT_ROUTE_FAILURE_CODES);
 export type AgentRouteFailureCode = z.infer<typeof zAgentRouteFailureCode>;
 
 export function isAgentRouteFailureCode(value: unknown): value is AgentRouteFailureCode {
-  return typeof value === 'string' && (AGENT_ROUTE_FAILURE_CODES as readonly string[]).includes(value);
+  return typeof value === 'string' && AGENT_ROUTE_FAILURE_CODES.some((code) => code === value);
 }
 
 /** The codes POST /agent/update refuses with. The Hosts page branches on this set, so a code from another route stays generic there. */
@@ -197,7 +199,7 @@ export const AGENT_UPDATE_FAILURE_CODES = [
 export type AgentUpdateFailureCode = (typeof AGENT_UPDATE_FAILURE_CODES)[number];
 
 export function isAgentUpdateFailureCode(value: unknown): value is AgentUpdateFailureCode {
-  return typeof value === 'string' && (AGENT_UPDATE_FAILURE_CODES as readonly string[]).includes(value);
+  return typeof value === 'string' && AGENT_UPDATE_FAILURE_CODES.some((code) => code === value);
 }
 
 /** The agent's JSON error shape wherever it reports a TLS failure: a human message plus the reason. */
