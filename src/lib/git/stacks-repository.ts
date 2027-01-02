@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Pool } from 'pg';
+import type { DeployRepository, WaitingStack } from '@/lib/database/repositories/deploy-repository';
 import type { StacksRepositoryRecord } from '@/lib/database/repositories/stacks-repository-record';
 import { loadGitConfig } from '@/lib/config/git-config';
 import { tagDatabaseAway } from '@/lib/database/database-away';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, resolveHead, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { queueChangedStacks } from '@/lib/git/post-receive-handler';
 import { finishBeforeExit } from '@/lib/running-work';
 import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 
@@ -34,8 +37,46 @@ export async function changeStacksRepository<T>(change: (repoPath: string, recor
       recordedId = await record.getId();
     }
     await requireRepository(repoPath, recordedId);
+    // First, so that a push that was cut off is not taken to include this change.
+    await queuePushedStacks(repoPath, record);
     return await change(repoPath, recordedId);
   }));
+}
+
+/**
+ * Runs a git push and starts its deploys. Git gets its answer once they are in the queue, so a restart loses none of them.
+ * Until then the database keeps the commit from before the push, and the next start finds the pushed stacks with it.
+ */
+export async function receivePush(receive: (repoPath: string) => Promise<Response>): Promise<Response> {
+  const { resumeWaitingDeploys, startWaitingDeploys } = await import('@/lib/deploy/waiting-deploys');
+  return await changeStacksRepository(async (repoPath) => {
+    const record = await connectRecord();
+    await record.setPushBase(await resolveHead(repoPath));
+    try {
+      return await receive(repoPath);
+    } finally {
+      try {
+        startWaitingDeploys(await queuePushedStacks(repoPath, record));
+      } catch (err) {
+        console.error('[GitServer] The deploys of a push could not be written to the database yet:', err);
+        void resumeWaitingDeploys();
+      }
+    }
+  });
+}
+
+/** Finishes a push that was cut off before its deploys were in the queue. */
+export async function finishInterruptedPush(): Promise<void> {
+  if ((await (await connectRecord()).getPushBase()) !== null) await changeStacksRepository(() => Promise.resolve());
+}
+
+async function queuePushedStacks(repoPath: string, record: StacksRepositoryRecord): Promise<WaitingStack[]> {
+  const before = await record.getPushBase();
+  if (before === null) return [];
+  const after = await resolveHead(repoPath);
+  const queued = after === null || after === before ? [] : await queueChangedStacks(repoPath, before, after, await connectDeploys());
+  await record.setPushBase(null);
+  return queued;
 }
 
 export async function commitToStacksRepository(callback: CommitCallback): Promise<string> {
@@ -51,12 +92,20 @@ export async function commitToStacksRepository(callback: CommitCallback): Promis
   });
 }
 
-async function connectRecord(): Promise<StacksRepositoryRecord> {
+async function connectPool(): Promise<Pool> {
   const { databaseConnectionManager } = await import('@/lib/clients/database-client');
   const { loadDatabaseConfig } = await import('@/lib/config/database-config');
+  return (await databaseConnectionManager.getClient(loadDatabaseConfig())).getPool();
+}
+
+async function connectRecord(): Promise<StacksRepositoryRecord> {
   const { StacksRepositoryRecord } = await import('@/lib/database/repositories/stacks-repository-record');
-  const dbClient = await databaseConnectionManager.getClient(loadDatabaseConfig());
-  return new StacksRepositoryRecord(dbClient.getPool());
+  return new StacksRepositoryRecord(await connectPool());
+}
+
+async function connectDeploys(): Promise<DeployRepository> {
+  const { DeployRepository } = await import('@/lib/database/repositories/deploy-repository');
+  return new DeployRepository(await connectPool());
 }
 
 /** Takes the repository in the folder, or creates an empty one, and returns its ID. */
