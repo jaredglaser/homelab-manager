@@ -15,6 +15,7 @@ import { handleTlsChallenge, handleTlsEnroll, HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT
 import { createFetchHandler, type ExecWebSocketData } from './lib/request-handler';
 import { certificateFingerprint } from './lib/cert-fingerprint';
 import { scheduleSelfRestart } from './lib/self-restart';
+import { moveTagToUpdatedImage } from './lib/updated-image-tag';
 
 const PORT = Number(agentEnv.AGENT_PORT);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
@@ -251,3 +252,5 @@ if (!stacksStat?.isDirectory()) {
   }
 }
 console.info(`Agent listening on port ${PORT} (${tlsConfig ? 'HTTPS' : 'HTTP'})`);
+
+void moveTagToUpdatedImage(docker, AGENT_CONTAINER_NAME, agentEnv.AGENT_IMAGE);
