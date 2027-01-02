@@ -77,7 +77,7 @@ To stop the app and keep your data, run this in the app's folder. `docker compos
 docker compose down
 ```
 
-To remove the app **and delete all its data**, which means your stacks, your hosts and the collected stats, run:
+To remove the app **and delete all its data** (stacks, hosts and stats), run:
 
 ```bash
 docker compose down -v
