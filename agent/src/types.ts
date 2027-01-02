@@ -43,7 +43,10 @@ export type AgentEnvFileCheck = z.infer<typeof zAgentEnvFileCheck>;
 export const zAgentStackCancelRequest = z.object({ runId: z.string() });
 export type AgentStackCancelRequest = z.infer<typeof zAgentStackCancelRequest>;
 
-/** `blocked` while a container is being replaced. `ended` also covers a run the agent doesn't know. */
+/**
+ * `ended` covers a run the agent does not know as well as one that has already ended, and `cancelling` means it is
+ * stopping the run. Any other value is one of `zCancelBlock`'s reasons, and says why it cannot stop it right now.
+ */
 export const zAgentStackCancelResponse = z.object({ outcome: z.enum(['cancelling', 'ended', ...zCancelBlock.options]) });
 export type AgentStackCancelResponse = z.infer<typeof zAgentStackCancelResponse>;
 
