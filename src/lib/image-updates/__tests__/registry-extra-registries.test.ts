@@ -14,7 +14,7 @@ describe('IMAGE_UPDATE_EXTRA_REGISTRIES wiring', () => {
     const { restore, fetchMock } = withFetch((url) => {
       expect(String(url).startsWith('https://nas.lan:5000/')).toBe(true);
       if (String(url) === 'https://nas.lan:5000/v2/') return Promise.resolve(new Response(null, { status: 200 }));
-      return Promise.resolve(jsonResponse({ tags: ['1.0.0', '1.0.5'] }));
+      return Promise.resolve(jsonResponse({ tags: ['1.0', '1.0.0', '1.0.5'] }));
     });
     try {
       const summary = await checkImageUpdate('nas.lan:5000/team/app:1.0', {});
