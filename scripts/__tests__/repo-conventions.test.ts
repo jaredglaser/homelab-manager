@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { load, YAML11_SCHEMA } from 'js-yaml';
 import { Lexer, marked, type Token } from 'marked';
+import { generateAgentStackCompose } from '@/lib/templates/agent-stack-compose';
 
 const root = join(import.meta.dir, '..', '..');
 const TRACKED = Bun.spawnSync(['git', 'ls-files'], { cwd: root }).stdout.toString().trim().split('\n');
@@ -92,6 +94,7 @@ function markdown(text: string) {
     targets: [...of('link'), ...of('image')].map(({ href }) => href).concat(definitions),
     codeSpans: of('codespan').map(({ text }) => text),
     headings: of('heading').map(({ tokens }) => plainText(tokens)),
+    yamlBlocks: of('code').flatMap(({ lang, text }) => (lang === 'yaml' || lang === 'yml' ? [text] : [])),
   };
 }
 
@@ -325,5 +328,42 @@ describe('paths quoted in the docs', () => {
       'docs/guide.md: ../README.md#no-such-heading',
       'docs/guide.md: ../README.md#100%',
     ]);
+  });
+});
+
+describe('log size of our containers', () => {
+  type Service = { image?: string; build?: unknown; logging?: { driver?: string } };
+  const servicesOf = (text: string) => (load(text, { schema: YAML11_SCHEMA }) as { services?: Record<string, Service> }).services ?? {};
+
+  // An example with neither image nor build only adds settings to a service of another file.
+  const servicesWithoutLimit = (composeFiles: [string, string][]) =>
+    composeFiles.flatMap(([name, text]) =>
+      Object.entries(servicesOf(text))
+        .filter(([, { image, build, logging }]) => (image ?? build) !== undefined && logging?.driver !== 'local')
+        .map(([service]) => `${name}: ${service}`),
+    );
+
+  const CLOUD_OVERLAY = 'scripts/cloud/docker-compose.cloud.yml';
+  const tracked = ON_DISK.filter((path) => /(^|\/)docker-compose[^/]*\.yml$/.test(path) && path !== CLOUD_OVERLAY);
+  const inGuides = ON_DISK.filter((path) => path.startsWith('self-hosting/') && path.endsWith('.md')).flatMap((path) =>
+    markdown(read(path)).yamlBlocks.map((text): [string, string] => [path, text]),
+  );
+
+  test('every service in our compose files and guides uses the log driver that deletes old lines', () => {
+    const agentStack = generateAgentStackCompose({ hostName: 'host', agentTrustedPubkey: '{}', agentImage: 'agent', capabilities: { docker: true } });
+
+    expect(tracked.length).toBeGreaterThan(0);
+    expect(inGuides.length).toBeGreaterThan(0);
+    expect(servicesWithoutLimit([...tracked.map((path): [string, string] => [path, read(path)]), ...inGuides, ['Add Docker host', agentStack]])).toEqual([]);
+  });
+
+  test('the cloud overlay adds no service of its own', () => {
+    const local = servicesOf(read('docker-compose.local.yml'));
+    expect(Object.keys(servicesOf(read(CLOUD_OVERLAY))).filter((service) => !(service in local))).toEqual([]);
+  });
+
+  test('names a service without the log driver', () => {
+    const text = 'services:\n  web: { image: x, logging: { driver: local } }\n  db: { image: x }\n  old: { build: ., logging: { driver: json-file } }\n  changed: { environment: {} }';
+    expect(servicesWithoutLimit([['a.yml', text]])).toEqual(['a.yml: db', 'a.yml: old']);
   });
 });

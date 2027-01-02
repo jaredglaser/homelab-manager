@@ -11,11 +11,17 @@
 # so start that stack once first, or point AGENT_TRUSTED_PUBKEY_FILE at your own
 # JWK file. AGENT_HOST_NAME must match the managed host name the dashboard
 # knows (the seeded dev host is "localhost").
+
+# Docker's default log driver never deletes old lines. This one keeps at most about 100 MB for each container.
+x-logging: &logging
+  driver: local
+
 services:
   socket-proxy:
     image: lscr.io/linuxserver/socket-proxy:latest
     container_name: hlm-socket-proxy
     restart: unless-stopped
+    logging: *logging
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     environment:
@@ -37,9 +43,6 @@ services:
       # The proxy closes a connection after this many minutes without traffic. 0 means never, so that a terminal stays open while nobody types in it.
       TIMEOUT_CLIENT: 0
       TIMEOUT_SERVER: 0
-    # The proxy logs every request. Docker's default log driver never deletes old lines, this one does.
-    logging:
-      driver: local
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:2375/version"]
       interval: 10s
@@ -62,6 +65,7 @@ services:
       - "127.0.0.1:9090:9090"
     container_name: hlm-agent
     restart: unless-stopped
+    logging: *logging
     volumes:
       - ./data:/etc/hlm:ro
       - agent-stacks-local:/opt/homelab-manager/stacks
