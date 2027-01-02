@@ -16,9 +16,8 @@ export default function ConfigurationStep({ envFile }: ConfigurationStepProps) {
 
       <Alert variant="info">
         <AlertDescription>
-          The compose file embeds this host's <code>AGENT_TRUSTED_PUBKEY</code>, so the agent
-          trusts the manager as soon as it starts. After deploying both files, verify the
-          connection to provision TLS.
+          The .env file holds this host's key, so the agent trusts the manager as soon as it
+          starts. After deploying both files, verify the connection to provision TLS.
         </AlertDescription>
       </Alert>
     </div>

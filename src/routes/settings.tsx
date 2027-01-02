@@ -229,7 +229,7 @@ function SettingsContent() {
                 <p className="text-sm font-mono">{formatUpdateInterval(general.updateIntervalMs)}</p>
               </div>
               <span className="text-xs text-muted-foreground mb-3 block">
-                Controls how frequently stats are collected and displayed (requires worker restart)
+                How often the Docker and ZFS pages redraw. Stats are collected at the same rate either way.
               </span>
               <RoleGate requires="write" wrapper={{ label: 'Update Interval', className: 'block' }}>
                 {(blocked) => (

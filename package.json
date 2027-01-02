@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev --port 3000",
-    "dev:demo": "cross-env VITE_DEMO_MODE=true vite dev --port 3000",
-    "dev:demo:host": "cross-env VITE_DEMO_MODE=true vite dev --port 3000 --host",
+    "dev:demo": "cross-env VITE_DEMO_MODE=true TSS_PRERENDERING=true vite dev --port 3000",
+    "dev:demo:host": "cross-env VITE_DEMO_MODE=true TSS_PRERENDERING=true vite dev --port 3000 --host",
     "dev:host": "vite dev --port 3000 --host",
     "setup": "bun install && (cd agent && bun install)",
     "deps:check": "bun scripts/dep-sync.ts",
