@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { checkImageUpdate, checkImageUpdateWithMeta, checkRemoteManifest, currentVersionFromLabels, declaredVersionFields, isRegistryAllowed, listRegistryTags, RegistryCheckError, resolveReleaseRepo, sourceRepoFromLabels } from '../registry-client';
+import { mockSetTimeout } from '@/lib/test/mock-timers';
 import { HUB_PROBE, hubTokenFlow, jsonResponse, withFetch } from '@/lib/test/fetch-mock';
 
 const SOURCE_LABEL = 'org.opencontainers.image.source';
@@ -119,6 +120,32 @@ describe('checkImageUpdate', () => {
     }
   });
 
+  test('a newer version than the one behind latest is not named', async () => {
+    const results = [
+      { name: '3.8.5', digest: 'sha256:beta' },
+      { name: 'latest', digest: 'sha256:stable' },
+      { name: '3.7.9', digest: 'sha256:stable' },
+      { name: '3.6.0', digest: 'sha256:old' },
+    ];
+    const { restore, fetchMock } = withFetch(() => Promise.resolve(jsonResponse({ results, next: null })));
+    try {
+      expect((await checkImageUpdate('n8nio/n8n:3.6.0', {})).latestOverallTag).toBe('3.7.9');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  test('tags without a digest are not taken for latest', async () => {
+    const results = [{ name: '3.8.5' }, { name: 'latest' }, { name: '3.6.0' }];
+    const { restore } = withFetch(() => Promise.resolve(jsonResponse({ results, next: null })));
+    try {
+      expect((await checkImageUpdate('n8nio/n8n:3.6.0', {})).latestOverallTag).toBe('3.8.5');
+    } finally {
+      restore();
+    }
+  });
+
   test('up-to-date pin reports false with the same latest matching tag', async () => {
     const { restore } = withFetch(() =>
       Promise.resolve(jsonResponse({ results: [{ name: '2.0.0' }], next: null })),
@@ -186,7 +213,7 @@ describe('checkImageUpdate', () => {
       if (target.startsWith('https://ghcr.io/token')) {
         return Promise.resolve(jsonResponse({ token: 'tok' }));
       }
-      return Promise.resolve(jsonResponse({ tags: ['1.0.0', '1.0.5', '1.1.0'] }));
+      return Promise.resolve(jsonResponse({ tags: ['1.0', '1.0.0', '1.0.5', '1.1.0'] }));
     });
     try {
       const summary = await checkImageUpdate('ghcr.io/owner/dance:1.0', {});
@@ -352,16 +379,199 @@ describe('checkImageUpdate', () => {
     }
   });
 
-  test('missing repo (404) yields no tags and no update', async () => {
-    const { restore } = withFetch(() => Promise.resolve(jsonResponse({}, 404)));
+  test.each([
+    ['gone:7', 'Docker Hub has no public image library/gone, so its update state cannot be checked. Check the image name in the compose file.'],
+    ['ghcr.io/owner/gone:7', 'Registry ghcr.io has no public image owner/gone, so its update state cannot be checked. Check the image name in the compose file.'],
+    ['ghcr.io/owner/gone:latest', 'Registry ghcr.io has no public image owner/gone:latest, so its update state cannot be checked. Check the image name in the compose file.'],
+  ])('%s, unknown to its registry, could not be checked', async (image, error) => {
+    const { restore } = withFetch((url) => Promise.resolve(jsonResponse({}, String(url) === 'https://ghcr.io/v2/' ? 200 : 404)));
     try {
-      const summary = await checkImageUpdate('redis:7', {});
-      expect(summary.updateAvailable).toBe(false);
-      expect(summary.latestMatchingTag).toBeNull();
-      expect(summary.error).toBeNull();
+      const summary = await checkImageUpdate(image, {}, 'sha256:local');
+      expect(summary).toMatchObject({ error, updateAvailable: null });
     } finally {
       restore();
     }
+  });
+
+  test.each([401, 403, 404])('an image whose token a registry refuses with %i is unknown to it', async (status) => {
+    const { restore } = withFetch((url) => Promise.resolve(String(url) === 'https://ghcr.io/v2/'
+      ? new Response(null, { status: 401, headers: { 'WWW-Authenticate': `Bearer realm="https://ghcr.io/token${status}"` } })
+      : jsonResponse({}, status)));
+    try {
+      expect((await checkImageUpdate(`ghcr.io/owner/private${status}:1.0`, {})).error).toStartWith(`Registry ghcr.io has no public image owner/private${status}`);
+    } finally {
+      restore();
+    }
+  });
+
+  test.each([
+    { name: 'gone from the registry could not be checked', status: 404, expected: { updateAvailable: null, latestOverallTag: null } },
+    { name: 'left out of a cut list is checked', status: 200, expected: { updateAvailable: false, latestOverallTag: '2.0.0', error: null } },
+  ])('a version tag that is $name', async ({ status, expected }) => {
+    const { restore, fetchMock } = withFetch((url) => {
+      const target = String(url);
+      if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+      return Promise.resolve(target.includes('/manifests/') ? new Response(null, { status }) : jsonResponse({ tags: ['2.0.0'] }));
+    });
+    try {
+      expect(await checkImageUpdate('ghcr.io/owner/app:1.0.0', {})).toMatchObject(expected);
+      expect(fetchMock.mock.calls.map(([url]) => String(url)).at(-1)).toBe('https://ghcr.io/v2/owner/app/manifests/1.0.0');
+    } finally {
+      restore();
+    }
+  });
+
+  test('a registry that sends the oldest tags first is read to the last page', async () => {
+    const { restore } = withFetch((url) => {
+      const target = String(url);
+      if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+      const page = Number(new URL(target).searchParams.get('last') ?? '0') + 1;
+      const headers: Record<string, string> = page < 12 ? { Link: `</v2/owner/long/tags/list?last=${page}>; rel="next"` } : {};
+      return Promise.resolve(new Response(JSON.stringify({ tags: [`${page}.0.0`] }), { headers }));
+    });
+    try {
+      expect((await checkImageUpdate('ghcr.io/owner/long:1.0.0', {})).latestOverallTag).toBe('12.0.0');
+    } finally {
+      restore();
+    }
+  });
+
+  describe('a tag list that is not read to its end', () => {
+    const check = async (options: { image?: string; imageDigest?: string | null; beforeUpdate?: boolean; brokenPage?: number; manifest?: number }) => {
+      const { restore, fetchMock } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+        if (target.includes('/manifests/')) {
+          return Promise.resolve(new Response(null, { status: options.manifest ?? 200, headers: { 'Docker-Content-Digest': 'sha256:new' } }));
+        }
+        const page = Number(new URL(target).searchParams.get('last') ?? '0') + 1;
+        if (page === options.brokenPage) return Promise.resolve(new Response(null, { status: 500 }));
+        const headers = { Link: `</v2/owner/endless/tags/list?last=${page}>; rel="next"` };
+        return Promise.resolve(new Response(JSON.stringify({ tags: [`${page}.0.0`] }), { headers }));
+      });
+      try {
+        const image = options.image ?? 'ghcr.io/owner/endless:2';
+        const result = await checkImageUpdateWithMeta(image, {}, options.imageDigest ?? null, null, null, options.beforeUpdate);
+        return { result, pages: fetchMock.mock.calls.filter(([url]) => String(url).includes('/tags/list')).length };
+      } finally {
+        restore();
+      }
+    };
+
+    test.each([
+      { state: 'an older image', imageDigest: 'sha256:old', updateAvailable: true },
+      { state: 'the image of the tag', imageDigest: 'sha256:new', updateAvailable: false },
+      { state: 'an unknown image', imageDigest: null, updateAvailable: null },
+    ])('goes by the digest for $state and names no version', async ({ imageDigest, updateAvailable }) => {
+      const { result } = await check({ imageDigest });
+      expect(result.summary).toMatchObject({ updateAvailable, latestMatchingTag: null, latestOverallTag: null, error: null });
+      expect(result.versionsUnknown).toBe('too-long');
+    });
+
+    test('the check before an update stops earlier', async () => {
+      const full = await check({});
+      const quick = await check({ beforeUpdate: true });
+      expect(quick.pages).toBeLessThan(full.pages);
+    });
+
+    test('a page that fails does not fail the check, unless it is the first', async () => {
+      const later = await check({ imageDigest: 'sha256:new', brokenPage: 3 });
+      expect(later.result).toMatchObject({ summary: { updateAvailable: false, error: null }, versionsUnknown: 'broke-off' });
+      const first = await check({ imageDigest: 'sha256:new', brokenPage: 1 });
+      expect(first.result.summary.error).toContain('failed to list tags for owner/endless');
+    });
+
+    test('nothing is known when the digest cannot be read either', async () => {
+      const { result } = await check({ imageDigest: 'sha256:old', manifest: 500 });
+      expect(result.summary).toMatchObject({ updateAvailable: null, error: null });
+    });
+
+    test.each([
+      { refusals: 3, latestOverallTag: '2.0.0', versionsUnknown: undefined },
+      { refusals: 4, latestOverallTag: null, versionsUnknown: 'broke-off' as const },
+    ])('a page that is refused $refusals times', async ({ refusals, latestOverallTag, versionsUnknown }) => {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      let refused = 0;
+      const { restore } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/' || target.includes('/manifests/')) return Promise.resolve(new Response(null, { status: 200 }));
+        if (!target.includes('last=1')) {
+          return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0'] }), { headers: { Link: '</v2/owner/busy/tags/list?last=1>; rel="next"' } }));
+        }
+        return Promise.resolve(refused++ < refusals ? new Response(null, { status: 429 }) : jsonResponse({ tags: ['2.0.0'] }));
+      });
+      try {
+        const result = await checkImageUpdateWithMeta('ghcr.io/owner/busy:1.0.0', {});
+        expect(result.summary).toMatchObject({ latestOverallTag, error: null });
+        expect(result.versionsUnknown).toBe(versionsUnknown);
+      } finally {
+        restore();
+        timers.restore();
+      }
+    });
+
+    test('a tag that the registry does not have is reported', async () => {
+      const { result } = await check({ imageDigest: 'sha256:old', manifest: 404 });
+      expect(result.summary).toMatchObject({ updateAvailable: null, imageNotFound: true });
+      expect(result.summary.error).not.toBeNull();
+    });
+  });
+
+  test.each([
+    { status: 404, imageNotFound: true },
+    { status: 401, imageNotFound: undefined },
+    { status: 500, imageNotFound: undefined },
+  ])('a Docker Hub tag list that answers $status', async ({ status, imageNotFound }) => {
+    const { restore } = withFetch(() => Promise.resolve(new Response(null, { status })));
+    try {
+      const summary = await checkImageUpdate('someone/private:1.0', {});
+      expect(summary.error).not.toBeNull();
+      expect(summary.imageNotFound).toBe(imageNotFound);
+    } finally {
+      restore();
+    }
+  });
+
+  describe('a tag like 1.27-alpine whose image does not declare its version', () => {
+    const TAGS = ['1.27-alpine', '1.27.5-alpine', '1.31.11-alpine', '1.32.0'];
+    const check = async (image: string, imageDigest: string | null, manifest: () => Response) => {
+      const { restore, fetchMock } = withFetch((url) => {
+        const target = String(url);
+        if (target === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
+        return Promise.resolve(target.includes('/manifests/') ? manifest() : jsonResponse({ tags: TAGS }));
+      });
+      try {
+        const summary = await checkImageUpdate(image, {}, imageDigest);
+        return { summary, manifestReads: fetchMock.mock.calls.filter(([url]) => String(url).includes('/manifests/')).length };
+      } finally {
+        restore();
+      }
+    };
+    const serves = (digest: string) => () => new Response(null, { status: 200, headers: { 'Docker-Content-Digest': digest } });
+
+    test('has no update once the container runs what the tag stands for', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:new', serves('sha256:new'));
+      expect(summary).toMatchObject({ updateAvailable: false, latestMatchingTag: '1.27.5-alpine', latestOverallTag: '1.31.11-alpine', error: null });
+    });
+
+    test('has an update while the container runs an older image', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:old', serves('sha256:new'));
+      expect(summary).toMatchObject({ updateAvailable: true, latestMatchingTag: '1.27.5-alpine', error: null });
+    });
+
+    test('keeps the comparison by number when the registry does not say what the tag stands for', async () => {
+      const { summary } = await check('ghcr.io/owner/web:1.27-alpine', 'sha256:old', () => new Response(null, { status: 500 }));
+      expect(summary).toMatchObject({ updateAvailable: true, latestMatchingTag: '1.27.5-alpine', error: null });
+    });
+
+    test.each([
+      ['an unknown local digest', 'ghcr.io/owner/web:1.27-alpine', null],
+      ['a digest pin', 'ghcr.io/owner/web:1.27-alpine@sha256:new', 'sha256:new'],
+    ])('keeps the comparison by number for %s', async (_, image, imageDigest) => {
+      const { summary, manifestReads } = await check(image, imageDigest, serves('sha256:new'));
+      expect(summary.updateAvailable).toBe(true);
+      expect(manifestReads).toBe(0);
+    });
   });
 
   test('prerelease tags are not recommended as updates for a stable pin', async () => {
@@ -494,7 +704,7 @@ describe('checkImageUpdate', () => {
       if (target.includes('last=')) {
         return Promise.resolve(jsonResponse({ tags: ['1.2.0'] }));
       }
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0', '1.1.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1', '1.0.0', '1.1.0'] }), {
         status: 200,
         headers: { Link: '</v2/owner/app/tags/list?n=1000&last=1.1.0>; rel="next"' },
       }));
@@ -514,7 +724,7 @@ describe('checkImageUpdate', () => {
       const target = String(url);
       if (target.endsWith('/v2/')) return Promise.resolve(new Response(null, { status: 200 }));
       if (target.includes('last=')) return Promise.resolve(jsonResponse({ tags: ['1.2.0'] }));
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.1.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1', '1.1.0'] }), {
         status: 200,
         headers: { Link: '<https://ghcr.io/v2/owner/app/tags/list?n=1000&last=1.1.0>; rel="next"' },
       }));
@@ -532,7 +742,7 @@ describe('checkImageUpdate', () => {
     const { restore, fetchMock } = withFetch((url) => {
       const target = String(url);
       if (target.endsWith('/v2/')) return Promise.resolve(new Response(null, { status: 200 }));
-      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0'] }), {
+      return Promise.resolve(new Response(JSON.stringify({ tags: ['1.0.0', '1'] }), {
         status: 200,
         headers: { Link: '</v2/owner/app/tags/list?last=1.0.0>; rel="prev"' },
       }));
@@ -724,15 +934,14 @@ describe('checkRemoteManifest', () => {
     }
   });
 
-  test('a vanished tag returns a null digest', async () => {
+  test('a tag the registry does not know is an error', async () => {
     const { restore } = withFetch((url) => {
       if (String(url) === 'https://ghcr.io/v2/') return Promise.resolve(new Response(null, { status: 200 }));
       return Promise.resolve(new Response(null, { status: 404 }));
     });
     try {
-      const check = await checkRemoteManifest('ghcr.io', 'owner/app', 'latest');
-      expect(check.digest).toBeNull();
-      expect(check.notModified).toBe(false);
+      const failure = await checkRemoteManifest('ghcr.io', 'owner/app', 'latest').catch((err: unknown) => err);
+      expect(failure).toBeInstanceOf(RegistryCheckError);
     } finally {
       restore();
     }
