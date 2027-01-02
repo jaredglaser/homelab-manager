@@ -370,7 +370,7 @@ function recordFailedDeploy(opts: { data: UIDeployRequest }, raw: string): { dep
     host: opts.data.host,
     outcome: { deployId, status: 'failed', action: opts.data.action, trigger: 'ui', message: failedDeployReason(raw, opts.data.host) },
   });
-  return { deployId, status: 'failed', logs };
+  return { deployId, status: 'in_progress', logs: 'Started' };
 }
 
 export async function triggerDeploy(opts: {
@@ -387,13 +387,19 @@ export async function triggerDeploy(opts: {
     host: opts.data.host,
     outcome: { deployId, status: 'succeeded', action: opts.data.action, trigger: 'ui' },
   });
-  return { deployId, status: 'succeeded', logs: '' };
+  return { deployId, status: 'in_progress', logs: 'Started' };
 }
 
 export async function resumeDeploy(opts: {
   data: { deployId: number };
 }): Promise<{ deployId: number; status: DeployStatus; logs: string }> {
-  return { deployId: opts.data.deployId, status: 'succeeded', logs: '' };
+  const { deployId } = opts.data;
+  const record = MOCK_DEPLOY_HISTORY.find((deploy) => deploy.id === deployId);
+  if (record) {
+    const { stack, host, action, trigger } = record;
+    stackStatusUpdates.emit({ type: 'deploy_changed', stack, host, outcome: { deployId, status: 'succeeded', action, trigger } });
+  }
+  return { deployId, status: 'in_progress', logs: 'Started' };
 }
 
 export async function rejectDeploy(opts: {

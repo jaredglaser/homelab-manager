@@ -5,7 +5,6 @@ import {
   TAIL_MAX_BYTES,
   BufferedSink,
   ComposeRunRegistry,
-  MAX_LINE_CHARS,
   MAX_STREAMED_BYTES,
   RETAINED_LINES,
   SseSink,
@@ -14,6 +13,7 @@ import {
   type ComposeFlow,
   type SpawnFn,
 } from '../compose-run';
+import { MAX_LINE_CHARS } from '../line-splitter';
 import { COMPOSE_MAX_FRAME_BYTES, zComposeFrames, zComposeResultFrame, type ComposeFrameEvent } from '../../types/protocol';
 import { bounded } from '../test/sse-test-utils';
 import { ControlledProcess, backpressuredProcess, finishedProcess, streamOf, unreadableProcess } from '../test/fake-process';
@@ -772,6 +772,16 @@ describe('runProcess fault handling', () => {
     const outcome = await runProcess(spawnOf(proc), { cmd: ['x'] }, 5, new BufferedSink(), limits);
     expect(signals).toEqual([undefined, 9]);
     expect(outcome).toEqual({ exitCode: 137, timedOut: true, readError: undefined, outputIncomplete: true });
+  });
+
+  test.each(['before the process starts', 'while the process runs'])('stops a process whose signal is aborted %s', async (when) => {
+    const { proc, signals } = stubborn({ exitsOn: 'sigkill' });
+    const stop = new AbortController();
+    if (when === 'before the process starts') stop.abort();
+    const pending = runProcess(spawnOf(proc), { cmd: ['x'], signal: stop.signal }, undefined, new BufferedSink(), limits);
+    stop.abort();
+    expect(await pending).toEqual({ exitCode: 137, timedOut: false, readError: undefined, outputIncomplete: true });
+    expect(signals).toEqual([undefined, 9]);
   });
 
   test('SIGKILL follows SIGTERM after exactly 5000 ms by default', async () => {

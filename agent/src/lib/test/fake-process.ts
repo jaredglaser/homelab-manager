@@ -28,6 +28,16 @@ export interface ComposeReads {
   images?: Partial<Record<string, object>>;
 }
 
+/** Answers the check for containers that never started, and with `download` the reads and the download before a deploy. Every other command goes on to `spawn`. */
+export function withStartChecks<T extends { cmd: string[] }>(spawn: (opts: T) => unknown, { download = false } = {}) {
+  return (opts: T): unknown => {
+    if (opts.cmd.includes('ps')) return finishedProcess();
+    if (download && opts.cmd.includes('--format')) return finishedProcess({ stdout: ['{}'] });
+    if (download && opts.cmd.includes('--policy')) return finishedProcess();
+    return spawn(opts);
+  };
+}
+
 /**
  * Answers what a run reads before it changes anything, and passes every other command on to `spawn`.
  * Without `services` the compose config cannot be read, so an update pulls every service and no build is refused.
@@ -38,7 +48,7 @@ export function withComposeReads<T extends { cmd: string[] }>(
 ) {
   return (opts: T): unknown => {
     if (opts.cmd.includes('--format')) return finishedProcess(services ? { stdout: [JSON.stringify({ name: 'app', services })] } : { exitCode: 1 });
-    if (opts.cmd[1] !== 'image') return spawn(opts);
+    if (opts.cmd[1] !== 'image') return withStartChecks(spawn)(opts);
     const image = images[opts.cmd[4]];
     return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], stderr: [`Error response from daemon: No such image: ${opts.cmd[4]}\n`], exitCode: 1 });
   };

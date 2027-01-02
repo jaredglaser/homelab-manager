@@ -249,8 +249,8 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
         trigger: 'ui',
         message: data.logs,
       })
-      // For updates the server replies in_progress right away and the deploy
-      // finishes later, so the success/failure toast comes from the stream
+      // The server replies in_progress right away and the deploy finishes
+      // later, so the success/failure toast comes from the stream
       // terminal frame for this deployId, not from this response. The gate is
       // one claim per deployId, so claiming here would silence that later stream
       // toast. Claim only when this response itself produces a toast.
@@ -368,8 +368,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const deleteMutation = useMutation({
     mutationFn: (teardown: boolean) =>
       deleteStack({ data: { stackName, teardown } }),
-    // The stream outcome toast in useStackStatus covers this: deleteStack awaits the
-    // full teardown, so its terminal NOTIFY beats this response.
+    // With a teardown this comes back when the teardown has started. Its result arrives through useStackStatus, which also shows the toast.
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
       queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })

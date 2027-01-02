@@ -92,8 +92,6 @@ services:
       IMAGE_UPDATE_EXTRA_REGISTRIES: ${IMAGE_UPDATE_EXTRA_REGISTRIES:-}
       # An empty value stops the update checks.
       IMAGE_UPDATE_REFRESH_INTERVAL_MS: ${IMAGE_UPDATE_REFRESH_INTERVAL_MS:-43200000}
-      DEPLOY_WATCHDOG_INTERVAL_MS: ${DEPLOY_WATCHDOG_INTERVAL_MS:-}
-      DEPLOY_WATCHDOG_TIMEOUT_MINUTES: ${DEPLOY_WATCHDOG_TIMEOUT_MINUTES:-}
     healthcheck:
       # The image has no curl; bun ships in the base image and can probe the
       # unauthenticated /api/health endpoint (checks DB reachability too).

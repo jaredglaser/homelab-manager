@@ -14,7 +14,7 @@ import { ComposeRunRegistry } from '../lib/compose-run';
 import { agentRouteFailureMessage } from '../lib/error-body';
 import { AGENT_ROUTE_FAILURE_CODES, isAgentRouteFailureCode, type AgentRouteFailureCode } from '../types';
 import { IMAGE_BUILD_REFUSED, zComposeFrames } from '../types/protocol';
-import { ControlledProcess, finishedProcess, unreadableProcess, withComposeReads, type ComposeReads } from '../lib/test/fake-process';
+import { ControlledProcess, finishedProcess, unreadableProcess, withComposeReads, withStartChecks, type ComposeReads } from '../lib/test/fake-process';
 import { bounded, parseEventFrames, readUntil } from '../lib/test/sse-test-utils';
 
 beforeAll(() => {
@@ -26,13 +26,14 @@ const COMPOSE = 'services:\n  app:\n    image: nginx';
 
 type Route = 'deploy' | 'update' | 'teardown' | 'restart' | 'start' | 'stop';
 const ROUTES: Route[] = ['deploy', 'update', 'teardown', 'restart', 'start', 'stop'];
-const PHASE_OF: Record<Route, string> = {
-  deploy: 'up',
-  update: 'pull',
-  teardown: 'down',
-  restart: 'restart',
-  start: 'start',
-  stop: 'stop',
+const TIME_LIMITED = ['restart', 'start', 'stop'] as const;
+const PHASES_OF: Record<Route, string[]> = {
+  deploy: ['pull', 'up'],
+  update: ['pull', 'up'],
+  teardown: ['down'],
+  restart: ['restart'],
+  start: ['start'],
+  stop: ['stop'],
 };
 
 type Spawn = (opts: { cmd: string[] }) => unknown;
@@ -41,9 +42,9 @@ type SpawnArg = Parameters<typeof handleStackDeploy>[2];
 function call(route: Route, request: Request, spawn: Spawn, registry = new ComposeRunRegistry(), timeoutMs?: number, reads: ComposeReads = {}) {
   const s = withComposeReads(spawn, reads) as unknown as SpawnArg;
   switch (route) {
-    case 'deploy': return handleStackDeploy(request, DIR, s, timeoutMs, registry);
-    case 'update': return handleStackUpdate(request, DIR, s, timeoutMs, timeoutMs, registry);
-    case 'teardown': return handleStackTeardown(request, DIR, s, timeoutMs, registry);
+    case 'deploy': return handleStackDeploy(request, DIR, withComposeReads(withStartChecks(spawn, { download: true }), { services: {}, ...reads }) as unknown as SpawnArg, registry);
+    case 'update': return handleStackUpdate(request, DIR, s, registry);
+    case 'teardown': return handleStackTeardown(request, DIR, s, registry);
     case 'restart': return handleStackRestart(request, DIR, s, timeoutMs, registry);
     case 'start': return handleStackStart(request, DIR, s, timeoutMs, registry);
     case 'stop': return handleStackStop(request, DIR, s, timeoutMs, registry);
@@ -132,20 +133,6 @@ describe('JSON mode is unchanged', () => {
         expect(await response.text()).toBe('{"status":"failed","exitCode":2,"stderr":"boom\\n","stdout":"so far\\n"}');
       });
 
-      test('timeout body is byte-identical', async () => {
-        const spawn = () => {
-          const proc = new ControlledProcess();
-          proc.write('stdout', 'partial out\n');
-          proc.write('stderr', 'partial err');
-          return proc;
-        };
-        const response = await call(route, post(route, validBody(route)), spawn, new ComposeRunRegistry(), 5);
-        expect(response.status).toBe(500);
-        expect(await response.text()).toBe(
-          '{"status":"failed","exitCode":137,"stderr":"Process timed out after 0.005s. partial err","stdout":"partial out\\n"}',
-        );
-      });
-
       test('spawn failure body is byte-identical', async () => {
         const spawn = () => { throw new Error('docker: not found'); };
         const response = await call(route, post(route, validBody(route)), spawn);
@@ -194,19 +181,21 @@ describe('JSON mode is unchanged', () => {
     });
   }
 
-  test('update answers a pull that exits 0 after the deadline as a timeout and runs no up', async () => {
-    const cmds: string[][] = [];
-    const spawn = (opts: { cmd: string[] }) => {
-      cmds.push(opts.cmd);
-      const proc = new ControlledProcess();
-      proc.kill = () => { proc.killed++; proc.exit(0); };
-      return proc;
-    };
-    const response = await call('update', post('update', validBody('update')), spawn, new ComposeRunRegistry(), 5);
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ status: 'failed', exitCode: 0, stderr: 'Process timed out after 0.005s.', stdout: '' });
-    expect(cmds).toHaveLength(1);
-  });
+  for (const route of TIME_LIMITED) {
+    test(`the body of a ${route} that timed out is byte-identical`, async () => {
+      const spawn = () => {
+        const proc = new ControlledProcess();
+        proc.write('stdout', 'partial out\n');
+        proc.write('stderr', 'partial err');
+        return proc;
+      };
+      const response = await call(route, post(route, validBody(route)), spawn, new ComposeRunRegistry(), 5);
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe(
+        '{"status":"failed","exitCode":137,"stderr":"Process timed out after 0.005s. partial err","stdout":"partial out\\n"}',
+      );
+    });
+  }
 
   test('update joins pull and up output when up fails', async () => {
     let n = 0;
@@ -301,11 +290,12 @@ describe('SSE mode', () => {
     const { frames } = await stream('deploy', () => finishedProcess({ stdout: ['Container app Started\n'] }));
     expect(frames).toEqual([
       { event: 'start', data: { v: 1, runId: expect.any(String), action: 'deploy', stack: 'app' } },
-      { event: 'phase', data: { seq: 1, phase: 'up', timeoutMs: 300_000 } },
-      { event: 'line', data: { seq: 2, stream: 'stdout', text: 'Container app Started' } },
+      { event: 'phase', data: { seq: 1, phase: 'pull' } },
+      { event: 'phase', data: { seq: 2, phase: 'up' } },
+      { event: 'line', data: { seq: 3, stream: 'stdout', text: 'Container app Started' } },
       {
         event: 'result',
-        data: { seq: 3, status: 'success', exitCode: 0, timedOut: false, droppedLines: 0, droppedBytes: 0 },
+        data: { seq: 4, status: 'success', exitCode: 0, timedOut: false, droppedLines: 0, droppedBytes: 0 },
       },
     ]);
   });
@@ -316,7 +306,7 @@ describe('SSE mode', () => {
 
       expect(frames[0].event).toBe('start');
       expect(frames[0].data).toMatchObject({ v: 1, action: route, stack: 'app' });
-      expect(frames[1]).toMatchObject({ event: 'phase', data: { phase: PHASE_OF[route] } });
+      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(PHASES_OF[route]);
       expect(frames.filter((f) => f.event === 'result')).toHaveLength(1);
       expect(frames.at(-1)?.event).toBe('result');
       expect(frames.at(-1)?.data).toMatchObject({ status: 'success', exitCode: 0, timedOut: false });
@@ -375,22 +365,22 @@ describe('SSE mode', () => {
   });
 
   test('a timeout is a failed result with timedOut and the budget', async () => {
-    const { frames } = await stream('deploy', () => new ControlledProcess(), { timeoutMs: 5 });
+    const { frames } = await stream('restart', () => new ControlledProcess(), { timeoutMs: 5 });
     expect(frames.at(-1)?.data).toMatchObject({
       status: 'failed',
       exitCode: 137,
       timedOut: true,
       timeoutMs: 5,
-      failedPhase: 'up',
+      failedPhase: 'restart',
     });
   });
 
   test('a spawn failure after the stream opened is a failed result with no exit code', async () => {
     const { response, frames } = await stream('deploy', () => { throw new Error('docker: not found'); });
     expect(response.status).toBe(200);
-    expect(frames.map((f) => f.event)).toEqual(['start', 'phase', 'result']);
+    expect(frames.map((f) => f.event)).toEqual(['start', 'phase', 'phase', 'result']);
     expect(frames.at(-1)?.data).toEqual({
-      seq: 2,
+      seq: 3,
       status: 'failed',
       exitCode: null,
       timedOut: false,
@@ -444,32 +434,6 @@ describe('SSE mode', () => {
       expect(cmds).toHaveLength(1);
       expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(['pull']);
       expect(frames.at(-1)?.data).toMatchObject({ status: 'failed', exitCode: 1, failedPhase: 'pull' });
-    });
-
-    test('a pull timeout stops before up and reports the pull budget', async () => {
-      const spawn = mock(() => new ControlledProcess());
-      const { frames } = await stream('update', spawn, { timeoutMs: 5 });
-      expect(spawn).toHaveBeenCalledTimes(1);
-      expect(frames.at(-1)?.data).toMatchObject({ status: 'failed', timedOut: true, timeoutMs: 5, failedPhase: 'pull' });
-    });
-
-    function termTrappingPull() {
-      const proc = new ControlledProcess();
-      proc.kill = () => { proc.killed++; proc.exit(0); };
-      return proc;
-    }
-
-    test('a pull that exits 0 after the deadline still stops before up, timed out, naming the pull phase', async () => {
-      const cmds: string[][] = [];
-      const spawn = (opts: { cmd: string[] }) => {
-        cmds.push(opts.cmd);
-        return termTrappingPull();
-      };
-      const { frames } = await stream('update', spawn, { timeoutMs: 5 });
-
-      expect(cmds).toHaveLength(1);
-      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(['pull']);
-      expect(frames.at(-1)?.data).toMatchObject({ status: 'failed', exitCode: 0, timedOut: true, timeoutMs: 5, failedPhase: 'pull' });
     });
 
     test('a failing up after a good pull names the up phase', async () => {
@@ -535,8 +499,9 @@ describe('SSE mode', () => {
 
       expect(cmds.map((c) => c.find((part) => ['config', 'rm', 'up'].includes(part)))).toEqual(['config', 'rm', 'up']);
       expect(frames.filter((f) => f.event === 'phase').map((f) => f.data)).toEqual([
-        { seq: 1, phase: 'prepare' },
-        { seq: 2, phase: 'up', timeoutMs: 300_000 },
+        { seq: 1, phase: 'pull' },
+        { seq: 2, phase: 'prepare' },
+        { seq: 3, phase: 'up' },
       ]);
       expect(frames.filter((f) => f.event === 'line').map((f) => f.data.text)).toEqual(['up done']);
       expect(JSON.stringify(frames)).not.toContain('hunter2');
@@ -677,8 +642,50 @@ describe('SSE mode', () => {
 
     test('announces no prepare phase without forceRecreate', async () => {
       const { frames } = await stream('deploy', () => finishedProcess());
-      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(['up']);
+      expect(frames.filter((f) => f.event === 'phase').map((f) => f.data.phase)).toEqual(['pull', 'up']);
     });
+  });
+
+  describe('a container that a cut-off deploy left behind', () => {
+    test.each(['deploy', 'update'] as const)('%s starts it with one more up', async (route) => {
+      const cmds: string[] = [];
+      const spawn = (opts: { cmd: string[] }) => {
+        if (opts.cmd.includes('config')) return finishedProcess({ exitCode: 1 });
+        const command = ['pull', 'up', 'ps'].find((name) => opts.cmd.includes(name)) ?? 'other';
+        cmds.push(command);
+        return finishedProcess({ stdout: command === 'ps' ? ['abc123\n'] : [] });
+      };
+      const handler = route === 'deploy' ? handleStackDeploy : handleStackUpdate;
+      const response = await handler(post(route, validBody(route), STREAM), DIR, spawn as unknown as SpawnArg, new ComposeRunRegistry());
+      const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
+      expect(cmds).toEqual(['pull', 'up', 'ps', 'up']);
+      expect(frames.filter((f) => f.event === 'line').map((f) => f.data.text)).toEqual([
+        'A container was created but not started, probably by a deploy that was cut off. Starting it.',
+      ]);
+      expect(frames.at(-1)?.data).toMatchObject({ status: 'success' });
+    });
+
+    test('a check that fails does not fail the deploy', async () => {
+      const spawn = (opts: { cmd: string[] }) => finishedProcess({ exitCode: opts.cmd.includes('ps') ? 1 : 0 });
+      const response = await handleStackDeploy(post('deploy', validBody('deploy'), STREAM), DIR, spawn as unknown as SpawnArg, new ComposeRunRegistry());
+      const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
+      expect(frames.at(-1)?.data).toMatchObject({ status: 'success' });
+    });
+  });
+
+  test('a failed download changes no container, also with force recreate', async () => {
+    const cmds: string[][] = [];
+    const spawn = (opts: { cmd: string[] }) => {
+      cmds.push(opts.cmd);
+      return finishedProcess({ stderr: ['{"error":true,"message":"manifest unknown"}\n'], exitCode: 1 });
+    };
+    const response = await handleStackDeploy(post('deploy', { ...validBody('deploy'), forceRecreate: true }, STREAM), DIR, spawn as unknown as SpawnArg, new ComposeRunRegistry());
+    const frames = parseEventFrames(await bounded(response.text(), 'the event stream'));
+    expect(cmds.map((cmd) => cmd.find((part) => ['config', 'pull', 'up', 'rm'].includes(part)))).toEqual(['config', 'config', 'pull']);
+    expect(frames.slice(-2).map((f) => f.data)).toMatchObject([
+      { stream: 'stderr', text: 'manifest unknown' },
+      { status: 'failed', exitCode: 1, failedPhase: 'pull' },
+    ]);
   });
 
   describe('run lifetime', () => {
@@ -726,7 +733,7 @@ describe('SSE mode', () => {
       const registry = new ComposeRunRegistry();
       const proc = new ControlledProcess();
       const controller = new AbortController();
-      const response = await call('deploy', post('deploy', validBody('deploy'), STREAM, controller.signal), () => proc, registry, 20);
+      const response = await call('restart', post('restart', validBody('restart'), STREAM, controller.signal), () => proc, registry, 20);
       const seen = await readUntil(response, (text) => text.includes('event: phase'));
       const runId = parseEventFrames(seen)[0].data.runId as string;
       controller.abort();

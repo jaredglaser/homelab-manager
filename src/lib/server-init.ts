@@ -9,7 +9,6 @@ import { stackStatusBroadcastService } from '@/lib/stacks/stack-status-broadcast
 import { imageUpdateBroadcastService } from '@/lib/stacks/image-update-broadcast-service';
 import { databaseConnectionManager } from '@/lib/clients/database-client';
 import { sessionWatch } from '@/lib/auth/session-watch';
-import { DeployWatchdog } from '@/lib/deploy/deploy-watchdog';
 import { onShutdown } from '@/lib/server-shutdown';
 import { retry } from '@/lib/utils/backoff';
 import type { ImageUpdateRefresher } from '@/lib/image-updates/update-refresher';
@@ -21,7 +20,6 @@ declare global {
   var backgroundServicesStarted: boolean | undefined;
 }
 
-const deployWatchdog = new DeployWatchdog();
 let imageUpdateRefresher: ImageUpdateRefresher | null = null;
 
 /** At the start the database may not answer yet, and during an update its tables are old until the worker has migrated them. */
@@ -120,7 +118,6 @@ async function startDatabaseWork(): Promise<void> {
   const hosts = new HostRepository(pool);
   const processStartedAt = new Date(performance.timeOrigin);
 
-  deployWatchdog.start(deploys);
   await Promise.all([
     untilItWorks('Deploy recovery', () => performStartupRecovery(deploys)),
     untilItWorks('Finishing interrupted stack removals', () => finishRemovals(deploys)),
@@ -143,7 +140,6 @@ export function initServer(): void {
   globalThis.backgroundServicesStarted = true;
 
   onShutdown(async () => {
-    deployWatchdog.stop();
     imageUpdateRefresher?.stop();
     sessionWatch.stop();
     await statsPollService.stop();

@@ -26,7 +26,7 @@ src/                        # Web app + worker (TanStack Start SPA, Bun)
 │   ├── constants/          # Settings keys, query keys, timing constants
 │   ├── crypto/             # Master keyring, JWE encrypt/decrypt, agent JWT signing
 │   ├── database/           # StatsPollService, migration runner; repositories/ per table
-│   ├── deploy/             # Deploy pipeline, change detection, watchdog, startup recovery
+│   ├── deploy/             # Deploy pipeline, change detection, startup recovery
 │   ├── docker/             # Container inventory broadcast service
 │   ├── git/                # Bare repo, HTTP smart protocol, post-receive deploy dispatch
 │   ├── health/             # /api/health handler
