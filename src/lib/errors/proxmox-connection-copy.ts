@@ -15,6 +15,7 @@ export const PROXMOX_CERTIFICATE_REFUSED_TEST =
 export const PROXMOX_SAVED_TOAST = 'Proxmox cluster saved. Stats start within a few seconds.';
 export const PROXMOX_ADMIN_ONLY = 'Only admins can change Proxmox connections.';
 
+export const PROXMOX_LOAD_FAILED = 'Could not load the Proxmox clusters. Trying again.';
 export const PROXMOX_NO_CONNECTIONS = 'No Proxmox cluster added yet.';
 export const PROXMOX_COLLECTING = 'Collecting';
 export const PROXMOX_ADDRESS_REQUIRED = 'Enter the host name or IP address of your Proxmox server.';

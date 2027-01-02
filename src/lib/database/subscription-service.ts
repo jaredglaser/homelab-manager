@@ -120,7 +120,7 @@ export class StatsPollService {
 
         this.consecutiveFailures.set(source, 0);
         this.skipTicks.delete(source);
-        this.errorSignalled.delete(source);
+        const recovered = this.errorSignalled.delete(source);
 
         // Only rows newer than the last poll: avoids rebroadcasting stale data (breaks the frontend's 30s stale detection).
         const newRows = rows.filter(r => r.time > last.getTime());
@@ -135,6 +135,9 @@ export class StatsPollService {
           for (const cb of subs) {
             cb(rows); // includes the 200ms overlap; frontend Map deduplicates
           }
+        } else if (recovered) {
+          // Any frame ends the error on open pages, and a source with nothing to report would otherwise never send one.
+          for (const cb of subs) cb([]);
         }
       } catch (err) {
         console.error(`[StatsPollService] Poll failed for source "${source}":`, err);

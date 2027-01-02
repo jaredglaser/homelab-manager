@@ -3,6 +3,7 @@ import { loadDatabaseConfig } from '@/lib/config/database-config';
 import { loadWorkerConfig } from '@/lib/config/worker-config';
 import { SETTINGS_KEYS } from '@/lib/constants/settings-keys';
 import { runMigrations } from '@/lib/database/migrate';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import { HostRepository } from '@/lib/database/repositories/host-repository';
 import { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
@@ -17,6 +18,9 @@ import { AgentInventorySweeper } from './agent-inventory-sweeper';
 import { AGENT_INVENTORY_NOTIFY_CHANNEL } from '@/lib/hosts/agent-inventory';
 import { resolveCollectionInterval } from './resolve-collection-interval';
 import { SettingsListener } from './settings-listener';
+
+/** Docker kills a container that has not stopped after 10 seconds. */
+const SHUTDOWN_LIMIT_MS = 8_000;
 
 function handleSettingChange(
   getCollectors: () => BaseCollector[],
@@ -63,7 +67,9 @@ async function main() {
 
     console.info('[Worker] Connecting to PostgreSQL...');
     const db = await databaseConnectionManager.getClient(dbConfig);
-    const proxmoxStateStore = new ProxmoxStateRepository(db.getPool());
+    // A read that hangs would hold up every later reconcile.
+    const pool = timeLimitedPool(db.getPool());
+    const proxmoxStateStore = new ProxmoxStateRepository(pool);
 
     console.info('[Worker] Running database migrations...');
     await migrateThenClearOrphanStates({ db, stateStore: proxmoxStateStore, runMigrations });
@@ -73,7 +79,7 @@ async function main() {
     await seedDevAgent(db);
 
     // Override collection interval from database if configured
-    const settingsRepo = new SettingsRepository(db.getPool());
+    const settingsRepo = new SettingsRepository(pool);
     const resolvedInterval = await resolveCollectionInterval(settingsRepo, workerConfig.collection.interval);
     if (resolvedInterval !== workerConfig.collection.interval) {
       workerConfig.collection.interval = resolvedInterval;
@@ -98,6 +104,11 @@ async function main() {
     const shutdown = () => {
       console.info('[Worker] Shutdown signal received, aborting collectors...');
       shutdownController.abort(new DOMException('Shutdown', 'AbortError'));
+      // A last write to a database that does not answer can take longer than Docker waits.
+      setTimeout(() => {
+        console.error(`[Worker] Not finished after ${SHUTDOWN_LIMIT_MS / 1000} seconds, exiting anyway`);
+        process.exit(1);
+      }, SHUTDOWN_LIMIT_MS).unref();
     };
     process.on('SIGTERM', shutdown);
     process.on('SIGINT', shutdown);
@@ -106,19 +117,19 @@ async function main() {
     {
       await using stack = new AsyncDisposableStack();
 
-      const hostRepo = new HostRepository(db.getPool());
+      const hostRepo = new HostRepository(pool);
 
       const { AgentKeypairsRepository } = await import('@/lib/database/repositories/agent-keypairs-repository');
       const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
       const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
       const keyring = await loadMasterKeyring();
-      const keypairs = new AgentKeypairsRepository(db.getPool(), keyring);
+      const keypairs = new AgentKeypairsRepository(pool, keyring);
 
       const proxmox = await startProxmoxCollection(
         db, workerConfig, keyring, proxmoxStateStore, () => proxmoxPollIntervalMs, shutdownController.signal, stack,
       );
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
-      const tlsCerts = new AgentTlsCertificatesRepository(db.getPool());
+      const tlsCerts = new AgentTlsCertificatesRepository(pool);
       const getCaCert = (hostname: string) => tlsCerts.getCertForHost(hostname);
       const getSigner = async (hostname: string): Promise<(() => Promise<string>) | null> => {
         const privateKey = await keypairs.getPrivateKeyForHost(hostname);
@@ -151,10 +162,7 @@ async function main() {
           shutdownController.signal,
         ),
       );
-      await hostsListener.start();
-      await hostManager.reconcile().catch((err: unknown) => {
-        console.error('[Worker] Initial host reconcile failed:', err instanceof Error ? err.message : err);
-      });
+      await hostsListener.startAndReconcile();
 
       const zfsNodes = await startZfsNodeCollection(db, keyring, shutdownController.signal, stack);
 
@@ -206,7 +214,7 @@ async function main() {
                 checkHealth: createCheckHealth(getCaCert, getSigner),
               }),
             notifySweep: async (at) => {
-              await db.getPool().query('SELECT pg_notify($1, $2)', [
+              await pool.query('SELECT pg_notify($1, $2)', [
                 AGENT_INVENTORY_NOTIFY_CHANNEL,
                 JSON.stringify({ at: at.toISOString() }),
               ]);
@@ -237,6 +245,8 @@ async function main() {
     await databaseConnectionManager.closeAll();
 
     console.info('[Worker] Shutdown complete');
+    // Connections to a database machine that lost power never finish closing, and would keep the process alive.
+    process.exit(0);
   } catch (err) {
     console.error('[Worker] Fatal error:', err);
     process.exit(1);

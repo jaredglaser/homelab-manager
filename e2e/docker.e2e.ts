@@ -1,4 +1,4 @@
-import { test, expect, expectLiveTextUpdate } from './fixtures';
+import { test, expect, expectLiveTextUpdate, rejectServerFn } from './fixtures';
 
 test('renders the host/container table with a status summary', async ({ page }) => {
   await page.goto('/docker');
@@ -60,4 +60,11 @@ test('the icon picker keeps its footer visible on short viewports', async ({ pag
   await page.getByRole('button', { name: 'Icon', exact: true }).first().click();
 
   await expect(page.getByRole('button', { name: 'Apply' })).toBeVisible();
+});
+
+test('shows the containers when their icons cannot be loaded', async ({ page }) => {
+  await rejectServerFn(page, 'getDockerEntityIcons', { code: 'database_away', field: null, message: 'away' });
+  await page.goto('/docker');
+  await expect(page.locator('[data-host-id]').first()).toBeVisible();
+  await expect(page.getByText('Something went wrong')).toHaveCount(0);
 });

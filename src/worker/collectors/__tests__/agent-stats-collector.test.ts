@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { AgentStatsCollector } from '../agent-stats-collector';
+import type { DatabaseClient } from '@/lib/clients/database-client';
+import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { NewDockerStat } from '@/lib/database/repositories/stats-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
+import { fakePool } from '@/lib/test/fake-pool';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { mockSetTimeout, mockSetInterval, type TimerMock } from '@/lib/test/mock-timers';
 
 /** Create a mock DatabaseClient that captures insertDockerStats calls */
@@ -98,6 +102,23 @@ describe('AgentStatsCollector', () => {
       mockDb.db, defaultConfig, sampleHost, async () => 'test-token', abortController,
     );
     expect(collector.name).toBe('AgentStatsCollector[homeserver]');
+  });
+
+  it('writes stats and container details with a time limit', async () => {
+    const written: string[] = [];
+    const pool = fakePool((sql) => {
+      const table = /INSERT INTO (\w+)/.exec(sql)?.[1];
+      if (table) written.push(table);
+      return Promise.resolve({ rows: [], rowCount: 0 });
+    });
+    const collector = new AgentStatsCollector(
+      { getPool: () => pool } as unknown as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, () => Promise.resolve('test-token'),
+      abortController, fixedStream([sampleAgentEvent]),
+    );
+
+    await collector['collect']();
+
+    expect(written).toEqual(['entity_metadata', 'docker_stats']);
   });
 
   it('shapes SSE events into a domain-shaped NewDockerStat', async () => {
@@ -369,6 +390,65 @@ describe('AgentStatsCollector', () => {
     expect(mockDb.insertedRows).toHaveLength(2);
     expect(mockDb.insertedRows[0][0].containerName).toBe('plex');
     expect(mockDb.insertedRows[1][0].containerName).toBe('sonarr');
+  });
+
+  it('tries the name of one container only during an outage, so the stats of the others do not wait behind it', async () => {
+    const events = ['a', 'b', 'c'].map((containerId) => ({ ...sampleAgentEvent, containerId }));
+    const collector = new AgentStatsCollector(
+      mockDb.db as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, async () => 'test-token', abortController, fixedStream(events),
+    );
+    mockDb.patchRepository(collector);
+    const upsert = mock(() => Promise.reject(Object.assign(new Error('away'), { code: 'ECONNREFUSED' })));
+    collector['entityMetadataRepository'].upsertEntityMetadataBatch = upsert;
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const infoSpy = spyOn(console, 'info').mockImplementation(() => {});
+
+    await collector['collect']();
+
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(mockDb.insertedRows.flat()).toHaveLength(3);
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
+  it('writes one batch at a time, and the last one before the cycle ends', async () => {
+    const stream = Promise.withResolvers<undefined>();
+    const collector = new AgentStatsCollector(
+      mockDb.db as DatabaseClient, defaultConfig as WorkerConfig, sampleHost, async () => 'test-token', abortController,
+      (async function* () {
+        yield sampleAgentEvent;
+        await stream.promise;
+        yield sampleAgentEvent;
+      }) as unknown as StreamConnector,
+    );
+    mockDb.patchRepository(collector);
+    const writes: ReturnType<typeof Promise.withResolvers<undefined>>[] = [];
+    collector['repository'].insertDockerStats = () => {
+      const write = Promise.withResolvers<undefined>();
+      writes.push(write);
+      return write.promise;
+    };
+    const firstRowQueued = watchFirstPush(collector);
+    const intervals = mockSetInterval();
+    try {
+      const cycle = collector['collect']();
+      await firstRowQueued;
+      const [interval] = intervals.pending;
+      void intervals.fire(interval);
+      collector['pendingRows'].push({} as NewDockerStat);
+      void intervals.fire(interval);
+      expect(writes).toHaveLength(1);
+
+      stream.resolve(undefined);
+      await waitForCondition(() => collector['pendingRows'].length === 2);
+      expect(writes).toHaveLength(1);
+      writes[0].resolve(undefined);
+      await waitForCondition(() => writes.length === 2);
+      writes[1].resolve(undefined);
+      await cycle;
+    } finally {
+      intervals.restore();
+    }
   });
 
   it('stops processing when abort signal fires', async () => {
