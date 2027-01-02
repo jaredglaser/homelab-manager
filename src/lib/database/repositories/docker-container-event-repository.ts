@@ -14,7 +14,7 @@ export type NewContainerEvent =
       state: ContainerState;
       name: string;
       image: string;
-      /** Manifest digest the image was pulled by, null for locally built images. */
+      /** The digest the agent reported for this container's image, stored exactly as it arrived. */
       imageDigest: string | null;
       labels: Record<string, string>;
       ports: ContainerPort[];
