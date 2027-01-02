@@ -45,6 +45,7 @@ Each host has its own key pair. Homelab Manager signs every request with the pri
 3. Start the agent again in its folder:
 
    ```bash
+   docker compose pull
    docker compose up -d
    ```
 
