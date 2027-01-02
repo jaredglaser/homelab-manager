@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 import { functionIdFromUrl, resolveFunctionName } from '@/lib/mock/handlers/function-id';
 import { test, expect, overrideServerFn } from './fixtures';
@@ -170,15 +170,17 @@ test('New stack can be reached with no stack on a phone in landscape', async ({ 
   await swipeTo(page, page.getByRole('button', { name: 'New stack' }));
 });
 
-const updateRequests = (page: Page) => {
-  const names: string[] = [];
-  page.on('request', (request) => {
+/** The bodies of the requests that change a setting: every one sent, and those already answered. */
+function watchSaves(page: Page) {
+  const saves = { sent: [] as string[], answered: [] as string[] };
+  const collect = (bodies: string[]) => (request: Request) => {
     const id = functionIdFromUrl(request.url());
-    const name = id && resolveFunctionName(id);
-    if (name?.startsWith('update')) names.push(name);
-  });
-  return names;
-};
+    if (id && resolveFunctionName(id)?.startsWith('update')) bodies.push(request.postData() ?? '');
+  };
+  page.on('request', collect(saves.sent));
+  page.on('requestfinished', collect(saves.answered));
+  return saves;
+}
 
 const thumb = (slider: Locator) => slider.locator('[data-slot="slider-thumb"]');
 const valueOf = async (slider: Locator) => Number(await slider.getByRole('slider').getAttribute('aria-valuenow'));
@@ -200,7 +202,7 @@ async function openSlider(page: Page, name: string) {
 
 for (const name of ['Chart Window', 'Update Interval']) {
   test(`a swipe over the ${name} slider scrolls the page and keeps the value`, async ({ page }) => {
-    const sent = updateRequests(page);
+    const saves = watchSaves(page);
     const slider = await openSlider(page, name);
     const value = await valueOf(slider);
     for (let i = 0; i < 10; i++) {
@@ -211,7 +213,7 @@ for (const name of ['Chart Window', 'Update Interval']) {
       await toMiddle(slider);
     }
     expect(await valueOf(slider)).toBe(value);
-    expect(sent).toEqual([]);
+    expect(saves.sent).toEqual([]);
   });
 
   test(`a swipe in an arc over the ${name} slider scrolls the page and keeps the value`, async ({ page }) => {
@@ -232,7 +234,7 @@ for (const name of ['Chart Window', 'Update Interval']) {
   });
 
   test(`a finger sets the ${name} slider by dragging sideways and by a tap`, async ({ page }) => {
-    const sent = updateRequests(page);
+    const saves = watchSaves(page);
     const slider = await openSlider(page, name);
     const before = await valueOf(slider);
     await swipe(page, await center(thumb(slider)), 10, 200);
@@ -243,9 +245,9 @@ for (const name of ['Chart Window', 'Update Interval']) {
     await page.touchscreen.tap(x + 160, y);
     await expect.poll(() => valueOf(slider)).toBeGreaterThan(dragged);
     const tapped = await valueOf(slider);
+    await expect.poll(() => saves.answered.some((body) => body.includes(`"${tapped}"`))).toBe(true);
     await page.reload();
     await expect.poll(() => valueOf(slider)).toBe(tapped);
-    expect(sent.length).toBeGreaterThan(0);
   });
 }
 
