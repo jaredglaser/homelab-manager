@@ -115,9 +115,14 @@ function nextStep(summary: ImageUpdateSummary | null, digest: string | null): st
     if (digest !== null) return 'The check can\'t compare versions for a digest pin.';
     return `${summary === null ? 'The check hasn\'t compared versions yet.' : 'The check couldn\'t compare versions for this tag.'} "Update images" pulls the newest build either way.`;
   }
-  if (summary.updateAvailable && digest !== null) return 'To get it, change the image in your compose file and deploy.';
-  if (summary.updateAvailable) return 'To get it, press "Update images" on the stack page.';
-  if (newerVersionOutsideTag(summary) !== null) return 'To get it, change the tag in your compose file and deploy.';
+  if (summary.updateAvailable) {
+    const toUpdate = summary.latestMatchingTag ? `To update to ${summary.latestMatchingTag}` : 'To update';
+    return digest !== null
+      ? `${toUpdate}, change the image in your compose file and deploy.`
+      : `${toUpdate}, press "Update images" on the stack page.`;
+  }
+  const newerVersion = newerVersionOutsideTag(summary);
+  if (newerVersion !== null) return `To update to ${newerVersion}, change the image tag in your compose file and deploy.`;
   return newerVersionsUnknown(summary) ? 'Newer versions could not be checked.' : null;
 }
 

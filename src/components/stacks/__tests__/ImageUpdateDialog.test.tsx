@@ -251,7 +251,7 @@ describe('ImageUpdateDialog', () => {
   it('says to change the image when a digest in the image name keeps Update images from moving it', async () => {
     const image = 'example-org/mock-app:2@sha256:0123456789abcdef';
     renderDialog({ container: { ...container, image }, summary: { ...summary, image } });
-    expect(await screen.findByText('To get it, change the image in your compose file and deploy.')).toBeDefined();
+    expect(await screen.findByText('To update to 2.9.4, change the image in your compose file and deploy.')).toBeDefined();
   });
 
   it('does not say that a finished check has yet to compare versions', async () => {
@@ -344,7 +344,7 @@ describe('ImageUpdateDialog', () => {
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
     expect(footer?.textContent ?? '').toContain(
-      'To get it, press "Update images" on the stack page.',
+      'To update to 2.9.4, press "Update images" on the stack page.',
     );
   });
 
@@ -354,7 +354,7 @@ describe('ImageUpdateDialog', () => {
     expect(screen.getByText('Newer version: 3.0.0')).toBeDefined();
     expect(screen.queryByText('Up to date')).toBeNull();
     expect(document.querySelector('[data-slot="dialog-footer"]')?.textContent ?? '').toContain(
-      'To get it, change the tag in your compose file and deploy.',
+      'To update to 3.0.0, change the image tag in your compose file and deploy.',
     );
   });
 
@@ -399,7 +399,7 @@ describe('ImageUpdateDialog', () => {
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
     expect(screen.getByText('Up to date')).toBeDefined();
-    expect(footer?.textContent).not.toContain('To get it');
+    expect(footer?.textContent).not.toContain('To update');
   });
 
   it('shows the changelog error as a plain sentence', async () => {
@@ -453,6 +453,7 @@ describe('ImageUpdateDialog', () => {
       summary: { ...summary, image: 'example-org/mock-app:latest', currentTag: 'latest', latestMatchingTag: null, updateAvailable: true },
     });
     expect(await screen.findByText('Update available')).toBeDefined();
+    expect(screen.getByText('To update, press "Update images" on the stack page.')).toBeDefined();
   });
 
   it('shows Check failed when the summary carries an error', async () => {
