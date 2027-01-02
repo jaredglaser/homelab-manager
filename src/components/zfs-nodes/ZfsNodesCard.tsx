@@ -177,7 +177,7 @@ function RemoveNodeDialog({ node, error, removing, removed, onConfirm, onClose }
 export default function ZfsNodesCard() {
   const queryClient = useQueryClient()
   const { showToast } = useToast()
-  const { data, isLoading, isError } = useZfsNodes()
+  const { data, isLoading, isError, dataUpdatedAt } = useZfsNodes()
   const nodes = data ?? []
   const formatNotice = useZfsNodeNoticeFormatter('hosts-row')
   const [adding, setAdding] = useState(false)
@@ -256,6 +256,8 @@ export default function ZfsNodesCard() {
       </div>
       <AddZfsNodeDialog
         open={adding || confirming !== null}
+        nodes={nodes}
+        nodesUpdatedAt={dataUpdatedAt}
         resumeNode={confirming}
         onChanged={refresh}
         onClose={() => {

@@ -310,6 +310,67 @@ describe('ZfsNodesCard', () => {
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: label }).disabled).toBe(true))
   })
 
+  async function openConfirmStep() {
+    const view = await renderCard()
+    const user = setupUser()
+    await user.click(await screen.findByText('Add ZFS node'))
+    await user.type(screen.getByLabelText('Name'), 'pve1')
+    await user.type(screen.getByLabelText('Address'), 'pve1.lan')
+    await user.click(screen.getByText('Next'))
+    await user.click(await screen.findByText('I ran it, connect'))
+    await screen.findByText('Confirm')
+    return { ...view, user }
+  }
+
+  async function failFirstCheck() {
+    const view = await openConfirmStep()
+    await view.user.click(screen.getByText('Confirm'))
+    return view
+  }
+
+  it('says the node is connected once the worker reads it after a failed first check, and keeps saying so', async () => {
+    confirmResult = { ok: false, failure: 'timeout', fingerprint: null }
+    nodes = [makeNode({ state: 'timeout', lastSuccessAt: null })]
+    const { poll, user } = await failFirstCheck()
+    await screen.findByTestId('zfs-node-verify-failure')
+    await poll()
+    expect(screen.getByTestId('zfs-node-verify-failure')).toBeDefined()
+
+    nodes = [makeNode({ state: 'ok' })]
+    await poll()
+    expect((await screen.findByTestId('zfs-node-connected')).textContent).toBe(connectedMessage('pve1', null))
+    expect(screen.queryByTestId('zfs-node-verify-failure')).toBeNull()
+
+    nodes = [makeNode({ state: 'unreachable' })]
+    await poll()
+    await screen.findByTestId('zfs-node-notice-pve1')
+    expect(screen.getByTestId('zfs-node-connected')).toBeDefined()
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByTestId('zfs-node-connected')).toBeNull())
+  })
+
+  it('says the node is connected once the worker reads it after the call for the first check broke off', async () => {
+    failing.add('confirmZfsNodeHostKey')
+    nodes = [makeNode({ state: 'pending', lastSuccessAt: null })]
+    const { poll } = await failFirstCheck()
+    expect((await screen.findByRole('alert')).textContent).toBe(CHECK_FAILED)
+
+    nodes = [makeNode({ state: 'ok' })]
+    await poll()
+    await screen.findByTestId('zfs-node-connected')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the warning of a failed first check while the list still holds a read from before it', async () => {
+    confirmResult = { ok: false, failure: 'timeout', fingerprint: null }
+    nodes = [makeNode({ state: 'ok' })]
+    const { user } = await openConfirmStep()
+    hanging.add('listZfsNodes')
+    await user.click(screen.getByText('Confirm'))
+    await screen.findByTestId('zfs-node-verify-failure')
+    expect(screen.queryByTestId('zfs-node-connected')).toBeNull()
+  })
+
   it('shows the command in a connect-step failure as code the user can copy', async () => {
     scanResult = { ok: false, failure: 'no_ed25519_key' }
     await renderCard()
