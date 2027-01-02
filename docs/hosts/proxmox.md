@@ -21,7 +21,7 @@ The token can now read everything in the cluster and change nothing.
 
 1. In Homelab Manager, open **Hosts** and press **Add cluster**.
 2. Enter the address of one of the nodes, the port `8006`, the token ID `root@pam!homelab-manager` and the secret.
-3. Press **Test connection**. If it fails, the message says what to check.
+3. Press **Test connection**. If it fails, the message says what to check. If Proxmox rejects the token although the ID and the secret are right, the token still needs the role **PVEAuditor**, as described [above](#1-create-a-token-in-proxmox).
 
    <img src="../images/hosts/proxmox-connect.png" width="400" alt="The form in Homelab Manager after a successful test of the connection">
 4. Press **Save**. The **Proxmox** page shows your cluster after a few seconds.
@@ -42,4 +42,4 @@ Press **Edit** (the pencil) to change it. The app never shows the saved secret. 
 
 ## Use another Proxmox user
 
-The token can belong to another user than `root@pam`, such as `monitor@pve`. Choose that user when you create the token, and give both the user and the token the role **PVEAuditor** on the path `/`. In Homelab Manager, the token ID is then `monitor@pve!homelab-manager`.
+The token can belong to another user than `root@pam`, such as `monitor@pve`. Choose that user when you create the token, and give both the user and the token the role **PVEAuditor** on the path `/`. For the user, choose **User Permission** instead of **API Token Permission**. In Homelab Manager, the token ID is then `monitor@pve!homelab-manager`.

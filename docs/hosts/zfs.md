@@ -3,14 +3,14 @@
 Homelab Manager reads your pools over SSH, as a user that can't change anything. The machine needs OpenZFS 2.3 or 2.4, which is part of Proxmox VE 9. `zfs version` shows what it has. You need the admin role in Homelab Manager and root on the machine.
 
 1. In Homelab Manager, open **Hosts** and press **Add ZFS node**.
-2. Enter a name, the machine's address and its SSH port. **Worker address** is optional: with the address of the machine that Homelab Manager runs on, the app's key works only from there.
-3. The dialog shows a setup script. Open a root shell on the machine, such as **Shell** in Proxmox, paste the script and press Enter.
+2. Enter a name, the machine's address and its SSH port. **Worker address** is optional: with the address of the machine that Homelab Manager runs on, the app's key works only from there. Then press **Next**.
+3. The dialog now shows a setup script. Open a root shell on the machine, such as **Shell** in Proxmox, paste the script and press Enter.
 4. Back in the dialog, press **I ran it, connect**.
 5. Compare the fingerprint in the dialog with the last line that the script printed. If they are the same, press **Confirm**.
 
    <img src="../images/hosts/zfs-fingerprint.png" width="500" alt="The fingerprint of the machine in the last step of Add ZFS node">
 
-The dialog lists the pools it found. Their stats are on the **ZFS** page after a few seconds.
+The dialog lists the pools it found. Press **Done**. Their stats are on the **ZFS** page after a few seconds.
 
 If the script stops, its message says what to fix. Then run it again.
 
