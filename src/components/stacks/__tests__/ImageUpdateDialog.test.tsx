@@ -272,14 +272,33 @@ describe('ImageUpdateDialog', () => {
     expect(screen.getByText('Current: 2.9.4')).toBeDefined();
   });
 
-  it('shows the Version-unknown badge with the plain-language tooltip when the version was guessed', async () => {
+  it('explains on a tap why the version is unknown, when it was guessed from the tag', async () => {
     renderDialog({ summary: { ...summary, versionSource: 'tag', currentVersion: null } });
     await screen.findByText('v2.9.4');
-    expect(screen.getByText('Version unknown')).toBeDefined();
     expect(screen.queryByText(/Current:/)).toBeNull();
-    const trigger = screen.getByLabelText('Why the version is unknown');
-    fireEvent.focus(trigger);
-    expect(await screen.findByText(/This image doesn't say which version it is/)).toBeDefined();
+    fireEvent.click(screen.getByText('Version unknown'));
+    expect(await screen.findByText(/^This image doesn't say which version it is. The check guessed from the tag name/)).toBeDefined();
+  });
+
+  it.each(['example-org/mock-app:latest', 'example-org/mock-app@sha256:0123456789abcdef'])(
+    'says that %s names no version, without talking about a guess',
+    async (image) => {
+      const currentTag = image.endsWith(':latest') ? 'latest' : null;
+      renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag, updateAvailable: null, currentVersion: null } });
+      fireEvent.click(await screen.findByText('Version unknown'));
+      expect(await screen.findByText("This image doesn't say which version it is.")).toBeDefined();
+    },
+  );
+
+  it.each([
+    { name: 'the image declares one', own: { ...summary, currentVersion: '1.31.11' } },
+    { name: 'the check failed', own: { ...summary, error: 'registry down' } },
+    { name: 'the image did not come from a registry', own: { ...summary, notFromRegistry: true as const } },
+    { name: 'no check has run', own: null },
+  ])('does not call the version unknown when $name', async ({ own }) => {
+    renderDialog({ container: { ...container, image: 'example-org/mock-app:latest' }, summary: own && { ...own, currentTag: 'latest', updateAvailable: null } });
+    await screen.findByText('v3.0.0');
+    expect(screen.queryByText('Version unknown')).toBeNull();
   });
 
   it('says the check failed to compare versions instead of inviting an update', async () => {

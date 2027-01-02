@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogBody, DialogFooter } from '@/components/ui/dialog';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import Markdown from '@/components/shared/Markdown';
@@ -81,27 +81,35 @@ function WrappingBadge({ className, ...props }: ComponentProps<typeof Badge>) {
 
 function ImageBadges({ summary, tag, digest }: Readonly<{ summary: ImageUpdateSummary | null; tag: string | null; digest: string | null }>) {
   const state = stateBadge(summary, tag, digest);
-  const currentVersion = summary?.versionSource !== 'tag' ? summary?.currentVersion : null;
+  const guessedFromTag = summary?.versionSource === 'tag';
+  const currentVersion = guessedFromTag ? null : summary?.currentVersion;
+  const wasCompared = summary !== null && !summary.error && !summary.notFromRegistry;
+  const declaresNoVersion = wasCompared && !currentVersion;
   return (
     <div className="flex flex-wrap gap-1.5">
       {(tag !== null || digest === null) && <WrappingBadge>{tag ?? 'latest'}</WrappingBadge>}
       {digest !== null && <WrappingBadge>{digest.slice(0, SHORT_DIGEST_LENGTH)}</WrappingBadge>}
       {currentVersion && !tagNamesVersion(tag, currentVersion) && <WrappingBadge>Current: {currentVersion}</WrappingBadge>}
-      {summary?.versionSource === 'tag' && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger
-              render={<WrappingBadge tabIndex={0} aria-label="Why the version is unknown" className="cursor-help" />}
-            >
-              Version unknown
-              <CircleHelp />
-            </TooltipTrigger>
-            <TooltipContent className="max-w-xs text-xs">
-              This image doesn't say which version it is. The check guessed from the tag name, so it may show an update you
-              already have. Nothing is broken. Pinning a full version tag, like 2.11.7, makes this exact.
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+      {(guessedFromTag || declaresNoVersion) && (
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            nativeButton={false}
+            render={<WrappingBadge aria-label="Why the version is unknown" className="cursor-help" />}
+          >
+            Version unknown
+            <CircleHelp />
+          </PopoverTrigger>
+          <PopoverContent className="max-w-xs text-xs">
+            This image doesn't say which version it is.
+            {guessedFromTag && (
+              <>
+                {' '}The check guessed from the tag name, so it may show an update you already have. Nothing is broken.
+                Pinning a full version tag, like 2.11.7, makes this exact.
+              </>
+            )}
+          </PopoverContent>
+        </Popover>
       )}
       {!summary?.notFromRegistry && <WrappingBadge className={TONE_CLASS[state.tone]}>{state.label}</WrappingBadge>}
     </div>
