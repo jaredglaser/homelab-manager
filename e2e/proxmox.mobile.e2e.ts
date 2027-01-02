@@ -23,7 +23,7 @@ async function openWithManyGuests(page: Page, width: number, height: number, unr
     const { __mockMux } = window as unknown as { __mockMux: { emit: (topic: string, kind: string, payload: unknown) => void } };
     __mockMux.emit('stats:proxmox', 'data', payload);
   }, guests);
-  await expect(page.getByText(LAST_GUEST)).toBeAttached();
+  await expect(page.getByText(LAST_GUEST, { exact: true })).toBeAttached();
   if (unreachable) await expect(page.getByRole('alert').filter({ hasText: "Can't reach" })).toBeAttached();
 }
 
