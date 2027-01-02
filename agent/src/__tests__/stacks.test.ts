@@ -879,9 +879,9 @@ describe("a variable named like one of the agent's own", () => {
   const control = { stack: 'plex', scope: 'stack' };
 
   test.each<[string, number, (spawn: SpawnFn) => Promise<Response>]>([
-    ['deploy', 5, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
-    ['deploy with force recreate', 7, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
-    ['update', 5, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy', 6, (spawn) => handleStackDeploy(post(files), TEST_STACKS_DIR, spawn)],
+    ['deploy with force recreate', 8, (spawn) => handleStackDeploy(post({ ...files, forceRecreate: true }), TEST_STACKS_DIR, spawn)],
+    ['update', 6, (spawn) => handleStackUpdate(post(files), TEST_STACKS_DIR, spawn)],
     ['teardown', 1, (spawn) => handleStackTeardown(post({ stack: 'plex' }), TEST_STACKS_DIR, spawn)],
     ['restart', 1, (spawn) => handleStackRestart(post(control), TEST_STACKS_DIR, spawn)],
     ['start', 2, (spawn) => handleStackStart(post(control), TEST_STACKS_DIR, spawn)],
@@ -914,7 +914,7 @@ describe("a variable named like one of the agent's own", () => {
     const response = await handleStackDeploy(post(files), TEST_STACKS_DIR, spawn as unknown as SpawnFn);
 
     expect(response.status).toBe(200);
-    expect(seen).toEqual([['config', false], ['inspect', false], ['pull', false], ['inspect', false], ['config', false], ['pull', false], ['up', false], ['ps', false]]);
+    expect(seen).toEqual([['config', false], ['inspect', false], ['pull', false], ['inspect', false], ['config', false], ['pull', false], ['ps', false], ['up', false], ['ps', false]]);
   });
 });
 

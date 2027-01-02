@@ -56,6 +56,8 @@ class Run implements LiveDeploy {
     } else if (event === 'line') {
       addLine(this.lines, sanitizeComposeLine(data.text).trim());
       if (this.progress) return;
+    } else if (event === 'cancel') {
+      return;
     } else {
       this.progress = { frame: data, receivedAt: Date.now() };
     }

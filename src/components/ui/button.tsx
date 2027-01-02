@@ -48,15 +48,17 @@ type ButtonProps = ComponentProps<typeof ButtonPrimitive> &
     tooltip?: ReactNode;
     /** With `requires`: replaces the role's reason, for a control whose reason names what it guards. */
     deniedReason?: string;
+    /** With `requires`: disables the button for every role and says why. A role that may not use the button sees its role reason instead. */
+    disabledReason?: string;
   };
 
 type RoleGatedButtonProps = Omit<ButtonProps, 'requires' | 'allowWhileBusy'> & { requires: RoleRequirement };
 
-function Button({ requires, tooltip, deniedReason, allowWhileBusy = false, disabled, ...props }: ButtonProps) {
+function Button({ requires, tooltip, deniedReason, disabledReason, allowWhileBusy = false, disabled, ...props }: ButtonProps) {
   const busy = useModalBusy();
   const blocked = disabled || (busy && !allowWhileBusy);
   if (requires !== undefined) {
-    return <RoleGatedButton requires={requires} tooltip={tooltip} deniedReason={deniedReason} disabled={blocked} {...props} />;
+    return <RoleGatedButton requires={requires} tooltip={tooltip} deniedReason={deniedReason} disabledReason={disabledReason} disabled={blocked} {...props} />;
   }
   const { className, variant, size, ...rest } = props;
   return (
@@ -73,6 +75,7 @@ function RoleGatedButton({
   requires,
   tooltip,
   deniedReason,
+  disabledReason,
   className,
   variant,
   size,
@@ -85,7 +88,7 @@ function RoleGatedButton({
 }: RoleGatedButtonProps) {
   const access = useRoleAccess(requires);
   const roleBlocked = access.kind !== 'allowed';
-  const reason = access.kind === 'denied' ? (deniedReason ?? access.reason) : null;
+  const reason = access.kind === 'denied' ? (deniedReason ?? access.reason) : (disabledReason ?? null);
   const content = reason ?? tooltip;
   const reasonId = useId();
   const [hoverOrFocusOpen, setHoverOrFocusOpen] = useState(false);
@@ -113,8 +116,8 @@ function RoleGatedButton({
       ref={setRefs}
       data-slot="button"
       className={cn(buttonVariants({ variant, size }), className)}
-      disabled={disabled || roleBlocked}
-      focusableWhenDisabled={roleBlocked}
+      disabled={disabled || roleBlocked || reason !== null}
+      focusableWhenDisabled={roleBlocked || reason !== null}
       aria-describedby={[reason ? reasonId : null, describedBy].filter(Boolean).join(' ') || undefined}
       onPointerUp={(event) => {
         // Base UI opens a tooltip only for a mouse hover or a keyboard focus, so a touch tap would never show why.

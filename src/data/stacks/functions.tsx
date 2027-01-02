@@ -20,6 +20,7 @@ import {
   createStackSchema,
   resumeDeploySchema,
   rejectDeploySchema,
+  cancelDeploySchema,
   controlStackSchema,
   resolveDriftSchema,
   getImageUpdateInfoSchema,
@@ -81,6 +82,15 @@ export const rejectDeploy = createServerFn({ method: 'POST' })
   .handler(async ({ data }): Promise<{ deployId: number }> => {
     const { rejectPendingDeploy } = await import('@/lib/stacks/stack-service');
     return rejectPendingDeploy(data.deployId);
+  });
+
+/** Stops a running deploy, or drops a push that waits for another deploy. */
+export const cancelDeploy = createServerFn({ method: 'POST' })
+  .middleware([authMiddleware, roleMiddleware('admin', 'operator')])
+  .validator(cancelDeploySchema)
+  .handler(async ({ data }): Promise<{ deployId: number }> => {
+    const { cancelStackDeploy } = await import('@/lib/stacks/stack-service');
+    return await cancelStackDeploy(data.deployId);
   });
 
 /**

@@ -1,6 +1,7 @@
 // Re-export canonical types from deploy layer to avoid duplication (Issue 12)
 export type { DeployAction, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
 import type { DeployAction, DeployStatus, DeployTrigger } from '@/lib/deploy/types';
+import type { CancelState } from '@/lib/deploy/running-deploys';
 import type { ContainerPort, ContainerMount } from '@/types/docker-inventory';
 
 // Issue 15: use underscores consistently (in_sync, not in-sync)
@@ -108,6 +109,8 @@ export interface StackDeployRecord {
   forceRecreate: boolean;
   logs: string | null;
   createdAt: string;
+  /** Only on a running deploy that its agent can cancel. */
+  cancelState?: CancelState;
 }
 
 /** Request to trigger a deploy from the UI; reuses canonical DeployAction. */

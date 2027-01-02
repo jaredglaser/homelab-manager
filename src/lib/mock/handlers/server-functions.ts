@@ -81,6 +81,7 @@ const registry: Record<string, ServerFnMock> = {
   triggerDeploy: fn(stacksFns.triggerDeploy),
   resumeDeploy: fn(stacksFns.resumeDeploy),
   rejectDeploy: fn(stacksFns.rejectDeploy),
+  cancelDeploy: fn(stacksFns.cancelDeploy),
   scanDrift: fn(stacksFns.scanDrift),
   resolveDrift: fn(stacksFns.resolveDrift),
   getDeployHistory: fn(stacksFns.getDeployHistory),
