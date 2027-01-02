@@ -8,6 +8,8 @@ Homelab Manager reads your pools over SSH, as a user that can't change anything.
 4. Back in the dialog, press **I ran it, connect**.
 5. Compare the fingerprint in the dialog with the last line that the script printed. If they are the same, press **Confirm**.
 
+   <img src="../images/hosts/zfs-fingerprint.png" width="500" alt="The fingerprint of the machine in the last step of Add ZFS node">
+
 The dialog lists the pools it found. Their stats are on the **ZFS** page after a few seconds.
 
 If the script stops, its message says what to fix. Then run it again.
