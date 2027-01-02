@@ -143,6 +143,20 @@ describe('StatsPollService', () => {
     expect(errorSpy).toHaveBeenCalled();
   });
 
+  it('sends one empty frame after an outage when there are no new rows, so that open pages drop the error', async () => {
+    loadRows.mockRejectedValue(new Error('db down'));
+    const received: unknown[] = [];
+    service.subscribe('zfs', (rows) => { received.push(rows); }, () => { received.push('error'); });
+    const tick = intervals.scheduled[0].fn;
+    for (let i = 0; i < 3; i++) await ticksUntilNextPoll(tick, loadRows);
+
+    loadRows.mockResolvedValue([]);
+    await ticksUntilNextPoll(tick, loadRows);
+    await ticksUntilNextPoll(tick, loadRows);
+
+    expect(received).toEqual(['error', []]);
+  });
+
   it('skips ticks with doubling backoff after failures and resets on success', async () => {
     loadRows
       .mockRejectedValueOnce(new Error('db down'))

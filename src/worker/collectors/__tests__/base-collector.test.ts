@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { BaseCollector } from '../base-collector';
 import { mockSetTimeout } from '@/lib/test/mock-timers';
 
@@ -43,6 +43,10 @@ class TestCollector extends BaseCollector {
     this.dbDebugLog(message);
   }
 
+  testUseDatabase<T>(work: () => Promise<T>) {
+    return this.useDatabase(work);
+  }
+
   testResetBackoff() {
     this.resetBackoff();
   }
@@ -53,6 +57,53 @@ class TestCollector extends BaseCollector {
 }
 
 describe('BaseCollector', () => {
+  describe('database calls', () => {
+    const away = () => Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+    const refused = () => Promise.reject(Object.assign(new Error('no such table'), { code: '42P01' }));
+    const failure = (work: Promise<unknown>) => work.then(() => 'no error', (err: unknown) => (err as Error).message);
+    let info: ReturnType<typeof spyOn<Console, 'info'>>;
+
+    beforeEach(() => {
+      info = spyOn(console, 'info').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+      info.mockRestore();
+    });
+
+    it('logs one line per outage and one when the database answers again', async () => {
+      const collector = new TestCollector(undefined, undefined);
+
+      const lost = '[TestCollector] The database does not answer, so new data is lost until it is back: connect ECONNREFUSED';
+      for (const back of [() => Promise.resolve('rows'), refused]) {
+        for (let i = 0; i < 3; i++) expect(await failure(collector.testUseDatabase(away))).toBe('connect ECONNREFUSED');
+        await failure(collector.testUseDatabase(back));
+        await failure(collector.testUseDatabase(back));
+      }
+
+      expect((console.error as ReturnType<typeof mock>).mock.calls).toEqual([[lost], [lost]]);
+      expect(info.mock.calls).toEqual([['[TestCollector] The database answers again'], ['[TestCollector] The database answers again']]);
+    });
+
+    it('goes on after a cycle that ended because the database is away, without another log line', async () => {
+      const timers = mockSetTimeout({ fireImmediately: true });
+      try {
+        const controller = new AbortController();
+        const collector = new TestCollector(undefined, undefined, controller);
+        let cycles = 0;
+        collector.collectFn = async () => {
+          if (++cycles === 4) controller.abort();
+          else await collector.testUseDatabase(away);
+        };
+        await collector.run();
+
+        expect(cycles).toBe(4);
+        expect((console.error as ReturnType<typeof mock>).mock.calls).toHaveLength(1);
+      } finally {
+        timers.restore();
+      }
+    });
+  });
+
   let db: ReturnType<typeof createMockDb>;
   let config: ReturnType<typeof createMockConfig>;
 

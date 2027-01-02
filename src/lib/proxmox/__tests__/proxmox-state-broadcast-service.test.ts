@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { connectPooledListener } from '@/lib/database/pg-listener';
+import { connectPooledListener, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { ProxmoxStateBroadcastService, type ProxmoxStateSnapshot } from '../proxmox-state-broadcast-service';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
@@ -42,7 +42,7 @@ describe('ProxmoxStateBroadcastService', () => {
     const fake = fakeListenerConnection();
     const queue: State[] = ['unreachable', 'collecting'];
     const service = new ProxmoxStateBroadcastService({
-      connect: () => Promise.resolve(fake.connection),
+      connect: fake.connect,
       loadSnapshot: () => Promise.resolve(snapshot(queue.shift() ?? 'collecting')),
     });
 
@@ -62,7 +62,7 @@ describe('ProxmoxStateBroadcastService', () => {
     const fake = fakeListenerConnection();
     let stored: ProxmoxStateSnapshot = { connections: [] };
     const service = new ProxmoxStateBroadcastService({
-      connect: () => Promise.resolve(fake.connection),
+      connect: fake.connect,
       loadSnapshot: () => Promise.resolve(stored),
     });
 
@@ -81,7 +81,7 @@ describe('ProxmoxStateBroadcastService', () => {
     const fake = fakeListenerConnection();
     let loads = 0;
     const service = new ProxmoxStateBroadcastService({
-      connect: () => Promise.resolve(fake.connection),
+      connect: fake.connect,
       loadSnapshot: () => {
         loads++;
         return Promise.resolve(snapshot('collecting'));
@@ -102,10 +102,10 @@ describe('ProxmoxStateBroadcastService', () => {
   it('reloads and fans out after it listens again, so a state written while the listener was down still arrives', async () => {
     const first = fakeListenerConnection();
     const second = fakeListenerConnection();
-    const connections = [first.connection, second.connection];
+    const connections = [first, second];
     let stored: State = 'collecting';
     const service = new ProxmoxStateBroadcastService({
-      connect: () => Promise.resolve(connections.shift()!),
+      connect: (handlers) => connections.shift()!.connect(handlers),
       loadSnapshot: () => Promise.resolve(snapshot(stored)),
     });
 
@@ -141,7 +141,7 @@ describe('proxmoxStateBroadcastService', () => {
     const pool = { connect: mock(() => Promise.resolve(client)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: (handlers: ListenerHandlers) => connectPooledListener(pool as never, handlers) }) },
     }));
     void mock.module('@/lib/database/repositories/proxmox-state-repository', () => ({
       PROXMOX_STATE_NOTIFY_CHANNEL: 'proxmox_state_change',

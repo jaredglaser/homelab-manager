@@ -64,12 +64,20 @@ export class LiveStateTracker {
     this.setIdle();
   }
 
+  /** Measures the 10 seconds of the current state again, for when what held it up is gone. */
+  readonly settleAgain = (): void => {
+    this.hold(this.state);
+  };
+
   private isLate(): boolean {
     return Date.now() - this.lastTick > LATE_TICK_MS;
   }
 
   private enter(next: LiveState): void {
-    if (next === this.state) return;
+    if (next !== this.state) this.hold(next);
+  }
+
+  private hold(next: LiveState): void {
     this.state = next;
     this.heldSeconds = 0;
     if (this.ticker !== null) clearInterval(this.ticker);
