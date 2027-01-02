@@ -350,7 +350,13 @@ describe('stacks.functions module', () => {
 
       await withUser(user, () => withStartContext(() => checkImageUpdates({ data: payload })));
 
-      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', 'nginx:1.27');
+      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', 'nginx:1.27', undefined);
+    });
+
+    it('passes on that the check runs before an update', async () => {
+      const { checkImageUpdates } = await import('../functions');
+      await withUser(SYNTHETIC_ADMIN, () => withStartContext(() => checkImageUpdates({ data: { stack: 'nginx', host: 'server1', beforeUpdate: true } })));
+      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', undefined, true);
     });
   });
 
