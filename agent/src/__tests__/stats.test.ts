@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, mock, beforeAll, spyOn }
 import { EventEmitter } from 'node:events';
 import type Dockerode from 'dockerode';
 import { handleStatsStream, computeMetrics, type StatsStreamOptions } from '../routes/stats';
-import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
+import { ZERO_TIMESTAMP, type BroadcasterEvent, type MinimalContainerInfo } from '../lib/docker-events-broadcaster';
 import { zAgentStatsEvent, type AgentStatsEvent } from '../types/protocol';
 import { parseDataFrames, readUntil } from '../lib/test/sse-test-utils';
 import { waitForCondition } from '../lib/test/wait-for-condition';
@@ -67,6 +67,11 @@ function makeStatsJson(overrides?: {
   return JSON.stringify(base);
 }
 
+/** The stats stream without Docker's container events, unless a test passes its own `subscribe`. */
+function openStatsStream(docker: unknown, request: Request, options: StatsStreamOptions = {}): Response {
+  return handleStatsStream(docker as Dockerode, request, { subscribe: () => Promise.resolve(() => {}), ...options });
+}
+
 /** Parse a flat AgentStatsEvent from SSE text. */
 function parseStatsEvent(text: string): AgentStatsEvent {
   const dataEvent = text.split('\n\n').filter(Boolean).find(e => e.includes('"containerId"'));
@@ -88,6 +93,11 @@ describe('computeMetrics (unit)', () => {
     const prevFrames = new Map();
     const result = computeMetrics('c1', 'test', 'img', stats, prevFrames);
     expect(result!.cpuPercent).toBe(0);
+  });
+
+  test('returns 0 CPU when the container restarted and counts its CPU time from zero again', () => {
+    const stats = JSON.parse(makeStatsJson({ cpuTotal: 500, preCpuTotal: 9000, systemCpu: 20000, preSystemCpu: 10000 })) as Record<string, unknown>;
+    expect(computeMetrics('c1', 'test', 'img', stats, new Map())!.cpuPercent).toBe(0);
   });
 
   test('computes memory usage and percent', () => {
@@ -191,7 +201,7 @@ describe('handleStatsStream', () => {
   test('returns SSE response with correct headers and 200 status', () => {
     const mockDocker = { listContainers: mock(() => Promise.resolve([])) };
     const request = new Request('http://localhost/stats/stream');
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('text/event-stream');
     expect(response.headers.get('Cache-Control')).toBe('no-cache');
@@ -216,7 +226,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -252,7 +262,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -285,7 +295,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -313,7 +323,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     const text = await readUntil(response, (s) => s.includes('event: error'));
     ac.abort();
@@ -339,7 +349,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => goodEmitter.listenerCount('data') > 0);
 
@@ -369,7 +379,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -398,7 +408,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    handleStatsStream(mockDocker as any, request);
+    openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -429,7 +439,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -455,7 +465,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -483,7 +493,7 @@ describe('handleStatsStream', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request);
+    const response = openStatsStream(mockDocker, request);
 
     await waitForCondition(() => statsEmitter.listenerCount('data') > 0);
 
@@ -525,7 +535,7 @@ describe('handleStatsStream: container refresh', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request, fastOptions);
+    const response = openStatsStream(mockDocker, request, fastOptions);
 
     await waitForCondition(() => emitter2.listenerCount('data') > 0);
 
@@ -561,7 +571,7 @@ describe('handleStatsStream: container refresh', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request, fastOptions);
+    const response = openStatsStream(mockDocker, request, fastOptions);
 
     await waitForCondition(() => emitter1.listenerCount('data') > 0);
 
@@ -591,7 +601,7 @@ describe('handleStatsStream: container refresh', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request, {
+    const response = openStatsStream(mockDocker, request, {
       ...fastOptions,
       maxConsecutiveFailures: 3,
     });
@@ -618,7 +628,7 @@ describe('handleStatsStream: container refresh', () => {
 
     const ac = new AbortController();
     const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-    const response = handleStatsStream(mockDocker as any, request, fastOptions);
+    const response = openStatsStream(mockDocker, request, fastOptions);
 
     const text = await readUntil(response, (s) => s.includes('refresh_failed'), 2000);
     ac.abort();
@@ -642,7 +652,7 @@ describe('handleStatsStream: container refresh', () => {
       const mockDocker = { listContainers: mock(() => Promise.resolve([])) };
       const ac = new AbortController();
       const request = new Request('http://localhost/stats/stream', { signal: ac.signal });
-      const response = handleStatsStream(mockDocker as any, request, fastOptions);
+      const response = openStatsStream(mockDocker, request, fastOptions);
 
       expect(ticks).toHaveLength(1);
       expect(ticks[0].ms).toBe(5000);
@@ -700,7 +710,7 @@ describe('handleStatsStream: broken container streams', () => {
       getContainer: () => ({ stats: openStats }),
     };
     const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
-    return { docker, response: handleStatsStream(docker as unknown as Dockerode, request) };
+    return { docker, response: openStatsStream(docker, request) };
   }
 
   function recordedStreams() {
@@ -784,7 +794,7 @@ describe('handleStatsStream: broken container streams', () => {
       }),
     };
     const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
-    handleStatsStream(docker as unknown as Dockerode, request);
+    openStatsStream(docker, request);
     for (let i = 0; i < 40; i++) await poll();
     opened[0].emit('data', Buffer.from(makeStatsJson() + '\n'));
 
@@ -814,5 +824,116 @@ describe('handleStatsStream: broken container streams', () => {
 
     const events = parseDataFrames(await readUntil(response, (text) => text.includes('12:00:04Z')));
     expect(events.map((event) => zAgentStatsEvent.parse(event).timestamp)).toEqual(['2026-03-29T12:00:01Z', '2026-03-29T12:00:04Z']);
+  });
+});
+
+describe('handleStatsStream: started containers', () => {
+  const web = { Id: 'web', Names: ['/web'], Image: 'web:1' };
+  const db = { Id: 'db', Names: ['/db'], Image: 'db:1' };
+  let abort: AbortController;
+
+  beforeEach(() => {
+    abort = new AbortController();
+  });
+
+  afterEach(() => abort.abort());
+
+  function upsert(container: typeof web, state: string): BroadcasterEvent {
+    return { op: 'upsert', container: { ...container, State: state } as MinimalContainerInfo };
+  }
+
+  /** The waits of the running agent, so within a test only a container event can lead to a refresh. */
+  async function startStream(running: typeof web[]) {
+    const host = { running };
+    const open = new Map<string, number>();
+    let send: (event: BroadcasterEvent) => void = () => {};
+    const unsubscribe = mock(() => {});
+    const listContainers = mock(() => Promise.resolve(host.running));
+    const openStats = mock((id: string) => {
+      open.set(id, (open.get(id) ?? 0) + 1);
+      const destroy = () => open.set(id, open.get(id)! - 1);
+      return Promise.resolve(Object.assign(new EventEmitter(), { destroy }));
+    });
+    const docker = { listContainers, getContainer: (id: string) => ({ stats: () => openStats(id) }) };
+    const request = new Request('http://localhost/stats/stream', { signal: abort.signal });
+    openStatsStream(docker, request, {
+      subscribe: (_docker, callback) => {
+        send = callback;
+        return Promise.resolve(unsubscribe);
+      },
+    });
+    await waitForCondition(() => openStats.mock.calls.length === running.length);
+    return { host, open, listContainers, openStats, unsubscribe, send: (event: BroadcasterEvent) => send(event) };
+  }
+
+  test('opens the stream of a container as soon as Docker reports its start', async () => {
+    const { host, openStats, send } = await startStream([web]);
+
+    host.running = [web, db];
+    send(upsert(db, 'running'));
+
+    await waitForCondition(() => openStats.mock.calls.length === 2);
+    expect(openStats.mock.calls).toEqual([['web'], ['db']]);
+  });
+
+  test('looks for containers that started while the event feed was away', async () => {
+    const { host, openStats, send } = await startStream([web]);
+
+    host.running = [web, db];
+    send({ op: 'init', containers: [] });
+
+    await waitForCondition(() => openStats.mock.calls.length === 2);
+  });
+
+  test('opens a stream again when the container started while a list without it was read', async () => {
+    const { host, open, openStats, listContainers, send } = await startStream([web]);
+    const listWithoutWeb = Promise.withResolvers<typeof web[]>();
+    listContainers.mockImplementationOnce(() => listWithoutWeb.promise);
+    send(upsert(db, 'running'));
+    await waitForCondition(() => listContainers.mock.calls.length === 2);
+
+    send(upsert(web, 'running'));
+    host.running = [web, db];
+    listWithoutWeb.resolve([db]);
+
+    await waitForCondition(() => openStats.mock.calls.length === 3);
+    expect(Object.fromEntries(open)).toEqual({ web: 1, db: 1 });
+  });
+
+  test('keeps one stream while a container restarts several times', async () => {
+    const { open, openStats, listContainers, send } = await startStream([web]);
+
+    for (let restart = 1; restart <= 5; restart++) {
+      send(upsert(web, 'exited'));
+      send(upsert(web, 'running'));
+      await waitForCondition(() => listContainers.mock.calls.length === 1 + restart);
+    }
+
+    expect(openStats).toHaveBeenCalledTimes(1);
+    expect(open.get('web')).toBe(1);
+  });
+
+  test('reads the list once more, not once per start, for starts that come while it is read', async () => {
+    const { listContainers, send } = await startStream([web]);
+    const slowList = Promise.withResolvers<typeof web[]>();
+    listContainers.mockImplementationOnce(() => slowList.promise);
+    send(upsert(db, 'running'));
+    await waitForCondition(() => listContainers.mock.calls.length === 2);
+
+    for (let i = 0; i < 20; i++) send(upsert(db, 'running'));
+    slowList.resolve([web, db]);
+    await waitForCondition(() => listContainers.mock.calls.length === 3);
+    send(upsert(db, 'running'));
+    await waitForCondition(() => listContainers.mock.calls.length > 3);
+
+    expect(listContainers).toHaveBeenCalledTimes(4);
+  });
+
+  test('stops listening to container events when the client disconnects', async () => {
+    const { unsubscribe } = await startStream([web]);
+
+    abort.abort();
+
+    await waitForCondition(() => unsubscribe.mock.calls.length === 1);
   });
 });

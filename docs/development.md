@@ -159,7 +159,7 @@ The containers of the stack don't run yet: `autoDeploy` is `false`, so the deplo
 ### Step 4: Verify Everything Works
 
 1. Open http://localhost:3000
-2. The **Docker** page should show running containers with live CPU/memory stats. The row of a new container can have an amber background for up to a minute. It means that no recent stats have arrived yet, because the agent looks for new containers once a minute
+2. The **Docker** page should show running containers with live CPU/memory stats. The row of a new container has an amber background for a few seconds, until its first stats arrive
 3. The **Stacks** menu in the top navigation, between **Docker** and **ZFS**, should list the `samples` stack
 
 If stats aren't flowing, go back to the project root and check the worker logs:

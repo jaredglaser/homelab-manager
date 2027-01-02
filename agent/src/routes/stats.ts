@@ -2,7 +2,7 @@ import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { z } from 'zod';
 import { createSseStream, type SseEmitter } from '../lib/sse-stream';
-import { ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
+import { subscribe as subscribeToContainerEvents, ZERO_TIMESTAMP } from '../lib/docker-events-broadcaster';
 import type { AgentStatsEvent } from '../types/protocol';
 
 const zPreviousCpuSample = z.object({ precpu_stats: z.object({ system_cpu_usage: z.number() }) });
@@ -16,6 +16,7 @@ export interface StatsStreamOptions {
   pollIntervalMs?: number;
   /** Close the stream after this many consecutive refresh failures (default: 10). */
   maxConsecutiveFailures?: number;
+  subscribe?: typeof subscribeToContainerEvents;
 }
 
 /** Tracked state from the previous stats frame for rate calculations. */
@@ -80,7 +81,8 @@ export function computeMetrics(
   if (stats.read === ZERO_TIMESTAMP) return null;
 
   // CPU (Docker CLI formula)
-  const cpuDelta = (stats.cpu_stats?.cpu_usage?.total_usage ?? 0) - (stats.precpu_stats?.cpu_usage?.total_usage ?? 0);
+  // A restarted container counts its CPU time from zero again, so its first sample can be lower than the one before.
+  const cpuDelta = Math.max(0, (stats.cpu_stats?.cpu_usage?.total_usage ?? 0) - (stats.precpu_stats?.cpu_usage?.total_usage ?? 0));
   const systemDelta = (stats.cpu_stats?.system_cpu_usage ?? 0) - (stats.precpu_stats?.system_cpu_usage ?? 0);
   const onlineCpus = stats.cpu_stats?.online_cpus ?? 1;
   const cpuPercent = systemDelta > 0 ? (cpuDelta / systemDelta) * onlineCpus * 100 : 0;
@@ -153,6 +155,10 @@ interface StreamContext {
   readonly pollIntervalMs: number;
   /** Wait before the next refresh while a container has no stream. */
   retryDelayMs: number;
+  /** A container may have started since the last container list was requested. */
+  containerStarted: boolean;
+  /** Ends the wait for the next poll early. */
+  wake?: () => void;
 }
 
 interface ContainerStream {
@@ -335,6 +341,16 @@ async function tryRefreshContainers(
   }
 }
 
+function waitForNextPoll(ctx: StreamContext): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ctx.pollIntervalMs);
+    ctx.wake = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+}
+
 /** Run the poll-and-refresh loop, emitting SSE events for container stats. */
 async function runStatsLoop(
   ctx: StreamContext,
@@ -351,14 +367,18 @@ async function runStatsLoop(
   reconcileContainers(ctx, docker, containers, prevFrames);
 
   while (!ctx.stopped) {
-    await new Promise((resolve) => setTimeout(resolve, ctx.pollIntervalMs));
+    if (!ctx.containerStarted) await waitForNextPoll(ctx);
     if (ctx.stopped) break;
+
+    const { containerStarted } = ctx;
+    ctx.containerStarted = false;
 
     const streamsBroken = containers.some(c => !ctx.containerStreams.has(c.Id));
     const now = Date.now();
-    if (now - lastRefresh < (streamsBroken ? ctx.retryDelayMs : refreshIntervalMs)) continue;
+    const retryDue = streamsBroken && now - lastRefresh >= ctx.retryDelayMs;
+    if (!containerStarted && !retryDue && now - lastRefresh < refreshIntervalMs) continue;
     lastRefresh = now;
-    if (streamsBroken) ctx.retryDelayMs = Math.min(ctx.retryDelayMs * 2, refreshIntervalMs);
+    if (retryDue) ctx.retryDelayMs = Math.min(ctx.retryDelayMs * 2, refreshIntervalMs);
 
     const result = await tryRefreshContainers(ctx, docker, consecutiveFailures, maxConsecutiveFailures, prevFrames);
     if (!result) {
@@ -381,10 +401,11 @@ async function runStatsLoop(
  * Opens a `stats({ stream: true })` connection per running container and forwards
  * NDJSON frames as SSE `data` events. A background poll loop refreshes the container
  * list every `refreshIntervalMs` (checked every `pollIntervalMs`), opening streams for
- * new containers and destroying stale ones. A stream that breaks, as all of them do when
- * the socket proxy restarts, brings the refresh forward to the next poll. While streams
- * stay broken, the wait between refreshes doubles up to `refreshIntervalMs`. It starts over
- * when a stream breaks that had sent stats.
+ * new containers and destroying stale ones. Docker's event for a started container brings
+ * the refresh forward to right away. A stream that breaks, as all of them do when the socket
+ * proxy restarts, brings it forward to the next poll. While streams stay broken, the wait
+ * between refreshes doubles up to `refreshIntervalMs`. It starts over when a stream breaks
+ * that had sent stats.
  *
  * SSE event types emitted:
  * - `data` (default): `{ containerId, containerName, image, cpuPercent, memoryUsage, ... }`, pre-computed metrics
@@ -411,6 +432,7 @@ export function handleStatsStream(
   const refreshIntervalMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const maxConsecutiveFailures = options.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_FAILURES;
+  const subscribe = options.subscribe ?? subscribeToContainerEvents;
 
   return createSseStream(request, {
     onStart: (emit) => {
@@ -420,7 +442,16 @@ export function handleStatsStream(
         containerStreams: new Map(),
         pollIntervalMs,
         retryDelayMs: pollIntervalMs,
+        containerStarted: false,
       };
+
+      // `init` comes again after the event feed reconnects, which is the only sign of a start it missed.
+      // A container that already has a stream counts too: a list read while it was stopped may be about to end that stream.
+      const subscription = subscribe(docker, (event) => {
+        if (event.op === 'destroy' || (event.op === 'upsert' && event.container.State !== 'running')) return;
+        ctx.containerStarted = true;
+        ctx.wake?.();
+      });
 
       // Not awaited: the cleanup below has to be registered before the poll
       // loop blocks, or a teardown mid-loop would never stop it.
@@ -434,6 +465,7 @@ export function handleStatsStream(
       return () => {
         ctx.stopped = true;
         destroyAllStreams(ctx);
+        void subscription.then((unsubscribe) => unsubscribe());
       };
     },
   });
