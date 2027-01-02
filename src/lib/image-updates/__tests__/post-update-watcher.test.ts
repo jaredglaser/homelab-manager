@@ -49,10 +49,10 @@ function upsert(state: string): string {
 function setup() {
   const connections: FakeListenerConnection[] = [];
   const inventory = new DockerInventoryBroadcastService({
-    connect: () => {
+    connect: (handlers) => {
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     },
     loadSnapshot: () => Promise.resolve([]),
   });

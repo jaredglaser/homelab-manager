@@ -4,7 +4,7 @@ import {
 } from '@/lib/database/repositories/host-repository';
 import {
   listenWithReconnect,
-  type ListenerConnection,
+  type ConnectListener,
   type PgListener,
 } from '@/lib/database/pg-listener';
 import { connectServerListener } from '@/lib/database/snapshot-broadcaster';
@@ -19,8 +19,8 @@ export type HostChangeHandler = (payload: HostChangePayload | null) => void | Pr
  * changes (and dropped notifies) are tolerated.
  *
  * After every reconnect it dispatches a null payload so the worker runs a full reconcile and
- * catches up on changes made while the connection was down. A failed reconcile after a reconnect
- * is retried with backoff, and a failed one after a notify is logged.
+ * catches up on changes made while the connection was down. A failed reconcile is retried with
+ * backoff until it works.
  *
  * Implements AsyncDisposable for use with `await using` / AsyncDisposableStack.
  */
@@ -33,7 +33,7 @@ export class HostsListener implements AsyncDisposable {
     private readonly onChange: HostChangeHandler,
     private readonly signal: AbortSignal,
     private readonly channel: string = HOSTS_NOTIFY_CHANNEL,
-    private readonly connect: () => Promise<ListenerConnection> = connectServerListener,
+    private readonly connect: ConnectListener = connectServerListener,
   ) {}
 
   /**
@@ -50,7 +50,8 @@ export class HostsListener implements AsyncDisposable {
       connect: this.connect,
       onNotification: (_channel, payload) => {
         this.dispatch(payload ?? null).catch((err: unknown) => {
-          console.error('[HostsListener] onChange failed:', err instanceof Error ? err.message : err);
+          console.error('[HostsListener] onChange failed, trying again:', err instanceof Error ? err.message : err);
+          this.requestResync();
         });
       },
       onListening: async () => {
@@ -65,6 +66,20 @@ export class HostsListener implements AsyncDisposable {
     await this.listener.firstListen.catch((err: unknown) => {
       if (!this.controller.signal.aborted) throw err;
     });
+  }
+
+  /** Like `start`, and then runs `onChange` once. When that fails, it is retried until it works. */
+  async startAndReconcile(): Promise<void> {
+    await this.start();
+    await this.dispatch(null).catch((err: unknown) => {
+      console.error(`[HostsListener] The first run for ${this.channel} failed, trying again:`, err instanceof Error ? err.message : err);
+      this.requestResync();
+    });
+  }
+
+  /** Runs `onChange` with a null payload now, and retries it with backoff until it works. */
+  requestResync(): void {
+    this.listener?.requestResync();
   }
 
   private async dispatch(rawPayload: string | null): Promise<void> {

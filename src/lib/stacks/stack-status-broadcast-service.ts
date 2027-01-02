@@ -6,7 +6,7 @@ import type {
   DockerContainerEventUpsertRow,
 } from '@/lib/database/repositories/docker-container-event-repository';
 import { notifyPayloadToInventory, rowToInventory } from '@/lib/docker/docker-inventory-broadcast-service';
-import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ConnectListener, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 
 /** Discriminated union for events sent to WebSocket subscribers. */
@@ -19,7 +19,7 @@ export type StackBroadcastEvent =
 type StackBroadcastCallback = (event: StackBroadcastEvent) => void;
 
 export interface StackStatusBroadcastServiceDeps {
-  connect?: () => Promise<ListenerConnection>;
+  connect?: ConnectListener;
   loadSnapshot?: () => Promise<DockerInventorySnapshotContainer[]>;
 }
 
@@ -103,7 +103,7 @@ export class StackStatusBroadcastService {
   /** In-memory map from 'host/stack' → per-container inventory for that stack. */
   private readonly stackContainers = new Map<string, Map<string, DockerInventorySnapshotContainer>>();
 
-  private readonly connect: () => Promise<ListenerConnection>;
+  private readonly connect: ConnectListener;
   private readonly loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]>;
 
   constructor(deps: StackStatusBroadcastServiceDeps = {}) {
