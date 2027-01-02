@@ -10,7 +10,7 @@ const read = (path: string) => readFileSync(join(root, path), 'utf-8');
 
 test('the guide downloads the compose file of the released version, which release-please updates', () => {
   const version = read('version.txt').trim();
-  const marked = read('self-hosting/README.md')
+  const marked = read('docs/install.md')
     .split('<!-- x-release-please-start-version -->')
     .slice(1)
     .map((part) => part.split('<!-- x-release-please-end -->')[0]);

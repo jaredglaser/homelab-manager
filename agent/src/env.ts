@@ -2,20 +2,20 @@ import { optional, readEnv, text, textOrEmpty, type EnvSpec } from './lib/env';
 
 const operator = { setBy: 'operator' } as const;
 
-/** Every variable the agent reads. The table under Agent Environment in self-hosting/README.md is generated from this: run `bun run env:example` in the repo root. */
+/** Every variable the agent reads. The agent table in docs/environment-variables.md is generated from this: run `bun run env:example` in the repo root. */
 export const agentEnvSpecs = {
   AGENT_HOST_NAME: {
     ...operator,
     parse: (raw: string | undefined) => raw?.trim(),
     example: 'my-docker-host',
     description:
-      "**Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset.",
+      "**Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. The agent refuses requests that are meant for another host, and doesn't start without this name.",
   },
   AGENT_TRUSTED_PUBKEY: {
     ...operator,
     ...optional,
     example: '{"kty":"OKP",...}',
-    description: "The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`.",
+    description: "Homelab Manager's public key, which the agent uses to check every request. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`.",
   },
   AGENT_TRUSTED_PUBKEY_FILE: {
     ...operator,
@@ -34,7 +34,7 @@ export const agentEnvSpecs = {
     ...operator,
     ...optional,
     example: '/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem',
-    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when the dashboard sets up TLS.',
+    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when Homelab Manager sets up TLS.',
   },
   TLS_KEY_PATH: {
     ...operator,
@@ -46,7 +46,7 @@ export const agentEnvSpecs = {
     ...operator,
     ...optional,
     example: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
-    description: 'The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it.',
+    description: 'The image the agent runs, so the app can show which version each host is on. The generated .env sets it.',
   },
   AGENT_CONTAINER_NAME: {
     ...operator,

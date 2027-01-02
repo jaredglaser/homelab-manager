@@ -1,11 +1,11 @@
 # homelab-manager self-hosting stack. Images are published to GHCR on every
 # push to main and on every release tag; HLM_IMAGE_TAG selects the image tag
-# for the whole stack (see self-hosting/README.md, "Image tags").
+# for the whole stack (see docs/updating/README.md, "Choose a version").
 
 x-postgres-required: &postgres-required
-  POSTGRES_DB: ${POSTGRES_DB:?create .env from the Quick Start template}
-  POSTGRES_USER: ${POSTGRES_USER:?create .env from the Quick Start template}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?create .env from the Quick Start template}
+  POSTGRES_DB: ${POSTGRES_DB:?create .env as in step 2 of docs/install.md}
+  POSTGRES_USER: ${POSTGRES_USER:?create .env as in step 2 of docs/install.md}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?create .env as in step 2 of docs/install.md}
 
 x-postgres-env: &postgres-env
   <<: *postgres-required

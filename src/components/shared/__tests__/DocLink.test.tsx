@@ -11,7 +11,7 @@ describe('DocLink', () => {
 
   it('opens its section in the guide of the release it was built from', () => {
     import.meta.env.VITE_GUIDE_REF = 'v0.4.0'
-    render(<DocLink anchor="start-over">Start over</DocLink>)
+    render(<DocLink page="backup.md#start-over">Start over</DocLink>)
     const href = screen.getByRole('link', { name: 'Start over' }).getAttribute('href')
     expect(href).toContain('/blob/v0.4.0/')
     expect(href).toEndWith('#start-over')

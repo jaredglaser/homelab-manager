@@ -256,7 +256,7 @@ At startup, `TLS_CERT_PATH` and `TLS_KEY_PATH` decide what the agent serves. The
 - **Only one set:** the agent stops at startup.
 - **Neither set:** the agent serves its full API over plain HTTP. This is meant for development. The worker uses such an agent only with `WORKER_ALLOW_INSECURE_AGENTS=true`, which [`docker-compose.local.yml`](../docker-compose.local.yml) sets.
 
-If the manager loses the stored certificate, it refuses every https connection to that agent, also for a new enrollment. The agent must first go back to plain HTTP. See [Agent TLS recovery](../self-hosting/README.md#agent-tls-recovery-the-manager-lost-its-pinned-certificate).
+If the manager loses the stored certificate, it refuses every https connection to that agent, also for a new enrollment. The agent must first go back to plain HTTP. See [Agent TLS recovery](hosts/docker.md#agent-tls-recovery).
 
 ### Agent Updates ([`agent/src/handover.ts`](../agent/src/handover.ts))
 
@@ -422,7 +422,7 @@ stacks:
 
 ### Secrets and Keypairs
 
-At-rest encryption uses a versioned keyring of symmetric keys (base64, 256-bit) resolved at startup: `MASTER_KEY`/`MASTER_KEY_FILE` maps to KID `v1`, and `MASTER_KEY_<KID>` variants enroll additional keys for rotation (see the self-hosting guide's Master Key Rotation section).
+At-rest encryption uses a versioned keyring of symmetric keys (base64, 256-bit) resolved at startup: `MASTER_KEY`/`MASTER_KEY_FILE` maps to KID `v1`, and `MASTER_KEY_<KID>` variants enroll additional keys for rotation (see [Change the master key](master-key.md)).
 
 - **Stack secrets** (`stack_secrets` table): name/value pairs stored as JWE-encrypted blobs. The deploy pipeline writes the values of the variables a compose file names into the `.env` content it sends to the agent, quoted by the dotenv rules of Compose ([`src/lib/crypto/encrypted-value.ts`](../src/lib/crypto/encrypted-value.ts))
 - **Agent keypairs** (`agent_keypairs` table): per-host Ed25519 keypairs. The private JWK is stored JWE-encrypted. The public JWK is written to the wizard-generated .env at the Compose file step (the compose references it as `${AGENT_TRUSTED_PUBKEY}`), so the deployed agent trusts the manager from first boot ([`src/data/hosts/handlers.ts`](../src/data/hosts/handlers.ts)). The dev compose flow writes the JWK to `data/dev-agent-pubkey.json` and the agent loads it via `AGENT_TRUSTED_PUBKEY_FILE`. Each deploy request carries a short-lived JWT signed by the private key ([`src/lib/crypto/agent-jwt.ts`](../src/lib/crypto/agent-jwt.ts))

@@ -12,7 +12,7 @@ interface Section {
 
 const SECTIONS: Record<string, Section> = {
   file: {
-    heading: `Longer explanations: self-hosting/README.md and docs/development.md.
+    heading: `Longer explanations: docs/environment-variables.md and docs/development.md.
 Generated from src/lib/config/env.ts. Change that file, then run: bun run env:example`,
   },
   postgres: { heading: 'PostgreSQL' },
@@ -72,17 +72,17 @@ function agentTable(): string {
   return ['| Variable | Default | Description |', '|----------|---------|-------------|', ...rows].join('\n');
 }
 
-export function withAgentTable(readme: string): string {
-  const start = readme.indexOf(TABLE_START);
-  const end = readme.indexOf(TABLE_END);
-  if (start === -1 || end < start) throw new Error('self-hosting/README.md has lost the comments around the agent settings table.');
-  return `${readme.slice(0, start)}${TABLE_START}\n${agentTable()}\n${readme.slice(end)}`;
+export function withAgentTable(page: string): string {
+  const start = page.indexOf(TABLE_START);
+  const end = page.indexOf(TABLE_END);
+  if (start === -1 || end < start) throw new Error('docs/environment-variables.md has lost the comments around the agent settings table.');
+  return `${page.slice(0, start)}${TABLE_START}\n${agentTable()}\n${page.slice(end)}`;
 }
 
 export const ENV_EXAMPLE = join(import.meta.dir, '..', '.env.example');
-export const SELF_HOSTING_GUIDE = join(import.meta.dir, '..', 'self-hosting', 'README.md');
+export const ENV_PAGE = join(import.meta.dir, '..', 'docs', 'environment-variables.md');
 
 if (import.meta.main) {
   writeFileSync(ENV_EXAMPLE, renderEnvExample());
-  writeFileSync(SELF_HOSTING_GUIDE, withAgentTable(readFileSync(SELF_HOSTING_GUIDE, 'utf-8')));
+  writeFileSync(ENV_PAGE, withAgentTable(readFileSync(ENV_PAGE, 'utf-8')));
 }

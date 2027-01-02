@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Please look at [Troubleshooting](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#troubleshooting) first.
+        Please look at [Troubleshooting](https://github.com/jaredglaser/homelab-manager/blob/main/docs/troubleshooting.md) first.
 
         **Everyone can read this report.** Remove passwords, keys, tokens and your `.env` values from everything you paste.
   - type: textarea

@@ -2,7 +2,7 @@
 
 [Caddy](https://caddyserver.com) is a small web server that gets and renews certificates on its own. In this guide it answers for two names, `https://id.example.com` for Pocket ID and `https://homelab.example.com` for Homelab Manager, and passes each request on to the right port on your server.
 
-You need HTTPS because passkeys only work with it, and [Pocket ID](sign-in.md) signs you in with passkeys. If you already run a reverse proxy, add the two names there instead and see [what Homelab Manager needs from a proxy](README.md#reverse-proxy).
+You need HTTPS because passkeys only work with it, and [Pocket ID](sign-in.md) signs you in with passkeys. If you already run a reverse proxy, add the two names there instead and see [what Homelab Manager needs from a proxy](reverse-proxy.md).
 
 There are two ways to get certificates:
 
@@ -165,7 +165,7 @@ Caddy signs its own certificates, and your devices only trust them once they kno
 
    Restart the browser afterwards. Your browser must open the names without a warning: clicking a warning away is not enough for passkeys. We haven't tried this on phones.
 
-3. Homelab Manager must trust the certificate too, because it talks to Pocket ID itself. If you don't have Homelab Manager's folder yet, do steps 1 and 2 of the [Quick Start](README.md#quick-start) first. Copy `root.crt` to Homelab Manager's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
+3. Homelab Manager must trust the certificate too, because it talks to Pocket ID itself. If you don't have Homelab Manager's folder yet, do the first two steps of the [install guide](install.md) first. Copy `root.crt` to Homelab Manager's folder, next to its `docker-compose.yml`, as `oidc-ca.crt`. Create `docker-compose.override.yml` there, which Compose reads on its own:
 
    <!-- file: homelab-manager/docker-compose.override.yml -->
    ```yaml
