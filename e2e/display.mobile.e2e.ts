@@ -108,3 +108,46 @@ test('a finger scrolls the ZFS charts inside their part on a tablet', async ({ p
 
   await expect.poll(() => page.locator('#zfs-charts > div').evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
 });
+
+test('a finger that slides along a chart and off its top holds the last point', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  const chart = page.locator('.echarts-for-react').first();
+  await expect(chart.locator('canvas').first()).toBeVisible();
+  await chart.scrollIntoViewIfNeeded();
+  const client = await page.context().newCDPSession(page);
+  const { x, y, width, height } = (await chart.boundingBox())!;
+  const touch = (type: 'touchStart' | 'touchMove', atX: number, atY: number) =>
+    client.send('Input.dispatchTouchEvent', { type, touchPoints: [{ x: x + atX, y: y + atY }] });
+  await touch('touchStart', width * 0.85, height * 0.5);
+  for (let by = 10; by <= 80; by += 10) await touch('touchMove', width * 0.85 - by, height * 0.5);
+  for (let by = 20; by <= 120; by += 20) await touch('touchMove', width * 0.85 - 80, height * 0.5 - by);
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*CPU: [\d.]+%/);
+  const held = await tooltip.innerText();
+  const left = (await tooltip.boundingBox())!.x;
+  await expect.poll(async () => (await tooltip.boundingBox())!.x).toBeLessThan(left - 5);
+  await expect(tooltip).toHaveText(held, { useInnerText: true });
+});
+
+test('the tooltip of a tapped point stays inside a low chart', async ({ page }) => {
+  await page.goto('/docker');
+  await page.getByText('nginx-proxy').first().click();
+  const chart = page.locator('.echarts-for-react').first();
+  const tooltip = chart.getByText(/\d+:\d+:\d+.*CPU: [\d.]+%/);
+  await expect(async () => {
+    await chart.tap({ position: { x: 100, y: 60 } });
+    await expect(tooltip).toBeVisible({ timeout: 500 });
+  }).toPass();
+
+  // In the middle there is room for the tooltip neither above nor below the finger.
+  const { y, height } = (await chart.boundingBox())!;
+  const x = [160, 220, 280];
+  for (const [i, part] of [0.45, 0.5, 0.55].entries()) {
+    await chart.tap({ position: { x: x[i], y: height * part } });
+    const box = (await tooltip.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(y);
+    expect(box.y + box.height).toBeLessThanOrEqual(y + height);
+  }
+});

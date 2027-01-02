@@ -18,22 +18,34 @@ function makeChart() {
   upperCanvas.dataset.zrDomId = 'zr_1.0';
   dom.append(canvas, upperCanvas);
   let drawnAt = START;
-  let onRendered = () => {};
   let disposed = false;
   const setOption = mock(() => {});
+  const handlers: Partial<Record<string, (event?: unknown) => void>> = {};
+  const dispatchAction = ({ axesInfo }: { axesInfo?: { value: number }[] }) => { handlers.updateAxisPointer?.({ axesInfo }); };
   return {
     canvas,
     upperCanvas,
     setOption,
+    container: dom,
+    pointer: (type: string, clientX: number) => {
+      dom.dispatchEvent(new PointerEvent(type, { clientX, clientY: 50, isPrimary: true, pointerType: 'touch', bubbles: true }));
+    },
     dispose: () => { disposed = true; },
-    redraw: (at: number) => { drawnAt = at; onRendered(); },
+    redraw: (at: number) => { drawnAt = at; handlers.rendered?.(); },
     instance: {
       isDisposed: () => disposed,
       getWidth: () => WIDTH,
       getDom: () => dom,
       convertToPixel: (_finder: unknown, time: number) => WIDTH - GRID_RIGHT + (time - drawnAt) / 100,
       setOption,
-      on: (_event: string, handler: () => void) => { onRendered = handler; },
+      dispatchAction,
+      convertFromPixel: (_finder: unknown, px: number) => drawnAt + (px - WIDTH + GRID_RIGHT) * 100,
+      containPixel: (_finder: unknown, [x]: [number, number]) => x >= 0,
+      on: (event: string, handler: (event?: unknown) => void) => {
+        const earlier = handlers[event];
+        handlers[event] = (payload) => { earlier?.(payload); handler(payload); };
+      },
+      off: () => {},
     },
   };
 }
@@ -128,6 +140,22 @@ describe('useEChartSlide', () => {
     at(1000);
     redraw(START + 1000);
     expect(canvas.style.transform).toBe('translateX(0px)');
+  });
+
+  it('moves a held tooltip along with the canvas', () => {
+    const { container, pointer, at } = setup();
+    pointer('pointerdown', 200);
+    pointer('pointerup', 200);
+    at(500);
+    expect(container.style.getPropertyValue('--chart-tooltip-shift')).toBe(`${(START - Date.now()) / 100}px`);
+  });
+
+  it('holds no point in the hidden strip at the left', () => {
+    const { container, pointer } = setup();
+    pointer('pointerdown', SLIDE_OVERSCAN_PX - 5);
+    expect(container.hasAttribute('data-tooltip-held')).toBe(false);
+    pointer('pointerdown', SLIDE_OVERSCAN_PX + 5);
+    expect(container.hasAttribute('data-tooltip-held')).toBe(true);
   });
 
   it('redraws before the strip beyond the left edge runs out when no data comes', () => {

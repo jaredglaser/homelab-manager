@@ -3,6 +3,7 @@ import type { EChartsOption } from 'echarts';
 import { formatBytes } from '@/formatters/metrics';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import { LINE_OVERHANG_PX, SLIDE_OVERSCAN_PX, useEChartSlide } from '@/hooks/useEChartSlide';
+import { CHART_TOOLTIP } from '@/lib/charts/chart-tooltip';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import EChartsLazy from '@/components/charts/EChartsLazy';
@@ -63,7 +64,7 @@ function getChartOption(dataPoints: TimeSeriesDataPoint[], use12HourTime: boolea
     animation: false,
     grid: [{ ...GRID, left: GRID.left - SLIDE_OVERSCAN_PX }, GRID],
     tooltip: {
-      trigger: 'axis',
+      ...CHART_TOOLTIP,
       backgroundColor: chrome.tooltipBg,
       borderColor: chrome.border,
       textStyle: {

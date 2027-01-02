@@ -1,6 +1,7 @@
-import { memo, useMemo } from 'react';
-import type { EChartsOption } from 'echarts';
+import { memo, useEffect, useMemo, useState } from 'react';
+import type { ECharts, EChartsOption } from 'echarts';
 import { useGeneralSettings } from '@/hooks/useSettings';
+import { CHART_TOOLTIP, attachChartTooltip } from '@/lib/charts/chart-tooltip';
 import { resolveChartColors, resolveChartChromeColors } from '@/lib/charts/css-vars';
 import { calculateCleanYAxis } from '@/lib/charts/y-axis';
 import EChartsLazy from '@/components/charts/EChartsLazy';
@@ -90,7 +91,7 @@ function getChartOption(
       left: 55,
     },
     tooltip: {
-      trigger: 'axis',
+      ...CHART_TOOLTIP,
       backgroundColor: chrome.tooltipBg,
       borderColor: chrome.border,
       textStyle: {
@@ -180,6 +181,9 @@ export default memo(function HistoricalMetricChart({
     [dataPoints, colorVar, formatValue, isPercent, general.use12HourTime, from, to],
   );
 
+  const [chart, setChart] = useState<ECharts | null>(null);
+  useEffect(() => (chart ? attachChartTooltip(chart).detach : undefined), [chart]);
+
   return (
     <div className="rounded-sm p-3 bg-chart-bg">
       <p className="text-sm mb-1 font-medium">
@@ -192,6 +196,7 @@ export default memo(function HistoricalMetricChart({
           opts={{ renderer: 'canvas' }}
           notMerge={false}
           lazyUpdate={true}
+          onChartReady={setChart}
         />
       </div>
     </div>

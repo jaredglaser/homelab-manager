@@ -3,6 +3,7 @@ import type { EChartsOption } from 'echarts';
 import { useGeneralSettings } from '@/hooks/useSettings';
 import { useDockerSettings } from '@/hooks/useDockerSettings';
 import { LINE_OVERHANG_PX, SLIDE_OVERSCAN_PX, useEChartSlide } from '@/hooks/useEChartSlide';
+import { CHART_TOOLTIP } from '@/lib/charts/chart-tooltip';
 import { resolveChartColors, resolveChartChromeColors, type ChartChromeColors } from '@/lib/charts/css-vars';
 import DualSeriesChartRenderer from '@/components/docker/DualSeriesChartRenderer';
 import HorizontalScrollRow from '@/components/shared/HorizontalScrollRow';
@@ -154,7 +155,7 @@ function buildOption(
     animation: false,
     grid: GRID,
     tooltip: {
-      trigger: 'axis',
+      ...CHART_TOOLTIP,
       backgroundColor: chrome.tooltipBg,
       borderColor: chrome.border,
       textStyle: { color: chrome.tooltipText, fontSize: 11 },
