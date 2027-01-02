@@ -200,32 +200,6 @@ describe('ImageUpdateDialog', () => {
     expect(content?.className).toContain('max-w-5xl');
   });
 
-  it('lays the footer out as a three-column grid that stacks labels above side-by-side buttons when narrow', async () => {
-    renderDialog();
-    await screen.findByText('v2.9.4');
-    const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.className).toContain('grid-cols-2');
-    expect(footer?.className).toContain('sm:grid-cols-[1fr_auto_auto]');
-    const first = footer?.firstElementChild;
-    expect(first?.tagName).toBe('P');
-    expect(first?.className).toContain('col-span-2');
-    expect(first?.className).toContain('sm:col-start-1');
-    const recheck = screen.getByRole('button', { name: 'Re-check' });
-    expect(recheck.className).toContain('row-start-3');
-    expect(recheck.className).toContain('sm:row-span-2');
-    const close = screen.getByRole('button', { name: 'Close' });
-    expect(close.className).toContain('col-start-2');
-    expect(close.className).toContain('sm:col-start-3');
-  });
-
-  it('keeps hyphenated image tokens unbreakable in the footer', async () => {
-    renderDialog();
-    await screen.findByText('v2.9.4');
-    const footer = document.querySelector('[data-slot="dialog-footer"]');
-    const tokens = Array.from(footer?.querySelectorAll('span.whitespace-nowrap') ?? []).map((span) => span.textContent);
-    expect(tokens).toEqual(['example-org/mock-app', '2.9.4']);
-  });
-
   it('renders release dates, markdown bodies, and release note links', async () => {
     renderDialog();
     await screen.findByText('v2.9.4');
@@ -243,27 +217,94 @@ describe('ImageUpdateDialog', () => {
     expect(screen.getByText('Update available: 2.9.4')).toBeDefined();
   });
 
+  it.each([
+    { image: 'example-org/mock-app:2', badges: ['2', 'Current: 2.9.0', 'Update available: 2.9.4'] },
+    { image: 'registry.lan:5000/app:v2.9.0-alpine', badges: ['v2.9.0-alpine', 'Update available: 2.9.4'] },
+    { image: 'registry.lan:5000/app:2.9.0', badges: ['2.9.0', 'Update available: 2.9.4'] },
+    { image: 'registry.lan:5000/app', badges: ['latest', 'Current: 2.9.0', 'Update available: 2.9.4'] },
+    { image: 'example-org/mock-app:2@sha256:0123456789abcdef', badges: ['2', 'sha256:0123456789ab', 'Current: 2.9.0', 'Update available: 2.9.4'] },
+  ])('names the image without its tag and shows each fact about $image once', async ({ image, badges }) => {
+    const tag = /:(v?2[^@]*)/.exec(image)?.[1] ?? null;
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag: tag, currentVersion: '2.9.0' } });
+    await screen.findByText('v2.9.0');
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(image.startsWith('registry') ? 'registry.lan:5000/app' : 'example-org/mock-app');
+    expect(Array.from(document.querySelectorAll('[data-slot="badge"]'), (badge) => badge.textContent)).toEqual([...badges]);
+  });
+
+  it.each([{ shown: 'none', only: releases[2] }, { shown: 'all', only: releases[0] }])(
+    'offers no filter when $shown of the releases match the tag',
+    async ({ only }) => {
+      mockGetImageChangelog.mockImplementation(async () => changelogResult({ releases: [only] }));
+      renderDialog();
+      expect(await screen.findByText(only.tagName)).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'My tag' })).toBeNull();
+    },
+  );
+
+  it('keeps the notes of another version closed when no release matches the tag', async () => {
+    mockGetImageChangelog.mockImplementation(async () => changelogResult({ releases: [releases[2]] }));
+    renderDialog();
+    expect(await screen.findByText('v3.0.0')).toBeDefined();
+    expect(screen.queryByText('Breaking changes')).toBeNull();
+  });
+
+  it('says to change the image when a digest in the image name keeps Update images from moving it', async () => {
+    const image = 'example-org/mock-app:2@sha256:0123456789abcdef';
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image } });
+    expect(await screen.findByText('To update to 2.9.4, change the image in your compose file and deploy.')).toBeDefined();
+  });
+
+  it('does not say that a finished check has yet to compare versions', async () => {
+    renderDialog({ summary: { ...summary, updateAvailable: null, checkedAt: '2026-10-01T12:00:00Z' } });
+    expect(await screen.findByText('The check couldn\'t compare versions for this tag. "Update images" pulls the newest build either way.')).toBeDefined();
+  });
+
+  it('does not repeat a version that the tag spells out in a format of its own', async () => {
+    const image = 'example-org/mock-app:RELEASE.2025-09-07';
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag: 'RELEASE.2025-09-07', currentVersion: 'RELEASE.2025-09-07' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.queryByText(/Current:/)).toBeNull();
+  });
+
   it('shows a Current badge with the version the image declares', async () => {
     renderDialog({ summary: { ...summary, currentVersion: '2.9.4' } });
     await screen.findByText('v2.9.4');
     expect(screen.getByText('Current: 2.9.4')).toBeDefined();
   });
 
-  it('shows the Version-unknown badge with the plain-language tooltip when the version was guessed', async () => {
+  it('explains on a tap why the version is unknown, when it was guessed from the tag', async () => {
     renderDialog({ summary: { ...summary, versionSource: 'tag', currentVersion: null } });
     await screen.findByText('v2.9.4');
-    expect(screen.getByText('Version unknown')).toBeDefined();
     expect(screen.queryByText(/Current:/)).toBeNull();
-    const trigger = screen.getByLabelText('Why the version is unknown');
-    expect(trigger.className).toContain('text-warning');
-    fireEvent.focus(trigger);
-    expect(await screen.findByText(/This image doesn't say which version it is/)).toBeDefined();
+    fireEvent.click(screen.getByText('Version unknown'));
+    expect(await screen.findByText(/^This image doesn't say which version it is. The check guessed from the tag name/)).toBeDefined();
   });
 
-  it('keeps the muted Current badge when the version came from the label', async () => {
-    renderDialog({ summary: { ...summary, versionSource: 'label', currentVersion: '2.9.4' } });
-    await screen.findByText('v2.9.4');
-    expect(screen.getByText('Current: 2.9.4')).toBeDefined();
+  it.each(['example-org/mock-app:latest', 'example-org/mock-app@sha256:0123456789abcdef'])(
+    'says that %s names no version, without talking about a guess',
+    async (image) => {
+      const currentTag = image.endsWith(':latest') ? 'latest' : null;
+      renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag, updateAvailable: null, currentVersion: null } });
+      fireEvent.click(await screen.findByText('Version unknown'));
+      expect(await screen.findByText("This image doesn't say which version it is.")).toBeDefined();
+    },
+  );
+
+  it.each(['1.10.1', 'v1.10.1-alpine'])('does not call the version unknown when the tag %s is a full version', async (currentTag) => {
+    const image = `example-org/mock-app:${currentTag}`;
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag, updateAvailable: false, versionSource: 'tag', currentVersion: null } });
+    await screen.findByText('v3.0.0');
+    expect(screen.queryByText('Version unknown')).toBeNull();
+  });
+
+  it.each([
+    { name: 'the image declares one', own: { ...summary, currentVersion: '1.31.11' } },
+    { name: 'the check failed', own: { ...summary, error: 'registry down' } },
+    { name: 'the image did not come from a registry', own: { ...summary, notFromRegistry: true as const } },
+    { name: 'no check has run', own: null },
+  ])('does not call the version unknown when $name', async ({ own }) => {
+    renderDialog({ container: { ...container, image: 'example-org/mock-app:latest' }, summary: own && { ...own, currentTag: 'latest', updateAvailable: null } });
+    await screen.findByText('v3.0.0');
     expect(screen.queryByText('Version unknown')).toBeNull();
   });
 
@@ -271,16 +312,15 @@ describe('ImageUpdateDialog', () => {
     renderDialog({ summary: { ...summary, error: 'registry down', updateAvailable: null } });
     await screen.findByText('Check failed');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent).toContain("The last registry check failed, so this panel can't tell whether an update exists.");
-    expect(footer?.textContent).not.toContain('to the newest published version');
+    expect(footer?.textContent).toContain('Press "Re-check" to try again. "Update images" pulls the image again either way.');
   });
 
   it('says the check failed even when a last-good verdict is retained', async () => {
     renderDialog({ summary: { ...summary, error: 'registry down', updateAvailable: true, latestMatchingTag: '2.9.4' } });
     await screen.findByText('Check failed');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent).toContain("The last registry check failed, so this panel can't tell whether an update exists.");
-    expect(footer?.textContent).not.toContain('to update example-org/mock-app to 2.9.4');
+    expect(footer?.textContent).toContain('try again');
+    expect(screen.queryByText(/Update available/)).toBeNull();
   });
 
   it('says the digest pin cannot be compared instead of inviting an update', async () => {
@@ -290,7 +330,7 @@ describe('ImageUpdateDialog', () => {
     });
     await screen.findByText('Digest pin');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent).toContain("The registry check can't compare versions for a digest pin.");
+    expect(footer?.textContent).toContain("The check can't compare versions for a digest pin.");
   });
 
   it('gives a tagless implicit-latest ref the not-finished copy instead of the digest copy', async () => {
@@ -298,9 +338,8 @@ describe('ImageUpdateDialog', () => {
       container: { ...container, image: 'example-org/mock-app' },
       summary: { ...summary, image: 'example-org/mock-app', currentTag: null, updateAvailable: null },
     });
-    await screen.findByText('Floating tag (implicit latest)');
+    await screen.findByText('Floating tag');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent).toContain("The registry check hasn't finished comparing versions yet.");
     expect(footer?.textContent).not.toContain('digest pin');
   });
 
@@ -308,7 +347,7 @@ describe('ImageUpdateDialog', () => {
     renderDialog({ summary: null });
     await screen.findByText('No version info');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent).toContain("The registry check hasn't finished comparing versions yet.");
+    expect(footer?.textContent).toContain("The check hasn't compared versions yet. \"Update images\" pulls the newest build either way.");
   });
 
   it('renders Not checked yet when the summary has no timestamp', async () => {
@@ -331,31 +370,62 @@ describe('ImageUpdateDialog', () => {
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
     expect(footer?.textContent ?? '').toContain(
-      'Click "Update images" in the stack action bar to update example-org/mock-app to 2.9.4.',
+      'To update to 2.9.4, press "Update images" on the stack page.',
     );
   });
 
-  it('uses versionless copy when already up to date, never naming an out-of-constraint version', async () => {
+  it('names a version the tag does not move to, and says to change the tag', async () => {
+    renderDialog({ summary: { ...summary, updateAvailable: false, latestOverallTag: '3.0.0' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.getByText('Newer version: 3.0.0')).toBeDefined();
+    expect(screen.queryByText('Up to date')).toBeNull();
+    expect(document.querySelector('[data-slot="dialog-footer"]')?.textContent ?? '').toContain(
+      'To update to 3.0.0, change the image tag in your compose file and deploy.',
+    );
+  });
+
+  it.each([
+    { image: 'example-org/mock-app:2', unknown: true },
+    { image: 'example-org/mock-app:2@sha256:abc', unknown: false },
+  ])('says that newer versions could not be checked for $image: $unknown', async ({ image, unknown }) => {
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, updateAvailable: false, latestOverallTag: null } });
+    await screen.findByText('v2.9.4');
+    expect(screen.queryByText('Tag up to date') !== null).toBe(unknown);
+    expect(screen.queryByText('Up to date') !== null).toBe(!unknown);
+    expect(screen.queryByText('Newer versions could not be checked.') !== null).toBe(unknown);
+  });
+
+  it('opens the release notes of a newer version that the tag does not move to', async () => {
+    const release = (tagName: string, body: string) => ({ tagName, name: null, publishedAt: null, url: null, body, prerelease: false });
+    mockGetImageChangelog.mockImplementation(async () => changelogResult({
+      releases: [release('v3.1.0-rc.1', 'candidate notes'), release('v3.0.0', 'newer notes'), release('v2.9.4', 'own notes')],
+    }));
+    renderDialog({
+      container: { ...container, image: 'example-org/mock-app:2-alpine' },
+      summary: { ...summary, image: 'example-org/mock-app:2-alpine', currentTag: '2-alpine', updateAvailable: false, latestOverallTag: '3.0.0-alpine' },
+    });
+    expect(await screen.findByText('newer notes')).toBeDefined();
+    expect(screen.queryByText('candidate notes')).toBeNull();
+    expect(screen.queryByText('own notes')).toBeNull();
+  });
+
+  it('shows only the update for the tag when both exist', async () => {
+    renderDialog({ summary: { ...summary, latestOverallTag: '3.0.0' } });
+    await screen.findByText('v2.9.4');
+    expect(screen.getByText('Update available: 2.9.4')).toBeDefined();
+    expect(document.querySelector('[data-slot="dialog-content"]')?.textContent ?? '').not.toContain('3.0.0');
+  });
+
+  it('gives no next step when already up to date', async () => {
     mockGetImageChangelog.mockImplementation(async () => changelogResult());
     renderDialog({
-      summary: { ...summary, updateAvailable: false, latestMatchingTag: null, latestOverallTag: '3.0.0' },
+      summary: { ...summary, updateAvailable: false, latestMatchingTag: null, latestOverallTag: '2.9.4' },
     });
     await screen.findByText('v2.9.4');
     const footer = document.querySelector('[data-slot="dialog-footer"]');
     expect(footer).not.toBeNull();
-    expect(footer?.textContent ?? '').toContain("You're on the newest version matching your tag.");
-    expect(footer?.textContent ?? '').not.toContain('3.0.0');
-    expect(footer?.textContent ?? '').not.toContain('to update');
-  });
-
-  it('uses versionless copy for a floating tag that is already up to date', async () => {
-    renderDialog({
-      container: { ...container, image: 'example-org/mock-app:latest' },
-      summary: { ...summary, image: 'example-org/mock-app:latest', currentTag: 'latest', latestMatchingTag: null, updateAvailable: false },
-    });
-    await screen.findByText('v3.0.0');
-    const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent ?? '').toContain("You're on the newest published build of example-org/mock-app.");
+    expect(screen.getByText('Up to date')).toBeDefined();
+    expect(footer?.textContent).not.toContain('To update');
   });
 
   it('shows the changelog error as a plain sentence', async () => {
@@ -383,15 +453,6 @@ describe('ImageUpdateDialog', () => {
     expect(await screen.findByText('No releases published')).toBeDefined();
   });
 
-  it('distinguishes the no-matching-releases state from no releases at all', async () => {
-    mockGetImageChangelog.mockImplementation(async () => changelogResult({ releases: [releases[2]] }));
-    renderDialog();
-    expect(await screen.findByText('No releases match your tag (2). Switch to "All releases" to view every release.')).toBeDefined();
-    expect(screen.queryByText('No releases published')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'All releases' }));
-    expect(screen.getByText('v3.0.0')).toBeDefined();
-  });
-
   it('shows a failure message when the changelog query rejects', async () => {
     mockGetImageChangelog.mockImplementation(async () => {
       throw new Error('network down');
@@ -408,20 +469,8 @@ describe('ImageUpdateDialog', () => {
     });
     expect(await screen.findByText('v3.0.0')).toBeDefined();
     expect(screen.queryByRole('button', { name: 'All releases' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Matching latest' })).toBeNull();
-    expect(screen.getByText('Floating tag (latest)')).toBeDefined();
-  });
-
-  it('uses a re-pull footer sentence for floating tags instead of naming a version', async () => {
-    renderDialog({
-      container: { ...container, image: 'example-org/mock-app:latest' },
-      summary: { ...summary, image: 'example-org/mock-app:latest', currentTag: 'latest', latestMatchingTag: null, updateAvailable: true },
-    });
-    await screen.findByText('v3.0.0');
-    const footer = document.querySelector('[data-slot="dialog-footer"]');
-    expect(footer?.textContent ?? '').toContain(
-      'Click "Update images" in the stack action bar to pull the newest latest build of example-org/mock-app.',
-    );
+    expect(screen.queryByRole('button', { name: 'My tag' })).toBeNull();
+    expect(screen.getByText('Floating tag')).toBeDefined();
   });
 
   it('shows the update-available badge for a floating tag whose digest moved', async () => {
@@ -430,6 +479,7 @@ describe('ImageUpdateDialog', () => {
       summary: { ...summary, image: 'example-org/mock-app:latest', currentTag: 'latest', latestMatchingTag: null, updateAvailable: true },
     });
     expect(await screen.findByText('Update available')).toBeDefined();
+    expect(screen.getByText('To update, press "Update images" on the stack page.')).toBeDefined();
   });
 
   it('shows Check failed when the summary carries an error', async () => {
@@ -444,7 +494,7 @@ describe('ImageUpdateDialog', () => {
       container: { ...container, image: 'example-org/mock-app' },
       summary: { ...summary, image: 'example-org/mock-app', currentTag: null, latestMatchingTag: null, updateAvailable: null },
     });
-    expect(await screen.findByText('Floating tag (implicit latest)')).toBeDefined();
+    expect(await screen.findByText('Floating tag')).toBeDefined();
   });
 
   it('keeps the Digest pin label for digest-only refs', async () => {

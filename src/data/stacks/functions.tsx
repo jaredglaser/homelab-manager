@@ -325,7 +325,7 @@ export const checkImageUpdates = createServerFn({ method: 'POST' })
   .validator(manualImageUpdateCheckSchema)
   .handler(async ({ data }): Promise<ManualCheckResult> => {
     const { runManualImageUpdateCheck } = await import('@/lib/image-updates/manual-check');
-    return runManualImageUpdateCheck(data.stack, data.host, data.image);
+    return runManualImageUpdateCheck(data.stack, data.host, data.image, data.beforeUpdate);
   });
 
 /**

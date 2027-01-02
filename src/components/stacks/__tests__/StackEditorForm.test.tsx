@@ -599,6 +599,7 @@ describe('StackEditorForm', () => {
     const firstCall = (mockCheckImageUpdates.mock.calls as unknown as { data: Record<string, unknown> }[][])[0][0];
     expect(firstCall.data.stack).toBe('web');
     expect(firstCall.data.host).toBe('host1');
+    expect(firstCall.data.beforeUpdate).toBe(true);
     await waitFor(() => expect(mockTriggerDeploy).toHaveBeenCalledTimes(1));
   });
 
@@ -610,6 +611,20 @@ describe('StackEditorForm', () => {
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
     expect(mockShowToast.mock.calls[0][0]).toContain("Couldn't verify the latest version for 2 images");
     expect(mockTriggerDeploy).not.toHaveBeenCalled();
+  });
+
+  it('updates a stack with an image that the registry does not show, such as a private one', async () => {
+    const image: ImageUpdateSummary = { image: 'me/private:1', currentTag: '1', latestMatchingTag: null, latestOverallTag: null, updateAvailable: false, sourceRepo: null, error: null };
+    mockCheckImageUpdates.mockImplementation(() => Promise.resolve({
+      summaries: [{ ...image, updateAvailable: null, error: 'no public image', imageNotFound: true }],
+      checked: 0,
+      failed: 1,
+    }));
+    const { queryClient } = await renderForm();
+    act(() => { queryClient.setQueryData<ImageUpdateSummary[]>([...IMAGE_UPDATE_INFO_QUERY_KEY, 'host1', 'web'], [image]); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'action-update' })); });
+    await waitFor(() => expect(mockTriggerDeploy).toHaveBeenCalledTimes(1));
+    expect(mockCheckImageUpdates).toHaveBeenCalledTimes(1);
   });
 
   it('refuses an update while the repository is missing, before it asks the registry', async () => {

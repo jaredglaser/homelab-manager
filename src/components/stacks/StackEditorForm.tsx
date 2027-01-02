@@ -280,17 +280,20 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const updateCheckMutation = useMutation({
     mutationFn: async () => {
       await requireRepository()
-      return await checkImageUpdates({ data: { stack: stackName, host: detail.host } })
+      return await checkImageUpdates({ data: { stack: stackName, host: detail.host, beforeUpdate: true } })
     },
     onSuccess: (result) => {
-      if (result.failed > 0) {
-        showToast(`Couldn't verify the latest version for ${result.failed} image${result.failed === 1 ? '' : 's'}; the update was not started. Try again in a moment.`, 'error')
+      // The host may be logged in to a registry that hides a private image from this check. If the image is really
+      // gone, the update itself says so.
+      const failed = result.failed - result.summaries.filter((summary) => summary.imageNotFound).length
+      if (failed > 0) {
+        showToast(`Couldn't verify the latest version for ${failed} image${failed === 1 ? '' : 's'}; the update was not started. Try again in a moment.`, 'error')
         return
       }
       const previous = queryClient.getQueryData<ImageUpdateSummary[]>([...IMAGE_UPDATE_INFO_QUERY_KEY, detail.host, stackName])
       const stale = previous !== undefined && result.summaries.some((fresh) => {
         const old = previous.find((summary) => summary.image === fresh.image)
-        return old !== undefined && (old.updateAvailable !== fresh.updateAvailable || old.latestMatchingTag !== fresh.latestMatchingTag)
+        return old !== undefined && !fresh.imageNotFound && (old.updateAvailable !== fresh.updateAvailable || old.latestMatchingTag !== fresh.latestMatchingTag)
       })
       if (stale) {
         skipUpdateCheckRef.current = Date.now()

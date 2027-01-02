@@ -15,6 +15,7 @@ interface InFlightRun {
   promise: Promise<ManualCheckResult>;
   generation: number;
   image: string | undefined;
+  beforeUpdate: boolean;
 }
 const inFlight = new Map<string, InFlightRun>();
 const generations = new Map<string, number>();
@@ -41,11 +42,14 @@ function scopeResult(result: ManualCheckResult, image: string | undefined): Manu
   };
 }
 
-export async function runManualImageUpdateCheck(stack: string, host: string, image?: string): Promise<ManualCheckResult> {
+/** beforeUpdate asks for the quick check that Update images waits for, which reads only the start of a long tag list. */
+export async function runManualImageUpdateCheck(stack: string, host: string, image?: string, beforeUpdate = false): Promise<ManualCheckResult> {
   const key = host + '/' + stack;
   const generation = generations.get(key) ?? 0;
   const existing = inFlight.get(key);
-  if (existing && existing.generation === generation && (existing.image === undefined || existing.image === image)) {
+  const answersThisCall = (run: InFlightRun) =>
+    run.generation === generation && (run.image === undefined || run.image === image) && (!run.beforeUpdate || beforeUpdate);
+  if (existing && answersThisCall(existing)) {
     return scopeResult(await existing.promise, image);
   }
   if (existing) {
@@ -53,17 +57,17 @@ export async function runManualImageUpdateCheck(stack: string, host: string, ima
     await existing.promise.catch(() => {});
   }
   const current = inFlight.get(key);
-  if (current && current.generation === generation && (current.image === undefined || current.image === image)) {
+  if (current && answersThisCall(current)) {
     return scopeResult(await current.promise, image);
   }
-  const run = performCheck(stack, host, image).finally(() => {
+  const run = performCheck(stack, host, image, beforeUpdate).finally(() => {
     if (inFlight.get(key)?.promise === run) inFlight.delete(key);
   });
-  inFlight.set(key, { promise: run, generation, image });
+  inFlight.set(key, { promise: run, generation, image, beforeUpdate });
   return scopeResult(await run, image);
 }
 
-async function performCheck(stack: string, host: string, image?: string): Promise<ManualCheckResult> {
+async function performCheck(stack: string, host: string, image: string | undefined, beforeUpdate: boolean): Promise<ManualCheckResult> {
   const containers = await loadStackContainers(stack, host);
   const groups = groupStackContainersByImage(containers);
   const target = image === undefined ? groups : groups.filter((group) => group.image === image);
@@ -74,7 +78,7 @@ async function performCheck(stack: string, host: string, image?: string): Promis
   const now = new Date();
 
   const outcomes = await Promise.all(
-    target.map((group) => checkAndPersistImage(group, rowsByImage.get(group.image) ?? null, repo, now)),
+    target.map((group) => checkAndPersistImage(group, rowsByImage.get(group.image) ?? null, repo, now, beforeUpdate)),
   );
 
   const changedEvents: ImageUpdateChangedEvent[] = [];
