@@ -1,8 +1,6 @@
 import { z } from 'zod';
 import type { ComposeContainerProgress, ComposeImageProgress, ComposeProgressFrame } from '../types/protocol';
-import { imageName, isDownloadDone, IMAGE_PREFIX, UNPACKING, type ProgressWatcher, type StatusEvent } from './compose-progress';
-
-const CONTAINER_PREFIX = 'Container ';
+import { CONTAINER_PREFIX, imageName, isDownloadDone, IMAGE_PREFIX, UNPACKING, type ProgressWatcher, type StatusEvent } from './compose-progress';
 
 const zService = z.object({
   container_name: z.string().optional(),
@@ -31,6 +29,14 @@ const CONTAINER_STATES: Partial<Record<string, ComposeContainerProgress['state']
   Removed: 'removed',
   Error: 'failed',
 };
+
+export interface ComposeService {
+  name: string;
+  /** True when other services wait for it to end, and not for its health check. */
+  runsOnce: boolean;
+}
+
+const ON = new Set<ComposeContainerProgress['state']>(['running', 'started', 'healthy', 'waiting_healthy', 'waiting_finished']);
 
 interface Layer {
   /** Bytes, 0 while Docker did not say. Docker never names the size of a small layer. */
@@ -142,25 +148,42 @@ export class RunProgress implements ProgressWatcher {
     const name = event.id.slice(CONTAINER_PREFIX.length);
     let state = event.status === 'Error' ? 'failed' : CONTAINER_STATES[event.text];
     if (state === undefined) return;
-    if (state === 'waiting_healthy' && this.runsOnce(this.serviceOf(name))) state = 'waiting_finished';
+    if (state === 'waiting_healthy' && this.serviceOf(name)?.runsOnce) state = 'waiting_finished';
     // Compose reports a container again for each one that waits for it.
     if (this.containers.get(name)?.state === state) return;
     this.containers.set(name, { state, since: this.now() });
   }
 
-  private serviceOf(container: string): string | undefined {
+  serviceOf(container: string): ComposeService | undefined {
     const { name: project, services } = this.project;
-    return Object.keys(services).find((service) => {
+    const name = Object.keys(services).find((service) => {
       if (services[service].container_name !== undefined) return services[service].container_name === container;
       const prefix = `${project}-${service}-`;
       return container.startsWith(prefix) && /^\d+$/.test(container.slice(prefix.length));
     });
+    if (name === undefined) return undefined;
+    return { name, runsOnce: Object.values(services).some(({ depends_on }) => depends_on?.[name]?.condition === 'service_completed_successfully') };
   }
 
-  /** True when other services wait for this one to end, and not for its health check. */
-  private runsOnce(service: string | undefined): boolean {
-    if (service === undefined) return false;
-    return Object.values(this.project.services).some(({ depends_on }) => depends_on?.[service]?.condition === 'service_completed_successfully');
+  /**
+   * The services, as `project/service`, that are off now and start only after a container that runs once, such as a
+   * migration, and that container has not finished in this run.
+   */
+  servicesBehindRunOnce(): string[] {
+    const { name: project, services } = this.project;
+    // `services` can lack a dependency, because Compose allows an optional one that is not in the file.
+    const dependencies = new Map(Object.entries(services).map(([service, { depends_on }]) => [service, Object.entries(depends_on ?? {})]));
+    const states = new Map<string, ComposeContainerProgress['state'][]>();
+    for (const [container, { state }] of this.containers) {
+      const service = this.serviceOf(container)?.name;
+      if (service !== undefined) states.set(service, [...(states.get(service) ?? []), state]);
+    }
+    const isOn = (service: string) => states.get(service)?.every((state) => ON.has(state)) ?? false;
+    const hasFinished = (service: string) => states.get(service)?.every((state) => state === 'finished') ?? false;
+    const waitsForRunOnce = (service: string): boolean =>
+      (dependencies.get(service) ?? []).some(([dependency, { condition }]) =>
+        (condition === 'service_completed_successfully' && !hasFinished(dependency)) || waitsForRunOnce(dependency));
+    return Object.keys(services).filter((service) => !isOn(service) && waitsForRunOnce(service)).map((service) => `${project}/${service}`);
   }
 
   snapshot(): Omit<ComposeProgressFrame, 'seq'> {
@@ -186,7 +209,7 @@ export class RunProgress implements ProgressWatcher {
       ((scale ?? deploy?.replicas) === 0 ? [] : [[service, []]])));
     const others: string[] = [];
     for (const container of this.containers.keys()) {
-      const service = this.serviceOf(container);
+      const service = this.serviceOf(container)?.name;
       const siblings = service === undefined ? undefined : services.get(service);
       (siblings ?? others).push(container);
     }

@@ -38,6 +38,10 @@ describe('computeSyncStatus', () => {
     expect(computeSyncStatus(deploy, 'abc123')).toBe('failed');
   });
 
+  test('returns pending when the latest deploy was cancelled', () => {
+    expect(computeSyncStatus({ ...baseRecord, status: 'cancelled', commitSha: 'abc123' }, 'abc123')).toBe('pending');
+  });
+
   test('returns in_sync when latest succeeded deploy SHA matches HEAD', () => {
     const deploy: DeployRecord = { ...baseRecord, status: 'succeeded', commitSha: 'abc123' };
     expect(computeSyncStatus(deploy, 'abc123')).toBe('in_sync');

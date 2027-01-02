@@ -50,6 +50,10 @@ export const rejectDeploySchema = z.object({
   deployId: z.number().int().positive(),
 });
 
+export const cancelDeploySchema = z.object({
+  deployId: z.number().int().positive(),
+});
+
 export const resolveDriftSchema = z.object({
   stack: stackNameField,
   host: z.string().min(1),

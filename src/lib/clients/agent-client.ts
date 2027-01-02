@@ -4,10 +4,13 @@ import {
   zAgentContainerRestartResponse,
   zAgentInfoResponse,
   zAgentRouteErrorBodyFromAnyAgent,
+  zAgentStackCancelResponse,
   zAgentStackComposeResponse,
   zAgentStackInventoryResponse,
   zAgentStackResponse,
   type AgentRouteFailureCode,
+  type AgentStackCancelRequest,
+  type AgentStackCancelResponse,
   type AgentStackResponse,
   type AgentStackInventoryEntry,
   type AgentStackInventoryError,
@@ -30,12 +33,14 @@ import {
   singleLine,
   type AgentReply,
 } from '@/lib/clients/agent-http';
-import { followComposeRun, isEventStream, type ComposeRunListener } from '@/lib/clients/agent-compose-stream';
+import { followComposeRun, isEventStream, type ComposeRunListener, type ComposeRunResult } from '@/lib/clients/agent-compose-stream';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
 /** For an agent older than 0.4.0, which answers only at the end: its 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
+/** Shorter than the silence after which a deploy counts as failed, so that the user can press Cancel again. */
+const CANCEL_TIMEOUT_MS = 10_000;
 
 const WHOLE_BODY = Number.POSITIVE_INFINITY;
 
@@ -137,7 +142,7 @@ export class AgentClient {
   }
 
   async update(payload: AgentUpdatePayload, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
-    let raw: AgentStackResponse;
+    let raw: ComposeRunResult;
     try {
       raw = await this.followStack('/stacks/update', payload, { timeoutMs: UPDATE_TIMEOUT_MS, onEvent });
     } catch (err) {
@@ -158,6 +163,11 @@ export class AgentClient {
   async teardown(stack: string, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
     const raw = await this.followStack('/stacks/teardown', { stack }, { onEvent });
     return adaptDeployResponse(raw);
+  }
+
+  /** Asking twice is harmless, and the agent names the run in the `start` event. */
+  async cancel(request: AgentStackCancelRequest): Promise<AgentStackCancelResponse> {
+    return await this.postJson('/stacks/cancel', zAgentStackCancelResponse, request, { timeoutMs: CANCEL_TIMEOUT_MS });
   }
 
   async restart(req: StackControlRequest): Promise<AgentDeployResponse> {
@@ -216,8 +226,9 @@ export class AgentClient {
   }
 
   /** `timeoutMs` holds until the agent starts to answer, and to the end for an agent older than 0.4.0, which does not stream. */
-  private async followStack(path: string, body: unknown, { timeoutMs, onEvent }: { timeoutMs?: number; onEvent?: ComposeRunListener }): Promise<AgentStackResponse> {
-    return await this.postJson(path, zAgentStackResponse, body, {
+  private async followStack(path: string, body: unknown, { timeoutMs, onEvent }: { timeoutMs?: number; onEvent?: ComposeRunListener } = {}): Promise<ComposeRunResult> {
+    const contract: z.ZodType<ComposeRunResult> = zAgentStackResponse;
+    return await this.postJson(path, contract, body, {
       timeoutMs,
       failedRunContract: zFailedStackRun,
       follow: (response, url, closeConnection) => followStackRun(response, url, closeConnection, onEvent),
@@ -323,7 +334,7 @@ export class AgentClient {
   }
 }
 
-async function followStackRun(response: Response, url: string, closeConnection: () => void, onEvent?: ComposeRunListener): Promise<AgentStackResponse> {
+async function followStackRun(response: Response, url: string, closeConnection: () => void, onEvent?: ComposeRunListener): Promise<ComposeRunResult> {
   const reply = response.body ? await followComposeRun(response.body, closeConnection, onEvent) : { ok: false as const, lost: 'the answer has no body' };
   closeConnection();
   if (!('lost' in reply)) return acceptReply(reply, response, { method: 'POST' }, url);
@@ -364,11 +375,11 @@ function readAgentFailure(raw: string): { onContract: boolean; message: string; 
 }
 
 /** Map the agent's raw `{ status, stdout, stderr }` to internal `{ success, logs }`. */
-function adaptDeployResponse(raw: AgentStackResponse): AgentDeployResponse {
+function adaptDeployResponse(raw: ComposeRunResult): AgentDeployResponse {
   const success = raw.status === 'success';
   const output = [raw.stdout, raw.stderr].filter(Boolean).join('\n');
   const logs = success || output.trim() !== '' ? output : silentFailureLogs(raw.exitCode);
-  return { success, logs, ...(raw.exitCode !== undefined ? { exitCode: raw.exitCode } : {}) };
+  return { success, logs, ...(raw.cancelled ? { cancelled: true } : {}), ...(raw.exitCode !== undefined ? { exitCode: raw.exitCode } : {}) };
 }
 
 function silentFailureLogs(exitCode: number | null | undefined): string {

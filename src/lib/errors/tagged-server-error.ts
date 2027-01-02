@@ -1,6 +1,6 @@
 import { createSerializationAdapter } from '@tanstack/react-router';
 
-export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'change_not_saved' | 'stacks_repository_missing' | 'stacks_path_refused' | 'database_away';
+export type ServerFailureCode = 'invalid_input' | 'name_taken' | 'host_not_found' | 'host_not_pending' | 'change_not_saved' | 'stacks_repository_missing' | 'stacks_path_refused' | 'cancel_refused' | 'database_away';
 
 /** A server refusal the browser words itself: its message is only the copy a direct caller reads. */
 export class TaggedServerError extends Error {

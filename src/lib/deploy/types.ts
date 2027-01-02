@@ -11,6 +11,7 @@ export const DEPLOY_STATUS_VALUES = [
   'failed',
   'no_change',
   'queued',
+  'cancelled',
 ] as const;
 export type DeployStatus = (typeof DEPLOY_STATUS_VALUES)[number];
 
@@ -126,6 +127,8 @@ export interface AgentUpdatePayload {
 
 export interface AgentDeployResponse {
   success: boolean;
+  /** Ended by the user. Never set together with `success`. */
+  cancelled?: true;
   logs: string;
   /** Null when the agent killed the process and it never reported an exit. */
   exitCode?: number | null;

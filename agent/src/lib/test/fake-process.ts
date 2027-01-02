@@ -47,7 +47,7 @@ export function withComposeReads<T extends { cmd: string[] }>(
   { services, images = {} }: ComposeReads = {},
 ) {
   return (opts: T): unknown => {
-    if (opts.cmd.includes('--format')) return finishedProcess(services ? { stdout: [JSON.stringify({ name: 'app', services })] } : { exitCode: 1 });
+    if (opts.cmd.includes('--format') && !opts.cmd.includes('ps')) return finishedProcess(services ? { stdout: [JSON.stringify({ name: 'app', services })] } : { exitCode: 1 });
     if (opts.cmd[1] !== 'image') return withStartChecks(spawn)(opts);
     const image = images[opts.cmd[4]];
     return finishedProcess(image ? { stdout: [JSON.stringify([image])] } : { stdout: ['[]'], stderr: [`Error response from daemon: No such image: ${opts.cmd[4]}\n`], exitCode: 1 });

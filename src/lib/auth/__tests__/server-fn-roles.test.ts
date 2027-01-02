@@ -39,6 +39,7 @@ const EXPECTED: Record<string, { method: Method; roles: readonly Role[] | typeof
   'src/data/proxmox/functions.tsx:testProxmoxConnection': { method: 'POST', roles: ['admin'] },
   'src/data/settings/functions.tsx:updateSetting': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/settings/functions.tsx:updateUserSetting': { method: 'POST', roles: ['admin', 'operator', 'viewer'] },
+  'src/data/stacks/functions.tsx:cancelDeploy': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:checkImageUpdates': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:controlStack': { method: 'POST', roles: ['admin', 'operator'] },
   'src/data/stacks/functions.tsx:createStack': { method: 'POST', roles: ['admin', 'operator'] },

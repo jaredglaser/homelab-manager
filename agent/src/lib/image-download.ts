@@ -93,6 +93,11 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
       running.delete(download);
     }
 
+    if (io.cancel.requested) {
+      logProgress(io, progress, '');
+      return outcome;
+    }
+
     const failed = outcome.exitCode !== 0 && !outcome.readError;
     const ended = failed ? download.ended : null;
     const broken = failed && ended === null && BROKEN_CONNECTION.test(progress.error) && !NO_CONNECTION.test(progress.error);
