@@ -25,7 +25,7 @@ A stack is a Compose file that Homelab Manager keeps and runs on one of your Doc
 4. If the file uses variables, such as `${DB_PASSWORD}`, open the **Secrets** tab, enter their values and press **Save changes**. They are stored encrypted and never go into git.
 5. Press **Deploy**.
 
-The **Deploys** tab shows how the deploy is going, and **Cancel** there stops it. The result stays on that tab, with the output of Docker Compose.
+The **Deploys** tab shows how the deploy is going. **Cancel** there stops it while the images are downloading. The result stays on that tab, with the output of Docker Compose.
 
 ![The Deploys tab while the images are downloading](images/stacks/deploy-running.png)
 
@@ -35,7 +35,7 @@ A relative path in the Compose file starts in the stack's folder on the host. `.
 
 Edit the Compose file, press **Save & Commit**, then **Deploy**. Docker replaces only the containers whose settings changed.
 
-To go back to an earlier Compose file, open the **Deploys** tab and press **Rollback** on an earlier deploy. The data in your volumes doesn't change.
+To go back to an earlier Compose file, open the **Deploys** tab and press **Rollback** on an earlier deploy. The data in your volumes doesn't change. The **Compose** tab keeps the newer file, and the next **Deploy** uses it again, so correct it there first.
 
 ## Update its images
 
@@ -57,7 +57,15 @@ If its folder is in `/opt/homelab-manager/stacks` on the host, the Stacks page s
 
 <img src="images/stacks/untracked.png" width="400" alt="The Stack Drift box with the untracked stack pihole and its two buttons">
 
-Press **Adopt into repo** to manage it here. Its containers keep running, and it goes on using the `.env` file in its folder. To manage those values here instead, enter all of them on the **Secrets** tab, and delete the file on the host before you deploy.
+Press **Adopt into repo** to manage it here. Its containers keep running, and it goes on using the `.env` file in its folder.
+
+Before you deploy it for the first time, let the agent change the stack's files. Run this as root in the stack's folder on the host. If the folder has no `.env`, leave that out.
+
+```bash
+chown "$(docker exec hlm-agent id -u):$(docker exec hlm-agent id -g)" . docker-compose.yml .env
+```
+
+To keep the values of the `.env` file in Homelab Manager instead, enter all of them on the **Secrets** tab, and delete the file on the host before you deploy.
 
 **Tear down on host** stops the stack and removes its containers instead.
 

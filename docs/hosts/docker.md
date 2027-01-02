@@ -48,6 +48,12 @@ Each host has its own key pair. Homelab Manager signs every request with the pri
    docker compose up -d
    ```
 
+4. In the folder of Homelab Manager, restart the worker so that it uses the new key too:
+
+   ```bash
+   docker compose restart worker
+   ```
+
 ## Agent TLS recovery
 
 The agent makes its own certificate, and Homelab Manager accepts only that one. If Homelab Manager no longer has it, for example after you restored an old database, let the agent make a new one:

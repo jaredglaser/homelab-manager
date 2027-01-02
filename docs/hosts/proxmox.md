@@ -28,9 +28,9 @@ The token can now read everything in the cluster and change nothing.
 
 ## Change or remove the cluster
 
-Press **Remove** on the cluster's row to remove it. The app keeps the stats that it has collected.
+Press **Remove** (the red trash can) on the cluster's row to remove it. The app keeps the stats that it has collected.
 
-Press **Edit** to change it. The app never shows the saved secret. If you leave the field empty, it keeps the old one. When you change the address, the port or the token ID, you have to enter the secret again.
+Press **Edit** (the pencil) to change it. The app never shows the saved secret. If you leave the field empty, it keeps the old one. When you change the address, the port or the token ID, you have to enter the secret again.
 
 ## The page shows no data
 

@@ -50,7 +50,7 @@ Look at the notice on the machine's row on the **Hosts** page:
 
 ## Remove a ZFS machine
 
-Press **Remove** on its row. The app stops reading at once and keeps the stats it has collected.
+Press **Remove** (the red trash can) on its row. The app stops reading at once and keeps the stats it has collected.
 
 The dialog also shows commands that remove the app's user and files from the machine. Run them there as root. If you already closed the dialog, here they are again:
 
