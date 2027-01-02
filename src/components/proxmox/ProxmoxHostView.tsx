@@ -47,7 +47,7 @@ export default function ProxmoxHostView({ overview }: Readonly<ProxmoxHostViewPr
   }, [overview.vms, overview.containers, overview.storages, overview.nodes])
 
   return (
-    <div className="bg-card border border-border rounded-sm overflow-x-auto">
+    <div className="bg-card border border-border rounded-sm overflow-x-auto mobile:shrink-0">
       {sortedNodes.map((node, nodeIdx) => {
         const key = nodeKey(node)
         const vms = vmsByNode.get(key) || []
@@ -69,20 +69,22 @@ export default function ProxmoxHostView({ overview }: Readonly<ProxmoxHostViewPr
               aria-controls={`proxmox-host-panel-${key}`}
               onClick={() => toggleProxmoxHostExpanded(key)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleProxmoxHostExpanded(key); } }}
-              className={`flex items-center gap-3 px-4 py-2.5 cursor-pointer transition-colors duration-150 ${
+              className={`flex items-center gap-x-3 gap-y-1 max-[35rem]:flex-wrap px-4 py-2.5 cursor-pointer transition-colors duration-150 ${
                 nodeIdx > 0 ? 'border-t border-border' : ''
               } ${hostExpanded ? 'bg-accent' : 'bg-level2'}`}
             >
-              <ChevronRight
-                size={18}
-                className={`transition-transform duration-200 shrink-0 ${hostExpanded ? 'rotate-90' : ''}`}
-              />
-              <Server size={18} className="shrink-0" />
-              <span className="font-bold">{node.node}</span>
-              <Badge variant={node.status === 'online' ? 'success' : 'destructive'}>
-                {node.status}
-              </Badge>
-              <div className="ml-auto flex items-center gap-4 text-sm tabular-nums">
+              <div className="contents max-[35rem]:flex max-[35rem]:w-full max-[35rem]:items-center max-[35rem]:gap-3">
+                <ChevronRight
+                  size={18}
+                  className={`transition-transform duration-200 shrink-0 ${hostExpanded ? 'rotate-90' : ''}`}
+                />
+                <Server size={18} className="shrink-0" />
+                <span className="font-bold max-[35rem]:min-w-0 max-[35rem]:wrap-anywhere">{node.node}</span>
+                <Badge variant={node.status === 'online' ? 'success' : 'destructive'}>
+                  {node.status}
+                </Badge>
+              </div>
+              <div className="ml-auto flex items-center gap-4 text-sm tabular-nums max-[35rem]:w-full max-[35rem]:justify-between max-[35rem]:gap-2 max-[24rem]:text-xs">
                 <span>CPU: {cpuPercent}%</span>
                 <span>Mem: {memPercent}%</span>
                 <span>Disk: {diskPercent}%</span>

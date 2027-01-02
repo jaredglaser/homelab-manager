@@ -13,6 +13,10 @@ export interface DataTableLayout {
 /** The layout of the DataTable around a component, or null outside any table. */
 export const DataTableLayoutContext = createContext<DataTableLayout | null>(null);
 
+export function useNarrowTable(): boolean {
+  return useContext(DataTableLayoutContext)?.narrow ?? false;
+}
+
 export function useSparklinesFit(): boolean {
   return useContext(DataTableLayoutContext)?.sparklinesFit ?? false;
 }

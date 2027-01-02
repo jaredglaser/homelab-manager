@@ -48,4 +48,14 @@ describe('GuestSection', () => {
     expect(betaName.isConnected).toBe(true);
     expect(betaName.textContent).toBe('web-beta');
   });
+
+  it('says beside the name on a phone what a guest does when it is not running', () => {
+    const guests = ['running', 'stopped', 'paused', 'suspended'].map((status, i) => ({ ...makeGuest('alpha.lan', `guest-${status}`), vmid: 100 + i, status }));
+    render(renderSection(guests));
+
+    const words = (status: string) => screen.getByText(`guest-${status}`).parentElement!.textContent;
+    expect(words('running')).toBe('guest-running');
+    for (const status of ['stopped', 'paused', 'suspended']) expect(words(status)).toBe(`guest-${status}${status}`);
+    expect(screen.getByRole('img', { name: 'running' })).toBeTruthy();
+  });
 });

@@ -61,9 +61,6 @@ export type DataTableProps<TRow extends RowData> = {
   /** Metric groups for responsive column toggling */
   metricGroups?: MetricGroup[];
 
-  /** Uses the narrow column sizes while the normal ones would make the table scroll sideways. */
-  shrinkToFit?: boolean;
-
   /** Max height for the scroll container (px). Rows beyond this scroll. */
   maxHeight?: number;
   /** Custom class name for each row based on its data */
@@ -86,6 +83,9 @@ const VIRTUALIZATION_THRESHOLD = 150;
 
 /** A table that measures itself shows no sparklines below this width in pixels, and starts later if its columns need more room (`sparklinesFitIn`). At this width, six metric columns with sparklines leave 348 px for the name. */
 export const SPARKLINE_MIN_WIDTH = 1428;
+
+/** Below this width in pixels a table takes the narrow layout. Every phone held upright is below it, and the normal columns of every table fit above it. */
+export const NARROW_TABLE_WIDTH = 640;
 
 interface ColumnFit {
   sparklines: boolean;
@@ -147,7 +147,6 @@ export function DataTable<TRow extends RowData>({
   enableColumnResizing = true,
   enableColumnVisibility = true,
   metricGroups,
-  shrinkToFit = false,
   maxHeight,
   rowClassName,
   rowAttributes,
@@ -222,9 +221,16 @@ export function DataTable<TRow extends RowData>({
   }, [isMobile, metricGroups, activeMetricGroupIndex]);
 
   const groupVisibility = inheritedLayout?.groupVisibility ?? ownGroupVisibility;
+  const narrow = inheritedLayout?.narrow ?? (containerWidth > 0 && containerWidth < NARROW_TABLE_WIDTH);
   const effectiveColumnVisibility = useMemo<ColumnVisibilityState>(
-    () => ({ ...columnVisibility, ...groupVisibility }),
-    [columnVisibility, groupVisibility],
+    () => {
+      const visibility: ColumnVisibilityState = { ...columnVisibility, ...groupVisibility };
+      for (const { id, meta } of columns) {
+        if (narrow && id !== undefined && meta?.hiddenWhenNarrow) visibility[id] = false;
+      }
+      return visibility;
+    },
+    [columns, narrow, columnVisibility, groupVisibility],
   );
 
   const expanded = controlledExpanded ?? internalExpanded;
@@ -277,8 +283,6 @@ export function DataTable<TRow extends RowData>({
   const isVirtualized = rows.length > VIRTUALIZATION_THRESHOLD;
   const visibleColumns = table.getVisibleLeafColumns();
   const sparklinesFit = inheritedLayout?.sparklinesFit ?? sparklinesFitIn(visibleColumns, containerWidth);
-  const narrow = inheritedLayout?.narrow
-    ?? (shrinkToFit && containerWidth < neededWidth(visibleColumns, { sparklines: false, narrow: false }));
   const layout = useMemo<DataTableLayout>(() => ({ groupVisibility, sparklinesFit, narrow }), [groupVisibility, sparklinesFit, narrow]);
   const sparklinesVisible = sparklinesFit && showSparklines;
   const gridTemplate = useMemo(() => buildGridTemplate(visibleColumns, { sparklines: sparklinesVisible, narrow }), [visibleColumns, sparklinesVisible, narrow]);
@@ -319,7 +323,7 @@ export function DataTable<TRow extends RowData>({
   }
 
   return (
-    <div ref={containerRef} className="flex flex-col flex-1 min-h-0">
+    <div ref={containerRef} className="flex flex-col flex-1 min-h-0" data-narrow-table={narrow || undefined}>
       {toolbar}
 
       <DataTableLayoutContext value={layout}>
@@ -338,7 +342,7 @@ export function DataTable<TRow extends RowData>({
                     headerGroup.headers.map((header) => (
                       <div
                         key={header.id}
-                        className={`px-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
+                        className={`px-3 narrow-table:px-1.5 narrow-table:first:pl-3 py-2 font-semibold text-sm whitespace-nowrap select-none ${
                           header.column.getCanSort() ? 'cursor-pointer hover:bg-accent' : ''
                         }`}
                         onClick={header.column.getToggleSortingHandler()}
@@ -470,14 +474,14 @@ function DataTableRow<TRow extends RowData>({ row, gridTemplate, rowClassName, r
     <div
       role={canExpand ? 'button' : undefined}
       tabIndex={canExpand ? 0 : undefined}
-      className={`group grid border-t border-border hover:bg-(--row-hover-tint) hover:shadow-[inset_0_0_0_1px_var(--row-hover-ring)] transition-[background-color,box-shadow] duration-150 ${canExpand ? 'cursor-pointer' : ''} ${customClass}`}
+      className={`group grid narrow-table:items-center border-t border-border hover:bg-(--row-hover-tint) hover:shadow-[inset_0_0_0_1px_var(--row-hover-ring)] transition-[background-color,box-shadow] duration-150 ${canExpand ? 'cursor-pointer' : ''} ${customClass}`}
       style={{ gridTemplateColumns: gridTemplate }}
       onClick={canExpand ? () => row.toggleExpanded() : undefined}
       onKeyDown={canExpand ? (e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.toggleExpanded(); } } : undefined}
       {...extraAttributes}
     >
       {row.getVisibleCells().map((cell) => (
-        <div key={cell.id} className="px-3 py-2">
+        <div key={cell.id} className="px-3 py-2 narrow-table:px-1.5 narrow-table:first:pl-3 narrow-table:text-sm">
           {flexRender(cell.column.columnDef.cell, cell.getContext())}
         </div>
       ))}

@@ -6,12 +6,15 @@ import { cn } from '@/lib/utils/cn';
 import type { ReactNode } from 'react';
 import type { RowData } from '@tanstack/react-table';
 import { MetricCell } from '@/components/ui/datatable/MetricCell';
+import { RowName } from '@/components/ui/datatable/RowName';
 import { MetricHeaderCell } from '@/components/ui/datatable/MetricHeaderCell';
 
 const METRIC_COL_SIZE = 180;
 const METRIC_COL_SIZE_COMPACT = 115;
-/** Room for a number without decimals and the unit "MiB/s". */
-const METRIC_COL_SIZE_NARROW = 107;
+/** Room for four digits and the unit "M/s". */
+const METRIC_COL_SIZE_NARROW = 73;
+/** Room for three digits with two decimals and the unit "M/s". */
+const METRIC_COL_SIZE_NARROW_DECIMALS = 91;
 
 /**
  * Creates a metric column that renders MetricCell with an optional sparkline.
@@ -33,6 +36,8 @@ export function metricColumn<TRow extends RowData>(opts: {
   showSparklines?: boolean;
   /** Whether to abbreviate unit labels (default: false) */
   useAbbreviatedUnits?: boolean;
+  /** Pixels that a long header or unit needs in a narrow table. */
+  minSizeNarrow?: number;
 }): ColumnDef<DataTableFeatures, TRow, unknown> {
   return {
     id: opts.id,
@@ -56,7 +61,7 @@ export function metricColumn<TRow extends RowData>(opts: {
     },
     size: METRIC_COL_SIZE_COMPACT,
     meta: {
-      sizeNarrow: opts.hasDecimals ? METRIC_COL_SIZE_COMPACT : METRIC_COL_SIZE_NARROW,
+      sizeNarrow: Math.max(opts.hasDecimals ? METRIC_COL_SIZE_NARROW_DECIMALS : METRIC_COL_SIZE_NARROW, opts.minSizeNarrow ?? 0),
       sizeCompact: METRIC_COL_SIZE_COMPACT,
       sizeFull: METRIC_COL_SIZE,
     },
@@ -103,12 +108,12 @@ export function nameColumn<TRow extends RowData>(opts: {
               className="shrink-0 w-4 h-4 object-contain"
             />
           )}
-          <span className="truncate">{label}</span>
+          <RowName>{label}</RowName>
         </div>
       );
     }),
     size: opts.size,
-    meta: { minWidth: 200, minWidthNarrow: 145 },
+    meta: { minWidth: 200, minWidthNarrow: 84 },
   };
 }
 
@@ -121,6 +126,7 @@ const STATUS_BADGE_CLASSES = {
 
 /**
  * Creates a status column that renders an outlined Badge with the entity's status.
+ * A narrow table has no room for it, so the name cell shows the status with `NameWithNarrowStatus` instead.
  */
 export function statusColumn<TRow extends RowData>(opts: {
   id: string;
@@ -137,6 +143,7 @@ export function statusColumn<TRow extends RowData>(opts: {
       </Badge>
     ),
     size: opts.size,
+    meta: { hiddenWhenNarrow: true },
   };
 }
 

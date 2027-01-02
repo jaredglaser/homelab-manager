@@ -51,6 +51,7 @@ function rateColumn(
     header,
     showSparklines,
     useAbbreviatedUnits,
+    minSizeNarrow: 91,
     getValue: (row) => rateCell(row, pick(row), format),
   });
 }
@@ -60,7 +61,7 @@ function buildColumns(showSparklines: boolean, useAbbreviatedUnits: boolean): Co
     nameColumn<GuestRow>({
       getLabel: (row) => row.name,
       cell: ({ row }) => (
-        <GuestCell vmid={row.original.vmid} name={row.original.name} />
+        <GuestCell vmid={row.original.vmid} name={row.original.name} status={row.original.status} />
       ),
     }),
     statusColumn<GuestRow>({

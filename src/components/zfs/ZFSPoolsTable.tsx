@@ -187,6 +187,7 @@ export default function ZFSPoolsTable({
       metricColumn<ZFSTableRow>({
         id: 'readOps',
         header: 'Read Ops/s',
+        minSizeNarrow: 96,
         showSparklines: general.showSparklines,
         useAbbreviatedUnits: general.useAbbreviatedUnits,
         getValue: (row) => {
@@ -198,6 +199,7 @@ export default function ZFSPoolsTable({
       metricColumn<ZFSTableRow>({
         id: 'writeOps',
         header: 'Write Ops/s',
+        minSizeNarrow: 96,
         showSparklines: general.showSparklines,
         useAbbreviatedUnits: general.useAbbreviatedUnits,
         getValue: (row) => {
@@ -233,6 +235,7 @@ export default function ZFSPoolsTable({
       metricColumn<ZFSTableRow>({
         id: 'utilization',
         header: 'Utilization',
+        minSizeNarrow: 88,
         hasDecimals: zfs.decimals.diskSpeed,
         showSparklines: general.showSparklines,
         useAbbreviatedUnits: general.useAbbreviatedUnits,
