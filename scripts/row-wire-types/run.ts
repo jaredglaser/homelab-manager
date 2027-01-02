@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * Asserts every `pool.query<Row>(...)` row interface against the result set Postgres
  * returns for that statement. Needs a reachable Postgres: it migrates a scratch database.

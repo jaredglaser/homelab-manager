@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * Run the whole repo's bun test suite as concurrent per-file shards.
  *

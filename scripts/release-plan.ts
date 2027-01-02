@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 // Sets the "Release plan" status on open PRs. Each milestone is one release. The open one that was
 // created first is the current release. Only its PRs may merge, and the release PR waits for all of them.
 // Dependabot's PRs are not part of the plan. They may merge at any time.
