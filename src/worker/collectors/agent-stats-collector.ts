@@ -155,7 +155,7 @@ export class AgentStatsCollector extends BaseCollector {
     const stream = await this.streamConnector({
       agentUrl: this.host.agentUrl,
       path: '/stats/stream',
-      signer: this.signer,
+      signer: () => this.useDatabase(this.signer),
       signal: this.signal,
       caCertPem: this.caCertPem,
     });

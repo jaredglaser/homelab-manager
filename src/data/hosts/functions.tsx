@@ -41,15 +41,6 @@ async function loadTlsCertsRepo(): Promise<import('@/lib/database/repositories/a
   return new AgentTlsCertificatesRepository(dbClient.getPool());
 }
 
-function hostSigner(keypairs: import('@/lib/database/repositories/agent-keypairs-repository').AgentKeypairsRepository) {
-  return async (hostName: string): Promise<() => Promise<string>> => {
-    const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
-    const privateKey = await keypairs.getPrivateKeyForHost(hostName);
-    if (!privateKey) throw missingAgentKeypairError(hostName);
-    return () => signAgentJwt(privateKey, hostName);
-  };
-}
-
 /**
  * checkHealth for read-only probes. The keypair repo needs a master key a deployment
  * may not have, so an unusable keyring degrades to liveness instead of throwing.
@@ -57,6 +48,7 @@ function hostSigner(keypairs: import('@/lib/database/repositories/agent-keypairs
 async function buildProbeCheckHealth() {
   const tlsCerts = await loadTlsCertsRepo();
   const readCert = (hostName: string) => tlsCerts.getCertForHost(hostName);
+  const { hostSigner } = await import('@/lib/hosts/host-signer');
   try {
     return createCheckHealth(readCert, hostSigner(await loadKeypairsRepo()));
   } catch (err) {
@@ -195,6 +187,7 @@ export const updateAgent = createServerFn({ method: 'POST' })
     const baseDeps = await loadDeps();
     const keypairs = await loadKeypairsRepo();
     const tlsCerts = await loadTlsCertsRepo();
+    const { hostSigner } = await import('@/lib/hosts/host-signer');
     const getSigner = hostSigner(keypairs);
     const getCaCert = (hostName: string) => tlsCerts.getCertForHost(hostName);
     return handleUpdateAgent({ ...baseDeps, getSigner, checkHealth: createCheckHealth(getCaCert, getSigner), getCaCert }, data);
