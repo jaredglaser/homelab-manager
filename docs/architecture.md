@@ -167,15 +167,12 @@ User's Browser --UI edit--> homelab-manager commits ----------------> Deploy Pip
 
 Hosts are registered on the Hosts page and stored in the `managed_hosts` database table with agent connection details and capabilities (docker).
 
-**Collector creation** ([`src/worker/collector-factory.ts`](../src/worker/collector-factory.ts)):
-- `resolveAgentUrl()`: rewrites localhost agent URLs to Docker-internal hostnames via `WORKER_LOCALHOST_AGENT` env var
-
 **Managed-host collector lifecycle** ([`src/worker/host-collector-manager.ts`](../src/worker/host-collector-manager.ts)):
 - `HostCollectorManager`: owns one `AsyncDisposableStack` per registered host, each containing `AgentStatsCollector` and `ContainerInventoryCollector` when the host has the Docker capability. `reconcile()` is the sole mutator: it adds collectors for new hosts, disposes them for removed hosts, and recreates them when a host's `agentUrl` or capabilities change. Reconcile calls are serialised through an internal promise chain so back-to-back notifications don't race.
 
 **JWT signing**: Per-agent Ed25519 keypairs are stored encrypted in `agent_keypairs`. The deploy pipeline signs a short-lived JWT for each request; the agent verifies it against its trusted public JWK. Hosts with no keypair are skipped with a logged warning.
 
-**URL remapping**: `resolveAgentUrl()` rewrites localhost agent URLs to Docker-internal hostnames via `WORKER_LOCALHOST_AGENT` env var, enabling the worker container to reach agents on the same Docker network.
+**An agent saved as localhost**: `workerFetch()` ([`src/worker/collector-factory.ts`](../src/worker/collector-factory.ts)) carries every agent request of the worker, for stats, inventory and health checks. It sends a request for localhost to the name in `WORKER_LOCALHOST_AGENT`, so the worker's container reaches an agent on the same Docker network. Over HTTPS, the pinned certificate is still checked for the saved name.
 
 ### Agent Container (`agent/`)
 

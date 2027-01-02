@@ -1,34 +1,54 @@
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import type { DatabaseClient } from '@/lib/clients/database-client';
+import { workerFetch } from '../collector-factory';
 
-describe('resolveAgentUrl', () => {
-  let savedEnv: string | undefined;
+describe('workerFetch', () => {
+  const savedEnv = process.env.WORKER_LOCALHOST_AGENT;
+  const tls = { ca: 'PINNED', rejectUnauthorized: true };
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
 
   beforeEach(() => {
-    savedEnv = process.env.WORKER_LOCALHOST_AGENT;
     delete process.env.WORKER_LOCALHOST_AGENT;
+    fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(new Response());
   });
 
   afterEach(() => {
-    if (savedEnv === undefined) {
-      delete process.env.WORKER_LOCALHOST_AGENT;
-    } else {
-      process.env.WORKER_LOCALHOST_AGENT = savedEnv;
-    }
+    fetchSpy.mockRestore();
+    if (savedEnv === undefined) delete process.env.WORKER_LOCALHOST_AGENT;
+    else process.env.WORKER_LOCALHOST_AGENT = savedEnv;
   });
 
-  it('returns url unchanged when WORKER_LOCALHOST_AGENT is not set', async () => {
-    const { resolveAgentUrl } = await import('../collector-factory');
-    expect(resolveAgentUrl('http://192.168.1.50:9090')).toBe('http://192.168.1.50:9090');
-    expect(resolveAgentUrl('http://localhost:9090')).toBe('http://localhost:9090');
+  it.each(['https://localhost:9090/health', 'http://localhost:9090/health'])('sends %s as it is without the setting', async (url) => {
+    await workerFetch(url, { tls });
+    expect(fetchSpy).toHaveBeenCalledWith(url, { tls });
   });
 
-  it('replaces localhost with docker host', async () => {
+  it.each([
+    'https://192.168.1.50:9090/health',
+    'http://192.168.1.50:9090/health',
+    'https://localhost.example.com:9090/health',
+    'https://localhost:9090@192.168.1.50/health',
+    'https://hlm-agent:9090/health',
+  ])('sends %s as it is with the setting', async (url) => {
     process.env.WORKER_LOCALHOST_AGENT = 'hlm-agent';
-    const { resolveAgentUrl } = await import('../collector-factory');
-    expect(resolveAgentUrl('http://localhost:9090')).toBe('http://hlm-agent:9090');
-    expect(resolveAgentUrl('http://127.0.0.1:9090')).toBe('http://hlm-agent:9090');
-    expect(resolveAgentUrl('http://192.168.1.50:9090')).toBe('http://192.168.1.50:9090');
+    await workerFetch(url, { tls });
+    expect(fetchSpy).toHaveBeenCalledWith(url, { tls });
+  });
+
+  it.each([
+    ['https://localhost:9090/health', 'localhost'],
+    ['https://127.0.0.1:9090/health', '127.0.0.1'],
+    ['https://[::1]:9090/health', '::1'],
+  ])('sends %s to the setting\'s name, and has the pinned certificate checked for %s without following a redirect', async (url, serverName) => {
+    process.env.WORKER_LOCALHOST_AGENT = 'hlm-agent';
+    await workerFetch(url, { redirect: 'follow', tls });
+    expect(fetchSpy).toHaveBeenCalledWith('https://hlm-agent:9090/health', { redirect: 'manual', tls: { ...tls, serverName } });
+  });
+
+  it('sends a plain HTTP request to the setting\'s name', async () => {
+    process.env.WORKER_LOCALHOST_AGENT = 'hlm-agent';
+    await workerFetch('http://127.0.0.1:9090/stats/stream', { redirect: 'manual' });
+    expect(fetchSpy).toHaveBeenCalledWith('http://hlm-agent:9090/stats/stream', { redirect: 'manual' });
   });
 });
 

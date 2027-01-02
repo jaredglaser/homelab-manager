@@ -4,7 +4,7 @@ import {
   zAgentInfoResponse,
 } from '@homelab-manager/agent/types';
 import { retry } from '@/lib/utils/backoff';
-import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl } from '@/lib/clients/agent-http';
+import { agentFetch, isCertificateRejectionError, isMissingPinError, isTimeoutError, isTlsHandshakeError, readAgentReply, toPlainHttpUrl, type FetchFn } from '@/lib/clients/agent-http';
 
 export interface AgentInfoDetail {
   version?: string;
@@ -61,7 +61,7 @@ const MAX_UNHEALTHY_BODY_BYTES = 4096;
 async function fetchAgentInfo(
   agentUrl: string,
   timeoutMs: number,
-  fetchFn: typeof fetch,
+  fetchFn: FetchFn,
   getToken: () => Promise<string>,
   caCertPem?: string | null,
 ): Promise<AgentInfoDetail> {
@@ -125,7 +125,7 @@ async function fetchAgentInfo(
 export async function checkAgentHealth(
   agentUrl: string,
   timeoutMs: number = HEALTH_CHECK_TIMEOUT_MS,
-  fetchFn: typeof fetch = globalThis.fetch,
+  fetchFn: FetchFn = globalThis.fetch,
   getToken?: () => Promise<string>,
   /** Pinned per-host TLS certificate (PEM), used when the agent URL is https. */
   caCertPem?: string | null,
@@ -284,7 +284,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
   return new TextDecoder().decode(bytes);
 }
 
-async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: typeof fetch): Promise<boolean> {
+async function probePlainHttpAgent(agentUrl: string, timeoutMs: number, fetchFn: FetchFn): Promise<boolean> {
   let plainHttpUrl: string;
   try {
     const parsed = new URL(agentUrl);

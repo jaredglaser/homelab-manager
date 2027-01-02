@@ -9,7 +9,8 @@
  * is the parsed JSON body of a `data: ` SSE field.
  */
 
-import { agentFetch } from '@/lib/clients/agent-http';
+import { agentFetch, type FetchFn } from '@/lib/clients/agent-http';
+import { workerFetch } from '@/worker/collector-factory';
 
 export class AgentSseStreamError extends Error {
   constructor(
@@ -22,9 +23,6 @@ export class AgentSseStreamError extends Error {
   }
 }
 
-/** Minimal fetch shape the module needs; avoids requiring test doubles to match `typeof fetch` exactly (e.g. its `preconnect` static). */
-type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
-
 export interface AgentSseConnectOptions {
   /** Base agent URL, e.g. `http://192.168.1.10:9090` (trailing slash tolerated). */
   agentUrl: string;
@@ -34,7 +32,7 @@ export interface AgentSseConnectOptions {
   signal: AbortSignal;
   /** Pinned per-host TLS certificate (PEM), applied to https agent URLs. */
   caCertPem?: string | null;
-  /** Injectable fetch for testing. Defaults to global fetch. */
+  /** Injectable fetch for testing. Defaults to workerFetch. */
   fetchFn?: FetchFn;
 }
 
@@ -71,13 +69,13 @@ export async function connectAgentSseStream(
   options: AgentSseConnectOptions,
 ): Promise<AsyncGenerator<unknown, void, void>> {
   const url = joinAgentUrl(options.agentUrl, options.path);
-  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  const fetchFn = options.fetchFn ?? workerFetch;
 
   const response = await agentFetch(url, {
     headers: { Authorization: `Bearer ${await options.signer()}` },
     signal: options.signal,
     redirect: 'manual',
-  }, { caCertPem: options.caCertPem }, fetchFn as typeof fetch);
+  }, { caCertPem: options.caCertPem }, fetchFn);
 
   if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
     response.body?.cancel().catch(() => {});

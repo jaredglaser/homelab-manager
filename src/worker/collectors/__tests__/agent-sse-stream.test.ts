@@ -1,4 +1,4 @@
-import { describe, it, expect, mock } from 'bun:test';
+import { describe, it, expect, mock, spyOn } from 'bun:test';
 import { AgentSseStreamError, connectAgentSseStream } from '@/worker/collectors/agent-sse-stream';
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -42,6 +42,29 @@ describe('connectAgentSseStream', () => {
     expect(url).toBe('http://192.168.1.10:9090/stats/stream');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-token');
     expect(init.redirect).toBe('manual');
+  });
+
+  it('reaches an agent saved as localhost at the name in WORKER_LOCALHOST_AGENT', async () => {
+    const savedEnv = process.env.WORKER_LOCALHOST_AGENT;
+    process.env.WORKER_LOCALHOST_AGENT = 'hlm-agent';
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(new Response(createMockSSEStream([])));
+    try {
+      await connectAgentSseStream({
+        agentUrl: 'https://localhost:9090',
+        path: '/stats/stream',
+        signer: async () => 'tok',
+        signal: new AbortController().signal,
+        caCertPem: 'PINNED',
+      });
+      expect(fetchSpy.mock.calls[0]).toMatchObject([
+        'https://hlm-agent:9090/stats/stream',
+        { tls: { ca: 'PINNED', rejectUnauthorized: true, serverName: 'localhost' } },
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      if (savedEnv === undefined) delete process.env.WORKER_LOCALHOST_AGENT;
+      else process.env.WORKER_LOCALHOST_AGENT = savedEnv;
+    }
   });
 
   it('normalizes a trailing slash on the agent URL via URL join', async () => {

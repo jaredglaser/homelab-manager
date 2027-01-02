@@ -11,7 +11,6 @@ import { EntityMetadataRepository } from '@/lib/database/repositories/entity-met
 import type { BaseCollector } from './collectors/base-collector';
 import { AgentStatsCollector } from './collectors/agent-stats-collector';
 import { ContainerInventoryCollector } from './collectors/container-inventory-collector';
-import { resolveAgentUrl } from './collector-factory';
 
 export interface HostCollectorBundle {
   collectors: BaseCollector[];
@@ -89,17 +88,16 @@ export function defaultHostCollectorFactory(
   return (host, signer, controller, stack, caCertPem) => {
     const collectors: BaseCollector[] = [];
     const runners: Promise<void>[] = [];
-    const resolved = { ...host, agentUrl: resolveAgentUrl(host.agentUrl) };
     const dockerWanted = shouldStartDocker(workerConfig, host.capabilities);
 
     if (dockerWanted) {
-      const stats = stack.use(new AgentStatsCollector(db, workerConfig, resolved, signer, controller, undefined, caCertPem));
+      const stats = stack.use(new AgentStatsCollector(db, workerConfig, host, signer, controller, undefined, caCertPem));
       collectors.push(stats);
       runners.push(stats.run());
 
       const inventory = stack.use(
         new ContainerInventoryCollector(
-          { name: host.name, agentUrl: resolved.agentUrl },
+          { name: host.name, agentUrl: host.agentUrl },
           signer,
           inventoryRepo,
           controller,
