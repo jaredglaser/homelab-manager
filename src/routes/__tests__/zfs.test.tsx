@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach } from 'bun:test';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@/lib/test/testing-library';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Provider, createStore } from 'jotai';
@@ -7,9 +7,11 @@ import { mockModule } from '@/lib/test/mock-module';
 import { FakeMuxConnection } from '@/lib/test/fake-mux';
 import { seedSession } from '@/lib/test/session';
 import { queryClient } from '@/lib/query-client';
+import { ZFS_PRELOAD_KEY } from '@/lib/constants/preload-queries';
 import { poolProblemMessage, zfsDeviceState } from '@/lib/zfs/device-state';
 import { ZFS_NODE_PENDING_MESSAGE, zfsNodeNotice, type ZfsNodeSummary } from '@/lib/zfs/node-state';
 import type { ZFSStatsRow } from '@/types/zfs';
+import type * as EChartsLazyModule from '@/components/charts/EChartsLazy';
 import type * as ZfsFunctions from '@/data/zfs/functions';
 
 const fakeMux = new FakeMuxConnection();
@@ -19,13 +21,17 @@ mockModule<typeof import('@/lib/mux/mux-connection')>('@/lib/mux/mux-connection'
 }));
 
 let nodes: ZfsNodeSummary[] = [];
+let nodesAnswer: Promise<ZfsNodeSummary[]> | undefined;
 let history: ZFSStatsRow[] = [];
+let lastSample: Promise<ZFSStatsRow[]> = Promise.resolve([]);
 mockModule<typeof ZfsFunctions>('@/data/zfs/functions', (real) => ({
   ...real,
-  listZfsNodes: mock(async () => nodes) as unknown as typeof real.listZfsNodes,
+  listZfsNodes: mock(() => nodesAnswer ?? Promise.resolve(nodes)) as unknown as typeof real.listZfsNodes,
   getHistoricalZFSStats: mock(async () => history) as unknown as typeof real.getHistoricalZFSStats,
-  getZfsLastSample: mock(async () => []) as unknown as typeof real.getZfsLastSample,
+  getZfsLastSample: mock(() => lastSample) as unknown as typeof real.getZfsLastSample,
 }));
+
+mockModule<typeof EChartsLazyModule>('@/components/charts/EChartsLazy', (real) => ({ ...real, default: () => null }));
 
 const { Route } = await import('@/routes/zfs');
 const ZfsPage = Route.options.component!;
@@ -64,8 +70,10 @@ function poolRow(host: string): ZFSStatsRow {
   };
 }
 
+const problemText = (host: string, state: string) => poolProblemMessage('tank', host, zfsDeviceState(state)!)!;
+
 function renderPage() {
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
       <Provider store={createStore()}><ZfsPage /></Provider>
     </QueryClientProvider>,
@@ -76,6 +84,9 @@ beforeEach(() => {
   fakeMux.subscriptions.clear();
   fakeMux.status = { connected: true, error: null };
   queryClient.clear();
+  localStorage.clear();
+  lastSample = Promise.resolve([]);
+  nodesAnswer = undefined;
   seedSession('viewer');
 });
 
@@ -131,7 +142,7 @@ describe('ZFS page, pool states', () => {
     history = [{ ...poolRow('pve1'), state: 'DEGRADED' }];
     renderPage();
 
-    expect(await screen.findByText(poolProblemMessage('tank', 'pve1', zfsDeviceState('DEGRADED')!)!)).toBeTruthy();
+    expect(await screen.findByText(problemText('pve1', 'DEGRADED'))).toBeTruthy();
     expect(shownStates()).toEqual(['Degraded', 'Degraded']);
   });
 
@@ -142,7 +153,7 @@ describe('ZFS page, pool states', () => {
 
     expect(await screen.findByTestId('zfs-node-notice-pve1')).toBeTruthy();
     expect(shownStates()).toEqual(['Degraded', 'Degraded']);
-    expect(screen.getByTestId('zfs-pool-alerts')).toBeTruthy();
+    expect(await screen.findByText(problemText('pve1', 'DEGRADED'))).toBeTruthy();
   });
 
   it('drops the setup script advice of a failed read only while a pool of that host is broken', async () => {
@@ -156,8 +167,79 @@ describe('ZFS page, pool states', () => {
 
     const textFor = (summary: ZfsNodeSummary, hasBrokenPool: boolean) =>
       zfsNodeNotice({ ...summary, lastSuccessAt: null }, () => '', 'zfs-page', hasBrokenPool)!;
-    await screen.findByTestId('zfs-pool-alerts');
+    await screen.findByText(problemText('pve1', 'SUSPENDED'));
     expect(screen.getByTestId('zfs-node-notice-pve1').textContent).toStartWith(textFor(nodes[0], true));
     expect(screen.getByTestId('zfs-node-notice-pve2').textContent).toStartWith(textFor(nodes[1], false));
+  });
+
+  it('keeps minimized notices minimized after a reload while the last data of an unreachable host loads', async () => {
+    nodes = [
+      node({ id: 1, name: 'pve1', state: 'unreachable', lastSuccessAt: Date.now() - 200_000 }),
+      node({ id: 2, name: 'pve2' }),
+    ];
+    history = [{ ...poolRow('pve2'), state: 'DEGRADED' }];
+    const pve1 = [{ ...poolRow('pve1'), time: nodes[0].lastSuccessAt!, state: 'FAULTED' }];
+    lastSample = Promise.resolve(pve1);
+    const firstVisit = renderPage();
+    await screen.findByText(problemText('pve1', 'FAULTED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    firstVisit.unmount();
+
+    queryClient.clear();
+    const answer = Promise.withResolvers<ZFSStatsRow[]>();
+    lastSample = answer.promise;
+    renderPage();
+    expect(await screen.findByRole('button', { name: /^Degraded\./ })).toBeTruthy();
+    await act(async () => answer.resolve(pve1));
+    expect(await screen.findByRole('button', { name: /^Faulted\./ })).toBeTruthy();
+    expect(screen.queryByText(problemText('pve1', 'FAULTED'))).toBeNull();
+    expect(screen.queryByText(problemText('pve2', 'DEGRADED'))).toBeNull();
+  });
+
+  it('keeps the notice of a host minimized while it sends nothing for longer than the page keeps rows', async () => {
+    nodes = [node({ id: 1, name: 'pve1' }), node({ id: 2, name: 'pve2' })];
+    const pve1 = { ...poolRow('pve1'), state: 'DEGRADED' };
+    const pve2 = { ...poolRow('pve2'), state: 'DEGRADED' };
+    history = [pve1, pve2];
+    const firstVisit = renderPage();
+    await screen.findByText(problemText('pve1', 'DEGRADED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    firstVisit.unmount();
+
+    for (const sending of [[pve2], [pve1, pve2]]) {
+      queryClient.clear();
+      history = sending;
+      const visit = renderPage();
+      expect(await screen.findByRole('button', { name: /^Degraded\./ })).toBeTruthy();
+      expect((await screen.findByText('hosts')).parentElement?.textContent).toBe(`${sending.length} hosts`);
+      expect(screen.queryByText(problemText('pve1', 'DEGRADED'))).toBeNull();
+      expect(screen.queryByText(problemText('pve2', 'DEGRADED'))).toBeNull();
+      visit.unmount();
+    }
+  });
+
+  it('forgets a minimized problem that was solved, also when the history is there before the list of nodes', async () => {
+    nodes = [node({ id: 1, name: 'pve1' })];
+    history = [{ ...poolRow('pve1'), state: 'DEGRADED' }];
+    const firstVisit = renderPage();
+    await screen.findByText(problemText('pve1', 'DEGRADED'));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    firstVisit.unmount();
+
+    queryClient.clear();
+    history = [poolRow('pve1')];
+    queryClient.setQueryData(ZFS_PRELOAD_KEY, history);
+    const answer = Promise.withResolvers<ZfsNodeSummary[]>();
+    nodesAnswer = answer.promise;
+    const secondVisit = renderPage();
+    await screen.findByText('pve1');
+    await act(async () => answer.resolve(nodes));
+    await waitFor(() => expect(localStorage.getItem('homelab-layout/v1/notices/minimized')).not.toContain('pve1'));
+    secondVisit.unmount();
+
+    queryClient.clear();
+    history = [{ ...poolRow('pve1'), state: 'DEGRADED' }];
+    renderPage();
+    expect(await screen.findByText(problemText('pve1', 'DEGRADED'))).toBeTruthy();
   });
 });

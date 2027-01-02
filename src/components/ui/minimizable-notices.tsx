@@ -45,13 +45,15 @@ interface MinimizableNoticesProps {
   place: string;
   /** Undefined while the page can't tell yet, such as before the data is there. An empty list means that every problem is solved. */
   notices: Notice[] | undefined;
+  /** What the page can't tell about yet, as the start of a `problem`, such as `nas01/` while that host sends nothing. Those problems don't count as solved. */
+  undecided?: string[];
   children: ReactNode;
 }
 
 /** Wraps the part of a page that holds both the NoticeToggle and the NoticePanel. Without a notice, neither shows. */
-function MinimizableNotices({ place, notices, children }: Readonly<MinimizableNoticesProps>) {
+function MinimizableNotices({ place, notices, undecided, children }: Readonly<MinimizableNoticesProps>) {
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const { minimized, setMinimized } = useMinimizedNotices(place, notices?.map(({ problem, severity }) => ({ problem, rank: SEVERITIES[severity].rank })));
+  const { minimized, setMinimized } = useMinimizedNotices(place, notices?.map(({ problem, severity }) => ({ problem, rank: SEVERITIES[severity].rank })), undecided);
   const worstFirst = [...(notices ?? [])].sort((a, b) => SEVERITIES[a.severity].rank - SEVERITIES[b.severity].rank);
   return (
     <NoticesContext value={{ notices: worstFirst, minimized, setMinimized, toggleRef }}>

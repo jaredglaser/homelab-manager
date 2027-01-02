@@ -77,6 +77,27 @@ test('the last table row can be scrolled into view while the browser bar shows',
     .toBeLessThanOrEqual(0);
 });
 
+for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  test(`at ${size.width} x ${size.height}, the line with the pool notices' button stays while the ZFS table and charts scroll`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.addInitScript(() => {
+      (window as unknown as { __mockZfsStates: Record<string, string> }).__mockZfsStates = { rust: 'DEGRADED', system: 'FAULTED' };
+    });
+    await page.goto('/zfs');
+    await page.getByRole('button', { name: 'Minimize', exact: true }).tap();
+    const button = page.getByRole('button', { name: /^Faulted\./ });
+    const before = await button.boundingBox();
+
+    const lastChart = zfsCharts(page).last();
+    await expect(async () => {
+      await lastChart.scrollIntoViewIfNeeded();
+      await expect(lastChart).toBeInViewport({ ratio: 1, timeout: 500 });
+    }).toPass();
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.boundingBox()).toEqual(before);
+  });
+}
+
 test('the ZFS pools show on a phone, and the page scrolls on to the last chart', async ({ page }) => {
   await page.goto('/zfs');
   await expect(page.getByText('Pool I/O Speed')).toBeVisible();

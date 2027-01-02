@@ -18,7 +18,7 @@ for (const width of [390, 1280]) {
     await page.goto('/zfs');
     await tableRow(page, /^rust/).click();
     await expect(tableRow(page, /^sdc/)).toHaveText(/^sdcOnline/);
-    const alerts = page.getByTestId('zfs-pool-alerts').getByRole('alert');
+    const alerts = page.getByRole('alert');
     await expect(alerts).toHaveCount(0);
 
     await setStates(page, { rust: 'DEGRADED', 'rust/raidz2-0': 'DEGRADED', 'rust/raidz2-0/sdc': 'OFFLINE', system: 'FAULTED' });
@@ -31,6 +31,52 @@ for (const width of [390, 1280]) {
     await expect(alerts).toHaveCount(0);
     await expect(tableRow(page, /^sdc/)).toHaveText(/^sdcOnline/);
     await expect(tableRow(page, /^nas01/).getByTestId('zfs-state-chip')).toHaveCount(0);
+  });
+}
+
+for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+  test(`at ${size.width} x ${size.height}, the pool notices minimize into one button that follows the worst pool`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto('/zfs');
+    await expect(tableRow(page, /^rust/)).toBeVisible();
+    const alerts = page.getByRole('alert');
+    const button = (shortTitle: string) => page.getByRole('button', { name: new RegExp(`^${shortTitle}\\.`) });
+    const minimize = page.getByRole('button', { name: 'Minimize', exact: true });
+
+    await setStates(page, { rust: 'DEGRADED' });
+    await expect(alerts).toHaveText([DEGRADED]);
+    await minimize.click();
+    await expect(alerts).toHaveCount(0);
+    await expect(button('Degraded')).toBeInViewport({ ratio: 1 });
+    await expect(button('Degraded')).toHaveClass(/bg-warning/);
+
+    await setStates(page, { rust: 'DEGRADED', system: 'FAULTED' });
+    await expect(alerts).toHaveText([FAULTED, DEGRADED]);
+    await minimize.click();
+    await expect(button('Faulted')).toHaveClass(/bg-destructive/);
+    await expect(button('Degraded')).toHaveCount(0);
+
+    await page.addInitScript(() => {
+      (window as unknown as { __mockZfsStates: Record<string, string> }).__mockZfsStates = { rust: 'DEGRADED', system: 'FAULTED' };
+    });
+    await page.reload();
+    await expect(button('Faulted')).toBeVisible();
+    await expect(alerts).toHaveCount(0);
+
+    await setStates(page, { rust: 'DEGRADED' });
+    await expect(button('Degraded')).toBeVisible();
+    await expect(alerts).toHaveCount(0);
+    await setStates(page, { rust: 'FAULTED' });
+    await expect(alerts).toHaveCount(1);
+    await minimize.click();
+    await setStates(page, {});
+    await expect(button('Faulted')).toHaveCount(0);
+    await setStates(page, { rust: 'FAULTED' });
+    await expect(alerts).toHaveCount(1);
+
+    await minimize.click();
+    await button('Faulted').click();
+    await expect(alerts).toHaveCount(1);
   });
 }
 
