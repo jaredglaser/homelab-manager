@@ -28,14 +28,14 @@ body:
     id: app-version
     attributes:
       label: Version of Homelab Manager
-      description: Run `docker compose images` in the app's directory. The version is in the TAG column.
+      description: Run `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' $(docker compose ps -aq web)` in the app's folder and paste the output. If you run the app from the source code, enter the commit.
     validations:
       required: true
   - type: input
     id: agent-version
     attributes:
       label: Version of the agent
-      description: Only if the bug is about a Docker host or a stack. Look for `AGENT_IMAGE` in the `.env` on that host.
+      description: Only if the bug is about a Docker host or a stack. Run `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' hlm-agent` on that host and paste the output.
   - type: dropdown
     id: install
     attributes:
@@ -50,11 +50,11 @@ body:
     id: app-log
     attributes:
       label: Log of the app
-      description: The output of `docker compose logs --tail 200 web worker` in the app's directory.
+      description: Run `docker compose logs --tail 200 web worker` in the app's folder and paste the output.
       render: text
   - type: textarea
     id: agent-log
     attributes:
       label: Log of the agent
-      description: Only if the bug is about a Docker host or a stack. The output of `docker logs --tail 200 hlm-agent` on that host.
+      description: Only if the bug is about a Docker host or a stack. Run `docker logs --tail 200 hlm-agent` on that host and paste the output.
       render: text

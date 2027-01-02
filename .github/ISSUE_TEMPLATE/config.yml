@@ -5,4 +5,4 @@ contact_links:
     about: For help with your installation and for anything that isn't a bug or an idea.
   - name: Report a security problem
     url: https://github.com/jaredglaser/homelab-manager/security/advisories/new
-    about: Only the maintainer can read it.
+    about: Your report is private. Only the maintainer can read it.
