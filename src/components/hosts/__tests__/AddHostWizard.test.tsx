@@ -487,7 +487,7 @@ describe('AddHostWizard', () => {
       expect(screen.getByRole('button', { name: 'Re-run provisioning' })).toBeDefined()
     })
 
-    it('links the runbook recovery steps when the failure names a section', async () => {
+    it('links the recovery steps when the failure names a guide page', async () => {
       const user = setupUser()
       render(
         <AddHostWizard

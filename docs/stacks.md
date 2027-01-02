@@ -5,7 +5,7 @@ A stack is a Compose file that Homelab Manager keeps and runs on one of your Doc
 ## Create and deploy a stack
 
 1. Open **Stacks** and press **New stack**.
-2. Enter a name, choose the host, and press **Create Stack**. The deploy mode matters only if you use [git](stacks-with-git.md).
+2. Enter a name and press **Create Stack**. If you have more than one Docker host, choose one first. The deploy mode matters only if you use [git](stacks-with-git.md).
 3. Paste your Compose file on the **Compose** tab and press **Save & Commit**.
 4. If the file uses variables, such as `${DB_PASSWORD}`, open the **Secrets** tab, enter their values and press **Save changes**. They are stored encrypted and never go into git.
 5. Press **Deploy**.

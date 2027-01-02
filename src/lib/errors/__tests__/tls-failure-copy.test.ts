@@ -137,7 +137,7 @@ describe('tlsFailureMessage', () => {
     expect(tlsFailureGuidance('poll_timeout').retryUseless).toBe(false);
   });
 
-  it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
+  it('names a guide page only where the message cannot carry the whole fix', () => {
     expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docPage)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
   });
 

@@ -27,6 +27,7 @@ Run all commands in the app's folder.
    | `homelab.dump` | Hosts, stack secrets, git tokens, settings, stats and the deploy history |
    | `git-repos.tgz` | Your stacks with every earlier version |
    | `.env` | Your settings and the `MASTER_KEY` |
+   | The file with the master key, if you set `MASTER_KEY_FILE` | The master key, which is then not in `.env` |
    | `docker-compose.yml` | The app's containers |
    | `docker-compose.override.yml` and `oidc-ca.crt`, if you have them | Your own additions |
 
@@ -73,8 +74,8 @@ Copy the files from the backup into the app's folder. On a new machine, create t
 
 ## Restore only a part
 
-- **Only the stacks:** do everything above except restoring the database.
-- **Only the database:** do everything above except restoring the stacks. The `.env` must have the `MASTER_KEY` from the time of the backup.
+- **Only the stacks:** copy only `git-repos.tgz` into the app's folder, and skip the step that restores the database.
+- **Only the database:** copy only `homelab.dump` into the app's folder, and skip the step that restores the stacks. If you changed the `MASTER_KEY` since the backup, put the one from the backup back into `.env`.
 
 If the Stacks page then says "The stacks repository is not in its folder", follow [Start over](#start-over).
 
@@ -84,7 +85,7 @@ If you have no backup of the database, install the app again and restore only th
 
 The Stacks page says "The stacks repository is not in its folder" when the folder is empty or holds a different repository than before. Until you fix this, the app changes no stack.
 
-Most often, a disk or a network share isn't mounted. Mount it, run `docker compose restart web` and press **Check again**.
+Most often, a disk or a network share isn't mounted. Mount it, run `docker compose restart web` and press **Check again**. If you replaced the volume with a folder of your own, it must be the folder that contains `stacks.git`, not `stacks.git` itself.
 
 If you restored or replaced the repository, or if it is gone for good, tell the app to use what is in the folder now. Your hosts and the deploy history stay.
 

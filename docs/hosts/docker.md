@@ -22,7 +22,7 @@ To update an agent, see [Updating](../updating/README.md). To deploy something o
 
 ## Keep stacks in another folder
 
-The agent saves the files of your stacks in `/opt/homelab-manager/stacks` on the host. To use another folder, change `HLM_STACKS_DIR` in the agent's `.env` before you deploy the first stack, and run `docker compose up -d`.
+The agent saves the files of your stacks and its own certificate in `/opt/homelab-manager/stacks` on the host. To use another folder, change `HLM_STACKS_DIR` in the agent's `.env` before you start the agent for the first time.
 
 If the agent's log says "Stacks directory is not writable", run this as root on the host, with your own folder at the end:
 
@@ -53,7 +53,7 @@ The agent makes its own certificate, and Homelab Manager accepts only that one. 
    docker restart hlm-agent
    ```
 
-2. On the **Hosts** page, press **Rotate TLS** (the shield) on the host's row, then **Enroll over plain HTTP**.
+2. On the **Hosts** page, press **Rotate TLS** (the shield) on the host's row, then **Enroll over plain HTTP**. If the row has a **Finish setup** button instead, press that, go to the last step and press **Verify connection**.
 3. Wait until the row shows the result, usually less than a minute.
 4. Press the key icon on the row and compare the fingerprint of the certificate with the one in the agent's log. This command shows the log on the host:
 

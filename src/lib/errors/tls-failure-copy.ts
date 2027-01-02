@@ -35,7 +35,7 @@ interface TlsFailureCopy {
   headline: string | ((detail?: string) => string);
   /** The next action, named concretely. */
   fix: string | Fix;
-  /** Runbook anchor, when the fix needs more than one line of explanation. */
+  /** Page and heading in docs/, when the fix needs more than one line of explanation. */
   docPage?: string;
   /** True when running the same operation again cannot change the outcome. */
   retryUseless: boolean;
@@ -191,7 +191,7 @@ export interface TlsFailureGuidance {
   message: string;
   /** True when running the same operation again cannot change the outcome. */
   retryUseless: boolean;
-  /** Runbook anchor to link, when the fix needs more explanation than the message carries. */
+  /** Page and heading in docs/ to link, when the fix needs more explanation than the message carries. */
   docPage?: string;
 }
 
