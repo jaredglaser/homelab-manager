@@ -6,6 +6,8 @@ import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { ChevronRight, GitCommit } from 'lucide-react';
 import type { StackDeployRecord, DeployAction, DeployStatus } from '@/types/stacks';
 import { triggerDeploy } from '@/data/stacks/functions';
+import CancelDeployButton from '@/components/stacks/CancelDeployButton';
+import DeployProgressPanel from '@/components/stacks/DeployProgressPanel';
 import RollbackDialog from '@/components/stacks/RollbackDialog';
 
 type TriggerDeployResult = Awaited<ReturnType<typeof triggerDeploy>>;
@@ -19,6 +21,7 @@ const STATUS_COLOR: Record<DeployStatus, string> = {
   in_progress: 'var(--chart-deploy-in-progress)',
   no_change: 'var(--chart-deploy-success)',
   queued: 'var(--chart-deploy-pending)',
+  cancelled: 'var(--muted-foreground)',
 };
 
 const STATUS_LABEL: Record<DeployStatus, string> = {
@@ -28,6 +31,7 @@ const STATUS_LABEL: Record<DeployStatus, string> = {
   in_progress: 'In Progress',
   no_change: 'No Changes',
   queued: 'Queued',
+  cancelled: 'Cancelled',
 };
 
 const ACTION_LABEL: Record<DeployAction, string> = {
@@ -63,12 +67,21 @@ interface DeployHistoryRowProps {
 }
 
 export default function DeployHistoryRow({ record, stackName, host, onRollbackComplete, onRollbackError, onApprove, onReject, isApproving, isRejecting, _triggerDeploy }: Readonly<DeployHistoryRowProps>) {
-  const [expanded, setExpanded] = useState(false);
+  const isRunning = record.status === 'in_progress';
+  const canExpand = isRunning || Boolean(record.logs);
+  // A running deploy opens by itself, and stays open when it ends to show its output.
+  const [expanded, setExpanded] = useState(isRunning);
+  const [wasRunning, setWasRunning] = useState(isRunning);
+  if (isRunning && !wasRunning) {
+    setWasRunning(true);
+    setExpanded(true);
+  }
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const statusColor = STATUS_COLOR[record.status];
   const timestamp = new Date(record.createdAt);
   const canRollback = stackName !== undefined && host !== undefined && record.action === 'deploy' && ROLLBACK_ELIGIBLE.has(record.status);
   const isPending = record.status === 'pending';
+  const canCancel = record.status === 'queued' || record.cancelState !== undefined;
   const showApprovalActions = isPending && (onApprove !== undefined || onReject !== undefined);
 
   const rollbackMutation = useMutation({
@@ -87,19 +100,19 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
     <>
       <div className="bg-chart-bg rounded-sm overflow-hidden">
         <div
-          role={record.logs ? 'button' : undefined}
-          tabIndex={record.logs ? 0 : undefined}
-          onClick={(e) => { if (record.logs && !isFromRowAction(e)) setExpanded(!expanded); }}
-          onKeyDown={record.logs ? (e) => { if ((e.key === 'Enter' || e.key === ' ') && !isFromRowAction(e)) { e.preventDefault(); setExpanded(!expanded); } } : undefined}
-          className={`flex items-center gap-x-3 gap-y-2 max-md:flex-wrap px-3 py-2 text-sm ${record.logs ? 'cursor-pointer hover:bg-accent' : ''}`}
+          role={canExpand ? 'button' : undefined}
+          tabIndex={canExpand ? 0 : undefined}
+          onClick={(e) => { if (canExpand && !isFromRowAction(e)) setExpanded(!expanded); }}
+          onKeyDown={canExpand ? (e) => { if ((e.key === 'Enter' || e.key === ' ') && !isFromRowAction(e)) { e.preventDefault(); setExpanded(!expanded); } } : undefined}
+          className={`flex items-center gap-x-3 gap-y-2 max-md:flex-wrap px-3 py-2 text-sm ${canExpand ? 'cursor-pointer hover:bg-accent' : ''}`}
         >
-          {record.logs && (
+          {canExpand && (
             <ChevronRight
               size={14}
               className={`transition-transform duration-200 shrink-0 ${expanded ? 'rotate-90' : ''}`}
             />
           )}
-          {!record.logs && <div className="w-3.5" />}
+          {!canExpand && <div className="w-3.5" />}
 
           <GitCommit size={14} className="opacity-60 shrink-0" />
           <code className="font-mono text-xs">{record.commitSha.substring(0, 7)}</code>
@@ -156,6 +169,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
                   Reject
                 </Button>
               )}
+              {canCancel && <CancelDeployButton record={record} />}
               {canRollback && (
                 <Button
                   requires="write"
@@ -175,12 +189,16 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
           </div>
         </div>
 
-        {record.logs && (
+        {canExpand && (
           <Collapsible open={expanded}>
             <CollapsibleContent>
-              <pre className="px-4 py-2 text-xs font-mono whitespace-pre-wrap wrap-anywhere opacity-80 border-t border-border max-h-[200px] overflow-y-auto">
-                {record.logs}
-              </pre>
+              {isRunning ? (
+                <DeployProgressPanel deployId={record.id} action={record.action} host={record.host} />
+              ) : (
+                <pre className="px-4 py-2 text-xs font-mono whitespace-pre-wrap wrap-anywhere opacity-80 border-t border-border max-h-[200px] overflow-y-auto">
+                  {record.logs}
+                </pre>
+              )}
             </CollapsibleContent>
           </Collapsible>
         )}

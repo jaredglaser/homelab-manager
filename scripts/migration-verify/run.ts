@@ -69,6 +69,7 @@ import {
   assertNullInvariantRepair,
   assertReadInvariantConstraints,
   assertImageUpdateCheckExpansion,
+  assertNewestVersionsRechecked,
   assertLegacyRestartDeploy,
   assertServiceKeyUnification,
   assertTierColumnCoverage,
@@ -285,6 +286,11 @@ async function runUpgrade(): Promise<void> {
     // expansion to assert. Every later base seeds rows the assertion reads.
     if (baseFiles.includes('042_image_update_checks.sql')) {
       await assertImageUpdateCheckExpansion(pool, checks);
+      await assertNewestVersionsRechecked(
+        pool,
+        checks,
+        readFileSync(join(REPO_ROOT, 'migrations', '059_recheck_newest_versions.sql'), 'utf-8')
+      );
     }
     const beforeRetention = await countOldRows(pool);
     await runPolicyJobs(pool, checks);

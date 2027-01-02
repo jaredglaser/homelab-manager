@@ -98,6 +98,7 @@ const mockResolveDeleteStack = mock(() =>
   Promise.resolve({ status: 'removed' as const, commitSha: 'abc123' }),
 );
 const mockResumePendingDeploy = mock(() => Promise.resolve({ deployId: 7, status: 'succeeded' as const, logs: 'ok' }));
+const mockCancelStackDeploy = mock(() => Promise.resolve({ deployId: 42 }));
 const mockRejectPendingDeploy = mock(() => Promise.resolve({ deployId: 7 }));
 const mockControlStackForHost = mock(() => Promise.resolve(undefined));
 const mockScanStackDrift = mock(() => Promise.resolve({
@@ -128,6 +129,7 @@ mockModule<typeof import('@/lib/stacks/stack-service')>('@/lib/stacks/stack-serv
   getManagedHostNames: mockGetManagedHostNames,
   resolveDeleteStack: mockResolveDeleteStack,
   resumePendingDeploy: mockResumePendingDeploy,
+  cancelStackDeploy: mockCancelStackDeploy,
   rejectPendingDeploy: mockRejectPendingDeploy,
   controlStackForHost: mockControlStackForHost,
   scanStackDrift: mockScanStackDrift,
@@ -350,7 +352,13 @@ describe('stacks.functions module', () => {
 
       await withUser(user, () => withStartContext(() => checkImageUpdates({ data: payload })));
 
-      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', 'nginx:1.27');
+      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', 'nginx:1.27', undefined);
+    });
+
+    it('passes on that the check runs before an update', async () => {
+      const { checkImageUpdates } = await import('../functions');
+      await withUser(SYNTHETIC_ADMIN, () => withStartContext(() => checkImageUpdates({ data: { stack: 'nginx', host: 'server1', beforeUpdate: true } })));
+      expect(mockRunManualImageUpdateCheck).toHaveBeenCalledWith('nginx', 'server1', undefined, true);
     });
   });
 
@@ -498,6 +506,14 @@ describe('stacks.functions module', () => {
       await expect(withStartContext(() => rejectDeploy({ data: { deployId: 999 } }))).rejects.toThrow(
         'Deploy 999 not found'
       );
+    });
+  });
+
+  describe('cancelDeploy', () => {
+    it('delegates to cancelStackDeploy with deployId', async () => {
+      const { cancelDeploy } = await import('../functions');
+      await withStartContext(() => cancelDeploy({ data: { deployId: 42 } }));
+      expect(mockCancelStackDeploy).toHaveBeenCalledWith(42);
     });
   });
 

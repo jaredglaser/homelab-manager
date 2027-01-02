@@ -2,9 +2,12 @@ import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
 import { DeployRecordMissingError, type DeployRepository, type InsertDeployParams, type QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository, ManagedHost } from '@/lib/database/repositories/host-repository';
-import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
+import type { AgentDeployResponse, DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
+import { liveDeploys } from '@/lib/deploy/live-deploys';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
+import { runningDeploys } from '@/lib/deploy/running-deploys';
+import type { ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { retry } from '@/lib/utils/backoff';
 import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
 import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
@@ -105,8 +108,10 @@ export class DeployPipeline {
     const resolvedEnv = await this.resolveEnv(request);
 
     if (request.action === 'deploy' && request.trigger !== 'manual_rollback') {
-      const previousDeploy = await this.deployRepo.getLatestSuccessful(request.stack, request.host);
-      const changeResult = detectChanges(request.composeContent, resolvedEnv.content, previousDeploy);
+      // A deploy that failed, was cancelled or still runs leaves something else on the host than the last successful one.
+      const latestRun = await this.deployRepo.getLatestRun(request.stack, request.host);
+      const onHost = latestRun?.status === 'succeeded' ? latestRun : null;
+      const changeResult = detectChanges(request.composeContent, resolvedEnv.content, onHost);
       composeHash = changeResult.composeHash;
       envHash = changeResult.envHash;
 
@@ -183,7 +188,7 @@ export class DeployPipeline {
       }
     } else if (request.action === 'update') {
       // Hashes must match the deploy path exactly: a later identical deploy
-      // detects no_change against this row via getLatestSuccessful.
+      // detects no_change against this row via getLatestRun.
       composeHash = computeHash(request.composeContent);
       envHash = computeHash(resolvedEnv.content);
     }
@@ -498,8 +503,17 @@ export class DeployPipeline {
         return null;
       });
     if (!latest) return null;
-    if (latest.commitSha === queued.request.commitSha) return latest;
+    if (latest.commitSha === queued.request.commitSha && (await this.isOnHost(latest))) return latest;
     return latest.createdAt.getTime() >= queued.queuedAt.getTime() ? latest : null;
+  }
+
+  /** A later deploy that failed or was cancelled can have replaced some of the containers. */
+  private async isOnHost(deploy: DeployRecord): Promise<boolean> {
+    const latestRun = await this.deployRepo.getLatestRun(deploy.stack, deploy.host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to check what runs for "${deploy.stack}":`, err);
+      return null;
+    });
+    return latestRun?.id === deploy.id;
   }
 
   private async resolveEnv(request: DeployRequest): Promise<ResolvedEnv> {
@@ -527,6 +541,16 @@ export class DeployPipeline {
     return { envContent: env.content, envFileCheck: { sentHashes, hasValues: env.hasValues } };
   }
 
+  private followCancel(request: DeployRequest, deployId: number): ComposeRunListener {
+    return (event) => {
+      if (!runningDeploys.follow(deployId, event)) return;
+      // Open pages load the history again on this message, and the history carries the cancel state.
+      this.deployRepo.notifyStackChange(request.stack, request.host).catch((err: unknown) => {
+        console.error(`Failed to notify stack change for deploy ${deployId} ("${request.stack}" on "${request.host}"):`, err);
+      });
+    };
+  }
+
   private async dispatch(
     host: ManagedHost,
     request: DeployRequest,
@@ -534,11 +558,23 @@ export class DeployPipeline {
     deployId: number,
   ): Promise<PipelineResult> {
     let result;
+    const live = liveDeploys.start(deployId);
+    const followCancel = this.followCancel(request, deployId);
+    const onEvent: ComposeRunListener = (event) => {
+      live.onEvent(event);
+      followCancel(event);
+    };
+    // Call it before `drainQueue`, which waits for the next deploy. This one would look as if it still runs.
+    const endRun = () => {
+      live.end();
+      runningDeploys.end(deployId);
+    };
     try {
       const signer = await this.tokenResolver(host);
       if (!(await this.hostAnswers(host))) throw new Error(hostNotAnsweringMessage(host.name));
       const agent = await this.agentClientFactory(host.agentUrl, signer, host.name);
 
+      live.askAgent();
       switch (request.action) {
         case 'deploy':
           result = await agent.deploy({
@@ -547,17 +583,17 @@ export class DeployPipeline {
             ...(await this.prepareEnv(request, env, deployId)),
             action: 'deploy',
             forceRecreate: request.forceRecreate,
-          });
+          }, onEvent);
           break;
         case 'teardown':
-          result = await agent.teardown(request.stack);
+          result = await agent.teardown(request.stack, onEvent);
           break;
         case 'update':
           result = await agent.update({
             stack: request.stack,
             composeContent: request.composeContent,
             ...(await this.prepareEnv(request, env, deployId)),
-          });
+          }, onEvent);
           break;
         default: {
           const _exhaustive: never = request;
@@ -567,16 +603,18 @@ export class DeployPipeline {
     } catch (err) {
       const errorMsg = dispatchFailureMessage(err, host.name);
       console.error(`Deploy dispatch failed for stack "${request.stack}" on host "${host.name}":`, err);
+      endRun();
       await this.finishFailed(request, deployId, errorMsg);
       return { status: 'failed', logs: errorMsg, deployId };
     }
+    endRun();
 
     // Record result outside try: a DB failure here must not be misattributed to the agent
-    const finalStatus: DeployStatus = result.success ? 'succeeded' : 'failed';
+    const finalStatus = finalStatusOf(result);
     const logs = boundComposeLogs(result.logs);
     await this.recordResult(deployId, finalStatus, logs);
 
-    if (!result.success) {
+    if (finalStatus === 'failed') {
       const exitCode = result.exitCode == null ? 'unknown' : String(result.exitCode);
       console.error(
         `Deploy dispatch failed for stack "${request.stack}" on host "${host.name}" (deploy ${deployId}, exit code ${exitCode}): ${JSON.stringify(result.logs.slice(-FAILURE_LOG_TAIL_CHARS))}`,
@@ -622,6 +660,11 @@ export class DeployPipeline {
       console.error(`[Pipeline] Failed to mark the removal of "${stack}" as done (deploy ${deployId}):`, err);
     }
   }
+}
+
+function finalStatusOf(result: AgentDeployResponse): DeployStatus {
+  if (result.cancelled) return 'cancelled';
+  return result.success ? 'succeeded' : 'failed';
 }
 
 const ACTIVE_DEPLOY_NOUNS: Record<DeployRequest['action'], string> = {

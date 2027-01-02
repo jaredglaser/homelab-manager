@@ -1472,6 +1472,7 @@ describe('topic adapters and an abort before they subscribe', () => {
     ['image-updates', async () => (await import('@/lib/stacks/image-update-broadcast-service')).imageUpdateBroadcastService],
     ['proxmox-state', async () => (await import('@/lib/proxmox/proxmox-state-broadcast-service')).proxmoxStateBroadcastService],
     ['stats:docker', async () => (await import('@/lib/database/subscription-service')).statsPollService],
+    ['deploy-progress:7', async () => (await import('@/lib/deploy/live-deploys')).liveDeploys],
   ];
   const subscribingTopics = subscribingServices.map(([topic]) => topic);
   const prefixesWithOwnAbortTest = ['logs:'];
@@ -1594,6 +1595,7 @@ describe('topic adapters and an abort before they subscribe', () => {
       { type: 'updates_changed', stack: 'plex', host: 'server1', image: 'plexinc/pms-docker' },
     ],
     ['stats:docker', [{ time: 1000, host: 'server1' }], [{ time: 1000, host: 'server1' }]],
+    ['deploy-progress:7', { phase: 'pull' }, { phase: 'pull' }],
   ] as const)('forwards %s events as data frames until unsubscribed', async (topic, event, payload) => {
     const { peer, h, started } = await openTracked();
     await h.message(peer as unknown as Peer, command('sub', [topic], 1));

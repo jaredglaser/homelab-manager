@@ -78,6 +78,7 @@ export default function DeployHistoryList({
             <ToggleGroupItem value="in_progress" className="normal-case px-3">In Progress</ToggleGroupItem>
             <ToggleGroupItem value="no_change" className="normal-case px-3">No Changes</ToggleGroupItem>
             <ToggleGroupItem value="queued" className="normal-case px-3">Queued</ToggleGroupItem>
+            <ToggleGroupItem value="cancelled" className="normal-case px-3">Cancelled</ToggleGroupItem>
           </ToggleGroup>
           {filtered.length !== records.length && (
             <span className="text-xs opacity-50">

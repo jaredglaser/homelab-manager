@@ -197,6 +197,19 @@ export class DeployRepository {
     return toDeployRecord(result.rows[0]);
   }
 
+  /** The newest deploy that an agent was asked to run, whatever became of it. What the host has comes from this one. */
+  async getLatestRun(stack: string, host: string): Promise<DeployRecord | null> {
+    const result = await this.pool.query<DeployRow>(
+      `SELECT * FROM deploy_history
+       WHERE stack = $1 AND host = $2 AND (started_at IS NOT NULL OR status = 'succeeded')
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [stack, host]
+    );
+    if (result.rows.length === 0) return null;
+    return toDeployRecord(result.rows[0]);
+  }
+
   async hasActiveDeployForStack(stack: string, host: string): Promise<boolean> {
     const result = await this.pool.query<DeployCountRow>(
       `SELECT COUNT(*) as count FROM deploy_history
@@ -305,6 +318,25 @@ export class DeployRepository {
        WHERE stack = $1 AND host = $2 AND status = 'queued'`,
       [stack, host]
     );
+  }
+
+  /** One statement, because the push can start at any moment. Returns false when it no longer waits. */
+  async cancelQueuedDeploy(id: number): Promise<boolean> {
+    const result = await this.pool.query(
+      `WITH dropped AS (
+         DELETE FROM deploy_queue waiting
+         USING deploy_history marker
+         WHERE marker.id = $1 AND marker.status = 'queued'
+           AND waiting.stack = marker.stack AND waiting.host = marker.host
+           AND waiting.request->>'commitSha' = marker.commit_sha
+         RETURNING marker.id
+       )
+       UPDATE deploy_history SET status = 'cancelled'
+       FROM dropped
+       WHERE deploy_history.id = dropped.id`,
+      [id]
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   async getPendingDeploys(): Promise<DeployRecord[]> {

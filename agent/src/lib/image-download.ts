@@ -38,7 +38,10 @@ class Download {
     if (!unfinished) return false;
     const { image, state } = unfinished;
     this.waitsForTurn = (state === 'hidden' || state === 'queued') && [...running].some((other) => other !== this && this.mayBlockThis(other, now));
-    if (this.waitsForTurn) this.excusedAt = now;
+    if (this.waitsForTurn) {
+      this.excusedAt = now;
+      this.progress.watcher?.waitsForTurn();
+    }
     const movedAt = state === 'hidden' ? Math.max(this.hiddenSince, this.progress.gotDataAt) : this.progress.movedAt;
     // Docker says nothing more when another download unpacks the same layer at that moment, so a silent unpacking can hide a frozen download.
     const hidden = state === 'hidden' || state === 'unpacking';
@@ -88,6 +91,11 @@ export async function downloadImages(io: ComposeFlowIO, pull: ProcessSpec): Prom
     } finally {
       clearInterval(watch);
       running.delete(download);
+    }
+
+    if (io.cancel.requested) {
+      logProgress(io, progress, '');
+      return outcome;
     }
 
     const failed = outcome.exitCode !== 0 && !outcome.readError;

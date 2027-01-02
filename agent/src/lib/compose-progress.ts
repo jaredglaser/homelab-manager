@@ -2,6 +2,17 @@ import { z } from 'zod';
 import type { OutputSink, OutputStreamName } from './compose-run';
 import { LineSplitter } from './line-splitter';
 
+const zStatusEvent = z.object({
+  id: z.string(),
+  parent_id: z.string().optional(),
+  status: z.string(),
+  text: z.string().default(''),
+  details: z.string().default(''),
+  current: z.number().default(0),
+  total: z.number().default(0),
+});
+export type StatusEvent = z.infer<typeof zStatusEvent>;
+
 /** One line of `docker compose --progress json`: a warning, the final error, a build step, or the state of an image, a layer of an image, a container or a network. */
 const zProgressLine = z.union([
   z.object({ level: z.string(), msg: z.string() }),
@@ -11,19 +22,12 @@ const zProgressLine = z.union([
   z.object({ statuses: z.array(z.unknown()) }),
   z.object({ logs: z.array(z.unknown()) }),
   z.object({ warnings: z.array(z.unknown()) }),
-  z.object({
-    id: z.string(),
-    parent_id: z.string().optional(),
-    status: z.string(),
-    text: z.string().default(''),
-    details: z.string().default(''),
-    current: z.number().default(0),
-    total: z.number().default(0),
-  }),
+  zStatusEvent,
 ]);
 
 interface Item {
   text: string;
+  busy: boolean;
   /** Why it failed, empty for anything else. */
   reason: string;
 }
@@ -37,10 +41,26 @@ interface Layer {
   startedAt: number | undefined;
 }
 
-const IMAGE_PREFIX = 'Image ';
+export const IMAGE_PREFIX = 'Image ';
+export const CONTAINER_PREFIX = 'Container ';
+/** What Compose reports for a container without stopping or removing one that was there before. */
+const LEAVES_OTHERS_ALONE = new Set(['Creating', 'Created', 'Starting', 'Started', 'Running', 'Waiting', 'Healthy', 'Exited']);
 const DOWNLOADED = Number.POSITIVE_INFINITY;
 const LAYER_WAITS = new Set(['Pulling fs layer', 'Waiting']);
-const DOCKER_WORKS_ON_LAYER = new Set(['Verifying Checksum', 'Extracting']);
+export const UNPACKING = new Set(['Verifying Checksum', 'Extracting']);
+
+/** Sees every state that Compose reports, for the page. */
+export interface ProgressWatcher {
+  /** A command starts, which reports everything from the beginning. */
+  newTry(): void;
+  status(event: StatusEvent): void;
+  /** A download gets no data because another one on this host has its turn. */
+  waitsForTurn(): void;
+}
+
+export function isDownloadDone({ status, text }: StatusEvent): boolean {
+  return status === 'Done' || UNPACKING.has(text);
+}
 
 /** What one `docker compose` command has reported so far. */
 export class ComposeProgress {
@@ -49,10 +69,13 @@ export class ComposeProgress {
   /** Last time a layer of this command got data, 0 before the first. */
   gotDataAt = 0;
   error = '';
+  /** True once this command has stopped or removed a container. */
+  replacesContainers = false;
+  watcher: ProgressWatcher | undefined;
   private readonly items = new Map<string, Item>();
   private readonly layers = new Map<string, Layer>();
 
-  constructor(private readonly now: () => number = Date.now) {
+  constructor(private readonly now: () => number = Date.now, private readonly onItem: () => void = () => undefined) {
     this.movedAt = now();
   }
 
@@ -68,20 +91,24 @@ export class ComposeProgress {
     } else if (!('id' in event)) {
       return null;
     } else if (event.parent_id === undefined) {
+      this.watcher?.status(event);
       const before = this.items.get(event.id);
       if (before?.text !== event.text) this.movedAt = this.now();
-      this.items.set(event.id, event.status === 'Error' ? { text: 'Error', reason: event.details || event.text } : { text: event.text, reason: '' });
+      this.items.set(event.id, event.status === 'Error' ? { text: 'Error', busy: false, reason: event.details || event.text } : { text: event.text, busy: event.status === 'Working', reason: '' });
+      if (event.id.startsWith(CONTAINER_PREFIX) && !LEAVES_OTHERS_ALONE.has(event.text)) this.replacesContainers = true;
+      this.onItem();
     } else {
+      this.watcher?.status(event);
       this.readLayer(`${event.parent_id} ${event.id}`, event.parent_id, event);
     }
     return null;
   }
 
-  private readLayer(key: string, image: string, event: { status: string; text: string; current: number; total: number }): void {
+  private readLayer(key: string, image: string, event: StatusEvent): void {
     const before = this.layers.get(key);
-    const done = event.status === 'Done' || DOCKER_WORKS_ON_LAYER.has(event.text);
+    const done = isDownloadDone(event);
     const bytes = done ? DOWNLOADED : event.current;
-    if (before?.text !== event.text || bytes > before.bytes || DOCKER_WORKS_ON_LAYER.has(event.text)) this.movedAt = this.now();
+    if (before?.text !== event.text || bytes > before.bytes || UNPACKING.has(event.text)) this.movedAt = this.now();
     // The first download report does not count, because it also contains what an earlier try got.
     if (before?.startedAt !== undefined && bytes > before.bytes) this.gotDataAt = this.now();
     const firstReport = before === undefined && done ? DOWNLOADED : undefined;
@@ -101,7 +128,7 @@ export class ComposeProgress {
     const downloading = layers.find((layer) => layer.text === 'Downloading' && (layer.total === 0 || layer.bytes < layer.total));
     // Before the unpacking, which may have ended long ago.
     if (downloading) return { image: imageName(downloading.image), state: 'downloading' };
-    const unpacking = layers.find((layer) => DOCKER_WORKS_ON_LAYER.has(layer.text));
+    const unpacking = layers.find((layer) => UNPACKING.has(layer.text));
     if (unpacking) return { image: imageName(unpacking.image), state: 'unpacking' };
     const hidden = this.imageWithoutLayers();
     if (hidden !== undefined) return { image: imageName(hidden), state: 'hidden' };
@@ -120,6 +147,13 @@ export class ComposeProgress {
   private imageWithoutLayers(): string | undefined {
     const known = new Set([...this.layers.values()].map((layer) => layer.image));
     return [...this.items].find(([id, item]) => id.startsWith(IMAGE_PREFIX) && item.text === 'Pulling' && !known.has(id))?.[0];
+  }
+
+  /** The containers that have to become healthy or finish before Compose goes on. Empty while Compose still changes anything else. */
+  awaitedContainers(): string[] {
+    const busy = [...this.items].filter(([, item]) => item.busy);
+    if (busy.some(([id, item]) => item.text !== 'Waiting' || !id.startsWith(CONTAINER_PREFIX))) return [];
+    return busy.map(([id]) => id.slice(CONTAINER_PREFIX.length));
   }
 
   /**
@@ -145,7 +179,7 @@ export class ComposeProgress {
   }
 }
 
-function imageName(id: string): string {
+export function imageName(id: string): string {
   return id.startsWith(IMAGE_PREFIX) ? id.slice(IMAGE_PREFIX.length) : id;
 }
 

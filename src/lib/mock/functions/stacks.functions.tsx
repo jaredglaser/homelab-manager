@@ -13,6 +13,7 @@ import type { ImageChangelog, ImageRelease, ImageUpdateSummary } from '@/types/i
 import type { ManualCheckResult } from '@/lib/image-updates/manual-check';
 import { constraintFromTag, normalizeVersion } from '@/lib/image-updates/version';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
+import { cancelledDeployMessage } from '@/lib/errors/agent-messages';
 import { failedDeployReason } from '@/lib/stacks/deploy-outcome-toast';
 import { generateStackStatusEntry } from '@/lib/mock/generators/stacks';
 import { stackStatusUpdates } from '@/lib/mock/live-updates';
@@ -408,11 +409,34 @@ export async function rejectDeploy(opts: {
   return { deployId: opts.data.deployId };
 }
 
+declare global {
+  /** E2e hook: records that are listed before the sample ones, such as a running deploy. */
+  var __mockDeploys: StackDeployRecord[] | undefined;
+}
+
+function mockDeploys(): StackDeployRecord[] {
+  return [...(globalThis.__mockDeploys ?? []), ...MOCK_DEPLOY_HISTORY];
+}
+
+export function cancelDeploy(opts: {
+  data: { deployId: number };
+}): Promise<{ deployId: number }> {
+  const { deployId } = opts.data;
+  const record = mockDeploys().find((deploy) => deploy.id === deployId);
+  if (record) {
+    if (record.status === 'in_progress') record.logs = cancelledDeployMessage();
+    record.status = 'cancelled';
+    delete record.cancelState;
+    stackStatusUpdates.emit({ type: 'deploy_changed', stack: record.stack, host: record.host });
+  }
+  return Promise.resolve({ deployId });
+}
+
 export async function getDeployHistory(opts: {
   data: { stackName: string; limit?: number };
 }): Promise<StackDeployRecord[]> {
   const limit = opts.data.limit ?? 20;
-  return MOCK_DEPLOY_HISTORY
+  return mockDeploys()
     .filter((d) => d.stack === opts.data.stackName)
     .slice(0, limit);
 }
@@ -569,9 +593,8 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   const currentTag = tagOfImage(image);
   const parsed = currentTag !== null ? normalizeVersion(currentTag) : null;
   const constraint = currentTag !== null ? constraintFromTag(currentTag) : null;
-  // pihole's calendar tag has no version label in the mock, so the demo
-  // exercises the Version-unknown badge; the second check flips its verdict
-  // so the stale-verdict confirm flow is reachable.
+  // The second check of pihole flips its verdict, so that the demo can show
+  // what happens when the shown verdict is stale.
   const flipped = image === 'pihole/pihole:2025.08.0' && mockCheckedImages.has(image);
   if (parsed === null || constraint === null) {
     // nginx:latest simulates a moved registry digest. Other floating tags stay
@@ -607,7 +630,6 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   }
   const newer = parsed.minor === null ? `${parsed.major}.9.4` : `${parsed.major}.${parsed.minor}.9`;
   const latestMatchingTag = parsed.raw.startsWith('v') ? `v${newer}` : newer;
-  // pihole exercises the Version-unknown badge: no declared version, guessed from the tag.
   const versionSource = image === 'pihole/pihole:2025.08.0' ? 'tag' as const : 'label' as const;
   return {
     image,
@@ -633,7 +655,7 @@ export async function getImageUpdateInfo(opts: {
 }
 
 export async function checkImageUpdates(opts: {
-  data: { stack: string; host: string; image?: string };
+  data: { stack: string; host: string; image?: string; beforeUpdate?: boolean };
 }): Promise<ManualCheckResult> {
   const all = [...new Set(imagesFromCompose(opts.data.stack))];
   const target = opts.data.image === undefined ? all : all.filter((image) => image === opts.data.image);

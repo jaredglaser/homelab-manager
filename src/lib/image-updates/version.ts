@@ -1,6 +1,7 @@
 /** Version-tag parsing and constraint matching for image update checks. */
 import { compare as semverCompare, parse as semverParse, Range } from 'semver';
 import type { SemVer } from 'semver';
+import type { ImageUpdateSummary } from '@/types/image-updates';
 
 export interface ParsedVersionTag {
   major: number;
@@ -35,7 +36,7 @@ const VARIANT_VOCABULARY = new Set([
   'alpine', 'slim', 'bookworm', 'bullseye', 'buster', 'stretch', 'trixie',
   'jammy', 'noble', 'focal',
   'arm64', 'armv7', 'armhf', 'aarch64', 'amd64', 'arm', 'x86_64', 'x64', '386',
-  'riscv64', 'ppc64le', 's390x',
+  'riscv64', 'ppc64le', 's390x', 'rootless',
 ]);
 const VARIANT_PATTERNS = [/^alpine3\.\d+$/];
 
@@ -131,6 +132,110 @@ export function matchesConstraint(version: ParsedVersionTag, constraint: TagCons
 
 export function compareVersions(a: ParsedVersionTag, b: ParsedVersionTag): number {
   return semverCompare(a.semver, b.semver);
+}
+
+const partCount = (version: ParsedVersionTag) => [version.major, version.minor, version.patch].filter((part) => part !== null).length;
+
+/** Tells versions (`2.3.1`) from years (`2021.12.16`), dates (`240915`, `20220121`) and versions that end in a date (`26.12.20261215`). */
+function numberFormat(version: ParsedVersionTag): string {
+  const majorDigits = version.major < 1000 ? 0 : String(version.major).length;
+  const endsInDate = (version.patch ?? version.minor ?? 0) >= 1_000_000;
+  return `${majorDigits}/${endsInDate}`;
+}
+
+/** What is left of a pre-release without its number. Empty for `beta.4` and `rc.1`, which both lead to the release. `develop` and `nightly` are builds of their own. */
+const prereleaseChannel = (prerelease: string | null) =>
+  (prerelease ?? '').toLowerCase().replace(/^((alpha|beta|rc|preview|pre)[\d.]*)+/, '').replace(/[\d.]+/g, '');
+
+/** Whether a version is newer than all that a tag covers. 1.32.0 is above `1.31`, and 1.31.11 is not. */
+function isAbove(version: ParsedVersionTag, tag: ParsedVersionTag): boolean {
+  const covered = tag.patch === null && version.major === tag.major && version.minor === tag.minor;
+  return !covered && compareVersions(version, tag) > 0;
+}
+
+/**
+ * The version a project calls `latest`, which newer versions must not go beyond. n8n gives its beta a normal number and
+ * Ubuntu its versions between two LTS releases, so only `latest` tells them apart. Null when the running tag is a
+ * pre-release or already above `latest`, because its user chose to be ahead. A tag like `1` is skipped: Uptime Kuma
+ * keeps `latest` on version 1 for old installs, although version 2 is stable.
+ */
+function latestVersionFor(running: ParsedVersionTag, sameAsLatest: ParsedVersionTag[]): ParsedVersionTag | null {
+  if (running.prerelease !== null) return null;
+  const latest = sameAsLatest
+    .filter((tag) => tag.variant === null && tag.prerelease === null && partCount(tag) > 1 && numberFormat(tag) === numberFormat(running))
+    .sort((a, b) => compareVersions(b, a) || partCount(b) - partCount(a))
+    .at(0);
+  return !latest || isAbove(running, latest) ? null : latest;
+}
+
+/**
+ * The newest of a repository's tags that counts versions the way the running tag does, or null when there is none.
+ * Repositories mix release numbers with dates (`2021.12.16`), build numbers (`385`) and the version of another
+ * program in the image (`20.04.1`), and all of these would sort above the real newest release.
+ */
+export function newestVersionLike(
+  running: ParsedVersionTag,
+  tags: ParsedVersionTag[],
+  sameAsLatest: ParsedVersionTag[] = [],
+): ParsedVersionTag | null {
+  // linuxserver.io numbers its builds (`1.2.3-ls134`). Another version with the same build number is a coincidence.
+  if (running.variant !== null && /(^|-)ls\d+$/.test(running.variant)) return null;
+
+  const related = tags.filter((tag) =>
+    tag.variant === running.variant
+    && (tag.prerelease === null || running.prerelease !== null)
+    && prereleaseChannel(tag.prerelease) === prereleaseChannel(running.prerelease)
+    && numberFormat(tag) === numberFormat(running));
+  const tagsOf = (major: number) => related.filter((tag) => tag.major === major);
+  const dottedTagsOf = (major: number) => tagsOf(major).filter((tag) => partCount(tag) > 1);
+  const startsAtZero = (major: number) => dottedTagsOf(major).some((tag) => tag.minor === 0);
+  // A project that publishes 26.11 beside 26.11.3 means it. Tags left over from another program have only full numbers.
+  const hasShortTags = (major: number) => tagsOf(major).some((short) =>
+    partCount(short) === 2 && tagsOf(major).some((tag) => partCount(tag) === 3 && tag.minor === short.minor));
+  const onlyMajorTags = dottedTagsOf(running.major).length === 0;
+
+  // A real new major starts at 6.0 or has a tag 6. linuxserver/calibre-web has neither for the 5.29 to 5.33 beside its 0.6
+  // releases. Docker Hub's list leaves out old tags, so where the 5.0 of the running major is missing too, a second
+  // release is enough. That still leaves out the only 14.3.9 of linuxserver/qbittorrent.
+  const latest = latestVersionFor(running, sameAsLatest);
+  const isRealMajor = (major: number) =>
+    major === running.major
+    || major === latest?.major
+    || hasShortTags(major)
+    || startsAtZero(major)
+    || (dottedTagsOf(major).length > 1
+      && (tagsOf(major).some((tag) => partCount(tag) === 1) || (running.major !== 0 && !startsAtZero(running.major))));
+
+  const isRelease = (tag: ParsedVersionTag) => {
+    if (latest !== null && isAbove(tag, latest)) return false;
+    if (partCount(tag) === 1) return partCount(running) === 1 && onlyMajorTags;
+    // linuxserver/radarr has a stray 5.14 beside 5.2.6. Jellyfin 12.4 is real, because all its 12.x releases have two numbers.
+    const shorterThanItsMajor = partCount(tag) === 2 && partCount(running) !== 2 && dottedTagsOf(tag.major).some((other) => partCount(other) === 3);
+    return !shorterThanItsMajor && (running.major >= 1000 || isRealMajor(tag.major));
+  };
+  const startsLikeRunning = (tag: ParsedVersionTag) => Number(/^v/i.test(tag.raw) === /^v/i.test(running.raw));
+  return related.reduce<ParsedVersionTag | null>((newest, tag) => {
+    if (newest === null) return isRelease(tag) ? tag : null;
+    const order = compareVersions(tag, newest) || partCount(tag) - partCount(newest) || startsLikeRunning(tag) - startsLikeRunning(newest);
+    return order > 0 && isRelease(tag) ? tag : newest;
+  }, null);
+}
+
+/** Whether the tag has no update, but the check could not find out if a newer version exists outside it, for example because the tag list is too long. */
+export function newerVersionsUnknown(summary: ImageUpdateSummary | null | undefined): boolean {
+  if (!summary?.currentTag || summary.latestOverallTag !== null) return false;
+  return summary.error === null && summary.updateAvailable === false && !summary.image.includes('@') && constraintFromTag(summary.currentTag) !== null;
+}
+
+/** The version to name when the image has no update for its tag, but the registry has a newer version that the tag does not move to. */
+export function newerVersionOutsideTag(summary: ImageUpdateSummary | null | undefined): string | null {
+  if (!summary?.currentTag || !summary.latestOverallTag) return null;
+  if (summary.error !== null || summary.updateAvailable !== false || summary.image.includes('@')) return null;
+  const constraint = constraintFromTag(summary.currentTag);
+  const running = normalizeVersion(summary.currentTag);
+  const newest = normalizeVersion(summary.latestOverallTag);
+  if (constraint === null || running === null || newest === null) return null;
+  return compareVersions(newest, running) > 0 && !matchesConstraint(newest, constraint) ? newest.raw : null;
 }
 
 /**
