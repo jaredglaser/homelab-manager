@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
@@ -293,6 +293,22 @@ describe('commitFiles and a power cut', () => {
     await syncRefs(repoPath);
     expect(open.mock.calls.map(([path]) => String(path).replace(repoPath, '')).sort()).toEqual(['', '/refs', '/refs/heads', '/refs/heads/feature', '/refs/tags']);
     open.mockRestore();
+  });
+
+  it('accepts that git removes an empty branch folder meanwhile, but not that the repository is gone', async () => {
+    const folder = join(repoPath, 'refs/heads/feature');
+    mkdirSync(folder, { recursive: true });
+    const realOpen = fsPromises.open;
+    const open = spyOn(fsPromises, 'open').mockImplementation((path, ...rest) => {
+      if (path === folder) rmSync(folder, { recursive: true });
+      return realOpen(path, ...rest);
+    });
+    await syncRefs(repoPath);
+    open.mockRestore();
+    expect(existsSync(folder)).toBe(false);
+
+    rmSync(repoPath, { recursive: true });
+    expect(await syncRefs(repoPath).catch((err: unknown) => err)).toMatchObject({ code: 'ENOENT' });
   });
 });
 

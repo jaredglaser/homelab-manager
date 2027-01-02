@@ -61,7 +61,7 @@ export async function receivePush(receive: (repoPath: string) => Promise<Respons
       try {
         startWaitingDeploys(await queuePushedStacks(repoPath, record));
       } catch (err) {
-        console.error('[GitServer] The deploys of a push could not be written to the database yet:', err);
+        console.error('[GitServer] The deploys of a push are not in the queue yet:', err);
         void resumeWaitingDeploys();
       }
     }

@@ -58,10 +58,25 @@ export async function syncFolder(path: string): Promise<void> {
 
 /** Puts all branches and tags on disk. Git doesn't do this itself after it gives them their new commit. */
 export async function syncRefs(repoPath: string): Promise<void> {
-  const refs = await readdir(`${repoPath}/refs`, { recursive: true, withFileTypes: true });
-  const folders = refs.filter((entry) => entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`);
-  // The folder of the repository holds the packed branches, which change when a branch is deleted.
-  for (const folder of [repoPath, `${repoPath}/refs`, ...folders]) await syncFolder(folder);
+  // This folder holds the packed branches, which change when a branch is deleted.
+  await syncFolder(repoPath);
+  await syncFolderTree(`${repoPath}/refs`);
+}
+
+async function syncFolderTree(path: string): Promise<void> {
+  try {
+    await syncFolder(path);
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      if (entry.isDirectory()) await syncFolderTree(`${path}/${entry.name}`);
+    }
+  } catch (err) {
+    // Git's own cleanup runs beside the app and removes folders that became empty.
+    if (!isNotFound(err)) throw err;
+  }
+}
+
+function isNotFound(err: unknown): boolean {
+  return err instanceof Error && 'code' in err && err.code === 'ENOENT';
 }
 
 /** Writes a file so that a power cut leaves either the old or the new content, never an empty or half-written file. */
@@ -78,7 +93,7 @@ async function pointHeadToMain(repoPath: string): Promise<void> {
   const path = `${repoPath}/HEAD`;
   const main = 'ref: refs/heads/main\n';
   const head = await readFile(path, 'utf8').catch((err: unknown) => {
-    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
+    if (isNotFound(err)) return null;
     throw err;
   });
   if (head !== main) await writeDurably(repoPath, path, main);
