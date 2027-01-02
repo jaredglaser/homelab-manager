@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => {
       // Ahead of nitro: its dev middleware answers /mockServiceWorker.js with a 404 first.
       isMockBuild && msw({ mode: 'worker-only' }),
       isDev && devtools(),
-      nitro({ serverDir: 'server', features: { websocket: true }, preset: 'bun' }),
+      nitro(),
       tailwindcss(),
       tanstackStart({
         spa: {

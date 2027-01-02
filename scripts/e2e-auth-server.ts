@@ -21,7 +21,7 @@ const buildPreset = buildInfo.preset;
 if (buildPreset !== 'bun') {
   console.error(
     `[e2e-auth-server] realapp was built with preset '${buildPreset}' but this lane runs it under bun. ` +
-      'Rebuild with bun run e2e:build:realapp (vite.config defaults to the bun preset).',
+      'Rebuild with bun run e2e:build:realapp (nitro.config defaults to the bun preset).',
   );
   process.exit(1);
 }
