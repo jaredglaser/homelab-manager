@@ -48,7 +48,7 @@ export async function initBareRepo(repoPath: string): Promise<void> {
 }
 
 /** The commit HEAD points to, or null in a repository without commits. Throws when HEAD itself is missing or unreadable. */
-async function resolveHead(repoPath: string): Promise<string | null> {
+export async function resolveHead(repoPath: string): Promise<string | null> {
   await readFile(`${repoPath}/HEAD`);
   try {
     return await git.resolveRef({ fs, gitdir: repoPath, ref: 'HEAD' });

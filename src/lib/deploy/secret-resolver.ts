@@ -44,7 +44,7 @@ export class StackSecretsResolver implements SecretResolver {
         : new Error(String(otherFailures[0].reason));
     }
     if (decryptionFailures.length > 0) {
-      throw new Error(
+      throw new SecretDecryptionError(
         `Failed to decrypt ${decryptionFailures.length} secret(s) for stack "${stack}". Check that MASTER_KEY is correct.`,
       );
     }

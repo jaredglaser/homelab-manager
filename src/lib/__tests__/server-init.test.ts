@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, mock, spyOn, type Mock } from 'bun:test';
+import type * as StacksRepository from '@/lib/git/stacks-repository';
+import { mockModule } from '@/lib/test/mock-module';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 
 const QUERY_JOBS: Array<[job: string, sqlPart: string]> = [
@@ -7,7 +9,8 @@ const QUERY_JOBS: Array<[job: string, sqlPart: string]> = [
   ['Agent update recovery', "SET agent_update_state = 'interrupted'"],
   ['Certificate enrollment recovery', "SET tls_enrollment_state = 'interrupted'"],
 ];
-const JOBS = [...QUERY_JOBS.map(([job]) => job), 'Git token hash backfill', 'Starting the image update checks'];
+const JOBS = [...QUERY_JOBS.map(([job]) => job), 'Git token hash backfill', 'Starting the image update checks', 'Finishing an interrupted push'];
+const RESUMED = 'Starting the pushes that wait';
 const FAILURES = 3;
 const failuresLeft = new Map(JOBS.map((job) => [job, FAILURES]));
 const jobsRun: string[] = [];
@@ -18,7 +21,7 @@ function run(job: string): Promise<void> {
   failuresLeft.set(job, left - 1);
   if (left > 0) return Promise.reject(new Error('not ready'));
   jobsRun.push(job);
-  if (jobsRun.length === JOBS.length) everythingRan.resolve(undefined);
+  if (jobsRun.length === JOBS.length + 1) everythingRan.resolve(undefined);
   return Promise.resolve();
 }
 
@@ -39,6 +42,8 @@ await mock.module('@/lib/config/database-config', () => ({ loadDatabaseConfig: (
 await mock.module('@/lib/config/auth-config', () => ({ enforceAuthConfig: () => undefined, signInSettingProblems: () => [] }));
 await mock.module('@/lib/config/setting-problems', () => ({ settingProblems }));
 await mock.module('@/lib/git/git-token-auth', () => ({ backfillGitTokenHashes: () => run('Git token hash backfill') }));
+mockModule<typeof StacksRepository>('@/lib/git/stacks-repository', (real) => ({ ...real, finishInterruptedPush: () => run('Finishing an interrupted push') }));
+await mock.module('@/lib/deploy/waiting-deploys', () => ({ resumeWaitingDeploys: () => run(RESUMED) }));
 await mock.module('@/lib/image-updates/update-refresher', () => ({
   ImageUpdateRefresher: class {
     constructor() {
@@ -82,7 +87,9 @@ describe('background services plugin', () => {
     initServer();
 
     expect(getClient).toHaveBeenCalledTimes(2);
-    expect(jobsRun.sort()).toEqual([...JOBS].sort());
+    expect([...jobsRun].sort()).toEqual([...JOBS, RESUMED].sort());
+    const deployJobs = ['Finishing an interrupted push', 'Deploy recovery', RESUMED];
+    expect(jobsRun.filter((job) => deployJobs.includes(job))).toEqual(deployJobs);
     const retried = (what: string, seconds: number, why: string) => `[Server] ${what} failed, trying again in ${seconds} seconds: ${why}`;
     expect(logged.mock.calls.map(([line]) => String(line)).sort()).toEqual([
       retried('The start of the background work', 2, 'MASTER_KEY_FILE cannot be read.'),
