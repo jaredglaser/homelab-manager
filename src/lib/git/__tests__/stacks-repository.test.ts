@@ -1,4 +1,4 @@
-import { describe, it, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { describe, it, test, expect, beforeEach, afterEach, mock, spyOn, type Mock } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,9 +7,19 @@ import git from 'isomorphic-git';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { commitFiles, getLog, initBareRepo, readFileFromRepo } from '@/lib/git/repo';
-import { changeStacksRepository, commitToStacksRepository, openStacksRepository } from '../stacks-repository';
+import type { WaitingStack } from '@/lib/database/repositories/deploy-repository';
+import type * as WaitingDeploys from '@/lib/deploy/waiting-deploys';
+import type * as PostReceive from '@/lib/git/post-receive-handler';
+import { mockModule } from '@/lib/test/mock-module';
+import { changeStacksRepository, commitToStacksRepository, finishInterruptedPush, openStacksRepository, receivePush } from '../stacks-repository';
 
 mockStacksRepositoryRecord();
+
+const queueChangedStacks = mock<typeof PostReceive.queueChangedStacks>(() => Promise.resolve([]));
+const startWaitingDeploys = mock<typeof WaitingDeploys.startWaitingDeploys>(() => undefined);
+const resumeWaitingDeploys = mock(() => Promise.resolve());
+mockModule<typeof PostReceive>('@/lib/git/post-receive-handler', (real) => ({ ...real, queueChangedStacks }));
+mockModule<typeof WaitingDeploys>('@/lib/deploy/waiting-deploys', (real) => ({ ...real, startWaitingDeploys, resumeWaitingDeploys }));
 
 const author = { name: 'test', email: 'test@test.com' };
 const PLEX_MANIFEST = 'stacks:\n  plex:\n    host: alpha\n    autoDeploy: false\n';
@@ -327,6 +337,100 @@ describe('stacks repository', () => {
       recordedRepository.id = null;
       await openStacksRepository();
       expect(await manifest()).toBe(PLEX_MANIFEST);
+    });
+  });
+
+  describe('a git push', () => {
+    const waiting: WaitingStack[] = [{ stack: 'plex', host: 'alpha', autoApproved: true }];
+    const head = async () => (await getLog(repoPath))[0].oid;
+    const pushed = (message: string) => () => commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: message }], message, author }));
+    let before: string;
+
+    beforeEach(async () => {
+      before = await seedOldRepository();
+      await openStacksRepository();
+      queueChangedStacks.mockReset().mockResolvedValue(waiting);
+      startWaitingDeploys.mockClear();
+      resumeWaitingDeploys.mockClear();
+    });
+
+    it('remembers the commit from before, and is answered once its deploys are in the queue', async () => {
+      const queued = Promise.withResolvers<WaitingStack[]>();
+      const asked = Promise.withResolvers<undefined>();
+      queueChangedStacks.mockImplementation(() => {
+        asked.resolve(undefined);
+        return queued.promise;
+      });
+      let answered = false;
+      const push = receivePush(async () => {
+        expect(recordedRepository.pushBase).toBe(before);
+        await pushed('v2')();
+        return new Response('ok');
+      }).finally(() => { answered = true; });
+
+      await asked.promise;
+      expect(answered).toBe(false);
+      expect(recordedRepository.pushBase).toBe(before);
+      queued.resolve(waiting);
+
+      expect(await (await push).text()).toBe('ok');
+      expect(queueChangedStacks.mock.calls.map((args) => args.slice(0, 3))).toEqual([[repoPath, before, await head()]]);
+      expect(startWaitingDeploys.mock.calls).toEqual([[waiting]]);
+      expect(recordedRepository.pushBase).toBeNull();
+    });
+
+    it('fails without touching the repository when the database does not answer', async () => {
+      const receive = mock(() => Promise.resolve(new Response('ok')));
+      const save = spyOn(recordedRepository, 'savePushBase').mockRejectedValue(new Error('connection lost'));
+      expect(await failureOf(receivePush(receive))).toEqual(new Error('connection lost'));
+      save.mockRestore();
+      expect(receive).not.toHaveBeenCalled();
+      expect(await head()).toBe(before);
+    });
+
+    it('succeeds when the database goes away after the commit, and its deploys are queued later', async () => {
+      queueChangedStacks.mockRejectedValueOnce(new Error('connection lost'));
+      const response = await receivePush(async () => {
+        await pushed('v2')();
+        return new Response('ok');
+      });
+      expect(response.status).toBe(200);
+      expect(resumeWaitingDeploys).toHaveBeenCalledTimes(1);
+      expect(startWaitingDeploys).not.toHaveBeenCalled();
+      expect(recordedRepository.pushBase).toBe(before);
+
+      await finishInterruptedPush();
+      expect(queueChangedStacks).toHaveBeenLastCalledWith(repoPath, before, await head(), expect.anything());
+      expect(recordedRepository.pushBase).toBeNull();
+    });
+
+    it('deploys a commit that was saved before git failed', async () => {
+      const failure = await failureOf(receivePush(async () => {
+        await pushed('v2')();
+        throw new Error('git died');
+      }));
+      expect(failure).toEqual(new Error('git died'));
+      expect(startWaitingDeploys.mock.calls).toEqual([[waiting]]);
+    });
+
+    it('queues nothing when the push changed nothing', async () => {
+      await receivePush(() => Promise.resolve(new Response('ok')));
+      expect(queueChangedStacks).not.toHaveBeenCalled();
+      expect(recordedRepository.pushBase).toBeNull();
+    });
+
+    it('is finished before the next change of the repository, so that it does not take in that change', async () => {
+      const interrupted = await pushed('v2')();
+      recordedRepository.pushBase = before;
+      await commitToStacksRepository(() => ({ files: [], message: 'from the editor', author }));
+      expect(queueChangedStacks.mock.calls.map((args) => args.slice(0, 3))).toEqual([[repoPath, before, interrupted]]);
+      expect(recordedRepository.pushBase).toBeNull();
+    });
+
+    it('leaves the repository alone at a start when no push was cut off', async () => {
+      recordedRepository.id = 'another repository';
+      await finishInterruptedPush();
+      expect(queueChangedStacks).not.toHaveBeenCalled();
     });
   });
 });

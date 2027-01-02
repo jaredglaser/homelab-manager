@@ -1,11 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import git from 'isomorphic-git';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { initBareRepo, commitFiles } from '@/lib/git/repo';
-import { handleInfoRefs, handleUploadPack, handleReceivePack, getHeadOid } from '../git-server';
+import { handleInfoRefs, handleUploadPack, handleReceivePack } from '../git-server';
 
 mockStacksRepositoryRecord();
 
@@ -166,7 +165,7 @@ describe('handleReceivePack', () => {
       },
     });
 
-    const { response } = await handleReceivePack(body);
+    const response = await handleReceivePack(body);
     expect(response.status).toBe(500);
   });
 
@@ -211,72 +210,8 @@ describe('request body size limit', () => {
       },
     });
 
-    const { response } = await handleReceivePack(body);
+    const response = await handleReceivePack(body);
     expect(response.status).toBe(413);
     expect(await response.text()).toBe('Payload too large');
-  });
-});
-
-describe('getHeadOid', () => {
-  let testDir: string;
-  let repoPath: string;
-
-  beforeEach(async () => {
-    testDir = mkdtempSync(join(getTestTmpDir(), 'git-head-'));
-    repoPath = join(testDir, 'test.git');
-    await initBareRepo(repoPath);
-  });
-
-  afterEach(() => {
-    rmSync(testDir, { recursive: true, force: true });
-  });
-
-  it('should return null for empty repo with no commits', async () => {
-    const oid = await getHeadOid(repoPath);
-    expect(oid).toBeNull();
-  });
-
-  it('should return commit OID when HEAD exists', async () => {
-    const commitSha = await commitFiles(repoPath, () => ({
-      files: [{ path: 'test.txt', content: 'hello' }],
-      message: 'initial',
-      author: { name: 'test', email: 'test@test.com' },
-    }));
-
-    const oid = await getHeadOid(repoPath);
-    expect(oid).toBe(commitSha);
-  });
-
-  it('should return null for non-existent repo path', async () => {
-    const oid = await getHeadOid(join(testDir, 'nonexistent.git'));
-    expect(oid).toBeNull();
-  });
-
-  it('should return null and log error for unexpected git errors', async () => {
-    // Pass a file (not a directory) as gitdir to trigger an unexpected error
-    const filePath = join(testDir, 'not-a-repo');
-    await Bun.write(filePath, 'not a git repo');
-
-    const oid = await getHeadOid(filePath);
-    expect(oid).toBeNull();
-  });
-
-  it('should return null and log error when resolveRef throws an unexpected error', async () => {
-    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    const resolveRefSpy = spyOn(git, 'resolveRef').mockRejectedValue(
-      new Error('Unexpected internal failure'),
-    );
-
-    const oid = await getHeadOid(repoPath);
-
-    expect(oid).toBeNull();
-    // Verify the unexpected error was logged (not swallowed silently)
-    expect(errorSpy).toHaveBeenCalledWith(
-      '[GitServer] Unexpected error resolving HEAD:',
-      'Unexpected internal failure',
-    );
-
-    resolveRefSpy.mockRestore();
-    errorSpy.mockRestore();
   });
 });

@@ -129,9 +129,10 @@ function resolveSql(expression: ts.Expression, checker: ts.TypeChecker, dynamic:
   if (ts.isTemplateExpression(expression)) {
     let built = expression.head.text;
     for (const span of expression.templateSpans) {
+      const constant = ts.isIdentifier(span.expression) ? resolveSql(span.expression, checker, dynamic, seen) : null;
       const interpolated = span.expression.getText();
-      dynamic.push(interpolated);
-      built += `<DYN:${interpolated}>${span.literal.text}`;
+      if (constant === null) dynamic.push(interpolated);
+      built += `${constant ?? `<DYN:${interpolated}>`}${span.literal.text}`;
     }
     return built;
   }
