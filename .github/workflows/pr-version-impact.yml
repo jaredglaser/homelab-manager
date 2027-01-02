@@ -22,11 +22,8 @@ jobs:
   title-lint:
     name: PR Title Lint
     runs-on: ubuntu-latest
-    # Fork PRs get a read-only token. Every PR here comes from a same-repo branch.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
-      pull-requests: read
 
     steps:
       - name: Checkout code
@@ -49,7 +46,7 @@ jobs:
   body-lint:
     name: PR Body Lint
     runs-on: ubuntu-latest
-    # Fork PRs get a read-only token. Every PR here comes from a same-repo branch.
+    # Only PRs from this repository carry an Acceptance table.
     if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
@@ -72,8 +69,7 @@ jobs:
   version-impact:
     name: Version Impact Comment
     runs-on: ubuntu-latest
-    # Fork PRs get a read-only token and commenting would fail. Every PR here
-    # comes from a same-repo branch.
+    # Fork PRs get a read-only token, so commenting would fail.
     if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read

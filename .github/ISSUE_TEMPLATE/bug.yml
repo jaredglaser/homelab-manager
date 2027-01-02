@@ -1,0 +1,60 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look at [Troubleshooting](https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#troubleshooting) first.
+
+        **Everyone can read this report.** Remove passwords, keys, tokens and your `.env` values from everything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps. Drag it into the field.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What steps lead to the problem?
+      placeholder: |
+        1. Open the Docker page
+        2. Press ...
+    validations:
+      required: true
+  - type: input
+    id: app-version
+    attributes:
+      label: Version of Homelab Manager
+      description: Run `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' $(docker compose ps -aq web)` in the app's folder and paste the output. If you run the app from the source code, enter the commit.
+    validations:
+      required: true
+  - type: input
+    id: agent-version
+    attributes:
+      label: Version of the agent
+      description: Only if the bug is about a Docker host or a stack. Run `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' hlm-agent` on that host and paste the output.
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - With the docker-compose.yml from the install guide
+        - With my own Compose file, or with another tool
+        - From the source code
+    validations:
+      required: true
+  - type: textarea
+    id: app-log
+    attributes:
+      label: Log of the app
+      description: Run `docker compose logs --tail 200 web worker` in the app's folder and paste the output.
+      render: text
+  - type: textarea
+    id: agent-log
+    attributes:
+      label: Log of the agent
+      description: Only if the bug is about a Docker host or a stack. Run `docker logs --tail 200 hlm-agent` on that host and paste the output.
+      render: text

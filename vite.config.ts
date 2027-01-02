@@ -1,4 +1,4 @@
-import { defineConfig, createLogger, loadEnv } from 'vite'
+import { defineConfig, createLogger, loadEnv, type Plugin } from 'vite'
 import { devtools } from '@tanstack/devtools-vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
@@ -21,6 +21,19 @@ const customLogger = {
 }
 
 const isDev = process.env.NODE_ENV !== 'production'
+
+// The mock backend's service worker fetches the app's own files again, and the
+// browser marks those requests "empty" instead of "script" or "font". Nitro takes
+// "empty" for a page and answers 404, so the dev server would show an error page.
+const serveFilesThroughServiceWorker: Plugin = {
+  name: 'serve-files-through-service-worker',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if (req.headers['sec-fetch-dest'] === 'empty') req.headers['sec-fetch-dest'] = 'script'
+      next()
+    })
+  },
+}
 
 export default defineConfig(({ mode }) => {
   // Not process.env: the app reads these through import.meta.env, and Vite never
@@ -46,6 +59,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       // Ahead of nitro: its dev middleware answers /mockServiceWorker.js with a 404 first.
       isMockBuild && msw({ mode: 'worker-only' }),
+      isMockBuild && serveFilesThroughServiceWorker,
       isDev && devtools(),
       nitro({ serverDir: 'server', features: { websocket: true }, preset: 'bun' }),
       tailwindcss(),

@@ -1,3 +1,5 @@
+<!-- Small fix? Fill in the first and the last part and delete the rest. -->
+
 ## What and why
 
 <!-- One or two sentences. What changes, and what problem it solves. Link the issue if there is one. -->
@@ -23,4 +25,6 @@ event type. "Nothing outside <x>" is a good answer when it is true; say it rathe
 
 <!-- What you ran and what it showed, not what should pass. `bun run typecheck:all` and `bun run test:all`
 at minimum for code changes. Coverage differs between local and CI because some tests skip in CI, so cite
-the CI result for anything coverage-related. Note manual steps separately if a real host was involved. -->
+the CI result for anything coverage-related. Note manual steps separately if a real host was involved.
+
+If you used AI, say what for. Read and test its work yourself before you open the pull request. -->
