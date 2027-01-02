@@ -34,7 +34,7 @@ async function shutDown(): Promise<void> {
 
   try {
     if (!(await endsWithin(RUNNING_WORK_LIMIT_MS, runningWorkDone()))) {
-      console.error(`[Server] A git push or its deploy was still running after ${RUNNING_WORK_LIMIT_MS / 1000} seconds and is cut off`);
+      console.error(`[Server] A change to the stacks repository was still being saved after ${RUNNING_WORK_LIMIT_MS / 1000} seconds and is cut off`);
     }
     // Closing the database connections waits for running queries, and a database that hangs never answers them.
     if (!(await endsWithin(CLEANUP_LIMIT_MS, cleanUp()))) {

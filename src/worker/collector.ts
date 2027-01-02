@@ -66,7 +66,7 @@ async function main() {
     });
 
     console.info('[Worker] Connecting to PostgreSQL...');
-    const db = await databaseConnectionManager.getClient(dbConfig);
+    const db = await databaseConnectionManager.getClient({ ...dbConfig, mayLoseLastWrites: true });
     // A read that hangs would hold up every later reconcile.
     const pool = timeLimitedPool(db.getPool());
     const proxmoxStateStore = new ProxmoxStateRepository(pool);

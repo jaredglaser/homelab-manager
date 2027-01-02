@@ -1,11 +1,12 @@
-import { describe, it, expect, afterEach, beforeEach, mock, spyOn } from 'bun:test';
+import { describe, it, expect, afterEach, beforeEach, mock, spyOn, type Mock } from 'bun:test';
 import { liveDeploys } from '@/lib/deploy/live-deploys';
 import type { ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { DeployPipeline, type StackRepoWriter } from '../pipeline';
 import { STACKS_ACTION_REFUSED_MESSAGE, STACKS_REPOSITORY_MISSING_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import type { DeployRecord, DeployRequest, DeployStatus, ManagedHost, SecretResolver } from '@/lib/deploy/types';
-import { DeployRecordMissingError, type DeployRepository } from '@/lib/database/repositories/deploy-repository';
+import { DeployRecordMissingError, type DeployRepository, type InsertDeployParams } from '@/lib/database/repositories/deploy-repository';
+import { SecretDecryptionError } from '@/lib/database/repositories/stack-secrets-repository';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
 import type { HostRepository } from '@/lib/database/repositories/host-repository';
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
@@ -53,9 +54,10 @@ function createMockDeployRepo(overrides: Partial<DeployRepository> = {}): Deploy
     getActiveDeploy: mock().mockResolvedValue(null),
     deduplicatePending: mock().mockResolvedValue(undefined),
     enqueueDeploy: mock().mockResolvedValue(true),
-    dequeueDeploy: mock().mockResolvedValue(null),
-    recordQueuedDeploy: mock().mockResolvedValue(99),
-    clearQueuedDeploy: mock().mockResolvedValue(undefined),
+    startQueuedDeploy: mock().mockResolvedValue(1),
+    getQueuedDeploy: mock().mockResolvedValue(null),
+    getWaitingStacks: mock().mockResolvedValue([]),
+    dropQueuedDeploy: mock().mockResolvedValue(undefined),
     getDeployHistory: mock().mockResolvedValue([]),
     getPendingDeploys: mock().mockResolvedValue([]),
     getLatestDeployPerStack: mock().mockResolvedValue([]),
@@ -132,6 +134,7 @@ describe('DeployPipeline', () => {
   let secretResolver: SecretResolver;
   let pipeline: DeployPipeline;
   let stackRepoWriter: ReturnType<typeof createMockStackRepoWriter>;
+  let hostAnswers: Mock<() => Promise<boolean>>;
   let detached: Array<Promise<void>>;
 
   function detachCollector() {
@@ -166,8 +169,9 @@ describe('DeployPipeline', () => {
     agentClientFactory = mock().mockReturnValue(mockAgent);
     secretResolver = createMockSecretResolver();
     stackRepoWriter = createMockStackRepoWriter();
+    hostAnswers = mock(() => Promise.resolve(true));
     pipeline = new DeployPipeline({
-      hostAnswers: async () => true,
+      hostAnswers,
       deployRepo: deployRepo as unknown as DeployRepository,
       hostsRepo: hostsRepo as unknown as HostRepository,
       agentClientFactory,
@@ -266,8 +270,8 @@ describe('DeployPipeline', () => {
 
       expect(result.status).toBe('succeeded');
       expect(result.logs).toBe('deployed ok');
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
-      expect(deployRepo.updateStatus).toHaveBeenCalledTimes(2); // in_progress + succeeded
+      expect(deployRepo.startQueuedDeploy).toHaveBeenCalledTimes(1);
+      expect(deployRepo.updateStatus).toHaveBeenCalledTimes(1);
       expect(deployRepo.notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
         deployId: 1,
         status: 'succeeded',
@@ -476,100 +480,6 @@ describe('DeployPipeline', () => {
       await expect(pipeline.execute(testRequest)).rejects.toThrow('not found in managed_hosts');
     });
 
-    it('queues a blocked git push instead of failing', async () => {
-      deployRepo = createMockDeployRepo({
-        insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('queued');
-      expect(result.logs).toContain('queued commit abc123');
-      expect(deployRepo.enqueueDeploy).toHaveBeenCalledWith(testRequest, undefined);
-      // No deploy ran: nothing dispatched to the agent
-      expect(agentClientFactory).not.toHaveBeenCalled();
-    });
-
-    it('records a queued history row so a blocked push is visible', async () => {
-      deployRepo = createMockDeployRepo({
-        insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.deployId).toBe(99);
-      const recordCall = (deployRepo.recordQueuedDeploy as ReturnType<typeof mock>).mock.calls[0] as [any];
-      expect(recordCall[0]).toMatchObject({ stack: 'plex', host: 'homeserver', commitSha: 'abc123', status: 'queued' });
-      expect(deployRepo.notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
-        deployId: 99,
-        status: 'queued',
-        action: 'deploy',
-        trigger: 'git_push',
-        message: expect.stringContaining('queued commit abc123'),
-      });
-    });
-
-    it('still reports queued when the history marker cannot be written', async () => {
-      deployRepo = createMockDeployRepo({
-        insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
-        recordQueuedDeploy: mock().mockRejectedValue(new Error('db down')) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('queued');
-      expect(result.deployId).toBeUndefined();
-    });
-
-    it('reports no_change when a newer push already won the queue slot', async () => {
-      deployRepo = createMockDeployRepo({
-        insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
-        enqueueDeploy: mock().mockResolvedValue(false) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('no_change');
-      expect(result.logs).toContain('superseded');
-      expect(deployRepo.recordQueuedDeploy).not.toHaveBeenCalled();
-    });
-
     it('rejects a blocked UI deploy with an immediate failed response', async () => {
       deployRepo = createMockDeployRepo({
         insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
@@ -702,33 +612,12 @@ describe('DeployPipeline', () => {
       expect(statuses).toEqual(['in_progress', 'succeeded']);
     });
 
-    it('returns failed when queueing a blocked git push fails', async () => {
-      deployRepo = createMockDeployRepo({
-        insertDeployIfNoActive: mock().mockResolvedValue(null) as any,
-        enqueueDeploy: mock().mockRejectedValue(new Error('db down')) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('failed');
-      expect(result.logs).toContain('queueing failed');
-    });
-
     it('creates a pending record for non-auto-approved requests', async () => {
       const manualRequest = { ...testRequest, autoApproved: false };
       const result = await pipeline.execute(manualRequest);
 
       expect(result.status).toBe('pending');
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
+      expect(deployRepo.startQueuedDeploy).toHaveBeenCalledTimes(1);
       // Should NOT have dispatched to agent
       expect(agentClientFactory).not.toHaveBeenCalled();
     });
@@ -1008,344 +897,172 @@ describe('DeployPipeline', () => {
 
       it('writes the result again until the database takes it, and only then starts the waiting push', async () => {
         const order: string[] = [];
-        const updateStatus = mock(async (_id: number, status: DeployStatus) => { order.push(status); });
-        updateStatus.mockImplementationOnce(async () => undefined);
+        const updateStatus = mock((_id: number, status: DeployStatus) => Promise.resolve(void order.push(status)));
         for (let i = 0; i < 10; i++) updateStatus.mockImplementationOnce(down);
         deployRepo.updateStatus = updateStatus;
-        deployRepo.dequeueDeploy = mock(async () => { order.push('waiting push'); return null; }).mockResolvedValueOnce(null);
+        deployRepo.getQueuedDeploy = mock(() => { order.push('waiting push'); return Promise.resolve(null); });
 
         await runInBackground(pipeline.execute({ ...testRequest, trigger: 'ui' }));
 
-        expect(updateStatus).toHaveBeenCalledTimes(12);
+        expect(updateStatus).toHaveBeenCalledTimes(11);
         expect(order).toEqual(['succeeded', 'waiting push']);
       });
 
       it('gives up on a record that no longer exists', async () => {
-        const updateStatus = mock().mockResolvedValueOnce(undefined).mockRejectedValue(new DeployRecordMissingError('gone'));
+        const updateStatus = mock().mockRejectedValue(new DeployRecordMissingError('gone'));
         deployRepo.updateStatus = updateStatus;
         await runInBackground(pipeline.execute({ ...testRequest, trigger: 'ui' }));
-        expect(updateStatus).toHaveBeenCalledTimes(2);
+        expect(updateStatus).toHaveBeenCalledTimes(1);
       });
     });
 
-    describe('the stacks of one push', () => {
-      const plex = testRequest;
+    describe('pushes that wait in the queue', () => {
+      const plex: DeployRequest = testRequest;
       const sonarr: DeployRequest = { ...testRequest, stack: 'sonarr' };
       const gitea: DeployRequest = { ...testRequest, stack: 'gitea', autoApproved: false };
+      let order: string[];
+      let queue: Map<string, DeployRequest>;
+      let active: Set<string>;
+      let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
 
-      function trackQueue(): string[] {
-        const order: string[] = [];
-        const queue = new Map<string, DeployRequest>();
-        deployRepo.enqueueDeploy = mock(async (request: DeployRequest) => { queue.set(request.stack, request); return true; });
-        deployRepo.recordQueuedDeploy = mock(async ({ stack }: { stack: string }) => { order.push(`${stack} queued`); return 99; });
-        deployRepo.dequeueDeploy = mock(async (stack: string) => {
+      beforeEach(() => {
+        order = [];
+        queue = new Map();
+        active = new Set();
+        errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        deployRepo.getQueuedDeploy = mock((stack: string) => {
           const request = queue.get(stack);
-          queue.delete(stack);
-          return request ? { request, queuedAt: new Date('2026-06-01') } : null;
+          return Promise.resolve(request ? { request, deployId: 99 } : null);
         });
-        deployRepo.insertDeployIfNoActive = mock(async ({ stack }: { stack: string }) => { order.push(`${stack} starts`); return 1; });
-        return order;
+        deployRepo.startQueuedDeploy = mock(({ stack, commitSha, status }: InsertDeployParams) => {
+          if (queue.get(stack)?.commitSha !== commitSha) return Promise.resolve('gone' as const);
+          if (active.has(stack) && status !== 'failed') return Promise.resolve('blocked' as const);
+          queue.delete(stack);
+          order.push(`${stack} ${status}`);
+          return Promise.resolve(1);
+        });
+        deployRepo.dropQueuedDeploy = mock(({ stack }: DeployRequest) => {
+          queue.delete(stack);
+          return Promise.resolve();
+        });
+        deployRepo.updateStatus = mock((_id: number, status: DeployStatus) => {
+          order.push(status);
+          return Promise.resolve();
+        });
+      });
+
+      afterEach(() => errorSpy.mockRestore());
+
+      function wait(...requests: DeployRequest[]): DeployRequest[] {
+        for (const request of requests) queue.set(request.stack, request);
+        return requests;
       }
 
-      it('shows the waiting stacks as queued before the first one starts, and then deploys them in turn', async () => {
-        const order = trackQueue();
-        await pipeline.executeInTurn([plex, sonarr]);
-        expect(order).toEqual(['sonarr queued', 'plex starts', 'sonarr starts']);
+      it('deploys the stacks of one host one after the other', async () => {
+        await pipeline.startWaiting(wait(plex, sonarr));
+        expect(order).toEqual(['plex in_progress', 'succeeded', 'sonarr in_progress', 'succeeded']);
+      });
+
+      it('does not let one host wait for another', async () => {
+        const plexMayEnd = Promise.withResolvers<{ success: boolean; logs: string }>();
+        agentClientFactory.mockReturnValue({
+          deploy: ({ stack }: { stack: string }) => {
+            if (stack === 'plex') return plexMayEnd.promise;
+            plexMayEnd.resolve({ success: true, logs: '' });
+            return Promise.resolve({ success: true, logs: '' });
+          },
+        });
+        await pipeline.startWaiting(wait(plex, { ...sonarr, host: 'nas' }));
+        expect(order).toEqual(['plex in_progress', 'sonarr in_progress', 'succeeded', 'succeeded']);
       });
 
       it('does not let a stack that needs approval wait', async () => {
-        const order = trackQueue();
-        await pipeline.executeInTurn([plex, sonarr, gitea]);
-        expect(order).toEqual(['sonarr queued', 'gitea starts', 'plex starts', 'sonarr starts']);
+        await pipeline.startWaiting(wait(plex, gitea));
+        expect(order).toEqual(['gitea pending', 'plex in_progress', 'succeeded']);
       });
 
-      it('goes on with the next stack when one cannot start', async () => {
-        const order = trackQueue();
-        hostsRepo.findByName = mock().mockRejectedValueOnce(new Error('db down')).mockResolvedValue(testHost);
-        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-        await pipeline.executeInTurn([plex, sonarr]);
-        errorSpy.mockRestore();
-        expect(order).toEqual(['sonarr queued', 'sonarr starts']);
+      it.each([
+        ['succeeds', () => Promise.resolve({ success: true, logs: '' })],
+        ['fails', () => Promise.resolve({ success: false, logs: '' })],
+        ['cannot reach the agent', () => Promise.reject(new Error('connection refused'))],
+      ])('starts the push that waits for a deploy when that deploy %s', async (_how, answer) => {
+        agentClientFactory.mockReturnValueOnce({ deploy: answer }).mockReturnValue(createMockAgentClient());
+        deployRepo.insertDeployIfNoActive = mock(() => {
+          wait({ ...plex, commitSha: 'def456' });
+          return Promise.resolve(1);
+        });
+        await runInBackground(pipeline.execute({ ...plex, trigger: 'ui' }));
+        expect(deployRepo.startQueuedDeploy).toHaveBeenCalledWith(expect.objectContaining({ commitSha: 'def456' }));
+        expect(order.slice(1)).toEqual(['plex in_progress', 'succeeded']);
       });
 
-      it('deploys a stack that could not be queued', async () => {
-        const order = trackQueue();
-        deployRepo.enqueueDeploy = mock().mockRejectedValue(new Error('db down'));
-        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-        await pipeline.executeInTurn([plex, sonarr]);
-        errorSpy.mockRestore();
-        expect(order).toEqual(['sonarr starts', 'plex starts']);
+      it('keeps a push waiting while its stack has an active deploy, and tells open pages', async () => {
+        active.add('plex');
+        await pipeline.startWaiting(wait(plex));
+        expect(order).toEqual([]);
+        expect(queue.has('plex')).toBe(true);
+        expect(deployRepo.notifyStackChange).toHaveBeenCalledWith('plex', 'homeserver', {
+          deployId: 99,
+          status: 'queued',
+          action: 'deploy',
+          trigger: 'git_push',
+          message: expect.stringContaining('queued commit abc123'),
+        });
       });
 
-      it('leaves a stack to a newer push that is already queued', async () => {
-        const order = trackQueue();
-        deployRepo.enqueueDeploy = mock().mockResolvedValue(false);
-        await pipeline.executeInTurn([plex, sonarr]);
-        expect(order).toEqual(['plex starts']);
+      it('leaves the stack to a newer push or deploy that replaced the waiting one', async () => {
+        wait({ ...plex, commitSha: 'newer' });
+        expect((await pipeline.execute(plex)).status).toBe('queued');
+        expect(order).toEqual([]);
+        expect(agentClientFactory).not.toHaveBeenCalled();
+        expect(queue.get('plex')?.commitSha).toBe('newer');
       });
 
       it('does not deploy a waiting stack that was removed from management or moved to another host', async () => {
-        const order = trackQueue();
         stackRepoWriter.hasStackOnHost = mock().mockResolvedValue(false);
-        await pipeline.executeInTurn([plex, sonarr]);
-        expect(order).toEqual(['sonarr queued', 'plex starts']);
+        await pipeline.startWaiting(wait(sonarr));
+        expect(order).toEqual([]);
+        expect(queue.size).toBe(0);
         expect(stackRepoWriter.hasStackOnHost).toHaveBeenCalledWith('sonarr', 'homeserver');
         expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver');
       });
 
       it('deploys a waiting stack when the repository cannot be read', async () => {
-        const order = trackQueue();
         stackRepoWriter.hasStackOnHost = mock().mockRejectedValue(new Error('no repository'));
-        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-        await pipeline.executeInTurn([plex, sonarr]);
-        errorSpy.mockRestore();
-        expect(order).toEqual(['sonarr queued', 'plex starts', 'sonarr starts']);
+        await pipeline.startWaiting(wait(sonarr));
+        expect(order).toEqual(['sonarr in_progress', 'succeeded']);
       });
 
-      const fails = () => Promise.reject(new Error('agent gone'));
-      const succeeds = () => Promise.resolve({ success: true, logs: '' });
-      const newer: DeployRequest = { ...sonarr, commitSha: 'newer' };
-      it.each([
-        ['push that fails', fails, () => pipeline.executeInTurn([newer])],
-        ['push that succeeds', succeeds, () => pipeline.executeInTurn([newer])],
-        ['deploy by hand that fails', fails, () => runInBackground(pipeline.execute({ ...newer, trigger: 'ui' }))],
-      ])('never deploys a waiting push after a newer %s', async (_name, sonarrAnswer, deployNewer) => {
-        trackQueue();
-        const started: string[] = [];
-        const plexRuns = Promise.withResolvers<undefined>();
-        const plexMayEnd = Promise.withResolvers<undefined>();
-        agentClientFactory.mockReturnValue({
-          deploy: async (payload: { stack: string }) => {
-            started.push(payload.stack);
-            if (payload.stack === 'sonarr') return await sonarrAnswer();
-            plexRuns.resolve(undefined);
-            await plexMayEnd.promise;
-            return { success: true, logs: '' };
-          },
+      it('records why a push failed when its secrets cannot be read, and goes on with the next stack', async () => {
+        secretResolver.resolve = mock().mockRejectedValueOnce(new SecretDecryptionError('Check that MASTER_KEY is correct.')).mockResolvedValue({});
+        await pipeline.startWaiting(wait({ ...plex, composeContent: 'image: ${TAG}' }, sonarr));
+        expect(order).toEqual(['plex failed', 'failed', 'sonarr in_progress', 'succeeded']);
+        expect(deployRepo.updateStatus).toHaveBeenCalledWith(1, 'failed', 'Check that MASTER_KEY is correct.');
+      });
+
+      describe('with something not ready yet', () => {
+        let timers: TimerMock;
+        beforeEach(() => { timers = mockSetTimeout({ fireImmediately: true }); });
+        afterEach(() => timers.restore());
+
+        it('tries again until the database answers', async () => {
+          const findByName = mock().mockResolvedValue(testHost);
+          for (let i = 0; i < 10; i++) findByName.mockRejectedValueOnce(new Error('db down'));
+          hostsRepo.findByName = findByName;
+          await pipeline.startWaiting(wait(plex, sonarr));
+          expect(order).toEqual(['plex in_progress', 'succeeded', 'sonarr in_progress', 'succeeded']);
         });
-        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-        const olderPush = pipeline.executeInTurn([plex, sonarr]);
-        await plexRuns.promise;
-        await deployNewer();
-        plexMayEnd.resolve(undefined);
-        await olderPush;
-        errorSpy.mockRestore();
-        expect(started).toEqual(['plex', 'sonarr']);
-        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
-      });
 
-      it('never deploys a waiting push after a newer push back to the files that run', async () => {
-        trackQueue();
-        await deployRepo.enqueueDeploy({ ...sonarr, composeContent: 'services: {}' });
-        deployRepo.getLatestSuccessful = mock().mockResolvedValue({
-          ...defaultPendingRecord,
-          stack: 'sonarr',
-          status: 'succeeded',
-          composeHash: computeHash(sonarr.composeContent),
-          envHash: computeHash(sonarr.envContent),
+        it('waits for the host after a restart, but not with a stack that needs approval', async () => {
+          deployRepo.getWaitingStacks = mock().mockResolvedValue(wait(plex, gitea));
+          hostAnswers.mockImplementation(() => {
+            order.push('host asked');
+            return Promise.resolve(order.length > 3);
+          });
+          await pipeline.resumeWaiting();
+          expect(order).toEqual(['gitea pending', 'host asked', 'host asked', 'host asked', 'plex in_progress', 'host asked', 'succeeded']);
         });
-        await pipeline.executeInTurn([sonarr]);
-        expect(await deployRepo.dequeueDeploy('sonarr', 'homeserver')).toBeNull();
-        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
       });
-
-      it('leaves the waiting push alone when a deploy by hand is refused', async () => {
-        deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
-        await pipeline.execute({ ...sonarr, trigger: 'ui' });
-        expect(deployRepo.dequeueDeploy).not.toHaveBeenCalled();
-      });
-
-      it('reports no failure for a waiting stack that someone deployed by hand meanwhile', async () => {
-        const order = trackQueue();
-        deployRepo.getLatestSuccessful = mock(async (stack: string) =>
-          stack === 'sonarr' ? { ...defaultPendingRecord, stack, status: 'succeeded' as const, commitSha: sonarr.commitSha } : null);
-        await pipeline.executeInTurn([plex, sonarr]);
-        expect(order).toEqual(['sonarr queued', 'plex starts']);
-        expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('sonarr', 'homeserver');
-        expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('sonarr', 'homeserver');
-      });
-    });
-
-    it('drains the queued push after a successful deploy', async () => {
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('succeeded');
-      // The queued request went through a full second pipeline run
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
-      const secondInsert = (deployRepo.insertDeployIfNoActive as ReturnType<typeof mock>).mock.calls[1] as [any];
-      expect(secondInsert[0].commitSha).toBe('def456');
-    });
-
-    it('drains the queued push after a failed deploy', async () => {
-      const failAgent = createMockAgentClient(false);
-      agentClientFactory = mock().mockReturnValue(failAgent);
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('failed');
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
-    });
-
-    it('drains the queued push when agent dispatch throws', async () => {
-      agentClientFactory = mock().mockReturnValue({
-        deploy: mock().mockRejectedValue(new Error('connection refused')),
-        teardown: mock(),
-        health: mock(),
-      });
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('failed');
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
-    });
-
-    it('re-enqueues a drained request with its original timestamp when it loses the insert race', async () => {
-      const queuedAt = new Date('2026-06-01T00:00:00Z');
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        // First insert: original deploy proceeds. Second insert: the drained
-        // request hits the active-deploy index (a concurrent push won the race).
-        insertDeployIfNoActive: mock()
-          .mockResolvedValueOnce(1)
-          .mockResolvedValueOnce(null) as any,
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('succeeded');
-      // Original queuedAt is preserved so an even newer queued push cannot be replaced
-      expect(deployRepo.enqueueDeploy).toHaveBeenCalledWith(queuedRequest, queuedAt);
-    });
-
-    it('discards a queued request that a newer commit already superseded', async () => {
-      const queuedAt = new Date('2026-06-01T00:00:00Z');
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'old111' };
-      const supersedingDeploy: DeployRecord = {
-        ...defaultPendingRecord,
-        id: 7,
-        commitSha: 'new999',
-        composeHash: 'other-compose-hash',
-        envHash: 'other-env-hash',
-        status: 'succeeded',
-        createdAt: new Date('2026-06-01T00:05:00Z'),
-      };
-      deployRepo = createMockDeployRepo({
-        getLatestSuccessful: mock().mockResolvedValue(supersedingDeploy) as any,
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('succeeded');
-      // The stale commit never reached a second pipeline run, so it cannot revert the stack
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
-      expect(deployRepo.clearQueuedDeploy).toHaveBeenCalledWith('plex', 'homeserver');
-      expect(deployRepo.notifyStackChange).toHaveBeenLastCalledWith('plex', 'homeserver');
-    });
-
-    it('discards a queued request whose commit is already the deployed one', async () => {
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'abc123' };
-      deployRepo = createMockDeployRepo({
-        getLatestSuccessful: mock().mockResolvedValue({
-          ...defaultPendingRecord,
-          composeHash: 'other-compose-hash',
-          envHash: 'other-env-hash',
-          status: 'succeeded',
-          createdAt: new Date('2020-01-01T00:00:00Z'),
-        }) as any,
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01T00:00:00Z') })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      await pipeline.execute(testRequest);
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(1);
-      expect(deployRepo.clearQueuedDeploy).toHaveBeenCalled();
     });
 
     const SAME_FILES = { ...defaultPendingRecord, composeHash: computeHash(testRequest.composeContent), envHash: computeHash('') };
@@ -1358,18 +1075,6 @@ describe('DeployPipeline', () => {
       deployRepo.getLatestSuccessful = mock().mockResolvedValue({ ...SAME_FILES, status: 'succeeded' });
       deployRepo.getLatestRun = mock().mockResolvedValue({ ...defaultPendingRecord, id: 43, composeHash: 'other', status });
       expect((await pipeline.execute(testRequest)).status).toBe('succeeded');
-    });
-
-    it('deploys a waiting push of the commit that succeeded before, when a later deploy was cancelled', async () => {
-      const succeeded = { ...SAME_FILES, status: 'succeeded', createdAt: new Date('2026-05-01T00:00:00Z') };
-      deployRepo.getLatestSuccessful = mock().mockResolvedValue(succeeded);
-      deployRepo.getLatestRun = mock().mockResolvedValue({ ...defaultPendingRecord, id: 43, composeHash: 'other', status: 'cancelled' });
-      deployRepo.dequeueDeploy = mock()
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ request: testRequest, queuedAt: new Date('2026-06-01T00:00:00Z') })
-        .mockResolvedValue(null);
-      await pipeline.execute({ ...testRequest, commitSha: 'def456' });
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
     });
 
     it('offers Cancel while the agent can stop the deploy, and tells open pages about each change', async () => {
@@ -1406,96 +1111,13 @@ describe('DeployPipeline', () => {
         return Promise.resolve({ success: false, cancelled: true, logs });
       });
       agentClientFactory.mockReturnValue(agent);
-      deployRepo.dequeueDeploy = mock()
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ request: { ...testRequest, commitSha: 'def456' }, queuedAt: new Date() })
+      deployRepo.getQueuedDeploy = mock()
+        .mockResolvedValueOnce({ request: { ...testRequest, commitSha: 'def456' }, deployId: 99 })
         .mockResolvedValue(null);
 
       expect((await pipeline.execute(testRequest)).status).toBe('cancelled');
       expect(deployRepo.updateStatus).toHaveBeenCalledWith(1, 'cancelled', logs);
       expect(firstDuringSecond).toBeUndefined();
-    });
-
-    it('dispatches a queued request that predates the last successful deploy', async () => {
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        getLatestSuccessful: mock().mockResolvedValue({
-          ...defaultPendingRecord,
-          commitSha: 'older000',
-          composeHash: 'other-compose-hash',
-          envHash: 'other-env-hash',
-          status: 'succeeded',
-          createdAt: new Date('2026-05-01T00:00:00Z'),
-        }) as any,
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01T00:00:00Z') })
-          .mockResolvedValue(null) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      await pipeline.execute(testRequest);
-      expect(deployRepo.insertDeployIfNoActive).toHaveBeenCalledTimes(2);
-    });
-
-    it('returns the deploy result even when the drained request throws', async () => {
-      const queuedRequest: DeployRequest = { ...testRequest, commitSha: 'def456' };
-      deployRepo = createMockDeployRepo({
-        dequeueDeploy: mock()
-          .mockResolvedValueOnce(null)
-          .mockResolvedValueOnce({ request: queuedRequest, queuedAt: new Date('2026-06-01') })
-          .mockResolvedValue(null) as any,
-      });
-      // Host lookup succeeds for the original deploy, then throws for the
-      // drained request so execute rejects inside drainQueue
-      hostsRepo = {
-        findByName: mock()
-          .mockResolvedValueOnce(testHost)
-          .mockRejectedValue(new Error('host lookup failed')),
-      } as unknown as HostRepository;
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('succeeded');
-      expect(result.logs).toBe('deployed ok');
-    });
-
-    it('returns the deploy result even when queue drain fails', async () => {
-      deployRepo = createMockDeployRepo({
-        dequeueDeploy: mock().mockRejectedValue(new Error('db down')) as any,
-      });
-      pipeline = new DeployPipeline({
-        hostAnswers: async () => true,
-        deployRepo: deployRepo as unknown as DeployRepository,
-        hostsRepo: hostsRepo as unknown as HostRepository,
-        agentClientFactory,
-        secretResolver,
-        tokenResolver: async () => async () => 'mock-jwt',
-        stackRepoWriter: createMockStackRepoWriter(),
-        runDetached: detachCollector(),
-      });
-
-      const result = await pipeline.execute(testRequest);
-      expect(result.status).toBe('succeeded');
-      expect(result.logs).toBe('deployed ok');
     });
 
     it('catches dispatch errors and records failure', async () => {
@@ -1948,7 +1570,7 @@ describe('DeployPipeline', () => {
           'homeserver',
           expect.objectContaining({ status: 'failed', deployId: 1 }),
         );
-        expect(deployRepo.dequeueDeploy).toHaveBeenCalledWith('plex', 'homeserver');
+        expect(deployRepo.getQueuedDeploy).toHaveBeenCalledWith('plex', 'homeserver');
       } finally {
         errSpy.mockRestore();
       }
@@ -2363,7 +1985,7 @@ describe('DeployPipeline', () => {
         trigger: 'git_push',
         message: expect.stringContaining('vault unreachable'),
       });
-      expect(deployRepo.dequeueDeploy).toHaveBeenCalledWith('plex', 'homeserver');
+      expect(deployRepo.getQueuedDeploy).toHaveBeenCalledWith('plex', 'homeserver');
     });
 
     it('records failure when agent dispatch fails during resume', async () => {
