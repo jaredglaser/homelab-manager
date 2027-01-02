@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /** Fails when a migration that is on main was edited, renamed or deleted: the ledger never runs a file name twice. */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';

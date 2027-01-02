@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 // Usage: bun scripts/pr-body-lint.ts   (reads the pull_request event from $GITHUB_EVENT_PATH)
 
 import { readFileSync } from 'node:fs';

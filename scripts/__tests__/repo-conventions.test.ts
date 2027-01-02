@@ -27,6 +27,12 @@ function testsStartingBunWithDotEnv(files: string[], source: (path: string) => s
   return files.filter((path) => BUN_TEST_FILE.test(path) && STARTS_BUN_WITH_DOT_ENV.test(source(path)));
 }
 
+const TYPE_CHECKED_FILE = /\.[cm]?tsx?$/;
+
+function typeScriptWithHashbang(files: string[], source: (path: string) => string): string[] {
+  return files.filter((path) => TYPE_CHECKED_FILE.test(path) && source(path).startsWith('#!'));
+}
+
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const KEPT_FOLDERS = new Set(['__tests__', '__snapshots__']);
 
@@ -190,6 +196,24 @@ describe('Bun processes started by tests', () => {
       'scripts/__tests__/node-style-by-name.test.ts',
       'scripts/__tests__/cmd-option.test.ts',
     ]);
+  });
+});
+
+describe('first line of TypeScript files', () => {
+  test('none of them starts with #!', () => {
+    expect(
+      typeScriptWithHashbang(ON_DISK, read),
+      'Remove the #! line and start the script with bun <path>. ESLint changes that line before it parses the file, so typescript-eslint sees an edited file and type checks the whole project again',
+    ).toEqual([]);
+  });
+
+  test('names a TypeScript file that starts with #!, not a JavaScript file', () => {
+    const sources: Record<string, string> = {
+      'scripts/run.ts': '#!/usr/bin/env bun\n',
+      'scripts/run.js': '#!/usr/bin/env node\n',
+      'scripts/plain.ts': "const line = '#!/usr/bin/env bun';",
+    };
+    expect(typeScriptWithHashbang(Object.keys(sources), (path) => sources[path])).toEqual(['scripts/run.ts']);
   });
 });
 

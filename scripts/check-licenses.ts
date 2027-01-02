@@ -1,5 +1,3 @@
-#!/usr/bin/env bun
-
 import path from 'node:path';
 import { z } from 'zod';
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 /**
  * Runs migrations/ against a real TimescaleDB and asserts the result.
  *

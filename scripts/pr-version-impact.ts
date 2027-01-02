@@ -1,4 +1,3 @@
-#!/usr/bin/env bun
 // Post or update the single "Version impact" comment on a pull request: what
 // release-please will do to the release version when this PR merges. The squash
 // commit subject is the PR title, so the title alone decides the classification.
