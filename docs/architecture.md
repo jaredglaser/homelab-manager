@@ -346,6 +346,8 @@ IDs match       -> go on
 Anything else   -> refuse with stacks_repository_missing, create nothing
 ```
 
+**Power cuts.** A confirmed change must survive one, and no host may run a version that the repository lost. Git puts its files on disk, but not the rename that gives a branch its new commit, so `syncBranches` does that before the deploys of a push are queued and git gets its answer. isomorphic-git puts nothing on disk, so `commitFiles` gives it file functions that do. A git process that is cut off can leave a lock file, which would block every later push. The next push removes it once it is more than two minutes old.
+
 **Git HTTP smart protocol** ([`src/routes/api/git.$.ts`](../src/routes/api/git.$.ts)):
 
 Exposes a standard git HTTP endpoint at `/api/git/stacks/...` for clone, fetch, and push operations.

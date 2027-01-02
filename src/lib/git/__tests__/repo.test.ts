@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
@@ -218,6 +219,53 @@ describe('withRepoLock around commitFiles', () => {
     const contentB = await readFileFromRepo(repoPath, 'b.txt');
     expect(contentA).toBe('file-a');
     expect(contentB).toBe('file-b');
+  });
+});
+
+describe('commitFiles and a power cut', () => {
+  const author = { name: 'test', email: 'test@test.com' };
+  let testDir: string;
+  let repoPath: string;
+
+  beforeEach(async () => {
+    testDir = mkdtempSync(join(getTestTmpDir(), 'git-power-'));
+    repoPath = join(testDir, 'test.git');
+    await initBareRepo(repoPath);
+  });
+
+  afterEach(() => {
+    rmSync(testDir, { recursive: true, force: true });
+  });
+
+  it('puts every file on disk before it gets its name, and the branch last', async () => {
+    const writeFile = spyOn(fsPromises, 'writeFile');
+    const rename = spyOn(fsPromises, 'rename');
+    const open = spyOn(fsPromises, 'open');
+    try {
+      await commitFiles(repoPath, () => ({ files: [{ path: 'plex/docker-compose.yml', content: 'services: {}' }], message: 'save', author }));
+
+      // The file, its folder, the top folder, the commit and main.
+      expect(rename.mock.calls.map(([, to]) => String(to).replace(`${repoPath}/`, '').replace(/^objects\/.*/, 'object')))
+        .toEqual(['object', 'object', 'object', 'object', 'refs/heads/main']);
+      expect(writeFile.mock.calls.map(([, , options]) => options)).toEqual(writeFile.mock.calls.map(() => ({ flush: true })));
+      expect(open.mock.calls).toEqual([[`${repoPath}/refs/heads`]]);
+    } finally {
+      for (const spy of [writeFile, rename, open]) spy.mockRestore();
+    }
+  });
+
+  it('keeps the commit when the folder cannot be put on disk, as on some network shares', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const open = spyOn(fsPromises, 'open').mockRejectedValueOnce(new Error('EINVAL'));
+    try {
+      const commit = await commitFiles(repoPath, () => ({ files: [{ path: 'a', content: 'a' }], message: 'save', author }));
+      expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([commit]);
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(existsSync(join(repoPath, 'homelab-manager-unfinished-write'))).toBe(false);
+    } finally {
+      open.mockRestore();
+      errorSpy.mockRestore();
+    }
   });
 });
 

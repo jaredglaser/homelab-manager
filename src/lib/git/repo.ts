@@ -1,8 +1,9 @@
 import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { existsSync, mkdirSync } from 'node:fs';
+import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -50,9 +51,37 @@ export async function syncFolder(path: string): Promise<void> {
   }
 }
 
-/** Git doesn't do this itself after it gives a branch its new commit. */
+/** Git and isomorphic-git don't do this themselves after they give a branch its new commit. */
 export async function syncBranches(repoPath: string): Promise<void> {
   await syncFolder(`${repoPath}/refs/heads`);
+}
+
+/** Writes a file so that a power cut leaves either the old or the new content, never an empty or half-written file. */
+async function writeDurably(repoPath: string, path: string, data: string | Uint8Array): Promise<void> {
+  const unfinished = `${repoPath}/homelab-manager-unfinished-write`;
+  await writeFile(unfinished, data, { flush: true });
+  await mkdir(dirname(path), { recursive: true });
+  await rename(unfinished, path);
+}
+
+async function pointHeadToMain(repoPath: string): Promise<void> {
+  const path = `${repoPath}/HEAD`;
+  const main = 'ref: refs/heads/main\n';
+  const head = await readFile(path, 'utf8').catch((err: unknown) => {
+    if (err instanceof Error && 'code' in err && err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (head !== main) await writeDurably(repoPath, path, main);
+}
+
+/** The file functions isomorphic-git writes with. It flushes nothing itself. Use it only inside `withRepoLock`. */
+function durableFs(repoPath: string) {
+  return {
+    promises: {
+      ...fs.promises,
+      writeFile: (path: string, data: string | Uint8Array) => writeDurably(repoPath, path, data),
+    },
+  };
 }
 
 /** Safe to run again on a repository that is already there. */
@@ -61,9 +90,9 @@ export async function initBareRepo(repoPath: string): Promise<void> {
     mkdirSync(repoPath, { recursive: true });
   }
 
-  await git.init({ fs, dir: repoPath, bare: true, defaultBranch: 'main' });
+  await git.init({ fs: durableFs(repoPath), dir: repoPath, bare: true, defaultBranch: 'main' });
   // git.init does nothing when a config is there, so a HEAD that a crash left out would stay missing.
-  writeFileSync(`${repoPath}/HEAD`, 'ref: refs/heads/main\n');
+  await pointHeadToMain(repoPath);
 }
 
 /** The commit HEAD points to, or null in a repository without commits. Throws when HEAD itself is missing or unreadable. */
@@ -122,13 +151,13 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   for (const path of filesToDelete ?? []) changes.set(path, null);
   for (const { path, content } of files) {
     if (path.split('/').includes('')) throw new Error(`Cannot commit the file "${path}": a part of its path is empty`);
-    changes.set(path, await git.writeBlob({ fs, gitdir: repoPath, blob: new TextEncoder().encode(content) }));
+    changes.set(path, await git.writeBlob({ fs: durableFs(repoPath), gitdir: repoPath, blob: new TextEncoder().encode(content) }));
   }
 
-  const treeOid = (await changeTree(repoPath, parentCommit, changes, action)) ?? (await git.writeTree({ fs, gitdir: repoPath, tree: [] }));
+  const treeOid = (await changeTree(repoPath, parentCommit, changes, action)) ?? (await git.writeTree({ fs: durableFs(repoPath), gitdir: repoPath, tree: [] }));
 
   const commitOid = await git.writeCommit({
-    fs,
+    fs: durableFs(repoPath),
     gitdir: repoPath,
     commit: {
       message,
@@ -150,14 +179,15 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   });
 
   await git.writeRef({
-    fs,
+    fs: durableFs(repoPath),
     gitdir: repoPath,
     ref: 'refs/heads/main',
     value: commitOid,
     force: true,
   });
 
-  writeFileSync(`${repoPath}/HEAD`, 'ref: refs/heads/main\n');
+  await pointHeadToMain(repoPath);
+  await syncBranches(repoPath);
 
   return commitOid;
 }
@@ -302,7 +332,7 @@ async function changeTree(
     else entries.delete(name);
   }
 
-  return entries.size === 0 ? null : await git.writeTree({ fs, gitdir: repoPath, tree: [...entries.values()] });
+  return entries.size === 0 ? null : await git.writeTree({ fs: durableFs(repoPath), gitdir: repoPath, tree: [...entries.values()] });
 }
 
 function refusedPath(message: string): TaggedServerError {
