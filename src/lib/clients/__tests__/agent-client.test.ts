@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, mock, spyOn } from 'bun:test';
 import { AgentClient, AgentClientError } from '../agent-client';
 import { NOT_ANSWERING_BODY_TIMEOUT_MS } from '@/lib/clients/agent-identity';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
@@ -1380,6 +1380,7 @@ describe('AgentClient', () => {
       }
       expect(thrown).toBeInstanceOf(AgentClientError);
       expect((thrown as AgentClientError).wasTimeout).toBe(true);
+      expect((thrown as AgentClientError).message).toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
       expect((thrown as AgentClientError).statusCode).toBeUndefined();
       expect(fetchMock.mock.calls).toHaveLength(1);
       expect(timers.delays).toEqual([]);
@@ -1660,5 +1661,147 @@ describe('AgentClient', () => {
       answer({ status: 'success' });
       await client.stopContainer('abc');
     });
+  });
+});
+
+describe('AgentClient following a streamed run', () => {
+  const encoder = new TextEncoder();
+  const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const HEARTBEAT = ':\n\n';
+  const START = frame('start', { v: 1, runId: 'r', action: 'deploy', stack: 'plex' });
+  const line = (text: string, stream = 'stdout') => frame('line', { seq: 1, stream, text });
+  const result = (fields: Record<string, unknown> = {}) =>
+    frame('result', { seq: 2, status: 'success', exitCode: 0, timedOut: false, droppedLines: 0, droppedBytes: 0, ...fields });
+
+  let fetchMock: ReturnType<typeof mock>;
+  let client: AgentClient;
+  let errorSpy: ReturnType<typeof spyOn<typeof console, 'error'>>;
+
+  beforeEach(() => {
+    fetchMock = mock();
+    errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+    client = new AgentClient({
+      agentUrl: 'http://agent:9090', signer: async () => 'jwt', timeoutMs: 5_000, fetchFn: fetchMock as unknown as typeof fetch, caCertPem: null,
+    });
+  });
+
+  afterEach(() => { errorSpy.mockRestore(); });
+
+  function answer(...chunks: string[]): void {
+    fetchMock.mockResolvedValueOnce(agentResponse(chunkedBody(chunks.map((chunk) => encoder.encode(chunk))).body, { headers: { 'Content-Type': 'text/event-stream' } }));
+  }
+
+  function requestHeaders(): Headers {
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    return new Headers(init.headers);
+  }
+
+  const payload = { stack: 'plex', composeContent: 'x', envContent: '', envFileCheck, action: 'deploy' as const };
+
+  it.each([
+    ['deploy', () => client.deploy(payload)],
+    ['update', () => client.update({ stack: 'plex', composeContent: 'x', envContent: '', envFileCheck })],
+    ['teardown', () => client.teardown('plex')],
+  ] as const)('%s asks for a stream and returns its lines in the order they came', async (_name, run) => {
+    answer(START, HEARTBEAT, line('Image plex Pulled'), line('a warning', 'stderr'), result());
+    expect(await run()).toEqual({ success: true, logs: 'Image plex Pulled\na warning', exitCode: 0 });
+    expect(requestHeaders().get('Accept')).toBe('text/event-stream');
+  });
+
+  it('restart asks for plain JSON', async () => {
+    fetchMock.mockResolvedValueOnce(agentResponse(JSON.stringify({ status: 'success', stdout: '', stderr: '' })));
+    await client.restart({ stack: 'plex', scope: 'stack' });
+    expect(requestHeaders().get('Accept')).toBeNull();
+  });
+
+  it.each([
+    ['the last line of compose', [line('manifest unknown', 'stderr')], { exitCode: 1 }, 'manifest unknown'],
+    ['the time limit of an agent 0.4.0', [line('Pulling')], { exitCode: 137, timedOut: true, timeoutMs: 300_000 }, 'Pulling\nProcess timed out after 300s.'],
+    ['a compose that could not start', [], { exitCode: null, code: 'compose_spawn_failed', detail: 'no such file' }, 'Failed to execute docker compose: no such file'],
+    ['a code from a newer agent', [], { exitCode: 1, code: 'from_the_future', detail: 'the reason' }, 'the reason'],
+    ['no reason at all', [], { exitCode: 3 }, 'docker compose exited with code 3'],
+  ])('a failure ends with %s', async (_name, lines, fields, logs) => {
+    answer(START, ...lines, result({ status: 'failed', ...fields }));
+    expect(await client.deploy(payload)).toEqual({ success: false, logs, exitCode: fields.exitCode });
+  });
+
+  it('puts the end of a run that said too much after a note on what is missing', async () => {
+    const tail = ['b', 'c'].map((text) => ({ stream: 'stdout', text }));
+    answer(line('a'), result({ droppedLines: 5, droppedBytes: 5, tail }));
+    expect((await client.deploy(payload)).logs).toBe('a\n[... 3 lines omitted ...]\nb\nc');
+  });
+
+  it('has no time limit once the stream is open', async () => {
+    const limit = new AbortController();
+    const timeoutSpy = spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    try {
+      fetchMock.mockImplementationOnce((_url: string, init: RequestInit) => {
+        // With nothing buffered ahead, `pull` runs only once the client reads the stream.
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener('abort', () => controller.error(new Error('ended by the time limit')));
+          },
+          pull(controller) {
+            limit.abort();
+            if (!init.signal?.aborted) controller.enqueue(encoder.encode(result()));
+          },
+        }, { highWaterMark: 0 });
+        return Promise.resolve(agentResponse(body, { headers: { 'Content-Type': 'text/event-stream' } }));
+      });
+      expect((await client.deploy(payload)).success).toBe(true);
+      expect(timeoutSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it('gives up on a stream that says nothing for a minute, and waits as long as heartbeats come', async () => {
+    jest.useFakeTimers();
+    try {
+      let push: (text: string) => void = () => undefined;
+      const opened = Promise.withResolvers<null>();
+      fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = (text) => controller.enqueue(encoder.encode(text));
+            init.signal?.addEventListener('abort', () => controller.error(new Error('aborted')));
+            opened.resolve(null);
+          },
+        });
+        return agentResponse(body, { headers: { 'Content-Type': 'text/event-stream' } });
+      });
+      let settled = false;
+      const run = client.deploy(payload).catch((err: unknown) => err).finally(() => { settled = true; });
+      await opened.promise;
+      const settle = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+      for (let seconds = 0; seconds < 1200; seconds += 5) {
+        push(HEARTBEAT);
+        await settle();
+        jest.advanceTimersByTime(5_000);
+      }
+      await settle();
+      expect(settled).toBe(false);
+      jest.advanceTimersByTime(65_000);
+      const err = await run;
+      expect(err).toBeInstanceOf(AgentClientError);
+      expect((err as AgentClientError).message).toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
+      expect(errorSpy.mock.calls.join('\n')).toContain('nothing arrived for 60 seconds');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('reports a stream that ends without a result as a broken connection and does not send the deploy again', async () => {
+    answer(START, line('Pulling'));
+    const err = await client.deploy(payload).catch((e: unknown) => e);
+    expect((err as AgentClientError).message).toBe(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE);
+    expect((err as AgentClientError).wasUnreachable).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a result it cannot read as unreadable', async () => {
+    answer(frame('result', { status: 'maybe' }));
+    const err = await client.deploy(payload).catch((e: unknown) => e);
+    expect((err as AgentClientError).message).toBe(UNREADABLE_AGENT_ACTION_REPLY_MESSAGE);
   });
 });

@@ -60,6 +60,14 @@ describe('createStackRepoWriter', () => {
     expect(loadGitConfigSpy).toHaveBeenCalled();
   });
 
+  it('knows which host a stack is on', async () => {
+    await seedRepo(repoPath, [{ path: 'manifest.yaml', content: MANIFEST_WITH_PLEX }]);
+    const writer = createStackRepoWriter();
+    expect(await writer.hasStackOnHost('plex', 'homeserver')).toBe(true);
+    expect(await writer.hasStackOnHost('plex', 'other')).toBe(false);
+    expect(await writer.hasStackOnHost('sonarr', 'homeserver')).toBe(false);
+  });
+
   it('propagates the underlying error when the manifest is missing', async () => {
     await seedRepo(repoPath, [
       { path: 'plex/docker-compose.yml', content: 'services:\n  plex: {}' },

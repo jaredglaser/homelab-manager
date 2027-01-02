@@ -30,10 +30,11 @@ import {
   singleLine,
   type AgentReply,
 } from '@/lib/clients/agent-http';
+import { followComposeRun, isEventStream } from '@/lib/clients/agent-compose-stream';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
-/** Agent's 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
+/** For an agent older than 0.4.0, which answers only at the end: its 15-min pull+up budget on /stacks/update, plus 1 min network slack. */
 const UPDATE_TIMEOUT_MS = 960_000;
 
 const WHOLE_BODY = Number.POSITIVE_INFINITY;
@@ -63,7 +64,7 @@ export class AgentClientError extends Error {
 export interface AgentClientConfig {
   agentUrl: string;
   signer: () => Promise<string>;
-  /** Deploy/teardown timeout in milliseconds. Default: 300_000 (5 minutes). */
+  /** Limit for the answer to a request. Default: 300_000 (5 minutes). A deploy, update or teardown has no limit once the agent streams it. */
   timeoutMs?: number;
   /** Start/stop/restart timeout in milliseconds. Default: 60_000 (1 minute). */
   controlTimeoutMs?: number;
@@ -76,6 +77,13 @@ export interface AgentClientConfig {
 
 interface AgentRequestInit extends RequestInit {
   headers?: Record<string, string>;
+}
+
+interface RequestOptions<T> {
+  timeoutMs?: number;
+  failedRunContract?: z.ZodType<T>;
+  /** Reads the answer of an agent that streams the run. */
+  follow?: (response: Response, url: string, closeConnection: () => void) => Promise<T>;
 }
 
 export interface AgentHealthResponse {
@@ -124,14 +132,14 @@ export class AgentClient {
   }
 
   async deploy(payload: AgentDeployPayload): Promise<AgentDeployResponse> {
-    const raw = await this.postStack('/stacks/deploy', payload);
+    const raw = await this.followStack('/stacks/deploy', payload);
     return adaptDeployResponse(raw);
   }
 
   async update(payload: AgentUpdatePayload): Promise<AgentDeployResponse> {
     let raw: AgentStackResponse;
     try {
-      raw = await this.postStack('/stacks/update', payload, UPDATE_TIMEOUT_MS);
+      raw = await this.followStack('/stacks/update', payload, UPDATE_TIMEOUT_MS);
     } catch (err) {
       if (err instanceof AgentClientError && err.statusCode === 404 && err.code === undefined) {
         const host = safeHost(this.agentUrl);
@@ -148,7 +156,7 @@ export class AgentClient {
   }
 
   async teardown(stack: string): Promise<AgentDeployResponse> {
-    const raw = await this.postStack('/stacks/teardown', { stack });
+    const raw = await this.followStack('/stacks/teardown', { stack });
     return adaptDeployResponse(raw);
   }
 
@@ -168,15 +176,15 @@ export class AgentClient {
   }
 
   async startContainer(containerId: string): Promise<void> {
-    await this.postJson(`/containers/${containerId}/start`, zAgentContainerControlResponse, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/start`, zAgentContainerControlResponse, {}, { timeoutMs: this.controlTimeoutMs });
   }
 
   async stopContainer(containerId: string): Promise<void> {
-    await this.postJson(`/containers/${containerId}/stop`, zAgentContainerControlResponse, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/stop`, zAgentContainerControlResponse, {}, { timeoutMs: this.controlTimeoutMs });
   }
 
   async restartContainer(containerId: string): Promise<void> {
-    await this.postJson(`/containers/${containerId}/restart`, zAgentContainerRestartResponse, {}, this.controlTimeoutMs);
+    await this.postJson(`/containers/${containerId}/restart`, zAgentContainerRestartResponse, {}, { timeoutMs: this.controlTimeoutMs });
   }
 
   async getStackInventory(signal?: AbortSignal): Promise<{ stacks: AgentStackInventoryEntry[]; errors: AgentStackInventoryError[] }> {
@@ -195,16 +203,21 @@ export class AgentClient {
     return { status: raw.status, version: raw.agentVersion };
   }
 
-  private async postJson<T>(path: string, contract: z.ZodType<T>, body: unknown, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+  private async postJson<T>(path: string, contract: z.ZodType<T>, body: unknown, options?: RequestOptions<T>): Promise<T> {
     return this.request(path, contract, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(options?.follow ? { Accept: 'text/event-stream' } : {}) },
       body: JSON.stringify(body),
-    }, timeoutMs, failedRunContract);
+    }, options);
   }
 
   private async postStack(path: string, body: unknown, timeoutMs?: number): Promise<AgentStackResponse> {
-    return await this.postJson(path, zAgentStackResponse, body, timeoutMs, zFailedStackRun);
+    return await this.postJson(path, zAgentStackResponse, body, { timeoutMs, failedRunContract: zFailedStackRun });
+  }
+
+  /** `timeoutMs` holds until the agent starts to answer, and to the end for an agent older than 0.4.0, which does not stream. */
+  private async followStack(path: string, body: unknown, timeoutMs?: number): Promise<AgentStackResponse> {
+    return await this.postJson(path, zAgentStackResponse, body, { timeoutMs, failedRunContract: zFailedStackRun, follow: followStackRun });
   }
 
   private async getJson<T>(path: string, contract: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
@@ -217,10 +230,10 @@ export class AgentClient {
     return err.statusCode === undefined || err.statusCode === 502 || err.statusCode === 503 || err.statusCode === 504;
   }
 
-  private async request<T>(path: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+  private async request<T>(path: string, contract: z.ZodType<T>, init: AgentRequestInit, options: RequestOptions<T> = {}): Promise<T> {
     const MAX_RETRIES = 2; // maxAttempts - 1
     const url = `${this.agentUrl}${path}`;
-    const attempt = () => this.attempt(url, contract, init, timeoutMs, failedRunContract);
+    const attempt = () => this.attempt(url, contract, init, options);
     // A token can expire while a slow connection is still being made. The agent checks it before it runs anything, so sending an action again is safe.
     const attemptWithValidToken = () => attempt().catch((err: unknown) => {
       if (isRefusedToken(err)) return attempt();
@@ -244,10 +257,13 @@ export class AgentClient {
     });
   }
 
-  private async attempt<T>(url: string, contract: z.ZodType<T>, init: AgentRequestInit, timeoutMs?: number, failedRunContract?: z.ZodType<T>): Promise<T> {
+  private async attempt<T>(url: string, contract: z.ZodType<T>, init: AgentRequestInit, { timeoutMs, failedRunContract, follow }: RequestOptions<T>): Promise<T> {
     // The token lives 30 seconds and a failed connection can take longer than that, so every attempt gets a new one.
     const jwt = await this.signer();
     const timeout = AbortSignal.timeout(timeoutMs ?? this.timeoutMs);
+    const connection = new AbortController();
+    const endInTime = () => connection.abort(timeout.reason);
+    timeout.addEventListener('abort', endInTime, { once: true });
     let response: Response;
     try {
       response = await agentFetch(url, {
@@ -255,16 +271,16 @@ export class AgentClient {
         headers: { ...init.headers, Authorization: `Bearer ${jwt}` },
         // Without this, Bun ends a request after about 6 minutes without an answer, and the agent sends nothing while it pulls images.
         timeout: false,
-        signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+        signal: init.signal ? AbortSignal.any([init.signal, connection.signal]) : connection.signal,
         redirect: 'manual',
       }, { caCertPem: this.caCertPem }, this.fetchFn);
     } catch (err) {
       const cause = err instanceof Error ? err.message : String(err);
       const wasTimeout = isTimeoutError(err);
       const lostConnection = !wasTimeout && !isMissingPinError(err) && !isCertificateRejectionError(err) && !isTlsHandshakeError(err);
-      if (lostConnection && init.method !== 'GET' && !isNoConnectionError(err)) {
+      if (init.method !== 'GET' && (wasTimeout || (lostConnection && !isNoConnectionError(err)))) {
         console.error(`[AgentClient] The connection broke before the reply to ${init.method} ${url}: ${cause}`);
-        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url);
+        throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url, wasTimeout);
       }
       throw new AgentClientError(`Agent request failed: ${cause}`, undefined, url, wasTimeout, undefined, lostConnection);
     }
@@ -295,8 +311,20 @@ export class AgentClient {
       );
     }
 
+    if (follow && isEventStream(response)) {
+      timeout.removeEventListener('abort', endInTime);
+      return await follow(response, url, () => connection.abort());
+    }
     return acceptReply(await readAgentReply(response, contract), response, init, url);
   }
+}
+
+async function followStackRun(response: Response, url: string, closeConnection: () => void): Promise<AgentStackResponse> {
+  const reply = response.body ? await followComposeRun(response.body, closeConnection) : { ok: false as const, lost: 'the answer has no body' };
+  closeConnection();
+  if (!('lost' in reply)) return acceptReply(reply, response, { method: 'POST' }, url);
+  console.error(`[AgentClient] The connection broke before the result of POST ${url}: ${reply.lost}`);
+  throw new AgentClientError(BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, undefined, url);
 }
 
 function acceptReply<T>(reply: AgentReply<T>, response: Response, init: RequestInit, url: string): T {

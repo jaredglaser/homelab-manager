@@ -403,20 +403,6 @@ describe('DeployRepository', () => {
       expect(mock.queries[1].sql).toContain('INSERT INTO deploy_history');
       expect(mock.queries[1].params[5]).toBe('queued');
     });
-
-    it('resolves the marker to failed and returns its id', async () => {
-      mock.pushResult([{ id: 77 }]);
-      const id = await repo.failQueuedDeploy('plex', 'homeserver', 'superseded');
-
-      expect(id).toBe(77);
-      expect(mock.queries[0].sql).toContain('UPDATE deploy_history');
-      expect(mock.queries[0].params).toEqual(['plex', 'homeserver', 'superseded']);
-    });
-
-    it('returns null when there is no marker to resolve', async () => {
-      mock.pushResult([]);
-      expect(await repo.failQueuedDeploy('plex', 'homeserver', 'superseded')).toBeNull();
-    });
   });
 
   describe('dequeueDeploy', () => {
@@ -696,32 +682,6 @@ describe('DeployRepository', () => {
     expect(mock.queries[0].params).toEqual([7]);
   });
 
-  describe('timeoutStuckDeploys', () => {
-    it('returns an empty array when no deploys are overdue', async () => {
-      mock.pushResult([]);
-      const rows = await repo.timeoutStuckDeploys(30, 'timed out');
-      expect(rows).toHaveLength(0);
-      const sql = mock.queries[0].sql;
-      expect(sql).toContain('UPDATE deploy_history');
-      expect(sql).toContain("SET status = 'failed'");
-      expect(sql).toContain('logs = $2');
-      expect(sql).toContain("status = 'in_progress'");
-      expect(sql).toContain('make_interval(mins => $1)');
-      expect(sql).toContain('RETURNING id, stack, host, action, trigger');
-      expect(mock.queries[0].params).toEqual([30, 'timed out']);
-    });
-
-    it('returns the timed-out rows with ids passed through unchanged', async () => {
-      mock.pushResult([
-        { id: 42, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
-      ]);
-      const rows = await repo.timeoutStuckDeploys(15, 'slow');
-      expect(rows).toEqual([
-        { id: 42, stack: 'plex', host: 'homeserver', action: 'deploy', trigger: 'git_push' },
-      ]);
-    });
-  });
-
   describe('persisted values outside the unions', () => {
     const deployRow = {
       id: 42,
@@ -784,19 +744,6 @@ describe('DeployRepository', () => {
         expect.stringContaining('stuck deploy 9'),
         expect.stringContaining('deploy_history.trigger value "webhook"'),
       ]);
-      errorSpy.mockRestore();
-    });
-
-    it('applies the same per-row tolerance to the timeout sweep', async () => {
-      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
-      mock.pushResult([
-        { id: 8, stack: 'old', host: 'homeserver', action: 'deploy', trigger: 'cron' },
-        { id: 9, stack: 'traefik', host: 'other', action: 'update', trigger: 'ui' },
-      ]);
-
-      const rows = await repo.timeoutStuckDeploys(30, 'slow');
-
-      expect(rows.map((row) => row.id)).toEqual([9]);
       errorSpy.mockRestore();
     });
   });

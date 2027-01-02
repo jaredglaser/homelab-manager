@@ -92,6 +92,8 @@ interface PostSuccessDeployQueryRow {
   deployed_since: boolean;
 }
 
+export class DeployRecordMissingError extends Error {}
+
 export class DeployRepository {
   constructor(private readonly pool: Pool) {}
 
@@ -140,8 +142,6 @@ export class DeployRepository {
   }
 
   async updateStatus(id: number, status: DeployStatus, logs?: string): Promise<void> {
-    // Stamp started_at the first time a row enters in_progress so the watchdog
-    // can age it from when it actually began, not from insert time.
     const result = await this.pool.query(
       `UPDATE deploy_history
        SET status = $2,
@@ -154,7 +154,7 @@ export class DeployRepository {
       [id, status, logs ?? null]
     );
     if (result.rowCount === 0) {
-      throw new Error(`Deploy record ${id} not found when updating status to "${status}"`);
+      throw new DeployRecordMissingError(`Deploy record ${id} not found when updating status to "${status}"`);
     }
   }
 
@@ -165,9 +165,6 @@ export class DeployRepository {
    * deploy was already claimed (or no longer exists).
    */
   async claimPending(id: number): Promise<boolean> {
-    // Stamp started_at on claim: a pending row may have sat awaiting approval
-    // for far longer than the watchdog threshold, and the watchdog ages from
-    // started_at so it doesn't fail the deploy the instant it begins.
     const result = await this.pool.query(
       `UPDATE deploy_history SET status = 'in_progress', started_at = NOW() WHERE id = $1 AND status = 'pending'`,
       [id]
@@ -310,19 +307,6 @@ export class DeployRepository {
     );
   }
 
-  /** Resolve the `queued` marker to a terminal status. Returns its id, or null when no marker exists. */
-  async failQueuedDeploy(stack: string, host: string, logs: string): Promise<number | null> {
-    const result = await this.pool.query<DeployIdRow>(
-      `UPDATE deploy_history
-       SET status = 'failed', logs = $3
-       WHERE stack = $1 AND host = $2 AND status = 'queued'
-       RETURNING id`,
-      [stack, host, logs]
-    );
-    if (result.rows.length === 0) return null;
-    return result.rows[0].id;
-  }
-
   async getPendingDeploys(): Promise<DeployRecord[]> {
     const result = await this.pool.query<DeployRow>(
       `SELECT * FROM deploy_history
@@ -418,27 +402,6 @@ export class DeployRepository {
            OR COALESCE(started_at, created_at) > NOW())
        RETURNING id, stack, host, action, trigger`,
       [logMessage, uptimeSeconds],
-    );
-    return result.rows.flatMap(toStuckDeployRow);
-  }
-
-  /**
-   * Fails in_progress deploys older than thresholdMinutes, overwriting `logs`
-   * with `logMessage`. Returns the timed-out rows.
-   */
-  async timeoutStuckDeploys(
-    thresholdMinutes: number,
-    logMessage: string,
-  ): Promise<StuckDeployRow[]> {
-    // Age from started_at (when the deploy entered in_progress), falling back
-    // to created_at for legacy rows written before started_at existed.
-    const result = await this.pool.query<StuckDeployQueryRow>(
-      `UPDATE deploy_history
-       SET status = 'failed', logs = $2
-       WHERE status = 'in_progress'
-         AND COALESCE(started_at, created_at) < NOW() - make_interval(mins => $1)
-       RETURNING id, stack, host, action, trigger`,
-      [thresholdMinutes, logMessage],
     );
     return result.rows.flatMap(toStuckDeployRow);
   }

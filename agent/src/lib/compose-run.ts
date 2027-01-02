@@ -5,6 +5,8 @@ import type {
   ComposePhase,
   ComposeResultFrame,
 } from '../types/protocol';
+import { ProgressSink, type ComposeProgress } from './compose-progress';
+import { LineSplitter } from './line-splitter';
 
 export type SpawnFn = typeof Bun.spawn;
 
@@ -12,6 +14,8 @@ export interface ProcessSpec {
   cmd: string[];
   cwd?: string;
   env?: Record<string, string | undefined>;
+  /** Aborting it stops the process the way a deadline does. */
+  signal?: AbortSignal;
 }
 
 export interface SpawnResult {
@@ -34,7 +38,6 @@ export interface OutputSink {
   end(stream: OutputStreamName): void;
 }
 
-export const MAX_LINE_CHARS = 4096;
 export const MAX_STREAMED_BYTES = 8 * 1024 * 1024;
 export const RETAINED_LINES = 100;
 export const RUN_RETENTION_MS = 10 * 60_000;
@@ -60,14 +63,15 @@ export interface ProcessOutcome {
 }
 
 /**
- * Spawns and drains both pipes into the sink. At the deadline, or when a pipe read fails, it sends SIGTERM,
- * then SIGKILL after `killGraceMs`, and stops waiting on a process or pipe `drainGraceMs` after that, so it always settles.
+ * Spawns and drains both pipes into the sink. At the deadline, when `spec.signal` aborts, or when a pipe read fails, it
+ * sends SIGTERM, then SIGKILL after `killGraceMs`, and stops waiting on a process or pipe `drainGraceMs` after that.
+ * Without a `timeoutMs` a process may run as long as it wants.
  * Rejects only when the spawn throws.
  */
 export async function runProcess(
   spawn: SpawnFn,
   spec: ProcessSpec,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   sink: OutputSink,
   limits: RunLimits = DEFAULT_LIMITS,
   context?: string,
@@ -126,12 +130,14 @@ export async function runProcess(
     }
   };
 
-  const deadline = setTimeout(() => {
+  const deadline = timeoutMs === undefined ? undefined : setTimeout(() => {
     if (exited) return;
     timedOut = true;
     terminate();
   }, timeoutMs);
-  timers.push(deadline);
+  if (deadline) timers.push(deadline);
+  if (spec.signal?.aborted) terminate();
+  spec.signal?.addEventListener('abort', terminate);
   const drains = Promise.all([drain(proc.stdout, 'stdout'), drain(proc.stderr, 'stderr')]).then(() => { state.drained = true; });
 
   try {
@@ -139,6 +145,7 @@ export async function runProcess(
       proc.exited.then((code) => {
         exited = true;
         clearTimeout(deadline);
+        spec.signal?.removeEventListener('abort', terminate);
         return { code };
       }),
       gaveUp,
@@ -160,6 +167,7 @@ export async function runProcess(
     }
     return { exitCode: exit ? exit.code : null, timedOut, readError, ...(outputIncomplete ? { outputIncomplete: true as const } : {}) };
   } finally {
+    spec.signal?.removeEventListener('abort', terminate);
     for (const timer of timers) clearTimeout(timer);
   }
 }
@@ -192,76 +200,6 @@ export async function runBuffered(
   const { exitCode, timedOut, readError } = await runProcess(spawn, spec, timeoutMs, sink, limits, context);
   if (readError) throw new Error(readError);
   return { exitCode: exitCode ?? 137, stdout: sink.text('stdout'), stderr: sink.text('stderr'), timedOut };
-}
-
-type LineHandler = (text: string, truncated: boolean, overflowBytes: number) => void;
-
-const HIGH_SURROGATE_MIN = 0xd800;
-const HIGH_SURROGATE_MAX = 0xdbff;
-
-class LineSplitter {
-  private readonly decoder = new TextDecoder();
-  private line = '';
-  private truncated = false;
-  private overflowBytes = 0;
-  private skipLeadingLf = false;
-
-  constructor(private readonly onLine: LineHandler) {}
-
-  push(chunk: Uint8Array<ArrayBuffer>): void {
-    this.feed(this.decoder.decode(chunk, { stream: true }));
-  }
-
-  end(): void {
-    this.feed(this.decoder.decode());
-    if (this.line.length > 0) this.emitLine();
-    this.skipLeadingLf = false;
-  }
-
-  private feed(text: string): void {
-    if (text.length === 0) return;
-    let segmentStart = 0;
-    if (this.skipLeadingLf) {
-      this.skipLeadingLf = false;
-      if (text.charCodeAt(0) === 10) segmentStart = 1;
-    }
-    for (let i = segmentStart; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code !== 10 && code !== 13) continue;
-      this.append(text, segmentStart, i);
-      this.emitLine();
-      if (code === 13) {
-        if (i + 1 === text.length) this.skipLeadingLf = true;
-        else if (text.charCodeAt(i + 1) === 10) i++;
-      }
-      segmentStart = i + 1;
-    }
-    this.append(text, segmentStart, text.length);
-  }
-
-  private append(text: string, from: number, to: number): void {
-    if (from >= to) return;
-    const room = MAX_LINE_CHARS - this.line.length;
-    if (room < to - from) {
-      this.truncated = true;
-      this.overflowBytes += Buffer.byteLength(text.slice(from + Math.max(room, 0), to));
-    }
-    if (room > 0) this.line += text.slice(from, from + Math.min(room, to - from));
-  }
-
-  private emitLine(): void {
-    let text = this.line;
-    const truncated = this.truncated;
-    const overflowBytes = this.overflowBytes;
-    this.line = '';
-    this.truncated = false;
-    this.overflowBytes = 0;
-    if (truncated) {
-      const last = text.charCodeAt(text.length - 1);
-      if (last >= HIGH_SURROGATE_MIN && last <= HIGH_SURROGATE_MAX) text = text.slice(0, -1);
-    }
-    this.onLine(text, truncated, overflowBytes);
-  }
 }
 
 export interface TailLine {
@@ -327,34 +265,38 @@ export interface ComposeFlowIO {
   /** Set on a streamed run, so a log line from the flow can name it. */
   readonly runId?: string;
   phase(phase: ComposePhase, timeoutMs?: number): void;
-  log(line: string): void;
-  /** The result of a run that the agent stopped itself, with the reason as the last line of its output. */
-  refuse(reason: string): SpawnResult;
-  run(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
+  log(line: string, stream?: OutputStreamName): void;
+  /** Runs a process and puts its output in the log. Compose's JSON progress goes to `progress` instead, when that is given. */
+  run(spec: ProcessSpec, timeoutMs?: number, progress?: ComposeProgress): Promise<ProcessOutcome>;
   /** Runs a process whose output the flow reads itself and must never reach the log (`compose config` prints resolved secrets). */
   runQuiet(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
 }
 
 export type ComposeFlowOutcome =
-  | { kind: 'finished'; phase: ComposePhase; result: SpawnResult; timeoutMs: number }
+  | { kind: 'finished'; phase: ComposePhase; result: ProcessOutcome; timeoutMs?: number }
   | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown };
 
 export type ComposeFlow = (io: ComposeFlowIO) => Promise<ComposeFlowOutcome>;
 
-export function createBufferedIO(spawn: SpawnFn, context?: string): ComposeFlowIO {
-  let logged = '';
-  return {
+const encoder = new TextEncoder();
+
+function logTo(sink: OutputSink): ComposeFlowIO['log'] {
+  return (line, stream = 'stdout') => sink.write(stream, encoder.encode(`${line}\n`));
+}
+
+export function createBufferedIO(spawn: SpawnFn, context?: string): { io: ComposeFlowIO; output: Pick<BufferedSink, 'text'> } {
+  const sink = new BufferedSink();
+  const io: ComposeFlowIO = {
     phase: noop,
-    log: (line) => { logged += `${line}\n`; },
-    refuse: (reason) => ({ exitCode: 1, stdout: logged, stderr: `${reason}\n`, timedOut: false }),
-    run: async (spec, timeoutMs) => {
-      const result = await runBuffered(spawn, spec, timeoutMs, undefined, context);
-      const stdout = logged + result.stdout;
-      logged = '';
-      return { ...result, stdout };
+    log: logTo(sink),
+    run: async (spec, timeoutMs, progress) => {
+      const outcome = await runProcess(spawn, spec, timeoutMs, progress ? new ProgressSink(sink, progress) : sink, undefined, context);
+      if (outcome.readError) throw new Error(outcome.readError);
+      return { ...outcome, exitCode: outcome.exitCode ?? 137 };
     },
     runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
   };
+  return { io, output: sink };
 }
 
 export function describeError(error: unknown): string {
@@ -409,15 +351,9 @@ export class ComposeRun {
     const io: ComposeFlowIO = {
       runId: this.runId,
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
-      log: (line) => this.sink.write('stdout', new TextEncoder().encode(`${line}\n`)),
-      refuse: (reason) => {
-        this.sink.write('stderr', new TextEncoder().encode(`${reason}\n`));
-        return { exitCode: 1, stdout: '', stderr: '', timedOut: false };
-      },
-      run: async (spec, timeoutMs) => {
-        const outcome = await runProcess(spawn, spec, timeoutMs, this.sink, this.limits, this.where());
-        return { ...outcome, stdout: '', stderr: '' };
-      },
+      log: logTo(this.sink),
+      run: (spec, timeoutMs, progress) =>
+        runProcess(spawn, spec, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where()),
       runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, this.limits, this.where()),
     };
 

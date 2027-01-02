@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useStackStatus } from '@/hooks/useStackStatus'
 import { useImageUpdateRefetch } from '@/hooks/useImageUpdateRefetch'
 import { StackStatusContext } from '@/components/stacks/stacks-context'
-import { STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
+import { STACK_DRIFT_QUERY_KEY, STACKS_QUERY_KEY } from '@/lib/constants/stacks-keys'
 
 export const Route = createFileRoute('/stacks')({
   ssr: false,
@@ -19,7 +19,8 @@ function StacksLayout() {
   // Invalidate stacks list when a deploy completes (replaces 10s polling)
   useEffect(() => {
     if (deployVersion === 0) return;
-    queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY });
   }, [deployVersion, queryClient]);
 
   return (
