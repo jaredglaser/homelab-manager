@@ -83,14 +83,14 @@ async function restingTop(control: Locator) {
 
 test('the page keeps its place while numbers change and while guests, storage and a node close and open', async ({ page }) => {
   await openWithManyGuests(page, 752, 402);
-  const cpu = page.getByText('CPU:').last();
+  const numbers = page.locator('.group.grid').filter({ hasText: 'ubuntu-server' });
 
   for (const name of [/^LXC Containers/, /^Storage/, /^pve2/]) {
     const control = page.getByRole('button', { name }).last();
     await control.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const top = await restingTop(control);
-    const before = await cpu.textContent();
-    await expect(cpu).not.toHaveText(before!);
+    const before = await numbers.textContent();
+    await expect(numbers).not.toHaveText(before!);
     expect((await control.boundingBox())!.y, `${name} while numbers change`).toBe(top);
 
     for (const expanded of ['false', 'true']) {
