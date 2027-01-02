@@ -47,7 +47,7 @@ export default function ProxmoxHostView({ overview }: Readonly<ProxmoxHostViewPr
   }, [overview.vms, overview.containers, overview.storages, overview.nodes])
 
   return (
-    <div className="bg-card border border-border rounded-sm overflow-x-auto">
+    <div className="bg-card border border-border rounded-sm overflow-x-auto mobile:shrink-0">
       {sortedNodes.map((node, nodeIdx) => {
         const key = nodeKey(node)
         const vms = vmsByNode.get(key) || []
