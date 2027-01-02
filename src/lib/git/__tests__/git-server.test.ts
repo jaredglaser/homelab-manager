@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
-import { initBareRepo, commitFiles } from '@/lib/git/repo';
-import { handleInfoRefs, handleUploadPack, handleReceivePack } from '../git-server';
+import { initBareRepo, commitFiles, getLog } from '@/lib/git/repo';
+import { handleInfoRefs, handleUploadPack, handleReceivePack, removeLeftoverLocks } from '../git-server';
 
 mockStacksRepositoryRecord();
 
@@ -169,6 +170,60 @@ describe('handleReceivePack', () => {
     expect(response.status).toBe(500);
   });
 
+  describe('with a lock that a power cut left behind', () => {
+    const MINUTE = 60_000;
+    let infoSpy: Mock<typeof console.info>;
+    const writeLock = (name: string, ageMs: number) => {
+      const lock = join(repoPath, name);
+      writeFileSync(lock, '');
+      const written = new Date(Date.now() - ageMs);
+      utimesSync(lock, written, written);
+      return lock;
+    };
+
+    beforeEach(() => { infoSpy = spyOn(console, 'info').mockImplementation(() => {}); });
+    afterEach(() => { infoSpy.mockRestore(); });
+
+    it('takes the push', async () => {
+      const before = (await getLog(repoPath))[0].oid;
+      const lock = writeLock('refs/heads/main.lock', 10 * MINUTE);
+      const response = await handleReceivePack(new Response(pushRequest(before)).body);
+
+      expect(await response.text()).toContain('ok refs/heads/main');
+      expect((await getLog(repoPath))[0].oid).not.toBe(before);
+      expect(existsSync(lock)).toBe(false);
+    });
+
+    it('removes the locks of every branch and of the packed branches, and no other file', async () => {
+      mkdirSync(join(repoPath, 'refs/heads/feature'));
+      const locks = ['HEAD.lock', 'packed-refs.lock', 'refs/heads/feature/x.lock'].map((name) => writeLock(name, 10 * MINUTE));
+      const branch = writeLock('refs/heads/old', 10 * MINUTE);
+      await removeLeftoverLocks(repoPath, () => Promise.resolve());
+      expect(locks.filter((lock) => existsSync(lock))).toEqual([]);
+      expect(existsSync(branch)).toBe(true);
+    });
+
+    it.each([['from a minute ago', MINUTE], ['from the future, because the clock came back wrong', -10 * MINUTE]])('keeps a lock %s', async (_label, age) => {
+      const lock = writeLock('refs/heads/main.lock', age);
+      await removeLeftoverLocks(repoPath, () => Promise.resolve());
+      expect(existsSync(lock)).toBe(true);
+    });
+
+    it('keeps a lock that only looks old, because another one is there a moment later', async () => {
+      const lock = writeLock('refs/heads/main.lock', 10 * MINUTE);
+      await removeLeftoverLocks(repoPath, () => { writeLock('refs/heads/main.lock', 9 * MINUTE); return Promise.resolve(); });
+      expect(existsSync(lock)).toBe(true);
+    });
+  });
+
+  /** What git sends to push an empty commit on top of `parent` to main. */
+  function pushRequest(parent: string): Uint8Array<ArrayBuffer> {
+    const git = (args: string[], input = '') => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@test.com', '-C', repoPath, ...args], { input });
+    const commit = git(['commit-tree', '-p', parent, '-m', 'pushed', `${parent}^{tree}`]).toString().trim();
+    const pack = git(['pack-objects', '--stdout', '-q'], `${commit}\n`);
+    const command = `${parent} ${commit} refs/heads/main\0report-status`;
+    return new Uint8Array(Buffer.concat([Buffer.from(`${(command.length + 4).toString(16).padStart(4, '0')}${command}0000`), pack]));
+  }
 });
 
 describe('request body size limit', () => {

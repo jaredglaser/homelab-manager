@@ -5,6 +5,7 @@
  * which runs under Node.js rather than Bun.
  */
 import { spawn } from 'node:child_process';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { receivePush } from '@/lib/git/stacks-repository';
 
 const VALID_SERVICES = ['git-upload-pack', 'git-receive-pack'] as const;
@@ -14,6 +15,9 @@ const MAX_GIT_BODY_SIZE = 50 * 1024 * 1024;
 
 /** 60 seconds: git operations on compose files should complete in milliseconds. */
 const GIT_PROCESS_TIMEOUT_MS = 60_000;
+
+/** Twice the time limit, so that a git process that is being ended is gone. */
+const LEFTOVER_LOCK_AGE_MS = 2 * GIT_PROCESS_TIMEOUT_MS;
 
 /**
  * Handle GET /info/refs?service=<service>
@@ -68,7 +72,42 @@ export async function handleUploadPack(
 export async function handleReceivePack(body: ReadableStream<Uint8Array> | null): Promise<Response> {
   // Read before the lock: the repository is checked when the lock is taken, and an upload can take minutes.
   const input = await readBody(body);
-  return input ? receivePush((repoPath) => runGitService('git-receive-pack', repoPath, input)) : payloadTooLarge();
+  return input ? receivePush(async (repoPath) => {
+    await removeLeftoverLocks(repoPath);
+    return await runGitService('git-receive-pack', repoPath, input);
+  }) : payloadTooLarge();
+}
+
+/**
+ * A git process that is cut off leaves its lock files behind, and git then refuses every later push.
+ * Git holds a lock for milliseconds, and it is ended after GIT_PROCESS_TIMEOUT_MS. The second look is for a clock that was
+ * set forward a moment ago, which makes a lock in use look old.
+ */
+export async function removeLeftoverLocks(repoPath: string, pause = () => new Promise<void>((r) => setTimeout(r, 500))): Promise<void> {
+  try {
+    const old = await findOldLocks(repoPath);
+    if (old.size === 0) return;
+    await pause();
+    for (const [lock, written] of await findOldLocks(repoPath)) {
+      if (old.get(lock) !== written) continue;
+      await rm(lock, { force: true });
+      console.info(`[GitServer] Removed ${lock}, which a git process that was cut off left behind`);
+    }
+  } catch (err) {
+    console.error('[GitServer] Leftover lock files could not be removed:', err);
+  }
+}
+
+/** The path of each lock that is too old to be in use, with the time it was written. */
+async function findOldLocks(repoPath: string): Promise<Map<string, number>> {
+  const refs = (await readdir(`${repoPath}/refs`, { recursive: true })).map((name) => `refs/${name}`);
+  const old = new Map<string, number>();
+  for (const name of ['HEAD.lock', 'packed-refs.lock', ...refs.filter((ref) => ref.endsWith('.lock'))]) {
+    const lock = `${repoPath}/${name}`;
+    const written = (await stat(lock).catch(() => null))?.mtimeMs;
+    if (written !== undefined && Date.now() - written > LEFTOVER_LOCK_AGE_MS) old.set(lock, written);
+  }
+  return old;
 }
 
 /** Null when the body cannot be read, which in practice means it is over the size limit. */
