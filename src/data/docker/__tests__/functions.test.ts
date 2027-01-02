@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeEach } from 'bun:test';
+import { describe, it, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { SYNTHETIC_ADMIN } from '@/lib/auth/types';
 import type { AuthUser, Role } from '@/lib/auth/types';
 import { withStartContext, runRoleMiddlewareOnClientPath } from '@/lib/test/start-context';
@@ -6,6 +6,7 @@ import { mockModule } from '@/lib/test/mock-module';
 import { ForbiddenError } from '@/lib/auth/require-role';
 import type * as AuthMiddleware from '@/middleware/auth-middleware';
 import type * as DatabaseMiddleware from '@/middleware/database-middleware';
+import type * as StatsRepository from '@/lib/database/repositories/stats-repository';
 import type * as EntityMetadataRepository from '@/lib/database/repositories/entity-metadata-repository';
 
 let activeUser: AuthUser = SYNTHETIC_ADMIN;
@@ -59,6 +60,34 @@ mockModule<typeof EntityMetadataRepository>(
     },
   }),
 );
+
+const mockGetDockerStatsHistory = mock<StatsRepository.StatsRepository['getDockerStatsHistory']>(() => Promise.resolve([]));
+
+mockModule<typeof StatsRepository>('@/lib/database/repositories/stats-repository', (real) => ({ ...real,
+  StatsRepository: class {
+    getDockerStatsHistory = mockGetDockerStatsHistory;
+  },
+}));
+
+describe('getHistoricalDockerStats', () => {
+  it('reads one container when one is asked for', async () => {
+    const { getHistoricalDockerStats } = await import('../functions');
+    const container = { host: 'server1', containerId: 'abc' };
+    await withStartContext(() => getHistoricalDockerStats({ data: { seconds: 310, container } }));
+    expect(mockGetDockerStatsHistory).toHaveBeenCalledWith(310, container);
+  });
+
+  it('logs once why a history read failed, and does not fail the request', async () => {
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('database gone');
+    mockGetDockerStatsHistory.mockRejectedValueOnce(failure);
+    const { getHistoricalDockerStats } = await import('../functions');
+
+    await withStartContext(() => getHistoricalDockerStats({ data: { seconds: 45 } }));
+    expect(errorSpy.mock.calls).toEqual([[expect.any(String), failure]]);
+    errorSpy.mockRestore();
+  });
+});
 
 const serviceKeyEntity = 'server1/compose:web';
 

@@ -321,6 +321,13 @@ describe('StatsRepository', () => {
       expect(mockPool.queries[0].params).toEqual([cutoffFor(60), 1]);
     });
 
+    it('reads one container with the same buckets as the read of all containers', async () => {
+      await repo.getDockerStatsHistory(310, { host: 'server1', containerId: 'abc' });
+
+      expect(mockPool.queries[0].sql).toContain('AND host = $3 AND container_id = $4');
+      expect(mockPool.queries[0].params).toEqual([cutoffFor(310), 2, 'server1', 'abc']);
+    });
+
     it('should jump to 2s bucket at the 301s boundary', async () => {
       await repo.getDockerStatsHistory(301);
 

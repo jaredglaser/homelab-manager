@@ -9,10 +9,14 @@ const MAX_HISTORY_SECONDS = 3600;
  * Matches the real `getHistoricalDockerStats` signature.
  */
 export const getHistoricalDockerStats = async (opts?: {
-  data?: { seconds?: number };
+  data?: { seconds?: number; container?: { host: string; containerId: string } };
 }): Promise<DockerStatsRow[]> => {
   const seconds = Math.min(opts?.data?.seconds ?? 60, MAX_HISTORY_SECONDS);
-  return generateDockerHistory(seconds);
+  const container = opts?.data?.container;
+  const rows = generateDockerHistory(seconds);
+  return container
+    ? rows.filter((row) => row.host === container.host && row.container_id === container.containerId)
+    : rows;
 };
 
 /**

@@ -5,10 +5,15 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
 import type { ComponentProps } from 'react';
 import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory';
+import type * as ContainerChartRows from '@/components/docker/useContainerChartRows';
 import { mockModule } from '@/lib/test/mock-module';
 
 mockModule<typeof import('@/hooks/useEChartSlide')>('@/hooks/useEChartSlide', (real) => ({ ...real, 
   useEChartSlide: () => () => {},
+}));
+
+mockModule<typeof ContainerChartRows>('@/components/docker/useContainerChartRows', (real) => ({ ...real,
+  useContainerChartRows: () => [],
 }));
 
 mock.module('@/components/docker/DualSeriesChartRenderer', () => ({
@@ -33,27 +38,6 @@ mock.module('@/components/docker/ContainerActionButtons', () => ({
 const { default: ContainerDetailPanel } = await import('@/components/docker/ContainerDetailPanel');
 const { createStore, Provider } = await import('jotai');
 
-const sampleDataPoints = [
-  {
-    timestamp: 1000,
-    cpuPercent: 25,
-    memoryPercent: 50,
-    blockIoReadBytesPerSec: 100,
-    blockIoWriteBytesPerSec: 200,
-    networkRxBytesPerSec: 300,
-    networkTxBytesPerSec: 400,
-  },
-  {
-    timestamp: 2000,
-    cpuPercent: 30,
-    memoryPercent: 55,
-    blockIoReadBytesPerSec: 150,
-    blockIoWriteBytesPerSec: 250,
-    networkRxBytesPerSec: 350,
-    networkTxBytesPerSec: 450,
-  },
-];
-
 const sampleInventory: DockerInventorySnapshotContainer = {
   host: 'server',
   containerId: 'abc123',
@@ -77,7 +61,7 @@ function renderPanel(overrides: Partial<ComponentProps<typeof ContainerDetailPan
   return render(
     <Provider store={store}>
       <ContainerDetailPanel
-        dataPoints={sampleDataPoints}
+        recentRows={[]}
         containerId="abc123"
         host="server"
         inventory={sampleInventory}
@@ -161,12 +145,6 @@ describe('ContainerDetailPanel', () => {
     screen.getByText('Block Write');
     screen.getByText('Net RX');
     screen.getByText('Net TX');
-  });
-
-  it('renders with empty data points', () => {
-    renderPanel({ dataPoints: [] });
-    expect(screen.getAllByTestId('echarts-mock')).toHaveLength(1);
-    screen.getByTestId('log-viewer');
   });
 
   it('shows the status strip with container state', () => {

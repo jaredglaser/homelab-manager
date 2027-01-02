@@ -25,7 +25,7 @@ export const getHistoricalDockerStats = createServerFn({ method: 'GET' })
       );
       const repo = new StatsRepository(context.pool);
 
-      return await repo.getDockerStatsHistory(data.seconds);
+      return await repo.getDockerStatsHistory(data.seconds, data.container);
     } catch (err) {
       console.error('[getHistoricalDockerStats] Failed to fetch historical data:', err);
       return [];
