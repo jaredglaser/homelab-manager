@@ -31,6 +31,7 @@ const getClient = mock(() => Promise.resolve({ getPool: () => ({ query }) }));
 getClient.mockImplementationOnce(() => Promise.reject(new Error('connect ECONNREFUSED')));
 const settingProblems = mock((): string[] => []);
 settingProblems.mockImplementationOnce(() => ['MASTER_KEY_FILE cannot be read.']);
+let brokenChecks: Error | undefined;
 const stopImageUpdateChecks = mock(() => undefined);
 
 await mock.module('@/lib/clients/database-client', () => ({ databaseConnectionManager: { getClient, closeAll: () => Promise.resolve() } }));
@@ -40,6 +41,9 @@ await mock.module('@/lib/config/setting-problems', () => ({ settingProblems }));
 await mock.module('@/lib/git/git-token-auth', () => ({ backfillGitTokenHashes: () => run('Git token hash backfill') }));
 await mock.module('@/lib/image-updates/update-refresher', () => ({
   ImageUpdateRefresher: class {
+    constructor() {
+      if (brokenChecks) throw brokenChecks;
+    }
     start = () => run('Starting the image update checks');
     stop = stopImageUpdateChecks;
   },
@@ -51,29 +55,22 @@ await mock.module('@/lib/server-shutdown', () => ({
 }));
 
 const { default: startPlugin } = await import('../../../server/plugins/background-services');
-const { DeployWatchdog } = await import('@/lib/deploy/deploy-watchdog');
 const pageWindow = globalThis.window;
 
 describe('background services plugin', () => {
   let timers: TimerMock;
   let logged: Mock<typeof console.error>;
   let info: Mock<typeof console.info>;
-  let startWatchdog: Mock<typeof DeployWatchdog.prototype.start>;
-  let stopWatchdog: Mock<typeof DeployWatchdog.prototype.stop>;
 
   beforeAll(() => {
     logged = spyOn(console, 'error').mockImplementation(() => undefined);
     info = spyOn(console, 'info').mockImplementation(() => undefined);
-    startWatchdog = spyOn(DeployWatchdog.prototype, 'start').mockImplementation(() => undefined);
-    stopWatchdog = spyOn(DeployWatchdog.prototype, 'stop').mockImplementation(() => undefined);
     timers = mockSetTimeout({ fireImmediately: true });
     Reflect.set(globalThis, 'window', undefined);
   });
   afterAll(() => {
     Reflect.set(globalThis, 'window', pageWindow);
     timers.restore();
-    startWatchdog.mockRestore();
-    stopWatchdog.mockRestore();
     logged.mockRestore();
     info.mockRestore();
   });
@@ -85,7 +82,6 @@ describe('background services plugin', () => {
     initServer();
 
     expect(getClient).toHaveBeenCalledTimes(2);
-    expect(startWatchdog).toHaveBeenCalledTimes(1);
     expect(jobsRun.sort()).toEqual([...JOBS].sort());
     const retried = (what: string, seconds: number, why: string) => `[Server] ${what} failed, trying again in ${seconds} seconds: ${why}`;
     expect(logged.mock.calls.map(([line]) => String(line)).sort()).toEqual([
@@ -102,21 +98,19 @@ describe('background services plugin', () => {
     expect(cleanups).toHaveLength(1);
     await cleanups[0]?.();
     expect(stop).toHaveBeenCalledTimes(1);
-    expect(stopWatchdog).toHaveBeenCalledTimes(1);
     expect(stopImageUpdateChecks).toHaveBeenCalledTimes(1);
     stop.mockRestore();
   });
 
   it('keeps the web server running when the background work cannot start at all', async () => {
     const { initServer } = await import('@/lib/server-init');
-    const failure = new Error('watchdog broke');
-    startWatchdog.mockImplementationOnce(() => { throw failure; });
+    brokenChecks = new Error('no interval');
     const reported = Promise.withResolvers<unknown[]>();
     logged.mockImplementationOnce((...args: unknown[]) => reported.resolve(args));
     globalThis.backgroundServicesStarted = undefined;
 
     initServer();
 
-    expect(await reported.promise).toEqual(['[Server] Background work could not start:', failure]);
+    expect(await reported.promise).toEqual(['[Server] Background work could not start:', brokenChecks]);
   });
 });

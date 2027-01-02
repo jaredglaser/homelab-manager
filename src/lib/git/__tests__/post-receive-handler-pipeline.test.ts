@@ -270,7 +270,7 @@ describe('processPostReceive (pipeline paths)', () => {
     expect(agentDeploySpy).toHaveBeenCalled();
     // Result was logged as succeeded
     expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PostReceive] Deploy pipeline result for "plex": succeeded'),
+      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": succeeded'),
     );
   });
 
@@ -312,7 +312,7 @@ describe('processPostReceive (pipeline paths)', () => {
       expect(enqueueSpy).toHaveBeenCalledTimes(1);
       expect(agentDeploySpy).not.toHaveBeenCalled();
       expect(infoSpy).toHaveBeenCalledWith(
-        expect.stringContaining('[PostReceive] Deploy pipeline result for "plex": queued'),
+        expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": queued'),
       );
     } finally {
       enqueueSpy.mockRestore();
@@ -332,44 +332,6 @@ describe('processPostReceive (pipeline paths)', () => {
     );
   });
 
-  it('logs per-deploy error but continues when one pipeline.execute() throws', async () => {
-    // Make getByName throw for the first stack (plex) but succeed for the second (sonarr).
-    // getByName throws BEFORE the try/catch in dispatch(), so execute() propagates the throw.
-    // processPostReceive's per-deploy catch logs the per-deploy error.
-    const sha1 = await commitFiles(repoPath, () => ({
-      files: [
-        {
-          path: 'manifest.yaml',
-          content:
-            'stacks:\n  plex:\n    host: homeserver\n    autoDeploy: true\n  sonarr:\n    host: homeserver\n    autoDeploy: true\n',
-        },
-        { path: 'plex/docker-compose.yml', content: 'v1' },
-        { path: 'sonarr/docker-compose.yml', content: 'v1' },
-      ],
-      message: 'initial',
-      author: { name: 'test', email: 'test@test.com' },
-    }));
-    const sha2 = await commitFiles(repoPath, () => ({
-      files: [
-        { path: 'plex/docker-compose.yml', content: 'v2' },
-        { path: 'sonarr/docker-compose.yml', content: 'v2' },
-      ],
-      message: 'update both stacks',
-      author: { name: 'test', email: 'test@test.com' },
-    }));
-
-    findByNameSpy
-      .mockRejectedValueOnce(new Error('host lookup failed'))
-      .mockResolvedValueOnce(TEST_HOST as never);
-
-    await expect(processPostReceive(repoPath, sha1, sha2, deps)).resolves.toBeUndefined();
-
-    expect(errorSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PostReceive] Deploy pipeline failed for stack'),
-      expect.objectContaining({ message: 'host lookup failed' }),
-    );
-  });
-
   it('resolves agent keypair for token resolution and completes deploy', async () => {
     const { sha1, sha2 } = await buildPlexChangeCommits(repoPath);
 
@@ -380,7 +342,7 @@ describe('processPostReceive (pipeline paths)', () => {
     // fetch was called, meaning the pipeline wired up the signer and AgentClient sent the request
     expect(agentDeploySpy).toHaveBeenCalled();
     expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PostReceive] Deploy pipeline result for "plex": succeeded'),
+      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": succeeded'),
     );
   });
 
@@ -438,7 +400,7 @@ describe('processPostReceive (pipeline paths)', () => {
 
     // Deploy result was logged (failed status, not an exception)
     expect(infoSpy).toHaveBeenCalledWith(
-      expect.stringContaining('[PostReceive] Deploy pipeline result for "plex": failed'),
+      expect.stringContaining('[Pipeline] Push deploy of "plex" on "homeserver": failed'),
     );
   });
 

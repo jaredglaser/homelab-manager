@@ -442,15 +442,6 @@ Use the key icon on the host's row under **Docker hosts** on the **Hosts** page,
 | `POSTGRES_SSL_REJECT_UNAUTHORIZED` | `true` | Verify the server's TLS certificate. Set to `false` only for self-signed certificates. This disables chain validation and exposes the connection to MITM attacks. |
 | `POSTGRES_POOL_SIZE` | `10` | Database connections the web server and the worker may each open, at least 2 |
 
-### Deploy Watchdog (optional)
-
-Runs inside the web container; scans for deploys stuck `in_progress` (e.g. after a crash) and fails them.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DEPLOY_WATCHDOG_INTERVAL_MS` | `120000` | How often to scan for stuck deploys |
-| `DEPLOY_WATCHDOG_TIMEOUT_MINUTES` | `20` | Deploys still `in_progress` past this threshold are failed |
-
 ### Worker Behavior
 
 The worker always runs and applies database migrations on startup; individual collection sources are toggled per source.

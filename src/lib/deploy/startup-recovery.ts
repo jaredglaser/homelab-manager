@@ -46,7 +46,7 @@ export async function performStartupRecovery(repo: StartupRecoveryRepo): Promise
 export async function finishInterruptedRemovals(
   repo: StackRemovalRepo,
   manifestReader: ManifestReader,
-  stackRepoWriter: StackRepoWriter,
+  stackRepoWriter: Pick<StackRepoWriter, 'removeStackFromManifest'>,
 ): Promise<void> {
   const orphaned = await repo.findSucceededPostSuccessDeploys('removeFromManifest');
   if (orphaned.length === 0) return;

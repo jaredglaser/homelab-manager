@@ -4,6 +4,8 @@ import { ProxmoxClient } from '@/lib/clients/proxmox-client';
 import type { ProxmoxConnection } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { MasterKeyring } from '@/lib/crypto/master-key';
+import type { ConnectListener } from '@/lib/database/pg-listener';
+import { timeLimitedPool } from '@/lib/database/query-time-limit';
 import {
   PROXMOX_CONNECTIONS_NOTIFY_CHANNEL,
   ProxmoxConnectionRepository,
@@ -56,6 +58,8 @@ export class ProxmoxConnectionManager implements AsyncDisposable {
   private readonly entries = new Map<number, Entry>();
   /** Settings identity each unreadable connection was marked under, so an edit that clears its state marks it again. */
   private readonly markedUnreadable = new Map<number, string>();
+  /** Listing is tried every few seconds, so only the first failure of a row is logged. */
+  private listingFailed = false;
   private readonly loopController = new AbortController();
   private chain: Promise<boolean> = Promise.resolve(true);
 
@@ -105,9 +109,11 @@ export class ProxmoxConnectionManager implements AsyncDisposable {
     try {
       saved = await this.listConnections();
     } catch (err) {
-      console.error('[ProxmoxConnectionManager] listing Proxmox connections failed:', err instanceof Error ? err.message : err);
+      if (!this.listingFailed) console.error('[ProxmoxConnectionManager] listing Proxmox connections failed, trying again:', err instanceof Error ? err.message : err);
+      this.listingFailed = true;
       return false;
     }
+    this.listingFailed = false;
     let ok = true;
     const byId = new Map(saved.map((entry) => [entry.saved.id, entry]));
     for (const [id, entry] of [...this.entries]) {
@@ -197,8 +203,9 @@ export async function startProxmoxCollection(
   pollIntervalMs: () => number,
   signal: AbortSignal,
   stack: AsyncDisposableStack,
+  connectListener?: ConnectListener,
 ): Promise<ProxmoxConnectionManager> {
-  const connections = new ProxmoxConnectionRepository(db.getPool(), keyring);
+  const connections = new ProxmoxConnectionRepository(timeLimitedPool(db.getPool()), keyring);
   const manager = stack.use(
     new ProxmoxConnectionManager(
       signal,
@@ -217,7 +224,7 @@ export async function startProxmoxCollection(
       },
     ),
   );
-  const listener = stack.use(new HostsListener(async () => { await manager.reconcile(); }, signal, PROXMOX_CONNECTIONS_NOTIFY_CHANNEL));
+  const listener = stack.use(new HostsListener(async () => { await manager.reconcile(); }, signal, PROXMOX_CONNECTIONS_NOTIFY_CHANNEL, connectListener));
   await listener.start();
   const firstPassOk = await manager.reconcile();
   void manager.runPeriodicReconcile(PROXMOX_RECONCILE_INTERVAL_MS, PROXMOX_RECONCILE_RETRY_MS, firstPassOk);

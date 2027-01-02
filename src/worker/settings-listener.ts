@@ -1,7 +1,7 @@
 import type { SettingsRepository } from '@/lib/database/repositories/settings-repository';
 import {
   listenWithReconnect,
-  type ListenerConnection,
+  type ConnectListener,
   type PgListener,
 } from '@/lib/database/pg-listener';
 import { connectServerListener } from '@/lib/database/snapshot-broadcaster';
@@ -37,7 +37,7 @@ export class SettingsListener implements AsyncDisposable {
     private readonly watchKeys: readonly string[],
     private readonly onChange: SettingChangeHandler,
     private readonly signal: AbortSignal,
-    private readonly connect: () => Promise<ListenerConnection> = connectServerListener,
+    private readonly connect: ConnectListener = connectServerListener,
   ) {}
 
   /**

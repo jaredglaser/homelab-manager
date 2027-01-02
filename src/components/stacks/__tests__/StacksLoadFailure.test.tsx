@@ -32,3 +32,10 @@ test('gives any other failure its cause and the same button', () => {
   expect(screen.getByRole('alert').textContent).toBe('Failed to load stacks: database is down');
   expect(screen.getByRole('button', { name: 'Check again' })).toBeDefined();
 });
+
+test('says that the database does not answer, with no button because it tries again by itself', () => {
+  render(<StacksLoadFailure error={new TaggedServerError('database_away', 'server wording')} isChecking onCheckAgain={() => {}} />);
+
+  expect(screen.getByRole('alert').textContent).toBe('Could not load the stacks because the database does not answer. Trying again.');
+  expect(screen.queryByRole('button')).toBeNull();
+});

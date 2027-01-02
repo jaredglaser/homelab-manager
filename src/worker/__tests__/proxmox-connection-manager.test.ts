@@ -6,12 +6,15 @@ import type { ProxmoxConnection } from '@/lib/config/proxmox-config';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ProxmoxConnectionForWorker } from '@/lib/database/repositories/proxmox-connection-repository';
 import type { ProxmoxCollectorStateWrite } from '@/lib/database/repositories/proxmox-state-repository';
+import type { ProxmoxStateRepository } from '@/lib/database/repositories/proxmox-state-repository';
+import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
+import { fakePool } from '@/lib/test/fake-pool';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import { ProxmoxCollector } from '../collectors/proxmox-collector';
 import { encryptValue } from '@/lib/crypto/encrypted-value';
 import { ProxmoxConnectionRepository } from '@/lib/database/repositories/proxmox-connection-repository';
 import { ProxmoxRequestError } from '@/lib/clients/proxmox-client';
-import { createProxmoxCollectorFactory, ProxmoxConnectionManager } from '../proxmox-connection-manager';
+import { createProxmoxCollectorFactory, ProxmoxConnectionManager, startProxmoxCollection } from '../proxmox-connection-manager';
 
 const workerConfig: WorkerConfig = {
   docker: { enabled: false },
@@ -306,6 +309,26 @@ describe('ProxmoxConnectionManager', () => {
       await loop;
     });
 
+    it('logs a listing that keeps failing once per outage', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+      let fail = true;
+      const manager = new ProxmoxConnectionManager(
+        new AbortController().signal,
+        () => (fail ? Promise.reject(new Error('timeout exceeded')) : Promise.resolve([])),
+        () => { throw new Error('nothing to start'); },
+      );
+      for (const failing of [true, true, false, true, true]) {
+        fail = failing;
+        await manager.reconcile();
+      }
+      const logged = errorSpy.mock.calls;
+      errorSpy.mockRestore();
+
+      const line = ['[ProxmoxConnectionManager] listing Proxmox connections failed, trying again:', 'timeout exceeded'];
+      expect(logged).toEqual([line, line]);
+      await manager[Symbol.asyncDispose]();
+    });
+
     it('retries after 5 seconds when listing fails, then goes back to once a minute', async () => {
       let fail = true;
       let listed = 0;
@@ -349,5 +372,27 @@ describe('ProxmoxConnectionManager', () => {
 
     expect(getClient).toHaveBeenCalledWith(expect.objectContaining({ id: 7, host: 'pve.lan' }));
     expect(writes).toEqual([expect.objectContaining({ connectionId: '7', state: 'unreachable' })]);
+  });
+});
+
+describe('startProxmoxCollection', () => {
+  it('reads the saved connections with a time limit', async () => {
+    const reads = mock<(sql: string) => void>();
+    const pool = fakePool((sql) => {
+      if (sql.includes('FROM proxmox_connections')) reads(sql);
+      return Promise.resolve({ rows: [], rowCount: 0 });
+    });
+    const controller = new AbortController();
+    const stack = new AsyncDisposableStack();
+    const states = { removeOrphans: () => Promise.resolve() } as unknown as ProxmoxStateRepository;
+
+    await startProxmoxCollection(
+      { getPool: () => pool } as unknown as DatabaseClient, workerConfig, { activeKid: 'v1', keys: new Map() }, states,
+      () => 1000, controller.signal, stack, fakeListenerConnection().connect,
+    );
+
+    expect(reads).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await stack.disposeAsync();
   });
 });

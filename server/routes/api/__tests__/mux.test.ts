@@ -6,7 +6,7 @@ import type { DockerInventorySnapshotContainer } from '@/types/docker-inventory'
 import type { AuthUser } from '@/lib/auth/types';
 import { parseUserSettingsNotifyPayload } from '@/lib/database/repositories/settings-repository';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
-import { connectPooledListener, type ListenerConnection } from '@/lib/database/pg-listener';
+import { connectPooledListener, type ListenerConnection, type ListenerHandlers } from '@/lib/database/pg-listener';
 
 const mockAuthenticate = mock(async () => ({ id: 'test-user' } as unknown));
 const mockFindByName = mock(async (_: string) => null as null | { name: string; agentUrl: string });
@@ -31,10 +31,10 @@ function makePoolHarness() {
   const clients: FakePoolClient[] = [];
   return {
     clients,
-    connect(): Promise<ListenerConnection> {
+    connect(handlers: ListenerHandlers): Promise<ListenerConnection> {
       const client = new FakePoolClient();
       clients.push(client);
-      return connectPooledListener({ connect: () => Promise.resolve(client as unknown as PoolClient) });
+      return connectPooledListener({ connect: () => Promise.resolve(client as unknown as PoolClient) }, handlers);
     },
   };
 }
@@ -56,7 +56,7 @@ mockModule<typeof import('@/lib/settings/settings-broadcast-service')>(
       loadSingleSetting: async (key) => settingsState.values.get(key) ?? null,
     }),
     userSettingsBroadcastService: new real.SettingsBroadcastService<number>({
-      connect: () => userSettingsHarness.connect(),
+      connect: userSettingsHarness.connect,
       channel: 'user_settings_change',
       parseNotification: parseUserSettingsNotifyPayload,
       loadAllSettings: (userId) => Promise.resolve(new Map(userSettingsState.get(userId))),
@@ -166,7 +166,6 @@ import {
   STATIC_TOPIC_ADAPTERS,
   createMuxWsHandlers,
   defaultTopicAdapter,
-  parseAgentSseBlock,
   subscribeUntilAborted,
 } from '../mux';
 import { RECONNECT_MAX_BACKOFF_MS } from '@/lib/mux/keepalive';
@@ -626,23 +625,6 @@ describe('mux ws route', () => {
       expect(dataIdx).toBeGreaterThan(invIdx);
       h.close(peer as unknown as Peer);
     });
-  });
-});
-
-describe('parseAgentSseBlock', () => {
-  it('parses plain data frames as message events', () => {
-    expect(parseAgentSseBlock('data: {"text":"hi"}')).toEqual({ event: 'message', data: '{"text":"hi"}' });
-  });
-
-  it('parses named events and joins multi-line data', () => {
-    expect(parseAgentSseBlock('event: error\ndata: {"message":\ndata: "gone"}')).toEqual({
-      event: 'error',
-      data: '{"message":\n"gone"}',
-    });
-  });
-
-  it('ignores comment lines', () => {
-    expect(parseAgentSseBlock(': keepalive\ndata: 1')).toEqual({ event: 'message', data: '1' });
   });
 });
 

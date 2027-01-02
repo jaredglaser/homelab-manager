@@ -12,11 +12,14 @@ import {
   type ComposeFlowIO,
   type ComposeFlowOutcome,
   type ComposeRunRegistry,
+  type ProcessOutcome,
   type ProcessSpec,
   type SpawnFn,
   type SpawnResult,
 } from '../lib/compose-run';
+import { ComposeProgress } from '../lib/compose-progress';
 import { isNotFromRegistry, zImageOrigin } from '../lib/docker-events-broadcaster';
+import { downloadImages, logProgress } from '../lib/image-download';
 import { createSseStream } from '../lib/sse-stream';
 import { stackProcess, type DockerCommand, type StackProcess } from '../lib/stack-process';
 import { IMAGE_BUILD_REFUSED, type ComposeAction, type ComposePhase } from '../types/protocol';
@@ -36,8 +39,6 @@ const VALID_SERVICE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const MAX_COMPOSE_SIZE_BYTES = 1_048_576; // 1 MB
 const MAX_ENV_SIZE_BYTES = 65_536; // 64 KB
 const COMPOSE_TIMEOUT_MS = 300_000; // 5 minutes
-// Pull duration depends on registry and network speed, so it gets a longer budget than `up`.
-const PULL_TIMEOUT_MS = 600_000; // 10 minutes
 
 /** Extract explicit `container_name` values from a compose YAML string. */
 export function parseContainerNames(composeContent: string): string[] {
@@ -146,14 +147,14 @@ interface RunMeta {
   stack: string;
 }
 
-function outcomeToResponse(outcome: ComposeFlowOutcome): Response {
+function outcomeToResponse(outcome: ComposeFlowOutcome, output: { stdout: string; stderr: string }): Response {
   if (outcome.kind === 'spawn_failed') {
     return Response.json(
       routeErrorBody('compose_spawn_failed', { detail: describeError(outcome.error) }),
       { status: 500 },
     );
   }
-  return composeResultToResponse(outcome.result, outcome.timeoutMs);
+  return composeResultToResponse({ ...outcome.result, ...output }, outcome.timeoutMs);
 }
 
 function streamRun(
@@ -185,7 +186,9 @@ async function respondToRun(
   flow: ComposeFlow,
 ): Promise<Response> {
   if (wantsEventStream(request)) return streamRun(request, registry, spawn, meta, flow);
-  return outcomeToResponse(await flow(createBufferedIO(spawn, `${meta.action} ${meta.stack}`)));
+  const { io, output } = createBufferedIO(spawn, `${meta.action} ${meta.stack}`);
+  const outcome = await flow(io);
+  return outcomeToResponse(outcome, { stdout: output.text('stdout'), stderr: output.text('stderr') });
 }
 
 async function execPhase(
@@ -193,12 +196,12 @@ async function execPhase(
   stack: string,
   phase: ComposePhase,
   label: string,
-  spec: ProcessSpec,
-  timeoutMs: number,
+  run: () => Promise<ProcessOutcome>,
+  timeoutMs?: number,
 ): Promise<ComposeFlowOutcome> {
   io.phase(phase, timeoutMs);
   try {
-    return { kind: 'finished', phase, result: await io.run(spec, timeoutMs), timeoutMs };
+    return { kind: 'finished', phase, result: await run(), timeoutMs };
   } catch (error) {
     console.error(`Failed to execute ${label} for ${stack}${io.runId ? ` (run ${io.runId})` : ''}:`, error);
     return { kind: 'spawn_failed', phase, error };
@@ -210,9 +213,9 @@ function singlePhaseFlow(
   phase: ComposePhase,
   label: string,
   spec: ProcessSpec,
-  timeoutMs: number,
+  timeoutMs?: number,
 ): ComposeFlow {
-  return (io) => execPhase(io, stack, phase, label, spec, timeoutMs);
+  return (io) => execPhase(io, stack, phase, label, () => io.run(spec, timeoutMs), timeoutMs);
 }
 
 const zBuildConfig = z.object({
@@ -226,38 +229,35 @@ const zBuildConfig = z.object({
   })).default({}),
 });
 
-interface ImageBuildCheck {
-  /** Set when the run has to stop here. */
-  outcome?: ComposeFlowOutcome;
-  /** What the downloads of the check left of the time limit, for the step after it. */
-  remainingMs: number;
-}
+/** Downloads the images of these services. `gaveUp` is set when it ended for a reason that says nothing about whether they exist. */
+type ServiceDownload = (services: string[]) => Promise<{ result: ProcessOutcome; gaveUp: boolean }>;
 
 /**
  * Stops a run before Docker changes anything when one of its services needs an image build. A service with `build:` needs
  * none when its image is on the host or can be downloaded. The runs also pass `--no-build`, but Compose then notices a
  * missing image only after it created the network and began to replace containers. When the check itself fails, the run goes on.
+ * Returns null when the run can go on.
  */
 async function checkImageBuild(
   io: ComposeFlowIO,
   stack: string,
   composePath: string,
   inStack: StackProcess,
-  timeoutMs: number,
-  service?: string,
-): Promise<ImageBuildCheck> {
+  download: ServiceDownload,
+  { service, timeoutMs }: { service?: string; timeoutMs?: number } = {},
+): Promise<ComposeFlowOutcome | null> {
   const isMissing = async (image: string): Promise<boolean> => {
     const result = await io.runQuiet(inStack(['docker', 'image', 'inspect', '--', image]), PREPARE_TIMEOUT_MS);
     return result.exitCode !== 0 && /no such image/i.test(result.stderr);
   };
-  const refuse = (images: string[], remainingMs: number): ImageBuildCheck => {
+  const refuse = (images: string[]): ComposeFlowOutcome => {
     for (const image of images) io.log(`Image ${image} would have to be built.`);
-    return { outcome: { kind: 'finished', phase: 'prepare', timeoutMs, result: io.refuse(IMAGE_BUILD_REFUSED) }, remainingMs };
+    io.log(IMAGE_BUILD_REFUSED, 'stderr');
+    return { kind: 'finished', phase: 'prepare', result: { exitCode: 1, timedOut: false } };
   };
-  let remainingMs = timeoutMs;
   try {
     const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json', ...(service ? [service] : [])]), PREPARE_TIMEOUT_MS);
-    if (config.exitCode !== 0) return { remainingMs };
+    if (config.exitCode !== 0) return null;
     const { name: project, services } = zBuildConfig.parse(JSON.parse(config.stdout));
 
     const mustBuild: string[] = [];
@@ -269,23 +269,19 @@ async function checkImageBuild(
       if (image && pull_policy !== 'build' && pull_policy !== 'never') toDownload.push({ name, image });
       else mustBuild.push(imageName);
     }
-    if (mustBuild.length > 0) return refuse(mustBuild, remainingMs);
-    if (toDownload.length === 0) return { remainingMs };
+    if (mustBuild.length > 0) return refuse(mustBuild);
+    if (toDownload.length === 0) return null;
 
     io.phase('pull', timeoutMs);
-    const startedAt = performance.now();
-    const pull = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'pull', '--', ...toDownload.map(({ name }) => name)]), timeoutMs);
-    // Whole seconds, because the message of a timeout names the limit in seconds.
-    remainingMs = Math.max(1000, timeoutMs - Math.ceil((performance.now() - startedAt) / 1000) * 1000);
-    for (const line of `${pull.stdout}\n${pull.stderr}`.split('\n')) if (line.trim()) io.log(line);
-    if (pull.timedOut) return { outcome: { kind: 'finished', phase: 'pull', timeoutMs, result: pull }, remainingMs };
+    const { result, gaveUp } = await download(toDownload.map(({ name }) => name));
+    if (gaveUp) return { kind: 'finished', phase: 'pull', timeoutMs, result };
 
     for (const { image } of toDownload) if (await isMissing(image)) mustBuild.push(image);
-    return mustBuild.length > 0 ? refuse(mustBuild, remainingMs) : { remainingMs };
+    return mustBuild.length > 0 ? refuse(mustBuild) : null;
   } catch {
     // The error is left out because it can quote the config, which holds resolved secrets.
     console.error(`Failed to look for images that ${stack} would have to build, so docker compose decides`);
-    return { remainingMs };
+    return null;
   }
 }
 
@@ -318,10 +314,19 @@ async function runComposeControl(
     spawn,
     { action: subcommand, stack: parsed.stack },
     async (io) => {
-      const check: ImageBuildCheck = subcommand === 'start'
-        ? await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs, parsed.scope === 'service' ? parsed.service : undefined)
-        : { remainingMs: timeoutMs };
-      return check.outcome ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, spec, check.remainingMs);
+      let remainingMs = timeoutMs;
+      const download: ServiceDownload = async (services) => {
+        const startedAt = performance.now();
+        const pull = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'pull', '--', ...services]), timeoutMs);
+        // Whole seconds, because the message of a timeout names the limit in seconds.
+        remainingMs = Math.max(1000, timeoutMs - Math.ceil((performance.now() - startedAt) / 1000) * 1000);
+        for (const line of `${pull.stdout}\n${pull.stderr}`.split('\n')) if (line.trim()) io.log(line);
+        return { result: pull, gaveUp: pull.timedOut };
+      };
+      const refused = subcommand === 'start'
+        ? await checkImageBuild(io, parsed.stack, composePath, inStack, download, { timeoutMs, service: parsed.scope === 'service' ? parsed.service : undefined })
+        : null;
+      return refused ?? await execPhase(io, parsed.stack, subcommand, `docker compose ${subcommand}`, () => io.run(spec, remainingMs), remainingMs);
     },
   );
 }
@@ -472,7 +477,7 @@ function composeResultToResponse(result: SpawnResult, timeoutMs: number = COMPOS
 
 function logPrepareFailure(
   io: ComposeFlowIO,
-  step: 'forceRecreate' | 'update',
+  step: 'deploy' | 'forceRecreate' | 'update' | 'up',
   stack: string,
   what: string,
   result: SpawnResult,
@@ -531,8 +536,106 @@ async function prepareForceRecreate(
   }
 }
 
+function succeeded(outcome: ComposeFlowOutcome): boolean {
+  return outcome.kind === 'finished' && outcome.result.exitCode === 0 && !outcome.result.timedOut && !outcome.result.readError;
+}
+
+function downloadServices(io: ComposeFlowIO, composePath: string, inStack: StackProcess): ServiceDownload {
+  return async (services) => {
+    const result = await downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--', ...services]));
+    return { result, gaveUp: result.stuck === true };
+  };
+}
+
+/** The options of each `docker compose pull` to run, one after the other. */
+type Pulls = [string[], ...string[][]];
+
+function pullPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, pulls: Pulls): Promise<ComposeFlowOutcome> {
+  const pull = (options: string[]) =>
+    downloadImages(io, inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'pull', '--ignore-buildable', ...options]));
+  return execPhase(io, stack, 'pull', 'docker compose pull', async () => {
+    const [first, ...others] = pulls;
+    let outcome = await pull(first);
+    for (const options of others) {
+      if (outcome.exitCode !== 0 || outcome.readError) return outcome;
+      const { outputIncomplete } = outcome;
+      outcome = await pull(options);
+      outcome.outputIncomplete ||= outputIncomplete;
+    }
+    return outcome;
+  });
+}
+
+/** Starts the stack. It has no time limit, because a container can take any time to stop or to become healthy. */
+function upPhase(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess, options: string[] = []): Promise<ComposeFlowOutcome> {
+  const up = async (upOptions: string[]) => {
+    const progress = new ComposeProgress();
+    const outcome = await io.run(inStack(['docker', 'compose', '--progress', 'json', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...upOptions]), undefined, progress);
+    logProgress(io, progress);
+    return outcome;
+  };
+  return execPhase(io, stack, 'up', 'docker compose', async () => {
+    const outcome = await up(options);
+    if (outcome.exitCode !== 0 || outcome.readError || !(await hasUnstartedContainers(io, stack, composePath, inStack))) return outcome;
+    io.log('A container was created but not started, probably by a deploy that was cut off. Starting it.');
+    return await up([]);
+  });
+}
+
+async function downloadThenStart(pull: Promise<ComposeFlowOutcome>, start: () => Promise<ComposeFlowOutcome>): Promise<ComposeFlowOutcome> {
+  const downloaded = await pull;
+  if (downloaded.kind === 'spawn_failed' || !succeeded(downloaded)) return downloaded;
+  const started = await start();
+  if (started.kind === 'finished' && downloaded.result.outputIncomplete) started.result.outputIncomplete = true;
+  return started;
+}
+
 /**
- * Deploys a Docker Compose stack described in the request JSON and returns the deployment result.
+ * When a deploy is cut off while it replaces a container, the next `up` succeeds but leaves the new container unstarted.
+ * Only the `up` after that starts it. `--orphans=false` leaves out the services of a profile that is off.
+ */
+async function hasUnstartedContainers(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<boolean> {
+  const what = 'docker compose ps';
+  try {
+    const result = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'ps', '--all', '--status', 'created', '--orphans=false', '--quiet']), PREPARE_TIMEOUT_MS);
+    logPrepareFailure(io, 'up', stack, what, result, PREPARE_TIMEOUT_MS, console.error);
+    return result.exitCode === 0 && result.stdout.trim() !== '';
+  } catch (error) {
+    console.error(`[up] Failed to run ${what} for ${stack}:`, describeError(error));
+    return false;
+  }
+}
+
+const zComposeConfig = z.object({
+  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional(), pull_policy: z.string().optional() })).default({}),
+});
+
+/**
+ * The pulls that download what `up` would download, each with its options. `--policy missing` is for services without a
+ * `pull_policy`, which `pull` would otherwise check for a newer image. It would overrule `always`, `daily` and `never`,
+ * so those get a pull of their own, in which Compose follows the policy.
+ */
+async function planDeployPulls(io: ComposeFlowIO, stack: string, composePath: string, inStack: StackProcess): Promise<Pulls> {
+  const everything: Pulls = [['--policy', 'missing']];
+  try {
+    const config = await io.runQuiet(inStack(['docker', 'compose', '-f', composePath, 'config', '--format', 'json']), PREPARE_TIMEOUT_MS);
+    logPrepareFailure(io, 'deploy', stack, 'docker compose config', config, PREPARE_TIMEOUT_MS, console.error);
+    if (config.exitCode !== 0) return everything;
+    const services = Object.entries(zComposeConfig.parse(JSON.parse(config.stdout)).services);
+    const own = services.filter(([, { pull_policy }]) => pull_policy !== undefined).map(([name]) => name);
+    if (own.length === 0) return everything;
+    const other = services.filter(([, { pull_policy }]) => pull_policy === undefined).map(([name]) => name);
+    return other.length > 0 ? [['--policy', 'missing', '--', ...other], ['--', ...own]] : [['--', ...own]];
+  } catch {
+    // The error is left out because it can quote the config, which holds resolved secrets.
+    console.error(`[deploy] Failed to read the pull policies of ${stack}, so only missing images are downloaded`);
+    return everything;
+  }
+}
+
+/**
+ * Deploys a Docker Compose stack described in the request JSON and returns the deployment result. Missing images are
+ * downloaded first, so a failed download changes no container.
  *
  * Expects a JSON body with `stack` (name) and `composeContent` (docker-compose YAML); `envContent` is optional.
  *
@@ -549,7 +652,6 @@ export async function handleStackDeploy(
   request: Request,
   stacksDir: string,
   spawn: SpawnFn = Bun.spawn,
-  timeoutMs: number = COMPOSE_TIMEOUT_MS,
   registry: ComposeRunRegistry = composeRunRegistry,
 ): Promise<Response> {
   const parsed = await parseDeployBody(request);
@@ -567,18 +669,17 @@ export async function handleStackDeploy(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, timeoutMs);
-    if (outcome) return outcome;
-    if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
-    const up = inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans', ...(parsed.forceRecreate ? ['--force-recreate'] : [])]);
-    return await execPhase(io, parsed.stack, 'up', 'docker compose', up, remainingMs);
+    const refused = await checkImageBuild(io, parsed.stack, composePath, inStack, downloadServices(io, composePath, inStack));
+    if (refused) return refused;
+    const start = async () => {
+      if (parsed.forceRecreate) await prepareForceRecreate(io, parsed.composeContent, parsed.stack, stackDir, inStack);
+      return await upPhase(io, parsed.stack, composePath, inStack, parsed.forceRecreate ? ['--force-recreate'] : []);
+    };
+    const pulls = await planDeployPulls(io, parsed.stack, composePath, inStack);
+    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, pulls), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'deploy', stack: parsed.stack }, flow);
 }
-
-const zComposeConfig = z.object({
-  services: z.record(z.string(), z.object({ image: z.string().optional(), build: z.unknown().optional() })).default({}),
-});
 
 interface PullPlan {
   /** Null pulls every service. An empty list must run no pull at all, since Compose pulls everything when no service is named. */
@@ -614,18 +715,13 @@ async function planPull(io: ComposeFlowIO, stack: string, composePath: string, i
  * Updates a Docker Compose stack by pulling fresh images and recreating changed services.
  *
  * Unlike {@link handleStackDeploy}, this always pulls first so a same-tag image refresh
- * (e.g. `nginx:latest`) actually picks up new content; a failed or timed-out pull aborts
+ * (e.g. `nginx:latest`) actually picks up new content; a failed pull aborts
  * before `up` runs so a partial image set is never applied. Images that did not come from a registry are left out.
- *
- * @param pullTimeoutMs - Timeout budget for the pull step.
- * @param timeoutMs - Timeout budget for the `up` step.
  */
 export async function handleStackUpdate(
   request: Request,
   stacksDir: string,
   spawn: SpawnFn = Bun.spawn,
-  pullTimeoutMs: number = PULL_TIMEOUT_MS,
-  timeoutMs: number = COMPOSE_TIMEOUT_MS,
   registry: ComposeRunRegistry = composeRunRegistry,
 ): Promise<Response> {
   const parsed = await parseDeployBody(request);
@@ -643,32 +739,14 @@ export async function handleStackUpdate(
   const inStack = await stackProcess(parsed.stack, stackDir, spawn);
 
   const flow: ComposeFlow = async (io) => {
-    const { outcome, remainingMs } = await checkImageBuild(io, parsed.stack, composePath, inStack, pullTimeoutMs);
-    if (outcome) return outcome;
+    const refused = await checkImageBuild(io, parsed.stack, composePath, inStack, downloadServices(io, composePath, inStack));
+    if (refused) return refused;
     const plan = await planPull(io, parsed.stack, composePath, inStack);
     for (const image of plan.notFromRegistry) io.log(`Skipped ${image}: it did not come from a registry.`);
 
-    const pull = plan.services?.length === 0 ? null : await execPhase(io, parsed.stack, 'pull', 'docker compose pull', inStack(
-      ['docker', 'compose', '-f', composePath, 'pull', '--ignore-buildable', ...(plan.services ? ['--', ...plan.services] : [])],
-    ), remainingMs);
-    if (pull && (pull.kind === 'spawn_failed' || pull.result.timedOut || pull.result.exitCode !== 0 || pull.result.readError)) return pull;
-
-    const up = await execPhase(io, parsed.stack, 'up', 'docker compose', inStack(['docker', 'compose', '-f', composePath, 'up', '-d', '--no-build', '--remove-orphans']), timeoutMs);
-    if (up.kind === 'spawn_failed') return up;
-
-    return {
-      kind: 'finished',
-      phase: 'up',
-      timeoutMs,
-      result: {
-        exitCode: up.result.exitCode,
-        timedOut: up.result.timedOut,
-        readError: up.result.readError,
-        ...(pull?.result.outputIncomplete || up.result.outputIncomplete ? { outputIncomplete: true as const } : {}),
-        stdout: (pull?.result.stdout ?? '') + up.result.stdout,
-        stderr: (pull?.result.stderr ?? '') + up.result.stderr,
-      },
-    };
+    const start = () => upPhase(io, parsed.stack, composePath, inStack);
+    if (plan.services?.length === 0) return await start();
+    return await downloadThenStart(pullPhase(io, parsed.stack, composePath, inStack, [plan.services ? ['--', ...plan.services] : []]), start);
   };
   return await respondToRun(request, registry, spawn, { action: 'update', stack: parsed.stack }, flow);
 }
@@ -686,7 +764,6 @@ export async function handleStackTeardown(
   request: Request,
   stacksDir: string,
   spawn: SpawnFn = Bun.spawn,
-  timeoutMs: number = COMPOSE_TIMEOUT_MS,
   registry: ComposeRunRegistry = composeRunRegistry,
 ): Promise<Response> {
   let body: { stack?: string };
@@ -726,7 +803,7 @@ export async function handleStackTeardown(
     registry,
     spawn,
     { action: 'teardown', stack: body.stack },
-    singlePhaseFlow(body.stack, 'down', 'docker compose', spec, timeoutMs),
+    singlePhaseFlow(body.stack, 'down', 'docker compose', spec),
   );
 }
 

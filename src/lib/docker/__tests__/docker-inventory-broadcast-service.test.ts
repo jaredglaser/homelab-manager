@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
-import { connectPooledListener } from '@/lib/database/pg-listener';
+import { connectPooledListener, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { EventEmitter } from 'node:events';
 import { DockerInventoryBroadcastService, rowToInventory, notifyPayloadToInventory } from '../docker-inventory-broadcast-service';
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
@@ -88,10 +88,10 @@ afterEach(() => {
 function setup(loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]> = () => Promise.resolve([container1])) {
   const connections: FakeListenerConnection[] = [];
   const service = new DockerInventoryBroadcastService({
-    connect: () => {
+    connect: (handlers) => {
       const fake = fakeListenerConnection();
       connections.push(fake);
-      return Promise.resolve(fake.connection);
+      return fake.connect(handlers);
     },
     loadSnapshot,
   });
@@ -334,9 +334,9 @@ describe('DockerInventoryBroadcastService', () => {
     const fakes = [fakeListenerConnection(), fakeListenerConnection()];
     const handOut: (() => void)[] = [];
     const service = new DockerInventoryBroadcastService({
-      connect: () => {
+      connect: (handlers) => {
         const fake = fakes[handOut.length];
-        return new Promise((resolve) => handOut.push(() => resolve(fake.connection)));
+        return new Promise((resolve) => handOut.push(() => resolve(fake.connect(handlers))));
       },
       loadSnapshot: () => Promise.resolve([container1]),
     });
@@ -388,7 +388,7 @@ describe('DockerInventoryBroadcastService with its default database wiring', () 
       eventType: 'destroy',
     };
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: (handlers: ListenerHandlers) => connectPooledListener(pool as never, handlers) }) },
     }));
     void mock.module('@/lib/database/repositories/docker-container-event-repository', () => ({
       DockerContainerEventRepository: class {

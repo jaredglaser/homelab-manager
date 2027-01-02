@@ -1,10 +1,11 @@
 import { AgentClientError, type AgentClient } from '@/lib/clients/agent-client';
 import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
-import type { DeployRepository, InsertDeployParams, QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
+import { DeployRecordMissingError, type DeployRepository, type InsertDeployParams, type QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository, ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
+import { retry } from '@/lib/utils/backoff';
 import { parseBracedNames, parseEnvNames } from '@/lib/stacks/parse-variables';
 import { hostNotAnsweringMessage } from '@/lib/errors/agent-messages';
 import { foreignEnvFileMessage } from '@/lib/errors/agent-route-failure-copy';
@@ -18,12 +19,10 @@ interface PipelineResult {
   deployId?: number;
 }
 
-/**
- * Writes to the stacks git repo. The pipeline calls this after a successful
- * teardown when `postSuccess: 'removeFromManifest'` is set.
- */
 export interface StackRepoWriter {
+  /** The pipeline calls this after a successful teardown when `postSuccess: 'removeFromManifest'` is set. */
   removeStackFromManifest(stackName: string): Promise<{ commitSha: string }>;
+  hasStackOnHost(stackName: string, host: string): Promise<boolean>;
 }
 
 interface PipelineDeps {
@@ -37,7 +36,7 @@ interface PipelineDeps {
   tokenResolver: (host: ManagedHost) => Promise<() => Promise<string>>;
   /** Writes to the stacks git repo for postSuccess hooks. */
   stackRepoWriter: StackRepoWriter;
-  /** Runs the background dispatch for update actions. Defaults to fire-and-forget.
+  /** Runs what goes on after the request was answered. Defaults to fire-and-forget.
    *  Tests inject a collector so terminal-state assertions can await completions. */
   runDetached?: (fn: () => Promise<void>) => void;
   /** Fires after a successful update dispatch so panel update state converges. Tests record the call. */
@@ -112,6 +111,8 @@ export class DeployPipeline {
       envHash = changeResult.envHash;
 
       if (!changeResult.changed && request.trigger === 'git_push' && !request.forceRecreate) {
+        if (!queuedAt) await this.dropWaitingPush(request);
+
         let deployId: number | undefined;
         try {
           deployId = await this.deployRepo.insertDeploy({
@@ -214,6 +215,8 @@ export class DeployPipeline {
       return { status: 'failed', logs: await this.describeActiveDeploy(request.stack, request.host) };
     }
 
+    if (!queuedAt) await this.dropWaitingPush(request);
+
     // Deduplicate older pending deploys for this stack+host
     try {
       await this.deployRepo.deduplicatePending(request.stack, request.host, deployId);
@@ -232,25 +235,48 @@ export class DeployPipeline {
     } catch (err) {
       const errorMsg = `Failed to mark deploy as in_progress: ${err instanceof Error ? err.message : String(err)}`;
       console.error(errorMsg, err);
-      try {
-        await this.deployRepo.updateStatus(deployId, 'failed', errorMsg);
-      } catch (dbErr) {
-        console.error(`Failed to record deploy failure for deploy ${deployId}:`, dbErr);
-      }
+      this.detach(() => this.finishFailed(request, deployId, errorMsg));
       return { status: 'failed', logs: errorMsg, deployId };
     }
     await this.notifyInProgress(request, deployId);
 
-    // 7. Dispatch to agent. Image updates hold the agent call for up to 16 min
-    // (10-min pull budget + 5-min up). A request held that long is treated as
-    // replayable by proxies/browsers and a replay is rejected by the unique
-    // index. Acknowledge immediately and let the terminal outcome reach clients
-    // through the stack-status channel.
-    if (request.action === 'update') {
-      this.dispatchDetached(host, request, resolvedEnv, deployId);
-      return { status: 'in_progress', logs: 'Image update started', deployId };
+    // 7. Dispatch to agent. A push waits for the result, because the stacks of one push deploy one after the other on a
+    // host. Everything else answers at once: proxies and browsers can send a request again that stays open for minutes.
+    if (request.trigger === 'git_push') return this.dispatch(host, request, resolvedEnv, deployId);
+    return this.dispatchDetached(host, request, resolvedEnv, deployId);
+  }
+
+  /**
+   * Deploys the stacks of one push on one host one after the other. The waiting ones are queued first, because the ones
+   * before them can take any time and nobody would see that they wait.
+   */
+  async executeInTurn(requests: DeployRequest[]): Promise<void> {
+    const inTurn = requests.filter((request) => request.autoApproved);
+    const startNow = requests.filter((request) => !request.autoApproved);
+    const queued: DeployRequest[] = [];
+    for (const request of inTurn.slice(1)) {
+      try {
+        if (!(await this.deployRepo.enqueueDeploy(request))) continue;
+        queued.push(request);
+      } catch (err) {
+        console.error(`[Pipeline] Failed to queue "${request.stack}" behind the other stacks of its push:`, err);
+        startNow.push(request);
+        continue;
+      }
+      await this.deployRepo.recordQueuedDeploy({ ...request, composeHash: '', envHash: '', status: 'queued' }).catch((err: unknown) => {
+        console.error(`[Pipeline] Failed to record queued deploy marker for stack "${request.stack}":`, err);
+      });
     }
-    return this.dispatch(host, request, resolvedEnv, deployId);
+
+    for (const request of [...startNow, ...inTurn.slice(0, 1)]) {
+      try {
+        const result = await this.execute(request);
+        console.info(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}": ${result.status}`);
+      } catch (err) {
+        console.error(`[Pipeline] Push deploy of "${request.stack}" on "${request.host}" failed:`, err);
+      }
+    }
+    for (const { stack, host } of queued) await this.drainQueue(stack, host);
   }
 
   /**
@@ -270,87 +296,69 @@ export class DeployPipeline {
     } catch (err) {
       const errorMsg = `Secret resolution failed: ${err instanceof Error ? err.message : String(err)}`;
       console.error(errorMsg, err);
-      try {
-        await this.deployRepo.updateStatus(deployId, 'failed', errorMsg);
-      } catch (dbErr) {
-        console.error(`Failed to record deploy failure for deploy ${deployId}:`, dbErr);
-      }
-      try {
-        await this.deployRepo.notifyStackChange(request.stack, request.host, {
-          deployId,
-          status: 'failed',
-          action: request.action,
-          trigger: request.trigger,
-          message: errorMsg,
-        });
-      } catch (notifyErr) {
-        console.error(`Failed to notify stack change for deploy ${deployId} ("${request.stack}" on "${request.host}"):`, notifyErr);
-      }
-      await this.drainQueue(request.stack, request.host);
+      this.detach(() => this.finishFailed(request, deployId, errorMsg));
       return { status: 'failed', logs: errorMsg, deployId };
     }
 
-    if (request.action === 'update') {
-      this.dispatchDetached(host, request, resolvedEnv, deployId);
-      return { status: 'in_progress', logs: 'Image update started', deployId };
-    }
-    return this.dispatch(host, request, resolvedEnv, deployId);
+    return this.dispatchDetached(host, request, resolvedEnv, deployId);
   }
 
-  /** Fire-and-forget dispatch. dispatch() records expected failures itself.
-   *  A crash outside that (bug, OOM, unhandled rejection) fails the row here
-   *  so the user can retry immediately instead of waiting out the watchdog. */
-  private dispatchDetached(
-    host: ManagedHost,
-    request: DeployRequest,
-    env: ResolvedEnv,
-    deployId: number,
-  ): void {
-    const run = () =>
-      this.dispatch(host, request, env, deployId)
-        .then(() => undefined)
-        .catch(async (err: unknown) => {
-          console.error(
-            `Background dispatch crashed for deploy ${deployId} ("${request.stack}" on "${host.name}"):`,
-            err,
-          );
-          const message = err instanceof Error ? err.message : String(err);
-          try {
-            await this.deployRepo.updateStatus(deployId, 'failed', `Background dispatch crashed: ${message}`);
-          } catch (dbErr) {
-            console.error(`Failed to record deploy failure for deploy ${deployId}:`, dbErr);
-          }
-          try {
-            await this.deployRepo.notifyStackChange(request.stack, host.name, {
-              deployId,
-              status: 'failed',
-              action: request.action,
-              trigger: request.trigger,
-              message: `Background dispatch crashed: ${message}`,
-            });
-          } catch (notifyErr) {
-            console.error(`Failed to notify stack change for deploy ${deployId} ("${request.stack}" on "${host.name}"):`, notifyErr);
-          }
-          await this.drainQueue(request.stack, host.name);
-        });
-    if (this.runDetached) {
-      this.runDetached(run);
-    } else {
-      void run();
-    }
+  /** The result reaches the browser through the stack-status channel. */
+  private dispatchDetached(host: ManagedHost, request: DeployRequest, env: ResolvedEnv, deployId: number): PipelineResult {
+    this.detach(async () => {
+      try {
+        await this.dispatch(host, request, env, deployId);
+      } catch (err) {
+        console.error(`Background dispatch crashed for deploy ${deployId} ("${request.stack}" on "${host.name}"):`, err);
+        await this.finishFailed(request, deployId, `Background dispatch crashed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    });
+    return { status: 'in_progress', logs: 'Started', deployId };
   }
 
-  private async notifyInProgress(request: DeployRequest, deployId: number): Promise<void> {
+  private detach(run: () => Promise<void>): void {
+    if (this.runDetached) this.runDetached(run);
+    else void run();
+  }
+
+  /** Retries until the database takes the result. Otherwise the deploy would stay in progress and block the stack until the web server restarts. */
+  private async recordResult(deployId: number, status: DeployStatus, logs: string): Promise<void> {
+    await retry(() => this.deployRepo.updateStatus(deployId, status, logs), {
+      maxAttempts: Infinity,
+      isRetryable: (err) => !(err instanceof DeployRecordMissingError),
+      baseMs: 1_000,
+      capMs: 30_000,
+      onRetry: (err, attempt, delayMs) => {
+        console.error(`Failed to record deploy ${deployId} as ${status} (attempt ${attempt}), trying again in ${delayMs}ms:`, err);
+      },
+    }).catch((err: unknown) => {
+      console.error(`Failed to record deploy ${deployId} as ${status}:`, err);
+    });
+  }
+
+  private async notifyStatus(request: DeployRequest, deployId: number, status: DeployStatus, message?: string): Promise<void> {
     try {
       await this.deployRepo.notifyStackChange(request.stack, request.host, {
         deployId,
-        status: 'in_progress',
+        status,
         action: request.action,
         trigger: request.trigger,
+        ...(message === undefined ? {} : { message }),
       });
     } catch (err) {
-      console.error(`Failed to notify deploy ${deployId} start for "${request.stack}" on "${request.host}":`, err);
+      console.error(`Failed to notify stack change for deploy ${deployId} ("${request.stack}" on "${request.host}"):`, err);
     }
+  }
+
+  /** `message` is what the browser shows, when that is shorter than the stored `logs`. */
+  private async finishFailed(request: DeployRequest, deployId: number, logs: string, message = logs): Promise<void> {
+    await this.recordResult(deployId, 'failed', boundComposeLogs(logs));
+    await this.notifyStatus(request, deployId, 'failed', message);
+    await this.drainQueue(request.stack, request.host);
+  }
+
+  private async notifyInProgress(request: DeployRequest, deployId: number): Promise<void> {
+    await this.notifyStatus(request, deployId, 'in_progress');
   }
 
   private async describeActiveDeploy(stack: string, host: string): Promise<string> {
@@ -429,20 +437,20 @@ export class DeployPipeline {
     });
     if (!queued) return;
 
-    const stale = await this.findSupersedingDeploy(queued);
-    if (stale) {
-      const logs = `Discarded queued commit ${queued.request.commitSha}: commit ${stale.commitSha} deployed successfully after it was queued`;
-      console.info(`[Pipeline] ${logs}`);
-      await this.resolveQueuedMarker(queued.request, logs);
+    await this.clearQueuedMarker(stack, host);
+    const reason = await this.whyNoLongerNeeded(queued);
+    if (reason) {
+      console.info(`[Pipeline] Dropped queued commit ${queued.request.commitSha} for "${stack}" on "${host}": ${reason}`);
+      // Open pages load the history again on this message, and would show the removed row without it.
+      await this.deployRepo.notifyStackChange(stack, host).catch((err: unknown) => {
+        console.error(`Failed to notify stack change for "${stack}" on "${host}":`, err);
+      });
       return;
     }
 
     console.info(
       `[Pipeline] Dispatching queued deploy for "${stack}" on "${host}" (commit ${queued.request.commitSha})`,
     );
-    await this.deployRepo.clearQueuedDeploy(stack, host).catch((err: unknown) => {
-      console.error(`[Pipeline] Failed to clear queued marker for "${stack}" on "${host}":`, err);
-    });
     try {
       await this.execute(queued.request, queued.queuedAt);
     } catch (err) {
@@ -450,9 +458,36 @@ export class DeployPipeline {
     }
   }
 
+  /** A stack can be removed from management, moved to another host or deployed in a newer version while it waits. */
+  private async whyNoLongerNeeded(queued: QueuedDeploy): Promise<string | null> {
+    const { stack, host } = queued.request;
+    const managed = await this.stackRepoWriter.hasStackOnHost(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to check whether "${stack}" is still on "${host}":`, err);
+      return true;
+    });
+    if (!managed) return 'the stack is no longer managed on this host';
+    const newer = await this.findSupersedingDeploy(queued);
+    return newer && `commit ${newer.commitSha} is deployed`;
+  }
+
+  /** Without this, a push that waits for the other stacks of its push would deploy after a newer deploy that fails. */
+  private async dropWaitingPush({ stack, host }: DeployRequest): Promise<void> {
+    const waiting = await this.deployRepo.dequeueDeploy(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to drop the queued push of "${stack}" on "${host}":`, err);
+      return null;
+    });
+    if (waiting) await this.clearQueuedMarker(stack, host);
+  }
+
+  private async clearQueuedMarker(stack: string, host: string): Promise<void> {
+    await this.deployRepo.clearQueuedDeploy(stack, host).catch((err: unknown) => {
+      console.error(`[Pipeline] Failed to clear queued marker for "${stack}" on "${host}":`, err);
+    });
+  }
+
   /**
    * A dequeued request must never deploy over a newer commit. Startup recovery
-   * and the watchdog both fail an active deploy without draining, so a queued
+   * fails an active deploy without draining, so a queued
    * row can outlive the deploy it was waiting on and silently revert the stack.
    */
   private async findSupersedingDeploy(queued: QueuedDeploy): Promise<DeployRecord | null> {
@@ -465,22 +500,6 @@ export class DeployPipeline {
     if (!latest) return null;
     if (latest.commitSha === queued.request.commitSha) return latest;
     return latest.createdAt.getTime() >= queued.queuedAt.getTime() ? latest : null;
-  }
-
-  private async resolveQueuedMarker(request: DeployRequest, logs: string): Promise<void> {
-    try {
-      const deployId = await this.deployRepo.failQueuedDeploy(request.stack, request.host, logs);
-      if (deployId === null) return;
-      await this.deployRepo.notifyStackChange(request.stack, request.host, {
-        deployId,
-        status: 'failed',
-        action: request.action,
-        trigger: request.trigger,
-        message: logs,
-      });
-    } catch (err) {
-      console.error(`[Pipeline] Failed to resolve queued marker for stack "${request.stack}":`, err);
-    }
   }
 
   private async resolveEnv(request: DeployRequest): Promise<ResolvedEnv> {
@@ -548,37 +567,14 @@ export class DeployPipeline {
     } catch (err) {
       const errorMsg = dispatchFailureMessage(err, host.name);
       console.error(`Deploy dispatch failed for stack "${request.stack}" on host "${host.name}":`, err);
-      try {
-        await this.deployRepo.updateStatus(deployId, 'failed', errorMsg);
-      } catch (dbErr) {
-        console.error(`Failed to record deploy failure for deploy ${deployId}:`, dbErr);
-      }
-      try {
-        await this.deployRepo.notifyStackChange(request.stack, host.name, {
-          deployId,
-          status: 'failed',
-          action: request.action,
-          trigger: request.trigger,
-          message: errorMsg,
-        });
-      } catch (notifyErr) {
-        console.error(`Failed to notify stack change for deploy ${deployId} ("${request.stack}" on "${host.name}"):`, notifyErr);
-      }
-      await this.drainQueue(request.stack, host.name);
+      await this.finishFailed(request, deployId, errorMsg);
       return { status: 'failed', logs: errorMsg, deployId };
     }
 
     // Record result outside try: a DB failure here must not be misattributed to the agent
     const finalStatus: DeployStatus = result.success ? 'succeeded' : 'failed';
     const logs = boundComposeLogs(result.logs);
-    try {
-      await this.deployRepo.updateStatus(deployId, finalStatus, logs);
-    } catch (err) {
-      console.error(
-        `Failed to record deploy ${deployId} result (actual status: ${finalStatus}) for stack "${request.stack}":`,
-        err,
-      );
-    }
+    await this.recordResult(deployId, finalStatus, logs);
 
     if (!result.success) {
       const exitCode = result.exitCode == null ? 'unknown' : String(result.exitCode);
@@ -607,43 +603,12 @@ export class DeployPipeline {
           `[Pipeline] postSuccess manifest delete failed for "${request.stack}":`,
           err,
         );
-        try {
-          await this.deployRepo.updateStatus(
-            deployId,
-            'failed',
-            `Teardown succeeded but manifest delete failed: ${errMsg}`,
-          );
-        } catch (updateErr) {
-          console.error('[Pipeline] Failed to record postSuccess failure status:', updateErr);
-        }
-        try {
-          await this.deployRepo.notifyStackChange(request.stack, host.name, {
-            deployId,
-            status: 'failed',
-            action: request.action,
-            trigger: request.trigger,
-            message: errMsg,
-          });
-        } catch (notifyErr) {
-          console.error(`Failed to notify stack change for "${request.stack}":`, notifyErr);
-        }
-        await this.drainQueue(request.stack, host.name);
+        await this.finishFailed(request, deployId, `Teardown succeeded but manifest delete failed: ${errMsg}`, errMsg);
         return { status: 'failed', logs: errMsg, deployId };
       }
     }
 
-    try {
-      await this.deployRepo.notifyStackChange(request.stack, host.name, {
-        deployId,
-        status: finalStatus,
-        action: request.action,
-        trigger: request.trigger,
-        ...(finalStatus === 'failed' ? { message: result.logs } : {}),
-      });
-    } catch (err) {
-      console.error(`Failed to notify stack change for "${request.stack}":`, err);
-    }
-
+    await this.notifyStatus(request, deployId, finalStatus, finalStatus === 'failed' ? result.logs : undefined);
     await this.drainQueue(request.stack, host.name);
 
     return { status: finalStatus, logs, deployId };

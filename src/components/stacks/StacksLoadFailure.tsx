@@ -1,7 +1,8 @@
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { DocLink } from '@/components/shared/DocLink'
-import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
+import { STACKS_DATABASE_AWAY_MESSAGE, isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
+import { isDatabaseAwayError } from '@/lib/errors/tagged-server-error'
 
 interface StacksLoadFailureProps {
   error: Error
@@ -10,6 +11,13 @@ interface StacksLoadFailureProps {
 }
 
 export default function StacksLoadFailure({ error, onCheckAgain, isChecking }: Readonly<StacksLoadFailureProps>) {
+  if (isDatabaseAwayError(error)) {
+    return (
+      <Alert variant="error" className="mb-4 max-w-xl">
+        <AlertDescription>{STACKS_DATABASE_AWAY_MESSAGE}</AlertDescription>
+      </Alert>
+    )
+  }
   return (
     <div className="mb-4 flex max-w-xl flex-col items-start gap-3">
       <Alert variant="error">

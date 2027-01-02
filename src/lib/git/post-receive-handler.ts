@@ -134,23 +134,7 @@ export async function processPostReceive(
       byHost.set(request.host, hostRequests);
     }
 
-    await Promise.all(
-      [...byHost.values()].map(async (hostRequests) => {
-        for (const request of hostRequests) {
-          try {
-            const result = await pipeline.execute(request);
-            console.info(
-              `[PostReceive] Deploy pipeline result for "${request.stack}": ${result.status}`,
-            );
-          } catch (err) {
-            console.error(
-              `[PostReceive] Deploy pipeline failed for stack "${request.stack}":`,
-              err,
-            );
-          }
-        }
-      }),
-    );
+    await Promise.all([...byHost.values()].map((hostRequests) => pipeline.executeInTurn(hostRequests)));
   } catch (err) {
     console.error(
       '[PostReceive] Failed to initialize deploy pipeline:',
