@@ -162,6 +162,47 @@ for (const viewport of [{ width: 568, height: 320 }, { width: 360, height: 380 }
   });
 }
 
+for (const viewport of [{ width: 320, height: 568 }, { width: 402, height: 752 }, { width: 768, height: 1024 }]) {
+  test(`a message leaves the buttons free at ${viewport.width} px`, async ({ page }) => {
+    await page.addInitScript(() => { Object.assign(globalThis, { __mockFailedDeployOutput: 'Bind for 0.0.0.0:3001 failed: port is already allocated' }); });
+    await page.setViewportSize(viewport);
+    await page.goto('/stacks/traefik');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).tap();
+    const message = page.locator('[data-sonner-toast]');
+    await expect(message).toBeVisible();
+    const [{ top }] = await boxes(barButtons(page));
+    await expect.poll(async () => top - (await boxes(message))[0].bottom).toBeGreaterThanOrEqual(8);
+    expect(top - (await boxes(message))[0].bottom).toBeLessThan(32);
+  });
+}
+
+for (const action of ['Teardown', 'Delete Stack']) {
+  test(`a long message covers neither ${action} in the menu nor the buttons of its dialog`, async ({ page }) => {
+    await page.addInitScript(() => { Object.assign(globalThis, { __mockFailedDeployOutput: 'Bind for 0.0.0.0:3001 failed: port is already allocated' }); });
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/stacks/traefik');
+    await page.getByRole('button', { name: 'Deploy', exact: true }).tap();
+    const message = page.locator('[data-sonner-toast]');
+    await expect(message).toBeVisible();
+    await page.getByRole('button', { name: 'More actions' }).tap();
+    // The message goes away after 4 seconds. A longer wait would let a tap on a covered button succeed.
+    await page.getByRole('button', { name: action }).tap({ timeout: 1000 });
+    const cancel = page.getByRole('button', { name: 'Cancel' });
+    await expect(message).toBeVisible();
+    await cancel.tap({ timeout: 1000 });
+    await expect(cancel).toBeHidden();
+  });
+}
+
+test('a message stays at the bottom in landscape, where the buttons are at the top', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto('/stacks/traefik');
+  await page.getByRole('button', { name: 'Deploy', exact: true }).tap();
+  const message = page.locator('[data-sonner-toast]');
+  await expect(message).toBeVisible();
+  await expect.poll(async () => 360 - (await boxes(message))[0].bottom).toBe(24);
+});
+
 test('the page keeps clear of the notch and the home bar', async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
   const [bar, title] = [phoneBar(page).first(), page.getByRole('heading', { name: 'plex' })];
