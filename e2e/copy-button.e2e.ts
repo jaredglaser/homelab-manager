@@ -61,6 +61,35 @@ test('without the Clipboard API, copies from inside an open dialog', async ({ pa
   await expect(copy).toBeFocused();
 });
 
+for (const [name, options, pressBeside] of [
+  ['a computer', {}, (page: Page) => page.mouse.click(5, 5)],
+  ['a phone', { hasTouch: true, viewport: { width: 390, height: 844 } }, (page: Page) => page.touchscreen.tap(5, 5)],
+] as const) {
+  test.describe(`on ${name}`, () => {
+    test.use(options);
+
+    test('a new git token stays shown until Done and can still be copied', async ({ page }) => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await openSettingsAsAdmin(page);
+      await page.getByRole('button', { name: 'Generate Token' }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByLabel('Token label').fill('laptop');
+      await dialog.getByRole('button', { name: 'Generate' }).click();
+      const token = dialog.locator('p.font-mono');
+      await expect(token).toBeVisible();
+
+      await pressBeside(page);
+      await page.keyboard.press('Escape');
+      await dialog.getByRole('button', { name: 'Copy token' }).click();
+      await expect(dialog.locator('.lucide-check')).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await token.textContent());
+
+      await dialog.getByRole('button', { name: 'Done' }).click();
+      await expect(dialog).toHaveCount(0);
+    });
+  });
+}
+
 test.describe('when the browser refuses to copy', () => {
   test.use({ hasTouch: true, viewport: { width: 320, height: 640 } });
 
