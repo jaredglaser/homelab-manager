@@ -81,6 +81,26 @@ describe('Slider', () => {
       expect(onValueChange).not.toHaveBeenCalled();
     });
 
+    it('keeps the value when a swipe up starts a little sideways', () => {
+      const { control, onValueChange } = pressSlider();
+      fireEvent.pointerMove(control, { ...press, clientX: 60, clientY: 7 });
+      const swiped = { ...press, clientX: 60, clientY: -90 };
+      fireEvent.pointerMove(control, swiped);
+      fireEvent.pointerUp(control, swiped);
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+
+    it('keeps the value when a second finger joins a swipe and leaves first', () => {
+      const { control, onValueChange } = pressSlider();
+      const second = { ...press, pointerId: 2, isPrimary: false, clientX: 90 };
+      fireEvent.pointerMove(control, { ...press, clientY: 40 });
+      fireEvent.pointerDown(control, second);
+      fireEvent.pointerUp(control, second);
+      fireEvent.pointerMove(control, { ...press, clientX: 80, clientY: 90 });
+      fireEvent.pointerUp(control, { ...press, clientX: 80, clientY: 90 });
+      expect(onValueChange).not.toHaveBeenCalled();
+    });
+
     it('stops following a finger that the browser takes for scrolling', () => {
       const { control, onValueChange } = pressSlider();
       const moved = { ...press, clientX: 60 };

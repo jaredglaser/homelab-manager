@@ -214,6 +214,23 @@ for (const name of ['Chart Window', 'Update Interval']) {
     expect(sent).toEqual([]);
   });
 
+  test(`a swipe in an arc over the ${name} slider scrolls the page and keeps the value`, async ({ page }) => {
+    const slider = await openSlider(page, name);
+    const value = await valueOf(slider);
+    for (const from of [slider, thumb(slider)]) {
+      await toMiddle(slider);
+      const before = await settingsScroll(page);
+      const { x, y } = await center(from);
+      const finger = await newFinger(page);
+      await finger.press(x, y);
+      await finger.moveBy(-4, 10);
+      await finger.moveBy(-200);
+      await finger.release();
+      await expect.poll(() => settingsScroll(page)).toBeGreaterThan(before);
+      expect(await valueOf(slider)).toBe(value);
+    }
+  });
+
   test(`a finger sets the ${name} slider by dragging sideways and by a tap`, async ({ page }) => {
     const sent = updateRequests(page);
     const slider = await openSlider(page, name);
@@ -239,7 +256,7 @@ test('a swipe over a switched-off slider scrolls the page', async ({ page }) => 
   await expect.poll(() => settingsScroll(page)).toBeLessThan(before);
 });
 
-test('a mouse and the arrow keys set a slider', async ({ page }) => {
+test('a mouse, Home and End set a slider', async ({ page }) => {
   const slider = await openSlider(page, 'Chart Window');
   const { x, y } = await center(slider);
   await page.mouse.move(x, y);

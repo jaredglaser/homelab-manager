@@ -19,14 +19,15 @@ interface SliderProps {
 
 /** What a finger on the slider is doing. Until that is clear, the value it points at is only remembered. */
 interface TouchGesture {
+  pointerId: number;
   kind: 'undecided' | 'drag' | 'scroll';
   x: number;
   y: number;
   pressedValue: number | null;
 }
 
-/** A finger that moves less than this is tapping. */
-const TAP_MOVE_PX = 8;
+/** A finger that moves less than this is tapping. A thumb that swipes up in an arc first moves about 10 px sideways. */
+const TAP_MOVE_PX = 16;
 
 function snapToMark(value: number, marks: number[]): number {
   let nearest = marks[0];
@@ -48,24 +49,28 @@ function Slider({ value, onValueChange, min, max, marks, disabled, className, ..
   };
 
   const handlePointerDown = (event: PointerEvent) => {
-    touch.current = event.pointerType === 'mouse' ? null : { kind: 'undecided', x: event.clientX, y: event.clientY, pressedValue: null };
+    const isSecondFinger = touch.current !== null && !event.isPrimary;
+    if (isSecondFinger) return;
+    const { pointerId, clientX: x, clientY: y } = event;
+    touch.current = event.pointerType === 'mouse' ? null : { pointerId, kind: 'undecided', x, y, pressedValue: null };
   };
 
   const handlePointerMove = (event: PointerEvent) => {
-    if (touch.current?.kind !== 'undecided') return;
+    if (touch.current?.pointerId !== event.pointerId || touch.current.kind !== 'undecided') return;
     const sideways = Math.abs(event.clientX - touch.current.x);
     const upOrDown = Math.abs(event.clientY - touch.current.y);
     if (Math.max(sideways, upOrDown) >= TAP_MOVE_PX) touch.current.kind = sideways > upOrDown ? 'drag' : 'scroll';
   };
 
-  const handlePointerUp = () => {
-    if (touch.current?.kind === 'undecided' && touch.current.pressedValue !== null) change(touch.current.pressedValue);
+  const handlePointerUp = (event: PointerEvent) => {
+    if (touch.current?.pointerId !== event.pointerId) return;
+    if (touch.current.kind === 'undecided' && touch.current.pressedValue !== null) change(touch.current.pressedValue);
     touch.current = null;
   };
 
   // The browser cancels the pointer when it starts to scroll. Base UI goes on following the finger after that.
-  const handlePointerCancel = () => {
-    if (touch.current) touch.current.kind = 'scroll';
+  const handlePointerCancel = (event: PointerEvent) => {
+    if (touch.current?.pointerId === event.pointerId) touch.current.kind = 'scroll';
   };
 
   return (
