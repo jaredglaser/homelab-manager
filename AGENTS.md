@@ -208,7 +208,7 @@ Unified table using TanStack Table v8 (headless) + CSS Grid rows. Key files: `Da
 
 **Expansion**: Two patterns: `getSubRows` for tree data sharing the same columns (ZFS hierarchy), `renderDetailPanel` for full-width custom content like nested DataTables (Docker hosts → containers, Proxmox hosts → guests). Detail panels always render inline within the DataTable row, never outside. Entire expandable rows are clickable (not just the name cell).
 
-**Mobile**: `ResizeObserver` on DataTable container detects <1024px (not media queries). Sticky toolbar shows metric group toggles (CPU/RAM, Disk I/O, Net I/O), one group at a time. A table whose normal columns would make it scroll sideways takes the narrow layout: narrower columns, no columns with `hiddenWhenNarrow`, and names that wrap. Style its cells with the `narrow-table:` variant (`src/App.css`).
+**Mobile**: `ResizeObserver` on DataTable container detects <1024px (not media queries). Sticky toolbar shows metric group toggles (CPU/RAM, Disk I/O, Net I/O), one group at a time. A table under 640px wide (`NARROW_TABLE_WIDTH`) takes the narrow layout: narrower columns, no columns with `hiddenWhenNarrow`, and names that wrap. Style its cells with the `narrow-table:` variant (`src/App.css`).
 
 **Scroll**: The table fills the remaining viewport height (`flex-1 min-h-0`), and its sticky header scrolls sideways with the rows. Only a virtualized table that scrolls itself reserves space for the scrollbar (`scrollbar-gutter: stable`).
 
