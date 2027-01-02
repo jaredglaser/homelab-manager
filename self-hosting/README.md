@@ -12,7 +12,7 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 
 <!-- x-release-please-start-version -->
 > [!IMPORTANT]
-> The guide on `main` also covers changes that are not released yet. To install the latest release, do step 1 of the Quick Start below, then continue with step 2 in [the guide of that release](https://github.com/jaredglaser/homelab-manager/blob/v0.4.1/self-hosting/README.md). If something there does not work, look it up here: [Setting up Pocket ID](#setting-up-pocket-id), [Reverse Proxy](#reverse-proxy) and [Troubleshooting](#troubleshooting) have fixes for that release too.
+> The guide on `main` also covers changes that are not released yet. To install the latest release, do step 1 of the Quick Start below, then continue with step 2 in [the guide of that release](https://github.com/jaredglaser/homelab-manager/blob/v0.4.2/self-hosting/README.md). If something there does not work, look it up here: [Setting up Pocket ID](#setting-up-pocket-id), [Reverse Proxy](#reverse-proxy) and [Troubleshooting](#troubleshooting) have fixes for that release too.
 <!-- x-release-please-end -->
 
 ## Prerequisites
@@ -26,7 +26,7 @@ A real-time monitoring dashboard for Docker containers, ZFS pools, and Proxmox V
 
 <!-- x-release-please-start-version -->
 ```bash
-curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.4.1/self-hosting/docker-compose.yml
+curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.4.2/self-hosting/docker-compose.yml
 ```
 <!-- x-release-please-end -->
 
