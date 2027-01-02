@@ -3,12 +3,14 @@
 Homelab Manager reads your pools over SSH, as a user that can't change anything. The machine needs OpenZFS 2.3 or 2.4, which is part of Proxmox VE 9. `zfs version` shows what it has. You need the admin role in Homelab Manager and root on the machine.
 
 1. In Homelab Manager, open **Hosts** and press **Add ZFS node**.
-2. Enter a name, the machine's address and its SSH port. **Worker address** is optional: with the address of the machine that Homelab Manager runs on, the app's key works only from there.
-3. The dialog shows a setup script. Open a root shell on the machine, such as **Shell** in Proxmox, paste the script and press Enter.
+2. Enter a name, the machine's address and its SSH port. **Worker address** is optional: with the address of the machine that Homelab Manager runs on, the app's key works only from there. Then press **Next**.
+3. The dialog now shows a setup script. Open a root shell on the machine, such as **Shell** in Proxmox, paste the script and press Enter.
 4. Back in the dialog, press **I ran it, connect**.
 5. Compare the fingerprint in the dialog with the last line that the script printed. If they are the same, press **Confirm**.
 
-The dialog lists the pools it found. Their stats are on the **ZFS** page after a few seconds.
+   <img src="../images/hosts/zfs-fingerprint.png" width="500" alt="The fingerprint of the machine in the last step of Add ZFS node">
+
+The dialog lists the pools it found. Press **Done**. After a few seconds, the pools are on the **ZFS** page.
 
 If the script stops, its message says what to fix. Then run it again.
 
@@ -48,7 +50,7 @@ Look at the notice on the machine's row on the **Hosts** page:
 
 ## Remove a ZFS machine
 
-Press **Remove** on its row. The app stops reading at once and keeps the stats it has collected.
+Press **Remove** (the red trash can) on its row. The app stops reading at once and keeps the stats it has collected.
 
 The dialog also shows commands that remove the app's user and files from the machine. Run them there as root. If you already closed the dialog, here they are again:
 

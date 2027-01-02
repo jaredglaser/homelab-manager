@@ -78,7 +78,7 @@ If you remove a stack from the file, Homelab Manager no longer manages it, but i
 4. Change `host` in `manifest.yaml`, commit and push.
 5. Reload the stack's page, check that it names the new host, and press **Deploy**.
 
-The Stacks page then lists the copy on the old host as **Untracked**, because its files are still there.
+The Stacks page then shows the copy on the old host as **Untracked** under **Stack Drift**, because its files are still there.
 
 ## If something goes wrong
 
