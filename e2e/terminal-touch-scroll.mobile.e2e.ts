@@ -1,5 +1,6 @@
-import type { CDPSession, Locator, Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { center, newFinger } from './finger';
 import { DOCKER_ENTITIES } from '@/lib/mock/entities';
 import { logsTopic } from '@/lib/mux/protocol';
 
@@ -63,35 +64,6 @@ async function lineNumberAtRest(row: Locator): Promise<number> {
     return last === before;
   }, { intervals: [100] }).toBe(true);
   return last;
-}
-
-class Finger {
-  constructor(private readonly cdp: CDPSession, private x = 0, private y = 0) {}
-
-  async press(x: number, y: number): Promise<void> {
-    [this.x, this.y] = [x, y];
-    await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-  }
-
-  async moveBy(distance: number): Promise<void> {
-    const STEPS = 12;
-    for (let step = 0; step < STEPS; step++) {
-      this.y += distance / STEPS;
-      await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: this.x, y: this.y }] });
-    }
-  }
-
-  async release(): Promise<void> {
-    await this.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  }
-}
-
-const newFinger = async (page: Page) => new Finger(await page.context().newCDPSession(page));
-
-async function center(target: Locator) {
-  const box = await target.boundingBox();
-  if (!box) throw new Error('the target is not on screen');
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
 test('a swipe scrolls a log that keeps getting lines', async ({ page }) => {

@@ -24,7 +24,7 @@ async function openHostsAs(page: Page, role: 'viewer' | 'operator' | 'admin') {
   return check;
 }
 
-// The button also carries the reason in a visually hidden description, so only the popup proves the tooltip opened.
+// The button also carries the reason in a hidden description, so only the popup proves the tooltip opened.
 const reasonTooltip = (page: Page) => page.locator('[data-slot="tooltip-content"]', { hasText: VIEWER_COPY });
 
 test('a viewer sees Check disabled, with the reason on hover and on keyboard focus, and a click sends nothing', async ({ page }) => {

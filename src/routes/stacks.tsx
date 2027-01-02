@@ -25,7 +25,7 @@ function StacksLayout() {
 
   return (
     <StackStatusContext value={{ statusMap, deployVersion }}>
-      <div className="flex-1 min-h-0 flex flex-col p-6 has-data-[slot=screen-page]:p-0">
+      <div className="flex-1 min-h-0 flex flex-col overflow-y-auto p-6 has-data-[slot=screen-page]:overflow-visible has-data-[slot=screen-page]:p-0">
         <Outlet />
       </div>
     </StackStatusContext>
