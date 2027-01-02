@@ -10,4 +10,4 @@ Please include:
 
 Only the [latest release](https://github.com/jaredglaser/homelab-manager/releases/latest) gets fixes.
 
-Homelab Manager is made for a home network, not for the internet. With `AUTH_DISABLED=true`, everyone who can reach the app can do everything in it. The setting is meant to work that way, so please don't report it.
+Homelab Manager is made for a home network, not for the internet. `AUTH_DISABLED=true` turns off sign-in, so anyone who can reach the app can control it. That is intended and not a security problem.
