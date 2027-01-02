@@ -4,14 +4,17 @@ Use test machines only. For each step, write down passed or failed and what you 
 
 You need:
 
-- a machine with Docker for the app, a second one for an agent, and an empty one for the fresh install
+- a machine with Docker for the app, which you can restart at any time
+- a second machine with Docker for an agent
+- an empty machine for the fresh install
 - a machine with ZFS and a test pool that mirrors two disks
 - a Proxmox VE machine
 - HTTPS and a sign-in provider, as in the [sign-in guide](../../../self-hosting/sign-in.md), with one admin, one operator and one viewer
+- a phone. If you have none, ask the maintainer to do the checks under [Phone](#phone).
 
 ## Before the release
 
-These checks run with the `main` images. The [image tags](../../../self-hosting/README.md#image-tags) section shows how to use them for the app and for an agent. Write down which commit they were built from.
+These checks run with the `main` images. Use `main` wherever the update guide names the new version: in `HLM_IMAGE_TAG`, in `AGENT_IMAGE` and in the address of a compose file. Write down which commit the images were built from.
 
 ### Update an existing install
 
@@ -19,13 +22,16 @@ Install the last published release. Set up sign-in, a Docker host, a ZFS node, a
 
 | Do | What you must see |
 |---|---|
-| Update the app with the [update guide](../../../self-hosting/updating/README.md), to `main`. Leave the agent on the old version. | Every command in the guide works. Users, hosts, stacks, secrets and history are still there. The stacks' containers kept running. |
+| Update the app with the [update guide](../../../self-hosting/updating/README.md). Leave the agent on the old version. | Every command in the guide works. Users, hosts, stacks, secrets and history are still there. The stacks' containers kept running. |
 | With the old agent, deploy a stack and open a log and a terminal. | All three work, or the app says that the agent must be updated. |
-| Do what the milestone's description tells users to do, and [update the agent](../../../self-hosting/README.md#image-tags) to `main`. | The Hosts page shows `main` for the agent, and live numbers come back. |
+| Press **Update agent** on the Hosts page. | The app confirms the update, and live numbers come back. |
+| Do what the milestone's description tells users to do, and the steps for the agent in the update guide. | The Hosts page shows `main` for the agent, and live numbers come back. |
 
 Use this install for all the checks below, except the fresh install.
 
 ### Fresh install
+
+In the Quick Start, put `main` in place of the version in the address of the compose file, and add `HLM_IMAGE_TAG=main` to `.env`.
 
 | Do | What you must see |
 |---|---|
@@ -45,7 +51,7 @@ Use this install for all the checks below, except the fresh install.
 
 | Do | What you must see |
 |---|---|
-| Remove the ZFS node, then press **Add ZFS node** and follow the dialog. | The node's pools are on the ZFS page, with live numbers. |
+| Remove the ZFS node. Skip the commands that the app shows for cleaning up the node. Then press **Add ZFS node** and follow the dialog. | The node's pools are on the ZFS page, with live numbers. |
 | Remove the Proxmox cluster, then press **Add cluster** and follow the dialog. | The cluster's machines are on the Proxmox page, with live numbers. |
 
 ### Stacks
@@ -56,11 +62,11 @@ Use this install for all the checks below, except the fresh install.
 | Change the compose file, press **Save & Commit**, then **Deploy**. | The container has the change. |
 | Roll back to the first deploy on the **Deploys** tab. | The container is as it was before the change. |
 | Stop and restart a container on the **Containers** tab. | Its state changes on the page without a reload. |
-| Turn on **Auto Deploy** in a stack's settings, clone the [git repository](../../../docs/git-stacks-repo.md), and push a change to that stack. | The push is accepted, and the stack deploys by itself. |
-| Push an image name that doesn't exist, then push the right one again. | The first deploy fails and names the image. The second one succeeds. |
+| Turn on **Auto Deploy** in a stack's settings, clone the [git repository](../../../docs/git-stacks-repo.md), and push a compose file that this stack never had before. | The push is accepted, and the stack deploys by itself. |
+| Push an image name that doesn't exist, then push another image that does. | The first deploy fails and names the image. The second one succeeds. |
 | On the host, edit `/opt/homelab-manager/stacks/<stack>/docker-compose.yml`. Then press **Refresh** on the Stacks page. | The app shows that the stack differs. **Redeploy repo version** puts it right. |
 | Press **Teardown**. | The containers are gone, and the stack is still in the list. |
-| Delete a stack with its containers. | Both are gone. |
+| Delete a stack with its containers. | The containers are gone, and the stack is no longer in the list. Its folder stays on the host, so **Stack Drift** can show it as untracked. |
 
 ### Image update
 
@@ -73,8 +79,18 @@ docker tag nginx:1.27-alpine nginx:alpine
 
 | Do | What you must see |
 |---|---|
-| Press **Check for updates** on the **Containers** tab. | The app says that an update is available. |
+| Open the **Containers** tab. If there is no notice yet, press **Check for updates**. | The app says that an update is available. |
 | Press **Update images**. | The container runs the new image, and the notice is gone. |
+
+### Containers
+
+Open the terminal of a container on the Docker page. Use the icons at the top of that window. Their names show when you point at them.
+
+| Do | What you must see |
+|---|---|
+| Press **Stop**, then cancel. Do the same with **Restart**. | The app asks first. The container and the terminal go on. |
+| Press **Stop** and confirm, then press **Start**. | The state changes on the page without a reload. **Start** doesn't ask. |
+| Press **Restart** and confirm. | The container runs again, with live numbers. |
 
 ### Logs and terminal
 
@@ -99,25 +115,33 @@ Keep the Docker page, a log and a stack page open, and don't reload them.
 | Do | What you must see |
 |---|---|
 | Restart `web`, `worker`, `postgres`, the agent and its `socket-proxy`, one at a time. | After each one, all three pages are live again within a minute. |
-| Restart `web` during a deploy that takes at least 30 seconds. | The stack page shows how the deploy ended. It doesn't stay in progress, and the next deploy works. |
+| Restart `web` during a deploy that takes at least 30 seconds. | The stack page doesn't stay in progress, the **Deploys** tab shows how the deploy ended, and the next deploy works. |
 | Restart the app's whole machine. | The app comes back by itself, with all its data. |
 
-### Phone size
+### Phone
 
-Use a phone, or the phone view in the browser's developer tools at 360 x 640 and then 640 x 360.
+Use Safari on an iPhone or Chrome on an Android phone. The phone view in a computer's browser doesn't show what the keyboard covers.
 
 | Do | What you must see |
 |---|---|
-| Open Docker, Stacks, one stack, ZFS, Proxmox, Hosts and Settings. | No page is wider than the screen, and nothing covers a button. |
+| Open Docker, Stacks, one stack, ZFS, Proxmox, Hosts and Settings, with the phone upright and then sideways. | No page is wider than the screen, and nothing covers a button. |
+| Open a container's row on the Docker page. | All its buttons are on the screen. |
 | Edit a compose file, save it and deploy. | You can read the file and reach every button. |
-| Open a log and a terminal, scroll them, and close them. | The text scrolls, and the close button is always in reach. |
+| Open a log and scroll it, then close it. | The text scrolls, and the close button is always in reach. |
+| Open a terminal, type a few commands and scroll, then close it. | The line you type stays above the keyboard, and the close button is always in reach. |
 
 ### Errors in the logs
 
 | Do | What you must see |
 |---|---|
-| Read the logs of `web`, `worker`, `postgres`, the agent and `socket-proxy`. | No errors, apart from the ones your own steps caused, such as the restarts and the wrong image name. |
+| Read the logs of `web`, `worker`, `postgres`, the agent and `socket-proxy`. | No errors, apart from the ones your own steps caused and the normal ones below. |
 | Open the browser's console, then deploy a stack and open a log and a terminal. | No errors. |
+
+These lines are normal:
+
+- On the first start of a new install, `web` logs lines with `failed, trying again`, and `postgres` logs errors about missing tables. Both stop once the worker has created the tables.
+- `socket-proxy` warns about `missing timeouts` at every start.
+- `socket-proxy` logs a few requests that were answered with 400, 403 or 404.
 
 ## After the release
 
@@ -126,6 +150,9 @@ These checks need the published images.
 | Do | What you must see |
 |---|---|
 | Open the [releases page](https://github.com/jaredglaser/homelab-manager/releases). | The new version, with what users must do. |
-| Install the release before it: open the guide at that version's tag on GitHub, and set `HLM_IMAGE_TAG` to that version. Then follow the newest update guide. | The app runs the new version, and everything you set up is still there. |
-| Press **Update agent** if the new version is a patch. Otherwise [set its new version](../../../self-hosting/README.md#image-tags) on the host. | The Hosts page shows the new version within a few minutes, and live numbers come back. |
+| Install the release before it, with the guide at that version's tag on GitHub. Set `HLM_IMAGE_TAG` to its full version, such as `0.4.0`. | The app opens, and you can sign in. |
+| Add a Docker host. Before you start the agent, change the end of `AGENT_IMAGE` in its `.env` to the same version. Then deploy a stack. | The Hosts page shows the old version for the agent, and the stack's container runs. |
+| Update the app with the newest update guide. | The app runs the new version, and everything you set up is still there. |
+| Press **Update agent** on the Hosts page. | The app confirms the new version, and live numbers come back. |
+| Do the steps for the agent in the update guide. | The Hosts page shows the new version and has no notice about it. |
 | Follow the Quick Start on an empty machine, and add a Docker host. | The app and the agent run the new version. |
