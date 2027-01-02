@@ -455,17 +455,42 @@ describe('callbackGetHandler', () => {
     expect(response.headers.get('Location')).toBe('/login?error=unexpected');
   });
 
-  it.each([
-    ['access_denied', 'access_denied'],
-    ['access_denied%0AForged%20line', 'an error code that is not in the standard'],
-  ])('logs only a standard error code from the link: %s', async (error, shown) => {
-    const response = await callbackGetHandler({
-      request: makeRouteRequest(`http://localhost/api/auth/callback?state=xyz&error=${error}&error_description=jane@site.test`),
+  describe('with an error from the provider', () => {
+    const httpRefusal = "Redirect URL is using an insecure protocol, http is only allowed for hosts with suffix 'localhost'.";
+    const denied = 'The sign-in was cancelled at the provider, or the provider does not allow this user (access_denied).';
+    const otherCause = "The sign-in provider refused the sign-in: server_error. The provider's own log may say why.";
+    const httpCause =
+      'The sign-in provider does not accept a callback address that starts with http:// (invalid_request). '
+      + 'Serve the app over https://, then use that address in OIDC_REDIRECT_URI and as the callback URL at the provider. '
+      + 'See "Callback URL with http://" in the self-hosting guide.';
+    const privateText =
+      'jane@site.test code=483920 state=xyz secret=my-secret eyJhbGciOiJSUzI1NiJ9.e30.sig\r\n[auth/callback] Forged line\u2028';
+
+    it.each([
+      ['names a refused http address', 'invalid_request', httpRefusal, httpCause],
+      ['quotes nothing around a cause it knows', 'invalid_request', `${privateText}${httpRefusal}${privateText.repeat(500)}`, httpCause],
+      ['says that a sign-in was cancelled or not allowed', 'access_denied', privateText, denied],
+      ['quotes nothing from a text it does not know', 'server_error', privateText, otherCause],
+      ['needs no text', 'server_error', undefined, otherCause],
+      [
+        'does not quote a code that is not in the standard',
+        privateText,
+        undefined,
+        "The sign-in provider refused the sign-in: an error code that is not in the standard. The provider's own log may say why.",
+      ],
+    ])('%s', async (_name, error, description, cause) => {
+      process.env.OIDC_REDIRECT_URI = 'http://homelab.example.com/api/auth/callback';
+      const query = new URLSearchParams({ state: 'xyz', error, ...(description !== undefined && { error_description: description }) });
+      const response = await callbackGetHandler({ request: makeRouteRequest(`http://localhost/api/auth/callback?${query}`) });
+      expect(response.headers.get('Location')).toBe('/login?error=unexpected');
+      expect(logged.mock.calls).toEqual([[`[auth/callback] Sign-in failed: ${cause}`]]);
     });
-    expect(response.headers.get('Location')).toBe('/login?error=unexpected');
-    expect(logged.mock.calls).toEqual([
-      [`[auth/callback] Sign-in failed: The callback link held no sign-in, only ${shown}`],
-    ]);
+
+    it('does not blame an https address for a link that claims http was refused', async () => {
+      const query = new URLSearchParams({ state: 'xyz', error: 'server_error', error_description: httpRefusal });
+      await callbackGetHandler({ request: makeRouteRequest(`http://localhost/api/auth/callback?${query}`) });
+      expect(logged.mock.calls).toEqual([[`[auth/callback] Sign-in failed: ${otherCause}`]]);
+    });
   });
 
   it('returns to the sign-in page when the OIDC settings do not load', async () => {
