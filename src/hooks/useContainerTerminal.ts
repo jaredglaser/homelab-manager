@@ -81,6 +81,12 @@ export function useContainerTerminal({
     wsRef.current = ws;
     ws.binaryType = 'arraybuffer';
 
+    const sendSize = () => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: terminal.cols, rows: terminal.rows }));
+      }
+    };
+
     ws.onopen = () => {
       setIsConnected(true);
       setError(null);
@@ -100,6 +106,9 @@ export function useContainerTerminal({
         const frame = zAgentExecShellFrame.safeParse(JSON.parse(String(event.data)));
         if (frame.success) {
           setResolvedShell(frame.data.name);
+          // The window may have changed its size since the address was built, and the agent drops a size
+          // that arrives before the shell runs.
+          sendSize();
         } else {
           console.warn('[useContainerTerminal] unknown control frame:', event.data);
         }
@@ -133,11 +142,7 @@ export function useContainerTerminal({
       if (ws.readyState === WebSocket.OPEN) ws.send(data);
     });
 
-    const resizeListener = terminal.onResize(({ cols: c, rows: r }) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols: c, rows: r }));
-      }
-    });
+    const resizeListener = terminal.onResize(sendSize);
 
     return () => {
       // Detach handlers before close: ws.close() schedules an async 'close'

@@ -1,5 +1,6 @@
-import { describe, it, expect, mock, afterAll, beforeEach, afterEach } from 'bun:test';
-import { renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, mock, spyOn, afterAll, beforeEach, afterEach } from 'bun:test';
+import { createElement } from 'react';
+import { render, renderHook, waitFor } from '@testing-library/react';
 
 interface MockTerminalInstance {
   options: Record<string, unknown>;
@@ -16,6 +17,7 @@ mock.module('@xterm/xterm', () => ({
       options: Record<string, unknown> = {};
       loadAddon = mock(() => {});
       open = mock(() => {});
+      buffer = { active: { viewportY: 0, baseY: 0, cursorY: 0 } };
       dispose = mock(() => {});
       constructor(opts: Record<string, unknown>) {
         this.options = opts ?? {};
@@ -81,6 +83,7 @@ describe('useXtermSetup: dynamic import failure', () => {
           options: Record<string, unknown> = {};
           loadAddon = mock(() => {});
           open = mock(() => {});
+          buffer = { active: { viewportY: 0, baseY: 0, cursorY: 0 } };
           dispose = mock(() => {});
           constructor(opts: Record<string, unknown>) {
             this.options = opts ?? {};
@@ -129,10 +132,46 @@ describe('useXtermSetup', () => {
     expect(mockObserve).not.toHaveBeenCalled();
   });
 
+  it('fits the terminal before it hands it on, without waiting for a frame', async () => {
+    const noFrames = spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 0);
+    mockTerminalInstances.length = 0;
+    mockFitFn.mockClear();
+    const fitsWhenHandedOn: number[] = [];
+    function Probe() {
+      const { containerRef, terminal } = useXtermSetup({});
+      if (terminal) fitsWhenHandedOn.push(mockFitFn.mock.calls.length);
+      return createElement('div', { ref: containerRef });
+    }
+    render(createElement(Probe));
+    await waitFor(() => expect(fitsWhenHandedOn.length).toBeGreaterThan(0));
+    noFrames.mockRestore();
+    expect(fitsWhenHandedOn[0]).toBe(1);
+  });
+
   it('passes provided options to Terminal constructor', async () => {
     mockTerminalInstances.length = 0;
     renderHook(() => useXtermSetup({ disableStdin: false, cursorBlink: true }));
     await waitFor(() => expect(mockTerminalInstances.length).toBeGreaterThan(0));
     expect(mockTerminalInstances[0]!.options).toMatchObject({ disableStdin: false, cursorBlink: true });
+  });
+
+  it.each([
+    ['a shell', false, 500],
+    ['a log', true, 12],
+  ])('gives %s its width when word wrap is turned off', async (_name, disableStdin, cols) => {
+    const { result } = renderHook(() => useXtermSetup({ disableStdin }));
+    await waitFor(() => expect(result.current.terminal).not.toBeNull());
+    const resize = mock(() => {});
+    Object.assign(result.current.terminal as object, {
+      cols: 80,
+      rows: 24,
+      resize,
+      onLineFeed: () => ({ dispose: () => {} }),
+      buffer: { active: { length: 1, getLine: () => ({ isWrapped: false, translateToString: () => '$ ' }) } },
+    });
+
+    result.current.setWordWrap(false);
+
+    expect(resize).toHaveBeenCalledWith(cols, 24);
   });
 });

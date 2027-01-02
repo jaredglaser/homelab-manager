@@ -6,8 +6,9 @@ import { getCssVar } from '@/lib/charts/css-vars';
 import { RESIZE_DEBOUNCE_MS } from '@/lib/constants/ui-timing';
 
 // xterm has no native wordWrap option — wrapping is controlled by cols width.
-// Used as the initial cols when the buffer is empty and as an upper bound.
-const NO_WRAP_COLS = 512;
+// Used as the initial cols when the buffer is empty, and as the least a terminal with a shell gets.
+// The server and the agent give a shell at most 500 columns.
+const NO_WRAP_COLS = 500;
 // Padding beyond the longest line so the cursor/last char isn't flush against the edge.
 const NO_WRAP_PADDING = 10;
 
@@ -27,8 +28,18 @@ function getBufferMaxWidth(term: TerminalType): number {
   return max;
 }
 
-function getNoWrapCols(term: TerminalType): number {
+/**
+ * A program in a shell lays out its output for the width it is told. That width never shrinks to the text on the screen,
+ * or `ls` and `vim` would use only a narrow part of the window.
+ */
+function getNoWrapCols(term: TerminalType, hasShell: boolean): number {
   const contentWidth = getBufferMaxWidth(term);
+  if (hasShell) {
+    const cols = Math.max(term.cols, NO_WRAP_COLS);
+    // vim and less use the alternate buffer and wrap long lines themselves, which says nothing about the width they need.
+    if (term.buffer.active.type === 'alternate') return cols;
+    return contentWidth > cols ? contentWidth + NO_WRAP_PADDING : cols;
+  }
   return contentWidth > 0 ? contentWidth + NO_WRAP_PADDING : NO_WRAP_COLS;
 }
 
@@ -40,7 +51,7 @@ function getLineStart({ buffer }: TerminalType, row: number): number {
   return start;
 }
 
-export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean): void {
+export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: boolean, hasShell: boolean): void {
   const { viewportY, baseY, cursorY } = term.buffer.active;
   const { cols } = term;
   const cursorRow = baseY + cursorY;
@@ -53,7 +64,7 @@ export function fitKeepingPlace(term: TerminalType, fitAddon: Fitter, wordWrap: 
     fitAddon.fit();
   } else {
     const rows = fitAddon.proposeDimensions()?.rows;
-    if (rows) term.resize(getNoWrapCols(term), rows);
+    if (rows) term.resize(getNoWrapCols(term, hasShell), rows);
   }
   // xterm rewraps a line when the width changes, except the one with the cursor, and only its first row keeps its text.
   const rewrapped = term.cols !== cols && !holdsCursor;
@@ -74,7 +85,8 @@ interface UseXtermSetupResult {
   error: Error | null;
   /**
    * Toggle word wrap. When disabled, cols is sized to the widest line in the
-   * buffer (expanding dynamically as new lines arrive). The parent container
+   * buffer (expanding dynamically as new lines arrive), and with a shell it is
+   * never less than `NO_WRAP_COLS`. The parent container
    * must set `overflow-x: auto; overflow-y: hidden` to provide horizontal
    * scroll (xterm has no native horizontal scroll widget). When enabled,
    * FitAddon refits to the container width. Safe to call before the terminal
@@ -92,6 +104,7 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
   const terminalRef = useRef<TerminalType | null>(null);
   const fitAddonRef = useRef<Fitter | null>(null);
   const wordWrapEnabledRef = useRef(true);
+  const hasShellRef = useRef(!options.disableStdin);
   const fitErrorLoggedRef = useRef(false);
   // Disposable for the onLineFeed listener used to expand cols in no-wrap mode.
   const lineFeedDisposableRef = useRef<{ dispose(): void } | null>(null);
@@ -101,7 +114,7 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
     const fitAddon = fitAddonRef.current;
     if (!term || !fitAddon) return;
     try {
-      fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current);
+      fitKeepingPlace(term, fitAddon, wordWrapEnabledRef.current, hasShellRef.current);
     } catch (err) {
       if (!fitErrorLoggedRef.current) console.error('[useXtermSetup] fit() failed:', err);
       fitErrorLoggedRef.current = true;
@@ -148,11 +161,9 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
 
         if (containerRef.current) term.open(containerRef.current);
 
-        if (containerRef.current) {
-          requestAnimationFrame(fitNow);
-        }
-
         terminalRef.current = term;
+        // Before anyone gets the terminal, because a shell starts with the size it has then.
+        if (containerRef.current) fitNow();
         setTerminal(term);
       } catch (err) {
         console.error('Failed to initialize terminal:', err);
@@ -219,7 +230,7 @@ export function useXtermSetup(options: ITerminalOptions): UseXtermSetupResult {
       lineFeedDisposableRef.current = null;
       try { fitAddonRef.current?.fit(); } catch { /* ignore if not yet visible */ }
     } else {
-      term.resize(getNoWrapCols(term), term.rows);
+      term.resize(getNoWrapCols(term, hasShellRef.current), term.rows);
       // Expand cols as new lines arrive so long lines don't wrap in no-wrap mode.
       lineFeedDisposableRef.current?.dispose();
       lineFeedDisposableRef.current = term.onLineFeed(() => {
