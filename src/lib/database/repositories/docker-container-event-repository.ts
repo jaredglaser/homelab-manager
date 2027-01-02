@@ -110,7 +110,7 @@ function rowToEventRow(row: ContainerEventQueryRow): DockerContainerEventRow {
 }
 
 export class DockerContainerEventRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly snapshotPool: Pool = pool) {}
 
   /** Append one event row. Returns the inserted row. */
   async insert(event: NewContainerEvent): Promise<DockerContainerEventRow> {
@@ -146,7 +146,7 @@ export class DockerContainerEventRepository {
 
   /** Latest event per (host, container_id) across all hosts. Used for init snapshots. */
   async getCurrentSnapshot(): Promise<DockerContainerEventRow[]> {
-    const { rows } = await this.pool.query<ContainerEventQueryRow>(
+    const { rows } = await this.snapshotPool.query<ContainerEventQueryRow>(
       `SELECT DISTINCT ON (host, container_id)
          at, host, container_id, event_type, state, name, image, image_digest, labels, ports, mounts,
          compose_project, service_key, started_at, finished_at, exit_code

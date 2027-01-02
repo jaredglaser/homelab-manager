@@ -68,7 +68,7 @@ function harness(transport: FakeZfsTransport, node = NODE, insertTakesMs = 0, in
         },
       },
       insertRows: async (rows) => {
-        if (insertFails()) throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
+        if (insertFails()) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
         samples.push(rows);
         insertedAt.push(ticker.clock);
         ticker.clock += insertTakesMs;
@@ -159,8 +159,8 @@ describe('ZfsNodeCollector', () => {
       await waitForCondition(() => h.samples.length >= 1);
       h.controller.abort();
       await run;
-      expect(errors.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples failed, skipping them until the database answers:', 'connect ECONNREFUSED 127.0.0.1:5432']]);
-      expect(infos.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] writing samples works again']]);
+      expect(errors.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] The database does not answer, so new data is lost until it is back: connect ECONNREFUSED 127.0.0.1:5432']]);
+      expect(infos.mock.calls).toEqual([['[ZfsNodeCollector(pve1)] The database answers again']]);
     } finally {
       errors.mockRestore();
       infos.mockRestore();
@@ -355,6 +355,7 @@ describe('ZfsNodeCollector', () => {
     const successesWhileHung = h.successes.length;
     const samplesWhileHung = h.samples.length;
     await h.steps(3);
+    await waitForCondition(() => h.ratedWhileFailed.at(-1)?.getTime() === h.samples.at(-1)?.[0].time.getTime());
 
     expect(session.statusCalls).toBe(1);
     expect(session.closed).toBe(false);

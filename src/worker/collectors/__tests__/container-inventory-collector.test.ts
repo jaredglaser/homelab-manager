@@ -1,11 +1,14 @@
+import { once } from 'node:events';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { ContainerInventoryCollector } from '../container-inventory-collector';
 import type { DockerContainerEventRepository, NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
+import type { EntityMetadataRepository } from '@/lib/database/repositories/entity-metadata-repository';
 import type { ManagedHostInfo } from '../container-inventory-collector';
 import type { DockerContainerEventRow } from '@/lib/database/repositories/docker-container-event-repository';
 import { fixedStream, type StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
 import { NOT_FROM_REGISTRY } from '@homelab-manager/agent/types/protocol';
 import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
+import { waitForCondition } from '@/lib/test/wait-for-condition';
 
 /**
  * Stream connector whose generator never completes on its own; it only ends
@@ -157,6 +160,51 @@ describe('ContainerInventoryCollector: state-change dedup', () => {
     expect(inserted[0].eventType === 'upsert' && inserted[0].exitCode).toBe(0);
   });
 
+  // A quick restart ends in the same state as before, so only the start time tells it apart.
+  it.each(['upsert', 'init'] as const)('records a restart that an %s frame reports only through a new start time, once', async (op) => {
+    const before = '2026-04-16T10:00:00.123456789Z';
+    const after = '2026-04-16T10:05:00.5Z';
+    const { repo, inserted } = createMockRepo([makeRow({ startedAt: new Date(before) })]);
+    const frame = (startedAt: string) => {
+      const container = makeContainer({ startedAt });
+      return op === 'init' ? { op, containers: [container] } : { op, container };
+    };
+
+    const streams = [[frame(before), frame(after)], [frame(after)]];
+    const connect: StreamConnector = (options) => fixedStream(streams.shift() ?? [])(options);
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, connect);
+    await collector['collect']();
+    await waitForCondition(() => inserted.length > 0);
+    await collector['collect']();
+
+    expect(inserted).toMatchObject([{ eventType: 'upsert', state: 'running', startedAt: new Date(after) }]);
+  });
+
+  it('does not connect to the agent before it could read what is recorded, so a container removed meanwhile is recorded as gone', async () => {
+    const { repo, inserted } = createMockRepo([makeRow({ containerId: 'gone' })]);
+    const rows = await repo.getCurrentSnapshot();
+    let reads = 0;
+    repo.getCurrentSnapshot = () => ++reads < 3
+      ? Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))
+      : Promise.resolve(rows);
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const infoSpy = spyOn(console, 'info').mockImplementation(() => {});
+    const connect = mock(neverEndingStream([{ op: 'init', containers: [] }]));
+
+    const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, connect);
+    const run = collector.run();
+    await waitForCondition(() => inserted.length > 0);
+    abortController.abort();
+    await run;
+
+    expect(reads).toBe(3);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(inserted).toMatchObject([{ eventType: 'destroy', containerId: 'gone' }]);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    errorSpy.mockRestore();
+    infoSpy.mockRestore();
+  });
+
   it('destroy event writes one destroy row regardless of prior state', async () => {
     const snapshot = [makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })];
     const { repo, inserted } = createMockRepo(snapshot);
@@ -248,7 +296,8 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     const collector = new ContainerInventoryCollector(HOST, async () => 'tok', repo, abortController, streamConnector, metaRepo as any);
     await (collector as any).collect();
 
-    expect(batches).toHaveLength(1);
+    await waitForCondition(() => batches.length === 1);
+
     expect(batches[0]).toEqual([
       { entity: 'homeserver/abc123', key: 'name', value: 'plex' },
       { entity: 'homeserver/abc123', key: 'image', value: 'plexinc/pms-docker:latest' },
@@ -290,7 +339,8 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
     failNextBatch();
     await (collector as any).collect();
 
-    expect(batches).toHaveLength(1);
+    await waitForCondition(() => batches.length === 1);
+
     expect(repo.insert as unknown as { mock: { calls: unknown[] } }).toHaveProperty('mock.calls');
     expect((repo.insert as unknown as { mock: { calls: unknown[] } }).mock.calls).toHaveLength(2);
   });
@@ -327,6 +377,21 @@ describe('ContainerInventoryCollector: entity_metadata registration', () => {
       { entity: 'homeserver/abc123', key: 'service_key', value: 'plex' },
     ]);
     expect(inserted).toHaveLength(0);
+  });
+
+  it('ends the cycle when the database is away during a registration, so the next one tries again', async () => {
+    const { repo } = createMockRepo([makeRow({ containerId: 'abc123', state: 'running', eventType: 'upsert' })]);
+    const upsert = mock(() => Promise.reject(Object.assign(new Error('away'), { code: 'ECONNREFUSED' })));
+    const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    const collector = new ContainerInventoryCollector(
+      HOST, async () => 'tok', repo, abortController,
+      fixedStream([{ op: 'init', containers: [makeContainer(), makeContainer({ id: 'def456' })] }]),
+      { upsertEntityMetadataBatch: upsert } as unknown as EntityMetadataRepository,
+    );
+
+    expect(String(await collector['collect']().catch((err: unknown) => err))).toContain('away');
+    expect(upsert).toHaveBeenCalledTimes(1);
+    errorSpy.mockRestore();
   });
 
   it('init registers cache-hit containers that have no metadata yet', async () => {
@@ -875,9 +940,9 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     expect(flapTimers.length).toBeGreaterThanOrEqual(2);
     const firstTimer = flapTimers[0];
 
+    const aborted = once(cycleAbort.signal, 'abort');
     timers.fire(firstTimer);
-    await Promise.resolve();
-    await Promise.resolve();
+    await aborted;
 
     const reconnectLog = errorSpy.mock.calls.find((args) =>
       args.some((a) => typeof a === 'string' && a.includes('triggering reconnect to resync'))
@@ -964,7 +1029,7 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     const repo = {
       insert: mock(async (event: NewContainerEvent) => {
         insertCallCount++;
-        if (insertCallCount === 1) throw new Error('Connection terminated unexpectedly');
+        if (insertCallCount === 1) throw new Error('value too long');
         inserted.push(event);
         abortController.abort(new DOMException('Shutdown', 'AbortError'));
         return makeRow({ containerId: event.containerId });
@@ -1106,9 +1171,9 @@ describe('ContainerInventoryCollector: DB-write failure triggers reconnect', () 
     const destroyTimer = timers.scheduled[timers.scheduled.length - 1];
     expect(destroyTimer).toBeDefined();
 
+    const aborted = once(cycleAbort.signal, 'abort');
     timers.fire(destroyTimer);
-    await Promise.resolve();
-    await Promise.resolve();
+    await aborted;
 
     const reconnectLog = errorSpy.mock.calls.find((args) =>
       args.some((a) => typeof a === 'string' && a.includes('DB destroy-write failed') && a.includes('triggering reconnect'))

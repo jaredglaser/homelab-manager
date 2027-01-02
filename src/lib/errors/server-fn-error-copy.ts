@@ -22,6 +22,8 @@ export const STACKS_ACTION_REFUSED_MESSAGE =
 export const STACKS_REPOSITORY_MISSING_MESSAGE =
   'The stacks repository is not in its folder. Check that its storage is mounted, then restart the web container.';
 
+export const STACKS_DATABASE_AWAY_MESSAGE = 'Could not load the stacks because the database does not answer. Trying again.';
+
 export const UNNAMED_VALUE_REJECTED_MESSAGE = 'One of the values was not accepted. Check what you entered and try again.';
 
 const REFUSED_COMMIT = {

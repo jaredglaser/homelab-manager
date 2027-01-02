@@ -1,5 +1,5 @@
 import { describe, it, expect, mock, spyOn } from 'bun:test';
-import { connectPooledListener } from '@/lib/database/pg-listener';
+import { connectPooledListener, type ListenerHandlers } from '@/lib/database/pg-listener';
 import { AgentInventoryBroadcastService } from '../agent-inventory-broadcast-service';
 import type { AgentInventorySnapshot } from '@/lib/hosts/agent-inventory';
 import { fakeListenerConnection } from '@/lib/test/fake-listener-connection';
@@ -36,7 +36,7 @@ describe('AgentInventoryBroadcastService', () => {
   it('sends the current snapshot to each subscriber when it subscribes', async () => {
     const fake = fakeListenerConnection();
     const service = new AgentInventoryBroadcastService({
-      connect: () => Promise.resolve(fake.connection),
+      connect: fake.connect,
       loadSnapshot: () => Promise.resolve(snapshot(1)),
     });
 
@@ -57,7 +57,7 @@ describe('AgentInventoryBroadcastService', () => {
       const fake = fakeListenerConnection();
       let version = 1;
       const service = new AgentInventoryBroadcastService({
-        connect: () => Promise.resolve(fake.connection),
+        connect: fake.connect,
         loadSnapshot: () => Promise.resolve(snapshot(version++)),
       });
 
@@ -81,7 +81,7 @@ describe('AgentInventoryBroadcastService', () => {
   it('sends nothing to a subscriber after it unsubscribes', async () => {
     const fake = fakeListenerConnection();
     const service = new AgentInventoryBroadcastService({
-      connect: () => Promise.resolve(fake.connection),
+      connect: fake.connect,
       loadSnapshot: () => Promise.resolve(snapshot(1)),
     });
 
@@ -103,10 +103,10 @@ describe('AgentInventoryBroadcastService', () => {
   it('reloads after it listens again, so a host change committed while disconnected still arrives', async () => {
     const first = fakeListenerConnection();
     const second = fakeListenerConnection();
-    const connections = [first.connection, second.connection];
+    const connections = [first, second];
     let stored = 1;
     const service = new AgentInventoryBroadcastService({
-      connect: () => Promise.resolve(connections.shift()!),
+      connect: (handlers) => connections.shift()!.connect(handlers),
       loadSnapshot: () => Promise.resolve(snapshot(stored)),
     });
 
@@ -146,7 +146,7 @@ describe('agentInventoryBroadcastService', () => {
     const pool = { connect: mock(() => Promise.resolve(client)) };
     const repoPools: unknown[] = [];
     void mock.module('@/lib/clients/database-client', () => ({
-      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: () => connectPooledListener(pool as never) }) },
+      databaseConnectionManager: { getClient: () => Promise.resolve({ getPool: () => pool, listen: (handlers: ListenerHandlers) => connectPooledListener(pool as never, handlers) }) },
     }));
     void mock.module('@/lib/database/repositories/host-repository', () => ({
       HOSTS_NOTIFY_CHANNEL: 'managed_hosts_change',

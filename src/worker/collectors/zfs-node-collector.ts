@@ -1,3 +1,4 @@
+import { isDatabaseAway } from '@/lib/database/database-away';
 import type { NewZFSStat } from '@/lib/database/repositories/stats-repository';
 import { zfsNodeSshTarget, type ZfsNodeConnection } from '@/lib/database/repositories/zfs-node-repository';
 import type { ZfsNodeFailure } from '@/lib/zfs/node-state';
@@ -58,8 +59,8 @@ export class ZfsNodeCollector extends BaseCollector {
   private readonly loggedRunEnds = new Set<string>();
   /** The notice this session has recorded while its samples are not whole, so it is written once. */
   private recordedDegraded: ZfsNodeFailure | null = null;
-  /** During a database outage every sample fails, so only the first failure and the recovery are logged. */
-  private insertFailing = false;
+  /** The database answers but refuses the samples. Logged once, because every sample would fail the same way. */
+  private insertRefused = false;
 
   constructor(
     private readonly node: Target,
@@ -80,8 +81,9 @@ export class ZfsNodeCollector extends BaseCollector {
 
   private async recordFailure(state: ZfsNodeFailure, fingerprint: string | null = null): Promise<void> {
     try {
-      await this.deps.states.recordFailure(this.node.id, state, fingerprint);
+      await this.useDatabase(() => this.deps.states.recordFailure(this.node.id, state, fingerprint));
     } catch (err) {
+      if (isDatabaseAway(err)) return;
       console.error(`[${this.name}] recording state ${state} failed:`, err instanceof Error ? err.message : err);
     }
   }
@@ -89,9 +91,10 @@ export class ZfsNodeCollector extends BaseCollector {
   /** The sample's own time, and only for a sample with rates, so the ZFS page holds exactly the sample the notice's "from <time>" names. */
   private async recordSuccess(ratedAt: Date | null, hung: boolean): Promise<void> {
     try {
-      if (!hung) await this.deps.states.recordSuccess(this.node.id, ratedAt);
-      else if (ratedAt) await this.deps.states.recordRatedSample(this.node.id, ratedAt);
+      if (!hung) await this.useDatabase(() => this.deps.states.recordSuccess(this.node.id, ratedAt));
+      else if (ratedAt) await this.useDatabase(() => this.deps.states.recordRatedSample(this.node.id, ratedAt));
     } catch (err) {
+      if (isDatabaseAway(err)) return;
       console.error(`[${this.name}] recording success failed:`, err instanceof Error ? err.message : err);
     }
   }
@@ -299,14 +302,15 @@ export class ZfsNodeCollector extends BaseCollector {
     const time = new Date(this.now());
     const rows = buildZfsSampleRows({ host: this.node.name, time, lines, layout, tracker });
     try {
-      await this.deps.insertRows(rows);
+      await this.useDatabase(() => this.deps.insertRows(rows));
     } catch (err) {
-      if (!this.insertFailing) console.error(`[${this.name}] writing samples failed, skipping them until the database answers:`, err instanceof Error ? err.message : err);
-      this.insertFailing = true;
+      if (!isDatabaseAway(err) && !this.insertRefused) {
+        this.insertRefused = true;
+        console.error(`[${this.name}] writing samples failed, skipping them until it works again:`, err instanceof Error ? err.message : err);
+      }
       return;
     }
-    if (this.insertFailing) console.info(`[${this.name}] writing samples works again`);
-    this.insertFailing = false;
+    this.insertRefused = false;
     if (this.now() - sessionStartedAt >= ZFS_HEALTHY_SESSION_MS) this.resetBackoff();
     const ratedAt = rows.some(hasRates) ? time : null;
     if (!hung) {

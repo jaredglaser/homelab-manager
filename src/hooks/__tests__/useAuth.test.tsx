@@ -5,6 +5,7 @@ import '@/lib/test/testing-library';
 import { mockModule } from '@/lib/test/mock-module';
 import { clearSession } from '@/lib/test/session';
 import { queryClient } from '@/lib/query-client';
+import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { SYNTHETIC_ADMIN, type AuthUser } from '@/lib/auth/types';
 import type * as AuthFunctions from '@/data/auth.functions';
 import type * as Router from '@tanstack/react-router';
@@ -224,6 +225,32 @@ describe('useAuth shared session', () => {
       });
       expect(mockGetSession).toHaveBeenCalledTimes(1);
       await waitFor(() => expect(result.current.status).toBe('signed-in'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('stays on the page while the database is away, and signs in by itself once it is back', async () => {
+    jest.useFakeTimers();
+    try {
+      sessionResult = () => Promise.reject(new TaggedServerError('database_away', 'away'));
+      const { result } = renderHook(() => ({ session: useSession({ page: true }), auth: useAuth() }));
+      for (let tries = 1; tries <= 5; tries++) {
+        await act(async () => {
+          jest.advanceTimersByTime(5_100);
+          await Promise.allSettled([mockGetSession.mock.results.at(-1)?.value]);
+        });
+      }
+      expect(result.current.session.status).toBe('database-away');
+      expect(mockGetSession.mock.calls.length).toBeGreaterThanOrEqual(4);
+
+      sessionResult = () => Promise.resolve(viewer);
+      await act(async () => {
+        jest.advanceTimersByTime(5_100);
+        await Promise.allSettled([mockGetSession.mock.results.at(-1)?.value]);
+      });
+      await waitFor(() => expect(result.current.session.status).toBe('signed-in'));
+      expect(mockNavigate).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }

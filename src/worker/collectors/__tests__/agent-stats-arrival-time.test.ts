@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
+import { fakePool } from '@/lib/test/fake-pool';
 import type { StreamConnector } from '@/lib/test/agent-sse-stream-fixtures';
 import { AgentStatsCollector } from '../agent-stats-collector';
 
@@ -17,11 +18,9 @@ class OneCycleCollector extends AgentStatsCollector {
 async function storedTimes(clockOffsetMs: number): Promise<number[]> {
   const stored: Date[] = [];
   const db = {
-    getPool: () => ({
-      query: (sql: string, params: Date[][]) => {
-        if (sql.includes('INSERT INTO docker_stats')) stored.push(...params[0]);
-        return Promise.resolve({ rows: [], rowCount: 0 });
-      },
+    getPool: () => fakePool((sql, params) => {
+      if (sql.includes('INSERT INTO docker_stats')) stored.push(...(params as Date[][])[0]);
+      return Promise.resolve({ rows: [], rowCount: 0 });
     }),
   } as unknown as DatabaseClient;
   const stream = async function* () {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, jest, mock, spyOn } from 'bun:test';
 import { z } from 'zod';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { mockModule } from '@/lib/test/mock-module';
@@ -1096,4 +1096,49 @@ describe('useTimeSeriesStream error composition', () => {
       console.error = origError;
     }
   });
+});
+
+it('useTimeSeriesStream tries a failed preload again until it works, also when no new row arrives', async () => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  jest.useFakeTimers();
+  try {
+    const preloadFn = mock(() => (preloadFn.mock.calls.length < 3 ? Promise.reject<TestRow[]>(new Error('DB down')) : Promise.resolve<TestRow[]>([])));
+    const { result } = renderHook(() => useTimeSeriesStream({ channel: testChannel, preloadFn, ...defaultOpts }));
+    await act(async () => { await Promise.allSettled([preloadFn.mock.results[0].value]); });
+    expect(result.current.error?.message).toBe('DB down');
+
+    for (const loads of [2, 3]) {
+      await act(async () => {
+        jest.advanceTimersByTime(5_100);
+        await Promise.allSettled([preloadFn.mock.results[loads - 1].value]);
+      });
+    }
+    expect(result.current.error).toBeNull();
+
+    act(() => { jest.advanceTimersByTime(20_000); });
+    expect(preloadFn).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+    errorSpy.mockRestore();
+  }
+});
+
+it('useTimeSeriesStream waits for a retry that is still running, but not for one that never gets an answer', async () => {
+  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+  jest.useFakeTimers();
+  try {
+    const preloadFn = mock(() => (preloadFn.mock.calls.length < 2 ? Promise.reject<TestRow[]>(new Error('DB down')) : new Promise<TestRow[]>(() => {})));
+    renderHook(() => useTimeSeriesStream({ channel: testChannel, preloadFn, ...defaultOpts }));
+    await act(async () => { await Promise.allSettled([preloadFn.mock.results[0].value]); });
+
+    act(() => { jest.advanceTimersByTime(5_100); });
+    expect(preloadFn).toHaveBeenCalledTimes(2);
+    act(() => { jest.advanceTimersByTime(5_000); });
+    expect(preloadFn).toHaveBeenCalledTimes(2);
+    act(() => { jest.advanceTimersByTime(5_000); });
+    expect(preloadFn).toHaveBeenCalledTimes(3);
+  } finally {
+    jest.useRealTimers();
+    errorSpy.mockRestore();
+  }
 });
