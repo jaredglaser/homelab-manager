@@ -6,6 +6,7 @@
 
 import type { StackSummary, StackDetail, StackDeployRecord, SyncStatus } from '@/types/stacks';
 import type { DeployAction, DeployRecord, DeployRequest, DeployStatus } from '@/lib/deploy/types';
+import type { CancelState } from '@/lib/deploy/running-deploys';
 import type { StackEntry } from '@/lib/git/manifest';
 import { parseEnvNames, parseVariables } from '@/lib/stacks/parse-variables';
 
@@ -14,6 +15,7 @@ import { parseEnvNames, parseVariables } from '@/lib/stacks/parse-variables';
  * - No deploy history → 'unknown'
  * - Latest deploy failed → 'failed'
  * - Latest successful/no_change deploy SHA matches HEAD → 'in_sync'
+ * - Latest deploy was cancelled → 'pending'
  * - Latest successful/no_change deploy SHA differs from HEAD → 'pending'
  */
 export function computeSyncStatus(
@@ -23,7 +25,7 @@ export function computeSyncStatus(
   if (!latestDeploy) return 'unknown';
   if (latestDeploy.status === 'failed') return 'failed';
   if (latestDeploy.status === 'in_progress') return 'in_progress';
-  if (latestDeploy.status === 'pending') return 'pending';
+  if (latestDeploy.status === 'pending' || latestDeploy.status === 'cancelled') return 'pending';
   const isDeployed = latestDeploy.status === 'succeeded' || latestDeploy.status === 'no_change';
   if (isDeployed && latestDeploy.commitSha === currentHeadSha) return 'in_sync';
   if (isDeployed) return 'pending';
@@ -61,7 +63,7 @@ export function manifestEntryToDetail(name: string, entry: StackEntry, composeCo
 }
 
 /** Convert internal DeployRecord (Date) to API-facing StackDeployRecord (string). */
-export function toStackDeployRecord(record: DeployRecord): StackDeployRecord {
+export function toStackDeployRecord(record: DeployRecord, cancelState?: CancelState): StackDeployRecord {
   return {
     id: record.id,
     stack: record.stack,
@@ -74,6 +76,7 @@ export function toStackDeployRecord(record: DeployRecord): StackDeployRecord {
     forceRecreate: record.forceRecreate,
     logs: record.logs,
     createdAt: record.createdAt.toISOString(),
+    ...(cancelState ? { cancelState } : {}),
   };
 }
 

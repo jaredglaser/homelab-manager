@@ -4,10 +4,12 @@ import type {
   ComposeLineFrame,
   ComposePhase,
   ComposeResultFrame,
+  CancelBlock,
 } from '../types/protocol';
 import { ProgressSink, type ComposeProgress } from './compose-progress';
 import { LineSplitter } from './line-splitter';
-import { RunProgress } from './run-progress';
+import { RunCancel } from './run-cancel';
+import { RunProgress, type ComposeService } from './run-progress';
 import { throttle } from './throttle';
 
 export type SpawnFn = typeof Bun.spawn;
@@ -267,6 +269,8 @@ export class SseSink implements OutputSink {
 export interface ComposeFlowIO {
   /** Set on a streamed run, so a log line from the flow can name it. */
   readonly runId?: string;
+  /** The flow says here when the run can be cancelled. A cancel ends the process of `run`, and `runQuiet` still works after it. */
+  readonly cancel: RunCancel;
   phase(phase: ComposePhase, timeoutMs?: number): void;
   log(line: string, stream?: OutputStreamName): void;
   /** Runs a process and puts its output in the log. Compose's JSON progress goes to `progress` instead, when that is given. */
@@ -275,11 +279,15 @@ export interface ComposeFlowIO {
   runQuiet(spec: ProcessSpec, timeoutMs: number): Promise<SpawnResult>;
   /** Takes the parsed output of `docker compose config`, so that the page can name what has not started yet. */
   expect(config: unknown): void;
+  /** The service of a container, as far as the output given to `expect` names it. */
+  serviceOf(container: string): ComposeService | undefined;
+  servicesBehindRunOnce(): string[];
 }
 
 export type ComposeFlowOutcome =
   | { kind: 'finished'; phase: ComposePhase; result: ProcessOutcome; timeoutMs?: number }
-  | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown };
+  | { kind: 'spawn_failed'; phase: ComposePhase; error: unknown }
+  | { kind: 'cancelled'; waitedFor?: string };
 
 export type ComposeFlow = (io: ComposeFlowIO) => Promise<ComposeFlowOutcome>;
 
@@ -292,6 +300,7 @@ function logTo(sink: OutputSink): ComposeFlowIO['log'] {
 export function createBufferedIO(spawn: SpawnFn, context?: string): { io: ComposeFlowIO; output: Pick<BufferedSink, 'text'> } {
   const sink = new BufferedSink();
   const io: ComposeFlowIO = {
+    cancel: new RunCancel(),
     phase: noop,
     log: logTo(sink),
     run: async (spec, timeoutMs, progress) => {
@@ -301,6 +310,8 @@ export function createBufferedIO(spawn: SpawnFn, context?: string): { io: Compos
     },
     runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, undefined, context),
     expect: noop,
+    serviceOf: () => undefined,
+    servicesBehindRunOnce: () => [],
   };
   return { io, output: sink };
 }
@@ -321,6 +332,9 @@ export class ComposeRun {
   private resultFrame: ComposeResultFrame | undefined;
   private readonly listeners = new Set<Listener>();
   private readonly recentLines: ComposeLineFrame[] = [];
+  private readonly cancel = new RunCancel((state) => {
+    this.notify({ event: 'cancel', data: { seq: ++this.seq, state } });
+  });
   private readonly sink = new SseSink((stream, text, truncated) => this.emitLine(stream, text, truncated));
   private readonly emitProgress = throttle(() => {
     if (!this.resultFrame) this.notify({ event: 'progress', data: { seq: ++this.seq, ...this.progress.snapshot() } });
@@ -345,6 +359,10 @@ export class ComposeRun {
     return this.recentLines;
   }
 
+  requestCancel(): 'cancelling' | CancelBlock {
+    return this.cancel.request();
+  }
+
   /** Delivers frames emitted from now on. Unsubscribing never touches the process. */
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -360,6 +378,7 @@ export class ComposeRun {
   private async execute(flow: ComposeFlow, spawn: SpawnFn): Promise<void> {
     const io: ComposeFlowIO = {
       runId: this.runId,
+      cancel: this.cancel,
       phase: (phase, timeoutMs) => this.emitPhase(phase, timeoutMs),
       log: logTo(this.sink),
       run: (spec, timeoutMs, progress) => {
@@ -367,10 +386,13 @@ export class ComposeRun {
           progress.watcher = this.progress;
           this.progress.newTry();
         }
-        return runProcess(spawn, spec, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where());
+        const signal = spec.signal ? AbortSignal.any([spec.signal, this.cancel.signal]) : this.cancel.signal;
+        return runProcess(spawn, { ...spec, signal }, timeoutMs, progress ? new ProgressSink(this.sink, progress) : this.sink, this.limits, this.where());
       },
       runQuiet: (spec, timeoutMs) => runBuffered(spawn, spec, timeoutMs, this.limits, this.where()),
       expect: (config) => this.progress.expect(config),
+      serviceOf: (container) => this.progress.serviceOf(container),
+      servicesBehindRunOnce: () => this.progress.servicesBehindRunOnce(),
     };
 
     let outcome: ComposeFlowOutcome | undefined;
@@ -432,6 +454,9 @@ export class ComposeRun {
       }
       if (outcome.kind === 'spawn_failed') {
         return this.spawnFailure(outcome.phase, outcome.error);
+      }
+      if (outcome.kind === 'cancelled') {
+        return { status: 'cancelled' as const, exitCode: null, timedOut: false, ...(outcome.waitedFor ? { waitedFor: outcome.waitedFor } : {}) };
       }
       const { result, phase, timeoutMs } = outcome;
       const detail = result.readError ? { detail: result.readError.slice(0, MAX_DETAIL_CHARS) } : {};

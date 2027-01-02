@@ -13,6 +13,7 @@ import type { ImageChangelog, ImageRelease, ImageUpdateSummary } from '@/types/i
 import type { ManualCheckResult } from '@/lib/image-updates/manual-check';
 import { constraintFromTag, normalizeVersion } from '@/lib/image-updates/version';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
+import { cancelledDeployMessage } from '@/lib/errors/agent-messages';
 import { failedDeployReason } from '@/lib/stacks/deploy-outcome-toast';
 import { generateStackStatusEntry } from '@/lib/mock/generators/stacks';
 import { stackStatusUpdates } from '@/lib/mock/live-updates';
@@ -408,11 +409,34 @@ export async function rejectDeploy(opts: {
   return { deployId: opts.data.deployId };
 }
 
+declare global {
+  /** E2e hook: records that are listed before the sample ones, such as a running deploy. */
+  var __mockDeploys: StackDeployRecord[] | undefined;
+}
+
+function mockDeploys(): StackDeployRecord[] {
+  return [...(globalThis.__mockDeploys ?? []), ...MOCK_DEPLOY_HISTORY];
+}
+
+export function cancelDeploy(opts: {
+  data: { deployId: number };
+}): Promise<{ deployId: number }> {
+  const { deployId } = opts.data;
+  const record = mockDeploys().find((deploy) => deploy.id === deployId);
+  if (record) {
+    if (record.status === 'in_progress') record.logs = cancelledDeployMessage();
+    record.status = 'cancelled';
+    delete record.cancelState;
+    stackStatusUpdates.emit({ type: 'deploy_changed', stack: record.stack, host: record.host });
+  }
+  return Promise.resolve({ deployId });
+}
+
 export async function getDeployHistory(opts: {
   data: { stackName: string; limit?: number };
 }): Promise<StackDeployRecord[]> {
   const limit = opts.data.limit ?? 20;
-  return MOCK_DEPLOY_HISTORY
+  return mockDeploys()
     .filter((d) => d.stack === opts.data.stackName)
     .slice(0, limit);
 }

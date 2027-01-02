@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import type { ComposeProgress } from '../compose-progress';
 import type { ComposeFlowIO, ProcessOutcome, ProcessSpec } from '../compose-run';
+import { RunCancel } from '../run-cancel';
 import { downloadImages, MAX_HIDDEN_MS, STANDSTILL_MS } from '../image-download';
 
 const PULL: ProcessSpec = { cmd: ['docker', 'compose', 'pull'] };
@@ -34,9 +35,12 @@ function start() {
   const log: string[] = [];
   const unused = () => { throw new Error('not used by a download'); };
   const io: ComposeFlowIO = {
+    cancel: new RunCancel(),
     phase: unused,
     runQuiet: unused,
     expect: unused,
+    serviceOf: unused,
+    servicesBehindRunOnce: unused,
     log: (line, stream = 'stdout') => { log.push(`${stream}: ${line}`); },
     run: (spec, timeoutMs, progress) => {
       expect(timeoutMs).toBeUndefined();

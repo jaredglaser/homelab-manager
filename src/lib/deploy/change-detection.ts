@@ -16,8 +16,8 @@ export interface ChangeDetectionResult {
 }
 
 /**
- * Compare compose content and env content against the last successful deploy.
- * First deploy (null previousDeploy) always returns changed: true.
+ * Compare compose content and env content against the deploy that is on the host.
+ * Without one (null previousDeploy) always returns changed: true.
  */
 export function detectChanges(
   composeContent: string,
