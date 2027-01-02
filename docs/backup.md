@@ -95,7 +95,7 @@ If you restored or replaced the repository, or if it is gone for good, tell the 
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DELETE FROM stacks_repository;"'
    ```
 
-2. Open the Stacks page. If the folder is empty, the app creates a new repository there. Containers that still run are listed as **Untracked**, and you can adopt them.
+2. Open the Stacks page. If the folder is empty, the app creates a new repository there. Stacks that still run on your hosts are shown as **Untracked** under **Stack Drift**. Press **Adopt into repo** to manage them again.
 
 ### Use your own git clone
 

@@ -25,7 +25,9 @@ A stack is a Compose file that Homelab Manager keeps and runs on one of your Doc
 4. If the file uses variables, such as `${DB_PASSWORD}`, open the **Secrets** tab, enter their values and press **Save changes**. They are stored encrypted and never go into git.
 5. Press **Deploy**.
 
-The page shows how the deploy is going. To stop it, press **Cancel** on the **Deploys** tab. The result stays on that tab, with the output of Docker Compose.
+The **Deploys** tab shows how the deploy is going, and **Cancel** there stops it. The result stays on that tab, with the output of Docker Compose.
+
+![The Deploys tab while the images are downloading](images/stacks/deploy-running.png)
 
 A relative path in the Compose file starts in the stack's folder on the host. `./data` is `/opt/homelab-manager/stacks/<stack-name>/data`.
 
@@ -33,7 +35,7 @@ A relative path in the Compose file starts in the stack's folder on the host. `.
 
 Edit the Compose file, press **Save & Commit**, then **Deploy**. Docker replaces only the containers whose settings changed.
 
-To go back, open the **Deploys** tab and press **Rollback** on an earlier deploy.
+To go back to an earlier Compose file, open the **Deploys** tab and press **Rollback** on an earlier deploy. The data in your volumes doesn't change.
 
 ## Update its images
 
@@ -51,24 +53,35 @@ Homelab Manager checks images from docker.io, ghcr.io, quay.io, gcr.io, registry
 
 ## Use a stack that already runs on the host
 
-If its folder is in `/opt/homelab-manager/stacks` on the host, the Stacks page lists it as **Untracked**. Press **Adopt into repo** to manage it here, or **Tear down on host** to stop it.
+If its folder is in `/opt/homelab-manager/stacks` on the host, the Stacks page shows it as **Untracked** in a box named **Stack Drift**.
 
-If its folder is somewhere else, create the stack here and keep its volumes:
+<img src="images/stacks/untracked.png" width="400" alt="The Stack Drift box with the untracked stack pihole and its two buttons">
 
-1. On the host, find out its name. It is in the first column of this list:
+Press **Adopt into repo** to manage it here. Its containers keep running, and it goes on using the `.env` file in its folder. To manage those values here instead, enter all of them on the **Secrets** tab, and delete the file on the host before you deploy.
+
+**Tear down on host** stops the stack and removes its containers instead.
+
+If its folder is somewhere else, move the stack and keep its data:
+
+1. On the host, list your stacks. Note the stack's name, and the folder of its Compose file under **CONFIG FILES**.
 
    ```bash
-   docker compose ls
+   docker compose ls -a
    ```
 
-2. In Homelab Manager, [create a stack](#create-and-deploy-a-stack) with exactly this name and the same Compose file, but don't deploy it yet. Replace relative paths such as `./data` with the full path of the folder, and enter the values from its `.env` on the **Secrets** tab.
-3. On the host, stop the old containers. Run this in the old folder:
+2. In Homelab Manager, [create a stack](#create-and-deploy-a-stack) with exactly this name and the same Compose file. Don't deploy it yet.
+3. In the Compose file, replace every relative path with the full path to the old folder. For example, `./data` becomes `/home/me/nextcloud/data`. Otherwise the app starts with an empty folder.
+4. If the Compose file has `env_file:`, remove it, and list its variables under `environment:`, such as `DB_PASSWORD: ${DB_PASSWORD}`.
+5. Press **Save & Commit**, and enter the values from the old `.env` on the **Secrets** tab.
+6. On the host, stop the old containers. Run this in the old folder, and don't add `-v`, which deletes the volumes:
 
    ```bash
    docker compose down
    ```
 
-4. In Homelab Manager, press **Deploy**. The stack uses its old volumes again, because its name is the same.
+7. In Homelab Manager, press **Deploy**.
+
+If an app starts empty, press **Teardown**, and compare the stack's name and the paths with the old ones. Your data is still in the old volumes and folders.
 
 ## Images that need a build
 

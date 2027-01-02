@@ -4,7 +4,7 @@ One self-hosted app for your Docker hosts, ZFS pools and Proxmox cluster. See ev
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/docker-dark.png">
-  <img src="docs/images/readme/docker-light.png" alt="The Docker page with the containers of two hosts. One container is open and shows its chart and its details.">
+  <img src="docs/images/readme/docker-light.png" alt="The Docker page. The container jellyfin is open and shows its chart, its details and its newest log lines.">
 </picture>
 
 **[Try the live demo](https://jaredglaser.github.io/homelab-manager/)** · **[Install it](docs/install.md)**

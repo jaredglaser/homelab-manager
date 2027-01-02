@@ -7,7 +7,7 @@ Homelab Manager reaches Docker through a small agent, which runs in a container 
 3. On the host, create a folder for the agent, such as `hlm-agent`. In it, save the file from the dialog as `docker-compose.yml`. Then press **Next** in the dialog.
 
    <img src="../images/hosts/docker-compose-file.png" width="500" alt="The second step of Add Docker host, with the compose file and a button that copies it">
-4. Save the second file in the same folder, as `.env`, and start the agent there:
+4. The dialog now shows a second file. Save it in the same folder as `.env`, then start the agent there:
 
    ```bash
    docker compose up -d
@@ -59,7 +59,10 @@ The agent makes its own certificate, and Homelab Manager accepts only that one. 
    docker restart hlm-agent
    ```
 
-2. On the **Hosts** page, press **Rotate TLS** (the shield) on the host's row, then **Enroll over plain HTTP**. If the row has a **Finish setup** button instead, press that, go to the last step and press **Verify connection**.
+2. On the **Hosts** page, press **Rotate TLS** (the shield) on the host's row, then **Enroll over plain HTTP**.
+
+   If the row has a **Finish setup** button instead, press that, go to the last step and press **Verify connection**.
+
 3. Wait until the row shows the result, usually less than a minute.
 4. Press the key icon on the row and compare the fingerprint of the certificate with the one in the agent's log. This command shows the log on the host:
 
