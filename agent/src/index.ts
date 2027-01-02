@@ -9,13 +9,13 @@ import { handleStackDeploy, handleStackUpdate, handleStackTeardown, handleStackC
 import { handleContainerEvents } from './routes/containers-events';
 import { handleContainerStart, handleContainerStop, handleContainerRestart } from './routes/containers';
 import { createAgentImageResolver, resolveRunningAgentDigest } from './lib/agent-image';
+import { moveTagToUpdatedImage } from './lib/updated-image-tag';
 import { handleExecSocket, handleExecMessage } from './routes/exec';
 import { handleAgentUpdate } from './routes/agent-update';
 import { handleTlsChallenge, handleTlsEnroll, HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT, isFileReadable, resolveTlsStartup } from './lib/tls-enroll';
 import { createFetchHandler, type ExecWebSocketData } from './lib/request-handler';
 import { certificateFingerprint } from './lib/cert-fingerprint';
 import { scheduleSelfRestart } from './lib/self-restart';
-import { moveTagToUpdatedImage } from './lib/updated-image-tag';
 
 const PORT = Number(agentEnv.AGENT_PORT);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
