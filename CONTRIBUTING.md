@@ -42,7 +42,7 @@ To work on anything other than the interface, follow the [development guide](doc
 4. Open the pull request with a [title that names the kind of change](#titles).
 5. In the description, add pictures from before and after if the change is visible. If you used AI, say what for.
 
-The maintainer reviews every pull request and decides what gets merged. Merged work is published under the [Apache License 2.0](LICENSE).
+I review every pull request and decide what gets merged. Merged work is published under the [Apache License 2.0](LICENSE).
 
 ### Titles
 

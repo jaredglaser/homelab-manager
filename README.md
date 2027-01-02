@@ -52,7 +52,7 @@ If something doesn't work, look at [Troubleshooting](self-hosting/README.md#trou
 
 ## How it's developed
 
-This project is written with AI tools. The maintainer decides what gets built, reviews every change and approves each merge, with the closest look at critical code and at the text users see. Changes are built to acceptance criteria written beforehand, and they must pass the automated tests and a second AI review and be tried out in the running app. The rare change without criteria gets a full review by the maintainer.
+I build this project with AI tools. I decide what gets built, review every change and approve each merge, with the closest look at critical code and at the text users see. Changes are built to acceptance criteria written beforehand, and they must pass the automated tests and a second AI review and be tried out in the running app. The rare change without criteria gets a full review from me.
 
 ## License
 
