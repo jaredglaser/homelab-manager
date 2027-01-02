@@ -35,5 +35,5 @@ After you remove the cluster, the app keeps the stats it has collected.
 | The page says | Do this |
 |---|---|
 | "Proxmox isn't set up" | Add the cluster as described above. |
-| "Can't read the saved token secret" | The worker has another `MASTER_KEY` than the web server. Give both the same key in the compose file and run `docker compose up -d`. |
-| The worker can't reach Proxmox | Test the network [from the worker's container](../troubleshooting.md#the-app-cant-reach-a-machine). **Test connection** runs in another container, so it can work although the worker has no connection. |
+| "Can't read the saved token secret" | The worker and the web server have different `MASTER_KEY` values. Give both the same key in the compose file and run `docker compose up -d`. |
+| The worker can't reach Proxmox | Test the network [from the worker's container](../troubleshooting.md#the-app-cant-reach-a-machine). **Test connection** runs in another container, so it can succeed even when the worker has no connection. |

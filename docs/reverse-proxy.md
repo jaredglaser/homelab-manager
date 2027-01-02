@@ -6,7 +6,7 @@ Your proxy must do these things:
 
 - **Pass WebSockets through.** All live data uses one. Without it the pages load, but show no data.
 - **Pass the Host header through.** Caddy, Traefik and Nginx Proxy Manager do this by default.
-- **Serve the app over HTTPS.** Only then does the browser send the sign-in cookie over encrypted connections alone.
+- **Serve the app over HTTPS.** Without it, your sign-in cookie crosses the network unencrypted.
 - **Set `X-Forwarded-For`.** The app saves this address with each sign-in, so you can see where it came from.
 
 In Nginx Proxy Manager, turn on **Websockets Support** for the host.

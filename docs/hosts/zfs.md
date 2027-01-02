@@ -31,7 +31,7 @@ If you entered a **Worker address** in the dialog, the key works only from that 
 
 ## The app says that the host key changed
 
-The machine now identifies itself with another key than the one you confirmed, so the app stops reading from it.
+The machine now identifies itself with a different key from the one you confirmed, so the app stops reading from it.
 
 If you reinstalled the machine, press **Setup script** on its row and run the script again. Then press **Confirm new key** and compare the fingerprint with the script's last line.
 

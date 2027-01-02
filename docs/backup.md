@@ -80,7 +80,7 @@ If you have no backup of the database, install the app again and restore only th
 
 ## Start over
 
-The Stacks page says "The stacks repository is not in its folder" when the folder is empty or holds another repository than before. Until you fix this, the app changes no stack.
+The Stacks page says "The stacks repository is not in its folder" when the folder is empty or holds a different repository than before. Until you fix this, the app changes no stack.
 
 Most often, a disk or a network share isn't mounted. Mount it, run `docker compose restart web` and press **Check again**.
 

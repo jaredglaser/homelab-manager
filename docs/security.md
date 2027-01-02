@@ -1,6 +1,6 @@
 # Security
 
-Homelab Manager is made for a home network. Don't expose it to the internet, also not through a proxy with a password. To reach it from outside, use a VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com).
+Homelab Manager is made for a home network. Don't expose it to the internet, even behind a proxy with a password. To reach it from outside, use a VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com).
 
 Found a security problem? [Report it privately](../SECURITY.md).
 
