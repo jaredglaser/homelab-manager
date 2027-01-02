@@ -3,6 +3,23 @@ import { inspectWithTimeout, parseImageTag } from './agent-image';
 import { deriveHealthWaitParams } from './self-update';
 
 const FIRST_START_MS = 60_000;
+const FIRST_INSPECT_ATTEMPTS = 40;
+const POLL_MS = 3000;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** After a reboot Docker ignores `depends_on`, so the agent can start before the socket proxy answers. */
+async function inspectOnceDockerAnswers(docker: Dockerode, containerName: string): Promise<Dockerode.ContainerInspectInfo> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await inspectWithTimeout(docker, containerName);
+    } catch (error) {
+      if (attempt === FIRST_INSPECT_ATTEMPTS) throw error;
+      await pause(POLL_MS);
+    }
+  }
+}
 
 /** An update creates the container from a digest. Compose creates it from the tag in `.env`. */
 function wasJustCreatedByUpdate(info: Dockerode.ContainerInspectInfo): boolean {
@@ -22,7 +39,7 @@ async function waitUntilHealthy(
       .catch(() => undefined);
     if (status === 'healthy') return true;
     if (status === 'unhealthy') return false;
-    await new Promise((resolve) => setTimeout(resolve, wait.intervalMs));
+    await pause(wait.intervalMs);
   }
   return false;
 }
@@ -42,9 +59,16 @@ export async function moveTagToUpdatedImage(
   const tag = parseImageTag(reference);
   if (!tag) return;
 
+  let info: Dockerode.ContainerInspectInfo;
   try {
-    const info = await inspectWithTimeout(docker, containerName);
-    if (!wasJustCreatedByUpdate(info)) return;
+    info = await inspectOnceDockerAnswers(docker, containerName);
+  } catch (error) {
+    console.error(`Could not check whether an update created the container ${containerName}: ${messageOf(error)}`);
+    return;
+  }
+  if (!wasJustCreatedByUpdate(info)) return;
+
+  try {
     // An unhealthy agent is replaced by the old one, which needs the tag where it was.
     if (!(await waitUntilHealthy(docker, containerName, deriveHealthWaitParams(info.Config.Healthcheck)))) {
       throw new Error('this agent did not become healthy');
@@ -54,7 +78,7 @@ export async function moveTagToUpdatedImage(
     console.info(`${reference} now points at the updated agent on this host`);
   } catch (error) {
     console.error(
-      `Could not point ${reference} at the updated agent: ${error instanceof Error ? error.message : String(error)}. Docker Compose can start the old agent again. To prevent that, run "docker compose pull" in the agent's directory.`,
+      `Could not point ${reference} at the updated agent: ${messageOf(error)}. Docker Compose can start the old agent again. To prevent that, make sure AGENT_IMAGE in the agent's .env names the new version, then run "docker compose pull" there.`,
     );
   }
 }

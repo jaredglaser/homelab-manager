@@ -12,15 +12,17 @@ interface Setup {
   startedAt?: string;
   health?: string[];
   tagError?: Error;
+  failedInspects?: number;
 }
 
-function agentOnDocker({ createdFrom = BY_DIGEST, startedAt = '2027-01-02T05:00:01.5Z', health = ['healthy'], tagError }: Setup = {}) {
+function agentOnDocker({ createdFrom = BY_DIGEST, startedAt = '2027-01-02T05:00:01.5Z', health = ['healthy'], tagError, failedInspects = 0 }: Setup = {}) {
   const statuses = [...health];
+  let inspects = 0;
   const tagImage = mock<(target: { repo: string; tag: string }) => Promise<void>>(() => (tagError ? Promise.reject(tagError) : Promise.resolve()));
   const getImage = mock<(id: string) => { tag: typeof tagImage }>(() => ({ tag: tagImage }));
   const docker = {
     getContainer: () => ({
-      inspect: () => Promise.resolve({
+      inspect: () => ++inspects <= failedInspects ? Promise.reject(new Error('getaddrinfo ENOTFOUND socket-proxy')) : Promise.resolve({
         Image: IMAGE_ID,
         Created: CREATED,
         Config: { Image: createdFrom },
@@ -87,6 +89,33 @@ describe('moveTagToUpdatedImage', () => {
 
     expect(tagImage).not.toHaveBeenCalled();
     expect(String(errorSpy.mock.calls[0]?.[0])).toContain('did not become healthy');
+  });
+
+  test('moves the tag when the socket proxy answers only later', async () => {
+    const { docker, tagImage } = agentOnDocker({ failedInspects: 5 });
+
+    await moveTagToUpdatedImage(docker, 'hlm-agent', `${REPO}:0.4`);
+
+    expect(tagImage).toHaveBeenCalledTimes(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test('logs nothing on an ordinary start before the socket proxy', async () => {
+    const { docker, tagImage } = agentOnDocker({ createdFrom: `${REPO}:0.4`, failedInspects: 5 });
+
+    await moveTagToUpdatedImage(docker, 'hlm-agent', `${REPO}:0.4`);
+
+    expect(tagImage).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  test('does not claim there was an update when Docker never answers', async () => {
+    const { docker } = agentOnDocker({ failedInspects: Infinity });
+
+    await moveTagToUpdatedImage(docker, 'hlm-agent', `${REPO}:0.4`);
+
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(String(errorSpy.mock.calls[0]?.[0])).toStartWith('Could not check whether an update created the container');
   });
 
   test('logs why the tag could not be moved and does not throw', async () => {
