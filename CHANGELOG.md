@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.2](https://github.com/jaredglaser/homelab-manager/compare/v0.4.1...v0.4.2) (2027-01-02)
+
+
+### Features
+
+* **deploy:** cancel a running deploy or a waiting push ([#863](https://github.com/jaredglaser/homelab-manager/issues/863)) ([3c4f0ea](https://github.com/jaredglaser/homelab-manager/commit/3c4f0ea73fb2e37ac36039a80b8b12a0858d48c1))
+* **deploy:** show what a running deploy is doing ([#862](https://github.com/jaredglaser/homelab-manager/issues/862)) ([c654d28](https://github.com/jaredglaser/homelab-manager/commit/c654d286705cbee4680d28e883c950fc71e4667a))
+
+
+### Bug Fixes
+
+* **deploy:** deploy every pushed stack after a restart ([#866](https://github.com/jaredglaser/homelab-manager/issues/866)) ([8c9f46b](https://github.com/jaredglaser/homelab-manager/commit/8c9f46b120ec58bda27c34f4c1f4f226f547e328))
+* **deploy:** let long deploys and image updates finish ([#836](https://github.com/jaredglaser/homelab-manager/issues/836)) ([b5d2b95](https://github.com/jaredglaser/homelab-manager/commit/b5d2b956291cff2bba1d8b3659df7ff9df962d01))
+* **stacks:** name newer versions that an image tag does not move to ([#822](https://github.com/jaredglaser/homelab-manager/issues/822)) ([fcbe80e](https://github.com/jaredglaser/homelab-manager/commit/fcbe80ee16a230ca429428ba5af299991008499c))
+* **worker:** recover live data by itself after a database outage ([#828](https://github.com/jaredglaser/homelab-manager/issues/828)) ([04c02c3](https://github.com/jaredglaser/homelab-manager/commit/04c02c38e70dd10b3f986ffb04f16777720f2d9f))
+
 ## [0.4.1](https://github.com/jaredglaser/homelab-manager/compare/v0.4.0...v0.4.1) (2027-01-01)
 
 
