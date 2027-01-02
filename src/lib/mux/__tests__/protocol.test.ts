@@ -4,6 +4,8 @@ import {
   INVENTORY_TOPIC,
   MAX_SUB_BATCH,
   isValidTopic,
+  deployProgressTopic,
+  parseDeployProgressTopic,
   logsTopic,
   lookupTopicSpec,
   parseCommandFrame,
@@ -59,6 +61,7 @@ describe('lookupTopicSpec', () => {
     expect(lookupTopicSpec(INVENTORY_TOPIC)).toEqual({ class: 'control' });
     expect(lookupTopicSpec(IMAGE_UPDATES_TOPIC)).toEqual({ class: 'control' });
     expect(lookupTopicSpec('logs:server1/abc123')).toEqual({ class: 'bulk' });
+    expect(lookupTopicSpec(deployProgressTopic(12))).toEqual({ class: 'control' });
   });
 
   it('returns null for unregistered topics', () => {
@@ -119,5 +122,15 @@ describe('parseCommandFrame', () => {
   it('rejects oversized batches', () => {
     const topics = Array.from({ length: MAX_SUB_BATCH + 1 }, () => INVENTORY_TOPIC);
     expect(parseCommandFrame({ type: 'sub', ref: 0, topics })).toBeNull();
+  });
+});
+
+describe('deploy progress topics', () => {
+  it('carry the id of one deploy, and nothing else is accepted', () => {
+    expect(parseDeployProgressTopic(deployProgressTopic(12))).toBe(12);
+    for (const topic of ['deploy-progress:', 'deploy-progress:0', 'deploy-progress:-1', 'deploy-progress:1.5', 'deploy-progress:12345678901', 'deploys:1']) {
+      expect(parseDeployProgressTopic(topic)).toBeNull();
+      expect(isValidTopic(topic)).toBe(false);
+    }
   });
 });

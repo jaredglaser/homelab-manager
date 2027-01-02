@@ -72,6 +72,7 @@ export const manualImageUpdateCheckSchema = z.object({
   stack: stackNameField,
   host: z.string().min(1),
   image: z.string().min(1).optional(),
+  beforeUpdate: z.boolean().optional(),
 });
 
 export const controlStackSchema = z.discriminatedUnion('scope', [

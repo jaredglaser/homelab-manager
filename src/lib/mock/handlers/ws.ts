@@ -15,7 +15,7 @@ import { generateProxmoxSnapshot } from '@/lib/mock/generators/proxmox';
 import { DOCKER_ENTITIES, PROXMOX_HOST } from '@/lib/mock/entities';
 import type { ProxmoxCollectorStateView } from '@/types/proxmox';
 import { PING_INTERVAL_MS } from '@/lib/mux/keepalive';
-import { parseStatsTopic, type StatsTopicSource } from '@/lib/mux/protocol';
+import { parseDeployProgressTopic, parseStatsTopic, type StatsTopicSource } from '@/lib/mux/protocol';
 import { readOverride } from '@/lib/mock/handlers/server-functions';
 import type { AgentInventoryEntry } from '@/lib/hosts/agent-inventory';
 
@@ -191,6 +191,8 @@ export function createConnectionHandler({ client }: { client: MuxMockClient }): 
       topicCleanups.set(topic, () => clearInterval(feedTimer));
       return;
     }
+    // A mock deploy ends at once, so only a test sends progress, through `__mockMux`.
+    if (parseDeployProgressTopic(topic) !== null) return;
     if (!topic.startsWith('logs:')) {
       client.send(eventFrame(topic, 'error', { message: `Unsupported topic: ${topic}`, gone: true }));
       return;

@@ -20,6 +20,7 @@ export async function checkAndPersistImage(
   prior: ImageUpdateCheckRow | null,
   repo: ImageUpdateCheckRepository,
   now: Date,
+  beforeUpdate = false,
 ): Promise<ImageCheckOutcome> {
   let summary: ImageUpdateSummary;
   let etag: string | null = null;
@@ -31,8 +32,21 @@ export async function checkAndPersistImage(
       group.imageDigest,
       prior?.etag ?? null,
       prior?.manifestDigest ?? null,
+      beforeUpdate,
     );
     summary = result.summary;
+    // The versions that the last full check found still exist, so a check that stopped early keeps them. A list that is
+    // too long for the full check never gets a better answer, so its versions are cleared instead of growing old.
+    if (prior !== null && (result.versionsUnknown === 'broke-off' || (beforeUpdate && result.versionsUnknown))) {
+      const updateAvailable = summary.updateAvailable ?? prior.updateAvailable;
+      summary = {
+        ...summary,
+        updateAvailable,
+        // When the tag has moved since, the stored version is the one that already runs.
+        latestMatchingTag: updateAvailable === prior.updateAvailable ? prior.latestMatchingTag : null,
+        latestOverallTag: prior.latestOverallTag,
+      };
+    }
     etag = result.etag;
     digest = result.digest;
   } catch (err) {
@@ -73,6 +87,8 @@ export async function checkAndPersistImage(
     });
   }
   const changed = prior !== null
-    && (prior.updateAvailable !== summary.updateAvailable || prior.latestMatchingTag !== summary.latestMatchingTag);
+    && (prior.updateAvailable !== summary.updateAvailable
+      || prior.latestMatchingTag !== summary.latestMatchingTag
+      || prior.latestOverallTag !== summary.latestOverallTag);
   return { summary, changed };
 }

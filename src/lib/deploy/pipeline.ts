@@ -3,6 +3,7 @@ import type { AgentEnvFileCheck } from '@homelab-manager/agent/types';
 import { DeployRecordMissingError, type DeployRepository, type InsertDeployParams, type QueuedDeploy } from '@/lib/database/repositories/deploy-repository';
 import type { HostRepository, ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { DeployRecord, DeployRequest, DeployStatus, SecretResolver } from '@/lib/deploy/types';
+import { liveDeploys } from '@/lib/deploy/live-deploys';
 import { boundComposeLogs } from '@/lib/deploy/bounded-log-buffer';
 import { computeHash, detectChanges } from '@/lib/deploy/change-detection';
 import { retry } from '@/lib/utils/backoff';
@@ -534,11 +535,14 @@ export class DeployPipeline {
     deployId: number,
   ): Promise<PipelineResult> {
     let result;
+    const live = liveDeploys.start(deployId);
+    const onEvent = live.onEvent.bind(live);
     try {
       const signer = await this.tokenResolver(host);
       if (!(await this.hostAnswers(host))) throw new Error(hostNotAnsweringMessage(host.name));
       const agent = await this.agentClientFactory(host.agentUrl, signer, host.name);
 
+      live.askAgent();
       switch (request.action) {
         case 'deploy':
           result = await agent.deploy({
@@ -547,17 +551,17 @@ export class DeployPipeline {
             ...(await this.prepareEnv(request, env, deployId)),
             action: 'deploy',
             forceRecreate: request.forceRecreate,
-          });
+          }, onEvent);
           break;
         case 'teardown':
-          result = await agent.teardown(request.stack);
+          result = await agent.teardown(request.stack, onEvent);
           break;
         case 'update':
           result = await agent.update({
             stack: request.stack,
             composeContent: request.composeContent,
             ...(await this.prepareEnv(request, env, deployId)),
-          });
+          }, onEvent);
           break;
         default: {
           const _exhaustive: never = request;
@@ -569,6 +573,8 @@ export class DeployPipeline {
       console.error(`Deploy dispatch failed for stack "${request.stack}" on host "${host.name}":`, err);
       await this.finishFailed(request, deployId, errorMsg);
       return { status: 'failed', logs: errorMsg, deployId };
+    } finally {
+      live.end();
     }
 
     // Record result outside try: a DB failure here must not be misattributed to the agent

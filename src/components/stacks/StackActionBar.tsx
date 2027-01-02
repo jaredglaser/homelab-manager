@@ -1,10 +1,13 @@
 import { Play, RefreshCw, Square, Trash2 } from 'lucide-react';
 import { ActionBar } from '@/components/ui/action-bar';
 import { Spinner } from '@/components/ui/spinner';
+import { useDeployProgress } from '@/hooks/useDeployProgress';
 import type { DeployAction } from '@/lib/deploy/types';
+import { ACTION_LABELS, deployStepText, formatElapsed } from '@/lib/stacks/deploy-progress-text';
 
 /** A deploy_history row the server still counts as active for this stack+host. */
 export interface ActiveDeployInfo {
+  id: number;
   status: 'pending' | 'in_progress';
   action: DeployAction;
 }
@@ -18,17 +21,18 @@ interface StackActionBarProps {
   activeDeploy?: ActiveDeployInfo | null;
 }
 
-const ACTION_LABELS: Record<DeployAction, string> = {
-  deploy: 'Deploy',
-  update: 'Image update',
-  teardown: 'Teardown',
-};
-
-function describeActiveDeploy(active: ActiveDeployInfo): string {
-  const label = ACTION_LABELS[active.action];
-  return active.status === 'pending'
-    ? `${label} awaiting approval in the Deploys tab`
-    : `${label} in progress`;
+function RunningDeployStatus({ id, action }: Readonly<ActiveDeployInfo>) {
+  const progress = useDeployProgress(id);
+  return (
+    <>
+      <Spinner className="size-3" />
+      <span>
+        {deployStepText(progress, action)}
+        {/* Hidden, because a screen reader would otherwise read the status out every second. */}
+        {progress && <span aria-hidden className="tabular-nums">, {formatElapsed(progress.elapsedMs)}</span>}
+      </span>
+    </>
+  );
 }
 
 export default function StackActionBar({
@@ -44,10 +48,9 @@ export default function StackActionBar({
       requires="write"
       disabled={isDeploying || activeDeploy !== null}
       status={activeDeploy && (
-        <>
-          {activeDeploy.status === 'in_progress' && <Spinner className="size-3" />}
-          {describeActiveDeploy(activeDeploy)}
-        </>
+        activeDeploy.status === 'in_progress'
+          ? <RunningDeployStatus key={activeDeploy.id} {...activeDeploy} />
+          : `${ACTION_LABELS[activeDeploy.action]} awaiting approval in the Deploys tab`
       )}
       actions={[
         { label: 'Deploy', look: 'main', icon: isDeploying ? <Spinner className="size-3.5" /> : <Play size={14} />, onClick: onDeploy },

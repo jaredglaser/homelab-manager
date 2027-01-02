@@ -30,7 +30,7 @@ import {
   singleLine,
   type AgentReply,
 } from '@/lib/clients/agent-http';
-import { followComposeRun, isEventStream } from '@/lib/clients/agent-compose-stream';
+import { followComposeRun, isEventStream, type ComposeRunListener } from '@/lib/clients/agent-compose-stream';
 import { notAnsweringLogLine, readNotAnsweringFailure, type AgentNotAnsweringCode } from '@/lib/clients/agent-identity';
 import { BROKEN_AGENT_ACTION_CONNECTION_MESSAGE, UNREADABLE_AGENT_ACTION_REPLY_MESSAGE, UNREADABLE_AGENT_REPLY_MESSAGE } from '@/lib/errors/agent-messages';
 
@@ -131,15 +131,15 @@ export class AgentClient {
     this.caCertPem = config.caCertPem;
   }
 
-  async deploy(payload: AgentDeployPayload): Promise<AgentDeployResponse> {
-    const raw = await this.followStack('/stacks/deploy', payload);
+  async deploy(payload: AgentDeployPayload, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
+    const raw = await this.followStack('/stacks/deploy', payload, { onEvent });
     return adaptDeployResponse(raw);
   }
 
-  async update(payload: AgentUpdatePayload): Promise<AgentDeployResponse> {
+  async update(payload: AgentUpdatePayload, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
     let raw: AgentStackResponse;
     try {
-      raw = await this.followStack('/stacks/update', payload, UPDATE_TIMEOUT_MS);
+      raw = await this.followStack('/stacks/update', payload, { timeoutMs: UPDATE_TIMEOUT_MS, onEvent });
     } catch (err) {
       if (err instanceof AgentClientError && err.statusCode === 404 && err.code === undefined) {
         const host = safeHost(this.agentUrl);
@@ -155,8 +155,8 @@ export class AgentClient {
     return adaptDeployResponse(raw);
   }
 
-  async teardown(stack: string): Promise<AgentDeployResponse> {
-    const raw = await this.followStack('/stacks/teardown', { stack });
+  async teardown(stack: string, onEvent?: ComposeRunListener): Promise<AgentDeployResponse> {
+    const raw = await this.followStack('/stacks/teardown', { stack }, { onEvent });
     return adaptDeployResponse(raw);
   }
 
@@ -216,8 +216,12 @@ export class AgentClient {
   }
 
   /** `timeoutMs` holds until the agent starts to answer, and to the end for an agent older than 0.4.0, which does not stream. */
-  private async followStack(path: string, body: unknown, timeoutMs?: number): Promise<AgentStackResponse> {
-    return await this.postJson(path, zAgentStackResponse, body, { timeoutMs, failedRunContract: zFailedStackRun, follow: followStackRun });
+  private async followStack(path: string, body: unknown, { timeoutMs, onEvent }: { timeoutMs?: number; onEvent?: ComposeRunListener }): Promise<AgentStackResponse> {
+    return await this.postJson(path, zAgentStackResponse, body, {
+      timeoutMs,
+      failedRunContract: zFailedStackRun,
+      follow: (response, url, closeConnection) => followStackRun(response, url, closeConnection, onEvent),
+    });
   }
 
   private async getJson<T>(path: string, contract: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
@@ -319,8 +323,8 @@ export class AgentClient {
   }
 }
 
-async function followStackRun(response: Response, url: string, closeConnection: () => void): Promise<AgentStackResponse> {
-  const reply = response.body ? await followComposeRun(response.body, closeConnection) : { ok: false as const, lost: 'the answer has no body' };
+async function followStackRun(response: Response, url: string, closeConnection: () => void, onEvent?: ComposeRunListener): Promise<AgentStackResponse> {
+  const reply = response.body ? await followComposeRun(response.body, closeConnection, onEvent) : { ok: false as const, lost: 'the answer has no body' };
   closeConnection();
   if (!('lost' in reply)) return acceptReply(reply, response, { method: 'POST' }, url);
   console.error(`[AgentClient] The connection broke before the result of POST ${url}: ${reply.lost}`);

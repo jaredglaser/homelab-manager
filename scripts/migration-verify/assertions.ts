@@ -1759,6 +1759,15 @@ export async function assertImageUpdateCheckExpansion(pool: Pool, checks: Checks
   checks.equal('image_update_checks rows for images no stack runs were dropped', orphans.length, 0);
 }
 
+/** Once 059 is on main it runs before the test rows exist, so its SQL runs again here. */
+export async function assertNewestVersionsRechecked(pool: Pool, checks: Checks, recheckSql: string): Promise<void> {
+  await pool.query(recheckSql);
+  const named = await selectColumn<string>(pool, 'SELECT latest_overall_tag FROM image_update_checks WHERE latest_overall_tag IS NOT NULL');
+  checks.equal('image_update_checks names no newest tag stored by an older version', named.length, 0);
+  const recent = await count(pool, "SELECT count(*) FROM image_update_checks WHERE checked_at > now() - interval '1 year'");
+  checks.equal('every image is due for a check after the update', recent, 0);
+}
+
 export async function assertAgentTlsCertificates(pool: Pool, checks: Checks): Promise<void> {
   await pool.query(
     `INSERT INTO managed_hosts (name, agent_url) VALUES ($1, 'http://localhost:9090')
