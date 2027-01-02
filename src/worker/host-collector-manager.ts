@@ -132,7 +132,7 @@ export class HostCollectorManager implements AsyncDisposable {
     private readonly workerConfig: WorkerConfig,
     private readonly globalSignal: AbortSignal,
     private readonly findAllHosts: () => Promise<ManagedHost[]>,
-    private readonly getSigner: (hostname: string) => Promise<(() => Promise<string>) | null>,
+    private readonly getSigner: (hostname: string) => Promise<() => Promise<string>>,
     private readonly getCaCert: (hostname: string) => Promise<string | null>,
     private readonly collectorFactory: HostCollectorFactory,
   ) {}
@@ -161,7 +161,7 @@ export class HostCollectorManager implements AsyncDisposable {
    * removed hosts, and recreates them for hosts whose `agentUrl`,
    * capabilities, or pinned certificate changed. Rejects when the hosts cannot be listed,
    * which leaves the collectors as they are, or once every other host is done
-   * when the key or certificate of a host cannot be read. The caller must then
+   * when the certificate of a host cannot be read. The caller must then
    * reconcile again, because such a host may have no collectors.
    */
   reconcile(): Promise<void> {
@@ -254,18 +254,6 @@ export class HostCollectorManager implements AsyncDisposable {
   private async addHost(host: ManagedHost, failures: string[]): Promise<void> {
     if (this.globalSignal.aborted) return;
 
-    let signer: (() => Promise<string>) | null;
-    try {
-      signer = await this.getSigner(host.name);
-    } catch (err) {
-      failures.push(`the key of ${host.name}: ${describeError(err)}`);
-      return;
-    }
-    if (!signer) {
-      console.info(`[HostCollectorManager] No agent keypair for ${host.name}, skipping`);
-      return;
-    }
-
     if (!shouldStartDocker(this.workerConfig, host.capabilities)) {
       console.info(`[HostCollectorManager] No applicable capabilities for ${host.name}, skipping`);
       return;
@@ -279,6 +267,8 @@ export class HostCollectorManager implements AsyncDisposable {
       return;
     }
 
+    // A rotation changes only the key in the database, so the key is read again for every connection.
+    const signer = () => this.getSigner(host.name).then((sign) => sign());
     const controller = new AbortController();
     if (this.globalSignal.aborted) return;
     const onGlobalAbort = () => controller.abort();

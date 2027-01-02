@@ -121,7 +121,7 @@ async function main() {
 
       const { AgentKeypairsRepository } = await import('@/lib/database/repositories/agent-keypairs-repository');
       const { loadMasterKeyring } = await import('@/lib/crypto/master-key');
-      const { signAgentJwt } = await import('@/lib/crypto/agent-jwt');
+      const { hostSigner } = await import('@/lib/hosts/host-signer');
       const keyring = await loadMasterKeyring();
       const keypairs = new AgentKeypairsRepository(pool, keyring);
 
@@ -131,11 +131,7 @@ async function main() {
       const { AgentTlsCertificatesRepository } = await import('@/lib/database/repositories/agent-tls-certificates-repository');
       const tlsCerts = new AgentTlsCertificatesRepository(pool);
       const getCaCert = (hostname: string) => tlsCerts.getCertForHost(hostname);
-      const getSigner = async (hostname: string): Promise<(() => Promise<string>) | null> => {
-        const privateKey = await keypairs.getPrivateKeyForHost(hostname);
-        if (!privateKey) return null;
-        return () => signAgentJwt(privateKey, hostname);
-      };
+      const getSigner = hostSigner(keypairs);
 
       // Manager owns the per-host collector lifecycle. Reconciles on every
       // managed_hosts NOTIFY so adding/removing hosts in the UI takes effect

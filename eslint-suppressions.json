@@ -1297,7 +1297,7 @@
   },
   "src/data/hosts/functions.tsx": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 10
+      "count": 9
     },
     "@typescript-eslint/return-await": {
       "count": 10

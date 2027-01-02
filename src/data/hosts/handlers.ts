@@ -170,13 +170,12 @@ type CheckHealthDep = (url: string, hostName: string) => Promise<HealthCheckOutc
 /** The one health check of the server and the worker. A keypair that cannot be read costs only the version detail. */
 export function createCheckHealth(
   readCert: (hostName: string) => Promise<string | null>,
-  getSigner?: (hostName: string) => Promise<(() => Promise<string>) | null>,
+  getSigner?: (hostName: string) => Promise<() => Promise<string>>,
 ): CheckHealthDep {
   return async (url, hostName) => {
     const caCertPem = await readPinnedCert(url, () => readCert(hostName));
     return await checkAgentHealth(url, undefined, fetch, getSigner && (async () => {
       const signer = await getSigner(hostName);
-      if (!signer) throw missingAgentKeypairError(hostName);
       return await signer();
     }), caCertPem);
   };

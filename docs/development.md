@@ -191,12 +191,12 @@ If you set this up when it still used Pocket ID 2, see [Updating from Pocket ID 
 
 This is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
 
-To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`, and the worker still uses the key it loaded at startup. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart both:
+To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart the agent:
 
 ```bash
 rm -f data/dev-agent-pubkey.json   # the worker created it as root, so on Linux you can delete it but not write to it
 docker exec homelab-db-local psql -U homelab -d homelab -t -A -c "SELECT public_jwk::text FROM agent_keypairs WHERE host_name = 'localhost'" > data/dev-agent-pubkey.json
-docker restart hlm-agent homelab-worker-local
+docker restart hlm-agent
 ```
 
 These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), key file `data/dev-agent-pubkey.json` (`DEV_AGENT_PUBKEY_FILE`), and `homelab` as Postgres user and database. If you changed one of them in `.env`, change the commands too. Two of them must also match [`docker-compose.local.yml`](../docker-compose.local.yml):

@@ -1,6 +1,9 @@
-import { describe, it, expect, mock, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, mock, spyOn, beforeEach, afterEach, type Mock } from 'bun:test';
+import { generateKeyPair, jwtVerify } from 'jose';
 import type { DatabaseClient } from '@/lib/clients/database-client';
 import { fakePool } from '@/lib/test/fake-pool';
+import { mockSetTimeout, type TimerMock } from '@/lib/test/mock-timers';
+import { hostSigner } from '@/lib/hosts/host-signer';
 import { waitForCondition } from '@/lib/test/wait-for-condition';
 import type { WorkerConfig } from '@/lib/config/worker-config';
 import type { NewContainerEvent } from '@/lib/database/repositories/docker-container-event-repository';
@@ -290,58 +293,31 @@ describe('HostCollectorManager', () => {
     await manager[Symbol.asyncDispose]();
   });
 
-  it('skips hosts whose signer cannot be resolved', async () => {
+  it('rejects when the certificate of a host cannot be read, starts the other hosts, and starts that host on the next reconcile', async () => {
     const { factory, calls } = makeFactory();
-    const hosts = [makeHost('a'), makeHost('b')];
-    const getSigner = mock(async (n: string) => (n === 'a' ? null : async () => 'jwt-b'));
+    const hosts = [makeHost('a'), makeHost('b')].map((host) => ({ ...host, agentUrl: host.agentUrl.replace('http:', 'https:') }));
+    let failing = true;
 
     const manager = new HostCollectorManager(
       makeWorkerConfig(),
       controller.signal,
       async () => hosts,
-      getSigner,
-      async () => null,
+      okSigner,
+      (name) => (failing && name === 'a' ? Promise.reject(new Error('timeout exceeded')) : Promise.resolve('PEM')),
       factory,
     );
 
-    await manager.reconcile();
-
+    expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toBe(
+      'Error: Could not read the certificate of a: Reading the pinned certificate failed: timeout exceeded',
+    );
     expect(calls.map((c) => c.hostName)).toEqual(['b']);
-    expect(manager.hostNames()).toEqual(['b']);
+
+    failing = false;
+    await manager.reconcile();
+    expect(calls.map((c) => c.hostName)).toEqual(['b', 'a']);
 
     await manager[Symbol.asyncDispose]();
   });
-
-  for (const unreadable of ['key', 'certificate'] as const) {
-    it(`rejects when the ${unreadable} of a host cannot be read, starts the other hosts, and starts that host on the next reconcile`, async () => {
-      const { factory, calls } = makeFactory();
-      const hosts = [makeHost('a'), makeHost('b')].map((host) => ({ ...host, agentUrl: host.agentUrl.replace('http:', 'https:') }));
-      let failing = true;
-      const readFor = (name: string, what: 'key' | 'certificate') => {
-        if (failing && name === 'a' && what === unreadable) throw new Error('timeout exceeded');
-      };
-
-      const manager = new HostCollectorManager(
-        makeWorkerConfig(),
-        controller.signal,
-        async () => hosts,
-        async (name) => { readFor(name, 'key'); return async () => 'jwt'; },
-        async (name) => { readFor(name, 'certificate'); return 'PEM'; },
-        factory,
-      );
-
-      expect(await manager.reconcile().then(() => 'reconciled', (err: unknown) => String(err))).toBe(
-        `Error: Could not read the ${unreadable} of a: ${unreadable === 'certificate' ? 'Reading the pinned certificate failed: ' : ''}timeout exceeded`,
-      );
-      expect(calls.map((c) => c.hostName)).toEqual(['b']);
-
-      failing = false;
-      await manager.reconcile();
-      expect(calls.map((c) => c.hostName)).toEqual(['b', 'a']);
-
-      await manager[Symbol.asyncDispose]();
-    });
-  }
 
   it('rejects, starting no collectors, when findAllHosts throws', async () => {
     const { factory, calls } = makeFactory();
@@ -658,4 +634,116 @@ describe('HostCollectorManager', () => {
       'BEGIN; SET LOCAL statement_timeout = 59500',
     ]);
   });
+});
+
+describe('HostCollectorManager: the key of a host', () => {
+  const STATS = '/stats/stream';
+  const INVENTORY = '/containers/events';
+  let controller: AbortController;
+  let timers: TimerMock;
+  let fetchSpy: Mock<typeof fetch>;
+  let errorSpy: Mock<typeof console.error>;
+  let infoSpy: Mock<typeof console.info>;
+  let logSpy: Mock<typeof console.log>;
+
+  beforeEach(() => {
+    controller = new AbortController();
+    timers = mockSetTimeout({ fireImmediately: true });
+    fetchSpy = spyOn(globalThis, 'fetch');
+    errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+    infoSpy = spyOn(console, 'info').mockImplementation(() => {});
+    logSpy = spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    controller.abort();
+    timers.restore();
+    for (const spy of [fetchSpy, errorSpy, infoSpy, logSpy]) spy.mockRestore();
+  });
+
+  function answerWith(answer: (request: { host: string; path: string; token: string; signal: AbortSignal }) => Promise<Response>): void {
+    fetchSpy.mockImplementation(((url: string, init: RequestInit) => {
+      const { hostname, pathname } = new URL(url);
+      const token = new Headers(init.headers).get('Authorization')?.replace('Bearer ', '') ?? '';
+      return answer({ host: hostname, path: pathname, token, signal: init.signal! });
+    }) as typeof fetch);
+  }
+
+  function openStream(signal: AbortSignal): Response {
+    return new Response(new ReadableStream({
+      start: (stream) => signal.addEventListener('abort', () => stream.error(signal.reason), { once: true }),
+    }));
+  }
+
+  function managerFor(hosts: string[], readKey: (hostName: string) => Promise<CryptoKey | null>): HostCollectorManager {
+    const pool = fakePool(() => Promise.resolve({ rows: [], rowCount: 0 }));
+    return new HostCollectorManager(
+      makeWorkerConfig(),
+      controller.signal,
+      () => Promise.resolve(hosts.map((name) => makeHost(name))),
+      hostSigner({ getPrivateKeyForHost: readKey }),
+      () => Promise.resolve(null),
+      defaultHostCollectorFactory({ getPool: () => pool } as unknown as DatabaseClient, makeWorkerConfig()),
+    );
+  }
+
+  it('signs the next connection of both collectors with the new key after a rotation', async () => {
+    const oldKey = await generateKeyPair('EdDSA');
+    const newKey = await generateKeyPair('EdDSA');
+    let stored = oldKey.privateKey;
+    const keysSeen: Record<string, string[]> = { [STATS]: [], [INVENTORY]: [] };
+    const rotated = Promise.withResolvers<undefined>();
+    const reconnected = Promise.withResolvers<undefined>();
+    answerWith(async ({ path, token }) => {
+      const signedWithOld = await jwtVerify(token, oldKey.publicKey).then(() => true, () => false);
+      keysSeen[path].push(signedWithOld ? 'old' : 'new');
+      const attempts = Object.values(keysSeen).map((seen) => seen.length);
+      if (Math.min(...attempts) === 1) {
+        stored = newKey.privateKey;
+        rotated.resolve(undefined);
+      }
+      await rotated.promise;
+      if (Math.min(...attempts) >= 2) reconnected.resolve(undefined);
+      return new Response(null, { status: 401 });
+    });
+    await using manager = managerFor(['a'], () => Promise.resolve(stored));
+
+    await manager.reconcile();
+    await reconnected.promise;
+
+    expect(keysSeen[STATS].slice(0, 2)).toEqual(['old', 'new']);
+    expect(keysSeen[INVENTORY].slice(0, 2)).toEqual(['old', 'new']);
+  });
+
+  for (const { reason, read, logged } of [
+    {
+      reason: 'the database is away',
+      read: () => Promise.reject(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })),
+      logged: () => 2,
+    },
+    { reason: 'the host has no key', read: () => Promise.resolve(null), logged: (tries: number) => tries },
+  ]) {
+    it(`keeps trying a host while ${reason}, and leaves the other hosts alone`, async () => {
+      const { privateKey } = await generateKeyPair('EdDSA');
+      let failedReads = 0;
+      const connections: string[] = [];
+      const connected = Promise.withResolvers<undefined>();
+      answerWith(({ host, path, signal }) => {
+        connections.push(host + path);
+        if (connections.length === 4) connected.resolve(undefined);
+        return Promise.resolve(openStream(signal));
+      });
+      await using manager = managerFor(['a', 'b'], (name) => {
+        if (name === 'b' || failedReads === 6) return Promise.resolve(privateKey);
+        failedReads++;
+        return read();
+      });
+
+      await manager.reconcile();
+      await connected.promise;
+
+      expect(connections.sort()).toEqual(['a', 'b'].flatMap((host) => [host + INVENTORY, host + STATS]));
+      expect(errorSpy).toHaveBeenCalledTimes(logged(failedReads));
+    });
+  }
 });

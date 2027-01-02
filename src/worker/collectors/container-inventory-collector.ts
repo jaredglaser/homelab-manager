@@ -144,7 +144,7 @@ export class ContainerInventoryCollector extends BaseCollector {
       const stream = await this.streamConnector({
         agentUrl: this.host.agentUrl,
         path: '/containers/events',
-        signer: this.signer,
+        signer: () => this.useDatabase(this.signer),
         signal: cycleAbort.signal,
         caCertPem: this.caCertPem,
       });
