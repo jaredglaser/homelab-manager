@@ -2,7 +2,7 @@ import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 
@@ -34,6 +34,25 @@ export async function withRepoLock<T>(repoPath: string, fn: () => Promise<T>): P
   } finally {
     release!();
   }
+}
+
+/**
+ * Puts the names in a folder on disk. A new or renamed file reaches the disk seconds after the call that made it,
+ * even when its content is already there. A power cut before that takes the change back.
+ */
+export async function syncFolder(path: string): Promise<void> {
+  try {
+    const folder = await open(path);
+    await folder.sync().finally(() => folder.close());
+  } catch (err) {
+    // Some network shares cannot do this for a folder. The change itself is made, so it must not fail here.
+    console.error(`[Git] ${path} could not be put on disk, so a power cut in the next seconds can undo the last change:`, err);
+  }
+}
+
+/** Git doesn't do this itself after it gives a branch its new commit. */
+export async function syncBranches(repoPath: string): Promise<void> {
+  await syncFolder(`${repoPath}/refs/heads`);
 }
 
 /** Safe to run again on a repository that is already there. */

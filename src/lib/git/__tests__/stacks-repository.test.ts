@@ -6,7 +6,7 @@ import { Glob } from 'bun';
 import git from 'isomorphic-git';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
 import { mockStacksRepositoryRecord, recordedRepository, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
-import { commitFiles, getLog, initBareRepo, readFileFromRepo } from '@/lib/git/repo';
+import * as repo from '@/lib/git/repo';
 import type { WaitingStack } from '@/lib/database/repositories/deploy-repository';
 import type * as WaitingDeploys from '@/lib/deploy/waiting-deploys';
 import type * as PostReceive from '@/lib/git/post-receive-handler';
@@ -14,6 +14,10 @@ import { mockModule } from '@/lib/test/mock-module';
 import { changeStacksRepository, commitToStacksRepository, finishInterruptedPush, openStacksRepository, receivePush } from '../stacks-repository';
 
 mockStacksRepositoryRecord();
+
+const { commitFiles, getLog, initBareRepo, readFileFromRepo } = repo;
+const syncBranches = mock(repo.syncBranches);
+mockModule<typeof repo>('@/lib/git/repo', (real) => ({ ...real, syncBranches }));
 
 const queueChangedStacks = mock<typeof PostReceive.queueChangedStacks>(() => Promise.resolve([]));
 const startWaitingDeploys = mock<typeof WaitingDeploys.startWaitingDeploys>(() => undefined);
@@ -411,6 +415,19 @@ describe('stacks repository', () => {
       }));
       expect(failure).toEqual(new Error('git died'));
       expect(startWaitingDeploys.mock.calls).toEqual([[waiting]]);
+    });
+
+    it('puts the new commit on disk before its deploys are queued, so that a power cut cannot leave the repository behind the hosts', async () => {
+      const steps: string[] = [];
+      const headWhenSynced: string[] = [];
+      syncBranches.mockImplementationOnce(async () => { steps.push('on disk'); headWhenSynced.push(await head()); });
+      queueChangedStacks.mockImplementationOnce(() => { steps.push('queued'); return Promise.resolve(waiting); });
+      await receivePush(async () => {
+        await pushed('v2')();
+        return new Response('ok');
+      });
+      expect(steps).toEqual(['on disk', 'queued']);
+      expect(headWhenSynced).toEqual([await head()]);
     });
 
     it('queues nothing when the push changed nothing', async () => {
