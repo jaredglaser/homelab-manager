@@ -52,6 +52,7 @@ function checkRow(overrides: Partial<ImageUpdateCheckRow> = {}): ImageUpdateChec
 interface CheckResult {
   summary: ImageUpdateSummary;
   etag: string | null;
+  versionsUnknown?: 'too-long' | 'broke-off';
 }
 
 const registryState: { results: Map<string, CheckResult>; calls: string[] } = { results: new Map(), calls: [] };
@@ -61,9 +62,9 @@ mockModule<typeof import('@/lib/image-updates/registry-client')>('@/lib/image-up
   const lookUp = real.checkImageUpdateWithMeta;
   return {
     ...real,
-    checkImageUpdateWithMeta: async (image: string, labels: Record<string, string>, digest: string | null, storedEtag: string | null) => {
+    checkImageUpdateWithMeta: async (image: string, labels: Record<string, string>, digest: string | null, storedEtag: string | null, _storedDigest: string | null, beforeUpdate: boolean) => {
       if (digest === NOT_FROM_REGISTRY) return await lookUp(image, labels, digest);
-      registryState.calls.push(image + '|' + (storedEtag ?? ''));
+      registryState.calls.push(image + '|' + (storedEtag ?? '') + (beforeUpdate ? '|before-update' : ''));
       const result = registryState.results.get(image);
       if (result) return result;
       return {
@@ -95,6 +96,7 @@ interface UpsertSuccessCall {
   image: string;
   updateAvailable: boolean | null;
   latestMatchingTag: string | null;
+  latestOverallTag: string | null;
   etag: string | null;
   manifestDigest: string | null;
   checkedAt: Date;
@@ -213,6 +215,49 @@ describe('runManualImageUpdateCheck', () => {
     expect(registryState.calls).toHaveLength(2);
   });
 
+  it('a full check does not join the quick check before an update, and the quick check joins a full one', async () => {
+    containerRows = [containerRow()];
+    const runManualImageUpdateCheck = await buildManualCheck();
+
+    await Promise.all([runManualImageUpdateCheck('web', 'host1', undefined, true), runManualImageUpdateCheck('web', 'host1')]);
+    expect(registryState.calls).toEqual(['redis:7||before-update', 'redis:7|']);
+
+    await Promise.all([runManualImageUpdateCheck('web', 'host1'), runManualImageUpdateCheck('web', 'host1', undefined, true)]);
+    expect(registryState.calls).toEqual(['redis:7||before-update', 'redis:7|', 'redis:7|']);
+  });
+
+  describe('when the versions could not be read', () => {
+    const prior = checkRow({ latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0', updateAvailable: true });
+    const verdict = async (updateAvailable: boolean | null, versionsUnknown: 'too-long' | 'broke-off', beforeUpdate = false) => {
+      containerRows = [containerRow()];
+      repoMock = createRepoMock([prior]);
+      registryState.results.set('redis:7', {
+        summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: null, updateAvailable, sourceRepo: null, error: null },
+        etag: null,
+        versionsUnknown,
+      });
+      const runManualImageUpdateCheck = await buildManualCheck();
+      await runManualImageUpdateCheck('web', 'host1', undefined, beforeUpdate);
+      return repoMock.upserts[0];
+    };
+
+    it('the check before an update keeps the stored versions', async () => {
+      expect(await verdict(true, 'too-long', true)).toMatchObject({ updateAvailable: true, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
+    });
+
+    it('a full check that broke off keeps them too, and the last answer if it has none', async () => {
+      expect(await verdict(null, 'broke-off')).toMatchObject({ updateAvailable: true, latestMatchingTag: '7.4.1', latestOverallTag: '8.0.0' });
+    });
+
+    it('the version for the tag is dropped once the tag stands for another image', async () => {
+      expect(await verdict(false, 'broke-off')).toMatchObject({ updateAvailable: false, latestMatchingTag: null, latestOverallTag: '8.0.0' });
+    });
+
+    it('a full check of a list that is too long clears them', async () => {
+      expect(await verdict(false, 'too-long')).toMatchObject({ updateAvailable: false, latestMatchingTag: null, latestOverallTag: null });
+    });
+  });
+
   it('a single-image caller joining a stack-wide run gets scoped results', async () => {
     let releaseSnapshot: (() => void) | null = null;
     containerRows = [
@@ -250,6 +295,19 @@ describe('runManualImageUpdateCheck', () => {
     expect(publishLog[0]).toEqual([
       { stack: 'web', host: 'host1', image: 'redis:7' },
     ]);
+  });
+
+  it('publishes a changed event when a version outside the tag comes out', async () => {
+    containerRows = [containerRow({ image: 'redis:7' })];
+    repoMock = createRepoMock([checkRow()]);
+    registryState.results.set('redis:7', {
+      summary: { image: 'redis:7', currentTag: '7', latestMatchingTag: null, latestOverallTag: '8.0.0', updateAvailable: false, sourceRepo: null, error: null },
+      etag: null,
+    });
+    const run = await buildManualCheck();
+    await run('web', 'host1');
+
+    expect(publishLog).toEqual([[{ stack: 'web', host: 'host1', image: 'redis:7' }]]);
   });
 
   it('does not publish when the verdict is unchanged', async () => {

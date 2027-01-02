@@ -679,6 +679,7 @@ describe('StackContainersPanel', () => {
   const CHECKED = { currentTag: '1', latestMatchingTag: null, latestOverallTag: null, sourceRepo: null, error: null };
   const upToDate: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: false };
   const outdated: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: true };
+  const behind: ImageUpdateSummary = { ...CHECKED, image: 'app:1', latestOverallTag: '2.0.1', updateAvailable: false };
   const failure: ImageUpdateSummary = { ...CHECKED, image: 'app:1', updateAvailable: null, error: 'Docker Hub returned 404' };
   const skipped: ImageUpdateSummary = { ...CHECKED, image: 'homemade:1', updateAvailable: null, notFromRegistry: true };
 
@@ -688,6 +689,11 @@ describe('StackContainersPanel', () => {
     { summaries: [upToDate, upToDate, skipped], message: 'Checked 2 images. No updates found. Skipped 1 that did not come from a registry.' },
     { summaries: [upToDate, outdated, skipped], message: 'Checked 2 images. Update available for 1. Skipped 1 that did not come from a registry.' },
     { summaries: [upToDate, skipped, skipped], message: 'Checked 1 image. No updates found. Skipped 2 that did not come from a registry.' },
+    { summaries: [upToDate, behind, upToDate], message: 'Checked 3 images. No updates for their tags, but a newer version exists for 1.' },
+    { summaries: [behind], message: 'Checked 1 image. No update for its tag, but a newer version exists.' },
+    { summaries: [{ ...outdated, latestOverallTag: '2.0.1' }, behind, upToDate], message: 'Checked 3 images. Update available for 1. A newer version exists for 1 more.' },
+    { summaries: [behind, upToDate, skipped], message: 'Checked 2 images. No updates for their tags, but a newer version exists for 1. Skipped 1 that did not come from a registry.' },
+    { summaries: [behind, failure], message: 'Checked 1 image. 1 could not be checked.' },
     { summaries: [skipped, skipped], message: 'Nothing to check. This stack has no images from a registry.' },
     { summaries: [upToDate, outdated, failure], message: 'Checked 2 images. 1 could not be checked.' },
     { summaries: [upToDate, failure, failure, skipped], message: 'Checked 1 image. 2 could not be checked. Skipped 1 that did not come from a registry.' },
@@ -705,8 +711,11 @@ describe('StackContainersPanel', () => {
     await waitFor(() => expect(shown.mock.calls).toEqual([[message]]));
     expect(other).not.toHaveBeenCalled();
     expect(mockCheckImageUpdates.mock.calls).toEqual([[{ data: { stack: 'plex', host: 'nas01' } }]]);
-    const icons = summaries.filter((summary) => summary.updateAvailable === true).length;
-    expect(screen.queryAllByRole('button', { name: 'Update available' })).toHaveLength(icons);
+    const green = summaries.filter((summary) => summary.updateAvailable === true).length;
+    expect(screen.queryAllByRole('button', { name: 'Update available' })).toHaveLength(green);
+    const named = screen.queryAllByRole('button', { name: 'Newer version: 2.0.1' });
+    expect(named).toHaveLength(checks.filter((summary) => summary === behind).length);
+    expect(named.some((button) => button.classList.contains('text-success'))).toBe(false);
   });
 
   it('shows an error toast when the check request fails', async () => {
