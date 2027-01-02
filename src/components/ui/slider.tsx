@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useRef, type PointerEvent } from 'react';
 import { Slider as SliderPrimitive } from '@base-ui/react/slider';
 import { cn } from '@/lib/utils/cn';
 
@@ -17,6 +17,17 @@ interface SliderProps {
   className?: string;
 }
 
+/** What a finger on the slider is doing. Until that is clear, the value it points at is only remembered. */
+interface TouchGesture {
+  kind: 'undecided' | 'drag' | 'scroll';
+  x: number;
+  y: number;
+  pressedValue: number | null;
+}
+
+/** A finger that moves less than this is tapping. */
+const TAP_MOVE_PX = 8;
+
 function snapToMark(value: number, marks: number[]): number {
   let nearest = marks[0];
   for (const mark of marks) {
@@ -26,12 +37,36 @@ function snapToMark(value: number, marks: number[]): number {
 }
 
 function Slider({ value, onValueChange, min, max, marks, disabled, className, ...props }: Readonly<SliderProps>) {
-  const handleChange = useCallback(
-    (next: number) => {
-      onValueChange(marks && marks.length > 0 ? snapToMark(next, marks) : next);
-    },
-    [onValueChange, marks],
-  );
+  const touch = useRef<TouchGesture | null>(null);
+
+  const change = (next: number) => onValueChange(marks && marks.length > 0 ? snapToMark(next, marks) : next);
+
+  const handleChange = (next: number, { reason }: SliderPrimitive.Root.ChangeEventDetails) => {
+    const fromPress = reason === 'track-press' || reason === 'drag';
+    if (fromPress && touch.current && touch.current.kind !== 'drag') touch.current.pressedValue = next;
+    else change(next);
+  };
+
+  const handlePointerDown = (event: PointerEvent) => {
+    touch.current = event.pointerType === 'mouse' ? null : { kind: 'undecided', x: event.clientX, y: event.clientY, pressedValue: null };
+  };
+
+  const handlePointerMove = (event: PointerEvent) => {
+    if (touch.current?.kind !== 'undecided') return;
+    const sideways = Math.abs(event.clientX - touch.current.x);
+    const upOrDown = Math.abs(event.clientY - touch.current.y);
+    if (Math.max(sideways, upOrDown) >= TAP_MOVE_PX) touch.current.kind = sideways > upOrDown ? 'drag' : 'scroll';
+  };
+
+  const handlePointerUp = () => {
+    if (touch.current?.kind === 'undecided' && touch.current.pressedValue !== null) change(touch.current.pressedValue);
+    touch.current = null;
+  };
+
+  // The browser cancels the pointer when it starts to scroll. Base UI goes on following the finger after that.
+  const handlePointerCancel = () => {
+    if (touch.current) touch.current.kind = 'scroll';
+  };
 
   return (
     <SliderPrimitive.Root
@@ -44,7 +79,13 @@ function Slider({ value, onValueChange, min, max, marks, disabled, className, ..
       className={cn('w-full', disabled && 'opacity-50', className)}
       {...props}
     >
-      <SliderPrimitive.Control className="flex w-full touch-none items-center py-2 select-none">
+      <SliderPrimitive.Control
+        className="flex w-full touch-pan-y items-center py-2 select-none"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+      >
         <SliderPrimitive.Track className="bg-primary/30 relative h-1 w-full rounded-full select-none">
           <SliderPrimitive.Indicator className="bg-primary rounded-full select-none" />
           <SliderPrimitive.Thumb

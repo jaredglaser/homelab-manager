@@ -79,7 +79,7 @@ export function RoleGate({ requires, deniedReason, wrapper, children }: RoleGate
         )}
         <TooltipContent className="max-w-xs">{reason}</TooltipContent>
       </Tooltip>
-      <span id={reasonId} className="sr-only">{reason}</span>
+      <span id={reasonId} hidden>{reason}</span>
     </>
   );
 }

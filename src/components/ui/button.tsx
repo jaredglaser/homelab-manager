@@ -143,7 +143,7 @@ function RoleGatedButton({
         <TooltipTrigger render={button} />
         <TooltipContent className="max-w-xs">{content}</TooltipContent>
       </Tooltip>
-      {reason && <span id={reasonId} className="sr-only">{reason}</span>}
+      {reason && <span id={reasonId} hidden>{reason}</span>}
     </>
   );
 }
