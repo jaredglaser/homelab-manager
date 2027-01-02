@@ -15,6 +15,8 @@ interface DeployHistoryListProps {
   isLoading: boolean;
   stackName?: string;
   host?: string;
+  /** The Compose tab has changes that are not saved. */
+  composeDirty?: boolean;
   onRollbackComplete?: (result: TriggerDeployResult) => void;
   onRollbackError?: (err: Error) => void;
   onApprove?: (deployId: number) => void;
@@ -29,6 +31,7 @@ export default function DeployHistoryList({
   isLoading,
   stackName,
   host,
+  composeDirty,
   onRollbackComplete,
   onRollbackError,
   onApprove,
@@ -119,6 +122,7 @@ export default function DeployHistoryList({
               record={record}
               stackName={stackName}
               host={host}
+              composeDirty={composeDirty}
               onRollbackComplete={onRollbackComplete}
               onRollbackError={onRollbackError}
               onApprove={onApprove}

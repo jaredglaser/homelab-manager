@@ -58,6 +58,8 @@ interface DeployRow {
   /** Absent from the DISTINCT ON projection in getLatestDeployPerStack. */
   started_at?: Date | null;
   post_success: string | null;
+  /** Absent from the DISTINCT ON projection in getLatestDeployPerStack. */
+  rollback_to?: string | null;
 }
 
 interface DeployIdRow {
@@ -207,6 +209,11 @@ export class DeployRepository {
     if (result.rowCount === 0) {
       throw new DeployRecordMissingError(`Deploy record ${id} not found when updating status to "${status}"`);
     }
+  }
+
+  /** Until here the row has the commit of the version to roll back to. */
+  async recordRollbackCommit(id: number, commitSha: string): Promise<void> {
+    await this.pool.query('UPDATE deploy_history SET rollback_to = commit_sha, commit_sha = $2 WHERE id = $1', [id, commitSha]);
   }
 
   /**
@@ -544,5 +551,6 @@ function toDeployRecord(row: DeployRow): DeployRecord {
     createdAt: row.created_at,
     startedAt: row.started_at ?? null,
     postSuccess: parseNullableRowEnum('deploy_history.post_success', row.post_success, DEPLOY_POST_SUCCESS_VALUES),
+    rollbackTo: row.rollback_to ?? undefined,
   };
 }

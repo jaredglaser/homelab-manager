@@ -77,6 +77,7 @@ export function toStackDeployRecord(record: DeployRecord, cancelState?: CancelSt
     logs: record.logs,
     createdAt: record.createdAt.toISOString(),
     ...(cancelState ? { cancelState } : {}),
+    ...(record.rollbackTo ? { rollbackTo: record.rollbackTo } : {}),
   };
 }
 

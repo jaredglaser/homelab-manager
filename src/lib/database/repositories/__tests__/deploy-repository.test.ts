@@ -109,6 +109,12 @@ describe('DeployRepository', () => {
     });
   });
 
+  it('recordRollbackCommit keeps the version that was rolled back to', async () => {
+    await repo.recordRollbackCommit(42, 'abc123');
+    expect(mock.queries[0].sql).toBe('UPDATE deploy_history SET rollback_to = commit_sha, commit_sha = $2 WHERE id = $1');
+    expect(mock.queries[0].params).toEqual([42, 'abc123']);
+  });
+
   describe('claimPending', () => {
     it('returns true when the deploy was successfully claimed', async () => {
       mock.pushResult([{}]); // 1 row affected
@@ -435,6 +441,15 @@ describe('DeployRepository', () => {
     it('returns null when nothing ran yet', async () => {
       mock.pushResult([]);
       expect(await repo.getLatestRun('plex', 'homeserver')).toBeNull();
+    });
+
+    it('reads the version that a rollback put back', async () => {
+      mock.pushResult([{
+        id: 5, stack: 'plex', host: 'homeserver', commit_sha: 'new', compose_hash: '', env_hash: '', status: 'succeeded',
+        trigger: 'manual_rollback', action: 'deploy', force_recreate: true, logs: null, created_at: new Date('2026-01-01'),
+        started_at: new Date('2026-01-01'), post_success: null, rollback_to: 'old',
+      }]);
+      expect(await repo.getLatestRun('plex', 'homeserver')).toMatchObject({ commitSha: 'new', rollbackTo: 'old' });
     });
 
     it('leaves out records that never reached the host', async () => {

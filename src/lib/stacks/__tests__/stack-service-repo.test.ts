@@ -1,21 +1,23 @@
 import { describe, test, expect, mock, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
 import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import git from 'isomorphic-git';
 import type { AgentStackInventoryEntry, AgentStackInventoryError } from '@homelab-manager/agent/types';
-import type { DeployRecord } from '@/lib/deploy/types';
+import type { DeployRecord, DeployRequest } from '@/lib/deploy/types';
 import type { DeployPipeline } from '@/lib/deploy/pipeline';
+import type { DeployRepository } from '@/lib/database/repositories/deploy-repository';
 import type { ManagedHost } from '@/lib/database/repositories/host-repository';
 import type { StackManifest } from '@/lib/git/manifest';
 import * as agentHealth from '@/lib/services/agent-health-service';
 import * as gitConfig from '@/lib/config/git-config';
 import * as pipelineFactory from '@/lib/deploy/pipeline-factory';
 import * as repoModule from '@/lib/git/repo';
-import { initBareRepo, commitFiles, readFileFromRepo, FileNotFoundError } from '@/lib/git/repo';
+import { initBareRepo, commitFiles, readFileFromRepo, withRepoLock, FileNotFoundError } from '@/lib/git/repo';
 import { DRIFT_HOST_SETUP_UNFINISHED_MESSAGE, MISSING_REPO_COMPOSE_MESSAGE } from '@/lib/stacks/stack-drift-service';
 import { parseManifest } from '@/lib/git/manifest';
 import { MANIFEST, composePath, serializeManifest } from '@/lib/stacks/stack-repo-layout';
 import { getTestTmpDir } from '@/lib/test/tmp-dir';
-import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
+import { STACKS_ACTION_REFUSED_MESSAGE, stacksPathTakenMessage } from '@/lib/errors/server-fn-error-copy';
 import { openStacksRepository } from '@/lib/git/stacks-repository';
 import { mockStacksRepositoryRecord, resetRecordedRepository } from '@/lib/test/stacks-repository-record';
 import { mockModule } from '@/lib/test/mock-module';
@@ -460,6 +462,182 @@ describe('stack-service repo-backed operations', () => {
 
       const { deleteStackFromRepo } = await import('@/lib/stacks/stack-service');
       await expect(deleteStackFromRepo('plex', false)).rejects.toThrow(/active deploy in progress/);
+    });
+  });
+
+  describe('rollback', () => {
+    let deployed: DeployRequest[];
+    let waitingPush: DeployRequest | null;
+    const dropQueuedDeploy = mock<DeployRepository['dropQueuedDeploy']>(() => Promise.resolve());
+    const getQueuedDeploy = mock<DeployRepository['getQueuedDeploy']>(() => Promise.resolve(waitingPush && { request: waitingPush, deployId: 98 }));
+    const execute = mock<DeployPipeline['execute']>(async (request, commit) => {
+      deployed.push({ ...request, commitSha: await commit!() });
+      return { deployId: 99, status: 'in_progress', logs: '' };
+    });
+    const OLD = 'services:\n  plex:\n    image: plex:1\n';
+    let pipelineSpy: Mock<typeof pipelineFactory.createDeployPipeline>;
+    let oldSha: string;
+    let newestSha: string;
+
+    beforeEach(async () => {
+      deployed = [];
+      waitingPush = null;
+      dropQueuedDeploy.mockClear();
+      pipelineSpy = spyOn(pipelineFactory, 'createDeployPipeline').mockResolvedValue({
+        pipeline: { execute } as unknown as DeployPipeline,
+        deployRepo: { getQueuedDeploy, dropQueuedDeploy } as unknown as DeployRepository,
+        stackRepoWriter: {} as never,
+      });
+      oldSha = await seed({ plex: { host: 'alpha', autoDeploy: true }, sonarr: { host: 'alpha', autoDeploy: true } }, [
+        { path: composePath('plex'), content: OLD },
+        { path: 'plex/notes.txt', content: 'first notes' },
+        { path: composePath('sonarr'), content: 'image: sonarr:1' },
+      ]);
+      await commit([{ path: composePath('plex'), content: 'image: plex:2' }]);
+      newestSha = await commit([
+        { path: composePath('plex'), content: 'image: plex:3' },
+        { path: 'plex/notes.txt', content: 'newer notes' },
+        { path: composePath('sonarr'), content: 'image: sonarr:2' },
+      ]);
+    });
+
+    afterEach(() => {
+      pipelineSpy.mockRestore();
+    });
+
+    const commit = (files: repoModule.FileEntry[], filesToDelete?: string[]) =>
+      commitFiles(repoPath, () => ({ files, filesToDelete, message: 'change', author: { name: 'test', email: 'test@test.com' } }));
+
+    const failure = (attempt: Promise<unknown>) => attempt.then(() => null, (err: unknown) => err);
+
+    async function rollBack(commitSha: string) {
+      const { triggerStackDeploy } = await import('@/lib/stacks/stack-service');
+      return await triggerStackDeploy({ stack: 'plex', host: 'alpha', action: 'deploy', commitSha });
+    }
+
+    const headSha = async () => (await repoModule.getLog(repoPath, 1))[0].oid;
+
+    test('over several versions adds one commit that changes only the compose file of the stack', async () => {
+      await rollBack(oldSha);
+
+      const log = await repoModule.getLog(repoPath);
+      expect(log).toHaveLength(4);
+      expect(log[1].oid).toBe(newestSha);
+      expect(log[0].message).toBe(`Roll back plex to ${oldSha.slice(0, 7)}`);
+      expect(await repoModule.diffCommits(repoPath, newestSha, log[0].oid)).toEqual([composePath('plex')]);
+      expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe(OLD);
+    });
+
+    test('deploys the old compose file once, with the new commit', async () => {
+      const result = await rollBack(oldSha);
+
+      expect(result.deployId).toBe(99);
+      expect(deployed).toEqual([{
+        stack: 'plex',
+        host: 'alpha',
+        composeContent: OLD,
+        commitSha: await headSha(),
+        envContent: '',
+        action: 'deploy',
+        trigger: 'manual_rollback',
+        autoApproved: true,
+        forceRecreate: true,
+      }]);
+    });
+
+    test('can go forward again to a version in between and to the newest one', async () => {
+      await rollBack(oldSha);
+      await rollBack(newestSha);
+
+      expect(await readFileFromRepo(repoPath, composePath('plex'))).toBe('image: plex:3');
+      expect(deployed.at(-1)).toMatchObject({ composeContent: 'image: plex:3', commitSha: await headSha() });
+    });
+
+    test('to the version the repository already has adds no commit, and still recreates the containers', async () => {
+      const latest = await commit([{ path: composePath('plex'), content: OLD }]);
+
+      await rollBack(oldSha);
+
+      expect(await headSha()).toBe(latest);
+      expect(deployed.at(-1)).toMatchObject({ commitSha: latest, composeContent: OLD, forceRecreate: true });
+    });
+
+    describe('while a git push lands', () => {
+      const push = (): DeployRequest => ({
+        stack: 'plex', host: 'alpha', composeContent: 'image: plex:4', commitSha: 'pushed', envContent: '', action: 'deploy', trigger: 'git_push', autoApproved: true,
+      });
+
+      test('drops a push that landed before the commit, because the rollback replaces it', async () => {
+        const rollingBack = withRepoLock(repoPath, async () => {
+          const rollback = rollBack(oldSha);
+          await commit([{ path: composePath('plex'), content: 'image: plex:4' }]);
+          waitingPush = push();
+          return { rollback };
+        });
+        await (await rollingBack).rollback;
+
+        expect((await repoModule.getLog(repoPath, 2)).map(({ message }) => message)).toEqual([`Roll back plex to ${oldSha.slice(0, 7)}`, 'change']);
+        expect(dropQueuedDeploy.mock.calls).toEqual([[push()]]);
+      });
+
+      test('keeps a push that landed after the commit', async () => {
+        const writeRef = git.writeRef.bind(git);
+        const writeSpy = spyOn(git, 'writeRef').mockImplementation(async (args) => {
+          await writeRef(args);
+          waitingPush = push();
+        });
+        await rollBack(oldSha);
+        expect(writeSpy).toHaveBeenCalled();
+        writeSpy.mockRestore();
+        expect(dropQueuedDeploy).not.toHaveBeenCalled();
+      });
+
+      test('keeps the push when the commit cannot be written', async () => {
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+        const writeSpy = spyOn(git, 'writeCommit').mockRejectedValue(new Error('ENOSPC: no space left on device'));
+        waitingPush = push();
+        await failure(rollBack(oldSha));
+        writeSpy.mockRestore();
+        errorSpy.mockRestore();
+        expect(dropQueuedDeploy).not.toHaveBeenCalled();
+      });
+    });
+
+    test('makes no commit when the pipeline refuses the deploy', async () => {
+      execute.mockResolvedValueOnce({ status: 'failed', logs: 'Stack "plex" has a deploy (#7) awaiting approval.' });
+
+      expect(await failure(rollBack(oldSha))).toMatchObject({
+        message: 'Deploy of alpha/plex could not be started: Stack "plex" has a deploy (#7) awaiting approval.',
+      });
+
+      expect(await headSha()).toBe(newestSha);
+    });
+
+    test('deploys nothing and says why when the commit cannot be written', async () => {
+      const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
+      const writeSpy = spyOn(git, 'writeCommit').mockRejectedValue(new Error('ENOSPC: no space left on device'));
+
+      const refusal = await failure(rollBack(oldSha));
+      writeSpy.mockRestore();
+      errorSpy.mockRestore();
+
+      expect(refusal).toEqual(new Error(
+        'The change could not be saved in the stacks repository, so nothing was deployed. Check the server logs, then try again.',
+      ));
+      expect(await headSha()).toBe(newestSha);
+      expect(deployed).toEqual([]);
+    });
+
+    test('names the file that is in the way of the compose file, and deploys nothing', async () => {
+      const blocked = await commit([{ path: 'plex', content: 'a file' }], ['plex/']);
+
+      expect(await failure(rollBack(oldSha))).toMatchObject({
+        code: 'stacks_path_refused',
+        message: stacksPathTakenMessage('plex', 'rollback'),
+      });
+
+      expect(await headSha()).toBe(blocked);
+      expect(deployed).toEqual([]);
     });
   });
 

@@ -152,12 +152,14 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
   const secretsDirty = Object.values(dirtyFields.secrets ?? {}).some(Boolean)
   const anyDirty = composeDirty || secretsDirty
 
-  // Adopt a new saved compose (background refetch, or an external edit) only when
-  // the user hasn't diverged, so an in-progress draft is never overwritten.
+  // A rollback, a push or a save in another tab changes the saved compose file. Unsaved changes stay in the editor, but
+  // count against the new file. Otherwise undoing them would show the old file as if it were saved.
   useEffect(() => {
-    if (!form.getFieldState('compose').isDirty) {
-      form.resetField('compose', { defaultValue: detail.composeContent })
-    }
+    // The form ignores a new default for a field it does not know yet, and the editor registers it only once it has loaded.
+    form.register('compose')
+    const draft = form.getFieldState('compose').isDirty ? form.getValues('compose') : undefined
+    form.resetField('compose', { defaultValue: detail.composeContent })
+    if (draft !== undefined) form.setValue('compose', draft, { shouldDirty: true })
   }, [detail.composeContent, form])
 
   // Leave-guard. `useBlocker` intercepts router navigation; the beforeunload hook
@@ -230,6 +232,11 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
     queryClient.invalidateQueries({ queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName] })
     queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
     queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
+  }
+
+  function refetchAfterRollback() {
+    invalidateDeployAndStacks()
+    queryClient.invalidateQueries({ queryKey: ['stack-detail', stackName] })
   }
 
   /** Reads the stack for its refusal alone: the server throws when the repository is missing. */
@@ -530,6 +537,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
                 isLoading={historyLoading}
                 stackName={stackName}
                 host={detail.host}
+                composeDirty={composeDirty}
                 onRollbackComplete={(result) => {
                   const outcome = formatDeployOutcome({
                     host: detail.host,
@@ -542,9 +550,7 @@ function StackEditor({ stackName, detail }: Readonly<StackEditorFormProps>) {
                   if (outcome && deployToastGate.shouldToast(result.deployId)) {
                     showToast(outcome.message, outcome.severity)
                   }
-                  queryClient.invalidateQueries({ queryKey: [...DEPLOY_HISTORY_QUERY_KEY, stackName] })
-                  queryClient.invalidateQueries({ queryKey: STACKS_QUERY_KEY })
-                  queryClient.invalidateQueries({ queryKey: STACK_DRIFT_QUERY_KEY })
+                  refetchAfterRollback()
                 }}
                 onRollbackError={(err) => {
                   showToast(err.message, 'error')

@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { computeSyncStatus } from '@/lib/stacks/stack-mappers';
+import { computeSyncStatus, toStackDeployRecord } from '@/lib/stacks/stack-mappers';
 import type { DeployRecord } from '@/lib/deploy/types';
 
 const baseRecord: DeployRecord = {
@@ -18,6 +18,10 @@ const baseRecord: DeployRecord = {
   startedAt: null,
   postSuccess: null,
 };
+
+test('the page gets the version that a rollback put back', () => {
+  expect(toStackDeployRecord({ ...baseRecord, rollbackTo: 'old' })).toMatchObject({ commitSha: 'abc123', rollbackTo: 'old' });
+});
 
 describe('computeSyncStatus', () => {
   test('returns unknown when no deploy history', () => {

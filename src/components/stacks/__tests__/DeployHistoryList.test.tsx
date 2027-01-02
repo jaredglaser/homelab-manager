@@ -319,7 +319,7 @@ describe('DeployHistoryList', () => {
     expect(screen.getByText('Recreate')).toBeDefined();
   });
 
-  it('shows "Rollback" label (not "Recreate") for a manual_rollback deploy, which also carries forceRecreate:true', () => {
+  it('shows the version a rollback went to, which is its own commit when it has no new one', () => {
     const rollbackRecord: StackDeployRecord[] = [
       {
         id: 11,
@@ -335,8 +335,11 @@ describe('DeployHistoryList', () => {
         createdAt: new Date().toISOString(),
       },
     ];
-    render(<DeployHistoryList records={rollbackRecord} isLoading={false} />, { wrapper: createWrapper() });
-    expect(screen.getByText('Rollback')).toBeDefined();
+    const withNewCommit: StackDeployRecord = { ...rollbackRecord[0], id: 12, commitSha: 'eeff778899', rollbackTo: '1a2b3c4d5e' };
+    render(<DeployHistoryList records={[...rollbackRecord, withNewCommit]} isLoading={false} />, { wrapper: createWrapper() });
+    expect(screen.getByText('Rollback to ccdd445')).toBeDefined();
+    expect(screen.getByText('eeff778')).toBeDefined();
+    expect(screen.getByText('Rollback to 1a2b3c4')).toBeDefined();
     expect(screen.queryByText('Recreate')).toBeNull();
   });
 

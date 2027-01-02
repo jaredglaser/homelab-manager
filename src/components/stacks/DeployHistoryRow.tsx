@@ -41,7 +41,7 @@ const ACTION_LABEL: Record<DeployAction, string> = {
 };
 
 function getActionLabel(record: StackDeployRecord): string {
-  if (record.action === 'deploy' && record.trigger === 'manual_rollback') return 'Rollback';
+  if (record.action === 'deploy' && record.trigger === 'manual_rollback') return `Rollback to ${(record.rollbackTo ?? record.commitSha).slice(0, 7)}`;
   if (record.action === 'deploy' && record.forceRecreate) return 'Recreate';
   return ACTION_LABEL[record.action];
 }
@@ -57,6 +57,7 @@ interface DeployHistoryRowProps {
   record: StackDeployRecord;
   stackName?: string;
   host?: string;
+  composeDirty?: boolean;
   onRollbackComplete?: (result: TriggerDeployResult) => void;
   onRollbackError?: (err: Error) => void;
   onApprove?: (deployId: number) => void;
@@ -66,7 +67,7 @@ interface DeployHistoryRowProps {
   _triggerDeploy?: typeof triggerDeploy;
 }
 
-export default function DeployHistoryRow({ record, stackName, host, onRollbackComplete, onRollbackError, onApprove, onReject, isApproving, isRejecting, _triggerDeploy }: Readonly<DeployHistoryRowProps>) {
+export default function DeployHistoryRow({ record, stackName, host, composeDirty = false, onRollbackComplete, onRollbackError, onApprove, onReject, isApproving, isRejecting, _triggerDeploy }: Readonly<DeployHistoryRowProps>) {
   const isRunning = record.status === 'in_progress';
   const canExpand = isRunning || Boolean(record.logs);
   // A running deploy opens by itself, and stays open when it ends to show its output.
@@ -211,6 +212,7 @@ export default function DeployHistoryRow({ record, stackName, host, onRollbackCo
           onConfirm={handleRollbackConfirm}
           stackName={stackName}
           commitSha={record.commitSha}
+          composeDirty={composeDirty}
         />
       )}
     </>

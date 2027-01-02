@@ -581,6 +581,57 @@ describe('DeployPipeline', () => {
       );
     });
 
+    describe('with a commit to write first', () => {
+      const rollback: DeployRequest = { ...testRequest, commitSha: 'old', trigger: 'manual_rollback' };
+      let steps: string[];
+      const commit = () => { steps.push('commit'); return Promise.resolve('new'); };
+      const fullDisk = () => Promise.reject(new Error('disk full'));
+
+      beforeEach(() => {
+        steps = [];
+        deployRepo.insertDeployIfNoActive = mock(async () => { steps.push('take the entry'); return 7; });
+        deployRepo.recordRollbackCommit = mock(async (id: number, sha: string) => { steps.push(`entry ${id} has ${sha}`); });
+        deployRepo.recordSentEnv = mock(async () => { steps.push('deploy'); });
+      });
+
+      it('commits once the deploy can no longer be refused, and before it starts', async () => {
+        await runInBackground(pipeline.execute(rollback, commit));
+        expect(steps).toEqual(['take the entry', 'commit', 'entry 7 has new', 'deploy']);
+      });
+
+      it('makes no commit when another deploy is in the way', async () => {
+        deployRepo.insertDeployIfNoActive = mock().mockResolvedValue(null);
+        expect(await pipeline.execute(rollback, commit)).not.toHaveProperty('deployId');
+        expect(steps).toEqual([]);
+      });
+
+      it('makes no commit and no entry when a secret cannot be read', async () => {
+        secretResolver.resolve = mock().mockRejectedValue(new Error('cannot decrypt'));
+        const attempt = pipeline.execute({ ...rollback, composeContent: 'image: plex:${TAG}' }, commit);
+        expect(await attempt.catch((err: unknown) => err)).toEqual(new Error('cannot decrypt'));
+        expect(steps).toEqual([]);
+      });
+
+      it('deploys nothing when the new commit cannot be recorded', async () => {
+        const errorSpy = spyOn(console, 'error').mockImplementation(() => undefined);
+        deployRepo.recordRollbackCommit = mock().mockRejectedValue(new Error('db down'));
+        const result = await pipeline.execute(rollback, commit);
+        await drainDetached();
+        expect(errorSpy).toHaveBeenCalledWith('Failed to record commit new for deploy 7:', new Error('db down'));
+        errorSpy.mockRestore();
+        expect(result).toEqual({ status: 'failed', logs: 'db down', deployId: 7 });
+        expect(steps).toEqual(['take the entry', 'commit']);
+      });
+
+      it('deploys nothing and records why when the commit fails', async () => {
+        const result = await pipeline.execute(rollback, fullDisk);
+        await drainDetached();
+        expect(result).toEqual({ status: 'failed', logs: 'disk full', deployId: 7 });
+        expect(deployRepo.updateStatus).toHaveBeenLastCalledWith(7, 'failed', 'disk full');
+        expect(steps).toEqual(['take the entry']);
+      });
+    });
+
     it('falls back to the generic conflict message when the active row cannot be read', async () => {
       const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
       deployRepo = createMockDeployRepo({

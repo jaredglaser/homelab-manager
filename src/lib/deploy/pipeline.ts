@@ -92,8 +92,12 @@ export class DeployPipeline {
     this.onUpdateSuccess = deps.onUpdateSuccess;
   }
 
-  /** A git push has to wait in the queue before this. Starting it takes it out. */
-  async execute(request: DeployRequest): Promise<PipelineResult> {
+  /**
+   * A git push has to wait in the queue before this. Starting it takes it out.
+   * @param commit Writes the version to deploy to the stacks repository and returns its commit. It runs once nothing can
+   * refuse the deploy any more, so a refused deploy leaves no commit.
+   */
+  async execute(request: DeployRequest, commit?: () => Promise<string>): Promise<PipelineResult> {
     // 1. Validate: host exists in managed_hosts
     const host = await this.hostsRepo.findByName(request.host);
     if (!host) {
@@ -217,6 +221,19 @@ export class DeployPipeline {
       return { status: 'pending', logs: 'Awaiting manual approval', deployId };
     }
 
+    if (commit) {
+      try {
+        request = { ...request, commitSha: await commit() };
+        await this.deployRepo.recordRollbackCommit(deployId, request.commitSha).catch((err: unknown) => {
+          console.error(`Failed to record commit ${request.commitSha} for deploy ${deployId}:`, err);
+          throw err;
+        });
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        this.detach(() => this.finishFailed(request, deployId, errorMsg));
+        return { status: 'failed', logs: errorMsg, deployId };
+      }
+    }
     await this.notifyInProgress(request, deployId);
 
     // 6. Dispatch to agent. A push waits for the result, because the stacks of one push deploy one after the other on a
