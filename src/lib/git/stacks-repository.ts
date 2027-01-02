@@ -4,6 +4,7 @@ import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { StacksRepositoryRecord } from '@/lib/database/repositories/stacks-repository-record';
 import { loadGitConfig } from '@/lib/config/git-config';
+import { tagDatabaseAway } from '@/lib/database/database-away';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
 import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, withRepoLock, type CommitCallback } from '@/lib/git/repo';
@@ -16,7 +17,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Returns the folder of the stacks repository, or throws when it does not hold the one the database records. */
 export async function openStacksRepository(): Promise<string> {
   const { repoPath } = loadGitConfig();
-  const recordedId = await (await connectRecord()).getId();
+  const recordedId = await tagDatabaseAway(async () => await (await connectRecord()).getId());
   if (recordedId === null) return await changeStacksRepository((path) => Promise.resolve(path));
   await requireRepository(repoPath, recordedId);
   return repoPath;

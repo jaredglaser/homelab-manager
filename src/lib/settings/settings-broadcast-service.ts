@@ -1,5 +1,5 @@
 import type { SettingsWireMessage } from '@/types/settings';
-import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ConnectListener, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 import { HeldSubscribers, type HeldSubscriber } from '@/lib/database/held-subscribers';
 import { USER_SETTINGS_CHANNEL, parseUserSettingsNotifyPayload } from '@/lib/database/repositories/settings-repository';
@@ -19,7 +19,7 @@ async function defaultLoadSingleSetting(key: string): Promise<string | null> {
 }
 
 export interface SettingsBroadcastServiceDeps<Scope = void> {
-  connect?: () => Promise<ListenerConnection>;
+  connect?: ConnectListener;
   channel?: string;
   /** Maps a NOTIFY payload to the scope whose subscribers receive the change. A null result drops it. */
   parseNotification?: (payload: string) => { scope: Scope; key: string } | null;
@@ -41,7 +41,7 @@ export class SettingsBroadcastService<Scope = void> {
   private listening: AbortController | null = null;
   private listener: PgListener | null = null;
   private listened = false;
-  private readonly connect: () => Promise<ListenerConnection>;
+  private readonly connect: ConnectListener;
   private readonly channel: string;
   private readonly parseNotification: (payload: string) => { scope: Scope; key: string } | null;
   private readonly loadAllSettings: (scope: Scope) => Promise<Map<string, string>>;

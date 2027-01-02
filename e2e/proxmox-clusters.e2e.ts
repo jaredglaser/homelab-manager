@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, overrideServerFn } from './fixtures';
+import { test, expect, acceptServerFns, overrideServerFn, rejectServerFn } from './fixtures';
 
 async function openProxmoxClusters(
   page: Page,
@@ -192,4 +192,14 @@ test('the not-set-up notice links to the Proxmox clusters section of the Hosts p
   await expect(page).toHaveURL(/\/hosts#proxmox$/);
   await expect(page.getByTestId('agent-row-media-server')).toBeAttached();
   await expect(page.getByRole('heading', { name: 'Proxmox clusters' })).toBeInViewport();
+});
+
+test('says that the clusters could not be loaded, and shows them by itself once they load', async ({ page }) => {
+  await rejectServerFn(page, 'listProxmoxConnections', { code: 'database_away', field: null, message: 'away' });
+  await page.goto('/hosts#proxmox');
+  const section = page.locator('#proxmox');
+  await expect(section.getByText('Could not load the Proxmox clusters. Trying again.', { exact: true })).toBeVisible();
+
+  await acceptServerFns(page);
+  await expect(section.getByText('homelab', { exact: true })).toBeVisible({ timeout: 10_000 });
 });

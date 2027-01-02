@@ -1,7 +1,7 @@
 import type { DockerInventorySnapshotContainer, DockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import { zDockerInventoryBroadcastEvent } from '@/types/docker-inventory';
 import type { DockerContainerEventUpsertRow } from '@/lib/database/repositories/docker-container-event-repository';
-import { listenWithReconnect, type ListenerConnection, type PgListener } from '@/lib/database/pg-listener';
+import { listenWithReconnect, type ConnectListener, type PgListener } from '@/lib/database/pg-listener';
 import { connectServerListener, getServerPool } from '@/lib/database/snapshot-broadcaster';
 import { HeldSubscribers, type HeldSubscriber } from '@/lib/database/held-subscribers';
 
@@ -90,7 +90,7 @@ async function defaultLoadSnapshot(): Promise<DockerInventorySnapshotContainer[]
 }
 
 export interface DockerInventoryBroadcastServiceDeps {
-  connect?: () => Promise<ListenerConnection>;
+  connect?: ConnectListener;
   loadSnapshot?: () => Promise<DockerInventorySnapshotContainer[]>;
 }
 
@@ -105,7 +105,7 @@ export class DockerInventoryBroadcastService {
   private listening: AbortController | null = null;
   private listener: PgListener | null = null;
   private listened = false;
-  private readonly connect: () => Promise<ListenerConnection>;
+  private readonly connect: ConnectListener;
   private readonly loadSnapshot: () => Promise<DockerInventorySnapshotContainer[]>;
 
   constructor(deps: DockerInventoryBroadcastServiceDeps = {}) {

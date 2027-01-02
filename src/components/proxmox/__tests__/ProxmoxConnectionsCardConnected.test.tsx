@@ -11,7 +11,7 @@ import type * as ProxmoxFunctions from '@/data/proxmox/functions'
 import type * as ToastAtom from '@/hooks/toastAtom'
 import type * as MuxConnection from '@/lib/mux/mux-connection'
 import { removalFailureMessage } from '@/lib/errors/server-fn-error-copy'
-import { proxmoxAddressTaken } from '@/lib/errors/proxmox-connection-copy'
+import { PROXMOX_LOAD_FAILED, proxmoxAddressTaken } from '@/lib/errors/proxmox-connection-copy'
 import type { SaveProxmoxConnectionResult } from '@/data/proxmox/connection-handlers'
 import type { ProxmoxConnectionSummary } from '@/types/proxmox'
 
@@ -70,6 +70,32 @@ describe('ProxmoxConnectionsCard', () => {
     }))
 
     expect(await screen.findByText('Proxmox rejected the API token. Check the token ID and secret, and that the token can read the cluster.')).toBeDefined()
+  })
+
+  it('goes on trying a first load that fails, says so meanwhile, and shows the list once it loads', async () => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 20 } } })
+    let down = true
+    list.mockImplementation(() => (down ? Promise.reject(new Error('timeout')) : Promise.resolve([saved])))
+    renderCard()
+    await screen.findByText(PROXMOX_LOAD_FAILED)
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(5))
+
+    down = false
+    await screen.findByText('homelab')
+    expect(screen.queryByText(PROXMOX_LOAD_FAILED)).toBeNull()
+  })
+
+  it('gives up reloading after a save, so the dialog does not stay open for the length of an outage', async () => {
+    queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 1 } } })
+    renderCard()
+    const user = setupUser()
+    await screen.findByText('homelab')
+    list.mockImplementation(() => Promise.reject(new Error('timeout')))
+    await editAndSave(user)
+
+    await waitFor(() => expect(screen.queryByRole('dialog') === null).toBe(true))
+    expect(screen.getByText('homelab')).toBeDefined()
+    list.mockImplementation(() => Promise.resolve([saved]))
   })
 
   it('toasts the accepted message after a save and reloads the list', async () => {

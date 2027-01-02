@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, spyOn } from 'bun:test';
 import { DockerContainerEventRepository } from '../docker-container-event-repository';
 import type { NewContainerEvent } from '../docker-container-event-repository';
+import type { Pool } from 'pg';
 import { createMockPool } from '@/lib/test/mock-pool';
 import { resetDegradedRowEnums } from '@/lib/database/repositories/row-enum';
 
@@ -145,6 +146,14 @@ describe('DockerContainerEventRepository', () => {
   });
 
   describe('getCurrentSnapshot', () => {
+    it('reads from the pool for snapshots, which may take longer than a write', async () => {
+      const writes = createMockPool();
+      const snapshots = createMockPool();
+      await new DockerContainerEventRepository(writes.pool as Pool, snapshots.pool as Pool).getCurrentSnapshot();
+      expect(writes.queries).toHaveLength(0);
+      expect(snapshots.queries).toHaveLength(1);
+    });
+
     it('issues DISTINCT ON query and returns mapped rows', async () => {
       mock.pushResult([dbRow, { ...dbRow, container_id: 'def456', name: 'sonarr', host: 'remotehost' }]);
 

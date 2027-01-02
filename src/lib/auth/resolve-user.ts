@@ -20,12 +20,14 @@ export async function resolveSessionFromCookie(request: Request): Promise<Authen
   const sessionToken = parseSessionCookie(cookieHeader, isSecureCookie());
   if (!sessionToken) return null;
 
-  if (!cachedSessionManager) {
-    const { buildSessionManager } = await import('@/lib/auth/session-manager');
-    cachedSessionManager = await buildSessionManager();
-  }
-
-  return cachedSessionManager.validateSession(sessionToken);
+  const { tagDatabaseAway } = await import('@/lib/database/database-away');
+  return await tagDatabaseAway(async () => {
+    if (!cachedSessionManager) {
+      const { buildSessionManager } = await import('@/lib/auth/session-manager');
+      cachedSessionManager = await buildSessionManager();
+    }
+    return await cachedSessionManager.validateSession(sessionToken);
+  });
 }
 
 /** Test-only reset of the cached session manager. */

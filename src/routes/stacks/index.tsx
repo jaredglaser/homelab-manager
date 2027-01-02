@@ -6,6 +6,7 @@ import { stacksQuery } from '@/components/stacks/stacks-query'
 import { listManagedHostNames } from '@/data/stacks/functions'
 import { STACK_DRIFT_QUERY_KEY } from '@/lib/constants/stacks-keys'
 import { isStacksRepositoryMissing } from '@/lib/errors/server-fn-error-copy'
+import { isDatabaseAwayError, retryUnlessRefused } from '@/lib/errors/tagged-server-error'
 import { Spinner } from '@/components/ui/spinner';
 
 export const Route = createFileRoute('/stacks/')({
@@ -22,6 +23,7 @@ function StacksList() {
   const hosts = useQuery({
     queryKey: HOST_NAMES_QUERY_KEY,
     queryFn: () => listManagedHostNames(),
+    retry: retryUnlessRefused,
   })
 
   function checkAgain() {
@@ -31,7 +33,7 @@ function StacksList() {
   }
 
   const list = stacks.data
-  const error = isStacksRepositoryMissing(list) ? list : stacks.error ?? hosts.error
+  const error = isStacksRepositoryMissing(list) ? list : [stacks.failureReason, hosts.failureReason].find(isDatabaseAwayError) ?? stacks.error ?? hosts.error
   const failure = error && (
     <StacksLoadFailure error={error} isChecking={stacks.isFetching || hosts.isFetching} onCheckAgain={checkAgain} />
   )

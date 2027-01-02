@@ -518,6 +518,13 @@ describe('stack-service repo-backed operations', () => {
       const { getManagedHostNames } = await import('@/lib/stacks/stack-service');
       expect(await getManagedHostNames()).toEqual(['alpha', 'beta']);
     });
+
+    test('tells the browser when the database is away', async () => {
+      hostList = () => Promise.reject(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+
+      const { getManagedHostNames } = await import('@/lib/stacks/stack-service');
+      expect(await getManagedHostNames().catch((err: unknown) => err)).toMatchObject({ code: 'database_away' });
+    });
   });
 
   describe('scanStackDrift', () => {

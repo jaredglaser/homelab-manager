@@ -1648,9 +1648,6 @@
   "src/lib/auth/resolve-user.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/return-await": {
-      "count": 1
     }
   },
   "src/lib/auth/session-manager.ts": {
@@ -3165,11 +3162,6 @@
       "count": 1
     }
   },
-  "src/worker/__tests__/hosts-listener.test.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/worker/__tests__/proxmox-connection-manager.test.ts": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -3198,11 +3190,6 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "src/worker/__tests__/settings-listener.test.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     }
   },
