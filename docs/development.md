@@ -6,8 +6,8 @@
 - [Bun](https://bun.sh) (package manager and runtime), in the version that [`.bun-version`](../.bun-version) names. Its installer needs `curl` and `unzip`
 - [Node.js](https://nodejs.org) 22.12 or newer. We recommend installing it with [nvm](https://github.com/nvm-sh/nvm), see [Clone the Repository and Install Bun and Node.js](#clone-the-repository-and-install-bun-and-nodejs). `bun dev` starts the development server Vite, which runs on Node. Without Node, every page answers with a 500 error
 - [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) 2.24 or newer
-- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see [ZFS Monitoring](../self-hosting/README.md#zfs-monitoring) in the self-hosting guide)
-- *(Optional)* A Proxmox VE cluster with an API token for monitoring (see [Proxmox VE Monitoring](../self-hosting/README.md#proxmox-ve-monitoring) in the self-hosting guide)
+- *(Optional)* A host running ZFS for pool monitoring (read over SSH, see [Add a ZFS machine](hosts/zfs.md))
+- *(Optional)* A Proxmox VE cluster with an API token for monitoring (see [Add your Proxmox cluster](hosts/proxmox.md))
 
 ### Clone the Repository and Install Bun and Node.js
 
@@ -137,7 +137,7 @@ services:
 EOF
 ```
 
-Open `manifest.yaml` (see [Manifest Format](git-stacks-repo.md#manifest-format)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. If you remove one, the app no longer manages it, but its containers keep running.
+Open `manifest.yaml` (see [the manifest](stacks-with-git.md#the-manifest)) and add the stack under `stacks:`. A new repository holds `stacks: {}`, so remove the `{}`. Don't remove stacks that are already in the list. If you remove one, the app no longer manages it, but its containers keep running.
 
 ```yaml
 stacks:
@@ -189,7 +189,7 @@ If you set this up when it still used Pocket ID 2, see [Updating from Pocket ID 
 
 ### Rotating the Dev Agent Keypair
 
-This is only for the development setup. For a real installation, follow [Rotating a Host Keypair](../self-hosting/README.md#rotating-a-host-keypair) in the self-hosting guide.
+This is only for the development setup. For a real installation, follow [Replace the host's key](hosts/docker.md#replace-the-hosts-key).
 
 To replace the keypair of the `localhost` host, open the **Hosts** page and find the host under **Docker hosts**. Press the key icon, then **Rotate keypair** and **Confirm rotation**. This changes the keypair only in the database. The agent still trusts the old key in `data/dev-agent-pubkey.json`, and the worker still uses the key it loaded at startup. Stats, container lists, logs and deploys fail with a 401 error until you write the new key to the file and restart both:
 
@@ -208,7 +208,9 @@ These commands use the default values: host name `localhost` (`DEV_HOST_NAME`), 
 
 ## Git Stacks Repository
 
-Stack compose files are stored in an in-app bare git repo served at `http://localhost:3000/api/git/stacks`. See [docs/git-stacks-repo.md](git-stacks-repo.md) for full details on the repo format, manifest schema, and how pushes trigger deploys.
+The app keeps the stacks in a bare git repository, which it serves at `http://localhost:3000/api/git/stacks`. [Stacks with git](stacks-with-git.md) shows how to use it.
+
+The repository is in the folder that `GIT_REPOS_DIR` names. With `bun dev`, set it to a folder that you can write to, such as `GIT_REPOS_DIR="./data/repos"`, because the default `/data/repos` is made for the container.
 
 ---
 
@@ -231,7 +233,7 @@ bun worker
 bun dev
 ```
 
-Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Docker Stack Management](../self-hosting/README.md#docker-stack-management) in the self-hosting guide.
+Login is off, because [`.env.example`](../.env.example) sets `AUTH_DISABLED="true"`. No agent runs in this setup, so the Docker page stays empty until you add a host with an agent on the **Hosts** page, see [Add a Docker host](hosts/docker.md).
 
 ---
 

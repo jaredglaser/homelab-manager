@@ -36,14 +36,14 @@ interface TlsFailureCopy {
   /** The next action, named concretely. */
   fix: string | Fix;
   /** Runbook anchor, when the fix needs more than one line of explanation. */
-  docAnchor?: string;
+  docPage?: string;
   /** True when running the same operation again cannot change the outcome. */
   retryUseless: boolean;
   /** True when the underlying detail carries the diagnosis, so it is worth showing. */
   includeDetail: boolean;
 }
 
-const TLS_RECOVERY_ANCHOR = 'agent-tls-recovery-the-manager-lost-its-pinned-certificate';
+const TLS_RECOVERY_PAGE = 'hosts/docker.md#agent-tls-recovery';
 
 export const REMOVE_CERTIFICATE_STEPS = 'If the agent is running, remove its certificate files on the agent host, restart it';
 
@@ -113,21 +113,21 @@ const TLS_FAILURE_COPY: Record<TlsFailureCode, TlsFailureCopy> = {
   pin_missing: {
     headline: 'The manager has no pinned certificate for this host, and the enrollment could not be completed.',
     fix: thenRetry(REMOVE_CERTIFICATE_STEPS),
-    docAnchor: TLS_RECOVERY_ANCHOR,
+    docPage: TLS_RECOVERY_PAGE,
     retryUseless: true,
     includeDetail: false,
   },
   cert_unverifiable: {
     headline: 'The agent is serving a certificate the manager cannot verify for this host.',
     fix: thenRetry('The certificate may have been re-issued since this host was enrolled, or its address may no longer match. Remove the certificate files on the agent host, restart it'),
-    docAnchor: TLS_RECOVERY_ANCHOR,
+    docPage: TLS_RECOVERY_PAGE,
     retryUseless: true,
     includeDetail: false,
   },
   agent_unreachable: {
     headline: 'The agent could not be reached.',
     fix: checkAddress((address) => `Check that its container is running and that ${address} is right`, 'Check that its container is running'),
-    docAnchor: TLS_RECOVERY_ANCHOR,
+    docPage: TLS_RECOVERY_PAGE,
     retryUseless: false,
     includeDetail: false,
   },
@@ -192,13 +192,13 @@ export interface TlsFailureGuidance {
   /** True when running the same operation again cannot change the outcome. */
   retryUseless: boolean;
   /** Runbook anchor to link, when the fix needs more explanation than the message carries. */
-  docAnchor?: string;
+  docPage?: string;
 }
 
 export function tlsFailureGuidance(code: TlsFailureCode, detail?: string): TlsFailureGuidance {
-  const { docAnchor, retryUseless } = TLS_FAILURE_COPY[code];
+  const { docPage, retryUseless } = TLS_FAILURE_COPY[code];
   const message = tlsFailureMessage(code, 'dialog', detail);
-  return docAnchor ? { message, retryUseless, docAnchor } : { message, retryUseless };
+  return docPage ? { message, retryUseless, docPage } : { message, retryUseless };
 }
 
 export function tlsFailureMessage(code: TlsFailureCode, place: keyof typeof PLACES, detail?: string): string {

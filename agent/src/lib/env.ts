@@ -8,7 +8,7 @@ interface EnvReader<T> {
 
 export interface EnvFileEntry {
   section: string;
-  /** At most two lines: more goes in self-hosting/README.md or docs/. */
+  /** At most two lines: more goes in docs/. */
   comment?: string;
   /** Value on the line in .env.example, when it is not the default. */
   example?: string;
@@ -19,7 +19,7 @@ export interface EnvFileEntry {
 /** Set by a person, so it has a line in .env.example. */
 export type Setting<T> = EnvReader<T> & EnvFileEntry & { setBy: 'operator' | 'developer' };
 
-/** Set by a person on the agent container, so it has a row in self-hosting/README.md. */
+/** Set by a person on the agent container, so it has a row in docs/environment-variables.md. */
 export type AgentSetting<T> = EnvReader<T> & { setBy: 'operator'; section?: undefined; description: string; example?: string };
 
 /** Set by the image build, the agent's updater or the operating system, or removed. It is not documented for users. */

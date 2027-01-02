@@ -138,7 +138,7 @@ describe('tlsFailureMessage', () => {
   });
 
   it('carries the runbook anchor only where the message cannot carry the whole fix', () => {
-    expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docAnchor)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
+    expect(TLS_FAILURE_CODES.filter((code) => tlsFailureGuidance(code).docPage)).toEqual(['pin_missing', 'cert_unverifiable', 'agent_unreachable']);
   });
 
   it('appends the detail only where it carries the diagnosis', () => {

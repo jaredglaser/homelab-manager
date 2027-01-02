@@ -1,4 +1,4 @@
-// Remakes the pictures in self-hosting/sign-in.md: bun scripts/sign-in-guide/record.ts [folder]
+// Remakes the pictures in docs/sign-in.md: bun scripts/sign-in-guide/record.ts [folder]
 // Run it when the sign-in pages of Homelab Manager or of Pocket ID change, or the files printed in the guides.
 // It takes those files from the blocks below a `<!-- file: ... -->` line, so keep these lines in the guides.
 // Needs Docker, ffmpeg, certutil (libnss3-tools) and Playwright's Chromium, or another one in CHROMIUM_PATH.
@@ -10,14 +10,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = join(import.meta.dir, '..', '..');
-const out = process.argv[2] ?? join(root, 'self-hosting/images/sign-in');
+const out = process.argv[2] ?? join(root, 'docs/images/sign-in');
 const port = Number(process.env.RECORD_PORT ?? 18443);
 const NAME = 'sign-in-guide';
 // Outside the guide's folder, so that it can't be committed with the pictures.
 const FAILURE_PICTURE = join(tmpdir(), `${NAME}-failed.png`);
 const VIEW = { width: 1200, height: 760 };
 
-const guides = await Promise.all(['https-with-caddy.md', 'sign-in.md'].map((name) => Bun.file(join(root, 'self-hosting', name)).text()));
+const guides = await Promise.all(['https-with-caddy.md', 'sign-in.md'].map((name) => Bun.file(join(root, 'docs', name)).text()));
 const work = await mkdtemp(join(tmpdir(), `${NAME}-`));
 const DIRS = { caddy: join(work, 'caddy'), 'pocket-id': join(work, 'pocket-id'), 'homelab-manager': join(work, 'homelab-manager') };
 type Stack = keyof typeof DIRS;

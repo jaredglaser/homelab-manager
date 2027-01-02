@@ -7,11 +7,11 @@ You need:
 - a machine with Docker for the app, a second one for an agent, and an empty one for the fresh install
 - a machine with ZFS and a test pool that mirrors two disks
 - a Proxmox VE machine
-- HTTPS and a sign-in provider, as in the [sign-in guide](../../../self-hosting/sign-in.md), with one admin, one operator and one viewer
+- HTTPS and a sign-in provider, as in the [sign-in guide](../../../docs/sign-in.md), with one admin, one operator and one viewer
 
 ## Before the release
 
-These checks run with the `main` images. The [image tags](../../../self-hosting/README.md#image-tags) section shows how to use them for the app and for an agent. Write down which commit they were built from.
+These checks run with the `main` images. The [versions](../../../docs/updating/README.md#choose-a-version) section shows how to use them for the app and for an agent. Write down which commit they were built from.
 
 ### Update an existing install
 
@@ -19,9 +19,9 @@ Install the last published release. Set up sign-in, a Docker host, a ZFS node, a
 
 | Do | What you must see |
 |---|---|
-| Update the app with the [update guide](../../../self-hosting/updating/README.md), to `main`. Leave the agent on the old version. | Every command in the guide works. Users, hosts, stacks, secrets and history are still there. The stacks' containers kept running. |
+| Update the app with the [update guide](../../../docs/updating/README.md), to `main`. Leave the agent on the old version. | Every command in the guide works. Users, hosts, stacks, secrets and history are still there. The stacks' containers kept running. |
 | With the old agent, deploy a stack and open a log and a terminal. | All three work, or the app says that the agent must be updated. |
-| Do what the milestone's description tells users to do, and [update the agent](../../../self-hosting/README.md#image-tags) to `main`. | The Hosts page shows `main` for the agent, and live numbers come back. |
+| Do what the milestone's description tells users to do, and [update the agent](../../../docs/updating/README.md#choose-a-version) to `main`. | The Hosts page shows `main` for the agent, and live numbers come back. |
 
 Use this install for all the checks below, except the fresh install.
 
@@ -29,7 +29,7 @@ Use this install for all the checks below, except the fresh install.
 
 | Do | What you must see |
 |---|---|
-| Follow the [Quick Start](../../../self-hosting/README.md#quick-start) and the [sign-in guide](../../../self-hosting/sign-in.md) on an empty machine. | The app opens over HTTPS, and you can sign in. |
+| Follow the [install guide](../../../docs/install.md) and the [sign-in guide](../../../docs/sign-in.md) on an empty machine. | The app opens over HTTPS, and you can sign in. |
 | Press **Add Docker host** and follow the dialog. | The host is healthy, its address starts with `https://`, and its containers are on the Docker page. |
 | Deploy a stack to that host. | The stack's container runs. |
 
@@ -56,7 +56,7 @@ Use this install for all the checks below, except the fresh install.
 | Change the compose file, press **Save & Commit**, then **Deploy**. | The container has the change. |
 | Roll back to the first deploy on the **Deploys** tab. | The container is as it was before the change. |
 | Stop and restart a container on the **Containers** tab. | Its state changes on the page without a reload. |
-| Turn on **Auto Deploy** in a stack's settings, clone the [git repository](../../../docs/git-stacks-repo.md), and push a change to that stack. | The push is accepted, and the stack deploys by itself. |
+| Turn on **Auto Deploy** in a stack's settings, clone the [git repository](../../../docs/stacks-with-git.md), and push a change to that stack. | The push is accepted, and the stack deploys by itself. |
 | Push an image name that doesn't exist, then push the right one again. | The first deploy fails and names the image. The second one succeeds. |
 | On the host, edit `/opt/homelab-manager/stacks/<stack>/docker-compose.yml`. Then press **Refresh** on the Stacks page. | The app shows that the stack differs. **Redeploy repo version** puts it right. |
 | Press **Teardown**. | The containers are gone, and the stack is still in the list. |
@@ -127,5 +127,5 @@ These checks need the published images.
 |---|---|
 | Open the [releases page](https://github.com/jaredglaser/homelab-manager/releases). | The new version, with what users must do. |
 | Install the release before it: open the guide at that version's tag on GitHub, and set `HLM_IMAGE_TAG` to that version. Then follow the newest update guide. | The app runs the new version, and everything you set up is still there. |
-| Press **Update agent** if the new version is a patch. Otherwise [set its new version](../../../self-hosting/README.md#image-tags) on the host. | The Hosts page shows the new version within a few minutes, and live numbers come back. |
-| Follow the Quick Start on an empty machine, and add a Docker host. | The app and the agent run the new version. |
+| Press **Update agent** if the new version is a patch. Otherwise [set its new version](../../../docs/updating/README.md#choose-a-version) on the host. | The Hosts page shows the new version within a few minutes, and live numbers come back. |
+| Follow the install guide on an empty machine, and add a Docker host. | The app and the agent run the new version. |

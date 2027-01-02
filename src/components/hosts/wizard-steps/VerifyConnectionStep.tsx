@@ -49,9 +49,9 @@ export default function VerifyConnectionStep({ isProvisioning, error }: VerifyCo
             {!error.retryUseless && (
               <p className="text-sm">Use Re-run provisioning below.</p>
             )}
-            {error.docAnchor && (
+            {error.docPage && (
               <p className="text-sm">
-                See the <DocLink anchor={error.docAnchor}>TLS recovery steps</DocLink> in the self-hosting guide.
+                See the <DocLink page={error.docPage}>TLS recovery steps</DocLink> in the self-hosting guide.
               </p>
             )}
           </AlertDescription>

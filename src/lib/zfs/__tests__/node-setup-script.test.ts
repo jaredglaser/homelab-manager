@@ -724,9 +724,9 @@ Match all
         }
       });
 
-      test('fit the line limit and stand word for word in the self-hosting guide', () => {
+      test('fit the line limit and stand word for word in the ZFS guide', () => {
         expect(removal.split('\n').filter((line) => line.length > SETUP_SCRIPT_MAX_LINE)).toEqual([]);
-        expect(readFileSync(join(import.meta.dir, '../../../../self-hosting/README.md'), 'utf-8')).toContain(`\`\`\`sh\n${removal}\`\`\`\n`);
+        expect(readFileSync(join(import.meta.dir, '../../../../docs/hosts/zfs.md'), 'utf-8')).toContain(`\`\`\`sh\n${removal}\`\`\`\n`);
       });
     });
 

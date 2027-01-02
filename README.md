@@ -7,10 +7,10 @@ One self-hosted app for your Docker hosts, ZFS pools and Proxmox cluster. See ev
   <img src="docs/images/readme/docker-light.png" alt="The Docker page with the containers of two hosts. One container is open and shows its chart and its details.">
 </picture>
 
-**[Try the live demo](https://jaredglaser.github.io/homelab-manager/)** · **[Install it](self-hosting/README.md)**
+**[Try the live demo](https://jaredglaser.github.io/homelab-manager/)** · **[Install it](docs/install.md)**
 
 > [!WARNING]
-> Homelab Manager is at version 0.x, so some updates need extra steps. Before you update, make a backup and read [Updating](self-hosting/updating/README.md).
+> Homelab Manager is at version 0.x, so some updates need extra steps. Before you update, make a backup and read [Updating](docs/updating/README.md).
 
 ## What you can do
 
@@ -26,11 +26,11 @@ One self-hosted app for your Docker hosts, ZFS pools and Proxmox cluster. See ev
 
 ## Install
 
-You need a machine with Docker 24 or newer and Docker Compose 2.20 or newer. The [install guide](self-hosting/README.md) takes you from an empty folder to the running app.
+You need a machine with Docker 24 or newer and Docker Compose 2.20 or newer. The [install guide](docs/install.md) takes you from an empty folder to the running app.
 
 Keep Homelab Manager on your home network, and don't expose it to the internet. You can set up sign-in with Pocket ID or another OpenID Connect provider, or leave it off if you trust everyone on your network.
 
-More guides: [Sign-in with Pocket ID](self-hosting/sign-in.md) · [HTTPS with Caddy](self-hosting/https-with-caddy.md) · [Stacks with git](docs/git-stacks-repo.md) · [Updating](self-hosting/updating/README.md)
+More guides: [Sign-in with Pocket ID](docs/sign-in.md) · [HTTPS with Caddy](docs/https-with-caddy.md) · [Stacks with git](docs/stacks-with-git.md) · [Updating](docs/updating/README.md) · [All guides](docs/README.md)
 
 ## How it works
 
@@ -48,7 +48,7 @@ The [architecture page](docs/architecture.md) explains the design in detail.
 
 ## Help and contributing
 
-If something doesn't work, look at [Troubleshooting](self-hosting/README.md#troubleshooting), then ask in [Discussions](https://github.com/jaredglaser/homelab-manager/discussions). If you found a bug, [report it](https://github.com/jaredglaser/homelab-manager/issues/new/choose). To change the code, start with [CONTRIBUTING.md](CONTRIBUTING.md).
+If something doesn't work, look at [Troubleshooting](docs/troubleshooting.md), then ask in [Discussions](https://github.com/jaredglaser/homelab-manager/discussions). If you found a bug, [report it](https://github.com/jaredglaser/homelab-manager/issues/new/choose). To change the code, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it's developed
 

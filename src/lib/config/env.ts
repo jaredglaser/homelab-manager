@@ -170,7 +170,7 @@ export const otherEnvFileEntries: Record<string, EnvFileEntry> = {
   MASTER_KEY_v2: {
     section: 'masterKey',
     example: '',
-    comment: 'To rotate the key, add the new one as MASTER_KEY_v2 (or MASTER_KEY_FILE_v2) and keep the old one.\nSteps: Master Key Rotation in self-hosting/README.md.',
+    comment: 'To rotate the key, add the new one as MASTER_KEY_v2 (or MASTER_KEY_FILE_v2) and keep the old one.\nSteps: docs/master-key.md.',
   },
   COMPOSE_PROFILES: {
     section: 'development',

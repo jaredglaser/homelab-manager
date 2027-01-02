@@ -495,7 +495,7 @@ describe('AddHostWizard', () => {
             provisionError: {
               message: 'No pinned certificate for this host.',
               retryUseless: true,
-              docAnchor: 'some-section',
+              docPage: 'some-page.md#some-section',
             },
           })}
         />,
@@ -506,7 +506,7 @@ describe('AddHostWizard', () => {
       await user.click(screen.getByRole('button', { name: 'Next' }))
       expect(screen.getByText('No pinned certificate for this host.')).toBeDefined()
       expect(screen.getByRole('link', { name: 'TLS recovery steps' }).getAttribute('href')).toBe(
-        'https://github.com/jaredglaser/homelab-manager/blob/main/self-hosting/README.md#some-section',
+        'https://github.com/jaredglaser/homelab-manager/blob/main/docs/some-page.md#some-section',
       )
     })
 

@@ -9,7 +9,7 @@ For every other update, follow the steps below. The examples update to version 0
 
 1. Read the notes of the new version on the [releases page](https://github.com/jaredglaser/homelab-manager/releases). They tell you if this update needs anything else.
 
-2. [Make a backup](../README.md#backup-and-restore). You need it if you want to go back to the old version.
+2. [Make a backup](../backup.md#make-a-backup). You need it if you want to go back to the old version.
 
 3. In the app's directory, set the new version in `.env`. If `.env` has no `HLM_IMAGE_TAG` yet, add it.
 
@@ -43,3 +43,18 @@ For every other update, follow the steps below. The examples update to version 0
    docker compose pull
    docker compose up -d
    ```
+
+## Choose a version
+
+`HLM_IMAGE_TAG` in the app's `.env` decides which version `docker compose pull` downloads:
+
+| Value | What you get |
+|---|---|
+| `0.4` | The newest 0.4 release, with every fix, but never 0.5 by surprise |
+| `0.4.1` | Exactly this release |
+| `latest` | The newest release. This is the default. |
+| `main` | Work that isn't released yet. Use it only for testing. |
+
+Each agent has its version in `AGENT_IMAGE`, in the `.env` on its host. Use the same version as for the app. The **Hosts** page shows which agents have a different one.
+
+Once a newer version has started, you can go back to an older one only with a backup.

@@ -2,7 +2,7 @@ import { optional, readEnv, text, textOrEmpty, type EnvSpec } from './lib/env';
 
 const operator = { setBy: 'operator' } as const;
 
-/** Every variable the agent reads. The table under Agent Environment in self-hosting/README.md is generated from this: run `bun run env:example` in the repo root. */
+/** Every variable the agent reads. The agent table in docs/environment-variables.md is generated from this: run `bun run env:example` in the repo root. */
 export const agentEnvSpecs = {
   AGENT_HOST_NAME: {
     ...operator,
@@ -34,7 +34,7 @@ export const agentEnvSpecs = {
     ...operator,
     ...optional,
     example: '/opt/homelab-manager/stacks/hlm-agent-tls/cert.pem',
-    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when the dashboard sets up TLS.',
+    description: 'Where the agent reads its certificate. The generated compose file sets it. Keep it as it is, because the agent writes the certificate there when Homelab Manager sets up TLS.',
   },
   TLS_KEY_PATH: {
     ...operator,
@@ -46,7 +46,7 @@ export const agentEnvSpecs = {
     ...operator,
     ...optional,
     example: 'ghcr.io/jaredglaser/homelab-manager-agent:latest',
-    description: 'The image the agent runs, so the dashboard can show which version each host is on. The generated .env sets it.',
+    description: 'The image the agent runs, so the app can show which version each host is on. The generated .env sets it.',
   },
   AGENT_CONTAINER_NAME: {
     ...operator,
