@@ -290,6 +290,13 @@ describe('ImageUpdateDialog', () => {
     },
   );
 
+  it.each(['1.10.1', 'v1.10.1-alpine'])('does not call the version unknown when the tag %s is a full version', async (currentTag) => {
+    const image = `example-org/mock-app:${currentTag}`;
+    renderDialog({ container: { ...container, image }, summary: { ...summary, image, currentTag, updateAvailable: false, versionSource: 'tag', currentVersion: null } });
+    await screen.findByText('v3.0.0');
+    expect(screen.queryByText('Version unknown')).toBeNull();
+  });
+
   it.each([
     { name: 'the image declares one', own: { ...summary, currentVersion: '1.31.11' } },
     { name: 'the check failed', own: { ...summary, error: 'registry down' } },

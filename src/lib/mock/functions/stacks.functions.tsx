@@ -563,9 +563,8 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   const currentTag = tagOfImage(image);
   const parsed = currentTag !== null ? normalizeVersion(currentTag) : null;
   const constraint = currentTag !== null ? constraintFromTag(currentTag) : null;
-  // pihole's calendar tag has no version label in the mock, so the demo
-  // exercises the Version-unknown badge; the second check flips its verdict
-  // so the stale-verdict confirm flow is reachable.
+  // The second check of pihole flips its verdict, so that the demo can show
+  // what happens when the shown verdict is stale.
   const flipped = image === 'pihole/pihole:2025.08.0' && mockCheckedImages.has(image);
   if (parsed === null || constraint === null) {
     // nginx:latest simulates a moved registry digest. Other floating tags stay
@@ -601,7 +600,6 @@ function buildUpdateSummary(image: string): ImageUpdateSummary {
   }
   const newer = parsed.minor === null ? `${parsed.major}.9.4` : `${parsed.major}.${parsed.minor}.9`;
   const latestMatchingTag = parsed.raw.startsWith('v') ? `v${newer}` : newer;
-  // pihole exercises the Version-unknown badge: no declared version, guessed from the tag.
   const versionSource = image === 'pihole/pihole:2025.08.0' ? 'tag' as const : 'label' as const;
   return {
     image,

@@ -85,12 +85,13 @@ function ImageBadges({ summary, tag, digest }: Readonly<{ summary: ImageUpdateSu
   const currentVersion = guessedFromTag ? null : summary?.currentVersion;
   const wasCompared = summary !== null && !summary.error && !summary.notFromRegistry;
   const declaresNoVersion = wasCompared && !currentVersion;
+  const tagIsFullVersion = tag !== null && (normalizeVersion(tag)?.patch ?? null) !== null;
   return (
     <div className="flex flex-wrap gap-1.5">
       {(tag !== null || digest === null) && <WrappingBadge>{tag ?? 'latest'}</WrappingBadge>}
       {digest !== null && <WrappingBadge>{digest.slice(0, SHORT_DIGEST_LENGTH)}</WrappingBadge>}
       {currentVersion && !tagNamesVersion(tag, currentVersion) && <WrappingBadge>Current: {currentVersion}</WrappingBadge>}
-      {(guessedFromTag || declaresNoVersion) && (
+      {!tagIsFullVersion && (guessedFromTag || declaresNoVersion) && (
         <Popover>
           <PopoverTrigger
             openOnHover
