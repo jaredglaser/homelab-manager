@@ -2,8 +2,15 @@ import { describe, it, expect, mock, beforeEach } from 'bun:test';
 import { findOpenTooltip, roleReasonOf, seedSession } from '@/lib/test/session';
 import { setupUser } from '@/lib/test/user-event';
 import { render, screen, fireEvent } from '@testing-library/react';
-import StackActionBar from '../StackActionBar';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { FakeMuxConnection } from '@/lib/test/fake-mux';
+import type * as MuxConnectionModule from '@/lib/mux/mux-connection';
+import { mockModule } from '@/lib/test/mock-module';
 import { VIEWER_DENIED_COPY } from '@/hooks/useAuth';
+
+mockModule<typeof MuxConnectionModule>('@/lib/mux/mux-connection', (real) => ({ ...real, muxConnection: new FakeMuxConnection() }));
+
+const { default: StackActionBar } = await import('../StackActionBar');
 
 beforeEach(() => {
   seedSession('admin');
@@ -140,7 +147,11 @@ describe('StackActionBar', () => {
   });
 
   it('disables the actions and names the running deploy while the server holds an active row', () => {
-    render(<StackActionBar {...defaultProps} activeDeploy={{ status: 'in_progress', action: 'update' }} />);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StackActionBar {...defaultProps} activeDeploy={{ id: 7, status: 'in_progress', action: 'update' }} />
+      </QueryClientProvider>,
+    );
     expect(screen.getByRole('status').textContent).toBe('Image update in progress');
     for (const label of ['Deploy', 'Update images', 'Teardown', 'Delete Stack']) {
       expect(screen.getByText(label).closest('button')?.disabled).toBe(true);
@@ -148,7 +159,7 @@ describe('StackActionBar', () => {
   });
 
   it('points at the Deploys tab when the active row is awaiting approval', () => {
-    render(<StackActionBar {...defaultProps} activeDeploy={{ status: 'pending', action: 'deploy' }} />);
+    render(<StackActionBar {...defaultProps} activeDeploy={{ id: 7, status: 'pending', action: 'deploy' }} />);
     expect(screen.getByRole('status').textContent).toBe('Deploy awaiting approval in the Deploys tab');
     for (const label of ['Deploy', 'Update images', 'Teardown', 'Delete Stack']) {
       expect(screen.getByText(label).closest('button')?.disabled).toBe(true);

@@ -1,4 +1,4 @@
-import { zComposeFrames, type ComposeResultFrame } from '@homelab-manager/agent/types/protocol';
+import { zComposeFrames, type ComposeLineFrame, type ComposePhaseFrame, type ComposeProgressFrame, type ComposeResultFrame, type ComposeStartFrame } from '@homelab-manager/agent/types/protocol';
 import { isAgentRouteFailureCode, type AgentStackResponse } from '@homelab-manager/agent/types';
 import { agentRouteFailureMessage } from '@homelab-manager/agent/lib/error-body';
 import { describeMismatch, parseJson, type AgentReply } from '@/lib/clients/agent-http';
@@ -8,14 +8,30 @@ import { readAgentSse } from '@/lib/clients/agent-sse';
 export const COMPOSE_STREAM_SILENCE_MS = 60_000;
 const CHECK_SILENCE_EVERY_MS = 5_000;
 
+/** What a run reports before its result. */
+export type ComposeRunEvent =
+  | { event: 'start'; data: ComposeStartFrame }
+  | { event: 'phase'; data: ComposePhaseFrame }
+  | { event: 'line'; data: ComposeLineFrame }
+  | { event: 'progress'; data: ComposeProgressFrame };
+export type ComposeRunListener = (event: ComposeRunEvent) => void;
+
 export type ComposeStreamReply = AgentReply<AgentStackResponse> | { ok: false; lost: string };
 
 export function isEventStream(response: Response): boolean {
   return response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream') ?? false;
 }
 
+function readRunEvent(event: string, data: string): ComposeRunEvent | null {
+  if (event !== 'start' && event !== 'phase' && event !== 'line' && event !== 'progress') return null;
+  const frame = zComposeFrames[event].safeParse(parseJson(data));
+  if (!frame.success) return null;
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- TypeScript does not tie the schema that was looked up to its event name
+  return { event, data: frame.data } as ComposeRunEvent;
+}
+
 /** Follows a run until the agent reports its result, however long that takes. `closeConnection` ends the request when the agent goes silent. */
-export async function followComposeRun(body: ReadableStream<Uint8Array>, closeConnection: () => void): Promise<ComposeStreamReply> {
+export async function followComposeRun(body: ReadableStream<Uint8Array>, closeConnection: () => void, onEvent?: ComposeRunListener): Promise<ComposeStreamReply> {
   const lines: string[] = [];
   let heardAt = Date.now();
   const isSilent = () => Date.now() - heardAt >= COMPOSE_STREAM_SILENCE_MS;
@@ -25,9 +41,10 @@ export async function followComposeRun(body: ReadableStream<Uint8Array>, closeCo
   try {
     for await (const { event, data } of readAgentSse(body)) {
       heardAt = Date.now();
-      if (event === 'line') {
-        const line = zComposeFrames.line.safeParse(parseJson(data));
-        if (line.success) lines.push(line.data.text);
+      const progress = readRunEvent(event, data);
+      if (progress) {
+        if (progress.event === 'line') lines.push(progress.data.text);
+        onEvent?.(progress);
       } else if (event === 'result') {
         const result = zComposeFrames.result.safeParse(parseJson(data));
         return result.success

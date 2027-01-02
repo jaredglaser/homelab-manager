@@ -51,7 +51,7 @@ export const SECRETS_DENIED_COPY = "Your role cannot see this stack's secrets. A
 function findActiveDeploy(records: StackDeployRecord[] | undefined, host: string): ActiveDeployInfo | null {
   for (const r of records ?? []) {
     if (r.host !== host) continue
-    if (r.status === 'pending' || r.status === 'in_progress') return { status: r.status, action: r.action }
+    if (r.status === 'pending' || r.status === 'in_progress') return { id: r.id, status: r.status, action: r.action }
   }
   return null
 }
