@@ -1,5 +1,6 @@
 import type { CDPSession, Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
+import { IPHONE, KEYBOARD, setKeyboard } from './phone-keyboard';
 import { DOCKER_ENTITIES } from '@/lib/mock/entities';
 import { logsTopic } from '@/lib/mux/protocol';
 
@@ -7,20 +8,8 @@ const container = DOCKER_ENTITIES.find((entity) => entity.containerName === 'ngi
 if (!container) throw new Error('nginx-proxy is not a mock container');
 const TOPIC = logsTopic(container.host, container.containerId);
 
-const IPHONE = { width: 402, height: 752 };
-const KEYBOARD = 330;
 /** Two paddings of 8 px and a part of a 14 px row. */
 const LARGEST_GAP = 30;
-
-/** Opens or closes a keyboard as on an iPhone, which lays it over the page and only makes `visualViewport` lower. */
-async function setKeyboard(page: Page, open: boolean): Promise<void> {
-  await page.evaluate((height) => {
-    const viewport = window.visualViewport;
-    if (!viewport) throw new Error('this browser has no visualViewport');
-    Object.defineProperty(viewport, 'height', { configurable: true, get: () => window.innerHeight - height });
-    viewport.dispatchEvent(new Event('resize'));
-  }, open ? KEYBOARD : 0);
-}
 
 /** The number of lines after which each new line drops the oldest one. */
 const FULL_LOG = 2300;
@@ -205,7 +194,7 @@ for (const { where, open } of TERMINAL_WINDOWS) test(`the prompt stays right abo
   await expectPromptAbove(bottomWithoutKeyboard);
 
   await dialog.locator('.xterm-screen').filter({ visible: true }).tap();
-  await setKeyboard(page, true);
+  await setKeyboard(page, KEYBOARD);
   await expectPromptAbove(aboveKeyboard);
   await expect(dialog.getByRole('button', { name: /^Close/ })).toBeInViewport({ ratio: 1 });
   await page.keyboard.type('ls');
@@ -228,7 +217,7 @@ for (const { where, open } of TERMINAL_WINDOWS) test(`the prompt stays right abo
   }).toPass();
   await expectPromptAbove(aboveKeyboard);
 
-  await setKeyboard(page, false);
+  await setKeyboard(page, 0);
   await expectPromptAbove(bottomWithoutKeyboard);
 });
 

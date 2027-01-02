@@ -120,7 +120,7 @@ export function DateTimePicker({
   };
 
   const inputClass =
-    'h-8 w-12 rounded-lg border border-foreground/25 bg-transparent px-1 text-center text-sm tabular-nums outline-none focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary';
+    'h-8 w-12 rounded-lg border border-foreground/25 bg-transparent px-1 text-center text-sm pointer-coarse:text-base tabular-nums outline-none focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary';
 
   return (
     <Popover onOpenChange={handleOpenChange}>
