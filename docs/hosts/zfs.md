@@ -3,7 +3,7 @@
 Homelab Manager reads your pools over SSH, as a user that can't change anything. The machine needs OpenZFS 2.3 or 2.4, which is part of Proxmox VE 9. `zfs version` shows what it has. You need the admin role in Homelab Manager and root on the machine.
 
 1. In Homelab Manager, open **Hosts** and press **Add ZFS node**.
-2. Enter a name, the machine's address and its SSH port. You can leave **Worker address** empty.
+2. Enter a name, the machine's address and its SSH port. **Worker address** is optional: with the address of the machine that Homelab Manager runs on, the app's key works only from there.
 3. The dialog shows a setup script. Open a root shell on the machine, such as **Shell** in Proxmox, paste the script and press Enter.
 4. Back in the dialog, press **I ran it, connect**.
 5. Compare the fingerprint in the dialog with the last line that the script printed. If they are the same, press **Confirm**.
@@ -26,8 +26,6 @@ The script adds these files, and all of them belong to root:
 - `/usr/local/libexec/homelab-manager/zfs-read` runs the two commands and refuses everything else.
 - `/var/lib/hlm/.ssh/authorized_keys` holds the app's key.
 - `/etc/ssh/sshd_config.d/homelab-manager-hlm.conf` turns off forwarding and terminals for the user.
-
-If you entered a **Worker address** in the dialog, the key works only from that address. Enter the address of the machine that Homelab Manager runs on.
 
 ## The app says that the host key changed
 

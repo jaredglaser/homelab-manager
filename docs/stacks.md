@@ -12,7 +12,7 @@ A stack is a Compose file that Homelab Manager keeps and runs on one of your Doc
 
 The page shows how the deploy is going. The result stays on the **Deploys** tab, with the output of Docker Compose.
 
-A path such as `./data` in the Compose file is a folder on the host, in `/opt/homelab-manager/stacks/<stack-name>`.
+A relative path in the Compose file starts in the stack's folder on the host. `./data` is `/opt/homelab-manager/stacks/<stack-name>/data`.
 
 ## Change a stack
 
@@ -26,7 +26,7 @@ Homelab Manager looks for newer images every 12 hours. The **Containers** tab sh
 
 Press **Update images** to download the newer images and replace the containers that use them.
 
-It can check images from docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io. To add another registry, set [`IMAGE_UPDATE_EXTRA_REGISTRIES`](environment-variables.md#image-updates).
+Homelab Manager checks images from docker.io, ghcr.io, quay.io, gcr.io, registry.k8s.io and lscr.io. To add another registry, set [`IMAGE_UPDATE_EXTRA_REGISTRIES`](environment-variables.md#image-updates).
 
 ## Stop or delete a stack
 

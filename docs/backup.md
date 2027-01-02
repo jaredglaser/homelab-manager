@@ -30,7 +30,7 @@ Run all commands in the app's folder.
    | `docker-compose.yml` | The app's containers |
    | `docker-compose.override.yml` and `oidc-ca.crt`, if you have them | Your own additions |
 
-Without the `MASTER_KEY`, the secrets in `homelab.dump` can't be read by anyone. Keep a copy of the key in a place where you won't lose it.
+Don't leave out `.env`. Without its `MASTER_KEY`, nobody can read the secrets in `homelab.dump`.
 
 To run the two commands from cron, start each with `cd /path/to/homelab-manager &&`.
 
@@ -51,7 +51,7 @@ Copy the files from the backup into the app's folder. On a new machine, create t
    docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'tar tzf /backup/git-repos.tgz ./stacks.git/HEAD > /dev/null && find /data -mindepth 1 -delete && tar xzf /backup/git-repos.tgz -C /data'
    ```
 
-3. Restore the database. This deletes the database that the app has now. The first line checks the backup, and if it fails, nothing is deleted. If a later line fails, fix the cause and run the whole block again.
+3. Restore the database. This deletes the database that the app has now. The first line checks the backup, and if it fails, nothing is deleted.
 
    ```bash
    docker compose run --rm -T postgres pg_restore -f /dev/null < homelab.dump &&
@@ -62,6 +62,8 @@ Copy the files from the backup into the app's folder. On a new machine, create t
    docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < homelab.dump &&
    docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT timescaledb_post_restore();"'
    ```
+
+   If a later line fails, fix the cause and run the whole block again.
 
 4. Start the app, and open the Stacks page to see that your stacks are back.
 
@@ -110,4 +112,4 @@ If you have a clone of the stacks on another machine, you can put it back before
    docker run --rm -v <project>_git-repos:/data -v "$PWD":/backup alpine sh -c 'test -f /backup/stacks.git/HEAD && rm -rf /data/stacks.git && cp -r /backup/stacks.git /data/'
    ```
 
-3. Follow [Start over](#start-over).
+3. Make the app forget the old repository, with the command above, and open the Stacks page.

@@ -4,12 +4,10 @@ If you have no proxy yet, follow [HTTPS with Caddy](https-with-caddy.md) instead
 
 Your proxy must do these things:
 
-- **Pass WebSockets through.** All live data uses one. Without it the pages load, but show no data.
+- **Pass WebSockets through.** Live data needs them. Without them the pages load, but show no data. In Nginx Proxy Manager, turn on **Websockets Support** for the host.
 - **Pass the Host header through.** Caddy, Traefik and Nginx Proxy Manager do this by default.
 - **Serve the app over HTTPS.** Without it, your sign-in cookie crosses the network unencrypted.
-- **Set `X-Forwarded-For`.** The app saves this address with each sign-in, so you can see where it came from.
-
-In Nginx Proxy Manager, turn on **Websockets Support** for the host.
+- **Set `X-Forwarded-For`** to the visitor's IP address. The app saves it with each sign-in, so you can see where it came from.
 
 ## nginx
 
@@ -49,3 +47,11 @@ server {
     }
 }
 ```
+
+Check the file and load it:
+
+```bash
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then open the app by its name. If a page shows live data and no warning, the proxy works.

@@ -22,7 +22,7 @@ Homelab Manager encrypts its saved secrets with the `MASTER_KEY` from `.env`. Ch
    MASTER_KEY_v2: ${MASTER_KEY_v2:-}
    ```
 
-5. Start the app with both keys, and check that the new one has arrived. The second command must print `true`.
+5. Start the app with both keys. The second command checks that the app sees the new one, and must print `true`.
 
    ```bash
    docker compose up -d
@@ -43,6 +43,8 @@ Homelab Manager encrypts its saved secrets with the `MASTER_KEY` from `.env`. Ch
    docker compose up -d
    ```
 
-Keep a copy of the new key somewhere else. People who were signed in may have to sign in again.
+Keep a copy of the new key somewhere else. Keep the old key too, for as long as you have backups from before the change, because only the old key can read them.
+
+People who were signed in may have to sign in again.
 
 The next time, add the new key as `MASTER_KEY_v3` and use `--from v2 --to v3`. The app always encrypts with the highest number.

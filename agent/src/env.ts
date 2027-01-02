@@ -9,13 +9,13 @@ export const agentEnvSpecs = {
     parse: (raw: string | undefined) => raw?.trim(),
     example: 'my-docker-host',
     description:
-      "**Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset.",
+      "**Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. The agent refuses requests that are meant for another host, and doesn't start without this name.",
   },
   AGENT_TRUSTED_PUBKEY: {
     ...operator,
     ...optional,
     example: '{"kty":"OKP",...}',
-    description: "The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`.",
+    description: "Homelab Manager's public key, which the agent uses to check every request. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`.",
   },
   AGENT_TRUSTED_PUBKEY_FILE: {
     ...operator,

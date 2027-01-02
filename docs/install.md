@@ -7,7 +7,7 @@
 
 You need one machine with [Docker](https://docs.docker.com/get-docker/) 24 or newer and [Docker Compose](https://docs.docker.com/compose/install/) 2.20 or newer. `docker version` and `docker compose version` show what you have.
 
-Keep Homelab Manager on your home network, and don't expose it to the internet. To use it on the road, connect to your network with a VPN such as [Tailscale](https://tailscale.com) or [WireGuard](https://www.wireguard.com).
+Keep Homelab Manager on your home network, and don't expose it to the internet. [Security](security.md) says how you can still use it from outside.
 
 ## 1. Download the compose file
 
@@ -22,28 +22,28 @@ curl -fO https://raw.githubusercontent.com/jaredglaser/homelab-manager/v0.4.1/se
 
 ## 2. Create the .env file
 
-Save this as `.env` in the same folder:
-
-```env
-POSTGRES_DB=homelab
-POSTGRES_USER=homelab
-POSTGRES_PASSWORD=paste-a-password-here
-MASTER_KEY=paste-a-key-here
-```
-
-Run this command twice, and paste the first output as the password and the second as the key:
+Run this command twice. The first output is your database password, and the second is your master key:
 
 ```bash
 openssl rand -base64 32
 ```
 
-The app uses `MASTER_KEY` to encrypt the passwords and keys that it saves. Keep a copy of the key somewhere else, because nobody can read them without it.
+Save this as `.env` in the same folder, with your two values:
+
+```env
+POSTGRES_DB=homelab
+POSTGRES_USER=homelab
+POSTGRES_PASSWORD=paste-the-password-here
+MASTER_KEY=paste-the-master-key-here
+```
+
+The app encrypts the passwords and keys that it saves with the master key. Keep a copy of it somewhere else. If you lose it, those passwords and keys are lost too.
 
 ## 3. Choose how to sign in
 
-**With sign-in (recommended).** Follow [Sign-in with Pocket ID](sign-in.md). It shows every step, starts the app, and ends with you signed in. Then continue here with [your machines](#5-add-your-machines).
+**With sign-in (recommended).** Follow [Sign-in with Pocket ID](sign-in.md). It needs HTTPS and shows how to set that up. At the end the app is running and you are signed in, so continue here with [your machines](#5-add-your-machines).
 
-**Without sign-in.** Everyone on your network can then use the app like an admin, and that includes opening a terminal in your containers. You also can't deploy with `git push`. If that's fine for you, add this line to `.env`:
+**Without sign-in.** Everyone on your network is then an admin, and can even open a terminal in your containers. Deploying with `git push` doesn't work without sign-in. To choose this, add this line to `.env`:
 
 ```env
 AUTH_DISABLED=true
@@ -71,19 +71,17 @@ Everything is on the **Hosts** page:
 
 ## Stop or remove the app
 
-Run these commands in the app's folder.
+To stop the app and keep your data, run this in the app's folder. `docker compose up -d` starts it again.
 
 ```bash
 docker compose down
 ```
 
-This stops the app and keeps your data. `docker compose up -d` starts it again.
+To remove the app **and delete all its data**, which means your stacks, your hosts and the collected stats, run:
 
 ```bash
 docker compose down -v
 ```
-
-This also deletes all data: your stacks, your hosts and the collected stats.
 
 ## How long stats are kept
 

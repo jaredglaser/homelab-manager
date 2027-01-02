@@ -63,8 +63,8 @@ These settings are for the agent on a Docker host. The **Add Docker host** dialo
 <!-- Generated from agent/src/env.ts. Change that file, then run: bun run env:example -->
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AGENT_HOST_NAME` | - | **Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. Tokens from the manager carry this name as the `aud` claim, so a token for one host is refused by another. The agent exits at startup if it is unset. Example: `my-docker-host` |
-| `AGENT_TRUSTED_PUBKEY` | - | The manager's Ed25519 public key (JWK) that the agent checks requests against. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`. Example: `{"kty":"OKP",...}` |
+| `AGENT_HOST_NAME` | - | **Required.** Must equal the host's name on the **Hosts** page, under **Docker hosts**. The agent refuses requests that are meant for another host, and doesn't start without this name. Example: `my-docker-host` |
+| `AGENT_TRUSTED_PUBKEY` | - | Homelab Manager's public key, which the agent uses to check every request. The generated .env sets it. Set this or `AGENT_TRUSTED_PUBKEY_FILE`. Example: `{"kty":"OKP",...}` |
 | `AGENT_TRUSTED_PUBKEY_FILE` | - | Path to a file that holds the public key. It wins when both are set. Example: `/run/secrets/agent-pubkey.json` |
 | `AGENT_PORT` | `9090` | Port the agent listens on. |
 | `DOCKER_HOST` | - | Docker endpoint the agent reads. Use the socket proxy from the generated compose file. The agent will not start without it. Example: `tcp://socket-proxy:2375` |

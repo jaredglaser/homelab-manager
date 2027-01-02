@@ -21,7 +21,7 @@ With `AUTH_DISABLED=true` there are no roles, and everyone who can open the app 
 ## What the app can do on your machines
 
 - **Docker hosts:** the agent can start, stop, create and delete containers. Someone who controls Docker can control the whole machine, so give the operator role only to people you trust that much.
-- **ZFS machines:** the app can read the state of the pools and nothing else. The setup script creates a user without a password, whose key can run two read-only commands.
+- **ZFS machines:** the app can read the state of the pools and nothing else. [What the setup script does](hosts/zfs.md#what-the-setup-script-does) has the details.
 - **Proxmox:** the app can do what its API token allows. With the role from [the guide](hosts/proxmox.md), that is only reading.
 
 ## Where secrets are kept

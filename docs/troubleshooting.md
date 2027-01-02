@@ -30,19 +30,31 @@ Docker Compose can't find the `.env` file, or a line is missing in it. Compare y
 
 The database keeps the password from its first start. If you changed `POSTGRES_PASSWORD` in `.env`, put the old one back and run `docker compose up -d`.
 
-To really change the password, run this and enter the new one twice. Then put the same one into `.env` and run `docker compose up -d`.
+To change the password:
 
-```bash
-docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\\password"'
-```
+1. Run this command and enter the new password twice:
+
+   ```bash
+   docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\\password"'
+   ```
+
+2. Put the new password into `.env`.
+
+3. Start the app with it:
+
+   ```bash
+   docker compose up -d
+   ```
 
 ## "port is already allocated"
 
-Another program uses port 3000. Choose another one in `.env`, such as `WEB_PORT=3001`, and run `docker compose up -d`.
+Another program already uses port 3000. Set a different port in `.env`, such as `WEB_PORT=3001`, and run `docker compose up -d`.
 
 ## "Live data does not reach this page"
 
-If you use a reverse proxy, it doesn't pass WebSockets through. See [Use your own reverse proxy](reverse-proxy.md).
+If you use a reverse proxy, it probably doesn't pass WebSockets through. See [Use your own reverse proxy](reverse-proxy.md).
+
+Without a proxy, check that the app is running with `docker compose ps`. If `web` restarts again and again, `docker compose logs web` says why.
 
 ## A Docker host is offline
 
@@ -57,7 +69,9 @@ If you use a reverse proxy, it doesn't pass WebSockets through. See [Use your ow
 
 ## The app can't reach a machine
 
-Test the connection from the container that collects the data. Replace the address, and use port `9090` for an agent or `8006` for Proxmox:
+For a ZFS machine, press **Check** on its row on the **Hosts** page. It says what is wrong.
+
+For a Docker host or Proxmox, test the connection from the container that collects the data. Replace the address, and use port `9090` for an agent or `8006` for Proxmox:
 
 ```bash
 docker compose exec worker bun -e 'fetch("https://192.168.1.10:9090/health", { tls: { rejectUnauthorized: false } }).then((r) => console.log("reachable"), (e) => console.log("not reachable:", e.message))'
