@@ -2,7 +2,7 @@ import git, { Errors } from 'isomorphic-git';
 import type { TreeEntry } from 'isomorphic-git';
 import * as fs from 'node:fs';
 import { existsSync, mkdirSync } from 'node:fs';
-import { mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { stacksNameUnsupportedMessage, stacksPathTakenMessage, type CommitAction } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
@@ -37,29 +37,39 @@ export async function withRepoLock<T>(repoPath: string, fn: () => Promise<T>): P
   }
 }
 
+/** Some network shares answer with one of these, because they cannot put a folder on disk. */
+const NOT_SUPPORTED = new Set<unknown>(['EINVAL', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP']);
+
 /**
  * Puts the names in a folder on disk. A new or renamed file reaches the disk seconds after the call that made it,
  * even when its content is already there. A power cut before that takes the change back.
  */
 export async function syncFolder(path: string): Promise<void> {
+  const folder = await open(path);
   try {
-    const folder = await open(path);
-    await folder.sync().finally(() => folder.close());
+    await folder.sync();
   } catch (err) {
-    // Some network shares cannot do this for a folder. The change itself is made, so it must not fail here.
-    console.error(`[Git] ${path} could not be put on disk, so a power cut in the next seconds can undo the last change:`, err);
+    if (!(err instanceof Error && 'code' in err && NOT_SUPPORTED.has(err.code))) throw err;
+    console.error(`[Git] The storage of ${path} cannot put a folder on disk, so a power cut in the next seconds can undo the last change:`, err);
+  } finally {
+    await folder.close();
   }
 }
 
-/** Git and isomorphic-git don't do this themselves after they give a branch its new commit. */
-export async function syncBranches(repoPath: string): Promise<void> {
-  await syncFolder(`${repoPath}/refs/heads`);
+/** Puts all branches and tags on disk. Git doesn't do this itself after it gives them their new commit. */
+export async function syncRefs(repoPath: string): Promise<void> {
+  const refs = await readdir(`${repoPath}/refs`, { recursive: true, withFileTypes: true });
+  const folders = refs.filter((entry) => entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`);
+  // The folder of the repository holds the packed branches, which change when a branch is deleted.
+  for (const folder of [repoPath, `${repoPath}/refs`, ...folders]) await syncFolder(folder);
 }
 
 /** Writes a file so that a power cut leaves either the old or the new content, never an empty or half-written file. */
 async function writeDurably(repoPath: string, path: string, data: string | Uint8Array): Promise<void> {
   const unfinished = `${repoPath}/homelab-manager-unfinished-write`;
-  await writeFile(unfinished, data, { flush: true });
+  // After a power cut on btrfs, a leftover can be the same file as an object in the repository. Writing into it would damage that object.
+  await rm(unfinished, { force: true });
+  await writeFile(unfinished, data, { flag: 'wx', flush: true });
   await mkdir(dirname(path), { recursive: true });
   await rename(unfinished, path);
 }
@@ -187,7 +197,7 @@ export async function commitFiles(repoPath: string, callback: CommitCallback): P
   });
 
   await pointHeadToMain(repoPath);
-  await syncBranches(repoPath);
+  await syncFolder(`${repoPath}/refs/heads`);
 
   return commitOid;
 }

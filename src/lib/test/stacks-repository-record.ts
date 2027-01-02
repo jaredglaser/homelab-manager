@@ -9,8 +9,13 @@ export const recordedRepository = {
   getId: readId,
   claim: recordId,
   pushBase: null as string | null,
+  readPushBase,
   savePushBase,
 };
+
+function readPushBase(): Promise<string | null> {
+  return Promise.resolve(recordedRepository.pushBase);
+}
 
 async function savePushBase(commit: string | null): Promise<void> {
   recordedRepository.pushBase = commit;
@@ -49,7 +54,7 @@ export function mockStacksRepositoryRecord(): void {
       StacksRepositoryRecord: class {
         getId = () => recordedRepository.getId();
         claim = (id: string) => recordedRepository.claim(id);
-        getPushBase = () => Promise.resolve(recordedRepository.pushBase);
+        getPushBase = () => recordedRepository.readPushBase();
         setPushBase = (commit: string | null) => recordedRepository.savePushBase(commit);
       },
     }),

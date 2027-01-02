@@ -16,8 +16,9 @@ import { changeStacksRepository, commitToStacksRepository, finishInterruptedPush
 mockStacksRepositoryRecord();
 
 const { commitFiles, getLog, initBareRepo, readFileFromRepo } = repo;
-const syncBranches = mock(repo.syncBranches);
-mockModule<typeof repo>('@/lib/git/repo', (real) => ({ ...real, syncBranches }));
+const realSyncRefs = repo.syncRefs;
+const syncRefs = mock(realSyncRefs);
+mockModule<typeof repo>('@/lib/git/repo', (real) => ({ ...real, syncRefs }));
 
 const queueChangedStacks = mock<typeof PostReceive.queueChangedStacks>(() => Promise.resolve([]));
 const startWaitingDeploys = mock<typeof WaitingDeploys.startWaitingDeploys>(() => undefined);
@@ -355,6 +356,7 @@ describe('stacks repository', () => {
       await openStacksRepository();
       queueChangedStacks.mockReset().mockResolvedValue(waiting);
       startWaitingDeploys.mockClear();
+      syncRefs.mockReset().mockImplementation(realSyncRefs);
       resumeWaitingDeploys.mockClear();
     });
 
@@ -420,14 +422,36 @@ describe('stacks repository', () => {
     it('puts the new commit on disk before its deploys are queued, so that a power cut cannot leave the repository behind the hosts', async () => {
       const steps: string[] = [];
       const headWhenSynced: string[] = [];
-      syncBranches.mockImplementationOnce(async () => { steps.push('on disk'); headWhenSynced.push(await head()); });
+      syncRefs.mockImplementation(async () => { steps.push('on disk'); headWhenSynced.push(await head()); });
       queueChangedStacks.mockImplementationOnce(() => { steps.push('queued'); return Promise.resolve(waiting); });
       await receivePush(async () => {
         await pushed('v2')();
         return new Response('ok');
       });
-      expect(steps).toEqual(['on disk', 'queued']);
-      expect(headWhenSynced).toEqual([await head()]);
+      expect(steps.indexOf('on disk')).toBe(0);
+      expect(steps.at(-1)).toBe('queued');
+      expect(new Set(headWhenSynced)).toEqual(new Set([await head()]));
+    });
+
+    it('puts the new commit on disk before git gets its answer, also when the database goes away during the push', async () => {
+      const readPushBase = spyOn(recordedRepository, 'readPushBase');
+      await receivePush(async () => {
+        await pushed('v2')();
+        readPushBase.mockRejectedValue(new Error('connection lost'));
+        return new Response('ok');
+      });
+      readPushBase.mockRestore();
+      expect(syncRefs).toHaveBeenCalledTimes(1);
+    });
+
+    it('fails when the disk fails, so that git does not confirm a push that can be lost', async () => {
+      syncRefs.mockRejectedValue(new Error('EIO'));
+      expect(await failureOf(receivePush(async () => {
+        await pushed('v2')();
+        return new Response('ok');
+      }))).toEqual(new Error('EIO'));
+      expect(queueChangedStacks).not.toHaveBeenCalled();
+      expect(resumeWaitingDeploys).toHaveBeenCalledTimes(1);
     });
 
     it('queues nothing when the push changed nothing', async () => {

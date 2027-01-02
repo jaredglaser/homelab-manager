@@ -9,7 +9,7 @@ import { loadGitConfig } from '@/lib/config/git-config';
 import { tagDatabaseAway } from '@/lib/database/database-away';
 import { STACKS_ACTION_REFUSED_MESSAGE } from '@/lib/errors/server-fn-error-copy';
 import { TaggedServerError } from '@/lib/errors/tagged-server-error';
-import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, resolveHead, syncBranches, syncFolder, withRepoLock, type CommitCallback } from '@/lib/git/repo';
+import { commitFiles, FileNotFoundError, initBareRepo, readFileFromRepo, resolveHead, syncFolder, syncRefs, withRepoLock, type CommitCallback } from '@/lib/git/repo';
 import { queueChangedStacks } from '@/lib/git/post-receive-handler';
 import { finishBeforeExit } from '@/lib/running-work';
 import { MANIFEST, serializeManifest } from '@/lib/stacks/stack-repo-layout';
@@ -53,7 +53,10 @@ export async function receivePush(receive: (repoPath: string) => Promise<Respons
     const record = await connectRecord();
     await record.setPushBase(await resolveHead(repoPath));
     try {
-      return await receive(repoPath);
+      const response = await receive(repoPath);
+      // Here too, because git must not get its answer before this when the database goes away during the push.
+      await syncRefs(repoPath);
+      return response;
     } finally {
       try {
         startWaitingDeploys(await queuePushedStacks(repoPath, record));
@@ -74,7 +77,7 @@ async function queuePushedStacks(repoPath: string, record: StacksRepositoryRecor
   const before = await record.getPushBase();
   if (before === null) return [];
   // Before the deploys are saved. Otherwise, after a power cut, a host could run a version that the repository does not have.
-  await syncBranches(repoPath);
+  await syncRefs(repoPath);
   const after = await resolveHead(repoPath);
   const queued = after === null || after === before ? [] : await queueChangedStacks(repoPath, before, after, await connectDeploys());
   await record.setPushBase(null);

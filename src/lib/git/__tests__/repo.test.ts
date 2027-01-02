@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import { join } from 'node:path';
 import * as yaml from 'js-yaml';
@@ -13,6 +13,7 @@ import {
   commitFiles,
   withRepoLock,
   getLog,
+  syncRefs,
 } from '../repo';
 
 describe('repo initialization', () => {
@@ -247,25 +248,51 @@ describe('commitFiles and a power cut', () => {
       // The file, its folder, the top folder, the commit and main.
       expect(rename.mock.calls.map(([, to]) => String(to).replace(`${repoPath}/`, '').replace(/^objects\/.*/, 'object')))
         .toEqual(['object', 'object', 'object', 'object', 'refs/heads/main']);
-      expect(writeFile.mock.calls.map(([, , options]) => options)).toEqual(writeFile.mock.calls.map(() => ({ flush: true })));
+      expect(writeFile.mock.calls.map(([, , options]) => options)).toEqual(writeFile.mock.calls.map(() => ({ flag: 'wx', flush: true })));
       expect(open.mock.calls).toEqual([[`${repoPath}/refs/heads`]]);
     } finally {
       for (const spy of [writeFile, rename, open]) spy.mockRestore();
     }
   });
 
-  it('keeps the commit when the folder cannot be put on disk, as on some network shares', async () => {
+  const save = () => commitFiles(repoPath, () => ({ files: [{ path: 'a', content: 'a' }], message: 'save', author }));
+
+  /** Saves while every folder fails to reach the disk with this error code. */
+  async function saveWithFailingFolders(code: string): Promise<unknown> {
+    const folder = await fsPromises.open(testDir);
+    spyOn(folder, 'sync').mockRejectedValue(Object.assign(new Error(code), { code }));
+    const open = spyOn(fsPromises, 'open').mockResolvedValue(folder);
+    return await save().catch((err: unknown) => err).finally(() => { open.mockRestore(); });
+  }
+
+  it('keeps the commit when the storage cannot put a folder on disk, as on some network shares', async () => {
     const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-    const open = spyOn(fsPromises, 'open').mockRejectedValueOnce(new Error('EINVAL'));
-    try {
-      const commit = await commitFiles(repoPath, () => ({ files: [{ path: 'a', content: 'a' }], message: 'save', author }));
-      expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([commit]);
-      expect(errorSpy).toHaveBeenCalledTimes(1);
-      expect(existsSync(join(repoPath, 'homelab-manager-unfinished-write'))).toBe(false);
-    } finally {
-      open.mockRestore();
-      errorSpy.mockRestore();
-    }
+    const commit = await saveWithFailingFolders('EINVAL');
+    expect((await getLog(repoPath)).map((entry) => entry.oid)).toEqual([String(commit)]);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    errorSpy.mockRestore();
+  });
+
+  it('fails when the disk fails', async () => {
+    expect(await saveWithFailingFolders('EIO')).toMatchObject({ code: 'EIO' });
+  });
+
+  it('does not write into a file that a power cut left behind, because it can be an object of the repository', async () => {
+    await save();
+    const objects = join(repoPath, 'objects');
+    const object = readdirSync(objects, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))[0];
+    const content = readFileSync(object);
+    linkSync(object, join(repoPath, 'homelab-manager-unfinished-write'));
+    await commitFiles(repoPath, () => ({ files: [{ path: 'b', content: 'b' }], message: 'next', author }));
+    expect(readFileSync(object)).toEqual(content);
+  });
+
+  it('puts the folders of all branches and tags on disk after a push', async () => {
+    mkdirSync(join(repoPath, 'refs/heads/feature'), { recursive: true });
+    const open = spyOn(fsPromises, 'open');
+    await syncRefs(repoPath);
+    expect(open.mock.calls.map(([path]) => String(path).replace(repoPath, '')).sort()).toEqual(['', '/refs', '/refs/heads', '/refs/heads/feature', '/refs/tags']);
+    open.mockRestore();
   });
 });
 
